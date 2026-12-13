@@ -226,7 +226,7 @@ Drones are the quiet side of the air wing. They are what the player uses when th
 | | |
 |---|---|
 | Role | Answer to a mega-horde: one devastating bombing run |
-| Strike types | Carpet run (line of unguided bombs) · Precision strike (guided bombs on a designated point, needs drone/spotter) · Incendiary run (napalm-style fire line; research, burns the landscape for a long time with heavy black smoke) |
+| Strike types | Carpet run (line of unguided bombs) · Precision strike (guided bombs on a designated point, needs drone/spotter) · Minefield run (see §5.4) · Incendiary run (napalm-style fire line; research, burns the landscape for a long time with heavy black smoke) |
 | Noise | Extreme, short (jet roar + explosions); everything for a large area turns towards the impact |
 | Unlock | Rank 5 General + Airstrike uplink research |
 | Cost | Very high per strike (~500 CP), long cooldown (e.g. 1 per 2 nights) |
@@ -266,7 +266,22 @@ The biggest, loudest machine in the game. It arrives, banks into a left-hand orb
 
 **Visual notes:** big grey four-engine propeller aircraft, high and dark, circling slowly. From the side: muzzle flashes along the fuselage, the 105 mm with a heavy thump and recoil, Bofors in fast double bangs, the Gatling as a solid red tracer line down to the ground. On the ground: a ring of explosions, burning trees, black smoke, wrecked houses. Optional thermal camera view (white-hot / black-hot) with crosshairs and the three gun picks, but firing stays automatic: you pick the area, the crew does the rest (no micromanagement).
 
-### 5.4 Cargo aircraft (delivery only, not a unit)
+### 5.4 Aerial minefields
+*Approved by Reinder (2026-12-13): scatterable mines exist, but **only aircraft can lay them**. Artillery and infantry cannot.*
+
+| Delivery | How it works | Unlock | Cost |
+|---|---|---|---|
+| **Mule / Ox mine dispenser** | Helicopter loadout (Volcano-style canisters on the sides). Fly a line or area, mines scatter along the path. Laying is loud (rotor noise), so lay fields by day or use the quiet route | Research "Aerial mine dispenser" after Scout / attack / transport helicopters, rank 4 | Mines from storage / HQ ammo drop + fuel |
+| **Fast Air minefield run** | High Command strike type: jets drop mine canisters along a drawn line, e.g. across a road or in front of a bridge | Rank 5 + Airstrike uplink | CP per run, shares the airstrike cooldown |
+| **Own air base** | Stationed jets can fly minefield runs for fuel + mines instead of CP | Runway and control tower | Fuel + mines |
+
+- **Use:** block an approach route, protect a bridge or a flank of the base, or lay a field in the path of a roaming horde the drones are tracking.
+- **Mine types:** anti-personnel (crowds) and a heavier variant that also stops nothing living, so it is mainly for blocking bridges and roads against the mega-hordes' sheer mass.
+- **Fields are shown** on the map as hatched zones; own units and vehicles route around them automatically. Mines **self-destruct** after a set number of nights (realistic, and keeps the map from turning into one big minefield).
+- **Noise:** every triggered mine is an explosion spike, so a busy minefield pulls more dead towards it. Good far from the base, bad right outside your walls.
+- **Clearing:** engineers can clear your own field when you want the route back.
+
+### 5.5 Cargo aircraft (delivery only, not a unit)
 - High Command uses a cargo plane for **parachute airdrops** (GDD §7.2). Visual only: high silhouette, crates under parachutes. With your own runway it can **land**, giving bigger, cheaper deliveries.
 
 ---
@@ -283,6 +298,7 @@ The biggest, loudest machine in the game. It arrives, banks into a left-hand orb
 | Fixed-wing drones | Launch rail, Kestrel |
 | Laser designation | Precision strikes, Kestrel designator |
 | Armed drones | Wasp, Harrier-UAV (rank 5) |
+| Aerial mine dispenser | Mine-laying loadout for Mule / Ox (rank 4), minefield runs for jets |
 | Airstrike uplink | Fast Air strikes (rank 5) |
 | Runway and control tower | Own air base, jets, landing cargo planes |
 | Gunship hangar | Spectre stationed at your own air base |
