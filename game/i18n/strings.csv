@@ -73,7 +73,7 @@ HUD_MENU_TOOLTIP,Menu (Esc),Menu (Esc)
 HUD_BUILD,Build,Bouwen
 HUD_BUILD_IDLE,Pick a tool or press 1–5. Click a structure to inspect it.,Kies een onderdeel of druk op 1–5. Klik op een bouwwerk om het te bekijken.
 HUD_POWER_GRID,Power grid,Stroomnet
-HUD_POWER_GRID_TOOLTIP,Show power lines (P). Green: powered. Grey: no power.,Toon stroomkabels (P). Groen: stroom. Grijs: geen stroom.
+HUD_POWER_GRID_TOOLTIP,Show power lines and the power panel (P). Orange: powered. Grey: no power.,Toon stroomkabels en het stroompaneel (P). Oranje: stroom. Grijs: geen stroom.
 HUD_AUTO_REPAIR,Auto repair,Auto-reparatie
 HUD_AUTO_REPAIR_TOOLTIP,Builders repair damaged walls and structures when no dead are within 15 m. Costs materials.,Bouwers repareren beschadigde muren en gebouwen als er geen doden binnen 15 m zijn. Kost materialen.
 HUD_REPAIRING,Repairing {n},Repareren: {n}
@@ -151,3 +151,168 @@ ALERT_NIGHT_TITLE_ONE,Horde of 1 walker inbound,Horde van 1 loper op komst
 HUD_WALKERS_UNIT_ONE,walker,loper
 ERR_CP_NO_DEMOLISH,The command post can't be demolished.,De commandopost kun je niet slopen.
 GAMEOVER_NIGHTS,Nights survived,Nachten overleefd
+CAT_DEFENCE,Defence,Verdediging
+CAT_POWER,Power,Stroom
+CAT_FOOD_WATER,Food & water,Voedsel en water
+CAT_BASE,Base,Basis
+HUD_CATEGORY_TOOLTIP,"Tab opens the next category, Shift+Tab the previous one.","Tab opent de volgende categorie, Shift+Tab de vorige."
+HUD_BUILD_IDLE_CAT,Pick a tool or press 1–{n}. Tab switches category.,Kies een onderdeel of druk op 1–{n}. Tab: andere categorie.
+STRUCT_WINDMILL,Windmill,Windmolen
+STRUCT_BATTERY,Battery bank,Accubank
+STRUCT_FIELD,Field,Akker
+STRUCT_FARMHOUSE,Farmhouse,Boerderij
+STRUCT_HAND_PUMP,Hand pump,Handpomp
+STRUCT_WATER_PUMP,Water pump,Waterpomp
+STRUCT_WATER_TOWER,Water tower,Watertoren
+STRUCT_TENT,Tent,Tent
+STRUCT_WAREHOUSE,Warehouse,Opslagloods
+HINT_WINDMILL,"Quiet power from the wind, up to 8 kW. Connect it with poles.","Stille stroom uit de wind, tot 8 kW. Sluit hem aan met palen."
+HINT_BATTERY,Stores 40 kWh of surplus power for when the wind drops.,Slaat 40 kWh overschot op voor als de wind gaat liggen.
+HINT_FIELD,3×3 plot. One worker grows food by day while there is water.,Perceel van 3×3. Eén werker verbouwt overdag voedsel zolang er water is.
+HINT_FARMHOUSE,Two workers. Fields within 8 m grow 25% more each.,Twee werkers. Akkers binnen 8 m leveren elk 25% meer op.
+HINT_HAND_PUMP,One worker pumps 2 water an hour. No power needed.,Eén werker pompt 2 water per uur. Geen stroom nodig.
+HINT_WATER_PUMP,One worker pumps 6 water an hour. Needs 3 kW.,Eén werker pompt 6 water per uur. Heeft 3 kW nodig.
+HINT_WATER_TOWER,Stores 300 extra water.,Slaat 300 extra water op.
+HINT_TENT,Sleeps 4. People without a bed lose morale.,"Slaapplek voor 4. Wie geen bed heeft, verliest moreel."
+HINT_WAREHOUSE,"More room for materials, food, ammo and fuel. R turns it.","Meer ruimte voor materiaal, voedsel, munitie en brandstof. Met R draai je hem."
+SEL_NOTE_WINDMILL,Up to 8 kW in a strong wind. Low noise.,Tot 8 kW bij harde wind. Weinig geluid.
+SEL_NOTE_BATTERY,Charges from surplus power and covers shortfalls before a generator starts.,Laadt op met overschot en vangt tekorten op voordat een generator start.
+SEL_NOTE_FIELD,Grows food by day while there is water in stock. Walkers trample it.,Levert overdag voedsel zolang er water is. Lopers vertrappen het.
+SEL_NOTE_FARMHOUSE,Produces food and makes nearby fields 25% more productive.,Levert voedsel en maakt akkers in de buurt 25% productiever.
+SEL_NOTE_HAND_PUMP,Slow but needs no power.,"Langzaam, maar werkt zonder stroom."
+SEL_NOTE_WATER_PUMP,Fast groundwater pump. Stops without power.,Snelle grondwaterpomp. Stopt zonder stroom.
+SEL_NOTE_WATER_TOWER,Adds 300 to the water you can store.,Je kunt 300 water meer opslaan.
+SEL_NOTE_TENT,Beds for 4 survivors.,Bedden voor 4 overlevenden.
+SEL_NOTE_WAREHOUSE,"Adds 400 materials, 200 food, 3,000 ammo and 300 L fuel to storage.","Geeft 400 materiaal, 200 voedsel, 3.000 munitie en 300 L brandstof extra opslag."
+RES_FOOD,Food,Voedsel
+RES_WATER,Water,Water
+RES_SURVIVORS,Survivors,Overlevenden
+RES_MORALE,Morale,Moreel
+UNIT_PER_HOUR,/h,/u
+UNIT_KWH,kWh,kWh
+TIP_FOOD,Food: {v} of {cap}. {rate} an hour. Each survivor eats 1 a day.,Voedsel: {v} van {cap}. {rate} per uur. Iedere overlevende eet 1 per dag.
+TIP_WATER,Water: {v} of {cap}. {rate} an hour. Each survivor drinks 1.5 a day; fields use water too.,"Water: {v} van {cap}. {rate} per uur. Iedere overlevende drinkt 1,5 per dag; akkers gebruiken ook water."
+TIP_SURVIVORS,"{n} survivors, beds for {cap}, {idle} without work. Open the base panel with B.","{n} overlevenden, bedden voor {cap}, {idle} zonder werk. Open het basispaneel met B."
+TIP_MORALE,Morale {n} of 100. Below 30 work slows down; below 10 people leave. Open the base panel with B.,Moreel {n} van 100. Onder 30 gaat het werk trager; onder 10 vertrekken mensen. Open het basispaneel met B.
+TIP_STOCK,{name}: {v} of {cap} stored. Anything above that is lost.,"{name}: {v} van {cap} opgeslagen. Wat erboven komt, gaat verloren."
+MORALE_HIGH,High,Hoog
+MORALE_STEADY,Steady,Stabiel
+MORALE_SHAKY,Shaky,Wankel
+MORALE_LOW,Low,Laag
+MORALE_BREAKING,Breaking,Breekt
+BASE_TITLE,Base,Basis
+BASE_SURVIVORS,Survivors,Overlevenden
+BASE_HOUSING,Beds,Bedden
+BASE_IDLE,No work,Zonder werk
+BASE_MORALE,Morale,Moreel
+BASE_MORALE_NONE,Nothing is moving morale right now.,Op dit moment beïnvloedt niets het moreel.
+BASE_MORALE_SLOW,Work runs at 60% while morale is below 30.,Onder 30 moreel gaat het werk op 60%.
+BASE_PRIORITY,Job priority,Werkvolgorde
+BASE_PRIORITY_HINT,Jobs fill from the top down. Drag a row or use the arrows.,Banen worden van boven naar beneden gevuld. Sleep een rij of gebruik de pijlen.
+BASE_MOVE_UP,Move {name} up,{name} omhoog
+BASE_MOVE_DOWN,Move {name} down,{name} omlaag
+BASE_WORKERS,{n} at work,{n} aan het werk
+BASE_PEOPLE,People,Mensen
+BASE_EMPTY,Nobody here yet. Survivors arrive at dawn when there is food and room.,Nog niemand. Overlevenden komen bij zonsopgang als er voedsel en ruimte is.
+BASE_CLOSE_TOOLTIP,Close (B),Sluiten (B)
+BASE_OPEN_TOOLTIP,"Base: survivors, jobs and morale (B)","Basis: overlevenden, werk en moreel (B)"
+BASE_SHOW_JOB,Show {name}'s workplace,Toon de werkplek van {name}
+BASE_UNAVAILABLE,Survivors arrive in a later build.,Overlevenden komen in een latere versie.
+JOBCAT_DEFENCE,Defence,Verdediging
+JOBCAT_WATER,Water,Water
+JOBCAT_FOOD,Food,Voedsel
+JOBCAT_REPAIR,Repair crew,Reparatieploeg
+JOBCAT_DEFENCE_DESC,Gunners on MG towers,Schutters op MG-torens
+JOBCAT_WATER_DESC,Hand and water pumps,Hand- en waterpompen
+JOBCAT_FOOD_DESC,Fields and farmhouses,Akkers en boerderijen
+JOBCAT_REPAIR_DESC,One damaged cell each,Eén vak per persoon
+JOB_GUNNER,Gunner,Schutter
+JOB_FIELD_HAND,Field hand,Landarbeider
+JOB_FARMER,Farmer,Boer
+JOB_WATER_CARRIER,Water hauler,Waterhaler
+JOB_PUMP_OPERATOR,Pump operator,Pompbediener
+JOB_BUILDER,Builder,Bouwer
+JOB_IDLE,No job,Geen werk
+JOB_AT,"{job}, grid {x}-{y}","{job}, vak {x}-{y}"
+PWR_TITLE,Power,Stroom
+PWR_SOURCES,Production,Opwekking
+PWR_DEMAND,Demand,Verbruik
+PWR_SRC_WIND,Windmills,Windmolens
+PWR_SRC_GENERATOR,Generators,Generatoren
+PWR_SRC_BATTERY,Batteries,Accu’s
+PWR_RUNNING,{n} running,{n} draaien
+PWR_RUNNING_ONE,1 running,1 draait
+PWR_STANDBY,Standing by,Stand-by
+PWR_BUILT,{n} built,{n} gebouwd
+PWR_NONE,None built,Niet gebouwd
+PWR_CHARGING,Charging,Laadt op
+PWR_DISCHARGING,Discharging,Ontlaadt
+PWR_HOLDING,Holding,Stabiel
+PWR_BATTERY,Battery,Accu
+PWR_NO_BATTERY,No battery bank yet. Surplus wind power is lost.,Nog geen accubank. Overschot aan windstroom gaat verloren.
+PWR_WIND,Wind,Wind
+PWR_WIND_FROM,From the {dir},Uit het {dir}
+PWR_WIND_TOOLTIP,Wind strength and direction. Windmills give up to 8 kW in a strong wind.,Windkracht en -richting. Windmolens leveren tot 8 kW bij harde wind.
+WIND_CALM,Calm,Windstil
+WIND_LIGHT,Light breeze,Zwakke wind
+WIND_FRESH,Fresh breeze,Matige wind
+WIND_STRONG,Strong wind,Harde wind
+DIR_N,north,noorden
+DIR_NE,north-east,noordoosten
+DIR_E,east,oosten
+DIR_SE,south-east,zuidoosten
+DIR_S,south,zuiden
+DIR_SW,south-west,zuidwesten
+DIR_W,west,westen
+DIR_NW,north-west,noordwesten
+PWR_SWITCHBOARD,Switchboard,Schakelkast
+PWR_ORDER,"Wind first, then batteries, then generators.","Eerst wind, dan accu’s, dan generatoren."
+PWR_QUIET_NIGHTS,Quiet nights,Stille nachten
+PWR_QUIET_NIGHTS_TOOLTIP,"Generators never run at night. Less noise, fewer walkers, but searchlights and pumps may go dark.","Generatoren draaien ’s nachts nooit. Minder geluid en minder lopers, maar zoeklichten en pompen kunnen uitvallen."
+PWR_THRESHOLD,Start generators below,Generatoren starten onder
+PWR_THRESHOLD_TOOLTIP,Generators only start when the batteries drop below this level and there is a shortfall.,Generatoren starten pas als de accu’s onder dit niveau zakken en er een tekort is.
+PWR_PERCENT,{n}%,{n}%
+SEL_WORKERS,Workers,Werkers
+SEL_PRODUCTION,Output,Opbrengst
+SEL_STORED,Stored,Opgeslagen
+SEL_RATE_FOOD,{v} food an hour,{v} voedsel per uur
+SEL_RATE_WATER,{v} water an hour,{v} water per uur
+SEL_RATE_KW,{v} kW,{v} kW
+SEL_STORED_KWH,{v} kWh,{v} kWh
+SEL_STORED_UNITS,{v},{v}
+SEL_NO_GUNNER,No gunner,Geen schutter
+SEL_NO_GUNNER_NOTE,An unmanned tower doesn't fire. Move Defence up in the job priority (B) or take in more survivors.,Een onbemande toren vuurt niet. Zet Verdediging hoger in de werkvolgorde (B) of neem meer overlevenden op.
+SEL_UNSTAFFED,No workers,Geen werkers
+SEL_STAFFED,Staffed,Bemand
+SEL_UNDERSTAFFED,Short-handed,Onderbezet
+ALERT_ARRIVED_TITLE,{name} joined the base,{name} sluit zich aan
+ALERT_ARRIVED_BODY,Survivors: {n}. Beds: {cap}.,Overlevenden: {n}. Bedden: {cap}.
+ALERT_LEFT_TITLE,{name} left the base,{name} heeft de basis verlaten
+ALERT_DIED_TITLE,{name} is dead,{name} is dood
+ALERT_SHORTAGE_TITLE,Out of {name},{name} op
+ALERT_SHORTAGE_FOOD_TITLE,Out of food,Voedsel op
+ALERT_SHORTAGE_FOOD_BODY,Morale drops fast. Build fields or a farmhouse and staff them.,Het moreel zakt snel. Bouw akkers of een boerderij en zet er mensen op.
+ALERT_SHORTAGE_WATER_TITLE,Out of water,Water op
+ALERT_SHORTAGE_WATER_BODY,Morale drops fast and fields stop. Build a pump and staff it.,Het moreel zakt snel en akkers liggen stil. Bouw een pomp en zet er iemand op.
+ALERT_SHORTAGE_BODY,Morale drops while it lasts.,"Zolang dat duurt, zakt het moreel."
+SURVIVOR_LEFT_HUNGER,A full day without food.,Een hele dag zonder voedsel.
+SURVIVOR_LEFT_THIRST,A full day without water.,Een hele dag zonder water.
+SURVIVOR_LEFT_MORALE,Morale broke.,Het moreel was op.
+DEATH_TOWER_LOST,Killed when their MG tower fell.,Omgekomen toen de MG-toren viel.
+DEATH_BUILDING_LOST,Killed when their workplace was destroyed.,Omgekomen toen de werkplek werd vernietigd.
+MORALE_FOOD_OK,Food for more than a day,Voedsel voor meer dan een dag
+MORALE_WATER_OK,Water for more than a day,Water voor meer dan een dag
+MORALE_POWERED,The base has power,De basis heeft stroom
+MORALE_HOUSED,A bed for everyone,Een bed voor iedereen
+MORALE_SLEEPING_OUTSIDE,Sleeping outside,Buiten slapen
+MORALE_FOOD_SHORT,No food,Geen voedsel
+MORALE_WATER_SHORT,No water,Geen water
+MORALE_DEATHS,Recent deaths,Recente doden
+MORALE_BREACHES,Walls breached,Muren doorbroken
+ERR_FOOTPRINT_BLOCKED,"Not enough room. Every cell must be open, dry ground.","Te weinig ruimte. Elk vak moet open, droge grond zijn."
+TIP_SIZE,{w}×{h} cells,{w}×{h} vakken
+TIP_POWER_USE,Uses {n} kW,Verbruikt {n} kW
+HUD_KILLED_N,{n} down,{n} neergehaald
+SEL_STORED_OF,{v} of {cap},{v} van {cap}
+SEL_RATE_KW_GEN,{v} kW,{v} kW
+NOISE_SRC_WINDMILL,Windmills,Windmolens
