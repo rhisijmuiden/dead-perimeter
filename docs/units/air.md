@@ -204,6 +204,20 @@ Drones are the quiet side of the air wing. They are what the player uses when th
 
 ---
 
+### 4.6 Patrol mode: 24/7 drone watch
+*Requested by Reinder (2026-12-13).*
+
+- Every recon drone (Gnat, Kestrel, Harrier-UAV) can be put on **Patrol**: draw a route or area once in the Drone Operator Room, switch it on, and the drones fly it around the clock.
+- **Automatic shift change:** the operator room swaps drones that need to recharge or refuel, so a patrol stays covered 24/7 as long as you have enough drones and operators on the patrol. A gap in coverage shows on the map.
+- **Spot → report → track:** when a patrol drone spots a horde it automatically
+  1. sends a radio report with an alert ("Horde, ~1,800, sector D4, moving north-east"),
+  2. breaks off its route and **shadows the horde** (stays on it as spotter and keeps its marker live on the map),
+  3. hands back to the route when the horde is destroyed, lost or you release it.
+- **The player decides what happens next.** The report gives quick-action buttons: fire artillery, fire an MLRS precision strike, send the Hornet or call the Spectre, or just keep watching. The fire missions themselves are handled in the artillery design (`docs/units/artillery.md`), including the optional Overwatch mode.
+- A shadowing drone counts as a **spotter** for every fire mission: artillery, MLRS, airstrikes, the Spectre.
+- **Patrol rules** per patrol (set once): day only / night only / always · ignore groups smaller than X · thermal camera at night (needs research) · how many drones may break off to shadow at once.
+- Quiet by design: Gnat and Kestrel are low noise, so a 24/7 patrol does not raise the base's Noise Level.
+
 ## 5. Fixed-wing / jets
 
 ### 5.1 High Command airstrike: "Fast Air"
