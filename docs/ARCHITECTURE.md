@@ -800,3 +800,99 @@ bodies: int               # visible bodies (debug/perf)
   three new nodes.
 - Base panel: housing breakdown (post/bunker, tents, barracks).
 - All text EN + NL.
+
+## Contract changes (3c, C++)
+
+Deviations and clarifications from implementing the step 3c contract. UI code can rely on these.
+Numbers live in `src/core/game.h` (step 3c block); HQ, supplies and bodies are in `src/core/game_hq.cpp`,
+barracks/housing in `game_economy.cpp`, the research nodes and the whole-wall upgrade in `game_research.cpp`.
+
+- **Research tree** now has 17 nodes, in this order: `wall_t2 … wall_t7`, `reinforced_gates`, **`hq_bunker`**,
+  `mg_drill`, `searchlight_optics`, `fast_traverse`, **`barracks`**, `groundwater_pumps`, `battery_banks`,
+  **`self_sufficiency`**, `irrigation`, `large_storage`. `irrigation` has **two** prerequisites:
+  `get_research_tree()` gives `requires: ["groundwater_pumps", "self_sufficiency"]` (the 3b note "at most one id" no
+  longer holds; every other node still has 0 or 1). It is `available` only when both are done. `queue_research`
+  queues every missing prerequisite in tree order (`irrigation` from scratch queues 3 nodes, all or nothing);
+  `dequeue_research` of either prerequisite also drops `irrigation`. `unlocks` of `self_sufficiency` is
+  `["field", "farmhouse"]`, of `barracks` `["barracks"]`. Core: `ResearchInfo::prereq2`, `unlocks` is a
+  comma-separated string.
+- **Locks:** `field` and `farmhouse` give `ERR_NOT_RESEARCHED` / `requires: "self_sufficiency"`; `barracks` gives
+  `requires: "barracks"`. Fields built before (tests) keep producing.
+- **HQ bunker (`preview_hq(anchor)` / `upgrade_hq(anchor)`):** `preview_hq` returns `{valid, cost: 300, cells,
+  reason}` plus `requires: "hq_bunker"` for `ERR_NOT_RESEARCHED`. `cells` = the 16 footprint cells whenever the
+  anchor is within 4 cells of the map (else empty), also when invalid, for the ghost. Reason order: `ERR_GAME_OVER`,
+  **`ERR_HQ_ALREADY`** (new key: already building or built), `ERR_NOT_RESEARCHED`, **`ERR_HQ_MUST_COVER_POST`** (new
+  key: the 4x4 does not contain all four post cells, i.e. anchor not in `post - 2 … post` on both axes),
+  `ERR_FOOTPRINT_BLOCKED` (one of the 12 new cells off the map, water/house or occupied; forest is fine, trees are
+  cleared), `ERR_NO_MATERIALS`. Paid at order.
+- **Construction (stage 1):** the post and the 12 site cells are **one structure with one HP pool**: at order the
+  post's `max_hp` and `hp` grow by 400 (1500 → 1900 undamaged). Every footprint cell reports `structure:
+  "command_post"`, `stage: 1`, `origin` = anchor, `size` = (4, 4), the pool's `hp`/`max_hp`, and
+  **`construction_site: true`** on the 12 site cells (false on the 4 post cells). Site cells block, are attacked like
+  the post and auto-repaired like it; the pool reaching 0 is `GAME_OVER_COMMAND_POST_LOST` as before. Progress is
+  6 in-game hours (`get_state.hq.progress`, also `progress` in `get_cell_info` of the post). The post keeps housing 4
+  and has no research slots until done. Building by day makes construction noise once (like placing).
+- **Completion (stage 2):** `hq_completed()` fires; max HP 4000 with the HP **fraction of the 1900 pool** kept;
+  `get_command_post_cell()` becomes the **bunker anchor** (top-left of the 4x4; before that it stays the 2x2 post,
+  also during construction); `get_cell_info` of the bunker: `structure: "command_post"`, `stage: 2`, `jobs: 4`,
+  `housing: 8`. `get_state.hq.anchor` is `(-1, -1)` before `upgrade_hq`. The command post can't be demolished in any
+  stage (`demolish` returns false on every footprint cell).
+- **Bunker research slots:** category `research`, 4 slots, filled like tent slots (nearest the command post first, so
+  the bunker comes before tents). The bunker works its own node like a tent (`get_state.research[].tent` = bunker
+  anchor). Researchers in it are hidden at night and die only with the bunker (= game over).
+- **Survivor paths:** the friendly field's door is the first walkable cell around the **whole footprint** (post 2x2,
+  site/bunker 4x4): south side west to east, then east and west (bottom up), north, corners. Idle loitering, the
+  repair crew's waiting spot and new arrivals moved south with the bigger footprint.
+- **Housing:** `survivors_max_housing` = post 4 (bunker 8) + 4 per tent + 8 per barracks. Sleepers fill tents and
+  barracks **in structure order** (4 / 8 each), the rest sleep in the post/bunker. A barracks destroyed at night kills
+  the sleepers inside (like a tent). `get_cell_info` adds `housing: int` for the command post (4 or 8), tents (4) and
+  barracks (8). **New `get_state.housing = {post, tents, barracks}`** (beds per part) for the Base panel breakdown.
+- **Barracks:** 3x2, 120, 400 HP, blocks and is attacked like other buildings, a power consumer (attaches to
+  poles like a water pump) drawing 2 kW at night only (lights); it is not a job building. Unpowered barracks still house 8.
+- **Supplies, timing:** touchdown at **10:00** every day (day 1 included). The helicopter enters the map **20 s
+  (x1) before touchdown, ≈ 09:25**; `supply_inbound(eta_seconds)` fires at **09:30** with the game seconds left to
+  touchdown (≈ 17 s, = real seconds at x1), so the helicopter is already on its way when the alert shows. Goods are
+  added **at touchdown**; `supply_delivered(food, ammo, fuel)` reports what was actually added after the caps (0 when
+  a stock is full; nothing is ever cut). Then 20 s on the ground and 20 s outbound (gone ≈ 11:10). Times are game
+  seconds, so x3 speed shortens the real window to 20 s.
+- **Supplies, noise:** `noise_sources` contains **`{kind: "helicopter", amount: 40}`** for exactly the 60 s of the
+  flight (inbound, ground, outbound). The helicopter is also an attractor: walkers within 25 m of it jog.
+- **Supplies, landing:** helipad (bunker) → bunker centre (roof). Else the landing zone: the nearest 3x3 of grass,
+  sand or road with no structure (no forest/trees, water, houses), centre within 20 cells (Euclidean) of the post
+  centre. None: a crate is dropped on the post (the helicopter hovers 8 m up). The choice is made when the flight
+  starts. **`get_state.supply`:** `next: "10:00"` (always), `eta_hours` (in-game hours to the next touchdown; while
+  inbound the time left), `inbound` (true from 09:25 until the helicopter has left, i.e. also on the ground and
+  outbound), `landing` (Vector3 on the terrain: of the flight under way, otherwise where the next one would land now;
+  for the helipad it is the ground under the bunker centre, the roof is ~4 m above).
+- **`debug_supply_now()`** (debug builds only): adds the goods **at once** (`supply_delivered` right away) and, if no
+  flight is under way, starts a show flight (inbound/ground/outbound with the noise) that brings nothing more. The
+  10:00 delivery still comes. Core: `Game::debug_supply_now()`.
+- **Whole-wall upgrade (`preview_upgrade_loop(cell, tier := -1)` / `upgrade_loop(cell, tier := -1)`):** same
+  dictionary as `preview_upgrade`. `cell` must be a wall, gate or wall-mounted MG cell (else empty, `valid: false`,
+  `reason: ""`). Connectivity is 8-neighbour through walls of **any tier**, gates and wall-mounted MGs; only walls
+  with a lower tier than the target that are not already queued are selected. Order: depth first from `cell`,
+  orthogonal neighbours first, so the cells run along the wall from `cell` (jumps only where it passes gates/MGs or
+  branches). Cap 4096 selected cells. `cost = ceil(0.9 × sum of the per-cell differences)`; each queued cell records
+  its share (floor 90 %, the rounding rest on the first cells), so removing a queued cell refunds its discounted
+  share and all shares add up to the price. Reasons as `preview_upgrade`.
+- **Bodies:** every killed walker (MG kill or any other `Horde::kill`) leaves a body and a decal. Ages run on game
+  seconds (`step(dt)` is already scaled), so they freeze while paused and go 3x faster at x3. Lifetime 30–60 s from a
+  hash per body (not the game RNG, so bodies never change horde spawns or hit rolls); it sinks 0.5 m over its last
+  5 s. Decals: 120 s, alpha fades linearly. Ring buffers of 600 / 400: once full the oldest slot is reused even if
+  still visible. `get_state.bodies` = bodies currently visible. Core: `Game::bodies()`, `Game::decals()` (inactive
+  slots have `active == false`), `Body::sink()`, `Decal::alpha()`, `Game::body_count()`; kills reach the game through
+  `Horde::killed` (drained at the start and end of every substep).
+- **Signals:** `hq_completed()`, `supply_inbound(eta_seconds: float)`, `supply_delivered(food: float, ammo: int,
+  fuel: float)`.
+- **New i18n keys emitted by C++:** `ERR_HQ_ALREADY`, `ERR_HQ_MUST_COVER_POST`; `"helicopter"` as a noise source
+  kind; research ids `hq_bunker`, `barracks`, `self_sufficiency` (`RESEARCH_<ID>` keys built by the UI); structure
+  kind `"barracks"`.
+- **Render (placeholders, `dp_world_render.cpp`, section "step 3c placeholders" at the end):**
+  `make_command_post_visual` (stage 0 post, stage 1 post + slab + walls scaled by progress + crane, stage 2 concrete
+  block with door, sandbags, antenna and an H helipad 4 m up), `make_barracks_visual` (olive hut, windows lit at
+  night), `build_supply_heli`/`update_supply_heli` (box helicopter, spinning main and tail rotor, flies
+  `Game::supply_flight()`: `x, y, alt, yaw`, `alt` above the landing point's ground (+4 m on the helipad); a crate box
+  on the ground while it is there unless on the helipad), `build_bodies`/`update_bodies` (bodies: the walker mesh and
+  shader lying face down along its heading, same clothes/skin data, sinking; decals: flat alpha quads with the soft
+  puff texture). `StructVisual::stage` rebuilds the command post visual on each stage change. DesignPiet replaces
+  these functions; nothing else depends on their insides.

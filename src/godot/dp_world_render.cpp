@@ -786,6 +786,8 @@ void DPWorld::build_static_world() {
 	walk_prev_.clear();
 	walk_rate_.clear();
 	tracers_mm_.double_buffer = true;
+	build_bodies(); // step 3c placeholders (end of file)
+	build_supply_heli();
 }
 
 void DPWorld::build_terrain_mesh() {
@@ -1357,6 +1359,7 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 	v.on_wall = s.on_wall;
 	v.rot = s.rotation;
 	v.tier = s.on_wall ? s.tier : 0;
+	v.stage = s.stage;
 	if (s.kind == dp::Kind::Wall || s.kind == dp::Kind::None) {
 		return v; // walls are batched
 	}
@@ -1855,26 +1858,12 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 			add_mesh(root, box(Vector3(0.12f, 0.08f, 0.04f), v.led_mat), Vector3(0.4f, 1.0f, 0.47f));
 			break;
 		}
-		case dp::Kind::CommandPost: {
-			add_mesh(root, box(Vector3(3.4f, 0.3f, 3.4f), m_concrete_), Vector3(0, 0.15f, 0));
-			add_mesh(root, box(Vector3(3.0f, 2.4f, 2.6f), m_olive_), Vector3(0, 1.5f, 0));
-			add_mesh(root, box(Vector3(3.3f, 0.15f, 2.9f), m_dark_metal_), Vector3(0, 2.78f, 0));
-			add_mesh(root, box(Vector3(0.9f, 1.8f, 0.06f), m_dark_metal_), Vector3(0.6f, 1.2f, 1.31f)); // door
-			add_mesh(root, cylinder(0.03f, 0.05f, 6.0f, m_dark_metal_, 6), Vector3(-1.2f, 5.8f, -1.0f)); // antenna
-			// Sandbags at the corners.
-			for (int i = 0; i < 4; ++i) {
-				const float sx = (i & 1) ? 1.55f : -1.55f, sz = (i & 2) ? 1.55f : -1.55f;
-				add_mesh(root, box(Vector3(0.8f, 0.5f, 0.4f), m_sandbag_), Vector3(sx, 0.55f, sz), Vector3(0, (i & 1) ? 0.7f : -0.7f, 0));
-			}
-			v.lamp = memnew(OmniLight3D);
-			v.lamp->set_color(C_SODIUM);
-			v.lamp->set_param(Light3D::PARAM_RANGE, 26.0f);
-			v.lamp->set_param(Light3D::PARAM_ENERGY, 2.6f);
-			v.lamp->set_position(Vector3(0, 3.6f, 1.6f));
-			v.lamp->set_visible(false);
-			root->add_child(v.lamp);
+		case dp::Kind::CommandPost:
+			make_command_post_visual(v, root, s); // stage-aware (3c), end of file
 			break;
-		}
+		case dp::Kind::Barracks:
+			make_barracks_visual(v, root, s);
+			break;
 		default:
 			break;
 	}
@@ -1892,7 +1881,8 @@ void DPWorld::rebuild_structure_visuals() {
 	for (size_t i = 0; i < n; ++i) {
 		const dp::Structure &s = game_.structures[i];
 		StructVisual &v = visuals_[i];
-		if (v.kind == s.kind && v.x == s.x && v.y == s.y && v.on_wall == s.on_wall && v.rot == s.rotation && v.tier == (s.on_wall ? s.tier : 0)) {
+		if (v.kind == s.kind && v.x == s.x && v.y == s.y && v.on_wall == s.on_wall && v.rot == s.rotation && v.tier == (s.on_wall ? s.tier : 0) &&
+				v.stage == s.stage) {
 			continue;
 		}
 		if (v.root) {
@@ -1948,6 +1938,8 @@ void DPWorld::sync_visuals(float real_dt) {
 	update_zombies(real_dt);
 	update_survivors(real_dt);
 	update_tracers(real_dt);
+	update_supply_heli(real_dt);
+	update_bodies();
 	update_lighting();
 	stat_sync_usec_ = Time::get_singleton()->get_ticks_usec() - t0;
 }
@@ -2081,6 +2073,19 @@ void DPWorld::update_structures(float real_dt) {
 			case dp::Kind::CommandPost:
 				if (v.lamp->is_visible() != night) {
 					v.lamp->set_visible(night);
+				}
+				if (v.site_forms) {
+					// Construction: the bunker walls rise with progress (placeholder).
+					const float pr = game_.hq_progress();
+					if (std::fabs(pr - v.site_progress) > 0.005f) {
+						v.site_progress = pr;
+						v.site_forms->set_scale(Vector3(1.0f, std::max(0.05f, pr), 1.0f));
+					}
+				}
+				break;
+			case dp::Kind::Barracks:
+				if (v.glow && v.glow->is_visible() != night) {
+					v.glow->set_visible(night);
 				}
 				break;
 			default:
@@ -2261,6 +2266,234 @@ void DPWorld::update_lighting() {
 		m_survivor_->set_shader_parameter("night", 1.0f - f);
 	}
 	env_->set_fog_light_color(sky);
+}
+
+// ---------------------------------------------------------------- step 3c placeholders
+// Minimal looks for the HQ bunker (and its construction site), barracks, supply helicopter, bodies
+// and blood decals, so slice 3c is playable and testable. DesignPiet replaces these functions with
+// the real models; nothing else depends on their insides.
+
+namespace {
+
+// Walker clothes colour from its look seed (same as update_zombies, so a body matches its walker).
+Color walker_clothes(uint32_t look) {
+	static const uint32_t CLOTHES[6] = { 0x4E4A3E, 0x3C4148, 0x5A4636, 0x46503C, 0x5E5A52, 0x3A3030 };
+	const float shade = 0.75f + 0.45f * hash01(look);
+	const Color c = hex(CLOTHES[look % 6]);
+	return Color(c.r * shade, c.g * shade, c.b * shade, 1.0f);
+}
+
+// Row-major 3x4 transform from a basis and an origin (MultiMesh buffer layout).
+void put_basis(float *p, const Basis &b, const Vector3 &o) {
+	for (int r = 0; r < 3; ++r) {
+		p[r * 4 + 0] = b.rows[r][0];
+		p[r * 4 + 1] = b.rows[r][1];
+		p[r * 4 + 2] = b.rows[r][2];
+		p[r * 4 + 3] = o[r];
+	}
+}
+
+constexpr float BUNKER_HEIGHT = 4.0f; // roof (helipad) height of the placeholder bunker
+
+} // namespace
+
+void DPWorld::make_command_post_visual(StructVisual &v, Node3D *root, const dp::Structure &s) {
+	// The 2x2 post body (step 2 look), centred on `parent`.
+	auto post_body = [&](Node3D *parent) {
+		add_mesh(parent, box(Vector3(3.4f, 0.3f, 3.4f), m_concrete_), Vector3(0, 0.15f, 0));
+		add_mesh(parent, box(Vector3(3.0f, 2.4f, 2.6f), m_olive_), Vector3(0, 1.5f, 0));
+		add_mesh(parent, box(Vector3(3.3f, 0.15f, 2.9f), m_dark_metal_), Vector3(0, 2.78f, 0));
+		add_mesh(parent, box(Vector3(0.9f, 1.8f, 0.06f), m_dark_metal_), Vector3(0.6f, 1.2f, 1.31f)); // door
+		add_mesh(parent, cylinder(0.03f, 0.05f, 6.0f, m_dark_metal_, 6), Vector3(-1.2f, 5.8f, -1.0f)); // antenna
+		for (int i = 0; i < 4; ++i) { // sandbags at the corners
+			const float sx = (i & 1) ? 1.55f : -1.55f, sz = (i & 2) ? 1.55f : -1.55f;
+			add_mesh(parent, box(Vector3(0.8f, 0.5f, 0.4f), m_sandbag_), Vector3(sx, 0.55f, sz), Vector3(0, (i & 1) ? 0.7f : -0.7f, 0));
+		}
+	};
+	const float half = static_cast<float>(s.w) * dp::CELL * 0.5f;
+	Vector3 lamp_pos(0, 3.6f, 1.6f);
+	if (s.stage == 0) {
+		post_body(root);
+	} else if (s.stage == 1) {
+		// Post where it stands, plus the construction site over the rest of the 4x4: a slab, walls
+		// that rise with progress (update_structures scales `site_forms`) and a crane mast.
+		const dp::CellPos pc = game_.hq_post_cell();
+		const dp::Vec2 c = s.center();
+		Node3D *post = memnew(Node3D);
+		post->set_position(Vector3((static_cast<float>(pc.x) + 1.0f) * dp::CELL - c.x, 0, (static_cast<float>(pc.y) + 1.0f) * dp::CELL - c.y));
+		root->add_child(post);
+		post_body(post);
+		add_mesh(root, box(Vector3(half * 2.0f, 0.2f, half * 2.0f), m_concrete_), Vector3(0, 0.1f, 0));
+		v.site_forms = memnew(Node3D);
+		root->add_child(v.site_forms);
+		const float t = 0.35f; // wall thickness
+		const Ref<BoxMesh> wall_x = box(Vector3(half * 2.0f - 0.2f, BUNKER_HEIGHT, t), m_concrete_);
+		const Ref<BoxMesh> wall_z = box(Vector3(t, BUNKER_HEIGHT, half * 2.0f - 0.2f), m_concrete_);
+		add_mesh(v.site_forms, wall_x, Vector3(0, BUNKER_HEIGHT * 0.5f, -half + 0.3f));
+		add_mesh(v.site_forms, wall_x, Vector3(0, BUNKER_HEIGHT * 0.5f, half - 0.3f));
+		add_mesh(v.site_forms, wall_z, Vector3(-half + 0.3f, BUNKER_HEIGHT * 0.5f, 0));
+		add_mesh(v.site_forms, wall_z, Vector3(half - 0.3f, BUNKER_HEIGHT * 0.5f, 0));
+		v.site_progress = -1.0f;
+		const Ref<StandardMaterial3D> crane = make_mat(hex(0xD9A62B), 0.6f, 0.3f);
+		add_mesh(root, box(Vector3(0.4f, 11.0f, 0.4f), crane), Vector3(-half + 0.5f, 5.5f, -half + 0.5f));
+		add_mesh(root, box(Vector3(half * 2.0f, 0.3f, 0.3f), crane), Vector3(0.0f, 11.0f, -half + 0.5f));
+	} else {
+		// Bunker: low concrete block, sandbagged entrance south (+Z), antenna, roof helipad.
+		add_mesh(root, box(Vector3(half * 2.0f - 0.2f, BUNKER_HEIGHT, half * 2.0f - 0.2f), m_concrete_), Vector3(0, BUNKER_HEIGHT * 0.5f, 0));
+		add_mesh(root, box(Vector3(1.4f, 2.0f, 0.08f), m_dark_metal_), Vector3(0, 1.0f, half - 0.06f)); // door
+		for (int i = -1; i <= 1; i += 2) {
+			add_mesh(root, box(Vector3(0.6f, 0.9f, 1.4f), m_sandbag_), Vector3(i * 1.2f, 0.45f, half + 0.5f));
+		}
+		add_mesh(root, cylinder(0.04f, 0.06f, 7.0f, m_dark_metal_, 6), Vector3(-half + 0.6f, BUNKER_HEIGHT + 3.5f, -half + 0.6f));
+		add_mesh(root, cylinder(2.6f, 2.6f, 0.05f, m_dark_metal_, 24), Vector3(0, BUNKER_HEIGHT + 0.03f, 0)); // helipad
+		add_mesh(root, box(Vector3(0.3f, 0.02f, 2.2f), m_white_), Vector3(-0.6f, BUNKER_HEIGHT + 0.07f, 0)); // H
+		add_mesh(root, box(Vector3(0.3f, 0.02f, 2.2f), m_white_), Vector3(0.6f, BUNKER_HEIGHT + 0.07f, 0));
+		add_mesh(root, box(Vector3(1.2f, 0.02f, 0.3f), m_white_), Vector3(0, BUNKER_HEIGHT + 0.07f, 0));
+		lamp_pos = Vector3(0, BUNKER_HEIGHT + 1.0f, half + 0.6f);
+	}
+	v.lamp = memnew(OmniLight3D);
+	v.lamp->set_color(C_SODIUM);
+	v.lamp->set_param(Light3D::PARAM_RANGE, 26.0f);
+	v.lamp->set_param(Light3D::PARAM_ENERGY, 2.6f);
+	v.lamp->set_position(lamp_pos);
+	v.lamp->set_visible(false);
+	root->add_child(v.lamp);
+}
+
+void DPWorld::make_barracks_visual(StructVisual &v, Node3D *root, const dp::Structure &s) {
+	// Long olive prefab hut along the long side of the footprint, door and windows lit at night.
+	const float lx = static_cast<float>(s.w) * dp::CELL - 0.4f, lz = static_cast<float>(s.h) * dp::CELL - 0.4f;
+	add_mesh(root, box(Vector3(lx + 0.2f, 0.2f, lz + 0.2f), m_concrete_), Vector3(0, 0.1f, 0));
+	add_mesh(root, box(Vector3(lx, 2.4f, lz), m_olive_), Vector3(0, 1.4f, 0));
+	add_mesh(root, box(Vector3(lx + 0.3f, 0.12f, lz + 0.3f), m_tin_), Vector3(0, 2.66f, 0));
+	v.glow = memnew(Node3D);
+	root->add_child(v.glow);
+	const bool long_x = s.w >= s.h;
+	for (int i = -1; i <= 1; ++i) {
+		const Vector3 p = long_x ? Vector3(i * lx * 0.3f, 1.6f, lz * 0.5f + 0.02f) : Vector3(lx * 0.5f + 0.02f, 1.6f, i * lz * 0.3f);
+		add_mesh(v.glow, box(long_x ? Vector3(0.6f, 0.4f, 0.04f) : Vector3(0.04f, 0.4f, 0.6f), m_lamp_glow_), p);
+	}
+	v.glow->set_visible(false);
+}
+
+void DPWorld::build_supply_heli() {
+	// Medium transport helicopter placeholder: fuselage, tail boom, skids, main + tail rotor.
+	heli_ = memnew(Node3D);
+	heli_->set_name("SupplyHelicopter");
+	content_->add_child(heli_);
+	const Ref<StandardMaterial3D> body = make_mat(hex(0x3F4630), 0.7f, 0.2f);
+	add_mesh(heli_, box(Vector3(2.0f, 2.0f, 5.0f), body), Vector3(0, 1.6f, 0));
+	add_mesh(heli_, box(Vector3(0.5f, 0.6f, 5.0f), body), Vector3(0, 2.1f, 4.5f)); // tail boom (+Z = back)
+	add_mesh(heli_, box(Vector3(0.12f, 1.4f, 1.0f), body), Vector3(0, 2.7f, 6.8f)); // fin
+	for (int i = -1; i <= 1; i += 2) {
+		add_mesh(heli_, box(Vector3(0.1f, 0.1f, 4.2f), m_dark_metal_), Vector3(i * 1.1f, 0.05f, 0)); // skids
+		add_mesh(heli_, box(Vector3(0.08f, 0.6f, 0.08f), m_dark_metal_), Vector3(i * 1.1f, 0.35f, -1.0f));
+		add_mesh(heli_, box(Vector3(0.08f, 0.6f, 0.08f), m_dark_metal_), Vector3(i * 1.1f, 0.35f, 1.0f));
+	}
+	heli_rotor_ = memnew(Node3D);
+	heli_rotor_->set_position(Vector3(0, 2.8f, 0));
+	heli_->add_child(heli_rotor_);
+	add_mesh(heli_rotor_, box(Vector3(0.3f, 0.05f, 11.0f), m_dark_metal_), Vector3());
+	add_mesh(heli_rotor_, box(Vector3(11.0f, 0.05f, 0.3f), m_dark_metal_), Vector3());
+	heli_tail_rotor_ = memnew(Node3D);
+	heli_tail_rotor_->set_position(Vector3(0.2f, 2.7f, 7.0f));
+	heli_->add_child(heli_tail_rotor_);
+	add_mesh(heli_tail_rotor_, box(Vector3(0.04f, 1.6f, 0.15f), m_dark_metal_), Vector3());
+	// The crate / pallet it sets down (shown on the ground while the helicopter is there).
+	heli_crate_ = add_mesh(content_, box(Vector3(1.4f, 0.9f, 1.4f), m_wood_), Vector3());
+	heli_crate_->set_visible(false);
+	heli_->set_visible(false);
+	heli_spin_ = 0.0f;
+}
+
+void DPWorld::update_supply_heli(float real_dt) {
+	if (!heli_) {
+		return;
+	}
+	const dp::SupplyFlight &f = game_.supply_flight();
+	const bool show = f.phase > 0;
+	if (heli_->is_visible() != show) {
+		heli_->set_visible(show);
+	}
+	const bool crate = show && f.phase >= 2 && !f.on_helipad;
+	if (heli_crate_->is_visible() != crate) {
+		heli_crate_->set_visible(crate);
+	}
+	if (!show) {
+		return;
+	}
+	const float roof = f.on_helipad ? BUNKER_HEIGHT : 0.0f;
+	const float base = ground(f.landing.x, f.landing.y) + roof;
+	heli_->set_position(Vector3(f.x, base + f.alt, f.y));
+	heli_->set_rotation(Vector3(0, f.yaw, 0)); // nose = -Z
+	heli_spin_ = std::fmod(heli_spin_ + real_dt * static_cast<float>(time_scale_) * 24.0f, 2.0f * dp::PI);
+	heli_rotor_->set_rotation(Vector3(0, heli_spin_, 0));
+	heli_tail_rotor_->set_rotation(Vector3(heli_spin_ * 1.7f, 0, 0));
+	if (crate) {
+		const float off = f.crate ? 0.0f : 3.2f; // beside the skids in a landing zone, on the post for a drop
+		heli_crate_->set_position(world_pos(f.landing.x + off, f.landing.y, f.crate ? 2.8f + 0.45f : 0.45f));
+	}
+}
+
+void DPWorld::build_bodies() {
+	if (m_decal_.is_null()) {
+		m_decal_ = make_mat(hex(0x3A0A08), 1.0f);
+		m_decal_->set_transparency(BaseMaterial3D::TRANSPARENCY_ALPHA);
+		m_decal_->set_texture(BaseMaterial3D::TEXTURE_ALBEDO, make_puff_texture());
+		m_decal_->set_flag(BaseMaterial3D::FLAG_ALBEDO_FROM_VERTEX_COLOR, true);
+		m_decal_->set_depth_draw_mode(BaseMaterial3D::DEPTH_DRAW_DISABLED);
+	}
+	// Bodies: the walker mesh and shader (clothes and skin from the same look data), no shadows.
+	bodies_mm_.init(content_, walker_mesh_, true, false, dp::BODY_MAX, false, true);
+	Ref<PlaneMesh> quad;
+	quad.instantiate();
+	quad->set_size(Vector2(1.0f, 1.0f));
+	quad->set_material(m_decal_);
+	decals_mm_.init(content_, quad, true, false, dp::DECAL_MAX, false, false);
+}
+
+void DPWorld::update_bodies() {
+	if (!bodies_mm_.inst) {
+		return;
+	}
+	// Lying flat: the walker's up axis (+Y) turned to point along its heading (face down), then
+	// lowered so the torso rests on the ground; it sinks over the last BODY_SINK_S seconds.
+	const std::vector<dp::Body> &bodies = game_.bodies();
+	float *p = bodies_mm_.begin(static_cast<int>(bodies.size()));
+	const int st = bodies_mm_.stride();
+	int k = 0;
+	const Basis lie = Basis(Vector3(1, 0, 0), -dp::PI * 0.5f);
+	for (const dp::Body &b : bodies) {
+		if (!b.active) {
+			continue;
+		}
+		float *q = p + k * st;
+		const Basis basis = Basis(Vector3(0, 1, 0), b.yaw) * lie;
+		put_basis(q, basis, world_pos(b.x, b.y, 0.14f - 0.5f * b.sink()));
+		put_color(q, walker_clothes(b.look));
+		q[16] = 0.0f;
+		q[17] = 0.0f;
+		q[18] = hash01(b.look * 2246822519u + 7u);
+		q[19] = 0.0f;
+		++k;
+	}
+	bodies_mm_.count = k;
+	bodies_mm_.end();
+	const std::vector<dp::Decal> &decals = game_.decals();
+	float *dq = decals_mm_.begin(static_cast<int>(decals.size()));
+	const int ds = decals_mm_.stride();
+	k = 0;
+	for (const dp::Decal &d : decals) {
+		if (!d.active) {
+			continue;
+		}
+		float *q = dq + k * ds;
+		put_yaw(q, d.yaw, Vector3(d.size * 1.6f, 1.0f, d.size), world_pos(d.x, d.y, 0.04f));
+		put_color(q, Color(1, 1, 1, 0.85f * d.alpha()));
+		++k;
+	}
+	decals_mm_.count = k;
+	decals_mm_.end();
 }
 
 } // namespace godot

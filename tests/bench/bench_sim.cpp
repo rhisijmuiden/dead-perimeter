@@ -181,6 +181,7 @@ void build_economy_base(Game &g) {
 	g.materials = 1000000;
 	g.complete_research_now("battery_banks"); // step 3b: batteries and water pumps are locked at the start
 	g.complete_research_now("groundwater_pumps");
+	g.complete_research_now("self_sufficiency"); // step 3c: fields and farmhouses are locked at the start
 	const CellPos cp = g.command_post_cell();
 	const int r = 18;
 	const int x0 = cp.x - r, x1 = cp.x + r + 1, y0 = cp.y - r, y1 = cp.y + r + 1;

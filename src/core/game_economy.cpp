@@ -107,8 +107,11 @@ int Game::add_survivor() {
 		}
 	}
 	sv.portrait = static_cast<uint32_t>(econ_rng_.next() & 0x7FFFFFFFu);
-	// Arrive at the first gate if there is one, else just south of the command post.
-	Vec2 p = Vec2{ (static_cast<float>(cp_cell_.x) + 1.0f) * CELL, (static_cast<float>(cp_cell_.y) + 2.0f) * CELL + 2.0f };
+	// Arrive at the first gate if there is one, else just south of the command post (2 m off its
+	// south edge; the bunker is bigger).
+	const Vec2 cpc = cp_center();
+	const float cp_half_h = cp_idx_ >= 0 ? static_cast<float>(structures[static_cast<size_t>(cp_idx_)].h) * CELL * 0.5f : CELL;
+	Vec2 p = Vec2{ cpc.x, cpc.y + cp_half_h + 2.0f };
 	for (const Structure &s : structures) {
 		if (s.kind == Kind::Gate) {
 			p = s.center();
@@ -177,7 +180,7 @@ void Game::assign_jobs() {
 	// ties in structure order), so the closest buildings are staffed first when hands are short.
 	std::vector<JobSlot> &slots = slots_;
 	slots.clear();
-	const Vec2 cp{ (static_cast<float>(cp_cell_.x) + 1.0f) * CELL, (static_cast<float>(cp_cell_.y) + 1.0f) * CELL };
+	const Vec2 cp = cp_center();
 	auto cp_d2 = [&](int i) {
 		const Vec2 c = structures[static_cast<size_t>(i)].center();
 		return (c.x - cp.x) * (c.x - cp.x) + (c.y - cp.y) * (c.y - cp.y);
@@ -195,13 +198,16 @@ void Game::assign_jobs() {
 		}
 		job_structs_.clear();
 		for (size_t i = 0; i < structures.size(); ++i) {
-			if (structures[i].alive() && kind_info(structures[i].kind).cat == c) {
+			const Structure &st = structures[i];
+			// The bunker's research slots count as category research (kind_info has no stage).
+			const JobCat sc = is_research_site(st) ? JobCat::Research : kind_info(st.kind).cat;
+			if (st.alive() && sc == c && jobs_of(st) > 0) {
 				job_structs_.push_back(static_cast<int>(i));
 			}
 		}
 		std::stable_sort(job_structs_.begin(), job_structs_.end(), [&](int a, int b) { return cp_d2(a) < cp_d2(b); });
 		for (int i : job_structs_) {
-			const int jobs = kind_info(structures[static_cast<size_t>(i)].kind).jobs;
+			const int jobs = jobs_of(structures[static_cast<size_t>(i)]);
 			for (int j = 0; j < jobs; ++j) {
 				slots.push_back({ c, i });
 			}
@@ -259,13 +265,16 @@ void Game::assign_jobs() {
 			++structures[static_cast<size_t>(sv.job)].jobs_filled;
 		}
 	}
-	// Housing: tents first (4 each), the rest sleep at the command post.
+	// Housing: tents (4 each) and barracks (8 each) in structure order, the rest sleep at the command
+	// post / bunker.
 	size_t si = 0;
 	int room = 0;
 	for (Survivor &sv : survivors) {
 		while (room <= 0 && si < structures.size()) {
 			if (structures[si].kind == Kind::Tent) {
 				room = TENT_HOUSING;
+			} else if (structures[si].kind == Kind::Barracks) {
+				room = BARRACKS_HOUSING;
 			} else {
 				++si;
 			}
@@ -285,11 +294,18 @@ void Game::assign_jobs() {
 }
 
 int Game::housing() const {
-	int n = COMMAND_POST_HOUSING;
+	int n = housing_post();
 	for (const Structure &s : structures) {
-		n += s.kind == Kind::Tent ? TENT_HOUSING : 0;
+		n += s.kind == Kind::Tent ? TENT_HOUSING : (s.kind == Kind::Barracks ? BARRACKS_HOUSING : 0);
 	}
 	return n;
+}
+
+int Game::jobs_of(const Structure &s) const {
+	if (s.kind == Kind::CommandPost) {
+		return s.stage >= 2 ? HQ_RESEARCH_SLOTS : 0;
+	}
+	return kind_info(s.kind).jobs;
 }
 
 int Game::idle() const {
@@ -399,8 +415,8 @@ void Game::update_economy(float dt, float game_hours) {
 	}
 	for (size_t si = 0; si < structures.size(); ++si) {
 		Structure &s = structures[si];
-		const KindInfo ki = kind_info(s.kind);
-		const float staff = ki.jobs > 0 ? static_cast<float>(s.jobs_filled) / static_cast<float>(ki.jobs) * ws : 0.0f;
+		const int jobs = jobs_of(s);
+		const float staff = jobs > 0 ? static_cast<float>(s.jobs_filled) / static_cast<float>(jobs) * ws : 0.0f;
 		switch (s.kind) {
 			case Kind::HandPump:
 				s.production = HAND_PUMP_WATER_H * staff;
@@ -596,7 +612,7 @@ void Game::structure_lost_crew(int idx, bool destroyed) {
 		if (sv.home == idx) {
 			// Asleep in a tent that is destroyed: they die with it. Not yet in bed (walking home, by
 			// day) or a demolished tent: they move to the command post.
-			if (destroyed && sv.inside && k == Kind::Tent && sv.cat != JobCat::Research) {
+			if (destroyed && sv.inside && (k == Kind::Tent || k == Kind::Barracks) && sv.cat != JobCat::Research) {
 				die(i, "DEATH_BUILDING_LOST");
 				continue;
 			}
@@ -624,25 +640,27 @@ void Game::structure_lost_crew(int idx, bool destroyed) {
 // ---------------------------------------------------------------- survivors walking
 
 void Game::pick_survivor_target(Survivor &sv, bool night) {
-	const Vec2 cp{ (static_cast<float>(cp_cell_.x) + 1.0f) * CELL, (static_cast<float>(cp_cell_.y) + 1.0f) * CELL };
+	const Vec2 cp = cp_center();
+	// Offsets below were tuned for the 2x2 post (half height 2 m); the bunker is 4x4 (4 m).
+	const float south = cp_idx_ >= 0 ? static_cast<float>(structures[static_cast<size_t>(cp_idx_)].h) * CELL * 0.5f - CELL : 0.0f;
 	const Structure *job = sv.job >= 0 && sv.job < static_cast<int>(structures.size()) && structures[static_cast<size_t>(sv.job)].alive()
 			? &structures[static_cast<size_t>(sv.job)]
 			: nullptr;
-	float ax = cp.x, ay = cp.y + 6.0f, rx = 4.0f, ry = 2.5f; // idle: loiter south of the command post
+	float ax = cp.x, ay = cp.y + 6.0f + south, rx = 4.0f, ry = 2.5f; // idle: loiter south of the command post
 	if (job && job->kind == Kind::MgNest) {
 		const Vec2 c = job->center();
 		ax = c.x;
 		ay = c.y;
 		rx = ry = 0.0f;
-	} else if (job && job->kind == Kind::ResearchTent) {
-		// Researchers work in the tent day and night (the one 24 h job).
+	} else if (job && is_research_site(*job)) {
+		// Researchers work in the tent (or the bunker) day and night (the one 24 h job).
 		const Vec2 c = job->center();
 		ax = c.x;
 		ay = c.y;
 		rx = ry = 0.0f;
 	} else if (night) {
 		const Structure *home = sv.home >= 0 && sv.home < static_cast<int>(structures.size()) ? &structures[static_cast<size_t>(sv.home)] : nullptr;
-		const Vec2 h = home && home->kind == Kind::Tent ? home->center() : cp;
+		const Vec2 h = home && (home->kind == Kind::Tent || home->kind == Kind::Barracks) ? home->center() : cp;
 		ax = h.x;
 		ay = h.y;
 		rx = ry = 0.0f;
@@ -678,7 +696,7 @@ void Game::pick_survivor_target(Survivor &sv, bool night) {
 			ry = 0.2f;
 		} else {
 			ax = cp.x - 3.0f;
-			ay = cp.y + 3.5f;
+			ay = cp.y + 3.5f + south;
 			rx = 1.5f;
 			ry = 1.0f;
 		}
@@ -746,7 +764,7 @@ void Game::rebuild_friendly() {
 	friendly_version_ = structures_version;
 	++friendly_seq_;
 	++friendly_rebuilds;
-	int x0 = cp_cell_.x, y0 = cp_cell_.y, x1 = cp_cell_.x + 1, y1 = cp_cell_.y + 1;
+	int x0 = cp_cell_.x, y0 = cp_cell_.y, x1 = cp_cell_.x + 1, y1 = cp_cell_.y + 1; // widened by the structures below
 	for (const Structure &s : structures) {
 		if (s.alive()) {
 			x0 = std::min(x0, s.x);
@@ -780,18 +798,44 @@ void Game::rebuild_friendly() {
 			friendly_diag_[i] = ok ? 0 : 1;
 		}
 	}
-	// The door: the first walkable cell around the command post, south side first. A single root
-	// keeps every survivor route on one tree (paths meet on their way to the door).
+	// The door: the first walkable cell around the command post footprint (2x2 post, or the 4x4
+	// bunker / construction site), south side first (west to east), then east and west (bottom up),
+	// north, then the corners. A single root keeps every survivor route on one tree (paths meet on
+	// their way to the door).
 	friendly_goals_.clear();
-	static const int DOOR[12][2] = { { 0, 2 }, { 1, 2 }, { 2, 1 }, { 2, 0 }, { -1, 1 }, { -1, 0 }, { 0, -1 }, { 1, -1 },
-		{ -1, 2 }, { 2, 2 }, { 2, -1 }, { -1, -1 } };
-	for (const auto &d : DOOR) {
-		const int cx = cp_cell_.x + d[0] - x0, cy = cp_cell_.y + d[1] - y0;
+	int px = cp_cell_.x, py = cp_cell_.y, pw = 2, ph = 2;
+	if (cp_idx_ >= 0 && structures[static_cast<size_t>(cp_idx_)].alive()) {
+		const Structure &cps = structures[static_cast<size_t>(cp_idx_)];
+		px = cps.x;
+		py = cps.y;
+		pw = cps.w;
+		ph = cps.h;
+	}
+	auto try_door = [&](int ox, int oy) {
+		if (!friendly_goals_.empty()) {
+			return;
+		}
+		const int cx = px + ox - x0, cy = py + oy - y0;
 		if (cx >= 0 && cy >= 0 && cx < w && cy < h && friendly_cost_[static_cast<size_t>(cy * w + cx)] > 0.0f) {
 			friendly_goals_.push_back({ cy * w + cx, 0.0f });
-			break;
 		}
+	};
+	for (int ox = 0; ox < pw; ++ox) {
+		try_door(ox, ph); // south
 	}
+	for (int oy = ph - 1; oy >= 0; --oy) {
+		try_door(pw, oy); // east
+	}
+	for (int oy = ph - 1; oy >= 0; --oy) {
+		try_door(-1, oy); // west
+	}
+	for (int ox = 0; ox < pw; ++ox) {
+		try_door(ox, -1); // north
+	}
+	try_door(-1, ph);
+	try_door(pw, ph);
+	try_door(pw, -1);
+	try_door(-1, -1);
 	friendly_ok_ = !friendly_goals_.empty();
 	friendly_.compute(w, h, friendly_cost_, friendly_diag_, friendly_goals_);
 	chain_mark_.assign(n, 0);

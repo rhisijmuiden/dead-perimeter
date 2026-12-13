@@ -34,6 +34,8 @@ enum class Kind : uint8_t {
 	Battery,
 	// Step 3b research (docs/ARCHITECTURE.md "Step 3b contract").
 	ResearchTent,
+	// Step 3c HQ and logistics (docs/ARCHITECTURE.md "Step 3c contract").
+	Barracks,
 	Count
 };
 

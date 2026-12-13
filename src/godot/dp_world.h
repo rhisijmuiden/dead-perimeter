@@ -140,6 +140,13 @@ public:
 	int upgrade_walls(const Vector2i &from, const Vector2i &to, int tier = -1);
 	Dictionary preview_upgrade_section(const Vector2i &cell, int tier = -1) const;
 	int upgrade_section(const Vector2i &cell, int tier = -1);
+	// Step 3c HQ and logistics
+	Dictionary preview_hq(const Vector2i &anchor) const;
+	bool upgrade_hq(const Vector2i &anchor);
+	Dictionary preview_upgrade_loop(const Vector2i &cell, int tier = -1) const;
+	int upgrade_loop(const Vector2i &cell, int tier = -1);
+	// Dev helper (debug builds): a supply delivery now (goods at once, plus a flight for show).
+	void debug_supply_now();
 	// Dev helper (debug builds): completes a research node and its prerequisites now, free.
 	void debug_complete_research(const String &id);
 	// Dev helpers (debug builds, visual testing): add materials past the cap; damage a structure
@@ -188,6 +195,10 @@ private:
 		Ref<StandardMaterial3D> led_mat; // battery status LED
 		int led_state = -1;
 		Node3D *glow = nullptr; // research tent: lit doorway/windows and lantern (night)
+		// Step 3c
+		int stage = 0; // command post: 0 post, 1 building the bunker, 2 bunker (rebuilt on change)
+		Node3D *site_forms = nullptr; // command post stage 1: rising walls, scaled with progress
+		float site_progress = -1.0f;
 	};
 
 	struct Tracer {
@@ -225,6 +236,14 @@ private:
 	MMBatch lines_;
 	MMBatch tracers_mm_;
 	MMBatch survivors_mm_; // humanoid mesh with the upright survivor material
+	// Step 3c: bodies (walker mesh lying down, same look data) and blood decals (flat quads).
+	MMBatch bodies_mm_, decals_mm_;
+	Ref<StandardMaterial3D> m_decal_;
+	// Step 3c: supply helicopter placeholder (one, shown while a flight is under way).
+	Node3D *heli_ = nullptr;
+	Node3D *heli_rotor_ = nullptr, *heli_tail_rotor_ = nullptr;
+	MeshInstance3D *heli_crate_ = nullptr;
+	float heli_spin_ = 0.0f;
 	std::vector<StructVisual> visuals_;
 	std::vector<Tracer> tracers_;
 	std::vector<float> walk_prev_, walk_rate_; // per horde slot: last phase, smoothed phase rate
@@ -291,6 +310,13 @@ private:
 	void update_survivors(float real_dt);
 	void update_tracers(float real_dt);
 	void update_lighting();
+	// Step 3c placeholders (dp_world_render.cpp, end of file; DesignPiet replaces the looks).
+	void make_command_post_visual(StructVisual &v, Node3D *root, const dp::Structure &s);
+	void make_barracks_visual(StructVisual &v, Node3D *root, const dp::Structure &s);
+	void build_supply_heli();
+	void update_supply_heli(float real_dt);
+	void build_bodies();
+	void update_bodies();
 };
 
 } // namespace godot
