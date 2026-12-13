@@ -1,0 +1,653 @@
+extends Node3D
+## DEV ONLY. GDScript stand-in for the C++ `DPWorld` node (docs/ARCHITECTURE.md).
+## game.gd instantiates this only when ClassDB.class_exists("DPWorld") is false, so the
+## UI can be built and tested before the GDExtension is compiled. It fakes the contract:
+## a mostly flat map, a small demo base, state values that drift over time and the
+## signals at dusk/dawn. It is not a simulation; do not ship gameplay in here.
+
+signal day_started(day: int)
+signal night_started(night: int, horde_size: int)
+signal wall_breached(cell: Vector2i)
+signal structure_destroyed(kind: String, cell: Vector2i)
+signal out_of_ammo()
+signal out_of_fuel()
+signal game_over(reason_key: String)
+
+const MAP := Vector2i(256, 256)
+const CELL := 2.0
+const COSTS := {"wall": 5, "gate": 20, "mg_nest": 80, "generator": 60, "pole": 4}
+const MAX_HP := {"wall": 100.0, "gate": 150.0, "mg_nest": 200.0, "generator": 120.0, "pole": 40.0, "command_post": 500.0}
+const DAY_START_MIN := 6 * 60
+const NIGHT_START_MIN := 20 * 60
+const MINUTES_PER_SECOND := 2.0  # 1440 in-game minutes per 720 real seconds at x1
+
+var _seed := 0
+var _rng := RandomNumberGenerator.new()
+var _structures := {}  # Vector2i -> {kind, hp, max_hp, rot, open, node}
+var _minutes := 8.0 * 60.0
+var _day := 1
+var _is_night := false
+var _time_scale := 1.0
+var _materials := 600
+var _fuel := 400.0
+var _ammo := 3000
+var _noise := 12.0
+var _mg_heat := 0.0
+var _killed := 0
+var _walls_breached := 0
+var _game_over := false
+var _ammo_warned := false
+var _fuel_warned := false
+var _cp := Vector2i(127, 127)
+
+var _sun: DirectionalLight3D
+var _env: Environment
+var _zombie_mm: MultiMesh
+var _zombies: Array[Vector3] = []
+var _structure_root: Node3D
+var _lamps: Array[Light3D] = []
+
+
+static func get_version() -> String:
+	return str(ProjectSettings.get_setting("application/config/version", "0.0.0")) + "-stub"
+
+
+func _ready() -> void:
+	if get_child_count() == 0:
+		_build_scene()
+
+
+# --- Contract: methods ------------------------------------------------------
+
+func new_game(seed: int) -> void:
+	_seed = seed
+	_rng.seed = seed
+	if _structure_root == null:
+		_build_scene()
+	for c in _structure_root.get_children():
+		c.queue_free()
+	_structures.clear()
+	_minutes = 8.0 * 60.0
+	_day = 1
+	_is_night = false
+	_materials = 600
+	_fuel = 400.0
+	_ammo = 3000
+	_noise = 12.0
+	_killed = 0
+	_walls_breached = 0
+	_game_over = false
+	_ammo_warned = false
+	_fuel_warned = false
+	_zombies.clear()
+	_build_demo_base()
+	_apply_lighting()
+
+
+func world_to_cell(pos: Vector3) -> Vector2i:
+	var c := Vector2i(floori(pos.x / CELL), floori(pos.z / CELL))
+	if c.x < 0 or c.y < 0 or c.x >= MAP.x or c.y >= MAP.y:
+		return Vector2i(-1, -1)
+	return c
+
+
+func cell_to_world(cell: Vector2i) -> Vector3:
+	return Vector3(cell.x * CELL + 1.0, 0.0, cell.y * CELL + 1.0)
+
+
+func get_map_size() -> Vector2i:
+	return MAP
+
+
+func get_cell_info(cell: Vector2i) -> Dictionary:
+	var terrain := _terrain(cell)
+	var s: Dictionary = _structures.get(cell, {})
+	return {
+		"terrain": terrain,
+		"buildable": terrain in ["grass", "road"] and not _in_cp(cell),
+		"structure": "command_post" if _in_cp(cell) else str(s.get("kind", "")),
+		"hp": float(s.get("hp", 0.0)),
+		"max_hp": float(s.get("max_hp", 0.0)),
+		"powered": bool(s.get("powered", false)),
+		"open": bool(s.get("open", false)),
+	}
+
+
+func preview_wall_line(from: Vector2i, to: Vector2i) -> Dictionary:
+	var cells := _line(from, to)
+	var cost := 0
+	var valid := true
+	var packed := PackedVector2Array()
+	for c in cells:
+		packed.append(Vector2(c))
+		var info := get_cell_info(c)
+		if info.structure == "wall":
+			continue
+		if not info.buildable or info.structure != "":
+			valid = false
+		cost += COSTS.wall
+	if cost > _materials:
+		valid = false
+	return {"cells": packed, "cost": cost, "valid": valid}
+
+
+func build_wall_line(from: Vector2i, to: Vector2i) -> int:
+	var p := preview_wall_line(from, to)
+	if not p.valid:
+		return 0
+	var built := 0
+	for v in p.cells:
+		var c := Vector2i(v)
+		if _structures.has(c):
+			continue
+		_add_structure("wall", c, 0)
+		built += 1
+	_materials -= built * COSTS.wall
+	_noise = minf(100.0, _noise + 4.0)
+	return built
+
+
+func can_place(kind: String, cell: Vector2i, rotation: int) -> Dictionary:
+	var cost: int = COSTS.get(kind, 0)
+	var info := get_cell_info(cell)
+	var reason := ""
+	if kind == "gate":
+		if info.structure != "wall":
+			reason = "ERR_GATE_NEEDS_WALL"
+	elif not info.buildable:
+		reason = "ERR_NOT_BUILDABLE"
+	elif info.structure != "":
+		reason = "ERR_OCCUPIED"
+	if reason == "" and cost > _materials:
+		reason = "ERR_NO_MATERIALS"
+	return {"valid": reason == "", "cost": cost, "reason": reason}
+
+
+func place(kind: String, cell: Vector2i, rotation: int) -> bool:
+	var r := can_place(kind, cell, rotation)
+	if not r.valid:
+		return false
+	if kind == "gate":
+		_remove_structure(cell)
+	_add_structure(kind, cell, rotation)
+	_materials -= int(r.cost)
+	_recompute_power()
+	return true
+
+
+func demolish(cell: Vector2i) -> bool:
+	if not _structures.has(cell):
+		return false
+	var kind: String = _structures[cell].kind
+	_materials += int(COSTS.get(kind, 0) * 0.5)
+	_remove_structure(cell)
+	_recompute_power()
+	return true
+
+
+func toggle_gate(cell: Vector2i) -> bool:
+	if not _structures.has(cell) or _structures[cell].kind != "gate":
+		return false
+	_structures[cell].open = not _structures[cell].open
+	var n: Node3D = _structures[cell].node
+	n.position.y = 1.6 if _structures[cell].open else 0.6
+	return _structures[cell].open
+
+
+func set_gate_auto(_enabled: bool) -> void:
+	pass
+
+
+func get_power_links() -> Array:
+	var links := []
+	var gens := _cells_of("generator")
+	var poles := _cells_of("pole")
+	var nodes: Array[Vector2i] = gens + poles
+	for p in poles + _cells_of("mg_nest") + _cells_of("gate"):
+		var best := Vector2i(-1, -1)
+		var best_d := 1e9
+		for n in nodes:
+			if n == p:
+				continue
+			var d := Vector2(n - p).length()
+			if d <= 6.0 and d < best_d:
+				best = n
+				best_d = d
+		if best.x >= 0:
+			var a := cell_to_world(p) + Vector3(0, 3, 0)
+			var b := cell_to_world(best) + Vector3(0, 3, 0)
+			links.append({"from": a, "to": b, "powered": _fuel > 0.0})
+	return links
+
+
+func get_mg_arc(cell: Vector2i) -> Dictionary:
+	var rot: int = _structures.get(cell, {}).get("rot", 0)
+	if _structures.get(cell, {}).get("kind", "") != "mg_nest":
+		return {}
+	return get_mg_arc_preview(cell, rot)
+
+
+func get_mg_arc_preview(cell: Vector2i, rotation: int) -> Dictionary:
+	return {
+		"origin": cell_to_world(cell) + Vector3(0, 1.2, 0),
+		# Godot rotation.y convention (forward = -Z); index 2 = east, so yaw = -index * 45°.
+		"yaw_center": -rotation * PI / 4.0,
+		"half_arc": deg_to_rad(60.0),
+		"range": 40.0,
+	}
+
+
+func set_time_scale(scale: float) -> void:
+	_time_scale = scale
+
+
+func skip_to_night() -> void:
+	_minutes = float(NIGHT_START_MIN) - 1.0
+
+
+func get_state() -> Dictionary:
+	var gen_running := _fuel > 0.0 and not _cells_of("generator").is_empty()
+	var sources := []
+	if gen_running:
+		sources.append({"kind": "generator", "amount": 30.0})
+	if _mg_heat > 0.5:
+		sources.append({"kind": "mg_nest", "amount": 25.0 * minf(1.0, _mg_heat)})
+	if not _is_night:
+		sources.append({"kind": "construction", "amount": 6.0})
+	var demand := 0.0
+	if _is_night:
+		demand += 2.0 * _cells_of("mg_nest").size()
+	demand += 1.0 * _cells_of("gate").size()
+	var night := _day
+	var horde := maxi(8, roundi((10.0 + 1.2 * _noise) * (1.0 + 0.35 * (night - 1))))
+	return {
+		"day": _day,
+		"clock": "%02d:%02d" % [int(_minutes / 60.0) % 24, int(_minutes) % 60],
+		"is_night": _is_night,
+		"phase_progress": _phase_progress(),
+		"time_scale": _time_scale,
+		"noise": _noise,
+		"noise_sources": sources,
+		"next_horde_estimate": horde,
+		"zombies_alive": _zombies.size(),
+		"zombies_killed": _killed,
+		"materials": _materials,
+		"fuel": _fuel,
+		"ammo": _ammo,
+		"power_produced": 20.0 * _cells_of("generator").size() if gen_running else 0.0,
+		"power_demand": demand,
+		"battery": 0.0,
+		"walls_breached": _walls_breached,
+		"game_over": _game_over,
+	}
+
+
+## Dev helper (not in the contract): trigger the game-over flow from the debugger.
+func debug_game_over() -> void:
+	_game_over = true
+	game_over.emit("GAME_OVER_COMMAND_POST_LOST")
+
+
+# --- Fake simulation ---------------------------------------------------------
+
+func _process(delta: float) -> void:
+	if _game_over:
+		return
+	var dt := delta * _time_scale
+	if dt <= 0.0:
+		_update_zombies(0.0)
+		return
+	var prev := _minutes
+	_minutes += dt * MINUTES_PER_SECOND
+	if _minutes >= 1440.0:
+		_minutes -= 1440.0
+	var m := _minutes
+	if not _is_night and (m >= NIGHT_START_MIN or m < DAY_START_MIN) and prev < NIGHT_START_MIN:
+		_is_night = true
+		var horde := maxi(8, roundi((10.0 + 1.2 * _noise) * (1.0 + 0.35 * (_day - 1))))
+		_spawn_horde(horde)
+		_apply_lighting()
+		night_started.emit(_day, horde)
+	elif _is_night and m >= DAY_START_MIN and m < NIGHT_START_MIN:
+		_is_night = false
+		_day += 1
+		_walls_breached = 0
+		_apply_lighting()
+		day_started.emit(_day)
+
+	var hours := dt * MINUTES_PER_SECOND / 60.0
+	if not _cells_of("generator").is_empty() and _fuel > 0.0:
+		_fuel = maxf(0.0, _fuel - 4.0 * hours)
+		if _fuel == 0.0 and not _fuel_warned:
+			_fuel_warned = true
+			out_of_fuel.emit()
+	var target := 30.0 if _fuel > 0.0 else 0.0
+	target += 25.0 * minf(1.0, _mg_heat)
+	_noise = lerpf(_noise, clampf(target + 4.0 * sin(m * 0.05), 0.0, 100.0), 1.0 - exp(-dt * 0.4))
+	_mg_heat = maxf(0.0, _mg_heat - dt * 0.3)
+	_update_zombies(dt)
+	_animate_sky()
+
+
+func _update_zombies(dt: float) -> void:
+	if _zombie_mm == null:
+		return
+	var centre := cell_to_world(_cp)
+	var firing := false
+	for i in _zombies.size():
+		var z := _zombies[i]
+		var to := centre - z
+		to.y = 0.0
+		var d := to.length()
+		if d > 26.0:
+			z += to / d * 1.1 * dt
+		elif d < 70.0:
+			firing = true
+		_zombies[i] = z
+	if firing and dt > 0.0 and _ammo > 0:
+		_mg_heat = minf(2.0, _mg_heat + dt * 1.5)
+		if _rng.randf() < dt * 3.0 and not _zombies.is_empty():
+			_zombies.remove_at(_rng.randi() % _zombies.size())
+			_killed += 1
+			_ammo = maxi(0, _ammo - 30)
+			if _ammo == 0 and not _ammo_warned:
+				_ammo_warned = true
+				out_of_ammo.emit()
+		if _rng.randf() < dt * 0.02:
+			var walls := _cells_of("wall")
+			if not walls.is_empty():
+				var c: Vector2i = walls[_rng.randi() % walls.size()]
+				_remove_structure(c)
+				_walls_breached += 1
+				wall_breached.emit(c)
+	_zombie_mm.visible_instance_count = mini(_zombies.size(), _zombie_mm.instance_count)
+	for i in _zombie_mm.visible_instance_count:
+		var t := Transform3D(Basis(), _zombies[i] + Vector3(0, 0.9, 0))
+		_zombie_mm.set_instance_transform(i, t)
+
+
+func _spawn_horde(count: int) -> void:
+	var centre := cell_to_world(_cp)
+	for i in count:
+		var a := _rng.randf() * TAU
+		var r := _rng.randf_range(60.0, 110.0)
+		_zombies.append(centre + Vector3(cos(a) * r, 0, sin(a) * r))
+
+
+func _phase_progress() -> float:
+	if _is_night:
+		var since := _minutes - NIGHT_START_MIN if _minutes >= NIGHT_START_MIN else _minutes + 1440.0 - NIGHT_START_MIN
+		return clampf(since / 600.0, 0.0, 1.0)
+	return clampf((_minutes - DAY_START_MIN) / 840.0, 0.0, 1.0)
+
+
+# --- Map & visuals -------------------------------------------------------------
+
+func _terrain(cell: Vector2i) -> String:
+	if cell.x < 0 or cell.y < 0 or cell.x >= MAP.x or cell.y >= MAP.y:
+		return "water"
+	var river_x := 92.0 + 9.0 * sin(cell.y / 17.0)
+	if absf(cell.x - river_x) < 3.0:
+		return "water"
+	if absi(cell.y - 150) <= 1:
+		return "road"
+	var n := sin(cell.x * 0.13) * cos(cell.y * 0.11) + sin((cell.x + cell.y) * 0.05)
+	if n > 0.9 and Vector2(cell - _cp).length() > 22.0:
+		return "forest"
+	return "grass"
+
+
+func _in_cp(cell: Vector2i) -> bool:
+	return cell.x >= _cp.x and cell.x <= _cp.x + 1 and cell.y >= _cp.y and cell.y <= _cp.y + 1
+
+
+func _build_scene() -> void:
+	_sun = DirectionalLight3D.new()
+	_sun.name = "Sun"
+	_sun.shadow_enabled = true
+	_sun.rotation_degrees = Vector3(-50, -30, 0)
+	add_child(_sun)
+
+	var we := WorldEnvironment.new()
+	we.name = "Environment"
+	_env = Environment.new()
+	_env.background_mode = Environment.BG_COLOR
+	_env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	_env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	_env.fog_enabled = true
+	_env.fog_density = 0.004
+	we.environment = _env
+	add_child(we)
+
+	add_child(_build_terrain_mesh())
+	add_child(_build_trees())
+
+	_structure_root = Node3D.new()
+	_structure_root.name = "Structures"
+	add_child(_structure_root)
+
+	var zm := MultiMeshInstance3D.new()
+	zm.name = "Walkers"
+	_zombie_mm = MultiMesh.new()
+	_zombie_mm.transform_format = MultiMesh.TRANSFORM_3D
+	_zombie_mm.instance_count = 600
+	_zombie_mm.visible_instance_count = 0
+	var cap := CapsuleMesh.new()
+	cap.radius = 0.3
+	cap.height = 1.8
+	var zmat := StandardMaterial3D.new()
+	zmat.albedo_color = Color("#5d6b5a")
+	cap.material = zmat
+	_zombie_mm.mesh = cap
+	zm.multimesh = _zombie_mm
+	add_child(zm)
+	_apply_lighting()
+
+
+func _build_terrain_mesh() -> MeshInstance3D:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var step := 2
+	var colors := {
+		"grass": Color("#4a5a36"), "forest": Color("#2f3d27"), "water": Color("#2c4a5e"),
+		"road": Color("#6b675c"), "house": Color("#5a5048"),
+	}
+	for y in range(0, MAP.y, step):
+		for x in range(0, MAP.x, step):
+			var c := Vector2i(x, y)
+			var col: Color = colors[_terrain(c)]
+			var v := 0.04 * sin(x * 0.7 + y * 1.3) + 0.03 * cos(x * 0.31 - y * 0.27)
+			col = col.lightened(v) if v > 0 else col.darkened(-v)
+			st.set_color(col)
+			var x0 := x * CELL
+			var z0 := y * CELL
+			var s := step * CELL
+			var h := -0.3 if _terrain(c) == "water" else 0.0
+			st.set_normal(Vector3.UP)
+			st.add_vertex(Vector3(x0, h, z0))
+			st.add_vertex(Vector3(x0 + s, h, z0))
+			st.add_vertex(Vector3(x0 + s, h, z0 + s))
+			st.add_vertex(Vector3(x0, h, z0))
+			st.add_vertex(Vector3(x0 + s, h, z0 + s))
+			st.add_vertex(Vector3(x0, h, z0 + s))
+	var mi := MeshInstance3D.new()
+	mi.name = "Terrain"
+	mi.mesh = st.commit()
+	var mat := StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
+	mat.roughness = 1.0
+	mi.material_override = mat
+	return mi
+
+
+func _build_trees() -> MultiMeshInstance3D:
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	var cone := CylinderMesh.new()
+	cone.top_radius = 0.0
+	cone.bottom_radius = 1.6
+	cone.height = 5.0
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color("#22301f")
+	cone.material = mat
+	mm.mesh = cone
+	var spots: Array[Vector3] = []
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7
+	for y in range(0, MAP.y, 3):
+		for x in range(0, MAP.x, 3):
+			if _terrain(Vector2i(x, y)) == "forest" and rng.randf() < 0.7:
+				spots.append(cell_to_world(Vector2i(x, y)) + Vector3(rng.randf_range(-1, 1), 2.5, rng.randf_range(-1, 1)))
+	mm.instance_count = spots.size()
+	for i in spots.size():
+		mm.set_instance_transform(i, Transform3D(Basis().scaled(Vector3.ONE * rng.randf_range(0.7, 1.3)), spots[i]))
+	var mmi := MultiMeshInstance3D.new()
+	mmi.name = "Trees"
+	mmi.multimesh = mm
+	return mmi
+
+
+func _build_demo_base() -> void:
+	# Command post (2x2) plus a small walled compound so the HUD has something to show.
+	var cp := _box_node(Vector3(3.6, 2.6, 3.6), Color("#4b4f47"))
+	cp.position = cell_to_world(_cp) + Vector3(1, 1.3, 1)
+	_structure_root.add_child(cp)
+	var r := 9
+	for i in range(-r, r + 1):
+		for c in [Vector2i(_cp.x + i, _cp.y - r), Vector2i(_cp.x + i, _cp.y + r + 1),
+				Vector2i(_cp.x - r, _cp.y + i), Vector2i(_cp.x + r + 1, _cp.y + i)]:
+			if not _structures.has(c):
+				_add_structure("wall", c, 0)
+	_remove_structure(Vector2i(_cp.x + 3, _cp.y + r + 1))
+	_add_structure("gate", Vector2i(_cp.x + 3, _cp.y + r + 1), 0)
+	_add_structure("mg_nest", Vector2i(_cp.x - 6, _cp.y - 6), 7)
+	_add_structure("mg_nest", Vector2i(_cp.x + 7, _cp.y + 7), 3)
+	_add_structure("generator", Vector2i(_cp.x - 4, _cp.y + 4), 0)
+	_add_structure("pole", Vector2i(_cp.x - 4, _cp.y - 1), 0)
+	_add_structure("pole", Vector2i(_cp.x + 2, _cp.y + 4), 0)
+	_recompute_power()
+
+
+func _add_structure(kind: String, cell: Vector2i, rot: int) -> void:
+	var size := Vector3(1.9, 1.2, 1.9)
+	var col := Color("#8a8f86")
+	var y := 0.6
+	match kind:
+		"wall":
+			size = Vector3(1.95, 1.1, 1.95)
+			col = Color("#9aa0a0")
+			y = 0.55
+		"gate":
+			col = Color("#b58a42")
+		"mg_nest":
+			size = Vector3(1.9, 0.9, 1.9)
+			col = Color("#7d7458")
+			y = 0.45
+		"generator":
+			size = Vector3(1.8, 1.4, 1.8)
+			col = Color("#5c6a4b")
+			y = 0.7
+		"pole":
+			size = Vector3(0.25, 6.0, 0.25)
+			col = Color("#6b5a44")
+			y = 3.0
+	var n := _box_node(size, col)
+	n.position = cell_to_world(cell) + Vector3(0, y, 0)
+	_structure_root.add_child(n)
+	if kind == "mg_nest":
+		var barrel := _box_node(Vector3(0.2, 0.2, 1.6), Color("#2b2f2c"))
+		barrel.position = Vector3(0, 0.6, 0)
+		var yaw := rot * PI / 4.0
+		var dir := Vector3(sin(yaw), 0, -cos(yaw))
+		barrel.position += dir * 0.8
+		barrel.rotation.y = -yaw
+		n.add_child(barrel)
+	if kind == "mg_nest" or kind == "generator":
+		# Sodium work lamp so the night scene has warm light against the cool blue.
+		var lamp := OmniLight3D.new()
+		lamp.light_color = Color("#FFB45A")
+		lamp.light_energy = 2.2
+		lamp.omni_range = 16.0
+		lamp.position = Vector3(0, 4.0, 0)
+		lamp.visible = _is_night
+		n.add_child(lamp)
+		_lamps.append(lamp)
+	var hp: float = MAX_HP.get(kind, 100.0)
+	_structures[cell] = {"kind": kind, "hp": hp * _rng.randf_range(0.6, 1.0), "max_hp": hp,
+			"rot": rot, "open": false, "powered": false, "node": n}
+
+
+func _remove_structure(cell: Vector2i) -> void:
+	if _structures.has(cell):
+		var n: Node = _structures[cell].node
+		n.queue_free()
+		_structures.erase(cell)
+
+
+func _recompute_power() -> void:
+	var on := not _cells_of("generator").is_empty() and _fuel > 0.0
+	for c in _structures:
+		_structures[c].powered = on and _structures[c].kind in ["mg_nest", "gate", "pole", "generator"]
+
+
+func _cells_of(kind: String) -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	for c in _structures:
+		if _structures[c].kind == kind:
+			out.append(c)
+	return out
+
+
+func _box_node(size: Vector3, col: Color) -> MeshInstance3D:
+	var m := BoxMesh.new()
+	m.size = size
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = col
+	mat.roughness = 0.9
+	m.material = mat
+	var mi := MeshInstance3D.new()
+	mi.mesh = m
+	return mi
+
+
+func _line(a: Vector2i, b: Vector2i) -> Array[Vector2i]:
+	var d := b - a
+	var out: Array[Vector2i] = []
+	var n := maxi(absi(d.x), absi(d.y))
+	if absi(d.x) > 2 * absi(d.y):
+		d.y = 0
+	elif absi(d.y) > 2 * absi(d.x):
+		d.x = 0
+	else:
+		d = Vector2i(signi(d.x) * n, signi(d.y) * n)
+	n = maxi(absi(d.x), absi(d.y))
+	var step := Vector2i(signi(d.x), signi(d.y))
+	for i in n + 1:
+		out.append(a + step * i)
+	return out
+
+
+func _apply_lighting() -> void:
+	_animate_sky()
+
+
+func _animate_sky() -> void:
+	if _sun == null:
+		return
+	var night_amt := 1.0 if _is_night else 0.0
+	var m := _minutes
+	if not _is_night:
+		# Fade in the last hour of the day and the first hour of the morning.
+		night_amt = clampf(1.0 - (m - DAY_START_MIN) / 60.0, 0.0, 1.0) + clampf((m - (NIGHT_START_MIN - 60)) / 60.0, 0.0, 1.0)
+	night_amt = clampf(night_amt, 0.0, 1.0)
+	var day_sun := Color("#fff1d6")
+	var night_sun := Color("#6f88c4")
+	_sun.light_color = day_sun.lerp(night_sun, night_amt)
+	_sun.light_energy = lerpf(0.85, 0.3, night_amt)
+	for l in _lamps:
+		if is_instance_valid(l):
+			l.visible = night_amt > 0.3
+	_env.background_color = Color("#9fb3bd").lerp(Color("#0b1116"), night_amt)
+	_env.ambient_light_color = Color("#8c9aa0").lerp(Color("#2A3A63"), night_amt)
+	_env.ambient_light_energy = lerpf(0.35, 0.45, night_amt)
+	_env.fog_light_color = Color("#a8b6bc").lerp(Color("#121a24"), night_amt)
