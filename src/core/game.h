@@ -105,10 +105,16 @@ constexpr float MORALE_SLOW_FACTOR = 0.6f;
 constexpr float MORALE_LEAVE = 10.0f; // below: someone leaves each dawn
 constexpr float SHORTAGE_LEAVE_HOURS = 24.0f; // at 0 food or water this long: one survivor leaves
 constexpr float SURVIVOR_WALK = 1.4f; // m/s
+// Survivor paths: the friendly distance field covers the structures' bounding box plus this margin.
+constexpr int FRIENDLY_MARGIN = 12; // cells
 // Power upgrade.
 constexpr float WINDMILL_KW = 8.0f; // x wind^1.5
 constexpr float BATTERY_KWH = 40.0f;
 constexpr float BATTERY_EFFICIENCY = 0.9f; // applied when charging
+constexpr float BATTERY_MAX_KW = 20.0f; // per battery: most it charges (grid side) or discharges
+// A generator that is running keeps running until its grid's batteries are this far above
+// gen_threshold (so charging from it cannot flip it on and off every step).
+constexpr float GEN_HYSTERESIS = 0.15f;
 constexpr float GEN_THRESHOLD_DEFAULT = 0.1f;
 constexpr float NOISE_WINDMILL = 2.0f;
 
@@ -135,9 +141,16 @@ struct Survivor {
 	int job = -1; // structure index, -1 = none (repair crew has job -1 and cat Repair)
 	JobCat cat = JobCat::None;
 	int home = -1; // tent structure index, -1 = command post
-	// Visual walk (core space, metres). Walks in a straight line (no pathing).
+	// Visual walk (core space, metres): along `path` (cells on the friendly field, see
+	// Game::friendly_field()) towards the target point (tx, ty).
 	float x = 0.0f, y = 0.0f;
 	float tx = 0.0f, ty = 0.0f;
+	std::vector<int32_t> path; // map cell indices still to walk through (centres), in order
+	size_t path_i = 0; // next entry of `path`
+	float path_tx = -1.0f, path_ty = -1.0f; // target the path was planned for
+	float end_x = 0.0f, end_y = 0.0f; // where the path ends: the target, or the nearest reachable cell to it
+	uint32_t path_ver = 0; // friendly field version the path was planned on
+	bool stuck = false; // no way to the target on the friendly field: stands still
 	float heading = 0.0f;
 	float anim = 0.0f; // walk phase
 	float wander = 0.0f; // seconds until a new wander point
@@ -267,6 +280,7 @@ public:
 	float battery_capacity() const { return battery_cap_; }
 	int generators_running() const { return generators_running_; }
 	float wind_kw() const { return wind_kw_; } // windmill output used + stored this step
+	float wind_generated_kw() const { return power_wind_kw_; } // output of all connected windmills (generated)
 	float generator_kw() const { return generator_kw_; } // generator power drawn
 	float battery_kw() const { return battery_kw_; } // + discharging, - charging
 	int housing() const;
@@ -297,6 +311,19 @@ public:
 	float power_produced() const { return power_produced_; }
 	float power_demand() const { return power_demand_; }
 	CellPos command_post_cell() const { return cp_cell_; }
+	// Survivor paths. Cells survivors may walk on: open ground, fields and own gates (open or
+	// closed); not water, houses or any other structure.
+	bool survivor_walkable(int cell) const;
+	// Shared distance field from the command post door over survivor-walkable cells, covering the
+	// structures' bounding box + FRIENDLY_MARGIN. Rebuilt lazily when structures change.
+	const FlowField &friendly_field() {
+		ensure_friendly();
+		return friendly_;
+	}
+	// Map cell index <-> friendly field cell index (-1 when outside the field's window).
+	int friendly_local(int cell) const;
+	int friendly_global(int local) const { return (local / friendly_.width() + friendly_y0_) * terrain.w + local % friendly_.width() + friendly_x0_; }
+	uint32_t friendly_rebuilds = 0; // stats (tests/bench)
 
 	// Drained by the owner after each step.
 	std::vector<GameEvent> events;
@@ -361,6 +388,11 @@ private:
 	void remove_structure(int idx, bool destroyed);
 	void damage_structure(int idx, float dmg);
 	void place_command_post();
+	void ensure_friendly();
+	void rebuild_friendly();
+	int friendly_entry(int cell, int radius) const;
+	void plan_survivor_path(Survivor &sv);
+	void refresh_farm_boost();
 	void update_power(float game_hours);
 	void rebuild_power_nodes();
 	void update_horde(float dt);
@@ -392,6 +424,7 @@ private:
 	float construction_ = 0.0f; // activity 0..1
 	float power_produced_ = 0.0f;
 	float power_demand_ = 0.0f;
+	float power_wind_kw_ = 0.0f; // connected windmill output this step
 	bool out_of_ammo_sent_ = false;
 	bool out_of_fuel_sent_ = false;
 	float gate_scan_timer_ = 0.0f;
@@ -429,6 +462,41 @@ private:
 	float wind_kw_ = 0.0f, generator_kw_ = 0.0f, battery_kw_ = 0.0f;
 	int last_breaches_ = 0;
 	bool base_powered_ = false;
+	// Scratch kept between calls (no per-step allocation).
+	struct PowerGrid {
+		float demand = 0.0f, wind = 0.0f, e = 0.0f, cap = 0.0f;
+		int gens = 0, batteries = 0;
+		bool use_gen = false;
+		bool was_running = false; // a generator on this grid ran last step
+		float left = 0.0f; // kW still to hand out this step
+		float battery_kw = 0.0f; // kW the batteries can give this step
+		float used = 0.0f;
+		bool running = false;
+	};
+	std::vector<PowerGrid> grids_;
+	struct JobSlot {
+		JobCat cat;
+		int s; // structure index, -1 for the repair crew
+	};
+	std::vector<JobSlot> slots_;
+	std::vector<int> job_structs_; // structures of one category, nearest the command post first
+	std::vector<uint8_t> slot_taken_, sv_placed_;
+	// Farmhouse boost per structure index (fields), recomputed when structures change.
+	std::vector<float> farm_boost_;
+	uint32_t farm_boost_version_ = ~0u;
+	// Friendly (survivor) distance field over a window of the map.
+	FlowField friendly_;
+	int friendly_x0_ = 0, friendly_y0_ = 0;
+	uint32_t friendly_version_ = ~0u; // structures_version it was built for
+	uint32_t friendly_seq_ = 0; // bumped per rebuild (survivor paths compare against it)
+	bool friendly_ok_ = false; // a door cell was found
+	std::vector<float> friendly_cost_;
+	std::vector<uint8_t> friendly_diag_;
+	std::vector<FlowGoal> friendly_goals_;
+	std::vector<int32_t> chain_; // path planning scratch
+	std::vector<uint32_t> chain_mark_;
+	std::vector<int32_t> chain_pos_;
+	uint32_t chain_stamp_ = 0;
 };
 
 } // namespace dp

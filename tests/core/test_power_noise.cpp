@@ -92,7 +92,7 @@ std::vector<PowerLink> compute_power_reference(std::vector<PowerNode> &nodes, fl
 			continue;
 		}
 		for (size_t b = a + 1; b < n; ++b) {
-			if (nodes[b].role == PowerRole::Consumer || (nodes[a].role == PowerRole::Generator && nodes[b].role == PowerRole::Generator)) {
+			if (nodes[b].role == PowerRole::Consumer) {
 				continue;
 			}
 			if (d2(a, b) <= r2) {

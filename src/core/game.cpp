@@ -235,8 +235,29 @@ void Game::new_game(uint64_t p_seed) {
 
 void Game::place_command_post() {
 	// Most open buildable spot near the centre: count buildable cells around candidates.
-	// TODO(DevPiet): brute force ~900 candidates x 625 cells; fine once per game.
+	// Open cells per 25x25 window from a summed-area table (exact integer counts, O(1) per candidate).
 	const int cx = terrain.w / 2, cy = terrain.h / 2;
+	const int W = terrain.w, H = terrain.h;
+	std::vector<int> sat(static_cast<size_t>((W + 1) * (H + 1)), 0);
+	for (int y = 0; y < H; ++y) {
+		for (int x = 0; x < W; ++x) {
+			const Terrain t = terrain.at(x, y);
+			const int open = (t == Terrain::Grass || t == Terrain::Sand || t == Terrain::Road) ? 1 : 0;
+			sat[static_cast<size_t>((y + 1) * (W + 1) + x + 1)] = open + sat[static_cast<size_t>(y * (W + 1) + x + 1)] +
+					sat[static_cast<size_t>((y + 1) * (W + 1) + x)] - sat[static_cast<size_t>(y * (W + 1) + x)];
+		}
+	}
+	auto open_in = [&](int x0, int y0, int x1, int y1) { // inclusive, clipped to the map
+		x0 = std::max(x0, 0);
+		y0 = std::max(y0, 0);
+		x1 = std::min(x1, W - 1);
+		y1 = std::min(y1, H - 1);
+		if (x0 > x1 || y0 > y1) {
+			return 0;
+		}
+		return sat[static_cast<size_t>((y1 + 1) * (W + 1) + x1 + 1)] - sat[static_cast<size_t>(y0 * (W + 1) + x1 + 1)] -
+				sat[static_cast<size_t>((y1 + 1) * (W + 1) + x0)] + sat[static_cast<size_t>(y0 * (W + 1) + x0)];
+	};
 	float best_score = -1e9f;
 	CellPos best{ cx, cy };
 	for (int y = cy - 30; y <= cy + 30; y += 2) {
@@ -251,18 +272,7 @@ void Game::place_command_post() {
 			if (!ok) {
 				continue;
 			}
-			int open = 0;
-			for (int oy = -12; oy <= 12; ++oy) {
-				for (int ox = -12; ox <= 12; ++ox) {
-					if (!terrain.in_bounds(x + ox, y + oy)) {
-						continue;
-					}
-					const Terrain t = terrain.at(x + ox, y + oy);
-					if (t == Terrain::Grass || t == Terrain::Sand || t == Terrain::Road) {
-						++open;
-					}
-				}
-			}
+			const int open = open_in(x - 12, y - 12, x + 12, y + 12);
 			const float d = std::sqrt(static_cast<float>((x - cx) * (x - cx) + (y - cy) * (y - cy)));
 			const float score = static_cast<float>(open) - d * 3.0f;
 			if (score > best_score) {
@@ -751,9 +761,12 @@ void Game::rebuild_power_nodes() {
 }
 
 // Switchboard, per connected grid (docs/ARCHITECTURE.md "Step 3a contract", power upgrade):
-// wind first, then batteries, then generators. Generators only start when the grid's batteries are
-// below gen_threshold (or it has none) and wind is short; with quiet_nights they never run at night.
-// Wind surplus charges the batteries (efficiency 0.9). Consumers are served greedily in structure order.
+// wind first, then batteries, then generators. Generators only start when the wind is short and
+// either the grid's batteries are below gen_threshold (or it has none) or the batteries cannot give
+// enough power (BATTERY_MAX_KW each); with quiet_nights they never run at night. A running
+// generator keeps running until its batteries are GEN_HYSTERESIS above the threshold. Wind surplus,
+// and the spare capacity of generators that run anyway, charge the batteries (efficiency 0.9,
+// BATTERY_MAX_KW each). Consumers are served greedily in structure order.
 void Game::update_power(float game_hours) {
 	if (power_dirty_) {
 		rebuild_power_nodes();
@@ -765,16 +778,8 @@ void Game::update_power(float game_hours) {
 	for (const PowerNode &n : power_nodes) {
 		ngrids = std::max(ngrids, n.grid + 1);
 	}
-	struct Grid {
-		float demand = 0.0f, wind = 0.0f, e = 0.0f, cap = 0.0f;
-		int gens = 0;
-		bool use_gen = false;
-		float left = 0.0f; // kW still to hand out this step
-		float battery_kw = 0.0f; // kW the batteries can give this step
-		float used = 0.0f;
-	};
-	// TODO(DevPiet): small per-step allocation; keep it as a member if grids get many.
-	std::vector<Grid> grids(static_cast<size_t>(ngrids));
+	std::vector<PowerGrid> &grids = grids_;
+	grids.assign(static_cast<size_t>(ngrids), PowerGrid()); // keeps its capacity: no per-step allocation
 	const float wind_out = WINDMILL_KW * std::pow(clampf(wind_, 0.0f, 1.0f), 1.5f);
 	auto need_of = [&](const Structure &s) {
 		switch (s.kind) {
@@ -792,10 +797,11 @@ void Game::update_power(float game_hours) {
 		if (!s.connected || s.grid < 0 || s.grid >= ngrids) {
 			continue;
 		}
-		Grid &g = grids[static_cast<size_t>(s.grid)];
+		PowerGrid &g = grids[static_cast<size_t>(s.grid)];
 		switch (s.kind) {
 			case Kind::Generator:
 				g.gens += has_fuel ? 1 : 0;
+				g.was_running = g.was_running || s.running;
 				break;
 			case Kind::Windmill:
 				g.wind += wind_out;
@@ -804,6 +810,7 @@ void Game::update_power(float game_hours) {
 			case Kind::Battery:
 				g.e += s.charge;
 				g.cap += BATTERY_KWH;
+				++g.batteries;
 				break;
 			default:
 				g.demand += need_of(s);
@@ -811,12 +818,15 @@ void Game::update_power(float game_hours) {
 		}
 	}
 	float demand = 0.0f, capacity = 0.0f, wind_total = 0.0f;
-	for (Grid &g : grids) {
+	for (PowerGrid &g : grids) {
 		demand += g.demand;
 		wind_total += g.wind;
+		const float bat_rate = static_cast<float>(g.batteries) * BATTERY_MAX_KW;
+		g.battery_kw = g.e > 0.0f ? (game_hours > 0.0f ? std::min(bat_rate, g.e / game_hours) : bat_rate) : 0.0f;
 		const bool low = g.cap <= 0.0f || g.e < gen_threshold_ * g.cap;
-		g.use_gen = gens_allowed && g.gens > 0 && g.demand > g.wind && low;
-		g.battery_kw = (g.e > 0.0f && game_hours > 0.0f) ? g.e / game_hours : (g.e > 0.0f ? 1e9f : 0.0f);
+		const bool keep = g.was_running && g.e < std::min(1.0f, gen_threshold_ + GEN_HYSTERESIS) * g.cap;
+		const bool batteries_short = g.demand > g.wind + g.battery_kw;
+		g.use_gen = gens_allowed && g.gens > 0 && g.demand > g.wind && (low || keep || batteries_short);
 		g.left = g.wind + (g.use_gen ? GENERATOR_KW * static_cast<float>(g.gens) : 0.0f) + g.battery_kw;
 		capacity += gens_allowed ? GENERATOR_KW * static_cast<float>(g.gens) : 0.0f;
 	}
@@ -829,7 +839,7 @@ void Game::update_power(float game_hours) {
 		const float need = need_of(s);
 		bool ok = false;
 		if (s.connected && s.grid >= 0 && s.grid < ngrids) {
-			Grid &g = grids[static_cast<size_t>(s.grid)];
+			PowerGrid &g = grids[static_cast<size_t>(s.grid)];
 			// A consumer with no draw right now (searchlight by day) counts as powered when its grid has
 			// any supply, so the UI does not flicker it to "unpowered" at dawn.
 			ok = need > 0.0f ? g.left >= need : g.left > 0.0f;
@@ -843,40 +853,41 @@ void Game::update_power(float game_hours) {
 		}
 		s.powered = ok;
 	}
-	// Energy flows: wind -> batteries -> generators, surplus wind charges.
+	// Energy flows: wind -> generators (when running) -> batteries; spare wind, then spare running
+	// generator capacity, charges the batteries.
 	bool run_changed = false, links_changed = false;
 	int running_total = 0;
 	float fuel_gens = 0.0f;
 	wind_kw_ = generator_kw_ = battery_kw_ = 0.0f;
 	battery_kwh_ = battery_cap_ = 0.0f;
-	std::vector<uint8_t> grid_running(static_cast<size_t>(ngrids), 0);
-	for (size_t gi = 0; gi < grids.size(); ++gi) {
-		Grid &g = grids[gi];
+	for (PowerGrid &g : grids) {
+		const float gen_cap = g.use_gen ? GENERATOR_KW * static_cast<float>(g.gens) : 0.0f;
 		const float from_wind = std::min(g.used, g.wind);
 		float rest = g.used - from_wind;
-		float from_gen = 0.0f;
-		if (g.use_gen) {
-			from_gen = std::min(rest, GENERATOR_KW * static_cast<float>(g.gens));
-			rest -= from_gen;
-		}
-		const float from_bat = rest; // whatever is left came from the batteries
+		const float from_gen = std::min(rest, gen_cap);
+		rest -= from_gen;
+		const float from_bat = std::min(rest, g.battery_kw); // whatever is left came from the batteries
 		g.e = std::max(0.0f, g.e - from_bat * game_hours);
-		const float surplus = g.wind - from_wind;
-		float charged = 0.0f;
-		if (surplus > 0.0f && g.cap > 0.0f) {
-			const float room = g.cap - g.e;
-			charged = std::min(room, surplus * BATTERY_EFFICIENCY * game_hours);
-			g.e += charged;
+		// Charging (grid-side kW). Only possible when nothing was drawn from the batteries, since a
+		// discharge means wind and generators were used up.
+		float wind_in = 0.0f, gen_in = 0.0f;
+		if (g.cap > 0.0f && game_hours > 0.0f) {
+			const float room_kw = (g.cap - g.e) / (BATTERY_EFFICIENCY * game_hours);
+			const float limit = std::max(0.0f, std::min(static_cast<float>(g.batteries) * BATTERY_MAX_KW, room_kw));
+			wind_in = std::min(g.wind - from_wind, limit);
+			gen_in = std::min(gen_cap - from_gen, limit - wind_in);
+			g.e = std::min(g.cap, g.e + (wind_in + gen_in) * BATTERY_EFFICIENCY * game_hours);
 		}
-		wind_kw_ += from_wind + (game_hours > 0.0f ? charged / BATTERY_EFFICIENCY / game_hours : 0.0f);
-		generator_kw_ += from_gen;
-		battery_kw_ += from_bat - (game_hours > 0.0f ? charged / game_hours : 0.0f);
+		wind_kw_ += from_wind + wind_in;
+		generator_kw_ += from_gen + gen_in;
+		battery_kw_ += from_bat - (wind_in + gen_in) * BATTERY_EFFICIENCY;
 		battery_kwh_ += g.e;
 		battery_cap_ += g.cap;
-		if (g.use_gen && g.used > 0.0f) {
-			grid_running[gi] = 1;
-			// Load sharing: burn for as many generators as the draw needs (at least one).
-			fuel_gens += static_cast<float>(std::max(1, std::min(g.gens, static_cast<int>(std::ceil(from_gen / GENERATOR_KW - 1e-4f)))));
+		if (g.use_gen && (g.used > 0.0f || gen_in > 0.0f)) {
+			g.running = true;
+			// Load sharing: burn for as many generators as the output needs (at least one).
+			const int need = static_cast<int>(std::ceil((from_gen + gen_in) / GENERATOR_KW - 1e-4f));
+			fuel_gens += static_cast<float>(std::max(1, std::min(g.gens, need)));
 		}
 	}
 	// Battery charge back onto the battery structures (same fill level across a grid).
@@ -884,12 +895,12 @@ void Game::update_power(float game_hours) {
 		if (s.kind == Kind::Battery) {
 			const bool in = s.connected && s.grid >= 0 && s.grid < ngrids;
 			if (in) {
-				const Grid &g = grids[static_cast<size_t>(s.grid)];
+				const PowerGrid &g = grids[static_cast<size_t>(s.grid)];
 				s.charge = g.cap > 0.0f ? g.e / g.cap * BATTERY_KWH : 0.0f;
 			}
 			s.production = 0.0f; // stock is reported as stored (charge)
 		} else if (s.kind == Kind::Generator) {
-			const bool r = s.connected && s.grid >= 0 && s.grid < ngrids && grid_running[static_cast<size_t>(s.grid)] && has_fuel;
+			const bool r = s.connected && s.grid >= 0 && s.grid < ngrids && grids[static_cast<size_t>(s.grid)].running && has_fuel;
 			if (r != s.running) {
 				run_changed = true;
 			}
@@ -903,7 +914,7 @@ void Game::update_power(float game_hours) {
 		const int ga = power_nodes[static_cast<size_t>(l.a)].grid;
 		bool p = false;
 		if (ga >= 0 && ga < ngrids && power_nodes[static_cast<size_t>(l.a)].connected && power_nodes[static_cast<size_t>(l.b)].connected) {
-			const Grid &g = grids[static_cast<size_t>(ga)];
+			const PowerGrid &g = grids[static_cast<size_t>(ga)];
 			p = g.wind > 0.0f || g.e > 0.0f || (g.gens > 0 && gens_allowed);
 		}
 		if (p != l.powered) {
@@ -921,6 +932,7 @@ void Game::update_power(float game_hours) {
 	power_demand_ = demand;
 	// Wind output plus generator capacity online (connected, fuelled, allowed to run), not the draw.
 	power_produced_ = wind_total + capacity;
+	power_wind_kw_ = wind_total;
 	base_powered_ = power_produced_ + battery_kwh_ > 0.0f && unmet <= 1e-4f;
 	if (fuel_gens > 0.0f) {
 		fuel -= GENERATOR_L_PER_HOUR * fuel_gens * game_hours;
@@ -1282,8 +1294,8 @@ void Game::update_repair(float dt) {
 	repair_scan_timer_ -= dt;
 	if (repair_scan_timer_ <= 0.0f) {
 		repair_scan_timer_ = REPAIR_SCAN_INTERVAL;
-		// TODO(DevPiet): full scan over all structures every 0.5 s; fine for prototype sizes, keep a
-		// damaged-set if structure counts grow large.
+		// Full scan over the structures every 0.5 s: a few hundred structures cost microseconds per
+		// scan (measured with core_bench); a damaged-set would only pay off far beyond that.
 		const Vec2 cp = cell_center(cp_cell_.x, cp_cell_.y);
 		std::vector<std::pair<float, CellPos>> cands;
 		for (const Structure &s : structures) {
@@ -1291,7 +1303,8 @@ void Game::update_repair(float dt) {
 				continue;
 			}
 			const Vec2 p = cell_center(s.x, s.y);
-			// TODO(DevPiet): zombie proximity is only checked at scan time (every 0.5 s), not per substep.
+			// Zombie proximity is checked at scan time (every 0.5 s), not per substep: part of the
+			// auto-repair contract (a cell picked keeps being repaired until the next scan).
 			if (zombie_near(p.x, p.y, REPAIR_SAFE_RADIUS)) {
 				continue;
 			}

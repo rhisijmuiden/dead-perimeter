@@ -407,3 +407,356 @@ TEST_CASE("economy: walkers trample fields") {
 	run(g, 4.0f);
 	CHECK(field.hp < field.max_hp - 1.0f);
 }
+
+// ---------------------------------------------------------------- DevPiet pass (3a polish)
+
+TEST_CASE("economy: job slots fill nearest the command post first, assignments stay stable") {
+	Game g;
+	g.new_game(42);
+	g.materials = 5000;
+	const CellPos cp = g.command_post_cell();
+	g.set_auto_repair(false);
+	g.set_job_priority({ "food", "water", "defence", "repair" });
+	CellPos far_pump{ -1, -1 }, near_pump{ -1, -1 };
+	// The far pump is built first (lower structure index), the near one second.
+	for (int r = 14; r < 30 && far_pump.x < 0; ++r) {
+		if (g.place("hand_pump", { cp.x + r, cp.y }, 0)) {
+			far_pump = { cp.x + r, cp.y };
+		}
+	}
+	for (int r = 4; r < 12 && near_pump.x < 0; ++r) {
+		if (g.place("hand_pump", { cp.x - r, cp.y }, 0)) {
+			near_pump = { cp.x - r, cp.y };
+		}
+	}
+	REQUIRE(far_pump.x >= 0);
+	REQUIRE(near_pump.x >= 0);
+	REQUIRE(g.struct_at[static_cast<size_t>(g.cell_index(far_pump))] < g.struct_at[static_cast<size_t>(g.cell_index(near_pump))]);
+	// 5 food slots for 6 survivors: one is left for water, and it goes to the nearer pump.
+	put(g, "farmhouse");
+	put(g, "farmhouse");
+	put(g, "field");
+	CHECK(at(g, near_pump).jobs_filled == 1);
+	CHECK(at(g, far_pump).jobs_filled == 0);
+	int keeper = -1;
+	for (const Survivor &sv : g.survivors) {
+		if (sv.job >= 0 && g.structures[static_cast<size_t>(sv.job)].cell() == near_pump) {
+			keeper = sv.id;
+		}
+	}
+	REQUIRE(keeper >= 0);
+	// Water first: both pumps staffed; back to food first: the far pump is dropped, and the near
+	// pump keeps the same survivor throughout (stable assignments).
+	g.set_job_priority({ "water", "food", "defence", "repair" });
+	CHECK(at(g, far_pump).jobs_filled == 1);
+	g.set_job_priority({ "food", "water", "defence", "repair" });
+	CHECK(at(g, far_pump).jobs_filled == 0);
+	CHECK(at(g, near_pump).jobs_filled == 1);
+	for (const Survivor &sv : g.survivors) {
+		if (sv.id == keeper) {
+			REQUIRE(sv.job >= 0);
+			CHECK(g.structures[static_cast<size_t>(sv.job)].cell() == near_pump);
+		}
+	}
+}
+
+TEST_CASE("economy: farmhouse boost follows build and demolish") {
+	Game g;
+	g.new_game(42);
+	g.materials = 5000;
+	g.set_auto_repair(false);
+	const CellPos f = put(g, "field");
+	REQUIRE(g.place("farmhouse", { f.x + 3, f.y }, 0));
+	run(g, 1.0f);
+	CHECK(at(g, f).production == doctest::Approx(FIELD_FOOD_H * 1.25f));
+	REQUIRE(g.place("farmhouse", { f.x - 2, f.y }, 0)); // a second neighbour: +50 %
+	run(g, 0.2f);
+	CHECK(at(g, f).production == doctest::Approx(FIELD_FOOD_H * 1.5f));
+	REQUIRE(g.demolish({ f.x + 3, f.y }));
+	REQUIRE(g.demolish({ f.x - 2, f.y }));
+	run(g, 0.2f);
+	CHECK(at(g, f).production == doctest::Approx(FIELD_FOOD_H));
+}
+
+namespace {
+
+// Closed 15x15 wall ring around the command post with one gate on the north side.
+CellPos walled_base(Game &g) {
+	const CellPos cp = g.command_post_cell();
+	const int x0 = cp.x - 7, x1 = cp.x + 8, y0 = cp.y - 7, y1 = cp.y + 8;
+	g.build_wall_line({ x0, y0 }, { x1, y0 });
+	g.build_wall_line({ x1, y0 }, { x1, y1 });
+	g.build_wall_line({ x1, y1 }, { x0, y1 });
+	g.build_wall_line({ x0, y1 }, { x0, y0 });
+	REQUIRE(g.place("gate", { cp.x, y0 }, 0));
+	return { cp.x, y0 };
+}
+
+int cell_of(const Game &g, float x, float y) {
+	return static_cast<int>(y / CELL) * g.terrain.w + static_cast<int>(x / CELL);
+}
+
+} // namespace
+
+TEST_CASE("survivors: walk around walls and buildings, out through a closed gate to a job outside") {
+	Game g;
+	g.new_game(42);
+	g.materials = 5000;
+	const CellPos cp = g.command_post_cell();
+	const CellPos gate = walled_base(g);
+	// A hand pump south of the ring: the straight line from the command post crosses the south wall.
+	CellPos pump{ -1, -1 };
+	for (int dy = 11; dy < 20 && pump.x < 0; ++dy) {
+		if (g.place("hand_pump", { cp.x, cp.y + dy }, 0)) {
+			pump = { cp.x, cp.y + dy };
+		}
+	}
+	REQUIRE(pump.x >= 0);
+	// And a farmhouse inside, right in the way of the idle loiter spot.
+	REQUIRE(g.place("farmhouse", { cp.x - 1, cp.y + 4 }, 0));
+	g.set_job_priority({ "water", "food", "defence", "repair" });
+	CHECK(g.structure_at(gate)->gate_open == false);
+	int bad = 0;
+	bool reached = false;
+	const uint32_t rebuilds = g.friendly_rebuilds;
+	for (int i = 0; i < 30 * 90 && !reached; ++i) {
+		g.step(1.0f / 30.0f);
+		g.events.clear();
+		g.horde.clear();
+		for (const Survivor &sv : g.survivors) {
+			bad += g.survivor_walkable(cell_of(g, sv.x, sv.y)) ? 0 : 1;
+			if (sv.job >= 0 && g.structures[static_cast<size_t>(sv.job)].cell() == pump && sv.at_job) {
+				reached = true;
+			}
+		}
+	}
+	CHECK(bad == 0);
+	CHECK(reached);
+	CHECK(g.friendly_rebuilds - rebuilds <= 1); // built once for the new layout, not per step
+	// Gate toggles and damage do not rebuild the field; a new structure does (lazily, once).
+	const uint32_t r0 = g.friendly_rebuilds;
+	g.toggle_gate(gate);
+	run(g, 1.0f);
+	g.toggle_gate(gate);
+	run(g, 1.0f);
+	CHECK(g.friendly_rebuilds == r0);
+	REQUIRE(g.place("pole", { cp.x + 4, cp.y - 4 }, 0));
+	run(g, 1.0f);
+	CHECK(g.friendly_rebuilds == r0 + 1);
+}
+
+TEST_CASE("survivors: friendly field treats gates as passable and buildings as blocked") {
+	Game g;
+	g.new_game(42);
+	g.materials = 5000;
+	const CellPos cp = g.command_post_cell();
+	const CellPos gate = walled_base(g);
+	const FlowField &f = g.friendly_field();
+	const int gl = g.friendly_local(g.cell_index(gate));
+	REQUIRE(gl >= 0);
+	CHECK(f.reachable(gl));
+	const int outside = g.friendly_local(g.cell_index({ cp.x, cp.y - 12 }));
+	REQUIRE(outside >= 0);
+	CHECK(f.reachable(outside));
+	const int wall = g.friendly_local(g.cell_index({ cp.x - 7, cp.y }));
+	CHECK_FALSE(f.reachable(wall));
+	CHECK_FALSE(g.survivor_walkable(g.cell_index(cp)));
+	// Brick the gate up: the outside is cut off.
+	REQUIRE(g.demolish(gate));
+	REQUIRE(g.build_wall_line(gate, gate) == 1);
+	const FlowField &f2 = g.friendly_field();
+	CHECK_FALSE(f2.reachable(g.friendly_local(g.cell_index({ cp.x, cp.y - 12 }))));
+}
+
+TEST_CASE("survivors: asleep in a tent that is destroyed at night die with it") {
+	Game g;
+	g.new_game(42);
+	g.materials = 5000;
+	g.set_auto_repair(false);
+	g.food = 100.0f;
+	g.water = 100.0f;
+	const CellPos cp = g.command_post_cell();
+	// Ring with a tent as part of its north side (no gate): the dead go for the weakest spot.
+	const int x0 = cp.x - 6, x1 = cp.x + 7, y0 = cp.y - 6, y1 = cp.y + 7;
+	const CellPos tent{ cp.x, y0 - 1 }; // 2x2 covering y0-1..y0
+	REQUIRE(g.place("tent", tent, 0));
+	g.build_wall_line({ x0, y0 }, { cp.x - 1, y0 });
+	g.build_wall_line({ cp.x + 2, y0 }, { x1, y0 });
+	g.build_wall_line({ x1, y0 }, { x1, y1 });
+	g.build_wall_line({ x1, y1 }, { x0, y1 });
+	g.build_wall_line({ x0, y1 }, { x0, y0 });
+	g.build_wall_line({ cp.x - 1, y0 - 1 }, { cp.x - 1, y0 - 1 });
+	g.build_wall_line({ cp.x + 2, y0 - 1 }, { cp.x + 2, y0 - 1 });
+	int sleepers = 0;
+	const int tent_idx = g.struct_at[static_cast<size_t>(g.cell_index(tent))];
+	for (const Survivor &sv : g.survivors) {
+		sleepers += sv.home == tent_idx ? 1 : 0;
+	}
+	REQUIRE(sleepers == TENT_HOUSING);
+	g.skip_to_night();
+	run_safe(g, 30.0f); // everyone walks home
+	int inside = 0;
+	for (const Survivor &sv : g.survivors) {
+		inside += sv.home == tent_idx && sv.inside ? 1 : 0;
+	}
+	REQUIRE(inside == TENT_HOUSING);
+	const size_t n = g.survivors.size();
+	g.structures[static_cast<size_t>(tent_idx)].hp = 1.0f;
+	const Vec2 z = cell_center(tent.x, tent.y - 3);
+	g.horde.spawn(z.x, z.y, 1.0f, 5u);
+	std::vector<GameEvent> evs;
+	for (int i = 0; i < 40 && g.structure_at(tent); ++i) {
+		auto e = run(g, 1.0f);
+		evs.insert(evs.end(), e.begin(), e.end());
+	}
+	REQUIRE(g.structure_at(tent) == nullptr);
+	int died = 0;
+	for (const GameEvent &e : evs) {
+		if (e.type == GameEvent::SurvivorDied) {
+			++died;
+			CHECK(e.key == "DEATH_BUILDING_LOST");
+		}
+	}
+	CHECK(died == TENT_HOUSING);
+	CHECK(g.survivors.size() == n - TENT_HOUSING);
+}
+
+TEST_CASE("survivors: a demolished tent at night or a destroyed one by day kills nobody") {
+	Game g;
+	g.new_game(42);
+	g.materials = 5000;
+	const CellPos tent = put(g, "tent");
+	g.skip_to_night();
+	run_safe(g, 30.0f);
+	const size_t n = g.survivors.size();
+	REQUIRE(g.demolish(tent));
+	auto evs = run_safe(g, 5.0f);
+	CHECK(count(evs, GameEvent::SurvivorDied) == 0);
+	CHECK(g.survivors.size() == n);
+	for (const Survivor &sv : g.survivors) {
+		CHECK(sv.home == -1);
+	}
+}
+
+namespace {
+
+// Battery in the middle, `consumers` MG towers (2 kW searchlights at night) around it, optional
+// generator; no windmill, so wind plays no part.
+struct PowerRig {
+	CellPos bat, gen{ -1, -1 };
+	std::vector<CellPos> mgs;
+};
+
+PowerRig power_rig(Game &g, int consumers, bool generator) {
+	PowerRig r;
+	r.bat = free_spot(g, 9, 9, 8);
+	REQUIRE(r.bat.x >= 0);
+	r.bat = { r.bat.x + 4, r.bat.y + 4 };
+	REQUIRE(g.place("battery", r.bat, 0));
+	if (generator) {
+		r.gen = { r.bat.x + 1, r.bat.y };
+		REQUIRE(g.place("generator", r.gen, 0));
+	}
+	for (int dy = -4; dy <= 4 && static_cast<int>(r.mgs.size()) < consumers; dy += 2) {
+		for (int dx = -4; dx <= 4 && static_cast<int>(r.mgs.size()) < consumers; dx += 2) {
+			const CellPos c{ r.bat.x + dx, r.bat.y + dy };
+			if ((dx || dy) && g.place("mg_nest", c, 0)) {
+				r.mgs.push_back(c);
+			}
+		}
+	}
+	REQUIRE(static_cast<int>(r.mgs.size()) == consumers);
+	return r;
+}
+
+} // namespace
+
+TEST_CASE("power: a battery gives at most BATTERY_MAX_KW") {
+	Game g;
+	g.new_game(42);
+	g.materials = 10000;
+	const PowerRig r = power_rig(g, 12, false); // 24 kW of searchlights
+	const_cast<Structure &>(at(g, r.bat)).charge = BATTERY_KWH;
+	g.skip_to_night();
+	run(g, 0.5f);
+	CHECK(g.power_demand() == doctest::Approx(12.0f * SEARCHLIGHT_KW));
+	CHECK(g.battery_kw() <= BATTERY_MAX_KW + 1e-3f);
+	CHECK(g.battery_kw() >= BATTERY_MAX_KW - SEARCHLIGHT_KW - 1e-3f);
+	int lit = 0;
+	for (const CellPos &c : r.mgs) {
+		lit += at(g, c).powered ? 1 : 0;
+	}
+	CHECK(lit == static_cast<int>(BATTERY_MAX_KW / SEARCHLIGHT_KW));
+	// A second battery next to it lifts the limit.
+	REQUIRE(g.place("battery", { r.bat.x - 1, r.bat.y }, 0));
+	const_cast<Structure &>(at(g, { r.bat.x - 1, r.bat.y })).charge = BATTERY_KWH;
+	run(g, 0.5f);
+	lit = 0;
+	for (const CellPos &c : r.mgs) {
+		lit += at(g, c).powered ? 1 : 0;
+	}
+	CHECK(lit == 12);
+	CHECK(g.battery_kw() == doctest::Approx(12.0f * SEARCHLIGHT_KW).epsilon(0.01));
+}
+
+TEST_CASE("power: generators charge batteries only while running anyway, with hysteresis") {
+	Game g;
+	g.new_game(42);
+	g.materials = 10000;
+	const PowerRig r = power_rig(g, 1, true);
+	const Structure &bat = at(g, r.bat);
+	const Structure &gen = at(g, r.gen);
+	// By day there is no demand: the generator never starts just to fill an empty battery.
+	const_cast<Structure &>(bat).charge = 0.0f;
+	run(g, 10.0f);
+	CHECK_FALSE(gen.running);
+	CHECK(bat.charge == 0.0f);
+	// At night the searchlight needs power and the battery is empty: the generator runs and its spare
+	// 18 kW charges the battery (limit 20 kW, efficiency 0.9).
+	g.skip_to_night();
+	run(g, 1.0f);
+	REQUIRE(g.clock.is_night());
+	CHECK(gen.running);
+	CHECK(bat.charge > 0.0f);
+	CHECK(g.battery_kw() < 0.0f);
+	CHECK(g.generator_kw() == doctest::Approx(GENERATOR_KW).epsilon(0.01));
+	// It keeps running past the threshold and stops once the battery is GEN_HYSTERESIS above it,
+	// without flipping on and off.
+	int flips = 0;
+	bool was = gen.running;
+	float peak = 0.0f;
+	for (int i = 0; i < 30 * 40; ++i) {
+		g.step(1.0f / 30.0f);
+		g.events.clear();
+		g.horde.clear();
+		flips += gen.running != was ? 1 : 0;
+		was = gen.running;
+		peak = std::max(peak, bat.charge);
+	}
+	CHECK(flips == 1);
+	CHECK_FALSE(gen.running);
+	const float stop = (GEN_THRESHOLD_DEFAULT + GEN_HYSTERESIS) * BATTERY_KWH;
+	CHECK(peak >= stop - 0.1f);
+	CHECK(peak <= stop + 0.2f);
+	// Now the battery carries the searchlight alone (2 kW) and slowly drains.
+	CHECK(at(g, r.mgs[0]).powered);
+	CHECK(g.battery_kw() == doctest::Approx(SEARCHLIGHT_KW).epsilon(0.01));
+}
+
+TEST_CASE("power: links connect every carrier pair in reach, windmills and batteries included") {
+	Game g;
+	g.new_game(42);
+	g.materials = 5000;
+	const CellPos c = free_spot(g, 3, 1, 8);
+	REQUIRE(c.x >= 0);
+	REQUIRE(g.place("windmill", c, 0));
+	REQUIRE(g.place("battery", { c.x + 2, c.y }, 0));
+	const int wi = g.struct_at[static_cast<size_t>(g.cell_index(c))];
+	const int bi = g.struct_at[static_cast<size_t>(g.cell_index({ c.x + 2, c.y }))];
+	bool linked = false;
+	for (const PowerLink &l : g.power_links) {
+		const int a = g.power_node_struct[static_cast<size_t>(l.a)], b = g.power_node_struct[static_cast<size_t>(l.b)];
+		linked = linked || (a == wi && b == bi) || (a == bi && b == wi);
+	}
+	CHECK(linked);
+}

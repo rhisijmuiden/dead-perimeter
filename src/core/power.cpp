@@ -160,10 +160,8 @@ std::vector<PowerLink> compute_power(std::vector<PowerNode> &nodes, float reach)
 			if (b <= a) {
 				continue;
 			}
-			// Generator-generator pairs are not drawn as lines.
-			if (nodes[a].role == PowerRole::Generator && nodes[b].role == PowerRole::Generator) {
-				continue;
-			}
+			// Every carrier pair within reach is a link, sources included (generator, windmill,
+			// battery): the drawn network is the real grid.
 			if (d2(a, b) <= r2) {
 				links.push_back({ static_cast<int>(a), bi, nodes[a].connected && nodes[b].connected });
 			}

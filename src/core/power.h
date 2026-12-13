@@ -27,7 +27,7 @@ struct PowerLink {
 // consumers attach to the nearest connected pole or generator within reach.
 // Connected nodes get a grid id: one per group of carriers within reach of each other (consumers
 // take their carrier's grid).
-// Returns links for drawing (all pole/generator pairs within reach + consumer attachments).
+// Returns links for drawing (all carrier pairs within reach, sources included, + consumer attachments).
 std::vector<PowerLink> compute_power(std::vector<PowerNode> &nodes, float reach = POLE_REACH);
 
 } // namespace dp
