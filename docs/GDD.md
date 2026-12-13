@@ -140,6 +140,8 @@ Long-range fire support for hordes that are spotted far from the base.
 - Buildings: mortar pit (short range) → howitzer battery (long range) → heavy artillery (very long range, late game).
 - A target needs a **spotter**: a watchtower, a recon team (§7.1) or a drone (late research). Order a barrage on a spotted horde, choose shell type (HE, smoke, incendiary).
 - Very effective, very loud: a barrage can thin a mega-horde before it arrives, or pull a different one towards you. That trade-off is the point.
+- **Minimum range** (decided 2026-12-13): artillery cannot be used for close combat. Mortar ~150 m, howitzer ~400 m, heavy artillery ~800 m minimum distance from the gun; the target marker shows the dead zone.
+- **Friendly fire**: only heavy artillery can damage your own walls and buildings when aimed too close; the target marker shows a warning. Mortars and howitzers never hit your own base.
 - **Destructible terrain**: shells knock down and splinter trees, set forests on fire, leave craters and scorch marks, and wreck buildings and vehicles on the map.
 
 ## 7. Units
@@ -329,7 +331,6 @@ Every setting can be changed on the *New Game* screen; presets (Relaxed, Standar
 
 ## 14. Open questions for Reinder
 
-- Artillery hitting your own walls (friendly fire on a bad spot) or not? Proposal: yes for heavy artillery only, with a warning on the target marker.
 - Command Points and Research Points from the same actions (simple), or separate sources? Proposal: same actions, both earned at once.
 - Helicopters following roads/rivers automatically (less micromanagement) or flying straight to the target? Proposal: straight, with an optional "quiet route" toggle.
 - Should the coal plant be a single scripted mid-game goal, or one of several capturable sites (also a military depot, a hospital)? Proposal: several sites, coal plant is the biggest.
