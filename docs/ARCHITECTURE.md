@@ -695,3 +695,108 @@ Numbers live in `src/core/game.h` (step 3b block); the research logic is in `src
   are safe (64-bit snapping, walk stops at the map edge).
 - **New i18n keys emitted by C++:** `ERR_NOT_RESEARCHED`, `POINTS_NIGHT_SURVIVED`, `POINTS_NO_BREACH`. Research ids
   (`RESEARCH_<ID>` keys are built by the UI) and `"research"` as a job category.
+
+## Step 3c contract: HQ and logistics (HQ bunker, barracks, rations, whole-wall upgrade, bodies)
+
+Binding for slice 3c (GDD §5.1, Reinder's core mechanics update). Core mechanics only: models are clean and readable,
+but extra 3D effects come in 3g. Numbers in `src/core/game.h`, first-pass and tunable.
+
+### HQ bunker (command post upgrade)
+
+- New research node `hq_bunker` (construction, 40 RP, 4 h, requires `wall_t2`).
+- `upgrade_hq(anchor: Vector2i) -> bool` / `preview_hq(anchor) -> {valid, cost, cells, reason}`: the command post (2×2)
+  becomes the **HQ bunker, 4×4**. `anchor` is the top-left of the 4×4 footprint; it must contain all 4 command-post
+  cells, the other 12 cells must be buildable and free (`ERR_FOOTPRINT_BLOCKED`), and the node must be done
+  (`ERR_NOT_RESEARCHED`). Cost 300 materials, paid at order.
+- **Construction:** 6 in-game hours (no crew needed; the HQ is built by High Command engineers). While building, the
+  command post keeps working as before; the 12 new cells are a construction site (blocks movement, attackable, 400 HP
+  shared with the post: if the post is lost the game ends as before). `get_state.hq = {stage: 0 command post / 1 building
+  / 2 bunker, progress: 0..1, anchor: Vector2i}`. Signal `hq_completed()`.
+- **Bunker:** kind stays `command_post` in `get_cell_info` with `stage: 2`, footprint 4×4, max HP 4000 (damage kept as a
+  fraction), houses **8** (instead of 4), has **4 research slots** (category `research`, works like a research tent,
+  researchers inside are safe until the bunker falls), and a **roof helipad** (`get_state.helipads: int`, 1 for the
+  bunker). Losing the bunker = game over (as the post). Survivor paths: door on the south side, as now.
+
+### Barracks
+
+| kind | size | cost | HP | jobs | power | unlock |
+|---|---|---|---|---|---|---|
+| `barracks` | 3×2 | 120 | 400 | 0 | 2 kW (lights, at night) | research `barracks` (defence, 25 RP, 3 h) |
+
+Houses 8. Housing = post/bunker + 4 per tent + 8 per barracks. Blocks like other buildings. In 3d soldiers live here.
+
+### Supplies from High Command (rations)
+
+- Food comes by default from **daily supply deliveries**, not from farms. Each day at **10:00** a supply helicopter
+  arrives: it lands on a helipad if there is one (bunker roof), else on the **landing zone** = the nearest free 3×3
+  of open ground within 20 cells of the post (none: it drops a crate on the post). It brings:
+  food `= survivors × 1.5`, ammo `600`, fuel `40 L`, water `0` (water stays local), capped by storage.
+- The helicopter is **loud**: it is a noise source of 40 for 60 real seconds around the landing (inbound 20 s, on the
+  ground 20 s, outbound 20 s at x1 time), so a delivery can pull nearby walkers. Flight path: straight in from the map
+  edge closest to the post's nearest road, then back.
+- `get_state.supply = {next: "10:00", eta_hours: float, inbound: bool, landing: Vector3}`. Signals
+  `supply_inbound(eta_seconds: float)` (at 09:30), `supply_delivered(food: float, ammo: int, fuel: float)`.
+- Option `set_supply_rule("skip_night_noise", bool)` is not needed (deliveries are by day only).
+- New research `self_sufficiency` (economy, 30 RP, 4 h): unlocks `field` and `farmhouse` (now locked at start) and
+  `irrigation` moves behind it (`irrigation` requires `self_sufficiency` + `groundwater_pumps`). Existing fields keep
+  working in a game started before (no save system yet, so this only matters for tests).
+- Start stock unchanged (40 food); morale reasons unchanged. A survivor still eats 1 food a day: deliveries keep a
+  fed base stable with a small surplus, farms make it independent.
+
+### Whole-wall upgrade
+
+- `preview_upgrade_loop(cell, tier := -1) -> {cells, cost, valid, tier, reason}` and
+  `upgrade_loop(cell, tier := -1) -> int`: every wall cell connected (8-neighbour, through wall cells, gates and
+  wall-mounted MG cells count as connections but are not upgraded) to `cell`, with a lower tier than the target,
+  cap 4096 cells. **10 % cheaper** than ordering the same cells as sections (`ceil(0.9 × sum)`).
+- Cells go into the same upgrade queue (ordered along the loop starting at `cell`).
+
+### Bodies
+
+- A killed zombie leaves a **body**: `Game` keeps a ring buffer of bodies `{pos, yaw, look, t}` (max 600, the oldest
+  is reused first). A body lies 30–60 s (seeded per body) of real time at x1 (scaled with time scale, frozen while
+  paused), then sinks into the ground over its last 5 s and is gone. Bodies do not block or slow anything.
+- A **decal** (blood stain) stays where a body was for 120 s and fades (max 400, ring buffer).
+- Rendering: one MultiMesh for bodies (the walker mesh posed lying down, same custom-data look so clothes match),
+  one for decals (flat quad, alpha). No physics. API for tests only: `Game::bodies()`.
+
+### `get_state()` additions
+
+```
+hq: Dictionary            # {stage, progress, anchor}
+helipads: int
+supply: Dictionary        # {next, eta_hours, inbound, landing}
+bodies: int               # visible bodies (debug/perf)
+```
+
+### New methods / keys
+
+| Method | Returns |
+|---|---|
+| `preview_hq(anchor)`, `upgrade_hq(anchor)` | see above |
+| `preview_upgrade_loop(cell, tier)`, `upgrade_loop(cell, tier)` | see above |
+| `get_cell_info` | command post adds `stage`; barracks/tent/post/bunker add `housing: int` |
+| `debug_supply_now()` | debug builds only: triggers a delivery now |
+
+### Rendering (C++)
+
+- HQ bunker: low, wide reinforced-concrete block (4×4 cells, ~4 m high), sandbagged entrance on the south side,
+  slit windows with warm light at night, antenna mast and dish, a **roof helipad** (H in a circle, edge lights at
+  night). Construction stage: concrete forms, scaffolding and a crane arm over the 4×4 plot, progress visible
+  (walls rise with `progress`).
+- Barracks: long olive prefab hut (or large tent) with door, windows lit at night.
+- Supply helicopter: a simple medium transport helicopter (two rotors not needed: one main rotor + tail rotor),
+  rotating blades, landing skids, dust ring on landing, a crate/pallet dropped and then vanishing into stock.
+- Bodies and decals as above.
+
+### UI (DesignPiet)
+
+- Command post selection: "Upgrade to HQ bunker" button (locked → research), then a placement ghost for the 4×4
+  footprint that must cover the post (valid/invalid colours, cost); progress bar while building.
+- Top bar: next supply time with a small helicopter icon; alert feed: supply inbound (with a "noise!" hint), delivered
+  (+food, +ammo, +fuel).
+- Wall selection: "Upgrade whole wall to Tn" next to "Upgrade section" (shows cell count, cost, the 10 % saving).
+- Build bar: `barracks` in Base; `field` and `farmhouse` locked behind `self_sufficiency`; research panel shows the
+  three new nodes.
+- Base panel: housing breakdown (post/bunker, tents, barracks).
+- All text EN + NL.
