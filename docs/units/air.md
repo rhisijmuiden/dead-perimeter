@@ -131,6 +131,25 @@ Modern military, realistic, no sci-fi. Real aircraft are only used as a *referen
 
 ---
 
+### 3.6 Door-gunner helicopter "Reaper"
+*Requested by Reinder (2026-12-13). Reference: utility helicopter with two door gunners (UH-1 / UH-60 gunship configuration).*
+
+| | |
+|---|---|
+| Role | Wall support: when a horde is piled up against your wall, the Reaper flies a tight circle around it and two gunners rake it from both sides |
+| Weapons | 2× side-mounted machine guns, one gunner in each open door. Research upgrade: swap to 2× 7.62 mm **miniguns** (M134-style) for a much higher rate of fire |
+| How it fights | **Orbit mode** ("pylon turn"): circles the target at low altitude, banked over so the door gun on the inside always points at the horde. It switches direction now and then so both gunners get to fire. Guns fire where the barrels point |
+| Crew | Pilot + 2 named gunners (gain experience: better accuracy, less ammo wasted) |
+| Noise | Very high: the horde stays fixed on the helicopter, which also pulls it *off* the wall while it circles |
+| Unlock | Research: Scout / attack / transport helicopters. Rank 3 Major (one rank earlier than the Hornet) |
+| CP cost | Medium (~250 CP) |
+| Fuel / ammo | Medium fuel, high ammo use; rearms at the hangar |
+| Limits | Uses a helipad |
+| Strengths | Cheap and fast answer to a horde at the wall, long time on station, the noise drags dead away from a weak section |
+| Weaknesses | Less punch than the Hornet (no rockets), has to fly low so a very dense horde is risky, must not orbit too close to own walls (friendly fire margin) |
+| Orders | Orbit wall section · Orbit horde at point · Escort convoy / Mule |
+| Visual notes | Utility helicopter flying banked on its side in a tight circle, gunners leaning out on harnesses, long muzzle flashes and tracer lines down into the horde, a stream of shell casings falling out of the doors, rotor wash blowing smoke and dust around. With miniguns: a continuous buzz-saw sound and solid red tracer streams. |
+
 ## 4. Drones
 
 Drones are the quiet side of the air wing. They are what the player uses when they *don't* want to move hordes.
@@ -291,7 +310,8 @@ The biggest, loudest machine in the game. It arrives, banks into a left-hand orb
 | Research node (Intelligence & Air) | Unlocks |
 |---|---|
 | Helipad + hangar | Helipad, helicopter hangar, aviation fuel depot |
-| Scout / attack / transport helicopters | Wren, Mule (rank 3); Hornet (rank 4) |
+| Scout / attack / transport helicopters | Wren, Mule, Reaper (rank 3); Hornet (rank 4) |
+| Door minigun | Miniguns for the Reaper |
 | Thermal sensors | Night operations without searchlights for helis and drones |
 | Heavy pad | Ox heavy lift (rank 4) |
 | Drone Operator Room (Logistics line) | Gnat, operator room |
@@ -306,7 +326,7 @@ The biggest, loudest machine in the game. It arrives, banks into a left-hand orb
 | Rank | Air items in the catalogue |
 |---|---|
 | 2 Captain | Gnat recon drones |
-| 3 Major | Wren scout, Mule transport |
+| 3 Major | Wren scout, Mule transport, Reaper door-gunner heli |
 | 4 Colonel | Hornet attack heli, Ox heavy lift, Kestrel recon drone |
 | 5 General | Wasp strike drones, Harrier-UAV, Fast Air strikes, Spectre call-in from High Command |
 
