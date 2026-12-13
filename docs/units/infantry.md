@@ -1,6 +1,6 @@
 # Dead Perimeter: Infantry units
 
-Ideas document, version 0.1 · 2026-12-13 · branch **Infantry**
+Ideas document, version 0.2 · 2026-12-13 · branch **Infantry**
 
 Part of the unit design set in `docs/units/` (vehicles, air, artillery and fortifications are written in parallel). Ideas only: no numbers here are final balance, they are a first pass so the branches can be compared. Everything follows the GDD: real-world weapons with generic names, no sci-fi, squads not individuals, no micromanagement.
 
@@ -9,7 +9,7 @@ Part of the unit design set in `docs/units/` (vehicles, air, artillery and forti
 - **Two sources.** Tier 1–2 infantry is **trained at the barracks** from survivors (costs a survivor + materials + a short training time). Everything above that is **requisitioned from High Command** for Command Points (CP) and delivered by convoy, cargo helicopter or airdrop (GDD §7.2). Requisitioned troops do not cost survivors, which keeps the workforce for farms and research.
 - **Squads, not soldiers.** You order a squad (2–6 people). Orders are the GDD set: *Guard zone*, *Man wall section*, *Patrol route*, *Sortie to marker*, *Return*, plus a few unit-specific ones listed below.
 - **Upkeep is simple:** each soldier eats like a survivor and needs a **bed** (barracks capacity caps your army). Ammo is drawn automatically from the armoury. No per-soldier inventory.
-- **Downed, not dead.** A soldier who is overwhelmed goes **down** and bleeds out over ~30 s. A medic or any squadmate who reaches them in time saves them (lightly wounded, back in the infirmary). A bitten soldier is lost: no cure, no exceptions. That is the Walking Dead rule and it keeps losses dramatic without being random.
+- **Downed, not dead.** A soldier who is overwhelmed goes **down** and bleeds out over ~30 s. A medic or any squadmate who reaches them in time saves them (lightly wounded, back in the infirmary). A **bitten** soldier is never brought back inside the walls: the squad leaves them behind (a short farewell moment, name in the night report), so in practice you lose them at once. No cure, no exceptions, and no infection inside the base. That is the Walking Dead rule and it keeps losses dramatic without being random (decided 2026-12-13).
 - **Headshots matter.** The dead only stop for good from head hits. Accuracy is the main stat; body hits slow and stagger. Better-trained units waste less ammo.
 - **Noise per unit.** Every unit has a noise value while firing. Suppressors (research) lower it a step. This is the infantry side of the noise system (GDD §4.1).
 - **Light is a trade-off.** Weapon lights and flares help aim at night but attract the dead like a searchlight. **Night vision** (rank/research) removes that problem for elite units.
@@ -48,11 +48,10 @@ Squads gain experience from kills and nights survived: **Green → Regular → V
 | 8 | Light Mortar Team | Lichte mortiergroep | 3 | High | 90 CP | Captain · Mortar pit |
 | 9 | Special Forces Squad | Speciale eenheid | 4 | Low | 150 CP | Captain |
 | 10 | Grenade-Launcher Team | Granaatwerpersteam | 2 | Very high | 120 CP | Major · Heavy MG |
-| 11 | Flamethrower Team | Vlammenwerpersteam | 2 | Medium | 110 CP | Major · Flamethrower bunker |
-| 12 | Air Assault Platoon | Luchtmobiel peloton | 6 | Medium | 200 CP | Major · Helipad + transport heli |
-| 13 | Forward Observer | Voorwaarts waarnemer | 2 | Low | 120 CP | Major · Howitzer emplacement |
-| 14 | Drone Team | Droneteam | 2 | Low | 140 CP | Colonel · Drone Operator Room |
-| 15 | K9 Team | Hondengeleider | 1 + dog | Low / spike | 60 CP | Captain · Barracks |
+| 11 | Air Assault Platoon | Luchtmobiel peloton | 6 | Medium | 200 CP | Major · Helipad + transport heli |
+| 12 | Forward Observer | Voorwaarts waarnemer | 2 | Low | 120 CP | Major · Howitzer emplacement |
+| 13 | Drone Team | Droneteam | 2 | Low | 140 CP | Colonel · Drone Operator Room |
+| 14 | K9 Team | Hondengeleider | 1 + dog | Low / spike | 60 CP | Captain · Barracks |
 
 CP scale used here: rank 1 items roughly 20–60 CP, rank 5 items 200+. With a new rank every 3–5 nights (GDD §7.2), a player at Captain can afford one or two specialist squads per night.
 
@@ -146,36 +145,28 @@ CP scale used here: rank 1 items roughly 20–60 CP, rank 5 items 200+. With a n
 - **Weaknesses:** extreme noise, minimum range, ammo hungry, sets trees and fields on fire.
 - **Visual:** thumping fire, airbursts of dust and limbs at the impact zone, craters and scorch marks that stay.
 
-### 3.11 Flamethrower Team (Vlammenwerpersteam)
-- **Role:** Breach control. Burns a crowd that piles up in a gate, corridor or ditch.
-- **Weapons:** man-portable flamethrower (operator) + carbine (escort). Grounded rule: short range and heavy, a niche weapon, not a superweapon.
-- **Stats:** range 30 m, burn damage over time, noise Medium (no gunshots, but fire = light).
-- **Strengths:** devastating in kill corridors, combines with burnable barriers and flooded oil ditches.
-- **Weaknesses:** very short range, fire spreads (fields, wooden walls, your own buildings), burning dead keep walking for a few seconds. Fire is bright: it draws more of them.
-- **Visual:** pressurised tanks on the back, ignition flicker at the nozzle, thick black smoke, burning ground that dies down over time (GDD §2.2).
-
-### 3.12 Air Assault Platoon (Luchtmobiel peloton)
+### 3.11 Air Assault Platoon (Luchtmobiel peloton)
 - **Role:** Quick reaction force. Lands by helicopter where you need it.
 - **Weapons:** assault rifles, one light MG, one marksman rifle.
 - **Strengths:** reach anywhere on the map in a minute, ideal to reinforce an outpost or start a site capture. Six soldiers, two squads under one banner.
 - **Weaknesses:** needs a transport helicopter and helipad; the helicopter's noise brings hordes to the landing zone (use the quiet route toggle, GDD §7.4).
 - **Visual:** rotor wash in grass and dust, troops fanning out in a circle from the landing zone.
 
-### 3.13 Forward Observer (Voorwaarts waarnemer)
+### 3.12 Forward Observer (Voorwaarts waarnemer)
 - **Role:** Makes artillery and air support precise.
 - **Weapons:** carbine, laser rangefinder, tactical radio.
 - **Strengths:** barrages called by a forward observer land tighter (less scatter), get a faster response and can be walked closer to your own lines. Late: can call **jet airstrikes** at reduced cooldown.
 - **Weaknesses:** no combat value of its own; must have line of sight.
 - **Visual:** rangefinder on a tripod, big radio pack, red laser dot visible at night on the target area.
 
-### 3.14 Drone Team (Droneteam)
+### 3.13 Drone Team (Droneteam)
 - **Role:** Small infantry drones, the field version of the Drone Operator Room.
 - **Weapons:** carbine; quadcopter recon drones; late research: small grenade-drop drones.
 - **Strengths:** reveal an area quietly, follow a horde, spot for mortars, scout a building before a raid.
 - **Weaknesses:** drones have flight time and need a battery swap; can be lost.
 - **Visual:** operator with a tablet and goggles, drone with a faint buzzing sound and a small red light.
 
-### 3.15 K9 Team (Hondengeleider)
+### 3.14 K9 Team (Hondengeleider)
 - **Role:** Early warning. The dog smells the dead long before anyone sees them.
 - **Weapons:** handler with carbine, a trained shepherd dog.
 - **Strengths:** detects the dead through fog of war in a radius around the team, also inside buildings; great on wall patrols and at outposts.
@@ -207,8 +198,8 @@ Research unlocks the infrastructure and gear; the units themselves come from bar
 - **Fortifications:** squads man walls, walkways and towers; engineers build the obstacles outside them.
 - **Power and economy:** soldiers eat food and need beds; ammo use is the main reason to build an ammo workshop.
 
-## 6. Open points for Reinder
+## 6. Decisions (2026-12-13)
 
-1. Should bitten soldiers be lost instantly (current proposal), or turn after a short time inside the base as an extra threat?
-2. Is the flamethrower team grounded enough, or should flame stay in fixed bunkers only?
-3. K9 teams: fun extra or cut?
+1. **Bitten soldiers** are not brought back to the base, so they are lost at once. No infection inside the walls.
+2. **No flamethrower infantry.** Flame stays in the fixed flamethrower bunker (GDD §6).
+3. **K9 team stays in.**
