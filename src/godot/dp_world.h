@@ -19,6 +19,7 @@
 #include <godot_cpp/variant/array.hpp>
 #include <godot_cpp/variant/dictionary.hpp>
 #include <godot_cpp/variant/packed_float32_array.hpp>
+#include <godot_cpp/variant/packed_string_array.hpp>
 
 #include <cmath>
 #include <vector>
@@ -101,6 +102,11 @@ public:
 	void skip_to_night();
 	Dictionary get_state() const;
 	static String get_version();
+	// Step 3a economy
+	Array get_survivors() const;
+	void set_job_priority(const PackedStringArray &order);
+	void set_power_rule(const String &rule, const Variant &value);
+	Vector2i get_footprint(const String &kind, int rotation) const; // rotated size in cells, (1,1) for unknown
 
 	// Dev helper (smoke test): run the simulation for `seconds` game seconds right now.
 	void debug_advance(double seconds);
@@ -117,6 +123,7 @@ private:
 		dp::Kind kind = dp::Kind::None;
 		int x = -1, y = -1;
 		bool on_wall = false;
+		int rot = 0;
 		Node3D *root = nullptr;
 		Node3D *turret = nullptr; // mg
 		OmniLight3D *flash_light = nullptr; // mg
@@ -127,6 +134,18 @@ private:
 		Node3D *gate_hinge = nullptr; // gate
 		CPUParticles3D *smoke = nullptr; // generator
 		OmniLight3D *lamp = nullptr; // command post / generator lamp
+		float smoke_dir = 1e9f; // generator: wind direction the smoke drift was last set for
+		// Step 3a
+		Node3D *crops = nullptr; // field: crop rows, scaled by growth / trampling
+		Ref<StandardMaterial3D> crop_mat; // field (own material: colour follows growth)
+		int crop_state = -1; // field: quantised growth/trample last written
+		Node3D *head = nullptr; // windmill: nacelle, faces the wind
+		Node3D *rotor = nullptr; // windmill: blades, spin with the wind
+		float spin = 0.0f; // windmill: rotor angle
+		OmniLight3D *beacon = nullptr; // windmill: aviation light (night)
+		MeshInstance3D *beacon_mesh = nullptr;
+		Ref<StandardMaterial3D> led_mat; // battery status LED
+		int led_state = -1;
 	};
 
 	struct Tracer {
@@ -152,6 +171,7 @@ private:
 	MMBatch wall_panels_, wall_posts_, wall_wire_, rubble_;
 	MMBatch lines_;
 	MMBatch tracers_mm_;
+	MMBatch survivors_mm_; // humanoid mesh with the upright survivor material
 	std::vector<StructVisual> visuals_;
 	std::vector<Tracer> tracers_;
 	std::vector<float> walk_prev_, walk_rate_; // per horde slot: last phase, smoothed phase rate
@@ -170,7 +190,8 @@ private:
 
 	// Shared materials
 	Ref<StandardMaterial3D> m_vcol_, m_olive_, m_dark_metal_, m_sandbag_, m_concrete_, m_smoke_, m_wire_, m_cable_, m_wood_, m_steel_;
-	Ref<ShaderMaterial> m_zombie_, m_flash_, m_tracer_, m_beam_;
+	Ref<ShaderMaterial> m_zombie_, m_flash_, m_tracer_, m_beam_, m_survivor_;
+	Ref<StandardMaterial3D> m_canvas_, m_soil_, m_tin_, m_white_, m_red_light_;
 	Ref<ArrayMesh> flash_mesh_, walker_mesh_;
 	Ref<CylinderMesh> beam_mesh_;
 
@@ -196,6 +217,7 @@ private:
 	StructVisual make_visual(int index);
 	void update_structures(float real_dt);
 	void update_zombies(float real_dt);
+	void update_survivors(float real_dt);
 	void update_tracers(float real_dt);
 	void update_lighting();
 };
