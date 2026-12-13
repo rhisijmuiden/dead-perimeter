@@ -12,7 +12,7 @@ Design rules:
 1. **No spotter, no shot.** A target must be seen by a watchtower, recon team, outpost, radar (after the dead-scan research), helicopter or drone. You cannot fire blind into fog of war.
 2. **Never close combat.** Every gun has a minimum range; the target marker shows the dead zone as a red ring around the gun.
 3. **Loud is a price.** Every barrage is an explosion spike on the Noise meter. Firing at a horde 2 km out also tells *every other* horde where your guns are.
-4. **No micromanagement.** You pick a target, a shell type and a size (1 round / short burst / full barrage); the battery does the rest. Optional standing orders (see §6).
+4. **The player calls the fire.** Artillery never fires on its own by default: you pick a target, a shell type and a size (1 round / short burst / full barrage) and the battery does the rest. Automatic fire only happens in **Overwatch mode**, which you switch on per battery and per area (see §6).
 5. **Realistic and modern.** Real-world weapon families, generic names (no brand or model names in game), no sci-fi.
 
 ## 2. Weapon overview
@@ -79,7 +79,10 @@ Friendly fire (GDD decision): only **heavy artillery (7)** and **rocket artiller
 ### 3.8 Rocket artillery (MLRS)
 - **Role:** one enormous area salvo. Wipes out a horde column in a single strike, then needs a long reload (3 in-game minutes, needs a resupply truck).
 - **Cost:** 1,100 CP, 40 ammo per full salvo. Needs vehicle hangar.
-- **Danger:** wide spread, can hit your own buildings; louder than anything except a jet airstrike. Firing one at night will be remembered by every horde on the map.
+- **Two fire modes** (decided by Reinder 2026-12-13):
+  - **Area salvo:** all 12 rockets with unguided warheads saturate a large area. Wide spread, can hit your own buildings.
+  - **Precision strike:** 1–6 GPS-guided rockets on an exact point: a horde's head, a bridge, a single building, a wrecked convoy. Small spread, so it can also hit targets closer to your own walls without friendly fire (still ≥ 1,000 m). Costs more ammo per rocket, needs a spotter that can lase or mark the target (drone, recon team or observation post).
+- **Danger:** louder than anything except a jet airstrike. Firing one at night will be remembered by every horde on the map.
 - **Visual:** launcher box raises and turns, rockets ripple out with long white-grey smoke trails that hang in the sky for half a minute; impact is a carpet of flashes walking across the target area.
 
 ## 4. Ammunition types
@@ -111,7 +114,17 @@ A fire mission needs a **spotter** that sees the target, plus a **communication 
 | Observation post | 800 m | +15% | Fixed building outside the walls |
 | Outpost radar (dead-scan) | Radar range | 0 | Sees the horde as a blob: size and direction, lower accuracy |
 | Scout helicopter | 700 m around the heli | +10% | Noise drags the horde along, so the target moves |
-| Recon drone | 900 m | +20% | Quiet, best spotter. Corrects fire after the first round |
+| Recon drone | 900 m | +20% | Quiet, best spotter. Corrects fire after the first round. Can mark targets for MLRS precision strikes |
+
+### 5.1 Drone patrols (Drone Operator Room)
+
+- From the **Drone Operator Room** you send a drone to a point (one-off scouting) or give it a **patrol route**: draw a loop or pick an area, and it flies that route **24/7**. Batteries and returns to recharge are handled automatically; more drones per room via upgrades so a patrol never has a gap.
+- When a patrol drone **spots a horde** it automatically:
+  1. **reports** it (alert in the HUD + radio message: size, direction, speed, distance to the base),
+  2. **breaks off the patrol and shadows the horde**, keeping it visible and acting as a spotter,
+  3. waits for your decision.
+- The report has one-click answers: **Fire mission** (choose battery + shell), **MLRS precision strike**, **MLRS area salvo**, **Keep watching**, or **Ignore** (drone returns to patrol). Nothing fires until you choose, unless the area is covered by Overwatch.
+- Drones are quiet (low noise) and don't drag hordes along like helicopters. Late research: night vision/thermal camera (spot at night without illumination), longer flight time, armed drones (GDD §7.2).
 
 - **Radio mast** extends the communication range between spotter and gun. Without a link, the spotter can see but cannot call fire.
 - **Fire Direction Centre** (tent, later a bunker): required for howitzer batteries and heavier. Each FDC can run a limited number of batteries at once; upgrades add more.
@@ -121,7 +134,14 @@ A fire mission needs a **spotter** that sees the target, plus a **communication 
 ## 6. Orders, without micromanagement
 
 - **Fire mission:** target + shell type + size (1 round / burst of 3 / full barrage). One click on a spotted horde.
-- **Standing order "Defend sector":** the battery fires on any horde that enters a drawn sector, as long as a spotter sees it. Choose shell type and whether it may fire at night (noise).
+- **Manual by default:** artillery only fires when you call it. That is the normal way to play.
+- **Overwatch mode** (optional, per battery): draw one or more Overwatch areas. When a group of dead enters an area **and is seen by a sensor** (radar with dead-scan, drone, tower, recon team, outpost), the battery fires automatically. Settings per Overwatch area:
+  - minimum group size before firing (so it doesn't waste shells on three stragglers),
+  - shell type and fire size,
+  - **time window:** day only / night only / always (e.g. "never at night" because of noise),
+  - ammo limit per night,
+  - which guns may join (e.g. mortars yes, MLRS never automatic).
+  No sensor coverage means no Overwatch fire: the area shows grey on the map when nothing can see it.
 - **Pre-registered targets:** mark a bridge, a road junction or a treeline once; later fire missions there are faster and accurate from the first round.
 - **Decoy barrage:** fire into an empty area far from your base on purpose. The explosion noise pulls nearby hordes away. Cheaper than a siren tower, but uses ammo and points the dead at that area.
 - **Hold fire:** one toggle for "quiet night": all artillery stops, noise drops.
@@ -163,6 +183,7 @@ Research gives the *buildings and shell types*; High Command gives the *guns* by
 
 ## 10. Open points for Reinder
 
-- Should the **MLRS** be in the game, or is a single huge salvo too strong next to the jet airstrike? Proposal: keep it, but long reload and very high noise.
+- ~~MLRS yes/no~~ Decided: yes, with area salvo and precision strike.
+- ~~Automatic fire~~ Decided: manual by default, optional Overwatch mode with time window; drone patrols report and shadow, the player decides.
 - Should **scatterable mines** stay? They are realistic (modern armies have them) but add a second "mine" system next to claymore fields.
 - Numbers (CP, ammo, ranges) are first guesses and will be balanced in the prototype.
