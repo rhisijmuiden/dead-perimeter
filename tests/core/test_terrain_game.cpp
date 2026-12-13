@@ -17,9 +17,9 @@ TEST_CASE("terrain generation is deterministic per seed") {
 	CHECK(a.cells != c.cells);
 	int water = 0, forest = 0, road = 0;
 	for (Terrain t : a.cells) {
-		water += t == Terrain::Water;
-		forest += t == Terrain::Forest;
-		road += t == Terrain::Road;
+		water += t == Terrain::Water ? 1 : 0;
+		forest += t == Terrain::Forest ? 1 : 0;
+		road += t == Terrain::Road ? 1 : 0;
 	}
 	CHECK(water > 200);
 	CHECK(forest > 1000);
