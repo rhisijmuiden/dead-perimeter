@@ -6,6 +6,7 @@
 //     The horde is topped up every step so the count stays at N while the MGs kill, and the
 //     base is "repaired" (structure HP back to max once it drops below 30 %) so the siege lasts
 //     the whole run and the numbers do not depend on balance tuning (game over, wall HP, DPS).
+//   - power network computation with 300 / 1,000 / 3,000 nodes on a pole grid.
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -101,6 +102,26 @@ void bench_flow() {
 	std::printf("flow rebuild 256x256        : %8.3f ms (avg of %d)\n", ms_since(t0) / reps, reps);
 }
 
+void bench_power(int count) {
+	// Poles on a 10 m grid with a generator every 50th node and every 3rd node a consumer.
+	std::vector<PowerNode> nodes(static_cast<size_t>(count));
+	const int side = static_cast<int>(std::ceil(std::sqrt(static_cast<double>(count))));
+	for (int i = 0; i < count; ++i) {
+		PowerNode &n = nodes[static_cast<size_t>(i)];
+		n.x = static_cast<float>(i % side) * 10.0f + 3.0f;
+		n.y = static_cast<float>(i / side) * 10.0f + 3.0f;
+		n.role = i % 50 == 0 ? PowerRole::Generator : (i % 3 == 0 ? PowerRole::Consumer : PowerRole::Pole);
+	}
+	size_t links = compute_power(nodes).size(); // warm
+	const int reps = count > 1000 ? 5 : 20;
+	const Clock::time_point t0 = Clock::now();
+	for (int r = 0; r < reps; ++r) {
+		links += compute_power(nodes).size();
+	}
+	std::printf("power network %5d nodes    : %8.3f ms (avg of %d, %zu links)\n", count, ms_since(t0) / reps, reps,
+			links / static_cast<size_t>(reps + 1));
+}
+
 void bench_steps(int n, float seconds) {
 	Game g;
 	g.new_game(42);
@@ -151,6 +172,10 @@ int main(int argc, char **argv) {
 	const float seconds = argc > 1 ? static_cast<float>(std::atof(argv[1])) : 60.0f;
 	std::printf("Dead Perimeter core benchmark (%.0f s sim per scenario, 30 Hz substeps)\n", seconds);
 	bench_flow();
+	const int nodes[3] = { 300, 1000, 3000 };
+	for (int n : nodes) {
+		bench_power(n);
+	}
 	const int counts[3] = { 500, 2000, 5000 };
 	for (int n : counts) {
 		bench_steps(n, seconds);

@@ -14,18 +14,27 @@ bool MgTurret::in_arc(float px, float py) const {
 }
 
 int MgTurret::pick_target(const Horde &horde) const {
-	// TODO(DevPiet): linear scan over all zombies per turret; use horde.query() once counts get large.
+	// Nearest live zombie in the arc; equal distances go to the lowest index, so the hash query
+	// and the linear scan pick the same target.
 	int best = -1;
 	float best_d2 = MG_RANGE * MG_RANGE;
-	for (size_t i = 0; i < horde.capacity(); ++i) {
+	auto consider = [&](int j) {
+		const size_t i = static_cast<size_t>(j);
 		if (!horde.alive[i]) {
-			continue;
+			return;
 		}
 		const float dx = horde.x[i] - x, dy = horde.y[i] - y;
 		const float d2 = dx * dx + dy * dy;
-		if (d2 < best_d2 && in_arc(horde.x[i], horde.y[i])) {
+		if ((d2 < best_d2 || (d2 == best_d2 && best >= 0 && j < best)) && in_arc(horde.x[i], horde.y[i])) {
 			best_d2 = d2;
-			best = static_cast<int>(i);
+			best = j;
+		}
+	};
+	if (horde.hash_valid() && horde.alive_count > Horde::QUERY_MIN_ALIVE) {
+		horde.query(x, y, MG_RANGE, consider);
+	} else {
+		for (size_t i = 0; i < horde.capacity(); ++i) {
+			consider(static_cast<int>(i));
 		}
 	}
 	return best;

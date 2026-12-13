@@ -77,3 +77,51 @@ TEST_CASE("turret kills and stops when out of ammo") {
 	CHECK(h.alive_count == 1);
 	CHECK(ammo == 0);
 }
+
+TEST_CASE("turret target pick via the spatial hash matches a brute-force scan") {
+	Horde h;
+	Rng rng(99);
+	// Dense crowd around the nest, plus stacked duplicates (equal distances -> lowest index wins).
+	for (int i = 0; i < 3000; ++i) {
+		h.spawn(rng.range(40.0f, 160.0f), rng.range(40.0f, 160.0f), 1.0f, static_cast<uint32_t>(i));
+	}
+	for (int i = 0; i < 20; ++i) {
+		h.spawn(h.x[static_cast<size_t>(i)], h.y[static_cast<size_t>(i)], 1.0f, 5000u + static_cast<uint32_t>(i));
+	}
+	auto brute = [&](const MgTurret &t) {
+		int best = -1;
+		float best_d2 = MG_RANGE * MG_RANGE;
+		for (size_t i = 0; i < h.capacity(); ++i) {
+			if (!h.alive[i]) {
+				continue;
+			}
+			const float dx = h.x[i] - t.x, dy = h.y[i] - t.y, d2 = dx * dx + dy * dy;
+			if (d2 < best_d2 && t.in_arc(h.x[i], h.y[i])) {
+				best_d2 = d2;
+				best = static_cast<int>(i);
+			}
+		}
+		return best;
+	};
+	CHECK_FALSE(h.hash_valid()); // spawned after the last build: linear path
+	h.build_hash(128, 128, 2.0f);
+	h.separate(0.8f); // moves zombies after hashing; queries must still see them
+	REQUIRE(h.hash_valid());
+	CHECK(h.hash_slack() > 0.0f);
+	for (int k = 0; k < 200; ++k) {
+		h.kill(static_cast<int>(rng.range(0.0f, 3019.0f)));
+	}
+	int checked = 0, mismatches = 0;
+	for (int k = 0; k < 64; ++k) {
+		MgTurret t;
+		t.reset(rng.range(50.0f, 150.0f), rng.range(50.0f, 150.0f), rotation_to_yaw(k % 8));
+		const int want = brute(t);
+		mismatches += t.pick_target(h) != want ? 1 : 0;
+		checked += want >= 0 ? 1 : 0;
+	}
+	CHECK(mismatches == 0);
+	CHECK(checked > 50);
+	// A spawn invalidates the hash until the next build.
+	h.spawn(100.0f, 100.0f, 1.0f, 1u);
+	CHECK_FALSE(h.hash_valid());
+}

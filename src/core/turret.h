@@ -56,8 +56,7 @@ struct MgTurret {
 	bool in_arc(float px, float py) const;
 	// lit: searchlight on (night + powered) -> hit chance x2.
 	Result update(float dt, Horde &horde, bool lit, int &ammo, Rng &rng, std::vector<ShotEvent> *shots, int id);
-
-private:
+	// Nearest live zombie in the arc (-1 if none). Uses the horde hash when it is valid and large.
 	int pick_target(const Horde &horde) const;
 };
 

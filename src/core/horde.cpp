@@ -1,5 +1,6 @@
 #include "horde.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace dp {
@@ -18,6 +19,8 @@ void Horde::clear() {
 	bucket_start.clear();
 	bucket_items.clear();
 	alive_count = 0;
+	hash_valid_ = false;
+	hash_slack_ = 0.0f;
 }
 
 int Horde::spawn(float px, float py, float spd, uint32_t look_seed) {
@@ -48,6 +51,7 @@ int Horde::spawn(float px, float py, float spd, uint32_t look_seed) {
 	attacking[s] = 0;
 	look[s] = look_seed;
 	++alive_count;
+	hash_valid_ = false; // not in the hash until the next build_hash()
 	return i;
 }
 
@@ -67,33 +71,40 @@ void Horde::build_hash(int grid_w, int grid_h, float cell_size) {
 	hash_h = grid_h;
 	hash_cell = cell_size;
 	const size_t nb = static_cast<size_t>(grid_w * grid_h);
+	const size_t n = x.size();
 	bucket_start.assign(nb + 1, 0);
-	bucket_items.assign(static_cast<size_t>(alive_count), 0);
-	auto bucket_of = [&](size_t i) {
+	bucket_items.resize(static_cast<size_t>(alive_count));
+	item_bucket_.resize(n);
+	// Counting sort without a temp copy of the offsets: count per bucket, inclusive prefix sum
+	// (= end of each bucket), then place items back to front with pre-decrement. Afterwards
+	// bucket_start[b] is the start of bucket b and items inside a bucket are in index order.
+	for (size_t i = 0; i < n; ++i) {
+		if (!alive[i]) {
+			continue;
+		}
 		int bx = static_cast<int>(x[i] / cell_size), by = static_cast<int>(y[i] / cell_size);
 		bx = bx < 0 ? 0 : (bx >= grid_w ? grid_w - 1 : bx);
 		by = by < 0 ? 0 : (by >= grid_h ? grid_h - 1 : by);
-		return static_cast<size_t>(by * grid_w + bx);
-	};
-	for (size_t i = 0; i < x.size(); ++i) {
+		const int32_t b = by * grid_w + bx;
+		item_bucket_[i] = b;
+		++bucket_start[static_cast<size_t>(b)];
+	}
+	for (size_t b = 1; b < nb; ++b) {
+		bucket_start[b] += bucket_start[b - 1];
+	}
+	bucket_start[nb] = nb > 0 ? bucket_start[nb - 1] : 0;
+	for (size_t i = n; i-- > 0;) {
 		if (alive[i]) {
-			++bucket_start[bucket_of(i) + 1];
+			bucket_items[static_cast<size_t>(--bucket_start[static_cast<size_t>(item_bucket_[i])])] = static_cast<int32_t>(i);
 		}
 	}
-	for (size_t b = 0; b < nb; ++b) {
-		bucket_start[b + 1] += bucket_start[b];
-	}
-	// TODO(DevPiet): this temp copy of offsets allocates 256 KB per step; could be kept as a member.
-	std::vector<int32_t> fill(bucket_start.begin(), bucket_start.end() - 1);
-	for (size_t i = 0; i < x.size(); ++i) {
-		if (alive[i]) {
-			bucket_items[static_cast<size_t>(fill[bucket_of(i)]++)] = static_cast<int32_t>(i);
-		}
-	}
+	hash_valid_ = true;
+	hash_slack_ = 0.0f;
 }
 
 void Horde::separate(float strength) {
 	const float min_d = ZOMBIE_RADIUS * 2.0f;
+	float max_move = 0.0f;
 	for (size_t i = 0; i < x.size(); ++i) {
 		if (!alive[i]) {
 			continue;
@@ -119,9 +130,13 @@ void Horde::separate(float strength) {
 			push_x += dx * overlap * 0.5f;
 			push_y += dy * overlap * 0.5f;
 		});
-		x[i] += push_x * strength;
-		y[i] += push_y * strength;
+		const float mx = push_x * strength, my = push_y * strength;
+		x[i] += mx;
+		y[i] += my;
+		max_move = std::max(max_move, std::max(std::fabs(mx), std::fabs(my)));
 	}
+	// Set after the loop so the neighbour queries above behave exactly as before.
+	hash_slack_ = max_move + 1e-3f;
 }
 
 } // namespace dp

@@ -27,6 +27,8 @@ struct Horde {
 	float hash_cell = 2.0f;
 	std::vector<int32_t> bucket_start; // hash_w*hash_h + 1
 	std::vector<int32_t> bucket_items;
+	// Below this many live zombies a linear scan beats a 40 m hash query (41x41 buckets).
+	static constexpr int QUERY_MIN_ALIVE = 1000;
 
 	void clear();
 	int spawn(float px, float py, float spd, uint32_t look_seed);
@@ -34,14 +36,20 @@ struct Horde {
 	size_t capacity() const { return x.size(); }
 
 	void build_hash(int grid_w, int grid_h, float cell_size);
+	// True while every live zombie is in the hash (cleared by spawn/clear, set by build_hash).
+	bool hash_valid() const { return hash_valid_ && !bucket_start.empty(); }
 	// Push overlapping zombies apart. `blocked(cx, cy)` style check is done by the caller afterwards.
+	// Positions may move by up to hash_slack() metres per axis from where they were hashed.
 	void separate(float strength);
-	// Calls fn(index) for zombies in hash buckets overlapping the circle (coarse; caller checks distance).
+	float hash_slack() const { return hash_slack_; }
+	// Calls fn(index) for zombies in hash buckets overlapping the circle (coarse; caller checks distance
+	// and `alive`). The circle is widened by hash_slack() so zombies moved by separate() are not missed.
 	template <typename Fn>
 	void query(float px, float py, float radius, Fn fn) const {
 		if (bucket_start.empty()) {
 			return;
 		}
+		radius += hash_slack_;
 		int x0 = static_cast<int>((px - radius) / hash_cell), x1 = static_cast<int>((px + radius) / hash_cell);
 		int y0 = static_cast<int>((py - radius) / hash_cell), y1 = static_cast<int>((py + radius) / hash_cell);
 		x0 = x0 < 0 ? 0 : x0;
@@ -57,6 +65,11 @@ struct Horde {
 			}
 		}
 	}
+
+private:
+	std::vector<int32_t> item_bucket_; // bucket of each slot during build_hash, kept between builds
+	bool hash_valid_ = false;
+	float hash_slack_ = 0.0f;
 };
 
 } // namespace dp

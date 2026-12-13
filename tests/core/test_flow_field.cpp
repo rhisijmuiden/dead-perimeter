@@ -106,3 +106,51 @@ TEST_CASE("flow field never crosses water and no diagonal slipping between diago
 	CHECK_FALSE(f2.reachable(d.id(1, 1)));
 	CHECK(f2.reachable(d.id(11, 0)));
 }
+
+TEST_CASE("flow field: bucket queue gives exactly the same field as the binary heap") {
+	// Random terrain-like costs (incl. equal-cost ties, walls, water) and several goals with offsets.
+	uint32_t s = 12345u;
+	auto rnd = [&]() {
+		s = s * 1664525u + 1013904223u;
+		return s >> 8;
+	};
+	for (int round = 0; round < 6; ++round) {
+		Grid g(64 + round * 7, 48 + round * 5);
+		for (int y = 0; y < g.h; ++y) {
+			for (int x = 0; x < g.w; ++x) {
+				const uint32_t r = rnd() % 100u;
+				if (r < 6) {
+					g.water(x, y);
+				} else if (r < 14) {
+					g.wall(x, y, 1.0f + static_cast<float>(rnd() % 5u) * 5.0f); // HP bands
+				} else if (r < 30) {
+					g.cost[static_cast<size_t>(g.id(x, y))] = 1.5f;
+				} else if (r < 36) {
+					g.cost[static_cast<size_t>(g.id(x, y))] = 0.9f;
+				}
+			}
+		}
+		std::vector<FlowGoal> goals;
+		goals.push_back({ g.id(g.w / 2, g.h / 2), 15.0f });
+		goals.push_back({ g.id(3, 4), 0.0f });
+		goals.push_back({ g.id(g.w - 2, g.h - 3), 25.0f + static_cast<float>(round) * 200.0f }); // far offset
+		FlowField heap, buckets;
+		heap.use_buckets = false;
+		heap.compute(g.w, g.h, g.cost, g.diag, goals);
+		buckets.compute(g.w, g.h, g.cost, g.diag, goals);
+		int dist_diff = 0, next_diff = 0;
+		for (int i = 0; i < g.w * g.h; ++i) {
+			dist_diff += heap.dist(i) != buckets.dist(i) ? 1 : 0;
+			next_diff += heap.next(i) != buckets.next(i) ? 1 : 0;
+		}
+		CHECK(dist_diff == 0);
+		CHECK(next_diff == 0);
+		// Recompute into the same object: storage reuse must not leak state between computes.
+		buckets.compute(g.w, g.h, g.cost, g.diag, goals);
+		int again = 0;
+		for (int i = 0; i < g.w * g.h; ++i) {
+			again += heap.next(i) != buckets.next(i) ? 1 : 0;
+		}
+		CHECK(again == 0);
+	}
+}
