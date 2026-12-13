@@ -231,3 +231,43 @@ GDD §5: "Repair is automatic by assigned builders, using materials from storage
 - **UI:** build bar head has an "Auto repair" toggle (on by default, reset on new game) and a "Repairing N"
   caption that shows only while `repairing > 0`. Keys: `HUD_AUTO_REPAIR`, `HUD_AUTO_REPAIR_TOOLTIP`,
   `HUD_REPAIRING`.
+
+## Contract changes (UI round 3: MG tower, walkers, effects, playtest fixes)
+
+- **MG nest becomes the "MG tower"** (UI name only; the kind string stays `"mg_nest"`). A free-standing tower
+  puts its deck at 3.4 m (turret pivot 3.95 m, barrel axis 4.1 m, gun pitched 0.12 rad nose-down), so the muzzle
+  is well above the 1.25 m walls and tracers visibly cross over them.
+- **Wall-mounted MG:** `can_place("mg_nest", cell)` now also accepts a cell that holds a **wall** (any other
+  occupied cell still gives `ERR_OCCUPIED`). `place` absorbs the wall: the MG gets `on_wall = true`,
+  `max_hp = 200 + 100` and `hp = 200 + the wall's current hp`; it keeps blocking the cell (MG cells were already
+  blocking in the flow field) and wall panels stay drawn through it. Lower stand: deck 1.9 m, barrel 2.6 m.
+  Losing it counts as a **breach** (rubble, `walls_breached`, `wall_breached` signal) and also emits
+  `structure_destroyed("mg_nest", cell)`. `demolish` refunds half the MG cost and **leaves the wall** (new, full
+  HP). `preview_wall_line` treats an on-wall MG as walled (free). Gate placement counts it as wall when choosing
+  the gate direction.
+- **`get_cell_info()` adds `on_wall: bool`** (MG towers only). `get_mg_arc*().origin` height follows the mount
+  (barrel 4.1 m or 2.6 m; the preview uses the wall height when the hovered cell is a wall).
+- **`get_state()` adds `horde_remaining: int`**: walkers still to beat tonight, alive plus horde groups not yet
+  released (`zombies_alive` alone under-counted at night start). The HUD "Walkers left tonight" uses it.
+- **Power cable attach point** for MG towers is a junction box on the south-east leg just under the deck.
+- **Render (dp_world_render.cpp):**
+  - Walkers: procedural low-poly humanoid `ArrayMesh` (**120 triangles**; head, hunched torso, hips, two legs
+    with boots, arms reaching forward with hands), animated in a vertex shader from `INSTANCE_CUSTOM` =
+    (walk phase, attacking, seed, jog): leg swing about the hip, arm bob plus attack flail, body roll, lopsided
+    tilt and bob; jog widens the stride. Clothes from the instance colour, skin from the seed. **Walkers no longer
+    cast shadows** (was the biggest primitive cost at 2,000). `MMBatch` gained optional custom data (stride 20).
+  - Tracers start at the barrel tip on their first frame (drawn before they advance), run down to chest height
+    at the hit distance, 7 m streak, 170 m/s visual speed, additive `#FFE7A3` with a hot head fading to the tail.
+  - Muzzle flash: two crossed streak quads plus a front star quad, additive shader; random roll, size and length
+    per round, plus the existing light (energy varies per round).
+  - Searchlight: on a bracket beside the gun, aimed at the ground ~20 m ahead (no longer at our own wall), range
+    62 m, energy 16, plus a soft additive beam cone (28 m, view-angle and length falloff).
+  - Generator smoke: near-black (GDD hard rule), denser and bigger, fog disabled on the smoke material.
+  - Lighting: moon less saturated (`0.70, 0.77, 0.92`) and night ambient lifted towards neutral (fixes black
+    roofs and purple-blue ground blotches). Sun: 4 blended PSSM splits over 130 m, angular size 0.6 (PCSS in
+    Forward+), blur 1.6. Project: directional shadow atlas 8192, soft shadow filter quality "high".
+  - A dark ground skirt beyond the map edge (no grey void at the border); the camera clamp is also inset by part
+    of the visible half-width at the current zoom.
+- **UI:** "MG tower"/"MG-toren"; singular forms (`*_ONE` keys, chosen when `n == 1`); alerts store their keys and
+  arguments and re-translate on a language switch; game over counts **nights survived** (`day - 1`); the command
+  post shows "The command post can't be demolished." (`ERR_CP_NO_DEMOLISH`).
