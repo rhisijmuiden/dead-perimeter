@@ -367,3 +367,67 @@ category, Tab cycles categories). Top bar adds food, water (with net rate arrows
 A **Base panel** (hotkey B, left side): survivor list with portrait + name + job, job priority drag-to-reorder
 (or up/down buttons), morale breakdown. Power panel (in the overlay): production by source, battery bar, switchboard
 toggles. All text EN + NL.
+
+## Contract changes (3a, C++)
+
+Deviations and clarifications from implementing the step 3a contract. UI code can rely on these.
+Numbers live in `src/core/game.h` (economy block).
+
+- **Footprint anchor:** for multi-cell kinds the `cell` passed to `can_place`/`place` is the **top-left (min x,
+  min y) of the rotated footprint**. Footprints turn in 90° steps: `(rotation / 2) % 2 == 1` swaps w and h.
+  New helper `get_footprint(kind, rotation) -> Vector2i` (rotated size; `(1,1)` for 1×1 or unknown kinds).
+  `can_place` adds `cells: PackedVector2Array` (all footprint cells) for multi-cell kinds when the anchor is on the map.
+  `ERR_FOOTPRINT_BLOCKED` is used whenever any cell of a multi-cell footprint is off the map, water/house or
+  occupied; 1×1 kinds keep `ERR_NOT_BUILDABLE` / `ERR_OCCUPIED`. `demolish`/`get_cell_info` accept any footprint cell.
+- **Field "only by day"** means production only; fields can be placed at any time. Crops are drawn growing from
+  06:00 to 20:00 and stay ripe through the night.
+- **Start:** 6 survivors, 40 food, 40 water. **The command post houses 4**: `survivors_max_housing` = 4 + 4 per tent.
+  Arrivals at dawn need `survivors < housing + 2` (the 2 "sleep outside" with a morale penalty), so a new game
+  gets no arrivals until a tent is built. `food_surplus_days` in the arrival chance = `food / survivors` (days of
+  food in stock); deaths count over the last 3 days.
+- **What blocks:** every new building except the field blocks movement and is attacked like a wall (flow-field
+  cost from its HP band, like walls). Fields are walkable; each walker standing in a field tramples it for
+  0.5 HP/s. Auto repair restores fields too.
+- **Repair crew:** the `repair` category has **4 slots** (only while auto repair is on). Each crew member repairs
+  one cell at once; below 30 morale `max(1, floor(crew × 0.6))`. `repairing` is therefore 0..4. With auto repair
+  off, nobody is put on the crew.
+- **Job filling:** slots are filled in priority order, within a category in structure order; survivors keep their
+  current slot if it is still among the slots that get filled (stable assignments). An MG tower fires as soon as a
+  gunner is **assigned** (the figure walks there, but the gun does not wait for it). An unmanned tower keeps its
+  searchlight (power) but does not track or fire. The water pump only draws its 3 kW while staffed.
+- **Deaths:** a worker dies with a destroyed structure only when present: gunners always, other workers not when at
+  home at night. Cause keys `DEATH_TOWER_LOST` (MG tower) and `DEATH_BUILDING_LOST` (any other). Survivors in a
+  destroyed tent do not die yet (they move to the command post).
+- **Leaving:** `shortage(resource)` fires once when food or water hits 0 (re-armed at ≥ 1). After 24 in-game hours
+  at 0 one survivor leaves (the idle first, else the newest): `SURVIVOR_LEFT_HUNGER` / `SURVIVOR_LEFT_THIRST`.
+  Morale < 10 at dawn: `SURVIVOR_LEFT_MORALE`.
+- **Morale:** target = 60 + reasons, clamped 0..100; morale moves towards it at +4/h and −12/h (in-game hours).
+  Reasons (`key`, amount): `MORALE_FOOD_OK` +5 (stock > 1 day), `MORALE_WATER_OK` +5, `MORALE_FOOD_SHORT` −25,
+  `MORALE_WATER_SHORT` −30, `MORALE_POWERED` +5 (some supply and no unmet demand), `MORALE_HOUSED` +5,
+  `MORALE_SLEEPING_OUTSIDE` −8, `MORALE_DEATHS` (−10 per death, max −40), `MORALE_BREACHES` (−2 per breached wall
+  cell, max −15). Deaths and breaches recover 5 per in-game day.
+- **Storage caps** are applied to income (production, demolish refunds). Losing a warehouse/water tower clamps every
+  stock to the new caps. A stock set above its cap by other means is not cut.
+- **Power:** windmills and batteries are grid carriers like a generator (12 m reach; no line drawn between two
+  sources). Battery efficiency 0.9 applies on charging; discharge has no rate limit. Generators do not charge
+  batteries. `power_produced` = windmill output + generator capacity online (connected, fuelled, not held off by
+  quiet nights). Power links are `powered` when their grid has any supply available. A consumer with no draw right
+  now (searchlight by day) counts as `powered` when its grid has supply.
+- **Wind:** `wind_dir` uses the yaw convention and is the direction the wind **blows towards** (generator smoke drifts
+  that way; the windmill rotor faces `wind_dir + PI`). Wind is two octaves of smooth noise (2 h and 0.7 h knots).
+- **`get_state()` extras:** `quiet_nights: bool`, `gen_threshold: float`, and
+  `power_sources: Array` = `[{kind: "windmill", count, kw}, {kind: "generator", count, running, kw}, {kind: "battery",
+  count, kw}]` (battery kw: + discharging, − charging). `noise_sources` can contain `"windmill"` (2 per turning windmill).
+- **`get_survivors()`** entries add `category` (`"food"/"water"/"defence"/"repair"/""`). `job_kind` is the structure
+  kind, `"repair"` for the crew, `""` when idle; `job_cell` is the job structure's anchor cell.
+- **`get_cell_info()`**: `production` is per in-game hour for food/water buildings and kW for windmills and running
+  generators; `stored` is kWh for a battery, the tower's share of water above the base cap for a water tower and the
+  warehouse's share of materials above the base cap; those three also give `capacity`. Every structure also reports
+  `origin: Vector2i` (anchor) and `size: Vector2i`.
+- **Hostile input:** `set_job_priority` drops unknown names and duplicates and appends missing categories in the
+  default order; it reads at most 64 entries and ignores strings over 16 characters. `set_power_rule` ignores unknown
+  rules; `quiet_nights` takes any value (truthiness); `gen_threshold` accepts only int/float, NaN → 0, clamped 0..1.
+- **New i18n keys emitted by C++:** `ERR_FOOTPRINT_BLOCKED`; `SURVIVOR_LEFT_HUNGER`, `SURVIVOR_LEFT_THIRST`,
+  `SURVIVOR_LEFT_MORALE`; `DEATH_TOWER_LOST`, `DEATH_BUILDING_LOST`; `MORALE_FOOD_OK`, `MORALE_WATER_OK`,
+  `MORALE_FOOD_SHORT`, `MORALE_WATER_SHORT`, `MORALE_POWERED`, `MORALE_HOUSED`, `MORALE_SLEEPING_OUTSIDE`,
+  `MORALE_DEATHS`, `MORALE_BREACHES`. `shortage` sends `"food"` / `"water"` (not keys).

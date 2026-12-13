@@ -887,7 +887,7 @@ void Game::update_power(float game_hours) {
 				const Grid &g = grids[static_cast<size_t>(s.grid)];
 				s.charge = g.cap > 0.0f ? g.e / g.cap * BATTERY_KWH : 0.0f;
 			}
-			s.production = s.charge;
+			s.production = 0.0f; // stock is reported as stored (charge)
 		} else if (s.kind == Kind::Generator) {
 			const bool r = s.connected && s.grid >= 0 && s.grid < ngrids && grid_running[static_cast<size_t>(s.grid)] && has_fuel;
 			if (r != s.running) {
