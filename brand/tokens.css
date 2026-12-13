@@ -1,0 +1,125 @@
+/* Dead Perimeter design tokens (mirror of tokens.json).
+   Night is the default theme; add [data-theme="concrete"] for website/launcher. */
+
+:root,
+[data-theme="night"] {
+  --dp-bg: #0F161B;             /* Blackout */
+  --dp-surface: #1B252C;        /* Gunmetal */
+  --dp-surface-raised: #2B3840; /* Steel */
+  --dp-line: #3A4A53;
+  --dp-text: #E4DFD1;           /* Bone */
+  --dp-text-muted: #98A2A3;     /* Ash */
+  --dp-accent: #F2A33A;         /* Sodium */
+  --dp-accent-fill: #F2A33A;
+  --dp-on-accent: #0F161B;
+  --dp-danger: #F2664D;         /* Flare */
+  --dp-ok: #9DAA6A;             /* Drab */
+  --dp-info: #86AECB;           /* Moonlight */
+  --dp-scrim: rgba(15, 22, 27, 0.82);
+  color-scheme: dark;
+}
+
+[data-theme="concrete"] {
+  --dp-bg: #D5D9D6;
+  --dp-surface: #ECEEEC;
+  --dp-surface-raised: #FFFFFF;
+  --dp-line: #A9B1AF;
+  --dp-text: #141B20;
+  --dp-text-muted: #4A5559;
+  --dp-accent: #7A4800;
+  --dp-accent-fill: #F2A33A;
+  --dp-on-accent: #141B20;
+  --dp-danger: #A33220;
+  --dp-ok: #4F5A2A;
+  --dp-info: #2F5E80;
+  --dp-scrim: rgba(236, 238, 236, 0.9);
+  color-scheme: light;
+}
+
+:root {
+  /* World / lighting colours (theme-independent) */
+  --dp-world-ambient-night: #2A3A63;
+  --dp-world-sodium-lamp: #FFB45A;
+  --dp-world-fire: #FF7A1F;
+  --dp-world-muzzle: #FFE7A3;
+  --dp-world-aviation-red: #FF3B2F;
+
+  /* Type */
+  --dp-font-display: 'Big Shoulders Stencil', 'Barlow Condensed', sans-serif;
+  --dp-font-hud: 'Barlow Condensed', 'Arial Narrow', sans-serif;
+  --dp-font-body: 'Barlow', system-ui, sans-serif;
+  --dp-weight-regular: 400;
+  --dp-weight-medium: 500;
+  --dp-weight-semibold: 600;
+  --dp-weight-bold: 700;
+  --dp-weight-black: 900;
+  --dp-size-xs: 11px;
+  --dp-size-sm: 13px;
+  --dp-size-base: 15px;
+  --dp-size-md: 18px;
+  --dp-size-lg: 22px;
+  --dp-size-xl: 28px;
+  --dp-size-2xl: 36px;
+  --dp-size-3xl: 56px;
+  --dp-size-4xl: 88px;
+  --dp-tracking-tight: -0.01em;
+  --dp-tracking-stencil: 0.04em;
+
+  /* Space */
+  --dp-space-1: 2px;
+  --dp-space-2: 4px;
+  --dp-space-3: 8px;
+  --dp-space-4: 12px;
+  --dp-space-5: 16px;
+  --dp-space-6: 24px;
+  --dp-space-7: 32px;
+  --dp-space-8: 48px;
+  --dp-space-9: 64px;
+
+  /* Shape */
+  --dp-radius-none: 0px;
+  --dp-radius-sm: 2px;
+  --dp-chamfer: 6px;
+  --dp-radius-pill: 999px;
+  --dp-border-hairline: 1px;
+  --dp-border-plate: 2px;
+
+  /* Elevation & glow */
+  --dp-shadow-plate: 0 2px 0 rgba(0,0,0,0.35), 0 10px 24px rgba(0,0,0,0.45);
+  --dp-shadow-inset: inset 0 1px 0 rgba(228,223,209,0.06), inset 0 -1px 0 rgba(0,0,0,0.4);
+  --dp-glow-accent: 0 0 0 1px rgba(242,163,58,0.6), 0 0 18px rgba(242,163,58,0.25);
+  --dp-glow-danger: 0 0 0 1px rgba(242,102,77,0.7), 0 0 22px rgba(242,102,77,0.3);
+
+  /* Motion */
+  --dp-dur-instant: 80ms;
+  --dp-dur-fast: 140ms;
+  --dp-dur-base: 220ms;
+  --dp-dur-slow: 420ms;
+  --dp-dur-pulse: 1600ms;
+  --dp-ease-out: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --dp-ease-in-out: cubic-bezier(0.6, 0, 0.3, 1);
+  --dp-ease-snap: steps(2, end);
+
+  /* Layers */
+  --dp-z-world: 0;
+  --dp-z-hud: 10;
+  --dp-z-tooltip: 20;
+  --dp-z-alert: 30;
+  --dp-z-modal: 40;
+}
+
+/* Chamfered HUD plate helper */
+.dp-plate {
+  background: var(--dp-scrim);
+  box-shadow: var(--dp-shadow-inset);
+  clip-path: polygon(var(--dp-chamfer) 0, 100% 0, 100% calc(100% - var(--dp-chamfer)),
+    calc(100% - var(--dp-chamfer)) 100%, 0 100%, 0 var(--dp-chamfer));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dp-dur-fast: 0ms;
+    --dp-dur-base: 0ms;
+    --dp-dur-slow: 0ms;
+  }
+}

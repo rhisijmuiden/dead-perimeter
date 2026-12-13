@@ -1,0 +1,539 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dead Perimeter: brand sheet</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Stencil:wght@700;800&family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* Dead Perimeter design tokens (mirror of tokens.json).
+   Night is the default theme; add [data-theme="concrete"] for website/launcher. */
+
+:root,
+[data-theme="night"] {
+  --dp-bg: #0F161B;             /* Blackout */
+  --dp-surface: #1B252C;        /* Gunmetal */
+  --dp-surface-raised: #2B3840; /* Steel */
+  --dp-line: #3A4A53;
+  --dp-text: #E4DFD1;           /* Bone */
+  --dp-text-muted: #98A2A3;     /* Ash */
+  --dp-accent: #F2A33A;         /* Sodium */
+  --dp-accent-fill: #F2A33A;
+  --dp-on-accent: #0F161B;
+  --dp-danger: #F2664D;         /* Flare */
+  --dp-ok: #9DAA6A;             /* Drab */
+  --dp-info: #86AECB;           /* Moonlight */
+  --dp-scrim: rgba(15, 22, 27, 0.82);
+  color-scheme: dark;
+}
+
+[data-theme="concrete"] {
+  --dp-bg: #D5D9D6;
+  --dp-surface: #ECEEEC;
+  --dp-surface-raised: #FFFFFF;
+  --dp-line: #A9B1AF;
+  --dp-text: #141B20;
+  --dp-text-muted: #4A5559;
+  --dp-accent: #7A4800;
+  --dp-accent-fill: #F2A33A;
+  --dp-on-accent: #141B20;
+  --dp-danger: #A33220;
+  --dp-ok: #4F5A2A;
+  --dp-info: #2F5E80;
+  --dp-scrim: rgba(236, 238, 236, 0.9);
+  color-scheme: light;
+}
+
+:root {
+  /* World / lighting colours (theme-independent) */
+  --dp-world-ambient-night: #2A3A63;
+  --dp-world-sodium-lamp: #FFB45A;
+  --dp-world-fire: #FF7A1F;
+  --dp-world-muzzle: #FFE7A3;
+  --dp-world-aviation-red: #FF3B2F;
+
+  /* Type */
+  --dp-font-display: 'Big Shoulders Stencil', 'Barlow Condensed', sans-serif;
+  --dp-font-hud: 'Barlow Condensed', 'Arial Narrow', sans-serif;
+  --dp-font-body: 'Barlow', system-ui, sans-serif;
+  --dp-weight-regular: 400;
+  --dp-weight-medium: 500;
+  --dp-weight-semibold: 600;
+  --dp-weight-bold: 700;
+  --dp-weight-black: 900;
+  --dp-size-xs: 11px;
+  --dp-size-sm: 13px;
+  --dp-size-base: 15px;
+  --dp-size-md: 18px;
+  --dp-size-lg: 22px;
+  --dp-size-xl: 28px;
+  --dp-size-2xl: 36px;
+  --dp-size-3xl: 56px;
+  --dp-size-4xl: 88px;
+  --dp-tracking-tight: -0.01em;
+  --dp-tracking-stencil: 0.04em;
+
+  /* Space */
+  --dp-space-1: 2px;
+  --dp-space-2: 4px;
+  --dp-space-3: 8px;
+  --dp-space-4: 12px;
+  --dp-space-5: 16px;
+  --dp-space-6: 24px;
+  --dp-space-7: 32px;
+  --dp-space-8: 48px;
+  --dp-space-9: 64px;
+
+  /* Shape */
+  --dp-radius-none: 0px;
+  --dp-radius-sm: 2px;
+  --dp-chamfer: 6px;
+  --dp-radius-pill: 999px;
+  --dp-border-hairline: 1px;
+  --dp-border-plate: 2px;
+
+  /* Elevation & glow */
+  --dp-shadow-plate: 0 2px 0 rgba(0,0,0,0.35), 0 10px 24px rgba(0,0,0,0.45);
+  --dp-shadow-inset: inset 0 1px 0 rgba(228,223,209,0.06), inset 0 -1px 0 rgba(0,0,0,0.4);
+  --dp-glow-accent: 0 0 0 1px rgba(242,163,58,0.6), 0 0 18px rgba(242,163,58,0.25);
+  --dp-glow-danger: 0 0 0 1px rgba(242,102,77,0.7), 0 0 22px rgba(242,102,77,0.3);
+
+  /* Motion */
+  --dp-dur-instant: 80ms;
+  --dp-dur-fast: 140ms;
+  --dp-dur-base: 220ms;
+  --dp-dur-slow: 420ms;
+  --dp-dur-pulse: 1600ms;
+  --dp-ease-out: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --dp-ease-in-out: cubic-bezier(0.6, 0, 0.3, 1);
+  --dp-ease-snap: steps(2, end);
+
+  /* Layers */
+  --dp-z-world: 0;
+  --dp-z-hud: 10;
+  --dp-z-tooltip: 20;
+  --dp-z-alert: 30;
+  --dp-z-modal: 40;
+}
+
+/* Chamfered HUD plate helper */
+.dp-plate {
+  background: var(--dp-scrim);
+  box-shadow: var(--dp-shadow-inset);
+  clip-path: polygon(var(--dp-chamfer) 0, 100% 0, 100% calc(100% - var(--dp-chamfer)),
+    calc(100% - var(--dp-chamfer)) 100%, 0 100%, 0 var(--dp-chamfer));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dp-dur-fast: 0ms;
+    --dp-dur-base: 0ms;
+    --dp-dur-slow: 0ms;
+  }
+}
+
+*{box-sizing:border-box}
+body{margin:0;background:var(--dp-bg);color:var(--dp-text);font:400 16px/1.55 var(--dp-font-body);-webkit-font-smoothing:antialiased}
+.wrap{max-width:1240px;margin:0 auto;padding:0 40px}
+a{color:var(--dp-accent)}
+:focus-visible{outline:2px solid var(--dp-accent);outline-offset:2px}
+
+/* Hero: the perimeter at night */
+.hero{position:relative;overflow:hidden;border-bottom:1px solid var(--dp-line);
+  background:radial-gradient(ellipse 60% 70% at 22% 55%,rgba(255,180,90,.16),transparent 60%),
+             radial-gradient(ellipse 80% 90% at 80% 10%,rgba(42,58,99,.55),transparent 70%),var(--dp-bg)}
+.hero .wrap{display:grid;grid-template-columns:1.2fr 1fr;gap:56px;align-items:end;padding-top:96px;padding-bottom:72px}
+.hero .logo svg{width:100%;max-width:620px;height:auto;display:block}
+.hero .tag{font:800 56px/1 var(--dp-font-display);letter-spacing:.02em;margin:40px 0 0;max-width:12ch}
+.hero .lede{color:var(--dp-text-muted);max-width:46ch;margin:0}
+.hero .lede strong{color:var(--dp-text);font-weight:600}
+.hero .meta{display:grid;grid-template-columns:auto 1fr;gap:6px 18px;margin:24px 0 0;font:500 15px/1.3 var(--dp-font-hud)}
+.hero .meta dt{color:var(--dp-text-muted)} .hero .meta dd{margin:0}
+
+section{padding:72px 0;border-bottom:1px solid var(--dp-line)}
+h2{font:800 40px/1 var(--dp-font-display);letter-spacing:.03em;margin:0 0 8px}
+.intro{color:var(--dp-text-muted);max-width:62ch;margin:0 0 36px}
+h3{font:700 19px/1.2 var(--dp-font-hud);margin:0 0 12px}
+.grid{display:grid;gap:20px}
+.note{font:500 14px/1.4 var(--dp-font-hud);color:var(--dp-text-muted)}
+
+/* Logo */
+.logos{grid-template-columns:2fr 1fr 1fr}
+.tile{padding:32px;border:1px solid var(--dp-line);background:var(--dp-surface);display:flex;flex-direction:column;justify-content:space-between;gap:24px;min-height:240px}
+.tile.light{background:#D5D9D6;color:#141B20;border-color:#A9B1AF}
+.tile.light .note{color:#4A5559}
+.tile svg{display:block}
+.sizes{display:flex;align-items:end;gap:22px}
+.clear{position:relative;display:inline-block;padding:28px;outline:1px dashed rgba(242,163,58,.6)}
+.clear::after{content:"x";position:absolute;left:6px;top:4px;font:600 12px/1 var(--dp-font-hud);color:var(--dp-accent)}
+
+/* Colour */
+.swatches{grid-template-columns:repeat(4,1fr)}
+.sw{border:1px solid var(--dp-line);background:var(--dp-surface)}
+.sw .chip{height:120px;position:relative}
+.sw .chip span{position:absolute;right:10px;bottom:8px;font:700 13px/1 var(--dp-font-hud);padding:4px 6px;background:rgba(15,22,27,.75);color:var(--dp-text)}
+.sw .body{padding:14px 16px}
+.sw .name{font:700 18px/1 var(--dp-font-hud)}
+.sw .hex{font:500 14px/1 var(--dp-font-hud);color:var(--dp-text-muted);margin-top:6px;font-variant-numeric:tabular-nums}
+.sw p{margin:8px 0 0;font-size:14px;line-height:1.4;color:var(--dp-text-muted)}
+.light-row{display:grid;grid-template-columns:repeat(6,1fr);gap:0;margin-top:28px;border:1px solid #A9B1AF}
+.light-row div{padding:16px 14px 14px;font:600 14px/1.25 var(--dp-font-hud);min-height:92px;display:flex;flex-direction:column;justify-content:flex-end}
+.light-row small{font-weight:500;opacity:.8}
+
+/* Type */
+.type{grid-template-columns:1fr 1fr 1fr}
+.spec{border:1px solid var(--dp-line);background:var(--dp-surface);padding:28px}
+.spec .big{font-size:96px;line-height:.9;margin:6px 0 18px}
+.scale{margin-top:36px;border-top:1px solid var(--dp-line)}
+.scale div{display:grid;grid-template-columns:110px 1fr;align-items:baseline;gap:20px;padding:12px 0;border-bottom:1px solid rgba(58,74,83,.6)}
+.scale code{font:500 13px/1 var(--dp-font-hud);color:var(--dp-text-muted)}
+
+/* Icons */
+.icons{grid-template-columns:repeat(8,1fr)}
+.icon{border:1px solid var(--dp-line);background:var(--dp-surface);aspect-ratio:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;font:500 13px/1 var(--dp-font-hud);color:var(--dp-text-muted)}
+.icon svg{width:32px;height:32px;fill:none;stroke:var(--dp-text);stroke-width:2;stroke-linecap:square;stroke-linejoin:miter}
+
+/* Components (shared with the in-game HUD) */
+.comp{grid-template-columns:1fr 1fr}
+.board{border:1px solid var(--dp-line);padding:28px;background:
+  linear-gradient(rgba(15,22,27,.55),rgba(15,22,27,.55)),
+  radial-gradient(ellipse at 30% 40%,#2c3a2f,#141d22 70%)}
+.row{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+.plate{position:relative;background:var(--dp-scrim);box-shadow:var(--dp-shadow-inset);backdrop-filter:blur(6px);
+  clip-path:polygon(var(--dp-chamfer) 0,100% 0,100% calc(100% - var(--dp-chamfer)),calc(100% - var(--dp-chamfer)) 100%,0 100%,0 var(--dp-chamfer))}
+.ico{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:square;stroke-linejoin:miter;flex:none}
+.btn{all:unset;cursor:pointer;display:inline-flex;align-items:center;gap:8px;font:600 16px/1 var(--dp-font-hud);padding:11px 14px;white-space:nowrap;
+  border:1px solid var(--dp-line);color:var(--dp-text);background:rgba(43,56,64,.5);transition:background var(--dp-dur-fast) var(--dp-ease-out)}
+.btn:hover{background:var(--dp-surface-raised)}
+.btn:focus-visible{outline:2px solid var(--dp-accent);outline-offset:2px}
+.btn.primary{background:var(--dp-accent);color:var(--dp-on-accent);border-color:var(--dp-accent)}
+.btn.primary:hover{background:#f6b55b}
+.btn.danger{border-color:var(--dp-danger);color:var(--dp-danger);background:rgba(242,102,77,.08)}
+.btn[disabled]{opacity:.45;cursor:not-allowed}
+.key{display:inline-grid;place-items:center;min-width:17px;height:17px;padding:0 4px;font:600 11px/1 var(--dp-font-hud);border:1px solid currentColor;border-radius:2px;opacity:.7}
+.res{display:inline-flex;align-items:center;gap:10px;padding:10px 16px 10px 12px}
+.res .ico{color:var(--dp-text-muted);width:22px;height:22px}
+.res .lab{display:block;font:500 12px/1 var(--dp-font-hud);color:var(--dp-text-muted);margin-bottom:4px}
+.res .val{font:600 23px/1 var(--dp-font-hud);font-variant-numeric:tabular-nums}
+.res .val small{font-size:15px;color:var(--dp-text-muted);font-weight:500}
+.res .d{font:600 13px/1 var(--dp-font-hud);margin-left:5px}
+.up{color:var(--dp-ok)} .down{color:var(--dp-danger)}
+.res.warn .ico{color:var(--dp-danger)}
+.alert{display:grid;grid-template-columns:44px 1fr auto;gap:14px;align-items:center;padding:13px 16px 13px 14px;max-width:460px}
+.alert .badge{width:44px;height:44px;display:grid;place-items:center}
+.alert .badge .ico{width:24px;height:24px}
+.alert h4{margin:0;font:700 18px/1.1 var(--dp-font-hud)}
+.alert p{margin:4px 0 0;font:500 14px/1.25 var(--dp-font-body);color:var(--dp-text-muted)}
+.alert p b{color:var(--dp-text);font-weight:600}
+.alert .eta{text-align:right}
+.alert .eta span{display:block;font:500 11px/1 var(--dp-font-hud);color:var(--dp-text-muted)}
+.alert .eta strong{display:block;font:600 24px/1 var(--dp-font-hud);font-variant-numeric:tabular-nums;margin-top:4px}
+.alert.danger{box-shadow:var(--dp-shadow-inset),inset 3px 0 0 var(--dp-danger)} .alert.danger .badge{background:rgba(242,102,77,.14);color:var(--dp-danger)} .alert.danger .eta strong{color:var(--dp-danger)}
+.alert.intel{box-shadow:var(--dp-shadow-inset),inset 3px 0 0 var(--dp-accent)} .alert.intel .badge{background:rgba(242,163,58,.12);color:var(--dp-accent)}
+.alert.cmd{box-shadow:var(--dp-shadow-inset),inset 3px 0 0 var(--dp-info)} .alert.cmd .badge{background:rgba(134,174,203,.12);color:var(--dp-info)} .alert.cmd .eta strong{color:var(--dp-info)}
+.stack{display:flex;flex-direction:column;gap:10px}
+.tooltip{width:290px;padding:14px 16px}
+.tooltip h4{margin:0 0 6px;font:700 18px/1 var(--dp-font-hud)}
+.tooltip p{margin:0;font:400 14px/1.4 var(--dp-font-body);color:var(--dp-text-muted)}
+.tooltip dl{display:grid;grid-template-columns:auto 1fr;gap:5px 12px;margin:10px 0 0;font:500 13px/1 var(--dp-font-hud)}
+.tooltip dt{color:var(--dp-text-muted)} .tooltip dd{margin:0;font-weight:600} .tooltip dd.warn{color:var(--dp-accent)}
+.noise{width:300px;padding:14px 16px}
+.noise .top{display:flex;justify-content:space-between;font:500 12px/1 var(--dp-font-hud);color:var(--dp-text-muted)}
+.noise .top b{font:700 15px/1 var(--dp-font-hud);color:var(--dp-accent)}
+.vu{display:flex;gap:3px;margin:8px 0 7px;height:10px}
+.vu i{flex:1;background:var(--dp-surface-raised)} .vu i.on{background:var(--dp-ok)} .vu i.mid{background:var(--dp-accent)} .vu i.hi{background:var(--dp-danger)}
+.noise .th{font:500 12px/1 var(--dp-font-hud);color:var(--dp-text-muted)} .noise .th b{color:var(--dp-danger)}
+.seg{display:inline-flex;border:1px solid var(--dp-line);border-radius:2px;overflow:hidden}
+.seg button{all:unset;cursor:pointer;font:700 14px/1 var(--dp-font-hud);padding:8px 11px;color:var(--dp-text-muted);letter-spacing:.04em}
+.seg button[aria-pressed="true"]{background:var(--dp-accent);color:var(--dp-on-accent)}
+.item{position:relative;width:132px;height:104px;padding:9px 10px;background:rgba(43,56,64,.45);border:1px solid rgba(58,74,83,.9);display:flex;flex-direction:column;justify-content:flex-end}
+.item .art{position:absolute;left:0;right:0;top:6px;height:52px;display:grid;place-items:center}
+.item .art svg{width:46px;height:46px;fill:none;stroke:currentColor;stroke-width:1.6}
+.item .nm{font:600 14px/1.05 var(--dp-font-hud)}
+.item .cost{display:flex;align-items:center;gap:4px;font:500 12px/1 var(--dp-font-hud);color:var(--dp-text-muted);margin-top:4px}
+.item .cost .ico{width:12px;height:12px}
+.item .key{position:absolute;right:6px;top:6px;color:var(--dp-text-muted)}
+.item.sel{background:var(--dp-surface-raised);box-shadow:var(--dp-glow-accent);border-color:transparent}
+.item.sel .art{color:var(--dp-accent)}
+.item.locked{opacity:.5}
+.bar{height:6px;background:var(--dp-surface-raised);position:relative;margin-top:6px}
+.bar i{position:absolute;left:0;top:0;bottom:0;background:var(--dp-accent)}
+.statrow{display:flex;justify-content:space-between;align-items:baseline;font:500 13px/1 var(--dp-font-hud);color:var(--dp-text-muted)}
+.statrow strong{font:600 18px/1 var(--dp-font-hud);color:var(--dp-text)}
+.statrow strong small{color:var(--dp-text-muted);font-size:14px;font-weight:500}
+
+/* HUD example */
+figure{margin:0}
+figure img{display:block;width:100%;height:auto;border:1px solid var(--dp-line)}
+figcaption{margin-top:12px}
+.zones{grid-template-columns:repeat(3,1fr);margin-top:28px}
+.zones div{border-left:2px solid var(--dp-line);padding:2px 0 2px 16px}
+.zones p{margin:0;color:var(--dp-text-muted);font-size:15px}
+
+/* Voice */
+.voice{grid-template-columns:1fr 1fr}
+.say{border:1px solid var(--dp-line);background:var(--dp-surface);padding:24px}
+.say ul{margin:0;padding:0;list-style:none}
+.say li{padding:10px 0;border-bottom:1px solid rgba(58,74,83,.6);font:500 17px/1.3 var(--dp-font-hud)}
+.say li:last-child{border:0}
+.say.do h3{color:var(--dp-ok)} .say.dont h3{color:var(--dp-danger)}
+.say.dont li{color:var(--dp-text-muted);text-decoration:line-through;text-decoration-color:rgba(242,102,77,.6)}
+footer{padding:40px 0 64px;color:var(--dp-text-muted);font:500 14px/1.4 var(--dp-font-hud)}
+
+@media (max-width:960px){
+  .hero .wrap,.logos,.type,.comp,.voice,.zones{grid-template-columns:1fr}
+  .swatches{grid-template-columns:1fr 1fr} .icons{grid-template-columns:repeat(4,1fr)} .light-row{grid-template-columns:repeat(3,1fr)}
+  .hero .tag{font-size:40px}
+}
+@media (prefers-reduced-motion: reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-food" viewBox="0 0 24 24"><path d="M12 22V4M12 9 8.5 6M12 9l3.5-3M12 13.5 8 10.5M12 13.5l4-3M12 18l-4-3M12 18l4-3"/></symbol>
+    <symbol id="i-water" viewBox="0 0 24 24"><path d="M12 3s-6.5 7.6-6.5 11.6a6.5 6.5 0 0 0 13 0C18.5 10.6 12 3 12 3Z"/><path d="M9 15a3 3 0 0 0 3 3"/></symbol>
+    <symbol id="i-power" viewBox="0 0 24 24"><path d="M13.5 2 5 13.5h6.5L10 22l9-12h-6.5L13.5 2Z"/></symbol>
+    <symbol id="i-scrap" viewBox="0 0 24 24"><path d="M12 2.8 20 7.4v9.2L12 21.2 4 16.6V7.4Z"/><circle cx="12" cy="12" r="3.2"/></symbol>
+    <symbol id="i-ammo" viewBox="0 0 24 24"><path d="M4 21V10.5L6 6l2 4.5V21ZM10 21V10.5L12 6l2 4.5V21ZM16 21V10.5L18 6l2 4.5V21ZM4 17h4M10 17h4M16 17h4"/></symbol>
+    <symbol id="i-fuel" viewBox="0 0 24 24"><path d="M5 5h8l6 6v10H5Z"/><path d="M8 5V2.5h4V5M9 11l6 6M15 11l-6 6"/></symbol>
+    <symbol id="i-people" viewBox="0 0 24 24"><circle cx="9" cy="7.5" r="3"/><path d="M3 21v-3a6 6 0 0 1 12 0v3"/><path d="M16 4.6a3 3 0 0 1 0 5.8M18 14.3A6 6 0 0 1 21 19.5V21"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10Z"/></symbol>
+    <symbol id="i-noise" viewBox="0 0 24 24"><path d="M3 9.5h4l5-4.5v14l-5-4.5H3Z"/><path d="M15.5 9a4 4 0 0 1 0 6M18.5 6a8 8 0 0 1 0 12"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
+    <symbol id="i-horde" viewBox="0 0 24 24"><path d="M12 3 22 20H2Z"/><path d="M12 9.5v5M12 16.5v1.8"/></symbol>
+    <symbol id="i-recon" viewBox="0 0 24 24"><circle cx="6.5" cy="15.5" r="4"/><circle cx="17.5" cy="15.5" r="4"/><path d="M10.5 15.5h3M4 12 6.5 4.5h3L10 11M20 12l-2.5-7.5h-3L14 11"/></symbol>
+    <symbol id="i-walls" viewBox="0 0 24 24"><path d="M3 6h18v13H3ZM3 10.3h18M3 14.6h18M9 6v4.3M15 6v4.3M6 10.3v4.3M12 10.3v4.3M18 10.3v4.3M9 14.6V19M15 14.6V19"/></symbol>
+    <symbol id="i-defense" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/><circle cx="12" cy="12" r="1" /></symbol>
+    <symbol id="i-artillery" viewBox="0 0 24 24"><circle cx="8" cy="16.5" r="3.5"/><path d="M10.5 14 21 5.5M3 21h18M11 17.5l4 3.5"/></symbol>
+    <symbol id="i-production" viewBox="0 0 24 24"><path d="M3 21V10l5.5 3.5V10l5.5 3.5V5h6v16Z"/><path d="M7 17h2M12 17h2"/></symbol>
+    <symbol id="i-pylon" viewBox="0 0 24 24"><path d="M12 2 7 22M12 2l5 20M5 7h14M7.5 12.5h9M9.5 12.5l6 9.5M14.5 12.5l-6 9.5"/></symbol>
+    <symbol id="i-units" viewBox="0 0 24 24"><path d="M4 15.5a8 8 0 0 1 16 0V17H4Z"/><path d="M2 17h20M12 7.5v3"/></symbol>
+    <symbol id="i-research" viewBox="0 0 24 24"><path d="M9 3h6M10 3v6L4 20.5h16L14 9V3M7.5 14.5h9"/></symbol>
+    <symbol id="i-reload" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.4-5.7"/><path d="M20 3v5h-5"/></symbol>
+    <symbol id="i-hold" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></symbol>
+    <symbol id="i-upgrade" viewBox="0 0 24 24"><path d="M12 20V5M6 11l6-6 6 6M5 21h14"/></symbol>
+    <symbol id="i-heli" viewBox="0 0 24 24"><path d="M2 5h20M12 5v3M6 13a5 5 0 0 1 5-5h3l3 5H6ZM17 11h5l-1-3M7 17h11M9 13v4M15 13v4"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><path d="M6 11h12v10H6ZM8.5 11V7.5a3.5 3.5 0 0 1 7 0V11"/></symbol>
+  </defs>
+</svg>
+<header class="hero">
+  <div class="wrap">
+    <div>
+      <div class="logo"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 296" role="img" aria-labelledby="lg1" width="620">
+  <title id="lg1">Dead Perimeter</title>
+  <!-- Emblem: outer perimeter (bone) with its gate on the SE side, inner keep (sodium) with a staggered gate on the SW side, command post at the centre. -->
+  <g transform="translate(0 6) scale(4.5)">
+    <path d="M41.45 49.55 L32 59 L5 32 L32 5 L59 32 L49.55 41.45" fill="none" stroke="#E4DFD1" stroke-width="6" stroke-linejoin="miter"/>
+    <path d="M21.5 36.5 L17 32 L32 17 L47 32 L32 47 L27.5 42.5" fill="none" stroke="#F2A33A" stroke-width="5" stroke-linejoin="miter"/>
+    <path d="M32 27.5 L36.5 32 L32 36.5 L27.5 32 Z" fill="#E4DFD1"/>
+  </g>
+  <!-- Wordmark: Big Shoulders Stencil 800 (OFL), outlined. DEAD set to the width of PERIMETER. -->
+  <path fill="#E4DFD1" d="M323.22 186.0V10.0H353.8V186.0ZM367.77 186.0V158.94H368.76Q375.8 158.94 379.375 155.805Q382.95 152.67000000000002 383.17 146.62Q383.5 134.07999999999998 383.66499999999996 121.97999999999999Q383.83 109.88 383.83 97.89Q383.83 85.9 383.66499999999996 73.745Q383.5 61.59 383.06 49.16Q382.95 43.22 379.375 40.14Q375.8 37.06 368.54 37.06H367.77V10.0H368.54Q392.19 10.0 402.75 19.955Q413.31 29.909999999999997 413.75 52.68000000000001Q414.08 68.85 414.19 83.425Q414.3 98.0 414.19 112.465Q414.08 126.93 413.75 143.1Q413.31 165.98 402.805 175.99Q392.3 186.0 368.76 186.0Z M434.54 186.0V10.0H465.12V186.0ZM479.2 186.0V158.94H511.43V186.0ZM479.2 110.1V83.15H509.23V110.1ZM479.2 37.06V10.0H511.43V37.06Z M521.66 186.0 545.2 10.0H598.88L602.07 37.06H567.97L566.54 81.06L561.7 120.22H577.21L570.0600000000001 147.28H558.95L553.12 186.0ZM590.4100000000001 186.0 577.87 81.06 576.77 47.84H602.95L621.87 186.0Z M637.1600000000001 186.0V10.0H667.74V186.0ZM681.71 186.0V158.94H682.7Q689.74 158.94 693.315 155.805Q696.8900000000001 152.67000000000002 697.11 146.62Q697.44 134.07999999999998 697.605 121.97999999999999Q697.7700000000001 109.88 697.7700000000001 97.89Q697.7700000000001 85.9 697.605 73.745Q697.44 61.59 697.0 49.16Q696.8900000000001 43.22 693.315 40.14Q689.74 37.06 682.48 37.06H681.71V10.0H682.48Q706.1300000000001 10.0 716.69 19.955Q727.25 29.909999999999997 727.69 52.68000000000001Q728.0200000000001 68.85 728.1300000000001 83.425Q728.24 98.0 728.1300000000001 112.465Q728.0200000000001 126.93 727.69 143.1Q727.25 165.98 716.745 175.99Q706.24 186.0 682.7 186.0Z"/>
+  <path fill="#E4DFD1" d="M317.1 284.0V204.0H331.0V284.0ZM337.35 257.7V245.45H337.65Q340.9 245.45 342.475 244.02499999999998Q344.05 242.6 344.2 239.95Q344.35 237.25 344.4 234.1Q344.45 230.95 344.4 227.75Q344.35 224.55 344.2 221.8Q344.05 219.1 342.475 217.7Q340.9 216.3 337.65 216.3H337.35V204.0H337.65Q348.3 204.0 353.025 208.3Q357.75 212.6 358.1 222.5Q358.25 227.1 358.25 230.95Q358.25 234.8 358.1 239.2Q357.75 249.1 353.025 253.39999999999998Q348.3 257.7 337.65 257.7Z M366.15000000000003 284.0V204.0H380.05V284.0ZM386.45 284.0V271.7H401.1V284.0ZM386.45 249.5V237.25H400.1V249.5ZM386.45 216.3V204.0H401.1V216.3Z M437.1 284.0 429.6 256.45H429.15000000000003V244.2H429.5Q432.75 244.2 434.32500000000005 242.77499999999998Q435.90000000000003 241.35 436.05 238.65Q436.20000000000005 235.9 436.25 233.075Q436.3 230.25 436.25 227.4Q436.20000000000005 224.55 436.05 221.8Q435.90000000000003 219.1 434.32500000000005 217.7Q432.75 216.3 429.5 216.3H429.1V204.0H429.5Q440.15000000000003 204.0 444.875 208.3Q449.6 212.6 449.95000000000005 222.5Q450.05 225.6 450.07500000000005 227.975Q450.1 230.35 450.07500000000005 232.675Q450.05 235.0 449.95000000000005 237.95Q449.5 249.95 442.35 253.85L451.55 284.0ZM408.95000000000005 284.0V204.0H422.85V284.0Z M459.50000000000006 284.0V204.0H473.40000000000003V284.0Z M509.8500000000001 283.95 504.20000000000005 260.45 499.8500000000001 216.25H483.6000000000001V204.0H509.1000000000001L515.25 234.75L516.9000000000001 271.7H521.1L522.6500000000001 234.75L528.85 204.0H554.3000000000001V216.25H538.0500000000001L533.8000000000001 260.35L527.6500000000001 283.95ZM483.6000000000001 284.0V220.75H495.75000000000006L497.95000000000005 259.75V284.0ZM539.95 284.0V259.75L542.1500000000001 220.75H554.3000000000001V284.0Z M564.5000000000001 284.0V204.0H578.4000000000001V284.0ZM584.8000000000001 284.0V271.7H599.45V284.0ZM584.8000000000001 249.5V237.25H598.45V249.5ZM584.8000000000001 216.3V204.0H599.45V216.3Z M616.3000000000001 284.0V220.75H630.25V284.0ZM602.75 216.3V204.0H643.7V216.3Z M649.35 284.0V204.0H663.25V284.0ZM669.65 284.0V271.7H684.3V284.0ZM669.65 249.5V237.25H683.3V249.5ZM669.65 216.3V204.0H684.3V216.3Z M720.3 284.0 712.8 256.45H712.3499999999999V244.2H712.6999999999999Q715.9499999999999 244.2 717.5249999999999 242.77499999999998Q719.0999999999999 241.35 719.25 238.65Q719.4 235.9 719.45 233.075Q719.5 230.25 719.45 227.4Q719.4 224.55 719.25 221.8Q719.0999999999999 219.1 717.5249999999999 217.7Q715.9499999999999 216.3 712.6999999999999 216.3H712.3V204.0H712.6999999999999Q723.3499999999999 204.0 728.0749999999999 208.3Q732.8 212.6 733.15 222.5Q733.25 225.6 733.275 227.975Q733.3 230.35 733.275 232.675Q733.25 235.0 733.15 237.95Q732.6999999999999 249.95 725.55 253.85L734.75 284.0ZM692.15 284.0V204.0H706.05V284.0Z"/>
+</svg></div>
+      <p class="tag">Every wall buys another night.</p>
+    </div>
+    <div>
+      <p class="lede"><strong>Dead Perimeter</strong> is an isometric base-defence game about holding ground after the collapse. You build fences, then walls, then a keep inside the walls. You keep the lights on and the guns fed, and you keep the noise down, because noise brings more of them.</p>
+      <dl class="meta">
+        <dt>Platform</dt><dd>Windows, Godot 4 + C++ GDExtension</dd>
+        <dt>Look</dt><dd>Modern military, realistic, night-first</dd>
+        <dt>Not</dt><dd>Sci-fi, neon, lasers, special zombies</dd>
+        <dt>Version</dt><dd>Brand v1.0, December 2026</dd>
+      </dl>
+    </div>
+  </div>
+</header>
+
+<main>
+<section id="logo"><div class="wrap">
+  <h2>Logo</h2>
+  <p class="intro">The emblem is the game's own floor plan seen from above: an outer fence with its gate on one side, a keep with its gate on another, and the command post in the middle. Staggered gates are the first lesson of the game, so they are the mark.</p>
+  <div class="grid logos">
+    <div class="tile"><div class="clear"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 296" role="img" aria-labelledby="lg2" width="380">
+  <title id="lg2">Dead Perimeter</title>
+  <!-- Emblem: outer perimeter (bone) with its gate on the SE side, inner keep (sodium) with a staggered gate on the SW side, command post at the centre. -->
+  <g transform="translate(0 6) scale(4.5)">
+    <path d="M41.45 49.55 L32 59 L5 32 L32 5 L59 32 L49.55 41.45" fill="none" stroke="#E4DFD1" stroke-width="6" stroke-linejoin="miter"/>
+    <path d="M21.5 36.5 L17 32 L32 17 L47 32 L32 47 L27.5 42.5" fill="none" stroke="#F2A33A" stroke-width="5" stroke-linejoin="miter"/>
+    <path d="M32 27.5 L36.5 32 L32 36.5 L27.5 32 Z" fill="#E4DFD1"/>
+  </g>
+  <!-- Wordmark: Big Shoulders Stencil 800 (OFL), outlined. DEAD set to the width of PERIMETER. -->
+  <path fill="#E4DFD1" d="M323.22 186.0V10.0H353.8V186.0ZM367.77 186.0V158.94H368.76Q375.8 158.94 379.375 155.805Q382.95 152.67000000000002 383.17 146.62Q383.5 134.07999999999998 383.66499999999996 121.97999999999999Q383.83 109.88 383.83 97.89Q383.83 85.9 383.66499999999996 73.745Q383.5 61.59 383.06 49.16Q382.95 43.22 379.375 40.14Q375.8 37.06 368.54 37.06H367.77V10.0H368.54Q392.19 10.0 402.75 19.955Q413.31 29.909999999999997 413.75 52.68000000000001Q414.08 68.85 414.19 83.425Q414.3 98.0 414.19 112.465Q414.08 126.93 413.75 143.1Q413.31 165.98 402.805 175.99Q392.3 186.0 368.76 186.0Z M434.54 186.0V10.0H465.12V186.0ZM479.2 186.0V158.94H511.43V186.0ZM479.2 110.1V83.15H509.23V110.1ZM479.2 37.06V10.0H511.43V37.06Z M521.66 186.0 545.2 10.0H598.88L602.07 37.06H567.97L566.54 81.06L561.7 120.22H577.21L570.0600000000001 147.28H558.95L553.12 186.0ZM590.4100000000001 186.0 577.87 81.06 576.77 47.84H602.95L621.87 186.0Z M637.1600000000001 186.0V10.0H667.74V186.0ZM681.71 186.0V158.94H682.7Q689.74 158.94 693.315 155.805Q696.8900000000001 152.67000000000002 697.11 146.62Q697.44 134.07999999999998 697.605 121.97999999999999Q697.7700000000001 109.88 697.7700000000001 97.89Q697.7700000000001 85.9 697.605 73.745Q697.44 61.59 697.0 49.16Q696.8900000000001 43.22 693.315 40.14Q689.74 37.06 682.48 37.06H681.71V10.0H682.48Q706.1300000000001 10.0 716.69 19.955Q727.25 29.909999999999997 727.69 52.68000000000001Q728.0200000000001 68.85 728.1300000000001 83.425Q728.24 98.0 728.1300000000001 112.465Q728.0200000000001 126.93 727.69 143.1Q727.25 165.98 716.745 175.99Q706.24 186.0 682.7 186.0Z"/>
+  <path fill="#E4DFD1" d="M317.1 284.0V204.0H331.0V284.0ZM337.35 257.7V245.45H337.65Q340.9 245.45 342.475 244.02499999999998Q344.05 242.6 344.2 239.95Q344.35 237.25 344.4 234.1Q344.45 230.95 344.4 227.75Q344.35 224.55 344.2 221.8Q344.05 219.1 342.475 217.7Q340.9 216.3 337.65 216.3H337.35V204.0H337.65Q348.3 204.0 353.025 208.3Q357.75 212.6 358.1 222.5Q358.25 227.1 358.25 230.95Q358.25 234.8 358.1 239.2Q357.75 249.1 353.025 253.39999999999998Q348.3 257.7 337.65 257.7Z M366.15000000000003 284.0V204.0H380.05V284.0ZM386.45 284.0V271.7H401.1V284.0ZM386.45 249.5V237.25H400.1V249.5ZM386.45 216.3V204.0H401.1V216.3Z M437.1 284.0 429.6 256.45H429.15000000000003V244.2H429.5Q432.75 244.2 434.32500000000005 242.77499999999998Q435.90000000000003 241.35 436.05 238.65Q436.20000000000005 235.9 436.25 233.075Q436.3 230.25 436.25 227.4Q436.20000000000005 224.55 436.05 221.8Q435.90000000000003 219.1 434.32500000000005 217.7Q432.75 216.3 429.5 216.3H429.1V204.0H429.5Q440.15000000000003 204.0 444.875 208.3Q449.6 212.6 449.95000000000005 222.5Q450.05 225.6 450.07500000000005 227.975Q450.1 230.35 450.07500000000005 232.675Q450.05 235.0 449.95000000000005 237.95Q449.5 249.95 442.35 253.85L451.55 284.0ZM408.95000000000005 284.0V204.0H422.85V284.0Z M459.50000000000006 284.0V204.0H473.40000000000003V284.0Z M509.8500000000001 283.95 504.20000000000005 260.45 499.8500000000001 216.25H483.6000000000001V204.0H509.1000000000001L515.25 234.75L516.9000000000001 271.7H521.1L522.6500000000001 234.75L528.85 204.0H554.3000000000001V216.25H538.0500000000001L533.8000000000001 260.35L527.6500000000001 283.95ZM483.6000000000001 284.0V220.75H495.75000000000006L497.95000000000005 259.75V284.0ZM539.95 284.0V259.75L542.1500000000001 220.75H554.3000000000001V284.0Z M564.5000000000001 284.0V204.0H578.4000000000001V284.0ZM584.8000000000001 284.0V271.7H599.45V284.0ZM584.8000000000001 249.5V237.25H598.45V249.5ZM584.8000000000001 216.3V204.0H599.45V216.3Z M616.3000000000001 284.0V220.75H630.25V284.0ZM602.75 216.3V204.0H643.7V216.3Z M649.35 284.0V204.0H663.25V284.0ZM669.65 284.0V271.7H684.3V284.0ZM669.65 249.5V237.25H683.3V249.5ZM669.65 216.3V204.0H684.3V216.3Z M720.3 284.0 712.8 256.45H712.3499999999999V244.2H712.6999999999999Q715.9499999999999 244.2 717.5249999999999 242.77499999999998Q719.0999999999999 241.35 719.25 238.65Q719.4 235.9 719.45 233.075Q719.5 230.25 719.45 227.4Q719.4 224.55 719.25 221.8Q719.0999999999999 219.1 717.5249999999999 217.7Q715.9499999999999 216.3 712.6999999999999 216.3H712.3V204.0H712.6999999999999Q723.3499999999999 204.0 728.0749999999999 208.3Q732.8 212.6 733.15 222.5Q733.25 225.6 733.275 227.975Q733.3 230.35 733.275 232.675Q733.25 235.0 733.15 237.95Q732.6999999999999 249.95 725.55 253.85L734.75 284.0ZM692.15 284.0V204.0H706.05V284.0Z"/>
+</svg></div><span class="note">Primary lockup on Blackout. Clear space on every side is the height of the D's counter (x). Never set the wordmark without the emblem below 160 px wide.</span></div>
+    <div class="tile"><div class="sizes"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-labelledby="mk1" width="128">
+  <title id="mk1">Dead Perimeter</title>
+  <!-- App icon. Blackout plate with chamfered corners; emblem scaled to keep 2px+ strokes at 32px. -->
+  <path d="M6 0 H58 L64 6 V58 L58 64 H6 L0 58 V6 Z" fill="#0F161B"/>
+  <g transform="translate(2 2) scale(0.9375)">
+    <path d="M41.45 49.55 L32 59 L5 32 L32 5 L59 32 L49.55 41.45" fill="none" stroke="#E4DFD1" stroke-width="6" stroke-linejoin="miter"/>
+    <path d="M21.5 36.5 L17 32 L32 17 L47 32 L32 47 L27.5 42.5" fill="none" stroke="#F2A33A" stroke-width="5" stroke-linejoin="miter"/>
+    <path d="M32 27.5 L36.5 32 L32 36.5 L27.5 32 Z" fill="#E4DFD1"/>
+  </g>
+</svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-labelledby="mk2" width="64">
+  <title id="mk2">Dead Perimeter</title>
+  <!-- App icon. Blackout plate with chamfered corners; emblem scaled to keep 2px+ strokes at 32px. -->
+  <path d="M6 0 H58 L64 6 V58 L58 64 H6 L0 58 V6 Z" fill="#0F161B"/>
+  <g transform="translate(2 2) scale(0.9375)">
+    <path d="M41.45 49.55 L32 59 L5 32 L32 5 L59 32 L49.55 41.45" fill="none" stroke="#E4DFD1" stroke-width="6" stroke-linejoin="miter"/>
+    <path d="M21.5 36.5 L17 32 L32 17 L47 32 L32 47 L27.5 42.5" fill="none" stroke="#F2A33A" stroke-width="5" stroke-linejoin="miter"/>
+    <path d="M32 27.5 L36.5 32 L32 36.5 L27.5 32 Z" fill="#E4DFD1"/>
+  </g>
+</svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-labelledby="mk3" width="32">
+  <title id="mk3">Dead Perimeter</title>
+  <!-- App icon. Blackout plate with chamfered corners; emblem scaled to keep 2px+ strokes at 32px. -->
+  <path d="M6 0 H58 L64 6 V58 L58 64 H6 L0 58 V6 Z" fill="#0F161B"/>
+  <g transform="translate(2 2) scale(0.9375)">
+    <path d="M41.45 49.55 L32 59 L5 32 L32 5 L59 32 L49.55 41.45" fill="none" stroke="#E4DFD1" stroke-width="6" stroke-linejoin="miter"/>
+    <path d="M21.5 36.5 L17 32 L32 17 L47 32 L32 47 L27.5 42.5" fill="none" stroke="#F2A33A" stroke-width="5" stroke-linejoin="miter"/>
+    <path d="M32 27.5 L36.5 32 L32 36.5 L27.5 32 Z" fill="#E4DFD1"/>
+  </g>
+</svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-labelledby="mk4" width="16">
+  <title id="mk4">Dead Perimeter</title>
+  <!-- App icon. Blackout plate with chamfered corners; emblem scaled to keep 2px+ strokes at 32px. -->
+  <path d="M6 0 H58 L64 6 V58 L58 64 H6 L0 58 V6 Z" fill="#0F161B"/>
+  <g transform="translate(2 2) scale(0.9375)">
+    <path d="M41.45 49.55 L32 59 L5 32 L32 5 L59 32 L49.55 41.45" fill="none" stroke="#E4DFD1" stroke-width="6" stroke-linejoin="miter"/>
+    <path d="M21.5 36.5 L17 32 L32 17 L47 32 L32 47 L27.5 42.5" fill="none" stroke="#F2A33A" stroke-width="5" stroke-linejoin="miter"/>
+    <path d="M32 27.5 L36.5 32 L32 36.5 L27.5 32 Z" fill="#E4DFD1"/>
+  </g>
+</svg></div><span class="note">App icon at 128, 64, 32 and 16 px. Strokes stay at 2 px or more at 32 px.</span></div>
+    <div class="tile light"><div><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 296" role="img" aria-labelledby="lg3" width="260">
+  <title id="lg3">Dead Perimeter</title>
+  <!-- Emblem: outer perimeter (bone) with its gate on the SE side, inner keep (sodium) with a staggered gate on the SW side, command post at the centre. -->
+  <g transform="translate(0 6) scale(4.5)">
+    <path d="M41.45 49.55 L32 59 L5 32 L32 5 L59 32 L49.55 41.45" fill="none" stroke="#141B20" stroke-width="6" stroke-linejoin="miter"/>
+    <path d="M21.5 36.5 L17 32 L32 17 L47 32 L32 47 L27.5 42.5" fill="none" stroke="#F2A33A" stroke-width="5" stroke-linejoin="miter"/>
+    <path d="M32 27.5 L36.5 32 L32 36.5 L27.5 32 Z" fill="#141B20"/>
+  </g>
+  <!-- Wordmark: Big Shoulders Stencil 800 (OFL), outlined. DEAD set to the width of PERIMETER. -->
+  <path fill="#141B20" d="M323.22 186.0V10.0H353.8V186.0ZM367.77 186.0V158.94H368.76Q375.8 158.94 379.375 155.805Q382.95 152.67000000000002 383.17 146.62Q383.5 134.07999999999998 383.66499999999996 121.97999999999999Q383.83 109.88 383.83 97.89Q383.83 85.9 383.66499999999996 73.745Q383.5 61.59 383.06 49.16Q382.95 43.22 379.375 40.14Q375.8 37.06 368.54 37.06H367.77V10.0H368.54Q392.19 10.0 402.75 19.955Q413.31 29.909999999999997 413.75 52.68000000000001Q414.08 68.85 414.19 83.425Q414.3 98.0 414.19 112.465Q414.08 126.93 413.75 143.1Q413.31 165.98 402.805 175.99Q392.3 186.0 368.76 186.0Z M434.54 186.0V10.0H465.12V186.0ZM479.2 186.0V158.94H511.43V186.0ZM479.2 110.1V83.15H509.23V110.1ZM479.2 37.06V10.0H511.43V37.06Z M521.66 186.0 545.2 10.0H598.88L602.07 37.06H567.97L566.54 81.06L561.7 120.22H577.21L570.0600000000001 147.28H558.95L553.12 186.0ZM590.4100000000001 186.0 577.87 81.06 576.77 47.84H602.95L621.87 186.0Z M637.1600000000001 186.0V10.0H667.74V186.0ZM681.71 186.0V158.94H682.7Q689.74 158.94 693.315 155.805Q696.8900000000001 152.67000000000002 697.11 146.62Q697.44 134.07999999999998 697.605 121.97999999999999Q697.7700000000001 109.88 697.7700000000001 97.89Q697.7700000000001 85.9 697.605 73.745Q697.44 61.59 697.0 49.16Q696.8900000000001 43.22 693.315 40.14Q689.74 37.06 682.48 37.06H681.71V10.0H682.48Q706.1300000000001 10.0 716.69 19.955Q727.25 29.909999999999997 727.69 52.68000000000001Q728.0200000000001 68.85 728.1300000000001 83.425Q728.24 98.0 728.1300000000001 112.465Q728.0200000000001 126.93 727.69 143.1Q727.25 165.98 716.745 175.99Q706.24 186.0 682.7 186.0Z"/>
+  <path fill="#141B20" d="M317.1 284.0V204.0H331.0V284.0ZM337.35 257.7V245.45H337.65Q340.9 245.45 342.475 244.02499999999998Q344.05 242.6 344.2 239.95Q344.35 237.25 344.4 234.1Q344.45 230.95 344.4 227.75Q344.35 224.55 344.2 221.8Q344.05 219.1 342.475 217.7Q340.9 216.3 337.65 216.3H337.35V204.0H337.65Q348.3 204.0 353.025 208.3Q357.75 212.6 358.1 222.5Q358.25 227.1 358.25 230.95Q358.25 234.8 358.1 239.2Q357.75 249.1 353.025 253.39999999999998Q348.3 257.7 337.65 257.7Z M366.15000000000003 284.0V204.0H380.05V284.0ZM386.45 284.0V271.7H401.1V284.0ZM386.45 249.5V237.25H400.1V249.5ZM386.45 216.3V204.0H401.1V216.3Z M437.1 284.0 429.6 256.45H429.15000000000003V244.2H429.5Q432.75 244.2 434.32500000000005 242.77499999999998Q435.90000000000003 241.35 436.05 238.65Q436.20000000000005 235.9 436.25 233.075Q436.3 230.25 436.25 227.4Q436.20000000000005 224.55 436.05 221.8Q435.90000000000003 219.1 434.32500000000005 217.7Q432.75 216.3 429.5 216.3H429.1V204.0H429.5Q440.15000000000003 204.0 444.875 208.3Q449.6 212.6 449.95000000000005 222.5Q450.05 225.6 450.07500000000005 227.975Q450.1 230.35 450.07500000000005 232.675Q450.05 235.0 449.95000000000005 237.95Q449.5 249.95 442.35 253.85L451.55 284.0ZM408.95000000000005 284.0V204.0H422.85V284.0Z M459.50000000000006 284.0V204.0H473.40000000000003V284.0Z M509.8500000000001 283.95 504.20000000000005 260.45 499.8500000000001 216.25H483.6000000000001V204.0H509.1000000000001L515.25 234.75L516.9000000000001 271.7H521.1L522.6500000000001 234.75L528.85 204.0H554.3000000000001V216.25H538.0500000000001L533.8000000000001 260.35L527.6500000000001 283.95ZM483.6000000000001 284.0V220.75H495.75000000000006L497.95000000000005 259.75V284.0ZM539.95 284.0V259.75L542.1500000000001 220.75H554.3000000000001V284.0Z M564.5000000000001 284.0V204.0H578.4000000000001V284.0ZM584.8000000000001 284.0V271.7H599.45V284.0ZM584.8000000000001 249.5V237.25H598.45V249.5ZM584.8000000000001 216.3V204.0H599.45V216.3Z M616.3000000000001 284.0V220.75H630.25V284.0ZM602.75 216.3V204.0H643.7V216.3Z M649.35 284.0V204.0H663.25V284.0ZM669.65 284.0V271.7H684.3V284.0ZM669.65 249.5V237.25H683.3V249.5ZM669.65 216.3V204.0H684.3V216.3Z M720.3 284.0 712.8 256.45H712.3499999999999V244.2H712.6999999999999Q715.9499999999999 244.2 717.5249999999999 242.77499999999998Q719.0999999999999 241.35 719.25 238.65Q719.4 235.9 719.45 233.075Q719.5 230.25 719.45 227.4Q719.4 224.55 719.25 221.8Q719.0999999999999 219.1 717.5249999999999 217.7Q715.9499999999999 216.3 712.6999999999999 216.3H712.3V204.0H712.6999999999999Q723.3499999999999 204.0 728.0749999999999 208.3Q732.8 212.6 733.15 222.5Q733.25 225.6 733.275 227.975Q733.3 230.35 733.275 232.675Q733.25 235.0 733.15 237.95Q732.6999999999999 249.95 725.55 253.85L734.75 284.0ZM692.15 284.0V204.0H706.05V284.0Z"/>
+</svg></div><span class="note">On Concrete (launcher, web, print), Bone becomes Ink. The sodium keep stays the same.</span></div>
+  </div>
+</div></section>
+
+<section id="colour"><div class="wrap">
+  <h2>Colour</h2>
+  <p class="intro">Named after what you see on the wall at night. Colour means state, not decoration: Sodium is selection and action, Flare is the horde and anything critical, Drab is healthy, Moonlight is information. Everything else is neutral.</p>
+  <div class="grid swatches">
+    <div class="sw"><div class="chip" style="background:#0F161B;border-bottom:1px solid var(--dp-line)"><span>Base</span></div><div class="body"><div class="name">Blackout</div><div class="hex">#0F161B</div><p>Screens, menus, page background.</p></div></div>
+    <div class="sw"><div class="chip" style="background:#1B252C"><span>Surface</span></div><div class="body"><div class="name">Gunmetal</div><div class="hex">#1B252C</div><p>HUD plates, cards. Use at 82% over the world.</p></div></div>
+    <div class="sw"><div class="chip" style="background:#2B3840"><span>Raised</span></div><div class="body"><div class="name">Steel</div><div class="hex">#2B3840</div><p>Hover, raised plates, empty meters.</p></div></div>
+    <div class="sw"><div class="chip" style="background:#E4DFD1"><span>Text</span></div><div class="body"><div class="name">Bone</div><div class="hex">#E4DFD1 &ensp;13.7:1</div><p>Primary text and the emblem's outer fence.</p></div></div>
+    <div class="sw"><div class="chip" style="background:#F2A33A"><span>Accent</span></div><div class="body"><div class="name">Sodium</div><div class="hex">#F2A33A &ensp;7.5:1</div><p>Selection, active tab, primary button. Text on it is Blackout (8.8:1).</p></div></div>
+    <div class="sw"><div class="chip" style="background:#F2664D"><span>Danger</span></div><div class="body"><div class="name">Flare</div><div class="hex">#F2664D &ensp;5.0:1</div><p>Horde, breach, critical stock. Only on Blackout or Gunmetal.</p></div></div>
+    <div class="sw"><div class="chip" style="background:#9DAA6A"><span>OK</span></div><div class="body"><div class="name">Drab</div><div class="hex">#9DAA6A &ensp;6.2:1</div><p>Healthy, friendly, income, complete.</p></div></div>
+    <div class="sw"><div class="chip" style="background:#86AECB"><span>Info</span></div><div class="body"><div class="name">Moonlight</div><div class="hex">#86AECB &ensp;6.6:1</div><p>Neutral information, night cycle, orders from High Command.</p></div></div>
+  </div>
+  <p class="note" style="margin-top:14px">Ratios are WCAG 2.x contrast against Gunmetal (#1B252C), the surface they sit on most. All pass AA for normal text. Ash (#98A2A3) is the secondary text colour at 6.0:1.</p>
+  <div class="light-row">
+    <div style="background:#D5D9D6;color:#141B20">Concrete<small>#D5D9D6 base</small></div>
+    <div style="background:#ECEEEC;color:#141B20">Paper<small>#ECEEEC surface</small></div>
+    <div style="background:#141B20;color:#E4DFD1">Ink<small>#141B20 text, 12.2:1</small></div>
+    <div style="background:#7A4800;color:#fff">Sodium deep<small>#7A4800 links, 5.4:1</small></div>
+    <div style="background:#A33220;color:#fff">Flare deep<small>#A33220 danger, 4.9:1</small></div>
+    <div style="background:#2F5E80;color:#fff">Moon deep<small>#2F5E80 info, 4.9:1</small></div>
+  </div>
+  <p class="note" style="margin-top:10px">Concrete theme, for the launcher, website and print. Ratios against Concrete.</p>
+</div></section>
+
+<section id="type"><div class="wrap">
+  <h2>Type</h2>
+  <p class="intro">Three open-licence families (SIL Open Font License 1.1), all on Google Fonts and free to bundle in Godot as TTF. Stencil for the name and big moments, a condensed grotesque for every number on screen, and a plain sans for anything you read in sentences.</p>
+  <div class="grid type">
+    <div class="spec"><h3>Big Shoulders Stencil</h3><div class="big" style="font-family:var(--dp-font-display);font-weight:800">Night 7</div><p class="note">Display, 700 and 800. Logo, screen titles, unit and building names, the night counter. Never below 22 px, never for paragraphs.</p></div>
+    <div class="spec"><h3>Barlow Condensed</h3><div class="big" style="font-family:var(--dp-font-hud);font-weight:600;font-variant-numeric:tabular-nums">4,780</div><p class="note">HUD, 500 to 700. Numbers (tabular figures), labels, buttons, tabs. Narrow enough for seven resources in one bar.</p></div>
+    <div class="spec"><h3>Barlow</h3><div class="big" style="font-family:var(--dp-font-body);font-weight:500;font-size:72px;line-height:1.1">Hold.</div><p class="note">Body, 400 to 600. Tooltips, briefings, research descriptions, the website.</p></div>
+  </div>
+  <div class="scale">
+    <div><code>4xl 88</code><span style="font:800 88px/1 var(--dp-font-display)">Dead Perimeter</span></div>
+    <div><code>3xl 56</code><span style="font:800 56px/1 var(--dp-font-display)">Night falls</span></div>
+    <div><code>xl 28</code><span style="font:800 28px/1 var(--dp-font-display);letter-spacing:.03em">MG nest</span></div>
+    <div><code>lg 22</code><span style="font:600 22px/1 var(--dp-font-hud)">Horde approaching from the north</span></div>
+    <div><code>base 15</code><span style="font:400 15px/1.45 var(--dp-font-body)">Sweeps the dark. Walkers in the beam are spotted for every gun on the wall.</span></div>
+    <div><code>xs 11</code><span style="font:500 12px/1 var(--dp-font-hud);color:var(--dp-text-muted)">Contact in</span></div>
+  </div>
+</div></section>
+
+<section id="icons"><div class="wrap">
+  <h2>Icons</h2>
+  <p class="intro">Drawn on a 24 px grid with a 2 px stroke, square caps and mitred joins, like stencilled crate markings. One colour, no fills, no gradients. Icons inherit their colour from state: Ash at rest, Bone when active, Flare when that resource is critical.</p>
+  <div class="grid icons"><div class="icon"><svg aria-hidden="true"><use href="#i-food"/></svg>Food</div><div class="icon"><svg aria-hidden="true"><use href="#i-water"/></svg>Water</div><div class="icon"><svg aria-hidden="true"><use href="#i-power"/></svg>Power</div><div class="icon"><svg aria-hidden="true"><use href="#i-scrap"/></svg>Scrap</div><div class="icon"><svg aria-hidden="true"><use href="#i-ammo"/></svg>Ammo</div><div class="icon"><svg aria-hidden="true"><use href="#i-fuel"/></svg>Fuel</div><div class="icon"><svg aria-hidden="true"><use href="#i-people"/></svg>Survivors</div><div class="icon"><svg aria-hidden="true"><use href="#i-moon"/></svg>Night</div><div class="icon"><svg aria-hidden="true"><use href="#i-walls"/></svg>Walls</div><div class="icon"><svg aria-hidden="true"><use href="#i-defense"/></svg>Defense</div><div class="icon"><svg aria-hidden="true"><use href="#i-artillery"/></svg>Artillery</div><div class="icon"><svg aria-hidden="true"><use href="#i-production"/></svg>Production</div><div class="icon"><svg aria-hidden="true"><use href="#i-pylon"/></svg>Power grid</div><div class="icon"><svg aria-hidden="true"><use href="#i-units"/></svg>Units</div><div class="icon"><svg aria-hidden="true"><use href="#i-research"/></svg>Research</div><div class="icon"><svg aria-hidden="true"><use href="#i-recon"/></svg>Recon</div><div class="icon"><svg aria-hidden="true"><use href="#i-horde"/></svg>Horde</div><div class="icon"><svg aria-hidden="true"><use href="#i-noise"/></svg>Noise</div><div class="icon"><svg aria-hidden="true"><use href="#i-heli"/></svg>Air</div><div class="icon"><svg aria-hidden="true"><use href="#i-reload"/></svg>Reload</div><div class="icon"><svg aria-hidden="true"><use href="#i-hold"/></svg>Hold</div><div class="icon"><svg aria-hidden="true"><use href="#i-upgrade"/></svg>Upgrade</div><div class="icon"><svg aria-hidden="true"><use href="#i-lock"/></svg>Locked</div><div class="icon"><svg aria-hidden="true"><use href="#i-menu"/></svg>Menu</div></div>
+</div></section>
+
+<section id="components"><div class="wrap">
+  <h2>Components</h2>
+  <p class="intro">HUD plates are translucent Gunmetal with a 6 px chamfer on two corners: cut steel, not rounded plastic. The same parts are used in the mockup.</p>
+  <div class="grid comp">
+    <div class="board">
+      <h3>Buttons</h3>
+      <div class="row">
+        <button class="btn primary"><svg class="ico"><use href="#i-reload"/></svg>Reload<span class="key">R</span></button>
+        <button class="btn"><svg class="ico"><use href="#i-hold"/></svg>Hold fire<span class="key">H</span></button>
+        <button class="btn danger">Abandon post</button>
+        <button class="btn" disabled>Upgrade</button>
+      </div>
+      <h3 style="margin-top:28px">Resource chips</h3>
+      <div class="row">
+        <div class="res plate"><svg class="ico"><use href="#i-food"/></svg><div><span class="lab">Food</span><span class="val">1,240</span><span class="d up">+32</span></div></div>
+        <div class="res plate"><svg class="ico"><use href="#i-power"/></svg><div><span class="lab">Power</span><span class="val">46<small>/60 kW</small></span></div></div>
+        <div class="res plate warn"><svg class="ico"><use href="#i-fuel"/></svg><div><span class="lab">Fuel</span><span class="val">312</span><span class="d down">&minus;14</span></div></div>
+      </div>
+      <h3 style="margin-top:28px">Language and speed</h3>
+      <div class="row">
+        <div class="seg"><button aria-pressed="true">EN</button><button aria-pressed="false">NL</button></div>
+        <div class="seg"><button aria-pressed="false">II</button><button aria-pressed="true">1&times;</button><button aria-pressed="false">2&times;</button><button aria-pressed="false">3&times;</button></div>
+      </div>
+      <h3 style="margin-top:28px">Build items</h3>
+      <div class="row">
+        <div class="item"><span class="key">1</span><div class="art"><svg viewBox="0 0 48 48"><path d="M6 30 24 21 42 30 24 39Z"/><path d="M10 29v-4l6-3 6 3v4M26 25l6-3 6 3v4M23 26 36 16"/></svg></div><div class="nm">MG nest</div><div class="cost"><svg class="ico"><use href="#i-scrap"/></svg>120</div></div>
+        <div class="item sel"><span class="key">4</span><div class="art"><svg viewBox="0 0 48 48"><path d="M16 22h10v10H16ZM26 24l14-6M26 30l14 6M21 32v10M15 42h12"/></svg></div><div class="nm">Searchlight</div><div class="cost"><svg class="ico"><use href="#i-scrap"/></svg>60</div></div>
+        <div class="item locked"><div class="art"><svg viewBox="0 0 48 48"><path d="M8 34 24 26 40 34 24 42Z"/><path d="M22 34 30 14M27 13h6"/></svg></div><div class="nm">Mortar pit</div><div class="cost">Research first</div></div>
+      </div>
+    </div>
+    <div class="board">
+      <h3>Alerts</h3>
+      <div class="stack">
+        <div class="alert danger plate"><div class="badge"><svg class="ico"><use href="#i-horde"/></svg></div><div><h4>Horde approaching from the north</h4><p><b>212 walkers</b> heading for the north-west fence</p></div><div class="eta"><span>Contact in</span><strong>0:48</strong></div></div>
+        <div class="alert intel plate"><div class="badge"><svg class="ico"><use href="#i-recon"/></svg></div><div><h4>Recon: horde of 1,200 spotted NE</h4><p>Artillery in range.</p></div><button class="btn primary" style="padding:8px 11px;font-size:13px">Show</button></div>
+        <div class="alert cmd plate"><div class="badge"><svg class="ico"><use href="#i-heli"/></svg></div><div><h4>High Command: supply drop inbound</h4><p>Clear the keep helipad.</p></div><div class="eta"><span>ETA</span><strong>0:40</strong></div></div>
+      </div>
+      <div class="row" style="margin-top:28px;align-items:flex-start;gap:20px">
+        <div class="tooltip plate"><h4>Searchlight</h4><p>Sweeps the dark. Walkers in the beam are spotted for every gun on the wall.</p><dl><dt>Cost</dt><dd>60 scrap</dd><dt>Power</dt><dd>4 kW</dd><dt>Note</dt><dd class="warn">Walkers that see the light come closer</dd></dl></div>
+        <div class="stack" style="gap:16px">
+          <div class="noise plate"><div class="top"><span>Noise</span><b>Loud</b></div><div class="vu"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="mid"></i><i class="mid"></i><i class="mid"></i><i class="mid"></i><i class="mid"></i><i class="hi"></i><i class="hi"></i><i></i><i></i><i></i><i></i></div><div class="th">Horde threat: <b>high</b></div></div>
+          <div class="plate" style="padding:14px 16px;width:300px"><div class="statrow"><span>Ammo</span><strong>340<small>/500</small></strong></div><div class="bar"><i style="width:68%"></i></div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div></section>
+
+<section id="hud"><div class="wrap">
+  <h2>HUD</h2>
+  <p class="intro">The world is the hero; the HUD sits on its edges and stays out of the middle of the screen, where the fighting is. Read the full mockup in <a href="../docs/mockup/index.html">docs/mockup/index.html</a>.</p>
+  <figure><img src="../docs/mockup/mockup.jpg" alt="In-game mockup: a fortified camp at night with a horde at the north fence, artillery hitting a second horde, and the HUD around the edges"><figcaption class="note">Night 7. Top: resources, rank and command points, clock, noise. Left: alerts and selection. Right: minimap. Bottom: build bar.</figcaption></figure>
+  <div class="grid zones">
+    <div><h3>Night-readable</h3><p>Text on plates, never straight on the world. Minimum 12 px at 1080p, numbers at 18 px or more. HUD scales with resolution and has a 75 to 150% setting.</p></div>
+    <div><h3>Diegetic where it helps</h3><p>World markers (recon teams, horde estimates, the field of fire) are drawn into the scene in brand colours. Panels look like stamped steel, not glass.</p></div>
+    <div><h3>One alarm at a time</h3><p>Only the most urgent alert pulses. Flare red is reserved for the horde and real danger, so it always means "look now".</p></div>
+  </div>
+</div></section>
+
+<section id="voice"><div class="wrap">
+  <h2>Voice</h2>
+  <p class="intro">Radio traffic from a tired officer who knows what they are doing. Short, factual, numbers first. Calm even when it is bad. Every line ships in English and Dutch.</p>
+  <div class="grid voice">
+    <div class="say do"><h3>Say</h3><ul><li>Horde approaching from the north. 212 walkers.</li><li>Fuel runs out in 6 hours.</li><li>Recon: horde of 1,200 spotted NE. Artillery in range.</li><li>Opperbevel: bevoorrading onderweg.</li></ul></div>
+    <div class="say dont"><h3>Don't say</h3><ul><li>DANGER!!! THE UNDEAD ARE COMING!!!</li><li>Oops, you're out of fuel</li><li>Plasma turret online</li><li>Epic loot unlocked</li></ul></div>
+  </div>
+</div></section>
+</main>
+<footer><div class="wrap">Dead Perimeter brand sheet v1.0. Tokens: brand/tokens.json and brand/tokens.css. Rules: brand/BRAND.md.</div></footer>
+</body>
+</html>
