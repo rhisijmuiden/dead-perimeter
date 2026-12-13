@@ -150,6 +150,22 @@ Modern military, realistic, no sci-fi. Real aircraft are only used as a *referen
 | Orders | Orbit wall section · Orbit horde at point · Escort convoy / Mule |
 | Visual notes | Utility helicopter flying banked on its side in a tight circle, gunners leaning out on harnesses, long muzzle flashes and tracer lines down into the horde, a stream of shell casings falling out of the doors, rotor wash blowing smoke and dust around. With miniguns: a continuous buzz-saw sound and solid red tracer streams. |
 
+### 3.7 Helicopter flares (research upgrade for all helicopters)
+*Requested by Reinder (2026-12-13).*
+
+Two kinds of flare, both fitted to every helicopter after research, no extra unit:
+
+| Flare | What it does | Use |
+|---|---|---|
+| **Illumination flare** (parachute) | Dropped over an area, floats down slowly and lights it brightly for a while | MG towers, wall guns and snipers can see and fire at night without the base's own searchlights. Light the killing ground in front of a wall, or a horde the drones are tracking |
+| **Lure flare** (ground burner) | Dropped on the ground far from the base, burns bright for a long time | The dead react to bright light: a line of lure flares draws a horde away from the walls or into an artillery kill zone, **without** the noise of a hovering helicopter |
+
+- Research node "Helicopter flares" after Scout / attack / transport helicopters; upgrade "Long-burn flares" for longer burn time and a bigger light radius.
+- Flares are ammo: carried per sortie (e.g. 6 per helicopter, 12 on the Mule/Ox), restocked at the hangar from storage / HQ ammo drops.
+- Order: **Drop flares** on a point or along a line. The Wren is the natural flare carrier: fast, and the quietest helicopter, so the light does the luring instead of the rotor noise.
+- Watch out: an illumination flare over your *own* base at night also draws the dead to it. Light out there, not over the walls.
+- Visual notes: bright white-yellow light under a small parachute, swinging slowly, long moving shadows of trees and zombies, white smoke trail drifting up. Lure flares burn red on the ground with sparks and smoke.
+
 ## 4. Drones
 
 Drones are the quiet side of the air wing. They are what the player uses when they *don't* want to move hordes.
@@ -312,6 +328,7 @@ The biggest, loudest machine in the game. It arrives, banks into a left-hand orb
 | Helipad + hangar | Helipad, helicopter hangar, aviation fuel depot |
 | Scout / attack / transport helicopters | Wren, Mule, Reaper (rank 3); Hornet (rank 4) |
 | Door minigun | Miniguns for the Reaper |
+| Helicopter flares → Long-burn flares | Illumination and lure flares for all helicopters |
 | Thermal sensors | Night operations without searchlights for helis and drones |
 | Heavy pad | Ox heavy lift (rank 4) |
 | Drone Operator Room (Logistics line) | Gnat, operator room |
