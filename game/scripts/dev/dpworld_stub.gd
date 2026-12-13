@@ -1663,7 +1663,11 @@ func _supply_state() -> Dictionary:
 	var inbound := _flight >= 0.0 or (_supply_warned_day == _day and now < SUPPLY_MIN)
 	var landing := cell_to_world(_hq_anchor + Vector2i(1, 1)) + Vector3(1, 4, 1) if _hq_stage == 2 \
 			else cell_to_world(_cp + Vector2i(6, -2))
-	return {"next": "10:00", "eta_hours": eta, "inbound": inbound, "landing": landing}
+	var phase := "idle"
+	if _flight >= 0.0:
+		phase = "inbound" if _flight < SUPPLY_LEG_S else ("landed" if _flight < 2.0 * SUPPLY_LEG_S else "outbound")
+	return {"next": "10:00", "eta_hours": eta, "inbound": inbound, "landing": landing,
+			"phase": phase, "delivered_today": _supply_done_day == _day}
 
 
 func _tick_supply(_prev: float, now: float, dt: float) -> void:

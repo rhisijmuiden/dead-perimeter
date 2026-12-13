@@ -350,9 +350,11 @@ func _refresh_supply(s: Dictionary) -> void:
 	sb.border_color = T.ACCENT if inbound else T.LINE
 	sb.bg_color = Color(T.ACCENT, 0.16) if inbound else Color(T.BG, 0.5)
 	_supply.icon.modulate = col
-	# inbound stays true until the helicopter has left (09:25-11:10); once the goods are in,
-	# eta_hours jumps to the next 10:00 (inbound it is at most ~0.6 h), so a long eta means delivered.
-	var delivered := inbound and float(sup.get("eta_hours", 0.0)) > 0.75
+	# supply.phase (3c, DevPiet): "idle" / "inbound" / "landed" / "outbound". Landed or outbound
+	# means the goods are in. Fallback for an older core: a long eta while inbound means delivered.
+	var phase := str(sup.get("phase", ""))
+	var delivered := (phase == "landed" or phase == "outbound") if phase != "" \
+			else (inbound and float(sup.get("eta_hours", 0.0)) > 0.75)
 	var val: Label = _supply.value
 	if delivered:
 		val.text = tr("HUD_SUPPLY_DELIVERED")
