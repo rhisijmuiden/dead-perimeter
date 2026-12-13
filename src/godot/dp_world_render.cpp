@@ -545,6 +545,18 @@ void MMBatch::end() {
 	}
 }
 
+void MMBatch::set_custom(int index, const Color &c) {
+	if (!custom || index < 0 || index >= count) {
+		return;
+	}
+	mm->set_instance_custom_data(index, c);
+	float *p = bufs[cur].ptrw() + static_cast<int64_t>(index) * stride() + 12 + (colors ? 4 : 0);
+	p[0] = c.r;
+	p[1] = c.g;
+	p[2] = c.b;
+	p[3] = c.a;
+}
+
 void MMBatch::set_color(int index, const Color &c) {
 	if (!colors || index < 0 || index >= count) {
 		return;
@@ -657,6 +669,11 @@ void DPWorld::build_materials() {
 	m_red_light_->set_feature(BaseMaterial3D::FEATURE_EMISSION, true);
 	m_red_light_->set_emission(hex(0xFF3B2F));
 	m_red_light_->set_emission_energy_multiplier(3.0f);
+	// Warm lamp light through canvas / a lantern bulb (research tent at night).
+	m_lamp_glow_ = make_mat(hex(0xFFC27A), 0.8f);
+	m_lamp_glow_->set_feature(BaseMaterial3D::FEATURE_EMISSION, true);
+	m_lamp_glow_->set_emission(C_SODIUM);
+	m_lamp_glow_->set_emission_energy_multiplier(2.6f);
 }
 
 void DPWorld::build_static_world() {
@@ -679,13 +696,20 @@ void DPWorld::build_static_world() {
 	tree_crowns_.init(content_, crown, true);
 	tree_trunks_.init(content_, trunk, false);
 
-	Ref<BoxMesh> panel = box(Vector3(0.1f, 1.0f, 1.0f), vcol);
-	Ref<BoxMesh> post = box(Vector3(0.14f, 1.25f, 0.14f), m_dark_metal_);
-	Ref<BoxMesh> wire = box(Vector3(0.32f, 0.2f, 1.0f), m_wire_);
+	if (wall_meshes_[1].node.is_null()) {
+		walls::build(wall_meshes_, scaffold_meshes_);
+	}
+	for (int t = 1; t <= WALL_TIER_COUNT; ++t) {
+		for (int v = 0; v < 2; ++v) {
+			wall_seg_[t][v].init(content_, wall_meshes_[t].seg[v], true, true, 0, false, true);
+		}
+		wall_node_[t].init(content_, wall_meshes_[t].node, true, true, 0, false, true);
+	}
+	for (int i = 0; i < SCAFFOLD_SIZES; ++i) {
+		scaffold_[i].init(content_, scaffold_meshes_[i], true, true, 0, false, true);
+	}
+	seen_upgrades_ = ~0ull;
 	Ref<BoxMesh> chunk = box(Vector3(0.7f, 0.25f, 0.5f), vcol);
-	wall_panels_.init(content_, panel, true);
-	wall_posts_.init(content_, post, false);
-	wall_wire_.init(content_, wire, false, false);
 	rubble_.init(content_, chunk, true, false);
 
 	lines_.init(content_, box(Vector3(0.035f, 0.035f, 1.0f), m_cable_), false, false);
@@ -912,36 +936,54 @@ void DPWorld::rebuild_trees() {
 }
 
 namespace {
-// Wall damage tint is quantised so a wall under attack is recoloured a few dozen times over its
-// life, not every frame.
+// Wall damage is quantised so a wall under attack is rewritten a few dozen times over its life,
+// not every frame. The wall shader tints by it and switches damage states at 75/50/25 % HP.
 constexpr int WALL_SHADES = 32;
 int wall_shade(const dp::Structure &s) {
 	const float dmg = 1.0f - std::clamp(s.hp / s.max_hp, 0.0f, 1.0f);
 	return static_cast<int>(std::lround(dmg * static_cast<float>(WALL_SHADES)));
 }
-Color wall_color(int shade) {
-	return C_BARRIER.lerp(C_DAMAGE, static_cast<float>(shade) / static_cast<float>(WALL_SHADES));
-}
+float shade_damage(int shade) { return static_cast<float>(shade) / static_cast<float>(WALL_SHADES); }
+int clamp_tier(int t) { return t < 1 ? 1 : (t > 7 ? 7 : t); }
 } // namespace
 
 // Full rebuild of wall geometry: only when structures are added/removed or a wall changes tier
-// (walls_tier_version, finished upgrades). Damage goes through update_wall_colors(), which touches
-// just the panels of walls whose tint changed.
+// (walls_tier_version, finished upgrades). Damage goes through update_wall_colors(), which only
+// rewrites the custom data of walls whose damage level changed.
+//
+// Each wall cell is drawn as half-links from its centre towards every wall-ish neighbour (8
+// directions; a diagonal is skipped when an orthogonal pair already closes the corner) plus a
+// post / column at the centre. Each tier has its own meshes (dp_walls.cpp). Half-links are turned
+// so their local +X faces the command post: walkways and scaffolds end up on the inside.
 void DPWorld::rebuild_walls() {
 	++stat_wall_rebuilds_;
 	wall_panel_ranges_.clear();
-	struct Seg {
-		Vector3 mid;
+	// Instance layout: transform, colour (white; the Compatibility renderer misreads custom data
+	// without a colour slot), custom (see walls::build).
+	struct Inst {
+		Vector3 o;
 		float yaw;
-		float len;
-		Color col;
+		float c[4];
 	};
-	std::vector<Seg> segs;
-	std::vector<Vector3> posts;
+	static thread_local std::vector<Inst> segs[WALL_TIER_COUNT + 1][2], nodes[WALL_TIER_COUNT + 1];
+	for (int t = 0; t <= WALL_TIER_COUNT; ++t) {
+		segs[t][0].clear();
+		segs[t][1].clear();
+		nodes[t].clear();
+	}
 	auto is_wallish = [&](int x, int y) {
 		const dp::Structure *s = game_.structure_at({ x, y });
 		return s && (s->kind == dp::Kind::Wall || s->kind == dp::Kind::Gate || (s->kind == dp::Kind::MgNest && s->on_wall));
 	};
+	const dp::CellPos cp = game_.command_post_cell();
+	const float cpx = (static_cast<float>(cp.x) + 1.0f) * dp::CELL, cpy = (static_cast<float>(cp.y) + 1.0f) * dp::CELL;
+	// Local +X of put_yaw(yaw) in plan is (cos yaw, -sin yaw); flip by PI to face (ix, iy).
+	auto inward_yaw = [](float yaw, float ix, float iy, bool &flipped) {
+		flipped = std::cos(yaw) * ix - std::sin(yaw) * iy < 0.0f;
+		return flipped ? yaw + dp::PI : yaw;
+	};
+	static const int DX[8] = { 1, -1, 0, 0, 1, 1, -1, -1 };
+	static const int DY[8] = { 0, 0, 1, -1, 1, -1, 1, -1 };
 	for (size_t si = 0; si < game_.structures.size(); ++si) {
 		const dp::Structure &s = game_.structures[si];
 		if (s.kind != dp::Kind::Wall && !(s.kind == dp::Kind::MgNest && s.on_wall)) {
@@ -950,14 +992,34 @@ void DPWorld::rebuild_walls() {
 		const dp::Vec2 c = dp::cell_center(s.x, s.y);
 		WallPanels range;
 		range.structure = static_cast<int>(si);
-		range.first = static_cast<int>(segs.size());
+		range.tier = clamp_tier(s.tier);
 		range.shade = wall_shade(s);
-		range.tier = s.tier < 1 ? 1 : s.tier; // every tier still uses the tier-1 look (per-tier meshes: DesignPiet)
-		const Color col = wall_color(range.shade);
-		posts.push_back(world_pos(c.x, c.y, 0.62f));
+		range.seed = hash01(static_cast<uint32_t>(s.x * 73856093) ^ static_cast<uint32_t>(s.y * 19349663));
+		const int t = range.tier;
+		const float dmg = shade_damage(range.shade);
+		range.first[0] = static_cast<int>(segs[t][0].size());
+		range.first[1] = static_cast<int>(segs[t][1].size());
+		float node_yaw = 0.0f;
+		bool have_node_yaw = false;
+		auto add_seg = [&](float hx, float hy) {
+			const bool diag = hx != 0.0f && hy != 0.0f;
+			const float mx = c.x + hx * 0.5f, my = c.y + hy * 0.5f;
+			bool flipped = false;
+			const float yaw = inward_yaw(dp::yaw_of(hx, hy), cpx - mx, cpy - my, flipped);
+			Inst in;
+			in.o = world_pos(mx, my, 0.0f);
+			in.yaw = yaw;
+			in.c[0] = dmg;
+			in.c[1] = range.seed;
+			in.c[2] = flipped ? 1.0f : -1.0f; // local -Z points at the cell edge unless flipped
+			in.c[3] = walls::SEG_LEN[diag ? 1 : 0];
+			segs[t][diag ? 1 : 0].push_back(in);
+			if (!have_node_yaw && !diag) {
+				node_yaw = yaw;
+				have_node_yaw = true;
+			}
+		};
 		bool any = false;
-		static const int DX[8] = { 1, -1, 0, 0, 1, 1, -1, -1 };
-		static const int DY[8] = { 0, 0, 1, -1, 1, -1, 1, -1 };
 		for (int k = 0; k < 8; ++k) {
 			const int nx = s.x + DX[k], ny = s.y + DY[k];
 			if (!is_wallish(nx, ny)) {
@@ -967,41 +1029,48 @@ void DPWorld::rebuild_walls() {
 				continue; // orthogonal links already close this corner
 			}
 			any = true;
-			const float hx = static_cast<float>(DX[k]) * dp::CELL * 0.5f, hy = static_cast<float>(DY[k]) * dp::CELL * 0.5f;
-			const float mx = c.x + hx * 0.5f, my = c.y + hy * 0.5f;
-			Seg sg;
-			sg.mid = world_pos(mx, my, 0.58f);
-			sg.yaw = dp::yaw_of(hx, hy);
-			sg.len = std::sqrt(hx * hx + hy * hy) + 0.02f;
-			sg.col = col;
-			segs.push_back(sg);
+			add_seg(static_cast<float>(DX[k]) * dp::CELL * 0.5f, static_cast<float>(DY[k]) * dp::CELL * 0.5f);
 		}
-		if (!any) {
-			Seg sg;
-			sg.mid = world_pos(c.x, c.y, 0.58f);
-			sg.yaw = dp::yaw_of(1.0f, 0.0f);
-			sg.len = 1.8f;
-			sg.col = col;
-			segs.push_back(sg);
+		if (!any) { // lone cell: a short straight piece
+			add_seg(dp::CELL * 0.5f, 0.0f);
+			add_seg(-dp::CELL * 0.5f, 0.0f);
 		}
-		range.count = static_cast<int>(segs.size()) - range.first;
+		if (!have_node_yaw) {
+			bool f = false;
+			node_yaw = inward_yaw(dp::PI * 0.25f, cpx - c.x, cpy - c.y, f);
+		}
+		range.count[0] = static_cast<int>(segs[t][0].size()) - range.first[0];
+		range.count[1] = static_cast<int>(segs[t][1].size()) - range.first[1];
+		range.node = static_cast<int>(nodes[t].size());
+		Inst nd;
+		nd.o = world_pos(c.x, c.y, 0.0f);
+		nd.yaw = node_yaw;
+		nd.c[0] = dmg;
+		nd.c[1] = range.seed;
+		nd.c[2] = 0.0f;
+		nd.c[3] = 1.0f;
+		nodes[t].push_back(nd);
 		wall_panel_ranges_.push_back(range);
 	}
-	float *pp = wall_panels_.begin(static_cast<int>(segs.size()));
-	float *wp = wall_wire_.begin(static_cast<int>(segs.size()));
-	for (size_t i = 0; i < segs.size(); ++i) {
-		const Seg &s = segs[i];
-		put_yaw(pp + i * 16, s.yaw, Vector3(1, 1, s.len), s.mid);
-		put_color(pp + i * 16, s.col);
-		put_yaw(wp + i * 12, s.yaw, Vector3(1, 1, s.len), s.mid + Vector3(0, 0.62f, 0));
+	auto write = [](MMBatch &b, const std::vector<Inst> &v) {
+		float *p = b.begin(static_cast<int>(v.size()));
+		const int st = b.stride();
+		for (size_t i = 0; i < v.size(); ++i) {
+			float *q = p + static_cast<int64_t>(i) * st;
+			put_yaw(q, v[i].yaw, Vector3(1, 1, 1), v[i].o);
+			put_color(q, Color(1, 1, 1, 1));
+			q[16] = v[i].c[0];
+			q[17] = v[i].c[1];
+			q[18] = v[i].c[2];
+			q[19] = v[i].c[3];
+		}
+		b.end();
+	};
+	for (int t = 1; t <= WALL_TIER_COUNT; ++t) {
+		write(wall_seg_[t][0], segs[t][0]);
+		write(wall_seg_[t][1], segs[t][1]);
+		write(wall_node_[t], nodes[t]);
 	}
-	wall_panels_.end();
-	wall_wire_.end();
-	float *op = wall_posts_.begin(static_cast<int>(posts.size()));
-	for (size_t i = 0; i < posts.size(); ++i) {
-		put_yaw(op + i * 12, 0.0f, Vector3(1, 1, 1), posts[i]);
-	}
-	wall_posts_.end();
 
 	// Rubble: 4 chunks per destroyed cell.
 	const int nr = static_cast<int>(game_.rubble.size()) * 4;
@@ -1018,6 +1087,7 @@ void DPWorld::rebuild_walls() {
 		}
 	}
 	rubble_.end();
+	seen_upgrades_ = ~0ull; // structure indices may have moved: redo the scaffolds too
 }
 
 void DPWorld::update_wall_colors() {
@@ -1031,11 +1101,78 @@ void DPWorld::update_wall_colors() {
 			continue;
 		}
 		r.shade = shade;
-		const Color col = wall_color(shade);
-		for (int k = 0; k < r.count; ++k) {
-			wall_panels_.set_color(r.first + k, col);
+		const float dmg = shade_damage(shade);
+		const int t = r.tier;
+		for (int v = 0; v < 2; ++v) {
+			const float L = walls::SEG_LEN[v];
+			MMBatch &b = wall_seg_[t][v];
+			for (int k = 0; k < r.count[v]; ++k) {
+				const int idx = r.first[v] + k;
+				const float *q = b.bufs[b.cur].ptr() + static_cast<int64_t>(idx) * b.stride();
+				b.set_custom(idx, Color(dmg, r.seed, q[18], L));
+			}
 		}
+		wall_node_[t].set_custom(r.node, Color(dmg, r.seed, 0.0f, 1.0f));
 		++stat_wall_color_updates_;
+	}
+}
+
+// Scaffold + hazard tape over every wall cell in the upgrade queue, sized for the target tier.
+void DPWorld::rebuild_scaffolds() {
+	struct Inst {
+		Vector3 o;
+		float yaw;
+	};
+	static thread_local std::vector<Inst> per[SCAFFOLD_SIZES];
+	for (auto &v : per) {
+		v.clear();
+	}
+	const dp::CellPos cp = game_.command_post_cell();
+	const float cpx = (static_cast<float>(cp.x) + 1.0f) * dp::CELL, cpy = (static_cast<float>(cp.y) + 1.0f) * dp::CELL;
+	for (int idx : game_.upgrade_queue()) {
+		if (idx < 0 || idx >= static_cast<int>(game_.structures.size())) {
+			continue;
+		}
+		const dp::Structure &s = game_.structures[static_cast<size_t>(idx)];
+		if (s.kind != dp::Kind::Wall) {
+			continue;
+		}
+		const float top = std::max(wall_top_height(s.tier), wall_top_height(s.upgrade_to));
+		const int lifts = std::clamp(static_cast<int>(std::ceil((top - 0.6f) / 1.8f)), 1, SCAFFOLD_SIZES);
+		// Along the wall: the first orthogonal wall-ish neighbour, else the diagonal one.
+		float yaw = 0.0f;
+		bool found = false;
+		for (int pass = 0; pass < 2 && !found; ++pass) {
+			for (int k = 0; k < 4 && !found; ++k) {
+				static const int DX[8] = { 1, -1, 0, 0, 1, 1, -1, -1 };
+				static const int DY[8] = { 0, 0, 1, -1, 1, -1, 1, -1 };
+				const int kk = pass * 4 + k;
+				const dp::Structure *n = game_.structure_at({ s.x + DX[kk], s.y + DY[kk] });
+				if (n && (n->kind == dp::Kind::Wall || n->kind == dp::Kind::Gate || n->kind == dp::Kind::MgNest)) {
+					yaw = dp::yaw_of(static_cast<float>(DX[kk]), static_cast<float>(DY[kk]));
+					found = true;
+				}
+			}
+		}
+		const dp::Vec2 c = dp::cell_center(s.x, s.y);
+		if (std::cos(yaw) * (cpx - c.x) - std::sin(yaw) * (cpy - c.y) < 0.0f) {
+			yaw += dp::PI;
+		}
+		per[lifts - 1].push_back({ world_pos(c.x, c.y, 0.0f), yaw });
+	}
+	for (int i = 0; i < SCAFFOLD_SIZES; ++i) {
+		MMBatch &b = scaffold_[i];
+		float *p = b.begin(static_cast<int>(per[i].size()));
+		for (size_t k = 0; k < per[i].size(); ++k) {
+			float *q = p + static_cast<int64_t>(k) * b.stride();
+			put_yaw(q, per[i][k].yaw, Vector3(1, 1, 1), per[i][k].o);
+			put_color(q, Color(1, 1, 1, 1));
+			q[16] = 0.0f;
+			q[17] = 0.5f;
+			q[18] = 0.0f;
+			q[19] = 1.0f;
+		}
+		b.end();
 	}
 }
 
@@ -1065,6 +1202,7 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 	v.y = s.y;
 	v.on_wall = s.on_wall;
 	v.rot = s.rotation;
+	v.tier = s.on_wall ? s.tier : 0;
 	if (s.kind == dp::Kind::Wall || s.kind == dp::Kind::None) {
 		return v; // walls are batched
 	}
@@ -1080,17 +1218,19 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 			// pintle and a searchlight beside it, so the muzzle sits well above the wall. On a wall
 			// cell it is a lower steel stand straddling the wall (the wall panels stay drawn).
 			const bool ow = s.on_wall;
-			const float deck = mg_deck_height(ow);
-			const float leg = ow ? 0.55f : 0.78f; // leg offset from the cell centre
+			const float deck = mg_deck_height(ow, s.tier);
+			const float leg = mg_leg_offset(ow, s.tier); // leg offset from the cell centre
+			const float base = mg_leg_base(ow, s.tier); // tier 7: the stand sits on the wall top
 			const Ref<Material> leg_mat = ow ? Ref<Material>(m_steel_) : Ref<Material>(m_wood_);
 			const float lw = ow ? 0.1f : 0.16f;
 			for (int i = 0; i < 4; ++i) {
 				const float sx = (i & 1) ? leg : -leg, sz = (i & 2) ? leg : -leg;
 				// Slight splay: feet a little wider than the deck.
 				const float splay = ow ? 0.0f : 0.1f;
-				MeshInstance3D *l = add_mesh(root, box(Vector3(lw, deck, lw), leg_mat), Vector3(sx * (1.0f + splay * 0.5f), deck * 0.5f, sz * (1.0f + splay * 0.5f)));
+				MeshInstance3D *l = add_mesh(root, box(Vector3(lw, deck - base, lw), leg_mat), Vector3(sx * (1.0f + splay * 0.5f), (deck + base) * 0.5f, sz * (1.0f + splay * 0.5f)));
 				l->set_rotation(Vector3((i & 2 ? -1.0f : 1.0f) * splay * leg / deck, 0, (i & 1 ? 1.0f : -1.0f) * splay * leg / deck));
-				add_mesh(root, box(Vector3(0.36f, 0.16f, 0.36f), m_concrete_), Vector3(sx * (1.0f + splay), 0.08f, sz * (1.0f + splay))); // footing
+				add_mesh(root, box(Vector3(base > 0.0f ? 0.2f : 0.36f, 0.16f, base > 0.0f ? 0.2f : 0.36f), base > 0.0f ? Ref<Material>(m_steel_) : Ref<Material>(m_concrete_)),
+						Vector3(sx * (1.0f + splay), base + 0.08f, sz * (1.0f + splay))); // footing / base plate
 			}
 			if (!ow) {
 				// X-braces on all four sides plus a mid-height ring beam.
@@ -1114,10 +1254,11 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 					add_mesh(root, box(Vector3(0.44f, 0.04f, 0.04f), m_wood_), Vector3(0, 0.35f + r * 0.45f, leg + 0.32f));
 				}
 			} else {
-				add_mesh(root, box(Vector3(leg * 2.0f + 0.1f, 0.08f, 0.08f), m_steel_), Vector3(0, deck * 0.55f, leg));
-				add_mesh(root, box(Vector3(leg * 2.0f + 0.1f, 0.08f, 0.08f), m_steel_), Vector3(0, deck * 0.55f, -leg));
+				const float yb = base + (deck - base) * 0.55f;
+				add_mesh(root, box(Vector3(leg * 2.0f + 0.1f, 0.08f, 0.08f), m_steel_), Vector3(0, yb, leg));
+				add_mesh(root, box(Vector3(leg * 2.0f + 0.1f, 0.08f, 0.08f), m_steel_), Vector3(0, yb, -leg));
 			}
-			const float dsz = leg * 2.0f + 0.36f;
+			const float dsz = std::max(leg * 2.0f + 0.36f, 1.46f);
 			add_mesh(root, box(Vector3(dsz, 0.14f, dsz), ow ? Ref<Material>(m_steel_) : Ref<Material>(m_wood_)), Vector3(0, deck - 0.07f, 0)); // deck
 			Ref<TorusMesh> ring;
 			ring.instantiate();
@@ -1366,15 +1507,116 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 			break;
 		}
 		case dp::Kind::ResearchTent: {
-			// Placeholder (DesignPiet does the real army tent): olive canvas tent, a table and an antenna.
-			const float W = static_cast<float>(s.w) * dp::CELL, H = static_cast<float>(s.h) * dp::CELL;
-			Ref<PrismMesh> tent;
-			tent.instantiate();
-			tent->set_size(Vector3(W - 0.4f, 2.3f, H - 0.4f));
-			tent->set_material(m_olive_);
-			add_mesh(root, tent, Vector3(0, 1.15f, 0));
-			add_mesh(root, box(Vector3(1.0f, 0.08f, 0.6f), m_wood_), Vector3(0.9f, 0.75f, H * 0.5f + 0.1f)); // table
-			add_mesh(root, cylinder(0.02f, 0.03f, 3.0f, m_dark_metal_, 5), Vector3(-W * 0.5f + 0.5f, 1.5f, -H * 0.5f + 0.5f)); // antenna
+			// Olive army tent (2x2 cells): sidewalls, a gabled roof with ridge pole and guy ropes,
+			// the door end (+Z) under an awning with a field table (radio, maps) and a lantern, an
+			// antenna mast with guy wires behind. At night the doorway, windows and lantern glow.
+			Ref<StandardMaterial3D> canvas = make_mat(hex(0x4C5634), 1.0f);
+			Ref<StandardMaterial3D> canvas_dark = make_mat(hex(0x363D25), 1.0f);
+			Ref<StandardMaterial3D> opening = make_mat(hex(0x1A1E14), 1.0f);
+			Ref<StandardMaterial3D> paper = make_mat(hex(0xD9D3BF), 0.9f);
+			Ref<StandardMaterial3D> rope = make_mat(hex(0x8C8268), 1.0f);
+			const float bw = 3.2f, bd = 2.6f, bz = -0.45f, wall_h = 1.05f, roof_h = 1.3f;
+			const float zf = bz + bd * 0.5f; // front (door) end
+			add_mesh(root, box(Vector3(bw, wall_h, bd), canvas), Vector3(0, wall_h * 0.5f, bz));
+			Ref<PrismMesh> roof;
+			roof.instantiate();
+			roof->set_size(Vector3(bw + 0.3f, roof_h, bd + 0.12f));
+			roof->set_material(canvas);
+			add_mesh(root, roof, Vector3(0, wall_h + roof_h * 0.5f, bz));
+			add_mesh(root, box(Vector3(0.09f, 0.09f, bd + 0.3f), m_wood_), Vector3(0, wall_h + roof_h + 0.02f, bz)); // ridge pole
+			// Darker canvas reinforcement bands over the roof (the frame arches).
+			const float slope = std::atan2(roof_h, bw * 0.5f + 0.15f);
+			const float rlen = std::sqrt(roof_h * roof_h + (bw * 0.5f + 0.15f) * (bw * 0.5f + 0.15f));
+			for (int k = 0; k < 3; ++k) {
+				const float z = bz - bd * 0.5f + 0.3f + static_cast<float>(k) * (bd - 0.6f) * 0.5f;
+				for (int sd = 0; sd < 2; ++sd) {
+					const float sx = sd ? 1.0f : -1.0f;
+					add_mesh(root, box(Vector3(rlen, 0.03f, 0.12f), canvas_dark),
+							Vector3(sx * (bw * 0.5f + 0.15f) * 0.5f, wall_h + roof_h * 0.5f + 0.02f, z), Vector3(0, 0, -sx * slope));
+				}
+			}
+			// Door end: dark opening with a rolled-up flap above it.
+			add_mesh(root, box(Vector3(0.9f, 1.55f, 0.03f), opening), Vector3(0.35f, 0.78f, zf + 0.01f));
+			add_mesh(root, cylinder(0.09f, 0.09f, 1.0f, canvas_dark, 8), Vector3(0.35f, 1.62f, zf + 0.06f), Vector3(0, 0, dp::PI * 0.5f));
+			// Side windows (+X, the side the camera sees first).
+			for (int k = 0; k < 2; ++k) {
+				add_mesh(root, box(Vector3(0.03f, 0.32f, 0.55f), opening), Vector3(bw * 0.5f + 0.01f, 0.68f, bz - 0.55f + k * 1.1f));
+			}
+			// Guy ropes and pegs along both long sides.
+			for (int sd = 0; sd < 2; ++sd) {
+				const float sx = sd ? 1.0f : -1.0f;
+				for (int k = 0; k < 3; ++k) {
+					const float z = bz - bd * 0.5f + 0.3f + static_cast<float>(k) * (bd - 0.6f) * 0.5f;
+					const Vector3 a(sx * (bw * 0.5f + 0.12f), wall_h + 0.05f, z), g(sx * (bw * 0.5f + 0.42f), 0.02f, z);
+					const Vector3 d = g - a;
+					MeshInstance3D *r = add_mesh(root, box(Vector3(0.025f, d.length(), 0.025f), rope), (a + g) * 0.5f);
+					r->set_rotation(Vector3(0, 0, -std::atan2(d.x, -d.y)));
+					add_mesh(root, box(Vector3(0.05f, 0.14f, 0.05f), m_wood_), g + Vector3(0, 0.05f, 0));
+				}
+			}
+			// Awning over the front, on two poles.
+			const float aw_len = 1.05f, aw_drop = 0.3f;
+			add_mesh(root, box(Vector3(2.6f, 0.04f, std::sqrt(aw_len * aw_len + aw_drop * aw_drop)), canvas),
+					Vector3(0, 1.95f - aw_drop * 0.5f, zf + aw_len * 0.5f), Vector3(std::atan2(aw_drop, aw_len), 0, 0));
+			for (int sd = 0; sd < 2; ++sd) {
+				add_mesh(root, cylinder(0.025f, 0.025f, 1.66f, m_wood_, 5), Vector3(sd ? 1.22f : -1.22f, 0.83f, zf + aw_len - 0.05f));
+			}
+			// Field table with a radio, maps and papers, a crate as a seat.
+			const Vector3 tc(-0.55f, 0.76f, zf + 0.5f);
+			add_mesh(root, box(Vector3(1.2f, 0.05f, 0.6f), m_wood_), tc);
+			for (int k = 0; k < 4; ++k) {
+				add_mesh(root, box(Vector3(0.04f, 0.74f, 0.04f), m_dark_metal_), tc + Vector3((k & 1) ? 0.54f : -0.54f, -0.38f, (k & 2) ? 0.25f : -0.25f));
+			}
+			add_mesh(root, box(Vector3(0.36f, 0.22f, 0.26f), m_olive_), tc + Vector3(-0.32f, 0.135f, -0.08f)); // radio
+			add_mesh(root, box(Vector3(0.22f, 0.08f, 0.02f), m_dark_metal_), tc + Vector3(-0.32f, 0.16f, 0.06f)); // dial panel
+			add_mesh(root, cylinder(0.008f, 0.008f, 0.5f, m_dark_metal_, 4), tc + Vector3(-0.44f, 0.5f, -0.12f)); // whip
+			add_mesh(root, box(Vector3(0.5f, 0.012f, 0.38f), paper), tc + Vector3(0.2f, 0.03f, 0.02f), Vector3(0, 0.15f, 0)); // map
+			add_mesh(root, box(Vector3(0.2f, 0.014f, 0.28f), paper), tc + Vector3(0.42f, 0.04f, -0.05f), Vector3(0, -0.3f, 0));
+			add_mesh(root, box(Vector3(0.45f, 0.4f, 0.35f), m_olive_), tc + Vector3(0.1f, -0.56f, 0.55f)); // crate seat
+			// Antenna mast behind the tent (-X/-Z corner) with three guy wires.
+			const Vector3 mb(-bw * 0.5f - 0.15f, 0.0f, bz - bd * 0.5f - 0.05f);
+			const float mast_h = 5.6f;
+			add_mesh(root, box(Vector3(0.3f, 0.12f, 0.3f), m_concrete_), mb + Vector3(0, 0.06f, 0));
+			add_mesh(root, cylinder(0.03f, 0.045f, mast_h, m_dark_metal_, 6), mb + Vector3(0, mast_h * 0.5f, 0));
+			add_mesh(root, box(Vector3(0.8f, 0.03f, 0.03f), m_dark_metal_), mb + Vector3(0, mast_h - 0.35f, 0)); // dipole
+			add_mesh(root, box(Vector3(0.03f, 0.03f, 0.55f), m_dark_metal_), mb + Vector3(0, mast_h - 0.8f, 0));
+			for (int k = 0; k < 3; ++k) {
+				const float a = 0.6f + static_cast<float>(k) * 2.094f;
+				const Vector3 top = mb + Vector3(0, mast_h * 0.75f, 0);
+				const Vector3 g = mb + Vector3(std::cos(a) * 1.3f, 0.02f, std::sin(a) * 1.3f);
+				const Vector3 d = top - g;
+				MeshInstance3D *w = add_mesh(root, cylinder(0.006f, 0.006f, d.length(), m_cable_, 3), (top + g) * 0.5f);
+				// Align the cylinder's Y with d.
+				const Vector3 yax = d.normalized();
+				Vector3 xax = yax.cross(Vector3(0, 0, 1));
+				if (xax.length_squared() < 1e-4f) {
+					xax = Vector3(1, 0, 0);
+				}
+				xax = xax.normalized();
+				w->set_basis(Basis(xax, yax, xax.cross(yax)));
+				w->set_position((top + g) * 0.5f);
+			}
+			v.beacon_mesh = add_mesh(root, cylinder(0.05f, 0.05f, 0.08f, m_red_light_, 6), mb + Vector3(0, mast_h + 0.04f, 0));
+			v.beacon_mesh->set_visible(false);
+			// Night glow: lit doorway and windows, lantern under the awning, a warm light.
+			v.glow = memnew(Node3D);
+			root->add_child(v.glow);
+			add_mesh(v.glow, box(Vector3(0.84f, 1.48f, 0.02f), m_lamp_glow_), Vector3(0.35f, 0.76f, zf + 0.03f));
+			for (int k = 0; k < 2; ++k) {
+				add_mesh(v.glow, box(Vector3(0.02f, 0.28f, 0.5f), m_lamp_glow_), Vector3(bw * 0.5f + 0.03f, 0.68f, bz - 0.55f + k * 1.1f));
+			}
+			const Vector3 lantern(-0.25f, 1.55f, zf + 0.55f);
+			add_mesh(root, cylinder(0.006f, 0.006f, 0.22f, m_cable_, 3), lantern + Vector3(0, 0.2f, 0));
+			add_mesh(root, cylinder(0.07f, 0.09f, 0.04f, m_dark_metal_, 8), lantern + Vector3(0, 0.1f, 0));
+			add_mesh(v.glow, cylinder(0.06f, 0.06f, 0.14f, m_lamp_glow_, 8), lantern);
+			v.lamp = memnew(OmniLight3D);
+			v.lamp->set_color(C_SODIUM);
+			v.lamp->set_param(Light3D::PARAM_RANGE, 6.5f);
+			v.lamp->set_param(Light3D::PARAM_ENERGY, 1.8f);
+			v.lamp->set_shadow(false);
+			v.lamp->set_position(lantern + Vector3(0, -0.15f, 0.1f));
+			v.glow->add_child(v.lamp);
+			v.glow->set_visible(false);
 			break;
 		}
 		case dp::Kind::HandPump: {
@@ -1490,7 +1732,7 @@ void DPWorld::rebuild_structure_visuals() {
 	for (size_t i = 0; i < n; ++i) {
 		const dp::Structure &s = game_.structures[i];
 		StructVisual &v = visuals_[i];
-		if (v.kind == s.kind && v.x == s.x && v.y == s.y && v.on_wall == s.on_wall && v.rot == s.rotation) {
+		if (v.kind == s.kind && v.x == s.x && v.y == s.y && v.on_wall == s.on_wall && v.rot == s.rotation && v.tier == (s.on_wall ? s.tier : 0)) {
 			continue;
 		}
 		if (v.root) {
@@ -1525,6 +1767,18 @@ void DPWorld::sync_visuals(float real_dt) {
 	} else if (seen_walls_hp_ != game_.walls_hp_version) {
 		seen_walls_hp_ = game_.walls_hp_version;
 		update_wall_colors();
+	}
+	{
+		// Upgrade queue signature (orders carry no version): queue entries and their targets.
+		uint64_t sig = 1469598103934665603ull ^ static_cast<uint64_t>(game_.upgrade_queue().size());
+		for (int idx : game_.upgrade_queue()) {
+			const int to = idx >= 0 && idx < static_cast<int>(game_.structures.size()) ? game_.structures[static_cast<size_t>(idx)].upgrade_to : 0;
+			sig = (sig ^ static_cast<uint64_t>(idx * 8 + to)) * 1099511628211ull;
+		}
+		if (sig != seen_upgrades_) {
+			seen_upgrades_ = sig;
+			rebuild_scaffolds();
+		}
 	}
 	if (structs_changed || seen_power_ != game_.power_version) {
 		seen_power_ = game_.power_version;
@@ -1654,6 +1908,16 @@ void DPWorld::update_structures(float real_dt) {
 				}
 				break;
 			}
+			case dp::Kind::ResearchTent: {
+				if (v.glow->is_visible() != night) {
+					v.glow->set_visible(night);
+				}
+				const bool blink = night && std::fmod(anim_time_, 2.4f) < 0.25f;
+				if (v.beacon_mesh->is_visible() != blink) {
+					v.beacon_mesh->set_visible(blink);
+				}
+				break;
+			}
 			case dp::Kind::CommandPost:
 				if (v.lamp->is_visible() != night) {
 					v.lamp->set_visible(night);
@@ -1729,7 +1993,7 @@ void DPWorld::update_survivors(float real_dt) {
 			const dp::Vec2 c = job->center();
 			x = c.x - d.x * 0.55f;
 			y = c.y - d.y * 0.55f;
-			lift = ground(c.x, c.y) - ground(x, y) + mg_deck_height(job->on_wall);
+			lift = ground(c.x, c.y) - ground(x, y) + mg_deck_height(job->on_wall, job->tier);
 			phase = 0.0f;
 		}
 		float *q = p + k * st;

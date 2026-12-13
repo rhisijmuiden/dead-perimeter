@@ -45,18 +45,19 @@ const SIZES := {
 const LINE_TOOLS := ["wall", "upgrade"]
 
 ## Wall tiers (step 3b contract), index = tier: [name key, max HP, cost per cell, preview colour].
-## The colours are muted material tones (bare steel, raw wood, galvanised, timber, rust,
-## concrete, poured concrete) so the drawn preview tells the tiers apart without competing
-## with the state colours (Sodium = valid, Flare = invalid).
+## The colours are the main body tones of the 3D tier meshes (src/godot/dp_walls.cpp: grey
+## barriers, stake wood, galvanised chain-link, palisade logs, blue-grey steel, light T-wall
+## concrete, darker poured concrete), lifted where needed for 4.5:1 on the HUD plates, so the
+## drawn preview tells the tiers apart without competing with the state colours.
 const WALL_TIERS := [
 	["", 0, 0, Color.WHITE],
-	["WALL_T1", 100, 5, Color("#A9B2B3")],
-	["WALL_T2", 180, 8, Color("#C9A26B")],
-	["WALL_T3", 260, 12, Color("#86AECB")],
-	["WALL_T4", 420, 20, Color("#B9824A")],
-	["WALL_T5", 600, 26, Color("#B87B64")],
-	["WALL_T6", 900, 40, Color("#CFCBBE")],
-	["WALL_T7", 1400, 60, Color("#F1ECDD")],
+	["WALL_T1", 100, 5, Color("#BABDB4")],
+	["WALL_T2", 180, 8, Color("#B98E5C")],
+	["WALL_T3", 260, 12, Color("#B4BAB7")],
+	["WALL_T4", 420, 20, Color("#B2814F")],
+	["WALL_T5", 600, 26, Color("#8496A0")],
+	["WALL_T6", 900, 40, Color("#B3B0A8")],
+	["WALL_T7", 1400, 60, Color("#98938A")],
 ]
 const MAX_TIER := 7
 

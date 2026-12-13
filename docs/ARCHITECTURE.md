@@ -672,8 +672,21 @@ Numbers live in `src/core/game.h` (step 3b block); the research logic is in `src
   structure; walls of all tiers still use the tier-1 look in one batched MultiMesh. A completed upgrade bumps
   `Game::walls_tier_version` (DevPiet review: not `structures_version`, which also rebuilt every structure visual,
   the power lines, the survivor distance field and every survivor's path for a change that moves nothing); the
-  renderer then runs `rebuild_walls()` alone, so per-tier meshes can be swapped there. The research
-  tent is a placeholder (olive prism tent, table, antenna).
+  renderer then runs `rebuild_walls()` alone, so per-tier meshes can be swapped there.
+- **Render, per-tier walls (DesignPiet):** `src/godot/dp_walls.cpp` builds per tier one merged mesh for an
+  orthogonal half-link, one for a diagonal half-link and one for the post/column at the cell centre (21
+  MultiMeshes, one shared wall shader). Half-links face their local +X towards the command post, so walkways
+  and scaffolds land on the inside. Damage: the body tints towards Flare (32 steps, as before) and the shader
+  adds soot/chips at 75/50/25 % HP and a slight outward lean at 50/25 %; `update_wall_colors()` only rewrites
+  instance custom data. Wall instances carry a white colour slot because the Compatibility renderer misreads
+  custom data without one. Upgrading cells (core upgrade queue; no version counter, the renderer hashes the
+  queue each frame) get a batched scaffold + hazard tape overlay sized for the target tier (3 MultiMeshes).
+  `wall_top_height(tier)` (dp_world.h) is the visual top per tier; wall-mounted MG decks use
+  `mg_deck_height(on_wall, tier)` = max(1.9, top + 0.15) (tier 7: 5.2 m, the stand sits on the wall top), and
+  tracers, arc preview, cable attach point and the gunner figure follow it. Research tent: olive army tent
+  with awning, field table, lantern and antenna; doorway/windows/lantern glow and a warm light at night.
+- **Dev helpers (debug builds only, visual testing):** `debug_add_materials(amount)` (ignores the cap) and
+  `debug_damage(cell, hp_fraction_lost)`.
 - **Dev helper (debug builds only):** `debug_complete_research(id)` completes a node and its prerequisites now,
   free (used by `game/dev/smoke_test.gd` to unlock `water_pump` / `battery`). Core: `Game::complete_research_now`,
   and `Game::damage_structure` is public (tests).

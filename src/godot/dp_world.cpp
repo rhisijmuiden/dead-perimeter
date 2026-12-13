@@ -72,6 +72,8 @@ void DPWorld::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("debug_spawn_zombies", "count", "min_radius", "max_radius"), &DPWorld::debug_spawn_zombies);
 	ClassDB::bind_method(D_METHOD("debug_render_stats"), &DPWorld::debug_render_stats);
 	ClassDB::bind_method(D_METHOD("debug_complete_research", "id"), &DPWorld::debug_complete_research);
+	ClassDB::bind_method(D_METHOD("debug_add_materials", "amount"), &DPWorld::debug_add_materials);
+	ClassDB::bind_method(D_METHOD("debug_damage", "cell", "hp_fraction_lost"), &DPWorld::debug_damage);
 #endif
 	ClassDB::bind_static_method("DPWorld", D_METHOD("get_version"), &DPWorld::get_version);
 
@@ -202,7 +204,7 @@ void DPWorld::drain_events() {
 		// walker chest height where the round ends, so it visibly crosses over the wall.
 		const dp::Structure &st = game_.structures[static_cast<size_t>(s.turret)];
 		const dp::Vec2 c = dp::cell_center(st.x, st.y);
-		t.origin = Vector3(s.ox, ground(c.x, c.y) + mg_muzzle_height(st.on_wall), s.oy);
+		t.origin = Vector3(s.ox, ground(c.x, c.y) + mg_muzzle_height(st.on_wall, st.tier), s.oy);
 		const dp::Vec2 d = dp::yaw_dir(s.yaw);
 		const float ex = s.ox + d.x * s.length, ey = s.oy + d.y * s.length;
 		const Vector3 end(ex, ground(ex, ey) + 1.1f, ey);
@@ -509,8 +511,8 @@ Vector3 DPWorld::attach_point(int structure_index) const {
 			break;
 		case dp::Kind::MgNest: {
 			// Junction box on the tower's south-east leg, just under the deck (see make_visual).
-			const float o = s.on_wall ? 0.55f : 0.78f;
-			return world_pos(c.x + o, c.y + o, mg_deck_height(s.on_wall) - 0.28f);
+			const float o = mg_leg_offset(s.on_wall, s.tier);
+			return world_pos(c.x + o, c.y + o, mg_deck_height(s.on_wall, s.tier) - 0.28f);
 		}
 		case dp::Kind::Gate:
 			lift = 2.1f;
@@ -546,7 +548,7 @@ Dictionary DPWorld::arc_dict(int cx, int cy, int rotation) const {
 	Vector3 origin = cell_to_world(Vector2i(cx, cy));
 	const dp::Structure *s = game_.structure_at({ cx, cy });
 	const bool on_wall = s && (s->kind == dp::Kind::Wall || (s->kind == dp::Kind::MgNest && s->on_wall));
-	origin.y += mg_barrel_height(on_wall);
+	origin.y += mg_barrel_height(on_wall, on_wall ? s->tier : 1);
 	d["origin"] = origin;
 	d["yaw_center"] = static_cast<double>(dp::rotation_to_yaw(rotation));
 	d["half_arc"] = static_cast<double>(dp::MG_HALF_ARC);
@@ -793,6 +795,24 @@ bool DPWorld::dequeue_research(const String &id) { return started_ && game_.dequ
 void DPWorld::debug_complete_research(const String &id) {
 	if (started_) {
 		game_.complete_research_now(short_id(id));
+	}
+}
+
+void DPWorld::debug_add_materials(int amount) {
+	if (started_ && amount > 0 && amount < 1000000) {
+		game_.materials += amount; // visual testing only: ignores the warehouse cap
+	}
+}
+
+void DPWorld::debug_damage(const Vector2i &cell, double fraction) {
+	if (!started_ || !(fraction > 0.0)) {
+		return;
+	}
+	const dp::Structure *sp = game_.structure_at(to_cell(cell));
+	if (sp) {
+		const int idx = static_cast<int>(sp - game_.structures.data());
+		const dp::Structure &s = *sp;
+		game_.damage_structure(idx, static_cast<float>(std::min(fraction, 1.0)) * s.max_hp);
 	}
 }
 
