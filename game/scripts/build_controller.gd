@@ -12,6 +12,8 @@ signal preview_changed(info: Dictionary)
 signal selection_changed(cell: Vector2i, info: Dictionary)
 ## Feedback for the HUD after a click: {ok: bool, key: String, cost: int}.
 signal action_result(result: Dictionary)
+## Emitted when the wall tier picked for the wall / upgrade tool changes (-1 = best researched).
+signal tier_changed(tier: int)
 
 const T := preload("res://ui/tokens.gd")
 const Catalog := preload("res://scripts/build_catalog.gd")
@@ -26,6 +28,13 @@ var rotation_step := 0    # 0..7, 45° steps; 0 = north (-Z), clockwise
 var power_overlay := false
 var selected := Vector2i(-1, -1)
 var hud_blocking := false # set by the HUD while a modal is open
+## Wall tier for the wall and upgrade tools (step 3b). -1 = best researched tier, so the
+## tool follows new research until the player picks a tier on purpose.
+var wall_tier := -1
+## Cells the HUD wants outlined in the world (e.g. the section an "Upgrade section" button
+## would order), with their colour. Cleared by the HUD.
+var highlight_cells: Array = []
+var highlight_color := Color.WHITE
 
 ## Last known gate states (cell -> open). get_cell_info has no "open" key yet; a new gate
 ## starts closed and toggle_gate() returns the new state.
@@ -123,7 +132,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event.is_action_pressed("place_rotate", true):
 		var dir := -1 if Input.is_key_pressed(KEY_SHIFT) else 1
-		if tool == "" and selected.x >= 0:
+		if tool in Catalog.LINE_TOOLS:
+			cycle_tier(dir)  # walls have no rotation: R picks the tier instead
+		elif tool == "" and selected.x >= 0:
 			rotate_selected(dir)
 		else:
 			rotate_placement(dir)
@@ -165,6 +176,41 @@ func rotate_selected(dir := 1) -> bool:
 	return ok
 
 
+## Best researched wall tier (get_state().best_wall_tier; 1 on a core without tiers).
+func best_tier() -> int:
+	if world == null:
+		return 1
+	return clampi(int(world.call("get_state").get("best_wall_tier", 1)), 1, Catalog.MAX_TIER)
+
+
+## The tier the wall / upgrade tool uses right now.
+func effective_tier() -> int:
+	var best := best_tier()
+	return best if wall_tier < 1 else mini(wall_tier, best)
+
+
+## Picks a wall tier (-1 = best). Locked tiers are refused.
+func set_wall_tier(t: int) -> void:
+	var best := best_tier()
+	if t > best:
+		return
+	# Picking the best tier again means "follow research": new tiers get picked up.
+	wall_tier = -1 if (t < 1 or t == best) else t
+	tier_changed.emit(wall_tier)
+
+
+## R / Shift+R with the wall or upgrade tool: next / previous researched tier (wraps).
+func cycle_tier(dir: int) -> void:
+	var best := best_tier()
+	var lo := 2 if tool == "upgrade" and best >= 2 else 1  # upgrading to T1 does nothing
+	var t := effective_tier() + dir
+	if t > best:
+		t = lo
+	elif t < lo:
+		t = best
+	set_wall_tier(t)
+
+
 func toggle_gate(cell: Vector2i) -> bool:
 	var open: bool = world.call("toggle_gate", cell)
 	gate_open[cell] = open
@@ -194,7 +240,7 @@ func _on_primary_pressed() -> void:
 	match tool:
 		"":
 			select(_hover)
-		"wall":
+		"wall", "upgrade":
 			_drag_from = _hover
 		"demolish":
 			var info: Dictionary = world.call("get_cell_info", _hover)
@@ -211,29 +257,55 @@ func _on_primary_pressed() -> void:
 			if r.get("valid", false) and world.call("place", tool, at, rotation_step):
 				action_result.emit({"ok": true, "key": "TOAST_BUILT", "cost": int(r.get("cost", 0))})
 			else:
-				action_result.emit({"ok": false, "key": str(r.get("reason", "ERR_NOT_BUILDABLE"))})
+				action_result.emit({"ok": false, "key": str(r.get("reason", "ERR_NOT_BUILDABLE")),
+						"requires": str(r.get("requires", ""))})
 
 
 func _on_primary_released() -> void:
-	if tool != "wall" or _drag_from.x < 0:
+	if not (tool in Catalog.LINE_TOOLS) or _drag_from.x < 0:
 		return
 	var to := _hover if _hover.x >= 0 else _drag_from
-	var p: Dictionary = world.call("preview_wall_line", _drag_from, to)
-	var built: int = world.call("build_wall_line", _drag_from, to)
+	var tier := effective_tier()
+	if tool == "upgrade":
+		var up: Dictionary = world.call("preview_upgrade", _drag_from, to, tier)
+		var n: int = world.call("upgrade_walls", _drag_from, to, tier)
+		if n > 0:
+			action_result.emit({"ok": true, "key": "TOAST_UPGRADE_ORDERED", "cost": int(up.get("cost", 0)),
+					"n": n, "tier": int(up.get("tier", tier))})
+		else:
+			action_result.emit({"ok": false, "key": _wall_reason(up, "ERR_NOTHING_TO_UPGRADE"),
+					"requires": "wall_t%d" % tier})
+		_drag_from = Vector2i(-1, -1)
+		return
+	var p: Dictionary = world.call("preview_wall_line", _drag_from, to, tier)
+	var built: int = world.call("build_wall_line", _drag_from, to, tier)
 	if built > 0:
 		action_result.emit({"ok": true, "key": "TOAST_BUILT", "cost": int(p.get("cost", 0))})
 	else:
-		action_result.emit({"ok": false, "key": _wall_reason(p)})
+		action_result.emit({"ok": false, "key": _wall_reason(p), "requires": "wall_t%d" % tier})
 	_drag_from = Vector2i(-1, -1)
 
 
-func _wall_reason(p: Dictionary) -> String:
+## Orders the upgrade of the connected same-tier wall run through `cell` to the tool tier
+## (or the best researched tier). Returns cells ordered.
+func upgrade_section(cell: Vector2i, tier := -1) -> int:
+	if not world.has_method("upgrade_section"):
+		return 0
+	var n: int = world.call("upgrade_section", cell, tier)
+	if n > 0:
+		action_result.emit({"ok": true, "key": "TOAST_UPGRADE_ORDERED", "n": n, "tier": tier})
+	else:
+		action_result.emit({"ok": false, "key": "ERR_NOTHING_TO_UPGRADE"})
+	return n
+
+
+func _wall_reason(p: Dictionary, fallback := "ERR_NOT_BUILDABLE") -> String:
 	if str(p.get("reason", "")) != "":
 		return str(p.reason)
 	var state: Dictionary = world.call("get_state")
 	if int(p.get("cost", 0)) > int(state.get("materials", 0)):
 		return "ERR_NO_MATERIALS"
-	return "ERR_NOT_BUILDABLE"
+	return fallback
 
 
 # --- Per-frame preview and overlay ---------------------------------------------
@@ -248,6 +320,8 @@ func _process(_delta: float) -> void:
 		if p != null:
 			_hover = world.call("world_to_cell", p)
 	_mesh.clear_surfaces()
+	if not highlight_cells.is_empty():
+		_cells_fill(highlight_cells, Color(highlight_color, 0.42))
 	_draw_preview()
 	if power_overlay or category == 1 or Catalog.category_of(tool) == 1:
 		_draw_power()
@@ -270,14 +344,34 @@ func _draw_preview() -> void:
 		"wall":
 			var from := _drag_from if _drag_from.x >= 0 else _hover
 			var to := _hover if _hover.x >= 0 else from
-			var p: Dictionary = world.call("preview_wall_line", from, to)
+			var tier := effective_tier()
+			var p: Dictionary = world.call("preview_wall_line", from, to, tier)
 			var cells: Array = []
 			for v in p.get("cells", PackedVector2Array()):
 				cells.append(Vector2i(v))
 			var valid: bool = p.get("valid", false)
-			_cells_fill(cells, _tint(valid))
+			# Valid lines take the tier's material colour, so T1 and T4 read differently.
+			_cells_fill(cells, Color(Catalog.tier_color(tier), 0.6) if valid else _tint(false))
 			info.merge({"valid": valid, "cost": int(p.get("cost", 0)), "count": cells.size(),
-					"reason": "" if valid else _wall_reason(p)})
+					"reason": "" if valid else _wall_reason(p), "tier": int(p.get("tier", tier)),
+					"requires": "wall_t%d" % tier})
+		"upgrade":
+			var from := _drag_from if _drag_from.x >= 0 else _hover
+			var to := _hover if _hover.x >= 0 else from
+			var tier := effective_tier()
+			var p: Dictionary = world.call("preview_upgrade", from, to, tier)
+			var cells: Array = []
+			for v in p.get("cells", PackedVector2Array()):
+				cells.append(Vector2i(v))
+			var valid: bool = p.get("valid", false)
+			# The drag line itself (faint), then the cells that will actually be upgraded.
+			var line := _snap_line(from, to)
+			_cells_outline(line, Color(T.TEXT_MUTED, 0.6))
+			_cells_fill(cells, Color(Catalog.tier_color(tier), 0.55) if valid else _tint(false))
+			_upgrade_chevrons(cells, Catalog.tier_color(tier) if valid else T.DANGER)
+			info.merge({"valid": valid, "cost": int(p.get("cost", 0)), "count": cells.size(),
+					"reason": "" if valid else _wall_reason(p, "ERR_NOTHING_TO_UPGRADE"),
+					"tier": int(p.get("tier", tier)), "requires": "wall_t%d" % tier})
 		"demolish":
 			var ci: Dictionary = world.call("get_cell_info", _hover)
 			var what := str(ci.get("structure", ""))
@@ -293,10 +387,11 @@ func _draw_preview() -> void:
 			var cells := _result_cells(r, Catalog.footprint(tool, at, rotation_step))
 			_footprint_ghost(cells, rotation_step, valid)
 			info.merge({"valid": valid, "cost": int(r.get("cost", 0)), "count": 1, "reason": str(r.get("reason", "")),
-					"size": Catalog.size_of(tool, rotation_step)})
+					"size": Catalog.size_of(tool, rotation_step), "requires": str(r.get("requires", ""))})
 		_:
 			var r: Dictionary = world.call("can_place", tool, _hover, rotation_step)
 			var valid: bool = r.get("valid", false)
+			info.requires = str(r.get("requires", ""))
 			_cells_fill([_hover], _tint(valid))
 			_direction_tick(_hover, rotation_step, _tint(valid, 0.95))
 			if tool == "mg_nest":
@@ -378,6 +473,47 @@ func _footprint_ghost(cells: Array, rot: int, valid: bool) -> void:
 	_mesh.surface_add_vertex(edge + dir * 1.1)
 	_mesh.surface_add_vertex(edge + dir * 0.25 + side * 0.7)
 	_mesh.surface_add_vertex(edge + dir * 0.25 - side * 0.7)
+	_mesh.surface_end()
+
+
+## Same snapping as DPWorld's wall line (straight or 45°), for drawing the drag line.
+static func _snap_line(a: Vector2i, b: Vector2i) -> Array:
+	var d := b - a
+	if absi(d.x) > 2 * absi(d.y):
+		d.y = 0
+	elif absi(d.y) > 2 * absi(d.x):
+		d.x = 0
+	else:
+		var n := maxi(absi(d.x), absi(d.y))
+		d = Vector2i(signi(d.x) * n, signi(d.y) * n)
+	var steps := maxi(absi(d.x), absi(d.y))
+	var step := Vector2i(signi(d.x), signi(d.y))
+	var out: Array = []
+	for i in steps + 1:
+		out.append(a + step * i)
+	return out
+
+
+## Small up-chevrons on cells that will be upgraded, so the preview reads as "goes up a tier"
+## and not as "build a new wall here".
+func _upgrade_chevrons(cells: Array, col: Color) -> void:
+	if cells.is_empty():
+		return
+	_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+	_mesh.surface_set_color(Color(col.darkened(0.55), 0.95))
+	# "Up" on screen = the camera's forward direction flattened onto the ground.
+	var cam := get_viewport().get_camera_3d()
+	var up := -cam.global_transform.basis.z if cam else Vector3(0, 0, -1)
+	up.y = 0.0
+	up = up.normalized() if up.length_squared() > 1e-4 else Vector3(0, 0, -1)
+	var side := Vector3(-up.z, 0, up.x)
+	for c in cells:
+		var w: Vector3 = world.call("cell_to_world", c)
+		w.y += 0.2
+		var tip := w + up * 0.55
+		for v in [tip, w - up * 0.05 + side * 0.55, w + up * 0.2,
+				tip, w + up * 0.2, w - up * 0.05 - side * 0.55]:
+			_mesh.surface_add_vertex(v)
 	_mesh.surface_end()
 
 

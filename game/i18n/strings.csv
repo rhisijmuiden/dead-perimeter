@@ -92,7 +92,7 @@ STRUCT_GENERATOR,Generator,Generator
 STRUCT_POLE,Power pole,Stroompaal
 STRUCT_COMMAND_POST,Command post,Commandopost
 TOOL_DEMOLISH,Demolish,Slopen
-HINT_WALL,Click and drag to draw a wall. Lines snap straight or to 45°.,Klik en sleep om een muur te trekken. Lijnen lopen recht of onder 45°.
+HINT_WALL,Click and drag to draw a wall. Lines snap straight or to 45°. R picks the tier.,Klik en sleep om een muur te trekken. Lijnen lopen recht of onder 45°. Met R kies je de tier.
 HINT_GATE,Click a wall section to turn it into a gate.,Klik op een stuk muur om er een poort van te maken.
 HINT_MG_NEST,Click open ground or a wall. R turns the 120° field of fire.,Klik op open grond of een muur. Met R draai je het vuurveld van 120°.
 HINT_GENERATOR,Powers everything its poles reach. Loud while it runs.,Levert stroom aan alles wat de palen bereiken. Luid zolang hij draait.
@@ -316,3 +316,155 @@ HUD_KILLED_N,{n} down,{n} neergehaald
 SEL_STORED_OF,{v} of {cap},{v} van {cap}
 SEL_RATE_KW_GEN,{v} kW,{v} kW
 NOISE_SRC_WINDMILL,Windmills,Windmolens
+RESEARCH_WALL_T2,Stake fence,Palenhek
+RESEARCH_WALL_T2_DESC,"Tier 2 walls: rows of sharpened wooden stakes. 180 HP, 8 materials a cell.","Muren van tier 2: rijen aangepunte houten palen. 180 HP, 8 materiaal per vak."
+RESEARCH_WALL_T3,Chain-link and razor wire,Gaashek met scheermesdraad
+RESEARCH_WALL_T3_DESC,"Tier 3 walls: chain-link panels on posts with razor wire on top. 260 HP, 12 materials a cell.","Muren van tier 3: gaashekken op palen met scheermesdraad erop. 260 HP, 12 materiaal per vak."
+RESEARCH_WALL_T4,Timber palisade,Houten palissade
+RESEARCH_WALL_T4_DESC,"Tier 4 walls: a tall log palisade with a walkway behind it. 420 HP, 20 materials a cell.","Muren van tier 4: een hoge palissade van boomstammen met een looppad erachter. 420 HP, 20 materiaal per vak."
+RESEARCH_WALL_T5,Steel fencing,Stalen hekwerk
+RESEARCH_WALL_T5_DESC,"Tier 5 walls: welded steel panels between I-beam posts. 600 HP, 26 materials a cell.","Muren van tier 5: gelaste stalen panelen tussen I-balken. 600 HP, 26 materiaal per vak."
+RESEARCH_WALL_T6,Concrete T-walls,Betonnen T-muren
+RESEARCH_WALL_T6_DESC,"Tier 6 walls: concrete T-wall blocks with a scaffold walkway. 900 HP, 40 materials a cell.","Muren van tier 6: betonnen T-muurblokken met een steigerpad. 900 HP, 40 materiaal per vak."
+RESEARCH_WALL_T7,Reinforced concrete,Gewapend beton
+RESEARCH_WALL_T7_DESC,"Tier 7 walls: a tall poured wall with a parapet and a wide walkway. 1,400 HP, 60 materials a cell.","Muren van tier 7: een hoge gestorte muur met borstwering en een breed looppad. 1.400 HP, 60 materiaal per vak."
+RESEARCH_REINFORCED_GATES,Reinforced gates,Versterkte poorten
+RESEARCH_REINFORCED_GATES_DESC,"Gates get twice the HP, including the gates you already have.","Poorten krijgen dubbel zoveel HP, ook de poorten die er al staan."
+RESEARCH_MG_DRILL,MG drill,MG-training
+RESEARCH_MG_DRILL_DESC,Gunners train on the towers and hit 10 percentage points more often.,Schutters trainen op de torens en raken 10 procentpunt vaker.
+RESEARCH_SEARCHLIGHT_OPTICS,Searchlight optics,Zoeklichtoptiek
+RESEARCH_SEARCHLIGHT_OPTICS_DESC,Better lenses: a powered searchlight raises the night hit bonus from ×2 to ×2.5.,"Betere lenzen: een zoeklicht met stroom verhoogt de nachtbonus op de trefkans van ×2 naar ×2,5."
+RESEARCH_FAST_TRAVERSE,Fast traverse,Snel zwenken
+RESEARCH_FAST_TRAVERSE_DESC,"MG turrets turn at 140° a second instead of 90°, so they switch targets faster.",MG-koepels draaien 140° per seconde in plaats van 90° en wisselen zo sneller van doel.
+RESEARCH_GROUNDWATER_PUMPS,Groundwater pumps,Grondwaterpompen
+RESEARCH_GROUNDWATER_PUMPS_DESC,Unlocks the water pump: 6 water an hour for one worker. Needs 3 kW.,Ontgrendelt de waterpomp: 6 water per uur met één werker. Heeft 3 kW nodig.
+RESEARCH_BATTERY_BANKS,Battery banks,Accubanken
+RESEARCH_BATTERY_BANKS_DESC,Unlocks the battery bank: stores 40 kWh of surplus power.,Ontgrendelt de accubank: slaat 40 kWh overschot op.
+RESEARCH_IRRIGATION,Irrigation,Irrigatie
+RESEARCH_IRRIGATION_DESC,Ditches and hoses: fields grow 25% more food.,Sloten en slangen: akkers leveren 25% meer voedsel.
+RESEARCH_LARGE_STORAGE,Large storage,Grote opslag
+RESEARCH_LARGE_STORAGE_DESC,Racks and mezzanines: warehouses hold 50% more.,Stellingen en tussenvloeren: opslagloodsen kunnen 50% meer kwijt.
+WALL_T1,Crowd barriers,Dranghekken
+WALL_T2,Stake fence,Palenhek
+WALL_T3,Chain-link and razor wire,Gaashek met scheermesdraad
+WALL_T4,Timber palisade,Houten palissade
+WALL_T5,Steel fencing,Stalen hekwerk
+WALL_T6,Concrete T-walls,Betonnen T-muren
+WALL_T7,Reinforced concrete wall,Muur van gewapend beton
+WALL_TIER_SHORT,T{n},T{n}
+SEL_NOTE_WALL_T1,Crowd barriers with barbed wire. The dead go for the weakest section.,Dranghekken met prikkeldraad. De doden zoeken het zwakste stuk op.
+SEL_NOTE_WALL_T2,Sharpened wooden stakes. The dead go for the weakest section.,Aangepunte houten palen. De doden zoeken het zwakste stuk op.
+SEL_NOTE_WALL_T3,"Chain-link with razor wire. You can see through it, and so can they.","Gaashek met scheermesdraad. Je kijkt erdoorheen, en zij ook."
+SEL_NOTE_WALL_T4,A solid log palisade with a walkway behind it.,Een dichte palissade van boomstammen met een looppad erachter.
+SEL_NOTE_WALL_T5,"Welded steel panels. Strong, with gaps you can see through.","Gelaste stalen panelen. Sterk, met kieren waar je doorheen kijkt."
+SEL_NOTE_WALL_T6,Concrete T-wall blocks with a scaffold walkway.,Betonnen T-muurblokken met een steigerpad.
+SEL_NOTE_WALL_T7,Poured reinforced concrete with a parapet. The strongest wall you can build.,Gestort gewapend beton met borstwering. De sterkste muur die je kunt bouwen.
+BRANCH_CONSTRUCTION,Construction,Bouw
+BRANCH_DEFENCE,Defence,Verdediging
+BRANCH_ECONOMY,Economy,Economie
+BRANCH_OTHER,Other,Overig
+RESEARCH_TITLE,Research,Onderzoek
+RESEARCH_POINTS,Research points,Onderzoekspunten
+COMMAND_POINTS,Command points,Commandopunten
+TIP_RP,Research points pay for research. You earn them at dawn after every night and for every walker down.,Met onderzoekspunten betaal je onderzoek. Je krijgt ze bij zonsopgang na elke nacht en voor elke neergehaalde loper.
+TIP_CP,Command points come with research points. High Command requisitions arrive in a later build.,Commandopunten krijg je samen met onderzoekspunten. Aanvragen bij het opperbevel komen in een latere versie.
+RESEARCH_RESEARCHERS,Researchers,Onderzoekers
+RESEARCH_SPEED,Speed,Tempo
+RESEARCH_SPEED_TOOLTIP,"Research hours per in-game hour, all tents together. A novice gives ×1.0, a specialist ×1.5, an expert ×2.0.","Onderzoeksuren per speluur, alle tenten samen. Een beginner geeft ×1,0, een specialist ×1,5, een expert ×2,0."
+RESEARCH_CLOSE_TOOLTIP,Close (T or Esc),Sluiten (T of Esc)
+RESEARCH_QUEUE,Queue,Wachtrij
+RESEARCH_QUEUE_COUNT,{n} of {max},{n} van {max}
+RESEARCH_UNAVAILABLE,Research arrives in a later build.,Onderzoek komt in een latere versie.
+RESEARCH_HOURS,{n} h,{n} u
+RESEARCH_DEQUEUE_TOOLTIP,Remove from the queue. A started node gives its RP back.,Uit de wachtrij halen. Een gestart onderdeel geeft zijn OP terug.
+RESEARCH_STATE_DONE,Done,Klaar
+RESEARCH_STATE_ACTIVE,Researching {p}%,Bezig {p}%
+RESEARCH_STATE_QUEUED,Queued #{n},In wachtrij #{n}
+RESEARCH_STATE_QUEUED_PLAIN,Queued,In wachtrij
+RESEARCH_STATE_WAITING,Waiting for RP,Wacht op OP
+RESEARCH_STATE_AVAILABLE,Available,Beschikbaar
+RESEARCH_STATE_LOCKED,Locked,Vergrendeld
+RESEARCH_CARD_TIP_QUEUE,"Click to queue, with everything it needs first.","Klik om in de wachtrij te zetten, met alles wat ervoor nodig is."
+RESEARCH_CARD_TIP_DEQUEUE,Right-click or × to remove it from the queue.,Rechtsklik of × om het uit de wachtrij te halen.
+RESEARCH_LEFT,{p}% · {t} left,{p}% · nog {t}
+RESEARCH_STALLED,Nobody at the tent,Niemand in de tent
+RESEARCH_NEED_RP,Needs {n} more RP,Nog {n} OP nodig
+RESEARCH_AFTER_PREREQ,After its prerequisites,Na de vereisten
+RESEARCH_NEXT_UP,Waiting its turn,Wacht op zijn beurt
+RESEARCH_NO_RESEARCHERS,Nobody is researching. Build a research tent (Base) and keep Research in the job priority (B).,Niemand doet onderzoek. Bouw een onderzoekstent (Basis) en houd Onderzoek in de werkvolgorde (B).
+RESEARCH_QUEUE_EMPTY,"Nothing queued. Click a card below to queue it, with everything it needs first.","De wachtrij is leeg. Klik op een kaart hieronder om die in de wachtrij te zetten, met alles wat ervoor nodig is."
+RESEARCH_WAITING_NOTE,The next node waits for research points. Survive the night or bring walkers down to earn more.,Het volgende onderdeel wacht op onderzoekspunten. Overleef de nacht of haal lopers neer om meer te verdienen.
+RESEARCH_FACTS,{rp} RP · {h} research hours,{rp} OP · {h} onderzoeksuren
+RESEARCH_REQUIRES,Requires: {list},Vereist: {list}
+RESEARCH_REQUIRES_NONE,nothing,niets
+RESEARCH_UNLOCKS,Unlocks: {list},Ontgrendelt: {list}
+RESEARCH_ACT_DONE,Researched,Onderzocht
+RESEARCH_ACT_DEQUEUE,Remove from queue,Uit wachtrij halen
+RESEARCH_ACT_QUEUE_ALL,Queue with prerequisites,In wachtrij met vereisten
+RESEARCH_ACT_QUEUE,Queue,In wachtrij
+RESEARCH_QUEUE_FULL,The queue is full (8). Remove something first.,De wachtrij is vol (8). Haal er eerst iets uit.
+RESEARCH_CANT_QUEUE,Can't queue that.,Dat kan niet in de wachtrij.
+RESEARCH_DEQUEUED_REFUND,Removed from the queue. {n} RP back.,Uit de wachtrij gehaald. {n} OP terug.
+RES_RESEARCH,Research,Onderzoek
+UNIT_RP,RP,OP
+UNIT_CP,CP,CP
+TIP_POINTS,"{rp} research points (RP), {cp} command points (CP). Open research with T.","{rp} onderzoekspunten (OP), {cp} commandopunten (CP). Open onderzoek met T."
+TIP_POINTS_ACTIVE,"Researching: {name}, {p}%.","Onderzoek: {name}, {p}%."
+POINTS_TITLE,Points earned,Punten verdiend
+POINTS_NIGHT_SURVIVED,Night survived,Nacht overleefd
+POINTS_NO_BREACH,No wall breached,Geen muur doorbroken
+POINTS_GAIN_RP,+{n} RP,+{n} OP
+POINTS_GAIN_CP,+{n} CP,+{n} CP
+HUD_UPGRADING,Upgrading {n},Verbeteren: {n}
+HUD_TIER_CYCLE,Next tier,Volgende tier
+HUD_TIER_LOCKED,Locked,Vergrendeld
+HUD_PER_CELL,{n}/cell,{n}/vak
+HUD_PER_CELL_TIER,{n}/cell · T{tier},{n}/vak · T{tier}
+HUD_TIER_LOCKED_TIP,Locked. Research {name} first (T).,Vergrendeld. Onderzoek eerst {name} (T).
+HUD_TIER_NEEDS,T{tier} {name}: research {node} first ({rp} RP). Click to open research.,T{tier} {name}: onderzoek eerst {node} ({rp} OP). Klik om onderzoek te openen.
+HUD_TIER_LINE,T{tier} {name} · {hp} HP · {n} materials a cell,T{tier} {name} · {hp} HP · {n} materiaal per vak
+HUD_TILE_LOCKED_TIP,Locked. Research {name} first (T).,Vergrendeld. Onderzoek eerst {name} (T).
+HUD_RESEARCH_X,Research: {name},Onderzoek: {name}
+HUD_UPGRADE_TO,To T{n},Naar T{n}
+TOOL_UPGRADE,Upgrade,Verbeteren
+HINT_UPGRADE,Drag along a wall to raise it to the picked tier. You pay the difference now; the repair crew builds it after repairs.,Sleep langs een muur om hem naar de gekozen tier te brengen. Je betaalt nu het verschil; de reparatieploeg bouwt het na de reparaties.
+TIP_TIER,T{tier} {name},T{tier} {name}
+TIP_UPGRADE_TO,Upgrade to T{tier},Verbeteren naar T{tier}
+ERR_NOT_RESEARCHED,Not researched yet.,Nog niet onderzocht.
+ERR_NOT_RESEARCHED_NODE,Research {name} first.,Onderzoek eerst {name}.
+ERR_NOTHING_TO_UPGRADE,No lower-tier wall here. Drag along an existing wall.,Hier staat geen muur van een lagere tier. Sleep langs een bestaande muur.
+TOAST_UPGRADE_ORDERED,{n} cells to T{tier} ordered. {cost} materials paid.,{n} vakken naar T{tier} besteld. {cost} materiaal betaald.
+SEL_TIER,Tier,Tier
+SEL_TIER_VALUE,T{tier} · {hp} HP max,T{tier} · max. {hp} HP
+SEL_UPGRADING_TO,Upgrading to T{tier}: {p}%,Wordt verbeterd naar T{tier}: {p}%
+SEL_TIER_MAX,This is the strongest wall tier.,Dit is de sterkste muurtier.
+SEL_UPGRADE_SECTION,Upgrade section to T{tier},Sectie verbeteren naar T{tier}
+SEL_UPGRADE_NEEDS,Research {name} to upgrade this wall.,Onderzoek {name} om deze muur te verbeteren.
+SEL_UPGRADE_ALL_QUEUED,The whole section is already being upgraded.,De hele sectie wordt al verbeterd.
+SEL_UPGRADE_COST,"{n} connected cells · {cost} materials, paid now.","{n} aaneengesloten vakken · {cost} materiaal, nu betaald."
+SEL_RESEARCH,Research,Onderzoek
+SEL_RESEARCH_IDLE,Nothing to work on,Niets om aan te werken
+SEL_RESEARCH_ON,{name} {p}% · ×{rate},{name} {p}% · ×{rate}
+STRUCT_RESEARCH_TENT,Research tent,Onderzoekstent
+HINT_RESEARCH_TENT,"2×2. Three researchers work through the research queue, day and night.","2×2. Drie onderzoekers werken de onderzoekswachtrij af, dag en nacht."
+SEL_NOTE_RESEARCH_TENT,"Researchers work here day and night. If it falls with them inside, they die.","Onderzoekers werken hier dag en nacht. Valt de tent terwijl ze erin zitten, dan komen ze om."
+JOBCAT_RESEARCH,Research,Onderzoek
+JOBCAT_RESEARCH_DESC,Research tents,Onderzoekstenten
+JOB_RESEARCHER,Researcher,Onderzoeker
+SKILL_NOVICE,Novice,Beginner
+SKILL_SPECIALIST,Specialist,Specialist
+SKILL_EXPERT,Expert,Expert
+SKILL_TOOLTIP_0,Novice: 1 research hour an hour. Specialist after 24 hours at the tent.,Beginner: 1 onderzoeksuur per uur. Specialist na 24 uur in de tent.
+SKILL_TOOLTIP_1,Specialist: 1.5 research hours an hour. Expert after 72 more hours at the tent.,"Specialist: 1,5 onderzoeksuur per uur. Expert na nog 72 uur in de tent."
+SKILL_TOOLTIP_2,Expert: 2 research hours an hour.,Expert: 2 onderzoeksuren per uur.
+SKILL_PROGRESS,{p}% to the next level.,{p}% naar het volgende niveau.
+ALERT_RESEARCH_DONE_TITLE,{name} researched,{name} onderzocht
+ALERT_RESEARCH_DONE_BODY,Now in effect.,Werkt vanaf nu.
+ALERT_RESEARCH_DONE_TIER,T{tier} walls can be built. Upgrade existing walls with the Upgrade tool.,Muren van T{tier} kun je nu bouwen. Verbeter bestaande muren met Verbeteren.
+ALERT_RESEARCH_DONE_UNLOCK,{name} can now be built.,{name} kun je nu bouwen.
+ALERT_PROMOTED_TITLE,{name} is now {skill},{name} is nu {skill}
+ALERT_PROMOTED_BODY_1,Researches 1.5 times as fast.,"Doet 1,5 keer zo snel onderzoek."
+ALERT_PROMOTED_BODY_2,Researches twice as fast.,Doet twee keer zo snel onderzoek.
+DURATION_HM,{h}h {m}m,{h}u {m}m
+DURATION_M,{m} min,{m} min
+SEL_UPGRADE_COST_SHORT,{n} connected cells · {cost} materials. Need {short} more.,{n} aaneengesloten vakken · {cost} materiaal. Je komt er {short} tekort.
