@@ -276,7 +276,7 @@ The biggest, loudest machine in the game. It arrives, banks into a left-hand orb
 | **Own air base** | Stationed jets can fly minefield runs for fuel + mines instead of CP | Runway and control tower | Fuel + mines |
 
 - **Use:** block an approach route, protect a bridge or a flank of the base, or lay a field in the path of a roaming horde the drones are tracking.
-- **Mine types:** anti-personnel (crowds) and a heavier variant that also stops nothing living, so it is mainly for blocking bridges and roads against the mega-hordes' sheer mass.
+- **Mine types:** anti-personnel (crowds) and a heavier variant with a bigger blast, mainly for sealing bridges and roads against mega-hordes.
 - **Fields are shown** on the map as hatched zones; own units and vehicles route around them automatically. Mines **self-destruct** after a set number of nights (realistic, and keeps the map from turning into one big minefield).
 - **Noise:** every triggered mine is an explosion spike, so a busy minefield pulls more dead towards it. Good far from the base, bad right outside your walls.
 - **Clearing:** engineers can clear your own field when you want the route back.
