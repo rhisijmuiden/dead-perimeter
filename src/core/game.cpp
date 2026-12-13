@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdlib>
+#include <utility>
 
 namespace dp {
 
@@ -122,6 +123,10 @@ void Game::new_game(uint64_t p_seed) {
 	flow_dirty_ = true;
 	power_dirty_ = true;
 	gate_auto_ = true;
+	auto_repair_ = true;
+	repairing_ = 0;
+	repair_scan_timer_ = 0.0f;
+	repair_targets_.clear();
 	construction_ = 0.0f;
 	out_of_ammo_sent_ = false;
 	out_of_fuel_sent_ = false;
@@ -962,6 +967,97 @@ void Game::update_gates(float dt) {
 	}
 }
 
+bool Game::zombie_near(float px, float py, float radius) const {
+	bool near = false;
+	const float r2 = radius * radius;
+	auto check = [&](int j) {
+		const size_t k = static_cast<size_t>(j);
+		if (!near && horde.alive[k]) {
+			const float dx = horde.x[k] - px, dy = horde.y[k] - py;
+			near = dx * dx + dy * dy < r2;
+		}
+	};
+	if (horde.hash_valid()) {
+		horde.query(px, py, radius, check);
+	} else {
+		for (size_t i = 0; i < horde.capacity() && !near; ++i) {
+			check(static_cast<int>(i));
+		}
+	}
+	return near;
+}
+
+void Game::update_repair(float dt) {
+	repairing_ = 0;
+	if (!auto_repair_) {
+		repair_targets_.clear();
+		return;
+	}
+	repair_scan_timer_ -= dt;
+	if (repair_scan_timer_ <= 0.0f) {
+		repair_scan_timer_ = REPAIR_SCAN_INTERVAL;
+		// TODO(DevPiet): full scan over all structures every 0.5 s; fine for prototype sizes, keep a
+		// damaged-set if structure counts grow large.
+		const Vec2 cp = cell_center(cp_cell_.x, cp_cell_.y);
+		std::vector<std::pair<float, CellPos>> cands;
+		for (const Structure &s : structures) {
+			if (!s.alive() || s.hp >= s.max_hp) {
+				continue;
+			}
+			const Vec2 p = cell_center(s.x, s.y);
+			// TODO(DevPiet): zombie proximity is only checked at scan time (every 0.5 s), not per substep.
+			if (zombie_near(p.x, p.y, REPAIR_SAFE_RADIUS)) {
+				continue;
+			}
+			const float dx = p.x - cp.x, dy = p.y - cp.y;
+			cands.push_back({ dx * dx + dy * dy, s.cell() });
+		}
+		std::sort(cands.begin(), cands.end(), [](const std::pair<float, CellPos> &a, const std::pair<float, CellPos> &b) {
+			return a.first < b.first;
+		});
+		repair_targets_.clear();
+		for (size_t i = 0; i < cands.size() && i < static_cast<size_t>(REPAIR_MAX_CELLS); ++i) {
+			repair_targets_.push_back(cands[i].second);
+		}
+	}
+	for (const CellPos &c : repair_targets_) {
+		const int32_t idx = struct_at[static_cast<size_t>(cell_index(c))];
+		if (idx < 0) {
+			continue; // destroyed since the scan: rubble is never auto-rebuilt
+		}
+		Structure &s = structures[static_cast<size_t>(idx)];
+		if (!s.alive() || s.hp >= s.max_hp) {
+			continue;
+		}
+		const float add = std::min(REPAIR_HP_PER_SEC * dt, s.max_hp - s.hp);
+		// Materials are charged as the rounded-up total for this run crosses each whole unit, so a
+		// finished cell has paid ceil(hp_restored * rate) and nothing is restored without materials.
+		const int need = static_cast<int>(std::ceil((s.repair_hp + add) * REPAIR_MATERIALS_PER_HP - 1e-4f));
+		const int charge = need - s.repair_paid;
+		if (charge > materials) {
+			continue;
+		}
+		materials -= charge;
+		s.repair_paid = need;
+		s.repair_hp += add;
+		const int band = hp_band(s.hp, s.max_hp);
+		s.hp = std::min(s.max_hp, s.hp + add);
+		if (s.hp >= s.max_hp - 1e-4f) {
+			s.hp = s.max_hp;
+			s.repair_hp = 0.0f;
+			s.repair_paid = 0;
+		}
+		if ((s.kind == Kind::Wall || s.kind == Kind::Gate || s.kind == Kind::MgNest) && hp_band(s.hp, s.max_hp) != band) {
+			flow_hp_dirty_ = true;
+		}
+		++walls_hp_version;
+		++repairing_;
+	}
+	if (repairing_ > 0 && !clock.is_night()) {
+		construction_ = std::max(construction_, REPAIR_NOISE_ACTIVITY);
+	}
+}
+
 void Game::on_dusk() {
 	walls_breached = 0;
 	if (gate_auto_) {
@@ -1052,6 +1148,7 @@ void Game::substep(float dt) {
 		return;
 	}
 	update_gates(dt);
+	update_repair(dt);
 
 	// Turrets.
 	const bool night = clock.is_night();

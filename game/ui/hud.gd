@@ -60,6 +60,8 @@ var _toast_label: Label
 var _toast_tween: Tween
 var _hint_label: Label
 var _overlay_btn: Button
+var _repair_btn: Button
+var _repair_label: Label
 var _poll := Timer.new()
 
 
@@ -97,6 +99,8 @@ func setup(p_world: Node, p_build: Node, p_rig: Node3D) -> void:
 
 func reset() -> void:
 	tonight_horde = 0
+	# new_game() turns auto repair back on in the core.
+	_repair_btn.set_pressed_no_signal(true)
 	_alerts.clear_all()
 
 
@@ -450,6 +454,16 @@ func _build_build_bar() -> void:
 	_overlay_btn.toggled.connect(func(on: bool) -> void: build.power_overlay = on)
 	head.add_child(_overlay_btn)
 	head.add_child(UIKit.key_chip("P"))
+	_repair_label = UIKit.value_label("HudCaption", T.ACCENT)
+	_repair_label.visible = false
+	head.add_child(_repair_label)
+	_repair_btn = UIKit.button("HUD_AUTO_REPAIR", "ButtonSeg", "walls")
+	_repair_btn.toggle_mode = true
+	_repair_btn.button_pressed = true # core default: on
+	_repair_btn.focus_mode = Control.FOCUS_NONE
+	_repair_btn.tooltip_text = "HUD_AUTO_REPAIR_TOOLTIP"
+	_repair_btn.toggled.connect(func(on: bool) -> void: world.call("set_auto_repair", on))
+	head.add_child(_repair_btn)
 	v.add_child(head)
 
 	var tiles := UIKit.hbox(8)
@@ -624,6 +638,9 @@ func _refresh_top_bar() -> void:
 	_set_res(_res.walkers, Settings.fmt_int(alive), "", false)
 	_res.walkers.icon.modulate = T.DANGER if alive > 0 else T.TEXT_MUTED
 	_set_res(_res.killed, Settings.fmt_int(int(s.get("zombies_killed", 0))), "", false)
+	var repairing: int = s.get("repairing", 0)
+	_repair_label.visible = repairing > 0
+	_repair_label.text = tr("HUD_REPAIRING").format({"n": repairing})
 
 	var night: bool = s.get("is_night", false)
 	var day: int = s.get("day", 1)

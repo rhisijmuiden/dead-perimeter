@@ -45,6 +45,13 @@ constexpr int HORDE_GROUPS_MAX = 6;
 constexpr float HORDE_ARC = 160.0f * DEG; // angular spread of the group centres
 constexpr float HORDE_RELEASE_SPREAD = 45.0f; // seconds between the first and the last group
 constexpr float HORDE_GROUP_RADIUS = 10.0f; // metres around a group centre
+// Auto repair (GDD 5, "Contract changes (auto repair)" in docs/ARCHITECTURE.md).
+constexpr float REPAIR_HP_PER_SEC = 10.0f; // per cell being repaired
+constexpr int REPAIR_MAX_CELLS = 4; // repaired at once, nearest the command post first
+constexpr float REPAIR_SAFE_RADIUS = 15.0f; // no zombie within this many metres of the cell
+constexpr float REPAIR_MATERIALS_PER_HP = 0.05f; // 5 materials per 100 HP, rounded up per cell
+constexpr float REPAIR_SCAN_INTERVAL = 0.5f; // seconds between re-picking the cells to repair
+constexpr float REPAIR_NOISE_ACTIVITY = 0.3f; // construction activity while repairing (day only)
 
 struct KindInfo {
 	int cost;
@@ -70,6 +77,9 @@ struct Structure {
 	MgTurret mg;
 	// Generator
 	bool running = false;
+	// Auto repair: HP restored in the current repair run and materials already charged for it.
+	float repair_hp = 0.0f;
+	int repair_paid = 0;
 
 	bool alive() const { return kind != Kind::None; }
 	CellPos cell() const { return CellPos{ x, y }; }
@@ -118,6 +128,11 @@ public:
 	// keeps its yaw and slews back into the new arc before it fires again.
 	bool rotate_structure(CellPos cell, int rotation);
 	void set_gate_auto(bool on) { gate_auto_ = on; }
+	// Damaged structures (not rubble) are repaired automatically when no zombie is near. Default on.
+	void set_auto_repair(bool on) { auto_repair_ = on; }
+	bool auto_repair() const { return auto_repair_; }
+	// Cells repaired in the last substep (0..REPAIR_MAX_CELLS).
+	int repairing() const { return repairing_; }
 	void skip_to_night();
 
 	// Queries
@@ -180,6 +195,8 @@ private:
 	void rebuild_power_nodes();
 	void update_horde(float dt);
 	void update_gates(float dt);
+	void update_repair(float dt);
+	bool zombie_near(float px, float py, float radius) const;
 	void spawn_night_horde(int count);
 	void release_horde_groups(float dt);
 	void spawn_wanderer();
@@ -198,6 +215,10 @@ private:
 	float flow_hp_timer_ = 0.0f;
 	bool power_dirty_ = true;
 	bool gate_auto_ = true;
+	bool auto_repair_ = true;
+	int repairing_ = 0;
+	float repair_scan_timer_ = 0.0f;
+	std::vector<CellPos> repair_targets_; // picked every REPAIR_SCAN_INTERVAL s
 	float construction_ = 0.0f; // activity 0..1
 	float power_produced_ = 0.0f;
 	float power_demand_ = 0.0f;

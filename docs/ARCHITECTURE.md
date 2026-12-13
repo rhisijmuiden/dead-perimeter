@@ -48,6 +48,7 @@ Gameplay rules live in C++. GDScript only does camera, input, HUD and menus.
 | `demolish(cell: Vector2i)` | `bool` | Refunds 50 %. |
 | `toggle_gate(cell: Vector2i)` | `bool` | Returns new state (true = open). |
 | `set_gate_auto(enabled: bool)` | void | Auto-close at dusk / when the dead are within 30 m. Default on. |
+| `set_auto_repair(enabled: bool)` | void | Automatic repair of damaged structures. Default on. See "Contract changes (auto repair)". |
 | `get_power_links()` | `Array` | `[{from: Vector3, to: Vector3, powered: bool}]` for the power overlay. |
 | `get_mg_arc(cell: Vector2i)` | `Dictionary` | `{origin: Vector3, yaw_center: float, half_arc: float, range: float}` for drawing the arc preview. Also valid for a hypothetical placement: `get_mg_arc_preview(cell, rotation)`. |
 | `set_time_scale(scale: float)` | void | 0 = pause, 1, 2, 3. Build actions work while paused. |
@@ -74,6 +75,7 @@ power_produced: float    # kW
 power_demand: float      # kW
 battery: float           # 0 in prototype
 walls_breached: int      # wall cells destroyed this night
+repairing: int           # cells being auto-repaired (see "Contract changes (auto repair)")
 game_over: bool
 ```
 
@@ -198,3 +200,27 @@ Prototype numbers requested by ProjectPiet; these replace the values in "Gamepla
   textured puffs (procedural texture) that grow, thin out and drift. Sun and moon directions blend with the
   daylight factor, so dusk never goes black. Compatibility renderer ignores SSAO, glow and colour adjustments:
   Forward+ will look somewhat richer.
+
+## Contract changes (auto repair)
+
+GDD §5: "Repair is automatic by assigned builders, using materials from storage." Prototype version
+(no builder units yet; numbers in `src/core/game.h`, `REPAIR_*`):
+
+- **Who:** any damaged structure (wall, gate, MG nest, generator, pole, command post) whose cell has **no
+  zombie within 15 m**. Destroyed cells (rubble) are **never** auto-rebuilt; the player builds them again.
+- **Rate:** 10 HP/s per cell, at most **4 cells at once**, nearest the command post first. Targets are re-picked
+  every 0.5 s (zombie check included), so a cell may get up to 0.5 s of repair after a zombie comes close.
+- **Cost:** 5 materials per 100 HP restored (same rate for every kind), rounded up per cell: a repair run is
+  charged as the rounded-up total crosses each whole material, so a finished cell has paid
+  `ceil(hp_restored * 0.05)`. When the next material cannot be paid the cell stops (no HP without materials).
+  A run interrupted by zombies keeps its tally and continues later.
+- **Noise:** while repairing by day the existing construction source is kept at 30 % (3 noise); silent at night.
+- **Flow field:** a repair that lifts a wall/gate/MG nest into a higher HP band dirties the field the same way
+  damage does (batched rebuild).
+- **New method `set_auto_repair(enabled: bool)`**, default on; `new_game` turns it back on.
+- **`get_state()` adds `repairing: int`**: cells repaired in the last simulation step (0..4).
+- **Render:** repairs bump `walls_hp_version`, so the existing in-place wall recolour returns repaired walls to
+  their normal tint. No new visuals.
+- **UI:** build bar head has an "Auto repair" toggle (on by default, reset on new game) and a "Repairing N"
+  caption that shows only while `repairing > 0`. Keys: `HUD_AUTO_REPAIR`, `HUD_AUTO_REPAIR_TOOLTIP`,
+  `HUD_REPAIRING`.

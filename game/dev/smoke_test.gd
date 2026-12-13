@@ -133,6 +133,8 @@ func _run() -> void:
 	print("signals: ", _signals)
 
 	_check(_signals.has("night_started"), "night_started emitted")
+	_check(st.has("repairing"), "get_state() has repairing")
+	_check(w.has_method("set_auto_repair"), "set_auto_repair bound")
 	_check(night1["zombies_killed"] > 0, "MGs killed zombies")
 	_check(night1["ammo"] < 3000, "ammo was used")
 	_check(max_noise > 20.0, "noise rose (max %.1f)" % max_noise)
@@ -163,6 +165,6 @@ func _check(ok: bool, what: String) -> void:
 
 
 func _fmt(s: Dictionary) -> String:
-	return "day %d %s night=%s zombies=%d killed=%d ammo=%d noise=%.1f fuel=%.1f power=%.0f/%.0f kW breached=%d horde_est=%d game_over=%s" % [
+	return "day %d %s night=%s zombies=%d killed=%d ammo=%d noise=%.1f fuel=%.1f power=%.0f/%.0f kW breached=%d repairing=%d horde_est=%d game_over=%s" % [
 		s["day"], s["clock"], s["is_night"], s["zombies_alive"], s["zombies_killed"], s["ammo"], s["noise"],
-		s["fuel"], s["power_produced"], s["power_demand"], s["walls_breached"], s["next_horde_estimate"], s["game_over"]]
+		s["fuel"], s["power_produced"], s["power_demand"], s["walls_breached"], s["repairing"], s["next_horde_estimate"], s["game_over"]]

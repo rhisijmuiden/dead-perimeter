@@ -74,6 +74,9 @@ HUD_BUILD,Build,Bouwen
 HUD_BUILD_IDLE,Pick a tool or press 1–5. Click a structure to inspect it.,Kies een onderdeel of druk op 1–5. Klik op een bouwwerk om het te bekijken.
 HUD_POWER_GRID,Power grid,Stroomnet
 HUD_POWER_GRID_TOOLTIP,Show power lines (P). Green: powered. Grey: no power.,Toon stroomkabels (P). Groen: stroom. Grijs: geen stroom.
+HUD_AUTO_REPAIR,Auto repair,Auto-reparatie
+HUD_AUTO_REPAIR_TOOLTIP,"Builders repair damaged walls and structures when no dead are within 15 m. Costs materials.","Bouwers repareren beschadigde muren en gebouwen als er geen doden binnen 15 m zijn. Kost materialen."
+HUD_REPAIRING,Repairing {n},Repareren: {n}
 HUD_REFUND_HALF,50% back,50% terug
 HUD_SPEED,Speed,Snelheid
 HUD_SPEED_PAUSE_TOOLTIP,Pause (Space),Pauze (spatie)
