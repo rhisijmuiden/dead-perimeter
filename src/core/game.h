@@ -25,15 +25,26 @@ constexpr int START_AMMO = 3000;
 constexpr float ZOMBIE_SHAMBLE = 1.1f;
 constexpr float ZOMBIE_JOG = 2.4f;
 constexpr float ZOMBIE_JOG_RADIUS = 25.0f;
-constexpr float ZOMBIE_ATTACK_DPS = 5.0f;
+constexpr float ZOMBIE_ATTACK_DPS = 1.5f; // per zombie, vs walls/gates/structures
 constexpr float GENERATOR_KW = 20.0f;
 constexpr float GENERATOR_L_PER_HOUR = 4.0f;
 constexpr float SEARCHLIGHT_KW = 2.0f;
 constexpr float GATE_MOTOR_KW = 1.0f;
 constexpr float GATE_AUTO_RADIUS = 30.0f;
 constexpr float WALL_COST_PER_HP = 0.2f; // flow-field cost of a wall cell per HP
+// Flow-field cost uses HP rounded up to quarters of max HP, so damage only re-dirties the field
+// when a structure drops into a lower band (not on every hit).
+constexpr int FLOW_HP_BANDS = 4;
+constexpr float FLOW_HP_REBUILD_DELAY = 3.0f; // seconds a band change may wait before a rebuild
 constexpr float HORDE_SPAWN_MIN = 90.0f; // see "Contract changes" in docs/ARCHITECTURE.md
 constexpr float HORDE_SPAWN_MAX = 140.0f;
+// Night horde: several groups along an arc around the base, released one after another so they
+// arrive over roughly 60-90 s instead of all at once.
+constexpr int HORDE_GROUPS_MIN = 4;
+constexpr int HORDE_GROUPS_MAX = 6;
+constexpr float HORDE_ARC = 160.0f * DEG; // angular spread of the group centres
+constexpr float HORDE_RELEASE_SPREAD = 45.0f; // seconds between the first and the last group
+constexpr float HORDE_GROUP_RADIUS = 10.0f; // metres around a group centre
 
 struct KindInfo {
 	int cost;
@@ -113,6 +124,7 @@ public:
 	bool cell_buildable(CellPos c) const;
 	int next_horde_estimate() const;
 	std::vector<NoiseSourceInfo> noise_sources() const;
+	// Generator capacity online: 20 kW per connected generator while there is fuel (not the draw).
 	float power_produced() const { return power_produced_; }
 	float power_demand() const { return power_demand_; }
 	CellPos command_post_cell() const { return cp_cell_; }
@@ -151,6 +163,10 @@ public:
 	// For tests: force flow-field recompute now.
 	void rebuild_flow();
 	bool is_blocked(int cell) const;
+	// Night horde zombies still waiting to be released (groups spawn over HORDE_RELEASE_SPREAD s).
+	int pending_horde() const;
+	// HP band (1..FLOW_HP_BANDS, 0 = dead) used for the flow-field cost of a structure.
+	static int hp_band(float hp, float max_hp);
 
 private:
 	int add_structure(Kind k, CellPos c, int rotation);
@@ -162,8 +178,10 @@ private:
 	void update_horde(float dt);
 	void update_gates(float dt);
 	void spawn_night_horde(int count);
+	void release_horde_groups(float dt);
 	void spawn_wanderer();
 	bool find_spawn_point(float cx, float cy, float rmin, float rmax, Vec2 &out);
+	bool find_spawn_point_in_arc(float cx, float cy, float angle, float half_width, float rmin, float rmax, Vec2 &out);
 	void on_dusk();
 	void on_dawn();
 	void substep(float dt);
@@ -186,6 +204,16 @@ private:
 	std::vector<float> wanderer_times_; // clock minutes at which a day wanderer appears
 	std::vector<Vec2> attractors_; // rebuilt each substep
 	std::vector<float> prev_x_, prev_y_;
+	// Flow-field inputs, kept between rebuilds (no reallocation).
+	std::vector<float> flow_cost_;
+	std::vector<uint8_t> flow_diag_;
+	std::vector<FlowGoal> flow_goals_;
+	struct HordeGroup {
+		Vec2 centre;
+		int count = 0;
+		float delay = 0.0f; // seconds until release
+	};
+	std::vector<HordeGroup> horde_groups_;
 };
 
 } // namespace dp

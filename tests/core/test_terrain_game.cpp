@@ -51,7 +51,9 @@ TEST_CASE("game: build ring, night horde attacks walls and the MG kills") {
 	g.skip_to_night();
 	g.step(0.1f);
 	CHECK(g.clock.is_night());
-	CHECK(g.horde.alive_count >= 8);
+	// The night horde is released in groups over HORDE_RELEASE_SPREAD seconds.
+	CHECK(g.horde.alive_count >= 1);
+	CHECK(g.horde.alive_count + g.pending_horde() >= 8);
 	for (int i = 0; i < 120 * 10 && !g.game_over; ++i) {
 		g.step(0.1f);
 	}

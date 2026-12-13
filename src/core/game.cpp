@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdlib>
 
 namespace dp {
@@ -125,6 +126,7 @@ void Game::new_game(uint64_t p_seed) {
 	out_of_ammo_sent_ = false;
 	out_of_fuel_sent_ = false;
 	wanderer_times_.clear();
+	horde_groups_.clear();
 	place_command_post();
 	// A few wanderers for the rest of day 1.
 	const int n = rng_.range_i(2, 6);
@@ -280,11 +282,23 @@ void Game::remove_structure(int idx, bool destroyed) {
 	}
 }
 
+int Game::hp_band(float hp, float max_hp) {
+	if (hp <= 0.0f || max_hp <= 0.0f) {
+		return 0;
+	}
+	const int b = static_cast<int>(std::ceil(hp / max_hp * static_cast<float>(FLOW_HP_BANDS) - 1e-4f));
+	return b < 1 ? 1 : (b > FLOW_HP_BANDS ? FLOW_HP_BANDS : b);
+}
+
 void Game::damage_structure(int idx, float dmg) {
 	Structure &s = structures[static_cast<size_t>(idx)];
+	const int band = hp_band(s.hp, s.max_hp);
 	s.hp -= dmg;
 	++walls_hp_version;
-	flow_hp_dirty_ = true;
+	// Only walls, gates and MG nests have an HP-dependent flow cost (see rebuild_flow).
+	if ((s.kind == Kind::Wall || s.kind == Kind::Gate || s.kind == Kind::MgNest) && hp_band(s.hp, s.max_hp) != band) {
+		flow_hp_dirty_ = true;
+	}
 	if (s.hp <= 0.0f) {
 		remove_structure(idx, true);
 	}
@@ -466,10 +480,17 @@ bool Game::is_blocked(int cell) const {
 
 void Game::rebuild_flow() {
 	const size_t n = static_cast<size_t>(terrain.w * terrain.h);
-	// TODO(DevPiet): these two arrays are reallocated every rebuild; could be members.
-	std::vector<float> cost(n);
-	std::vector<uint8_t> diag(n);
-	std::vector<FlowGoal> goals;
+	flow_cost_.resize(n);
+	flow_diag_.resize(n);
+	flow_goals_.clear();
+	std::vector<float> &cost = flow_cost_;
+	std::vector<uint8_t> &diag = flow_diag_;
+	std::vector<FlowGoal> &goals = flow_goals_;
+	// Wall cost from the HP band (HP rounded up to a quarter of max), not the exact HP.
+	auto wall_cost = [](const Structure &s) {
+		const float banded = s.max_hp * static_cast<float>(hp_band(s.hp, s.max_hp)) / static_cast<float>(FLOW_HP_BANDS);
+		return 1.0f + banded * WALL_COST_PER_HP;
+	};
 	for (size_t i = 0; i < n; ++i) {
 		float c = terrain_cost(terrain.cells[i]);
 		uint8_t d = c < 0.0f ? 1 : 0;
@@ -479,12 +500,12 @@ void Game::rebuild_flow() {
 			switch (s.kind) {
 				case Kind::Wall:
 				case Kind::MgNest:
-					c = 1.0f + s.hp * WALL_COST_PER_HP;
+					c = wall_cost(s);
 					d = 1;
 					break;
 				case Kind::Gate:
 					if (blocks_movement(s.kind, s)) {
-						c = 1.0f + s.hp * WALL_COST_PER_HP;
+						c = wall_cost(s);
 						d = 1;
 					}
 					break;
@@ -599,14 +620,17 @@ void Game::update_power(float game_hours) {
 		}
 	}
 	power_demand_ = demand;
-	power_produced_ = run ? std::min(capacity, demand) : 0.0f;
+	power_produced_ = capacity; // generator capacity online (connected, fuelled), not the draw
 	if (run) {
-		// TODO(DevPiet): burn assumes every connected generator runs at full; no load sharing yet.
+		// Load sharing: the demand is split over the running generators, and the grid burns fuel
+		// for as many generators as the demand needs (ceil(demand / 20 kW)), not for every
+		// connected one. One generator still burns 4 L/h whenever there is demand.
 		int running = 0;
 		for (const Structure &s : structures) {
 			running += s.kind == Kind::Generator && s.running ? 1 : 0;
 		}
-		fuel -= GENERATOR_L_PER_HOUR * static_cast<float>(running) * game_hours;
+		const int needed = std::min(running, static_cast<int>(std::ceil(demand / GENERATOR_KW - 1e-4f)));
+		fuel -= GENERATOR_L_PER_HOUR * static_cast<float>(std::max(needed, 1)) * game_hours;
 		if (fuel <= 0.0f) {
 			fuel = 0.0f;
 			power_dirty_ = true;
@@ -644,23 +668,87 @@ bool Game::find_spawn_point(float cx, float cy, float rmin, float rmax, Vec2 &ou
 	return false;
 }
 
-void Game::spawn_night_horde(int count) {
-	const Vec2 base = cell_center(cp_cell_.x, cp_cell_.y);
-	const int groups = rng_.range_i(2, 3);
-	for (int g = 0; g < groups; ++g) {
-		Vec2 centre;
-		if (!find_spawn_point(base.x, base.y, HORDE_SPAWN_MIN, HORDE_SPAWN_MAX, centre)) {
+bool Game::find_spawn_point_in_arc(float cx, float cy, float angle, float half_width, float rmin, float rmax, Vec2 &out) {
+	for (int tries = 0; tries < 40; ++tries) {
+		// Widen the search window if the preferred direction is water / unreachable.
+		const float spread = half_width * (1.0f + static_cast<float>(tries) * 0.25f);
+		const float a = angle + rng_.range(-spread, spread);
+		const float r = rng_.range(rmin, rmax);
+		const float px = cx + std::cos(a) * r, py = cy + std::sin(a) * r;
+		const int gx = static_cast<int>(px / CELL), gy = static_cast<int>(py / CELL);
+		if (px < 0.0f || py < 0.0f || !terrain.in_bounds(gx, gy)) {
 			continue;
 		}
-		const int n = count / groups + (g < count % groups ? 1 : 0);
-		for (int i = 0; i < n; ++i) {
+		const int ci = terrain.idx(gx, gy);
+		if (is_blocked(ci) || !flow.reachable(ci)) {
+			continue;
+		}
+		out = Vec2{ px, py };
+		return true;
+	}
+	return false;
+}
+
+void Game::spawn_night_horde(int count) {
+	// Groups along an arc (HORDE_ARC wide, random direction), each at its own distance, released
+	// one after another over HORDE_RELEASE_SPREAD seconds: the base is hit from several sides and
+	// the waves arrive over ~60-90 s.
+	const Vec2 base = cell_center(cp_cell_.x, cp_cell_.y);
+	const int groups = std::min(count, rng_.range_i(HORDE_GROUPS_MIN, HORDE_GROUPS_MAX));
+	const float a0 = rng_.range(0.0f, 2.0f * PI);
+	const float step = groups > 1 ? HORDE_ARC / static_cast<float>(groups - 1) : 0.0f;
+	std::vector<HordeGroup> made;
+	for (int g = 0; g < groups; ++g) {
+		HordeGroup hg;
+		const float a = a0 - HORDE_ARC * 0.5f + step * static_cast<float>(g);
+		if (!find_spawn_point_in_arc(base.x, base.y, a, step * 0.3f + 0.05f, HORDE_SPAWN_MIN, HORDE_SPAWN_MAX, hg.centre) &&
+				!find_spawn_point(base.x, base.y, HORDE_SPAWN_MIN, HORDE_SPAWN_MAX, hg.centre)) {
+			continue;
+		}
+		made.push_back(hg);
+	}
+	if (made.empty()) {
+		return;
+	}
+	// Release order shuffled so the sweep does not always go the same way round.
+	for (size_t i = made.size() - 1; i > 0; --i) {
+		std::swap(made[i], made[static_cast<size_t>(rng_.range_i(0, static_cast<int>(i)))]);
+	}
+	const int ng = static_cast<int>(made.size());
+	for (int g = 0; g < ng; ++g) {
+		HordeGroup &hg = made[static_cast<size_t>(g)];
+		hg.count = count / ng + (g < count % ng ? 1 : 0);
+		hg.delay = ng > 1 ? HORDE_RELEASE_SPREAD * static_cast<float>(g) / static_cast<float>(ng - 1) : 0.0f;
+		horde_groups_.push_back(hg);
+	}
+	release_horde_groups(0.0f); // the first group appears at dusk
+}
+
+void Game::release_horde_groups(float dt) {
+	for (size_t k = 0; k < horde_groups_.size();) {
+		HordeGroup &hg = horde_groups_[k];
+		hg.delay -= dt;
+		if (hg.delay > 0.0f) {
+			++k;
+			continue;
+		}
+		for (int i = 0; i < hg.count; ++i) {
 			Vec2 p;
-			if (!find_spawn_point(centre.x, centre.y, 0.0f, 10.0f, p)) {
-				p = centre;
+			if (!find_spawn_point(hg.centre.x, hg.centre.y, 0.0f, HORDE_GROUP_RADIUS, p)) {
+				p = hg.centre;
 			}
 			horde.spawn(p.x, p.y, rng_.range(0.85f, 1.15f), static_cast<uint32_t>(rng_.next()));
 		}
+		horde_groups_.erase(horde_groups_.begin() + static_cast<std::ptrdiff_t>(k));
 	}
+}
+
+int Game::pending_horde() const {
+	int n = 0;
+	for (const HordeGroup &hg : horde_groups_) {
+		n += hg.count;
+	}
+	return n;
 }
 
 void Game::spawn_wanderer() {
@@ -768,18 +856,16 @@ void Game::update_horde(float dt) {
 		const float d = std::sqrt(dx * dx + dy * dy);
 		if (si >= 0) {
 			Structure &s = structures[static_cast<size_t>(si)];
-			if (blocks_movement(s.kind, s)) {
-				if (s.kind == Kind::Generator || s.kind == Kind::CommandPost) {
-					if (d < 2.2f) {
-						trigger_game_over("GAME_OVER_OVERRUN");
-						return;
-					}
-				} else if (d < 1.9f) {
-					horde.attacking[i] = 1;
-					horde.heading[i] = yaw_of(dx, dy);
-					damage_structure(si, ZOMBIE_ATTACK_DPS * dt);
-					continue;
+			// Walls, gates, MG nests, generators and the command post are all attacked the same way.
+			// Losing a generator is a structure_destroyed event; only the command post ends the game.
+			if (blocks_movement(s.kind, s) && d < 1.9f) {
+				horde.attacking[i] = 1;
+				horde.heading[i] = yaw_of(dx, dy);
+				damage_structure(si, ZOMBIE_ATTACK_DPS * dt);
+				if (game_over) {
+					return;
 				}
+				continue;
 			}
 		}
 		if (d < 1e-4f) {
@@ -929,13 +1015,18 @@ void Game::substep(float dt) {
 		}
 	}
 
+	if (!horde_groups_.empty()) {
+		release_horde_groups(dt);
+	}
+
 	update_power(game_hours);
 
 	if (flow_hp_dirty_) {
 		flow_hp_timer_ += dt;
 	}
-	// TODO(DevPiet): HP-only changes recompute the whole field every 3 s while walls are under attack.
-	if (flow_dirty_ || (flow_hp_dirty_ && flow_hp_timer_ > 3.0f)) {
+	// HP-only changes dirty the field only when a structure drops an HP band (damage_structure),
+	// and such rebuilds are batched for up to FLOW_HP_REBUILD_DELAY seconds.
+	if (flow_dirty_ || (flow_hp_dirty_ && flow_hp_timer_ > FLOW_HP_REBUILD_DELAY)) {
 		rebuild_flow();
 	}
 
