@@ -242,8 +242,8 @@ int Game::add_structure(Kind k, CellPos c, int rotation) {
 	}
 	rubble.erase(std::remove(rubble.begin(), rubble.end(), c), rubble.end());
 	flow_dirty_ = true;
-	power_dirty_ = true;
 	++structures_version;
+	rebuild_power_nodes(); // so get_power_links() is right immediately, even while paused
 	return idx;
 }
 
@@ -258,8 +258,8 @@ void Game::remove_structure(int idx, bool destroyed) {
 	const CellPos c = s.cell();
 	s.kind = Kind::None;
 	flow_dirty_ = true;
-	power_dirty_ = true;
 	++structures_version;
+	rebuild_power_nodes();
 	if (destroyed) {
 		if (k == Kind::Wall || k == Kind::Gate) {
 			rubble.push_back(c);

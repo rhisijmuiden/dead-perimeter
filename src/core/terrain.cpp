@@ -166,7 +166,8 @@ void generate_terrain(TerrainMap &map, uint64_t seed, int w, int h) {
 			const float hills = fbm(fx / 60.0f, fy / 60.0f, s32 + 1u, 4) * 9.0f + fbm(fx / 14.0f, fy / 14.0f, s32 + 2u, 2) * 0.8f;
 			const float land = 0.5f + hills - 3.0f;
 			const float base = std::max(land, 0.6f);
-			const float k = smoothstep(0.0f, 12.0f, d);
+			// Banks: the surface crosses the water level ~0.75 cells outside the water cells.
+			const float k = smoothstep(-1.5f, 3.0f, d);
 			map.corner_h[static_cast<size_t>(y * (w + 1) + x)] = -1.1f + (base + 1.1f) * k;
 		}
 	}
@@ -271,6 +272,21 @@ void generate_terrain(TerrainMap &map, uint64_t seed, int w, int h) {
 				t.scale = rng.range(0.75f, 1.35f);
 				t.cell = map.idx(x, y);
 				map.trees.push_back(t);
+			}
+		}
+	}
+
+	// Bridges: raise road cells over water into a causeway so the road stays dry.
+	for (int y = 0; y < h; ++y) {
+		for (int x = 0; x < w; ++x) {
+			if (!map.bridge[static_cast<size_t>(map.idx(x, y))]) {
+				continue;
+			}
+			for (int oy = 0; oy <= 1; ++oy) {
+				for (int ox = 0; ox <= 1; ++ox) {
+					float &c = map.corner_h[static_cast<size_t>((y + oy) * (w + 1) + x + ox)];
+					c = std::max(c, 0.7f);
+				}
 			}
 		}
 	}
