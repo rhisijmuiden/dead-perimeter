@@ -907,3 +907,8 @@ barracks/housing in `game_economy.cpp`, the research nodes and the whole-wall up
   shader lying face down along its heading, same clothes/skin data, sinking; decals: flat alpha quads with the soft
   puff texture). `StructVisual::stage` rebuilds the command post visual on each stage change. DesignPiet replaces
   these functions; nothing else depends on their insides.
+
+- **Landing zone clearance (lead):** the landing zone is the nearest cell within 20 cells of the post with no
+  structure within 3 cells (7×7, rotor clearance for the ~12 m airframe) and open ground within 2 cells (5×5).
+  The 3c placeholder models are replaced by the real ones (bunker, construction site, barracks, helicopter, bodies,
+  blood decals) in the step 3c section of `dp_world_render.cpp`; barracks windows light only at night when powered.

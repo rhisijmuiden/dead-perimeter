@@ -170,6 +170,8 @@ constexpr int SUPPLY_AMMO = 600;
 constexpr float SUPPLY_FUEL = 40.0f;
 constexpr float NOISE_HELICOPTER = 40.0f;
 constexpr int SUPPLY_ZONE_RANGE = 20; // landing zone: nearest free 3x3 within this many cells of the post
+constexpr int SUPPLY_ZONE_CLEAR = 3; // no structure within this many cells of the landing centre (rotor clearance)
+constexpr int SUPPLY_ZONE_OPEN = 2; // open ground (no trees, water, houses) within this many cells
 constexpr float SUPPLY_CRUISE_ALT = 45.0f; // metres above the landing point at the map edge (renderer)
 // Whole-wall upgrade.
 constexpr int UPGRADE_LOOP_MAX = 4096; // cells per upgrade_loop()

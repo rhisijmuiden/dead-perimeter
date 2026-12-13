@@ -1,6 +1,7 @@
 // Step 3c HQ and logistics: HQ bunker upgrade of the command post, daily supply helicopter from High
 // Command, bodies and blood decals. Contract: docs/ARCHITECTURE.md "Step 3c contract: HQ and logistics".
 // (Barracks, the self_sufficiency lock and the whole-wall upgrade live with their 3a/3b code.)
+#include <cstdlib>
 #include "game.h"
 
 #include <algorithm>
@@ -225,7 +226,7 @@ Vec2 Game::supply_landing(bool *on_helipad, bool *crate) const {
 			landing_cache_ = cp;
 			landing_pad_ = true;
 		} else {
-			// Nearest free 3x3 of open ground (grass, sand or road; no trees, water, houses or
+			// Nearest landing zone: free open ground (grass, sand or road; no trees, water, houses or
 			// structures) whose centre is within SUPPLY_ZONE_RANGE cells of the post's centre.
 			const int pcx = static_cast<int>(cp.x / CELL), pcy = static_cast<int>(cp.y / CELL);
 			const float range = static_cast<float>(SUPPLY_ZONE_RANGE) * CELL;
@@ -238,16 +239,20 @@ Vec2 Game::supply_landing(bool *on_helipad, bool *crate) const {
 					if (d2 > range * range || (found && d2 >= best)) {
 						continue;
 					}
+					// Rotor clearance: the airframe is ~12 m, so no structure within 3 cells of the
+					// centre (7x7) and open ground (no trees, water, houses) within 2 cells (5x5).
 					bool ok = true;
-					for (int oy = -1; oy <= 1 && ok; ++oy) {
-						for (int ox = -1; ox <= 1 && ok; ++ox) {
+					for (int oy = -SUPPLY_ZONE_CLEAR; oy <= SUPPLY_ZONE_CLEAR && ok; ++oy) {
+						for (int ox = -SUPPLY_ZONE_CLEAR; ox <= SUPPLY_ZONE_CLEAR && ok; ++ox) {
 							const CellPos n{ cx + ox, cy + oy };
 							if (!in_bounds(n) || struct_at[static_cast<size_t>(cell_index(n))] >= 0) {
 								ok = false;
 								break;
 							}
-							const Terrain t = terrain.at(n.x, n.y);
-							ok = t == Terrain::Grass || t == Terrain::Sand || t == Terrain::Road;
+							if (std::abs(ox) <= SUPPLY_ZONE_OPEN && std::abs(oy) <= SUPPLY_ZONE_OPEN) {
+								const Terrain t = terrain.at(n.x, n.y);
+								ok = t == Terrain::Grass || t == Terrain::Sand || t == Terrain::Road;
+							}
 						}
 					}
 					if (ok) {
