@@ -11,32 +11,17 @@ signal speed_requested(scale: float)
 const T := preload("res://ui/tokens.gd")
 const NoiseMeter := preload("res://ui/noise_meter.gd")
 const AlertFeed := preload("res://ui/alert_feed.gd")
+const RateArrow := preload("res://ui/rate_arrow.gd")
+const BasePanel := preload("res://ui/base_panel.gd")
+const PowerPanel := preload("res://ui/power_panel.gd")
+const Catalog := preload("res://scripts/build_catalog.gd")
 
-const TOOL_DEFS := [
-	# [tool, name key, icon, hotkey]
-	["wall", "STRUCT_WALL", "walls", "1"],
-	["gate", "STRUCT_GATE", "gate", "2"],
-	["mg_nest", "STRUCT_MG_NEST", "mg_nest", "3"],
-	["generator", "STRUCT_GENERATOR", "generator", "4"],
-	["pole", "STRUCT_POLE", "pole", "5"],
-	["demolish", "TOOL_DEMOLISH", "demolish", "X"],
-]
-## Fallback costs for the tiles, from ARCHITECTURE.md. The live cost comes from can_place().
-const TOOL_COSTS := {"wall": 5, "gate": 20, "mg_nest": 80, "generator": 60, "pole": 4}
-const STRUCT_KEYS := {
-	"wall": "STRUCT_WALL", "gate": "STRUCT_GATE", "mg_nest": "STRUCT_MG_NEST",
-	"generator": "STRUCT_GENERATOR", "pole": "STRUCT_POLE", "command_post": "STRUCT_COMMAND_POST",
-}
-const STRUCT_ICONS := {
-	"wall": "walls", "gate": "gate", "mg_nest": "mg_nest", "generator": "generator",
-	"pole": "pole", "command_post": "flag",
-}
-const TOOL_HINTS := {
-	"wall": "HINT_WALL", "gate": "HINT_GATE", "mg_nest": "HINT_MG_NEST",
-	"generator": "HINT_GENERATOR", "pole": "HINT_POLE", "demolish": "HINT_DEMOLISH",
-}
+## Power draw of consumer kinds, for the tile caption (contract values).
+const POWER_USE := {"water_pump": 3}
 const LOW_FUEL := 60.0
 const LOW_AMMO := 400
+const TILE_W := 124
+const TILE_SLOTS := 5
 
 var world: Node
 var build: Node     # build_controller.gd
@@ -48,7 +33,12 @@ var _res := {}       # name -> {icon, value, small}
 var _clock := {}
 var _noise := {}
 var _horde := {}
-var _tiles := {}     # tool -> {button, cost}
+var _tiles := {}     # tool -> {button, cost, art}
+var _tabs: Array[Button] = []
+var _tile_row: HBoxContainer
+var _base_btn: Button
+var _base: PanelContainer
+var _power: PanelContainer
 var _sel := {}
 var _speed_seg: HBoxContainer
 var _lang_seg: HBoxContainer
@@ -75,6 +65,8 @@ func _ready() -> void:
 	_build_selection_panel()
 	_build_build_bar()
 	_build_speed()
+	_build_power_panel()
+	_build_base_panel()
 	_build_cursor_tip()
 	_build_toast()
 	_poll.wait_time = 0.1
@@ -87,13 +79,19 @@ func setup(p_world: Node, p_build: Node, p_rig: Node3D) -> void:
 	world = p_world
 	build = p_build
 	rig = p_rig
-	for sig in ["day_started", "night_started", "wall_breached", "structure_destroyed", "out_of_ammo", "out_of_fuel"]:
+	for sig in ["day_started", "night_started", "wall_breached", "structure_destroyed", "out_of_ammo", "out_of_fuel",
+			"survivor_arrived", "survivor_left", "survivor_died", "shortage"]:
 		if world.has_signal(sig):
 			world.connect(sig, Callable(self, "_on_" + sig))
 	build.tool_changed.connect(_on_tool_changed)
 	build.preview_changed.connect(_on_preview_changed)
 	build.selection_changed.connect(_on_selection_changed)
 	build.action_result.connect(_on_action_result)
+	build.category_changed.connect(_on_category_changed)
+	_base.world = world
+	_power.world = world
+	_power.rig = rig
+	_on_category_changed(build.category)
 	_poll.start()
 	_on_poll()
 
@@ -103,6 +101,8 @@ func reset() -> void:
 	# new_game() turns auto repair back on in the core.
 	_repair_btn.set_pressed_no_signal(true)
 	_alerts.clear_all()
+	_base.reset()
+	_power.reset()
 
 
 # =============================================================================
@@ -129,12 +129,22 @@ func _build_top_bar() -> void:
 	row.add_child(mark)
 	row.add_child(VSeparator.new())
 
-	_res.materials = _res_cell(row, "materials", "RES_MATERIALS")
-	_res.fuel = _res_cell(row, "fuel", "RES_FUEL")
-	_res.ammo = _res_cell(row, "ammo", "RES_AMMO")
+	# Mockup order: food, water, power, materials, ammo, fuel, survivors, morale.
+	# Walkers and kills live in the horde panel (top right).
+	_res.food = _res_cell(row, "food", "RES_FOOD", true)
+	_res.water = _res_cell(row, "water", "RES_WATER", true)
 	_res.power = _res_cell(row, "power", "RES_POWER")
-	_res.walkers = _res_cell(row, "horde", "RES_WALKERS")
-	_res.killed = _res_cell(row, "kills", "RES_KILLED")
+	_res.materials = _res_cell(row, "materials", "RES_MATERIALS")
+	_res.ammo = _res_cell(row, "ammo", "RES_AMMO")
+	_res.fuel = _res_cell(row, "fuel", "RES_FUEL")
+	_res.survivors = _res_cell(row, "people", "RES_SURVIVORS")
+	_res.morale = _res_cell(row, "morale", "RES_MORALE")
+	for k in ["survivors", "morale"]:
+		var wrap: Control = _res[k].wrap
+		wrap.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		wrap.gui_input.connect(func(e: InputEvent) -> void:
+			if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT:
+				toggle_base_panel())
 
 	row.add_child(UIKit.spacer())
 	row.add_child(VSeparator.new())
@@ -163,7 +173,7 @@ func _build_top_bar() -> void:
 	row.add_child(UIKit.margin(tail, 16, 0, 16, 0))
 
 
-func _res_cell(row: HBoxContainer, icon_name: String, caption_key: String) -> Dictionary:
+func _res_cell(row: HBoxContainer, icon_name: String, caption_key: String, with_rate := false) -> Dictionary:
 	var cell := UIKit.hbox(10)
 	var ic := UIKit.icon(icon_name, 22)
 	cell.add_child(ic)
@@ -175,14 +185,21 @@ func _res_cell(row: HBoxContainer, icon_name: String, caption_key: String) -> Di
 	var small := UIKit.value_label("HudValueSmall")
 	small.size_flags_vertical = Control.SIZE_SHRINK_END
 	vrow.add_child(val)
+	var arrow: Control = null
+	if with_rate:
+		arrow = RateArrow.new()
+		arrow.size_flags_vertical = Control.SIZE_SHRINK_END
+		vrow.add_child(UIKit.margin(arrow, 5, 0, 1, 6))
 	vrow.add_child(small)
 	col.add_child(vrow)
 	cell.add_child(col)
-	var m := UIKit.margin(cell, 16, 0, 18, 0)
-	m.custom_minimum_size = Vector2(118, 0)
+	var m := UIKit.margin(cell, 14, 0, 14, 0)
+	m.custom_minimum_size = Vector2(104, 0)
+	m.mouse_filter = Control.MOUSE_FILTER_PASS
 	row.add_child(m)
-	row.add_child(VSeparator.new())
-	return {"icon": ic, "value": val, "small": small}
+	var sep := VSeparator.new()
+	row.add_child(sep)
+	return {"icon": ic, "value": val, "small": small, "arrow": arrow, "wrap": m, "sep": sep}
 
 
 func _build_clock(row: HBoxContainer) -> void:
@@ -403,6 +420,29 @@ func _build_selection_panel() -> void:
 	stat.add_child(bar)
 	v.add_child(stat)
 
+	var econ := UIKit.vbox(6)
+	var jobs_row := UIKit.hbox(8)
+	jobs_row.add_child(UIKit.label("SEL_WORKERS", "HudCaption"))
+	var pips := UIKit.hbox(2)
+	jobs_row.add_child(pips)
+	jobs_row.add_child(UIKit.spacer())
+	var jobs := UIKit.value_label("HudValueSmall", T.TEXT)
+	jobs_row.add_child(jobs)
+	econ.add_child(jobs_row)
+	var prod_row := UIKit.hbox(8)
+	prod_row.add_child(UIKit.label("SEL_PRODUCTION", "HudCaption"))
+	prod_row.add_child(UIKit.spacer())
+	var prod := UIKit.value_label("HudValueSmall", T.TEXT)
+	prod_row.add_child(prod)
+	econ.add_child(prod_row)
+	var stored_row := UIKit.hbox(8)
+	stored_row.add_child(UIKit.label("SEL_STORED", "HudCaption"))
+	stored_row.add_child(UIKit.spacer())
+	var stored := UIKit.value_label("HudValueSmall", T.TEXT)
+	stored_row.add_child(stored)
+	econ.add_child(stored_row)
+	v.add_child(econ)
+
 	var note := UIKit.value_label("BodyMuted")
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	v.add_child(note)
@@ -433,7 +473,8 @@ func _build_selection_panel() -> void:
 	actions.add_child(demo)
 	v.add_child(actions)
 	_sel = {"panel": p, "art": art, "name": name, "grid": grid, "status": status, "hp": hp, "bar": bar,
-			"note": note, "auto": auto, "gate": gate_btn, "rotate": rot_btn, "demolish": demo, "cell": Vector2i(-1, -1), "info": {}}
+			"note": note, "auto": auto, "jobs_row": jobs_row, "jobs": jobs, "pips": pips,
+				"prod_row": prod_row, "prod": prod, "stored_row": stored_row, "stored": stored, "gate": gate_btn, "rotate": rot_btn, "demolish": demo, "cell": Vector2i(-1, -1), "info": {}}
 
 
 # =============================================================================
@@ -474,47 +515,104 @@ func _build_build_bar() -> void:
 	_repair_btn.tooltip_text = "HUD_AUTO_REPAIR_TOOLTIP"
 	_repair_btn.toggled.connect(func(on: bool) -> void: world.call("set_auto_repair", on))
 	head.add_child(_repair_btn)
+	_base_btn = UIKit.button("BASE_TITLE", "ButtonSeg", "people")
+	_base_btn.toggle_mode = true
+	_base_btn.focus_mode = Control.FOCUS_NONE
+	_base_btn.tooltip_text = "BASE_OPEN_TOOLTIP"
+	_base_btn.toggled.connect(func(_on: bool) -> void: toggle_base_panel())
+	head.add_child(_base_btn)
+	head.add_child(UIKit.key_chip("B"))
 	v.add_child(head)
 
-	var tiles := UIKit.hbox(8)
-	for def in TOOL_DEFS:
-		tiles.add_child(_make_tile(def))
-	v.add_child(tiles)
+	# Category tabs (Tab / Shift+Tab cycle), mockup style: flat with a Sodium underline.
+	var tabs := UIKit.hbox(2)
+	var group := ButtonGroup.new()
+	for i in Catalog.CATEGORIES.size():
+		var cat: Array = Catalog.CATEGORIES[i]
+		var t := UIKit.button(cat[1], "ButtonTab", cat[2])
+		t.toggle_mode = true
+		t.button_group = group
+		t.focus_mode = Control.FOCUS_NONE
+		t.tooltip_text = "HUD_CATEGORY_TOOLTIP"
+		t.pressed.connect(func() -> void: build.set_category(i))
+		tabs.add_child(t)
+		_tabs.append(t)
+	tabs.add_child(UIKit.spacer())
+	tabs.add_child(UIKit.key_chip("Tab"))
+	v.add_child(tabs)
+
+	_tile_row = UIKit.hbox(8)
+	# Fixed width (5 slots + demolish) so the bar does not jump when the category changes.
+	_tile_row.custom_minimum_size = Vector2((TILE_SLOTS + 1) * TILE_W + (TILE_SLOTS + 1) * 8 + 1, 100)
+	v.add_child(_tile_row)
 
 
-func _make_tile(def: Array) -> Button:
-	var tool: String = def[0]
+func _on_category_changed(index: int) -> void:
+	for i in _tabs.size():
+		_tabs[i].set_pressed_no_signal(i == index)
+	for c in _tile_row.get_children():
+		_tile_row.remove_child(c)
+		c.queue_free()
+	_tiles.clear()
+	var tools: Array = Catalog.CATEGORIES[index][3]
+	for i in tools.size():
+		_tile_row.add_child(_make_tile(tools[i], str(i + 1)))
+	_tile_row.add_child(UIKit.spacer())
+	_tile_row.add_child(VSeparator.new())
+	_tile_row.add_child(_make_tile("demolish", "X"))
+	if build:
+		_on_tool_changed(build.tool)
+	_refresh_affordability()
+
+
+func _overlay_shown() -> bool:
+	return build != null and (build.power_overlay or build.category == 1 or Catalog.category_of(build.tool) == 1)
+
+
+func _make_tile(tool: String, hotkey: String) -> Button:
 	var b := Button.new()
 	b.theme_type_variation = "BuildTile"
 	b.toggle_mode = true
 	b.focus_mode = Control.FOCUS_NONE
-	b.custom_minimum_size = Vector2(124, 100)
-	b.tooltip_text = TOOL_HINTS[tool]
+	b.custom_minimum_size = Vector2(TILE_W, 100)
+	b.tooltip_text = "HINT_" + tool.to_upper()
 	b.pressed.connect(func() -> void: build.set_tool(tool))
 
 	var m := UIKit.margin(UIKit.vbox(0), 10, 8, 10, 9)
 	m.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	b.add_child(m)
 	var v: VBoxContainer = m.get_child(0)
-	var art := UIKit.icon(def[2], 40, T.TEXT, true)
+	var art := UIKit.icon("demolish" if tool == "demolish" else Catalog.icon(tool), 40, T.TEXT, true)
 	art.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	art.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	v.add_child(art)
-	var name := UIKit.label(def[1], "HudLabel")
+	var name := UIKit.label("TOOL_DEMOLISH" if tool == "demolish" else Catalog.name_key(tool), "HudLabel")
 	name.clip_text = true
 	v.add_child(name)
 	var cost_row := UIKit.hbox(4)
 	var cost: Label
 	if tool == "demolish":
 		cost = UIKit.label("HUD_REFUND_HALF", "HudCaption")
+		cost_row.add_child(cost)
 	else:
 		cost_row.add_child(UIKit.icon("materials", 12))
 		cost = UIKit.value_label("HudCaption")
-		cost.text = Settings.fmt_int(TOOL_COSTS[tool])
-	cost_row.add_child(cost)
+		cost.text = Settings.fmt_int(Catalog.cost(tool))
+		cost_row.add_child(cost)
+		var extra := ""
+		if Catalog.is_multi(tool):
+			var sz := Catalog.size_of(tool, 0)
+			extra = "%d×%d" % [sz.x, sz.y]
+		elif POWER_USE.has(tool):
+			extra = "%d %s" % [POWER_USE[tool], tr("UNIT_KW")]
+		if extra != "":
+			cost_row.add_child(UIKit.spacer())
+			var ex := UIKit.value_label("HudCaption")
+			ex.text = extra
+			cost_row.add_child(ex)
 	v.add_child(cost_row)
 
-	var chip := UIKit.key_chip(def[3])
+	var chip := UIKit.key_chip(hotkey)
 	b.add_child(chip)
 	chip.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 6)
 	_tiles[tool] = {"button": b, "cost": cost, "art": art}
@@ -550,6 +648,76 @@ func _build_speed() -> void:
 	pause_btn.add_theme_constant_override(&"icon_max_width", 14)
 	row.add_child(_speed_seg)
 	p.add_child(row)
+
+
+# =============================================================================
+# Power panel (bottom right, with the power overlay) and base panel (left, B)
+# =============================================================================
+
+func _build_power_panel() -> void:
+	_power = PowerPanel.new()
+	_power.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	_power.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_power.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_power.offset_right = -24
+	_power.offset_bottom = -24 - 52 - 12
+	_power.custom_minimum_size = Vector2(312, 0)
+	_power.visible = false
+	add_child(_power)
+
+
+func _build_base_panel() -> void:
+	_base = BasePanel.new()
+	_base.set_anchors_preset(Control.PRESET_LEFT_WIDE)
+	_base.offset_left = 24
+	_base.offset_right = 24 + 420
+	_base.offset_top = 84
+	_base.offset_bottom = -24
+	_base.visible = false
+	_base.closed.connect(close_base_panel)
+	_base.focus_cell.connect(func(cell: Vector2i) -> void:
+		_focus_cell(cell)
+		build.select(cell))
+	add_child(_base)
+
+
+func toggle_base_panel(keyboard := false) -> void:
+	if _base.visible:
+		close_base_panel()
+	else:
+		open_base_panel(keyboard)
+
+
+func open_base_panel(keyboard := false) -> void:
+	_base.visible = true
+	_base_btn.set_pressed_no_signal(true)
+	_alerts.position.x = 24 + 420 + 16
+	_sel.panel.visible = false
+	_base.refresh(world.call("get_state") if world else {})
+	if keyboard:
+		_base.focus_first()
+
+
+## Returns true when the panel was open (Esc consumed).
+func close_base_panel() -> bool:
+	if not _base.visible:
+		return false
+	var owner := get_viewport().gui_get_focus_owner()
+	if owner and _base.is_ancestor_of(owner):
+		owner.release_focus()
+	_base.visible = false
+	_base_btn.set_pressed_no_signal(false)
+	_alerts.position.x = 24
+	_sel.panel.visible = _sel.cell.x >= 0
+	return true
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if build == null or build.hud_blocking:
+		return
+	if event.is_action_pressed("toggle_base_panel"):
+		toggle_base_panel(true)
+		get_viewport().set_input_as_handled()
 
 
 # =============================================================================
@@ -634,7 +802,12 @@ func _on_poll() -> void:
 	UIKit.set_segmented(_speed_seg, float(state.get("time_scale", 1.0)))
 	# P toggles the overlay in the build controller: keep the button in step.
 	if build:
-		_overlay_btn.set_pressed_no_signal(build.power_overlay or build.tool in ["generator", "pole"])
+		_overlay_btn.set_pressed_no_signal(_overlay_shown())
+	_power.visible = _overlay_shown()
+	if _power.visible:
+		_power.refresh(state)
+	if _base.visible:
+		_base.refresh(state)
 
 
 func _refresh_top_bar() -> void:
@@ -646,11 +819,12 @@ func _refresh_top_bar() -> void:
 	_set_res(_res.ammo, Settings.fmt_int(ammo), "", ammo < LOW_AMMO)
 	var prod: float = s.get("power_produced", 0.0)
 	var dem: float = s.get("power_demand", 0.0)
-	_set_res(_res.power, Settings.fmt_float(dem, 0), "/" + Settings.fmt_float(prod, 0) + " " + tr("UNIT_KW"), dem > prod + 0.01)
-	var alive: int = s.get("zombies_alive", 0)
-	_set_res(_res.walkers, Settings.fmt_int(alive), "", false)
-	_res.walkers.icon.modulate = T.DANGER if alive > 0 else T.TEXT_MUTED
-	_set_res(_res.killed, Settings.fmt_int(int(s.get("zombies_killed", 0))), "", false)
+	var bat_ok: bool = float(s.get("battery", 0.0)) > 0.05
+	_set_res(_res.power, Settings.fmt_float(dem, 0), "/" + Settings.fmt_float(prod, 0) + " " + tr("UNIT_KW"), dem > prod + 0.01 and not bat_ok)
+	_stock_tip(_res.materials, "RES_MATERIALS", float(s.get("materials", 0)), s.get("materials_cap", null))
+	_stock_tip(_res.ammo, "RES_AMMO", float(ammo), s.get("ammo_cap", null))
+	_stock_tip(_res.fuel, "RES_FUEL", fuel, s.get("fuel_cap", null))
+	_refresh_economy(s)
 	var repairing: int = s.get("repairing", 0)
 	_repair_label.visible = repairing > 0
 	_repair_label.text = tr("HUD_REPAIRING").format({"n": repairing})
@@ -666,6 +840,54 @@ func _refresh_top_bar() -> void:
 	var left := _minutes_until_switch(str(s.get("clock", "08:00")), night)
 	_clock.until.text = tr("HUD_DAWN_IN" if night else "HUD_DUSK_IN").format(
 			{"h": left / 60, "m": "%02d" % (left % 60)})
+
+
+## Food, water, survivors and morale (step 3a). Hidden on a core without the economy.
+func _refresh_economy(s: Dictionary) -> void:
+	var has := s.has("food")
+	for k in ["food", "water", "survivors", "morale"]:
+		_res[k].wrap.visible = has
+		_res[k].sep.visible = has
+	if not has:
+		return
+	for k in ["food", "water"]:
+		var v: float = s.get(k, 0.0)
+		var cap: float = s.get(k + "_cap", 0.0)
+		var rate: float = s.get(k + "_rate", 0.0)
+		var low := v < 1.0 or (rate < 0.0 and v / -rate < 12.0)  # out, or out within 12 h
+		_set_res(_res[k], Settings.fmt_int(floori(v)), _signed(rate) + tr("UNIT_PER_HOUR"), low)
+		_res[k].small.add_theme_color_override(&"font_color", RateArrow.color_for(rate))
+		_res[k].arrow.rate = rate
+		_res[k].wrap.tooltip_text = tr("TIP_" + k.to_upper()).format({
+			"v": Settings.fmt_int(floori(v)), "cap": Settings.fmt_int(roundi(cap)), "rate": _signed(rate)})
+	var n: int = s.get("survivors", 0)
+	var beds: int = s.get("survivors_max_housing", 0)
+	var idle: int = s.get("idle", 0)
+	_set_res(_res.survivors, Settings.fmt_int(n), "/" + Settings.fmt_int(beds), false)
+	_res.survivors.small.add_theme_color_override(&"font_color", T.DANGER if n > beds else T.TEXT_MUTED)
+	_res.survivors.wrap.tooltip_text = tr("TIP_SURVIVORS").format({
+		"n": Settings.fmt_int(n), "cap": Settings.fmt_int(beds), "idle": Settings.fmt_int(idle)})
+	var m: float = s.get("morale", 0.0)
+	var mc := BasePanel.morale_color(m)
+	_set_res(_res.morale, Settings.fmt_int(roundi(m)), " " + tr(BasePanel.morale_key(m)), m < 30.0)
+	_res.morale.small.add_theme_color_override(&"font_color", mc)
+	_res.morale.icon.modulate = mc if m < 45.0 else T.TEXT_MUTED
+	_res.morale.wrap.tooltip_text = tr("TIP_MORALE").format({"n": Settings.fmt_int(roundi(m))})
+
+
+func _stock_tip(cell: Dictionary, name_key: String, v: float, cap: Variant) -> void:
+	cell.wrap.tooltip_text = "" if cap == null else tr("TIP_STOCK").format({
+		"name": tr(name_key), "v": Settings.fmt_int(roundi(v)), "cap": Settings.fmt_int(roundi(float(cap)))})
+
+
+## "+2.4" / "−0.3" / "0.0": sign always written, so colour is never the only cue.
+static func _signed(v: float) -> String:
+	var t := Settings.fmt_float(absf(v), 1)
+	if v > 0.05:
+		return "+" + t
+	if v < -0.05:
+		return "−" + t
+	return Settings.fmt_float(0.0, 1)
 
 
 func _set_res(cell: Dictionary, value: String, small: String, warn: bool) -> void:
@@ -708,17 +930,15 @@ func _refresh_noise() -> void:
 	_noise.threat.text = "%s: [b][color=#%s]%s[/color][/b]" % [tr("HUD_HORDE_THREAT"), col.to_html(false), tr(threat_key(n))]
 
 	var night: bool = state.get("is_night", false)
-	var day: int = state.get("day", 1)
+	_horde.night.text = tr("HUD_KILLED_N").format({"n": Settings.fmt_int(int(state.get("zombies_killed", 0)))})
 	if night:
 		_horde.title.text = tr("HUD_HORDE_TONIGHT")
-		_horde.night.text = tr("HUD_NIGHT_N").format({"n": day})
 		var alive: int = state.get("zombies_alive", 0)
 		_horde.count.text = Settings.fmt_int(alive)
 		_horde.count.add_theme_color_override(&"font_color", T.DANGER if alive > 0 else T.OK)
 		_horde.trend.text = tr("HUD_HORDE_REMAINING").format({"n": Settings.fmt_int(tonight_horde)}) if tonight_horde > 0 else tr("HUD_HOLD_THE_LINE")
 	else:
 		_horde.title.text = tr("HUD_NEXT_HORDE")
-		_horde.night.text = tr("HUD_NIGHT_N").format({"n": day})
 		_horde.count.text = Settings.fmt_int(int(state.get("next_horde_estimate", 0)))
 		_horde.count.add_theme_color_override(&"font_color", col)
 		_horde.trend.text = tr("HUD_NOISE_ADVICE")
@@ -749,6 +969,7 @@ func _noise_icon(kind: String) -> String:
 		"mg_nest": return "mg_nest"
 		"construction": return "walls"
 		"gate": return "gate"
+		"windmill": return "windmill"
 	return "noise"
 
 
@@ -760,8 +981,10 @@ func _noise_source_name(kind: String) -> String:
 
 func _refresh_affordability() -> void:
 	var mats: int = state.get("materials", 0)
-	for tool in TOOL_COSTS:
-		var cost: int = TOOL_COSTS[tool]
+	for tool in _tiles:
+		if tool == "demolish":
+			continue
+		var cost: int = Catalog.cost(tool)
 		var lbl: Label = _tiles[tool].cost
 		lbl.text = Settings.fmt_int(cost)
 		lbl.add_theme_color_override(&"font_color", T.DANGER if cost > mats else T.TEXT_MUTED)
@@ -776,11 +999,9 @@ func _on_tool_changed(tool: String) -> void:
 		var b: Button = _tiles[t].button
 		b.set_pressed_no_signal(t == tool)
 		_tiles[t].art.modulate = T.ACCENT if t == tool else T.TEXT
-	_hint_label.text = tr(TOOL_HINTS[tool]) if tool != "" else tr("HUD_BUILD_IDLE")
-	if tool in ["generator", "pole"]:
-		_overlay_btn.set_pressed_no_signal(true)
-	else:
-		_overlay_btn.set_pressed_no_signal(build.power_overlay)
+	var n_tools: int = Catalog.CATEGORIES[build.category][3].size() if build else 5
+	_hint_label.text = tr("HINT_" + tool.to_upper()) if tool != "" else tr("HUD_BUILD_IDLE_CAT").format({"n": n_tools})
+	_overlay_btn.set_pressed_no_signal(_overlay_shown())
 	_tip.visible = false
 
 
@@ -789,15 +1010,18 @@ func _on_preview_changed(info: Dictionary) -> void:
 		_tip.visible = false
 		return
 	var tool := str(info.get("tool", ""))
-	var name_key: String = STRUCT_KEYS.get(tool, "TOOL_DEMOLISH")
+	var name_key: String = "TOOL_DEMOLISH" if tool == "demolish" else Catalog.name_key(tool)
 	if tool == "demolish" and str(info.get("structure", "")) == "command_post":
 		_tip_labels.name.text = tr("STRUCT_COMMAND_POST")
 	elif tool == "demolish" and str(info.get("structure", "")) != "":
-		_tip_labels.name.text = tr("TIP_DEMOLISH_X").format({"name": tr(STRUCT_KEYS.get(info.structure, "STRUCT_WALL"))})
+		_tip_labels.name.text = tr("TIP_DEMOLISH_X").format({"name": tr(Catalog.name_key(str(info.structure)))})
 	else:
 		_tip_labels.name.text = tr(name_key)
 	var count: int = info.get("count", 1)
 	_tip_labels.count.text = tr("TIP_CELLS").format({"n": count}) if tool == "wall" and count > 1 else ""
+	if info.has("size"):
+		var sz: Vector2i = info.size
+		_tip_labels.count.text = tr("TIP_SIZE").format({"w": sz.x, "h": sz.y})
 	var cost: int = info.get("cost", 0)
 	_tip_labels.cost_row.visible = tool != "demolish"
 	_tip_labels.cost.text = Settings.fmt_int(cost)
@@ -813,7 +1037,7 @@ func _on_preview_changed(info: Dictionary) -> void:
 	else:
 		_tip_labels.reason.visible = false
 	# Gates follow the wall they sit on, so R does nothing there: no rotate hint.
-	_tip_labels.keys.visible = tool in ["mg_nest", "generator"]
+	_tip_labels.keys.visible = tool in ["mg_nest", "generator"] or Catalog.is_multi(tool)
 	_tip.visible = true
 	_tip.reset_size()
 	_place_tip()
@@ -828,7 +1052,10 @@ func _place_tip() -> void:
 	var avoid: Array[Rect2] = [_build_plate.get_global_rect().grow(6)]
 	if _toast.visible:
 		avoid.append(_toast.get_global_rect().grow(6))
-	var offsets := [Vector2(22, 20), Vector2(22, -sz.y - 14), Vector2(-sz.x - 18, 20), Vector2(-sz.x - 18, -sz.y - 14)]
+	# Multi-cell ghosts are centred on the cursor: keep the tip clear of the footprint.
+	var k := 2.6 if build and Catalog.is_multi(build.tool) else 1.0
+	var offsets := [Vector2(22, 20) * k, Vector2(22 * k, -sz.y - 14 * k), Vector2(-sz.x - 18 * k, 20 * k),
+			Vector2(-sz.x - 18 * k, -sz.y - 14 * k)]
 	var best := Vector2.ZERO
 	for i in offsets.size():
 		var p: Vector2 = mouse + offsets[i]
@@ -867,7 +1094,7 @@ func _on_action_result(r: Dictionary) -> void:
 func _on_selection_changed(cell: Vector2i, info: Dictionary) -> void:
 	_sel.cell = cell
 	_sel.info = info
-	_sel.panel.visible = cell.x >= 0
+	_sel.panel.visible = cell.x >= 0 and not _base.visible
 	_refresh_selection()
 
 
@@ -881,11 +1108,11 @@ func _refresh_selection() -> void:
 		build.select(Vector2i(-1, -1))
 		return
 	_sel.info = info
-	_sel.art.texture = UIKit.icon_texture(STRUCT_ICONS.get(kind, "walls"), true)
-	_sel.name.text = tr(STRUCT_KEYS.get(kind, "STRUCT_WALL"))
+	_sel.art.texture = UIKit.icon_texture(Catalog.icon(kind), true)
+	_sel.name.text = tr(Catalog.name_key(kind))
 	_sel.grid.text = tr("SEL_GRID").format({"x": cell.x, "y": cell.y})
 	var powered: bool = info.get("powered", false)
-	var needs_power := kind in ["mg_nest", "gate", "pole"]
+	var needs_power := kind in ["mg_nest", "gate", "pole", "water_pump"]
 	if kind == "gate":
 		var open: bool = build.is_gate_open(cell, info)
 		_sel.status.text = tr("SEL_OPEN" if open else "SEL_CLOSED")
@@ -905,6 +1132,11 @@ func _refresh_selection() -> void:
 	var note_key := "SEL_NOTE_" + kind.to_upper()
 	var note := tr(note_key)
 	_sel.note.text = "" if note == note_key else note
+	var unmanned := _refresh_jobs(kind, info)
+	if unmanned and kind == "mg_nest":
+		_sel.status.text = tr("SEL_NO_GUNNER")
+		_sel.status.add_theme_color_override(&"font_color", T.DANGER)
+		_sel.note.text = tr("SEL_NO_GUNNER_NOTE")
 	_sel.note.visible = _sel.note.text != ""
 	_sel.auto.visible = kind == "gate"
 	_sel.gate.visible = kind == "gate"
@@ -915,6 +1147,42 @@ func _refresh_selection() -> void:
 	_sel.rotate.text = tr("SEL_ROTATE") + "   R"
 	_sel.demolish.visible = kind != "command_post"
 	_sel.demolish.text = tr("SEL_DEMOLISH")
+
+
+## Workers, output and stock rows for economy buildings. Returns true when the building
+## has job slots and nobody is working there.
+func _refresh_jobs(kind: String, info: Dictionary) -> bool:
+	var jobs: int = info.get("jobs", 0)
+	var filled: int = info.get("jobs_filled", 0)
+	_sel.jobs_row.visible = jobs > 0
+	if jobs > 0:
+		_sel.jobs.text = "%s / %s" % [Settings.fmt_int(filled), Settings.fmt_int(jobs)]
+		_sel.jobs.add_theme_color_override(&"font_color", T.DANGER if filled == 0 else (T.ACCENT if filled < jobs else T.TEXT))
+		var pips: HBoxContainer = _sel.pips
+		if pips.get_child_count() != jobs or int(pips.get_meta("filled", -1)) != filled:
+			for c in pips.get_children():
+				pips.remove_child(c)
+				c.queue_free()
+			for i in jobs:
+				pips.add_child(UIKit.icon("people", 16, T.OK if i < filled else Color(T.TEXT_MUTED, 0.45)))
+			pips.set_meta("filled", filled)
+		if kind != "mg_nest":
+			_sel.status.text = tr("SEL_UNSTAFFED" if filled == 0 else ("SEL_UNDERSTAFFED" if filled < jobs else "SEL_STAFFED"))
+			_sel.status.add_theme_color_override(&"font_color", T.DANGER if filled == 0 else (T.ACCENT if filled < jobs else T.OK))
+	var has_prod := info.has("production") and kind in ["field", "farmhouse", "hand_pump", "water_pump", "windmill", "generator"]
+	_sel.prod_row.visible = has_prod
+	if has_prod:
+		var v := Settings.fmt_float(float(info.production), 1)
+		var key := "SEL_RATE_KW" if kind in ["windmill", "generator"] else ("SEL_RATE_WATER" if kind in ["hand_pump", "water_pump"] else "SEL_RATE_FOOD")
+		_sel.prod.text = tr(key).format({"v": v})
+	var has_stored := info.has("stored") and kind in ["battery", "water_tower", "warehouse"]
+	_sel.stored_row.visible = has_stored
+	if has_stored:
+		var sv := Settings.fmt_float(float(info.stored), 0)
+		if info.has("capacity"):
+			sv = tr("SEL_STORED_OF").format({"v": sv, "cap": Settings.fmt_float(float(info.capacity), 0)})
+		_sel.stored.text = tr("SEL_STORED_KWH" if kind == "battery" else "SEL_STORED_UNITS").format({"v": sv})
+	return jobs > 0 and filled == 0
 
 
 func _on_gate_button() -> void:
@@ -958,8 +1226,8 @@ func _on_wall_breached(cell: Vector2i) -> void:
 func _on_structure_destroyed(kind: String, cell: Vector2i) -> void:
 	if kind in ["wall", "gate"]:
 		return  # covered by wall_breached
-	_alerts.push("intel", STRUCT_ICONS.get(kind, "horde"),
-			["ALERT_LOST_TITLE", {"name": [STRUCT_KEYS.get(kind, "STRUCT_WALL")]}],
+	_alerts.push("intel", Catalog.icon(kind),
+			["ALERT_LOST_TITLE", {"name": [Catalog.name_key(kind)]}],
 			["ALERT_LOST_BODY", {"x": cell.x, "y": cell.y}], [],
 			[["ALERT_SHOW"], func() -> void: _focus_cell(cell)], 8.0)
 
@@ -970,6 +1238,32 @@ func _on_out_of_ammo() -> void:
 
 func _on_out_of_fuel() -> void:
 	_alerts.push("danger", "fuel", ["ALERT_NO_FUEL_TITLE"], ["ALERT_NO_FUEL_BODY"], [], [], 12.0)
+
+
+func _on_survivor_arrived(p_name: String) -> void:
+	var st: Dictionary = world.call("get_state")
+	_alerts.push("info", "people", ["ALERT_ARRIVED_TITLE", {"name": p_name}],
+			["ALERT_ARRIVED_BODY", {"n": int(st.get("survivors", 0)), "cap": int(st.get("survivors_max_housing", 0))}],
+			[], [["BASE_TITLE"], func() -> void: open_base_panel()], 9.0)
+
+
+func _on_survivor_left(p_name: String, reason_key: String) -> void:
+	_alerts.push("intel", "people", ["ALERT_LEFT_TITLE", {"name": p_name}], [reason_key], [], [], 10.0)
+
+
+func _on_survivor_died(p_name: String, cause_key: String) -> void:
+	_alerts.push("danger", "people", ["ALERT_DIED_TITLE", {"name": p_name}], [cause_key], [], [], 12.0)
+
+
+func _on_shortage(resource: String) -> void:
+	var up := resource.to_upper()
+	var title: Array = ["ALERT_SHORTAGE_%s_TITLE" % up]
+	var body: Array = ["ALERT_SHORTAGE_%s_BODY" % up]
+	if tr(title[0]) == title[0]:
+		title = ["ALERT_SHORTAGE_TITLE", {"name": ["RES_" + up]}]
+		body = ["ALERT_SHORTAGE_BODY"]
+	var icon := resource if resource in ["food", "water", "ammo", "fuel", "materials", "power"] else "horde"
+	_alerts.push("danger", icon, title, body, [], [], 12.0)
 
 
 func _focus_cell(cell: Vector2i) -> void:
