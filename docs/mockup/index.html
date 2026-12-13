@@ -863,6 +863,7 @@ watchtower(OUT.x1, OUT.y1, {flood: true});
 sniperTower(KEEP.x0, KEEP.y0);
 const MG1 = mgNest(OUT.x0 + .9, 17, [-.92, -.38], 'nw');
 const MG2 = mgNest(19, OUT.y0 + .9, [-.38, -.92], 'ne');
+MG1.dir = [-.92, -.38]; MG2.dir = [-.38, -.92];   // barrels point this way; bullets stay inside the cone
 hq();
 tent(24.2, 17.4, 2.0); tent(24.2, 19.2, 2.0); tent(18.3, 22.6, 2.2);
 const GUN = howitzer(20.2, 24.2, [.48, -.88]);
@@ -1069,6 +1070,16 @@ function frame(now){
   render(t);
   if (!reduce) requestAnimationFrame(frame);
 }
+// nearest walker inside the gun's field of fire (±22° around the barrel)
+function inCone(mg, list, maxD){
+  const base = Math.atan2(mg.dir[1], mg.dir[0]); let best = null, bd = maxD*maxD;
+  for (const z of list){ if (z.dead) continue; const dx = z.x - mg.x, dy = z.y - mg.y, d = dx*dx + dy*dy;
+    let da = Math.abs(Math.atan2(dy, dx) - base); if (da > Math.PI) da = 2*Math.PI - da;
+    if (da < .38 && d < bd && rnd() < .6){ bd = d; best = z; } }
+  return best;
+}
+// a shot along the barrel with a little spread, used when no walker is in the cone
+function coneShot(mg, len){ const a = Math.atan2(mg.dir[1], mg.dir[0]) + R(-.1, .1); return [mg.x + Math.cos(a)*len, mg.y + Math.sin(a)*len, .3]; }
 function nearestTo(list, x, y, maxD){
   let best = null, bd = maxD*maxD;
   for (const z of list){ if (z.dead) continue; const d = (z.x - x)**2 + (z.y - y)**2; if (d < bd && rnd() < .5){ bd = d; best = z; } }
@@ -1091,13 +1102,13 @@ function update(t, dt){
   if (t > nextBurst && t > burstEnd){ burstEnd = t + R(1.1, 2.0); nextBurst = burstEnd + R(.5, 1.3); }
   if (t < burstEnd && t > nextShot){
     nextShot = t + .085;
-    const z = nearestTo(horde, MG1.x - 4, MG1.y - 2, 9);
-    if (z){ tracers.push({a: [MG1.mx, MG1.my, MG1.mz], b: [z.x, z.y, .35], t0: t, z}); }
+    const z = inCone(MG1, horde, 11);
+    tracers.push({a: [MG1.mx, MG1.my, MG1.mz], b: z ? [z.x, z.y, .35] : coneShot(MG1, R(6, 9)), t0: t, z});
     MG1.flash = t;
   }
   if (t > nextShot2){ nextShot2 = t + (rnd() < .3 ? R(.9, 2) : .11);
-    const z = nearestTo(horde, MG2.x - 1, MG2.y - 4, 9); if (z) tracers.push({a: [MG2.mx, MG2.my, MG2.mz], b: [z.x, z.y, .35], t0: t, z}); MG2.flash = t; }
-  for (let i = tracers.length - 1; i >= 0; i--){ const tr = tracers[i]; if (t - tr.t0 > .16){ if (rnd() < .22 && !tr.z.dead) tr.z.dead = 4; tracers.splice(i, 1); } }
+    const z = inCone(MG2, horde, 11); tracers.push({a: [MG2.mx, MG2.my, MG2.mz], b: z ? [z.x, z.y, .35] : coneShot(MG2, R(6, 9)), t0: t, z}); MG2.flash = t; }
+  for (let i = tracers.length - 1; i >= 0; i--){ const tr = tracers[i]; if (t - tr.t0 > .16){ if (tr.z && rnd() < .22 && !tr.z.dead) tr.z.dead = 4; tracers.splice(i, 1); } }
   // artillery
   if (t > nextGun){ gunFlash = t; nextGun = t + R(2.4, 3.4); }
   if (t > nextBoom){
@@ -1109,8 +1120,15 @@ function update(t, dt){
     nextBoom = t + (rnd() < .4 ? R(.15, .3) : R(.45, .9));
   }
   for (let i = booms.length - 1; i >= 0; i--) if (t - booms[i].t0 > 2.6) booms.splice(i, 1);
-  // smoke from the wreck
-  if (rnd() < .25) smoke.push({x: 6.6 + R(-.2, .2), y: 13 + R(-.2, .2), z: .9, t0: t, r: R(5, 8)});
+  // fires burn for a while, die down to smouldering, then (for the loop) flare up again; every fire trails black smoke
+  for (const f of fires){
+    if (f.ph === undefined){ f.ph = rnd()*60; f.base = f.s; }
+    const c = ((t + f.ph) % 60)/60;                       // 0..1 over a minute
+    f.heat = c < .55 ? 1 : c < .75 ? 1 - (c - .55)/.2 : c < .95 ? 0 : (c - .95)/.05;
+    f.s = f.base*Math.max(.05, f.heat);
+    const rate = .05 + .2*f.base*(.35 + f.heat);          // still smokes while smouldering
+    if (rnd() < rate) smoke.push({x: f.x + R(-.1, .1), y: f.y + R(-.1, .1), z: f.z + .3, t0: t, r: R(3, 6)*f.base, k: f.heat});
+  }
   for (let i = smoke.length - 1; i >= 0; i--) if (t - smoke[i].t0 > 7) smoke.splice(i, 1);
 }
 
@@ -1162,7 +1180,7 @@ function render(t){
     }
   }
   // smoke (lit by the scene)
-  for (const s of smoke){ const age = t - s.t0, p = P(s.x + age*.25, s.y - age*.12, s.z + age*.55); ctx.fillStyle = `rgba(70,70,72,${.32*(1 - age/7)})`; ctx.beginPath(); ctx.arc(p[0], p[1], s.r + age*5, 0, Math.PI*2); ctx.fill(); }
+  for (const s of smoke){ const age = t - s.t0, p = P(s.x + age*.25, s.y - age*.12, s.z + age*.55); ctx.fillStyle = `rgba(${18 + 30*(1 - (s.k ?? 1))},${17 + 30*(1 - (s.k ?? 1))},${19 + 30*(1 - (s.k ?? 1))},${.5*(1 - age/7)})`; ctx.beginPath(); ctx.arc(p[0], p[1], s.r + age*5, 0, Math.PI*2); ctx.fill(); }
   // explosion debris + smoke columns (before light so they read as dark shapes)
   for (const b of booms){
     const age = t - b.t0, p = P(b.x, b.y);
@@ -1237,6 +1255,7 @@ function render(t){
   for (const tw of towers){ if (tw.flood){ const L = P(tw.x + .45, tw.y + .45, tw.z); glow(ctx, L[0], L[1], 16, '255,210,150', .9); } }
   // fires
   for (const f of fires){
+    if ((f.heat ?? 1) < .06) continue;                    // burnt out: only smoke left
     const p = P(f.x, f.y, f.z), s = f.s;
     glow(ctx, p[0], p[1] - 4*s, 46*s, '255,120,40', .45*flick(f.y));
     for (let i = 0; i < 7; i++){

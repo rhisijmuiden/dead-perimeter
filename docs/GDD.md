@@ -45,6 +45,14 @@ This also explains where tanks come from: you don't build them, High Command del
   - **Water treatment plant**: water bonus
 - **Petrol stations** hold diesel and petrol: claim one and set up a **fuel run**: a truck drives back and forth automatically until it is empty.
 
+### 2.2 Visual detail rules
+
+Reinder cares about details; these are hard rules for art and VFX:
+- **Weapons fire where they point.** Muzzle direction, turret rotation and tracer direction always match; turrets rotate to the target before firing, with a field-of-fire cone.
+- **Fire burns for a while and then dies down.** Burning objects give off thick **black smoke** that drifts with the wind; fire goes out after a time based on fuel (a barrel shorter than a fuel depot), leaving a smouldering, smoking ruin and scorch marks.
+- Explosions throw debris and dust, leave craters; trees splinter and fall.
+- Lights cast real light at night (searchlights, fires, headlights, muzzle flash).
+
 ## 3. Core loop
 
 ```
@@ -245,6 +253,11 @@ Plus two **progress currencies**, not stored in warehouses: **Command Points** (
 
 - Power is a real network: producers and consumers connect via **power lines on pylons**, drawn like walls.
 - Every pylon has a reach; line segments can be cut by fire or breached zones.
+- **Two voltage levels:**
+  - **Distribution lines** (small wooden/steel poles): short reach, inside and around a base.
+  - **High-voltage lines** (large lattice pylons, research): long reach, carry big power between bases. A **substation** connects HV to a local grid.
+- **Linked grids:** separate grids (main base, outposts, captured sites) can be joined by HV lines into one regional grid that shares production and batteries, or kept apart on purpose (an isolated outpost stays up when the main grid fails). The grid overlay shows each grid and its links.
+- **Existing infrastructure:** the generated map has the remains of the old national grid: HV pylons, lines and substations, partly collapsed. Send engineers to **repair** them (materials + time, zone must be safe) instead of building new ones. A repaired HV corridor is the fastest way to bring a captured coal plant's power home.
 - Grid UI overlay shows supply vs. demand per network, and which buildings are unpowered.
 - **Sources**, in order of how you get them:
   - **Diesel generators**: delivered by High Command at the start. Reliable but loud, and they burn fuel.
@@ -252,7 +265,14 @@ Plus two **progress currencies**, not stored in warehouses: **Command Points** (
   - **Solar panels** → efficient solar (research): daytime only, silent.
   - **Battery banks** store surplus wind and solar power; bigger and more efficient tiers in research.
 - **Switchboard (automatic power management):** set the order in which sources are used, once, and the base runs itself. Default: wind + solar → batteries → generators. Generators only start when batteries are empty, there is no wind and it is night. Rules can be tweaked (e.g. "keep batteries above 20%", "never run generators at night because of noise", per-building priority so searchlights and pumps stay on first).
-- **Mid:** a **wind park** outside the inner ring, connected with pylons. **Late: capture the coal plant** and the **coal mine** that feeds it: a big point of interest on the map, overrun by the dead, cleared with a military operation. Massive power, massive noise. Long power lines connect it to your base.
+- **Mid:** a **wind park** outside the inner ring, connected with pylons. **Late: capture the coal plant** and the **coal mine** that feeds it: a big point of interest on the map, overrun by the dead, cleared with a military operation. Massive power, massive noise. HV lines carry it to your base and to other bases and outposts.
+
+### 9.2 Restoring the region
+
+Holding the coal plant is the start of the late game: you turn the lights back on for a whole area.
+- With enough power on the regional grid you can restart **regional utilities** found on the map: a **groundwater pumping station** (water for every connected base, replaces local pumps) and the **water treatment plant**.
+- Every base, outpost and site you connect counts as **restored territory**. Restored territory raises your Command Rank faster, attracts more survivors and unlocks bigger High Command operations.
+- The loop: capture a site → repair the HV corridor → power utilities → expand to the next area. Power lines are also a weak point: hordes and fire can cut them, so they need guarding.
 
 ## 10. Research tree (proposal)
 
@@ -282,7 +302,7 @@ Militia training → Barracks + soldiers → Armoury (auto resupply) → Radio r
 Field crops → Hand pump → Groundwater pump (powered) → Irrigation → Livestock → Greenhouse → Cold storage → Water tower
 
 **Power & Industry**
-Power lines and pylons → Small windmill → Solar panel → Battery bank → Switchboard automation → Large wind turbine → Efficient solar → Large battery bank → Fuel runs (petrol stations) → Coal plant operations (unlocks capture) → Coal mine operations → Small refinery → Silencers & noise control
+Power lines and poles → Small windmill → Solar panel → Battery bank → Switchboard automation → Large wind turbine → Efficient solar → Large battery bank → Fuel runs (petrol stations) → High-voltage pylons + substation → Grid repair (existing HV) → Coal plant operations (unlocks capture) → Coal mine operations → Regional utilities (pumping station, water treatment) → Small refinery → Silencers & noise control
 
 **Intelligence & Air**
 Radar station (vehicles) → Radar: people scan → Radar: dead scan → Radar range upgrades → Outpost kit → Camouflage netting → Helipad + hangar → Scout / attack / transport helicopters → Airstrike uplink → Runway and control tower (own air base)
