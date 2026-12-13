@@ -268,7 +268,7 @@ void Game::remove_structure(int idx, bool destroyed) {
 	++structures_version;
 	rebuild_power_nodes();
 	if (destroyed) {
-		if (k == Kind::Wall || k == Kind::Gate) {
+		if (k == Kind::Wall || k == Kind::Gate || (k == Kind::MgNest && s.on_wall)) {
 			rubble.push_back(c);
 			++walls_breached;
 			GameEvent e;
@@ -342,7 +342,7 @@ WallPreview Game::preview_wall_line(CellPos from, CellPos to) const {
 			break;
 		}
 		const Structure *s = structure_at(c);
-		if (s && (s->kind == Kind::Wall || s->kind == Kind::Gate)) {
+		if (s && (s->kind == Kind::Wall || s->kind == Kind::Gate || (s->kind == Kind::MgNest && s->on_wall))) {
 			continue; // already walled: free
 		}
 		p.cells.push_back(c);
@@ -401,7 +401,9 @@ PlaceCheck Game::can_place(const std::string &kind_name, CellPos cell, int rotat
 			r.reason = "ERR_NOT_BUILDABLE";
 			return r;
 		}
-		if (structure_at(cell)) {
+		const Structure *s = structure_at(cell);
+		// An MG tower may be mounted on a wall cell (the wall stays part of it).
+		if (s && !(k == Kind::MgNest && s->kind == Kind::Wall)) {
 			r.reason = "ERR_OCCUPIED";
 			return r;
 		}
@@ -420,16 +422,27 @@ bool Game::place(const std::string &kind_name, CellPos cell, int rotation) {
 	}
 	const Kind k = kind_from_name(kind_name);
 	materials -= kind_info(k).cost;
-	if (k == Kind::Gate) {
-		remove_structure(struct_at[static_cast<size_t>(cell_index(cell))], false);
+	float wall_hp = -1.0f;
+	if (k == Kind::Gate || k == Kind::MgNest) {
+		const int32_t wi = struct_at[static_cast<size_t>(cell_index(cell))];
+		if (wi >= 0) {
+			// Gate replaces the wall; an MG tower absorbs it (wall-mounted MG).
+			wall_hp = structures[static_cast<size_t>(wi)].hp;
+			remove_structure(wi, false);
+		}
 	}
 	const int idx = add_structure(k, cell, rotation);
 	Structure &s = structures[static_cast<size_t>(idx)];
+	if (k == Kind::MgNest && wall_hp >= 0.0f) {
+		s.on_wall = true;
+		s.max_hp += kind_info(Kind::Wall).hp;
+		s.hp += wall_hp;
+	}
 	if (k == Kind::Gate) {
 		// Gate runs along the wall: look at neighbouring wall cells.
 		auto wall = [&](int ox, int oy) {
 			const Structure *n = structure_at({ cell.x + ox, cell.y + oy });
-			return n && (n->kind == Kind::Wall || n->kind == Kind::Gate);
+			return n && (n->kind == Kind::Wall || n->kind == Kind::Gate || (n->kind == Kind::MgNest && n->on_wall));
 		};
 		if (wall(-1, 0) || wall(1, 0)) {
 			s.gate_yaw = yaw_of(1.0f, 0.0f);
@@ -455,7 +468,11 @@ bool Game::demolish(CellPos cell) {
 		return false;
 	}
 	materials += kind_info(s->kind).cost / 2;
+	const bool restore_wall = s->kind == Kind::MgNest && s->on_wall;
 	remove_structure(struct_at[static_cast<size_t>(cell_index(cell))], false);
+	if (restore_wall) {
+		add_structure(Kind::Wall, cell, 0); // the wall under a wall-mounted MG stays
+	}
 	return true;
 }
 

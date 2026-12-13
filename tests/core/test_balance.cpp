@@ -277,3 +277,57 @@ TEST_CASE("rotate_structure: MG nest only, free, barrel swings into the new arc 
 	CHECK(killed);
 	CHECK(std::fabs(wrap_angle(s.mg.yaw - s.mg.yaw_center)) <= MG_HALF_ARC + 1e-3f);
 }
+
+TEST_CASE("MG tower on a wall: absorbs the wall, keeps blocking, breaches when lost, demolish leaves the wall") {
+	Game g;
+	g.new_game(7);
+	g.materials = 10000;
+	const CellPos cp = g.command_post_cell();
+	const CellPos a{ cp.x - 3, cp.y - 8 }, b{ cp.x + 3, cp.y - 8 };
+	REQUIRE(g.build_wall_line(a, b) == 7);
+	const CellPos cell{ cp.x, cp.y - 8 };
+	const float wall_hp = g.structure_at(cell)->hp;
+
+	// Other kinds still refuse an occupied wall cell; the MG tower accepts it.
+	CHECK(g.can_place("generator", cell, 0).reason == "ERR_OCCUPIED");
+	CHECK(g.can_place("mg_nest", cell, 0).valid);
+	const int materials = g.materials;
+	REQUIRE(g.place("mg_nest", cell, 0));
+	CHECK(g.materials == materials - kind_info(Kind::MgNest).cost);
+	const Structure *s = g.structure_at(cell);
+	REQUIRE(s);
+	CHECK(s->kind == Kind::MgNest);
+	CHECK(s->on_wall);
+	CHECK(s->max_hp == doctest::Approx(kind_info(Kind::MgNest).hp + kind_info(Kind::Wall).hp));
+	CHECK(s->hp == doctest::Approx(kind_info(Kind::MgNest).hp + wall_hp));
+	// A second MG on the same cell is refused; dragging a wall over it is free there.
+	CHECK(g.can_place("mg_nest", cell, 0).reason == "ERR_OCCUPIED");
+	CHECK(g.preview_wall_line(a, b).cells.empty());
+
+	// Demolish refunds the MG and leaves the wall standing.
+	REQUIRE(g.demolish(cell));
+	REQUIRE(g.structure_at(cell));
+	CHECK(g.structure_at(cell)->kind == Kind::Wall);
+
+	// Destroyed on-wall MG counts as a breach: close the ring, weaken the MG, let a walker at it.
+	REQUIRE(g.place("mg_nest", cell, 4)); // facing inward so it does not shoot the walker
+	g.build_wall_line(b, { b.x, cp.y + 4 });
+	g.build_wall_line({ b.x, cp.y + 4 }, { a.x, cp.y + 4 });
+	g.build_wall_line({ a.x, cp.y + 4 }, a);
+	Structure &mg = g.structures[static_cast<size_t>(g.struct_at[static_cast<size_t>(g.cell_index(cell))])];
+	mg.hp = 1.0f;
+	const int breached = g.walls_breached;
+	const Vec2 c = cell_center(cell.x, cell.y - 3);
+	g.horde.spawn(c.x, c.y, 1.0f, 1u);
+	bool breach_event = false;
+	for (int i = 0; i < 30 * 30 && g.structure_at(cell); ++i) {
+		g.step(1.0f / 30.0f);
+		for (const GameEvent &e : g.events) {
+			breach_event = breach_event || (e.type == GameEvent::WallBreached && e.cell.x == cell.x && e.cell.y == cell.y);
+		}
+		g.events.clear();
+	}
+	CHECK(g.structure_at(cell) == nullptr);
+	CHECK(g.walls_breached == breached + 1);
+	CHECK(breach_event);
+}

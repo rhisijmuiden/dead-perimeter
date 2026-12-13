@@ -76,8 +76,10 @@ struct Structure {
 	bool gate_open = false;
 	float gate_t = 0.0f; // 0 closed .. 1 open (animated)
 	float gate_yaw = 0.0f; // direction the wall runs through the gate
-	// MG nest
+	// MG nest (shown as "MG tower"). on_wall: mounted on a wall cell; it keeps blocking that cell
+	// and losing it breaches the wall.
 	MgTurret mg;
+	bool on_wall = false;
 	// Generator
 	bool running = false;
 	// Auto repair: HP restored in the current repair run and materials already charged for it.
