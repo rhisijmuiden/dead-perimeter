@@ -407,6 +407,12 @@ func _build_selection_panel() -> void:
 	gate_btn.focus_mode = Control.FOCUS_NONE
 	gate_btn.pressed.connect(_on_gate_button)
 	actions.add_child(gate_btn)
+	var rot_btn := UIKit.button("", "ButtonPrimary", "rotate")
+	rot_btn.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+	rot_btn.focus_mode = Control.FOCUS_NONE
+	rot_btn.tooltip_text = "SEL_ROTATE_TOOLTIP"
+	rot_btn.pressed.connect(func() -> void: build.rotate_selected(1))
+	actions.add_child(rot_btn)
 	var demo := UIKit.button("", "", "demolish")
 	demo.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
 	demo.focus_mode = Control.FOCUS_NONE
@@ -414,7 +420,7 @@ func _build_selection_panel() -> void:
 	actions.add_child(demo)
 	v.add_child(actions)
 	_sel = {"panel": p, "art": art, "name": name, "grid": grid, "status": status, "hp": hp, "bar": bar,
-			"note": note, "auto": auto, "gate": gate_btn, "demolish": demo, "cell": Vector2i(-1, -1), "info": {}}
+			"note": note, "auto": auto, "gate": gate_btn, "rotate": rot_btn, "demolish": demo, "cell": Vector2i(-1, -1), "info": {}}
 
 
 # =============================================================================
@@ -847,6 +853,8 @@ func _refresh_selection() -> void:
 	if kind == "gate":
 		var open: bool = build.is_gate_open(cell, info)
 		_sel.gate.text = tr("SEL_CLOSE_GATE" if open else "SEL_OPEN_GATE") + "   G"
+	_sel.rotate.visible = kind == "mg_nest" and world.has_method("rotate_structure")
+	_sel.rotate.text = tr("SEL_ROTATE") + "   R"
 	_sel.demolish.visible = kind != "command_post"
 	_sel.demolish.text = tr("SEL_DEMOLISH")
 

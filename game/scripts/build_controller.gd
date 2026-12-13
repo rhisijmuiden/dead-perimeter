@@ -87,7 +87,11 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 			return
 	if event.is_action_pressed("place_rotate", true):
-		rotate_placement(-1 if Input.is_key_pressed(KEY_SHIFT) else 1)
+		var dir := -1 if Input.is_key_pressed(KEY_SHIFT) else 1
+		if tool == "" and selected.x >= 0:
+			rotate_selected(dir)
+		else:
+			rotate_placement(dir)
 	elif event.is_action_pressed("toggle_power_overlay"):
 		power_overlay = not power_overlay
 	elif event.is_action_pressed("toggle_gate"):
@@ -106,6 +110,24 @@ func _unhandled_input(event: InputEvent) -> void:
 		_on_primary_pressed()
 	elif event.is_action_released("build_primary"):
 		_on_primary_released()
+
+
+## Turns the selected MG nest one 45° step (free; DPWorld.rotate_structure). Returns success.
+func rotate_selected(dir := 1) -> bool:
+	if selected.x < 0 or not world.has_method("rotate_structure"):
+		return false
+	var info: Dictionary = world.call("get_cell_info", selected)
+	if str(info.get("structure", "")) != "mg_nest":
+		return false
+	var arc: Dictionary = world.call("get_mg_arc", selected)
+	if arc.is_empty():
+		return false
+	# yaw = -index * 45° (Godot rotation.y convention), so index = -yaw / 45°.
+	var current := posmod(roundi(-float(arc.get("yaw_center", 0.0)) / (PI / 4.0)), 8)
+	var ok: bool = world.call("rotate_structure", selected, posmod(current + dir, 8))
+	if ok:
+		action_result.emit({"ok": true, "key": "TOAST_ROTATED"})
+	return ok
 
 
 func toggle_gate(cell: Vector2i) -> bool:

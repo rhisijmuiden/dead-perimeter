@@ -121,16 +121,19 @@ SEL_GATE_AUTO,Close automatically at dusk,Automatisch sluiten bij schemer
 SEL_OPEN_GATE,Open gate,Poort openen
 SEL_CLOSE_GATE,Close gate,Poort sluiten
 SEL_DEMOLISH,Demolish,Slopen
+SEL_ROTATE,Rotate,Draaien
+SEL_ROTATE_TOOLTIP,"Turn the field of fire 45° (R, Shift+R back). Free.","Draai het vuurveld 45° (R, Shift+R terug). Kost niets."
+TOAST_ROTATED,Field of fire turned.,Vuurveld gedraaid.
 SEL_NOTE_WALL,Crowd barriers with barbed wire. The dead go for the weakest section.,Dranghekken met prikkeldraad. De doden zoeken het zwakste stuk op.
 SEL_NOTE_GATE,Motor opens and closes it when powered. G works it by hand.,Met stroom gaat hij met een motor open en dicht. Met G bedien je hem met de hand.
-SEL_NOTE_MG_NEST,"Fires within its 120° arc. With power, the searchlight doubles its hit rate at night.",Vuurt binnen een boog van 120°. Met stroom verdubbelt het zoeklicht 's nachts de trefkans.
+SEL_NOTE_MG_NEST,"Fires within its 120° arc. R turns it for free. With power, the searchlight doubles its hit rate at night.",Vuurt binnen een boog van 120°. Met R draai je hem gratis. Met stroom verdubbelt het zoeklicht 's nachts de trefkans.
 SEL_NOTE_GENERATOR,20 kW. Burns 4 L of fuel an hour while there is demand. Loud.,20 kW. Verbruikt 4 L brandstof per uur zolang er vraag is. Luid.
 SEL_NOTE_POLE,Carries power 12 m.,Draagt stroom 12 m ver.
 SEL_NOTE_COMMAND_POST,Lose this and the base falls.,"Valt deze, dan valt de basis."
 ALERT_DAWN_TITLE,Dawn. Day {n},Zonsopgang. Dag {n}
 ALERT_DAWN_BODY,The dead fall back. Repair the walls and expand.,De doden trekken zich terug. Herstel de muren en breid uit.
 ALERT_NIGHT_TITLE,Horde of {n} walkers inbound,Horde van {n} lopers op komst
-ALERT_NIGHT_BODY,Night {night}. They come in from the map edges.,Nacht {night}. Ze komen vanaf de randen van de kaart.
+ALERT_NIGHT_BODY,"Night {night}. They come out of the dark, group after group.",Nacht {night}. Ze komen groep na groep uit het donker.
 ALERT_WALKERS,Walkers,Lopers
 ALERT_BREACH_TITLE,Wall breached,Muur doorbroken
 ALERT_BREACH_BODY,Grid {x}-{y}. The dead are through the line.,Vak {x}-{y}. De doden zijn door de linie.

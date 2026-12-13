@@ -95,6 +95,10 @@ func cell_to_world(cell: Vector2i) -> Vector3:
 	return Vector3(cell.x * CELL + 1.0, 0.0, cell.y * CELL + 1.0)
 
 
+func get_command_post_cell() -> Vector2i:
+	return _cp
+
+
 func get_map_size() -> Vector2i:
 	return MAP
 
@@ -194,6 +198,19 @@ func toggle_gate(cell: Vector2i) -> bool:
 	return _structures[cell].open
 
 
+func rotate_structure(cell: Vector2i, rotation: int) -> bool:
+	if _structures.get(cell, {}).get("kind", "") != "mg_nest":
+		return false
+	_structures[cell].rot = posmod(rotation, 8)
+	var n: Node3D = _structures[cell].node
+	if n.get_child_count() > 0:
+		var barrel := n.get_child(0) as Node3D
+		var a: float = _structures[cell].rot * PI / 4.0
+		barrel.position = Vector3(0, 0.6, 0) + Vector3(sin(a), 0, -cos(a)) * 0.8
+		barrel.rotation.y = -a
+	return true
+
+
 func set_gate_auto(_enabled: bool) -> void:
 	pass
 
@@ -274,7 +291,8 @@ func get_state() -> Dictionary:
 		"materials": _materials,
 		"fuel": _fuel,
 		"ammo": _ammo,
-		"power_produced": 20.0 * _cells_of("generator").size() if gen_running else 0.0,
+		# Capacity online: 20 kW per generator while there is fuel (contract balance pass).
+		"power_produced": 20.0 * _cells_of("generator").size() if _fuel > 0.0 else 0.0,
 		"power_demand": demand,
 		"battery": 0.0,
 		"walls_breached": _walls_breached,

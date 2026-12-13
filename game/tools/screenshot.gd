@@ -25,7 +25,7 @@ func _process(_delta: float) -> bool:
 	_frame += 1
 	if _frame == 2 and _args.has("locale"):
 		root.get_node("Settings").set_locale(_args.locale)
-	if _frame == 20 and _args.get("demo", "") in ["night", "build", "hud"]:
+	if _frame == 20 and _args.get("demo", "") in ["night", "build", "hud", "day", "dusk", "fight"]:
 		_prepare(_args.demo)
 	if _frame == _target - 12:
 		_demo(_args.get("demo", ""))
@@ -45,6 +45,19 @@ func _prepare(kind: String) -> void:
 	if game == null or not game.has_node("UI/HUD"):
 		return
 	_build_demo_base(game)
+	var w: Node = game.world
+	if kind == "dusk":
+		w.skip_to_night()
+		w.debug_advance(float(_args.get("advance", "0.5")))
+		game._set_speed(1.0)
+	elif kind == "fight":
+		w.skip_to_night()
+		w.debug_advance(40.0)
+		w.debug_spawn_zombies(int(_args.get("count", "160")), 30.0, 55.0)
+		w.debug_advance(float(_args.get("advance", "6")))
+		game._set_speed(1.0)
+	elif kind == "day":
+		w.debug_advance(60.0)
 	if kind == "night":
 		game.world.skip_to_night()
 		if game.world.has_method("debug_advance"):
@@ -83,9 +96,10 @@ func _demo(kind: String) -> void:
 	var hud = game.get_node("UI/HUD")
 	var world = game.world
 	match kind:
-		"hud", "night":
+		"hud", "night", "fight":
 			var st: Dictionary = world.get_state()
-			hud._on_night_started(int(st.day), maxi(int(st.zombies_alive), 1))
+			if kind != "fight":
+				hud._on_night_started(int(st.day), maxi(int(st.zombies_alive), 1))
 			hud._on_structure_destroyed("pole", Vector2i(118, 131))
 			hud._on_wall_breached(Vector2i(118, 120))
 			game.build.power_overlay = true
