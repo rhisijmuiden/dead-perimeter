@@ -118,6 +118,8 @@ A fire mission needs a **spotter** that sees the target, plus a **communication 
 
 ### 5.1 Drone patrols (Drone Operator Room)
 
+> The drones themselves (types, patrol mode details, armed drones) belong to the air units doc. This section only covers how a patrol drone hands a horde to the artillery.
+
 - From the **Drone Operator Room** you send a drone to a point (one-off scouting) or give it a **patrol route**: draw a loop or pick an area, and it flies that route **24/7**. Batteries and returns to recharge are handled automatically; more drones per room via upgrades so a patrol never has a gap.
 - When a patrol drone **spots a horde** it automatically:
   1. **reports** it (alert in the HUD + radio message: size, direction, speed, distance to the base),
