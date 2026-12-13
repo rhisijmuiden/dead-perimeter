@@ -48,7 +48,7 @@ Commands (full list at the top of `driver.gd`):
 | Command | Does |
 |---|---|
 | `wait N` | advance N frames |
-| `key NAME` / `hold NAME FRAMES` | Godot key names: `1`..`5` build tools, `Escape`, `Space`, `F9` skip to night, `W` pan |
+| `key NAME` / `hold NAME FRAMES` | Godot key names: `1`..`5` build tools within the open category (Defence: 1 wall, 2 gate, 3 MG tower; `Tab` cycles to Power / Food & water / Base), `B` base panel, `Escape`, `Space`, `F9` skip to night, `W` pan |
 | `move X Y`, `click X Y [right]`, `drag X1 Y1 X2 Y2`, `wheel up\|down N` | mouse in 1920×1080 viewport pixels; `click` moves, waits 3 frames, then clicks |
 | `type TEXT` | types into the focused LineEdit (click it first) |
 | `cell CX CY` | screen pixel of a map cell centre, e.g. `cell 128 128` → `[960,530]` |
