@@ -1,0 +1,99 @@
+name: Build
+
+on:
+  push:
+    branches: [main, test]
+  pull_request:
+    branches: [main, test]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  GODOT_VERSION: "4.8"
+
+jobs:
+  linux-tests:
+    name: Core tests + extension (Linux)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install scons==4.10.1
+      - name: Core unit tests
+        run: scons core_tests && ./build/tests/core_tests
+      - name: Build extension
+        run: scons -j4 target=template_debug
+      - name: Smoke test in Godot (headless)
+        run: |
+          curl -fsSL -o godot.zip "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
+          unzip -q godot.zip
+          GODOT="./Godot_v${GODOT_VERSION}-stable_linux.x86_64"
+          $GODOT --headless --path game --import || true
+          if [ -f game/dev/smoke_test.gd ]; then $GODOT --headless --path game --script res://dev/smoke_test.gd; fi
+
+  windows:
+    name: Windows build
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install scons==4.10.1
+      - name: Core unit tests (MSVC)
+        run: |
+          scons core_tests
+          ./build/tests/core_tests.exe
+      - name: Build extension (debug + release)
+        run: |
+          scons -j4 platform=windows target=template_debug
+          scons -j4 platform=windows target=template_release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-extension
+          path: game/bin/*.dll
+          if-no-files-found: error
+
+  export:
+    name: Export Windows game
+    needs: [windows, linux-tests]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-extension
+          path: game/bin
+      - name: Install Godot + Windows export templates
+        run: |
+          curl -fsSL -o godot.zip "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
+          unzip -q godot.zip
+          curl -fsSL -o templates.tpz "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_export_templates.tpz"
+          TPL="$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable"
+          mkdir -p "$TPL"
+          unzip -q -j templates.tpz "templates/windows_release_x86_64.exe" "templates/windows_debug_x86_64.exe" "templates/version.txt" -d "$TPL"
+          rm templates.tpz
+      - name: Export
+        run: |
+          GODOT="./Godot_v${GODOT_VERSION}-stable_linux.x86_64"
+          mkdir -p export/DeadPerimeter
+          $GODOT --headless --path game --import || true
+          $GODOT --headless --path game --export-release "Windows Desktop" ../export/DeadPerimeter/DeadPerimeter.exe
+          cp VERSION export/DeadPerimeter/
+          ls -la export/DeadPerimeter
+          test -f export/DeadPerimeter/DeadPerimeter.exe
+      - name: Checksums
+        run: cd export/DeadPerimeter && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DeadPerimeter-windows-${{ github.sha }}
+          path: export/DeadPerimeter
+          if-no-files-found: error
