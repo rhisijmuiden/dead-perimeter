@@ -41,6 +41,7 @@ void DPWorld::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("toggle_gate", "cell"), &DPWorld::toggle_gate);
 	ClassDB::bind_method(D_METHOD("rotate_structure", "cell", "rotation"), &DPWorld::rotate_structure);
 	ClassDB::bind_method(D_METHOD("set_gate_auto", "enabled"), &DPWorld::set_gate_auto);
+	ClassDB::bind_method(D_METHOD("set_auto_repair", "enabled"), &DPWorld::set_auto_repair);
 	ClassDB::bind_method(D_METHOD("get_power_links"), &DPWorld::get_power_links);
 	ClassDB::bind_method(D_METHOD("get_mg_arc", "cell"), &DPWorld::get_mg_arc);
 	ClassDB::bind_method(D_METHOD("get_mg_arc_preview", "cell", "rotation"), &DPWorld::get_mg_arc_preview);
@@ -335,6 +336,7 @@ bool DPWorld::rotate_structure(const Vector2i &cell, int rotation) {
 }
 
 void DPWorld::set_gate_auto(bool enabled) { game_.set_gate_auto(enabled); }
+void DPWorld::set_auto_repair(bool enabled) { game_.set_auto_repair(enabled); }
 
 Vector3 DPWorld::attach_point(int structure_index) const {
 	const dp::Structure &s = game_.structures[static_cast<size_t>(structure_index)];
@@ -428,6 +430,7 @@ Dictionary DPWorld::get_state() const {
 	d["power_demand"] = static_cast<double>(game_.power_demand());
 	d["battery"] = 0.0;
 	d["walls_breached"] = game_.walls_breached;
+	d["repairing"] = game_.repairing();
 	d["game_over"] = game_.game_over;
 	return d;
 }

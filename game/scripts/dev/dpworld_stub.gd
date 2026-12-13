@@ -215,6 +215,10 @@ func set_gate_auto(_enabled: bool) -> void:
 	pass
 
 
+func set_auto_repair(_enabled: bool) -> void:
+	pass
+
+
 func get_power_links() -> Array:
 	var links := []
 	var gens := _cells_of("generator")
@@ -296,6 +300,7 @@ func get_state() -> Dictionary:
 		"power_demand": demand,
 		"battery": 0.0,
 		"walls_breached": _walls_breached,
+		"repairing": 0,
 		"game_over": _game_over,
 	}
 

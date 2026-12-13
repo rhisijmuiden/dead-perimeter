@@ -76,6 +76,7 @@ public:
 	bool toggle_gate(const Vector2i &cell);
 	bool rotate_structure(const Vector2i &cell, int rotation); // MG nest only, free
 	void set_gate_auto(bool enabled);
+	void set_auto_repair(bool enabled);
 	Array get_power_links() const;
 	Dictionary get_mg_arc(const Vector2i &cell) const;
 	Dictionary get_mg_arc_preview(const Vector2i &cell, int rotation) const;
