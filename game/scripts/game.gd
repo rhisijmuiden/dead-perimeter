@@ -1,0 +1,152 @@
+extends Node3D
+## Root of a match. Creates the world (C++ DPWorld, or the dev stub when the extension is
+## not built), wires the camera rig, build controller and HUD, and handles the global
+## keys: Esc (cancel / pause menu), Space (pause), F1-F3 (speed), F9 (skip to night).
+
+const STUB := "res://scripts/dev/dpworld_stub.gd"
+
+@onready var rig: Node3D = $CameraRig
+@onready var build: Node3D = $BuildController
+@onready var hud: Control = $UI/HUD
+@onready var pause_menu: Control = $UI/PauseMenu
+@onready var info_screen: Control = $UI/InfoScreen
+@onready var game_over_screen: Control = $UI/GameOver
+
+var world: Node3D
+var _speed := 1.0       # last non-zero speed, restored when unpausing
+var _paused := false
+var _menu_open := false
+
+
+func _ready() -> void:
+	world = _create_world()
+	world.name = "World"
+	add_child(world)
+	move_child(world, 0)
+
+	rig.setup(world)
+	build.setup(world, rig)
+	hud.setup(world, build, rig)
+	hud.pause_requested.connect(_open_pause_menu)
+	hud.speed_requested.connect(_set_speed)
+	if world.has_signal("game_over"):
+		world.connect("game_over", _on_game_over)
+
+	pause_menu.resume_requested.connect(_close_pause_menu)
+	pause_menu.info_requested.connect(func() -> void: info_screen.open())
+	pause_menu.main_menu_requested.connect(_to_main_menu)
+	pause_menu.quit_requested.connect(func() -> void: get_tree().quit())
+	info_screen.closed.connect(func() -> void:
+		if pause_menu.visible:
+			pause_menu._focus_first())
+	game_over_screen.restart_requested.connect(func() -> void: _start(Settings.current_seed))
+	game_over_screen.main_menu_requested.connect(_to_main_menu)
+
+	var seed := Settings.pending_seed
+	if seed < 0:
+		seed = randi() % 1000000
+	_start(seed)
+
+
+func _create_world() -> Node3D:
+	if ClassDB.class_exists("DPWorld") and not "--dp-stub" in OS.get_cmdline_user_args():
+		return ClassDB.instantiate("DPWorld")
+	push_warning("DPWorld extension not loaded; using the GDScript dev stub.")
+	return (load(STUB) as GDScript).new()
+
+
+func _start(seed: int) -> void:
+	Settings.current_seed = seed
+	game_over_screen.close()
+	hud.reset()
+	build.set_tool("")
+	build.select(Vector2i(-1, -1))
+	world.call("new_game", seed)
+	_paused = false
+	_speed = 1.0
+	world.call("set_time_scale", 1.0)
+	_focus_command_post()
+
+
+func _focus_command_post() -> void:
+	rig.focus_on(world.call("cell_to_world", find_command_post()), true)
+
+
+## The command post sits at the most open spot near the map centre. The contract has no
+## getter for it, so scan the centre for the "command_post" structure (once per game).
+func find_command_post() -> Vector2i:
+	var size: Vector2i = world.call("get_map_size")
+	var centre := Vector2i(size.x / 2, size.y / 2)
+	if world.has_method("get_command_post_cell"):
+		return world.call("get_command_post_cell")
+	for r in range(0, 40):
+		for y in range(centre.y - r, centre.y + r + 1):
+			for x in range(centre.x - r, centre.x + r + 1):
+				if maxi(absi(x - centre.x), absi(y - centre.y)) != r:
+					continue
+				var info: Dictionary = world.call("get_cell_info", Vector2i(x, y))
+				if str(info.get("structure", "")) == "command_post":
+					return Vector2i(x, y)
+	return centre
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if game_over_screen.visible:
+		return
+	if event.is_action_pressed("cancel"):
+		get_viewport().set_input_as_handled()
+		if info_screen.visible:
+			info_screen.close()
+		elif pause_menu.visible:
+			pause_menu.close()
+		elif not build.cancel():
+			_open_pause_menu()
+		return
+	if _menu_open:
+		return
+	if event.is_action_pressed("toggle_pause"):
+		_set_speed(_speed if _paused else 0.0)
+	elif event.is_action_pressed("speed_1"):
+		_set_speed(1.0)
+	elif event.is_action_pressed("speed_2"):
+		_set_speed(2.0)
+	elif event.is_action_pressed("speed_3"):
+		_set_speed(3.0)
+	elif event.is_action_pressed("skip_to_night"):
+		world.call("skip_to_night")
+
+
+func _set_speed(scale: float) -> void:
+	_paused = scale <= 0.0
+	if not _paused:
+		_speed = scale
+	world.call("set_time_scale", scale)
+
+
+func _open_pause_menu() -> void:
+	if _menu_open:
+		return
+	_menu_open = true
+	build.hud_blocking = true
+	world.call("set_time_scale", 0.0)
+	pause_menu.open()
+
+
+func _close_pause_menu() -> void:
+	_menu_open = false
+	build.hud_blocking = false
+	world.call("set_time_scale", 0.0 if _paused else _speed)
+
+
+func _on_game_over(reason_key: String) -> void:
+	build.set_tool("")
+	build.hud_blocking = true
+	world.call("set_time_scale", 0.0)
+	game_over_screen.show_result(reason_key, world.call("get_state"), Settings.current_seed)
+	game_over_screen.visibility_changed.connect(func() -> void:
+		if not game_over_screen.visible:
+			build.hud_blocking = false, CONNECT_ONE_SHOT)
+
+
+func _to_main_menu() -> void:
+	get_tree().change_scene_to_file("res://scenes/main_menu.tscn")
