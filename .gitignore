@@ -13,3 +13,4 @@ game/bin/*.dylib
 game/.godot/
 export/
 __pycache__/
+.claude/worktrees/
