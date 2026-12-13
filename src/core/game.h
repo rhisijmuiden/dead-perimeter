@@ -146,6 +146,7 @@ public:
 	uint32_t walls_hp_version = 0; // damage
 	uint32_t trees_version = 0;
 	uint32_t power_version = 0;
+	uint32_t flow_rebuilds = 0; // stats (tests/bench)
 
 	// For tests: force flow-field recompute now.
 	void rebuild_flow();

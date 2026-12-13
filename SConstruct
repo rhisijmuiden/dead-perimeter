@@ -48,3 +48,7 @@ test_env.Append(CPPPATH=["src/core/", "third_party/"])
 core_objs = [test_env.Object("build/tests/" + os.path.basename(str(s)).replace(".cpp", ""), s) for s in core_sources]
 tests = test_env.Program("build/tests/core_tests", Glob("tests/core/*.cpp") + core_objs)
 Alias("core_tests", tests)
+
+# Core benchmark (not part of the test run): scons core_bench && ./build/tests/core_bench [seconds]
+bench = test_env.Program("build/tests/core_bench", ["tests/bench/bench_sim.cpp"] + core_objs)
+Alias("core_bench", bench)

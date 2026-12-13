@@ -511,6 +511,7 @@ void Game::rebuild_flow() {
 		diag[i] = d;
 	}
 	flow.compute(terrain.w, terrain.h, cost, diag, goals);
+	++flow_rebuilds;
 	flow_dirty_ = false;
 	flow_hp_dirty_ = false;
 	flow_hp_timer_ = 0.0f;
