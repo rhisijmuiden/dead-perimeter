@@ -366,6 +366,12 @@ func _research(w: Node3D) -> void:
 	var info: Dictionary = w.get_cell_info(a)
 	_check(info["tier"] == 2 and info["max_hp"] == 180.0, "wall upgraded to tier 2 %s" % info)
 	print("upgrade done: %s" % info)
+	# Debug helper saturates instead of overflowing the materials int (SecPiet 3b).
+	for i in 3000:
+		w.debug_add_materials(999999)
+	w.debug_add_materials(2147483647)
+	var mats: int = w.get_state()["materials"]
+	_check(mats > 0 and mats <= 1000000, "debug_add_materials saturates (%d)" % mats)
 
 
 # First anchor (spiral out from `from`, at least `min_r` cells away) where `kind` can be placed.

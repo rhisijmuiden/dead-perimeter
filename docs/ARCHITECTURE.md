@@ -685,7 +685,7 @@ Numbers live in `src/core/game.h` (step 3b block); the research logic is in `src
   `mg_deck_height(on_wall, tier)` = max(1.9, top + 0.15) (tier 7: 5.2 m, the stand sits on the wall top), and
   tracers, arc preview, cable attach point and the gunner figure follow it. Research tent: olive army tent
   with awning, field table, lantern and antenna; doorway/windows/lantern glow and a warm light at night.
-- **Dev helpers (debug builds only, visual testing):** `debug_add_materials(amount)` (ignores the cap) and
+- **Dev helpers (debug builds only, visual testing):** `debug_add_materials(amount)` (ignores the cap; the total saturates at 1 000 000) and
   `debug_damage(cell, hp_fraction_lost)`.
 - **Dev helper (debug builds only):** `debug_complete_research(id)` completes a node and its prerequisites now,
   free (used by `game/dev/smoke_test.gd` to unlock `water_pump` / `battery`). Core: `Game::complete_research_now`,

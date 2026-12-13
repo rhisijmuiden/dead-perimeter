@@ -16,6 +16,7 @@ namespace {
 
 constexpr double DEBUG_ADVANCE_MAX_S = 720.0; // one day/night cycle at x1
 constexpr int DEBUG_SPAWN_MAX = 20000; // per call
+constexpr int DEBUG_MATERIALS_MAX = 1000000; // debug_add_materials: total materials never above this
 
 // Script strings are only turned into std::string when short enough to be an id (hostile input).
 std::string short_id(const String &s) {
@@ -799,8 +800,11 @@ void DPWorld::debug_complete_research(const String &id) {
 }
 
 void DPWorld::debug_add_materials(int amount) {
-	if (started_ && amount > 0 && amount < 1000000) {
-		game_.materials += amount; // visual testing only: ignores the warehouse cap
+	if (started_ && amount > 0) {
+		// Visual testing only: ignores the warehouse cap, but the total saturates (repeated calls
+		// must not overflow the int).
+		const int64_t total = static_cast<int64_t>(game_.materials) + std::min(amount, DEBUG_MATERIALS_MAX);
+		game_.materials = static_cast<int>(std::min<int64_t>(total, DEBUG_MATERIALS_MAX));
 	}
 }
 
