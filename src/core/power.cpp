@@ -92,6 +92,7 @@ std::vector<PowerLink> compute_power(std::vector<PowerNode> &nodes, float reach)
 	for (size_t i = 0; i < n; ++i) {
 		nodes[i].connected = false;
 		nodes[i].parent = -1;
+		nodes[i].grid = -1;
 		if (nodes[i].role == PowerRole::Generator && nodes[i].source_active) {
 			nodes[i].connected = true;
 			q.push_back(static_cast<int>(i));
@@ -123,6 +124,29 @@ std::vector<PowerLink> compute_power(std::vector<PowerNode> &nodes, float reach)
 				q.push_back(vi);
 			}
 		}
+	}
+
+	// Grid labels: flood fill over connected carriers within reach.
+	int grids = 0;
+	for (size_t i = 0; i < n; ++i) {
+		if (nodes[i].role == PowerRole::Consumer || !nodes[i].connected || nodes[i].grid >= 0) {
+			continue;
+		}
+		nodes[i].grid = grids;
+		q.push_back(static_cast<int>(i));
+		while (!q.empty()) {
+			const size_t u = static_cast<size_t>(q.front());
+			q.pop_front();
+			grid.near(nodes[u].x, nodes[u].y, cand);
+			for (int vi : cand) {
+				const size_t v = static_cast<size_t>(vi);
+				if (nodes[v].connected && nodes[v].grid < 0 && d2(u, v) <= r2) {
+					nodes[v].grid = grids;
+					q.push_back(vi);
+				}
+			}
+		}
+		++grids;
 	}
 
 	std::vector<PowerLink> links;
@@ -169,6 +193,7 @@ std::vector<PowerLink> compute_power(std::vector<PowerNode> &nodes, float reach)
 		if (best >= 0) {
 			nodes[c].connected = best_conn;
 			nodes[c].parent = best;
+			nodes[c].grid = best_conn ? nodes[static_cast<size_t>(best)].grid : -1;
 			links.push_back({ best, static_cast<int>(c), best_conn });
 		}
 	}

@@ -15,13 +15,32 @@ KindInfo kind_info(Kind k) {
 		case Kind::Gate:
 			return { 20, 150.0f, "gate" };
 		case Kind::MgNest:
-			return { 80, 200.0f, "mg_nest" };
+			return { 80, 200.0f, "mg_nest", 1, 1, 1, JobCat::Defence };
 		case Kind::Generator:
 			return { 60, 150.0f, "generator" };
 		case Kind::Pole:
 			return { 4, 40.0f, "pole" };
 		case Kind::CommandPost:
-			return { 0, 1500.0f, "command_post" };
+			return { 0, 1500.0f, "command_post", 2, 2 };
+		// Step 3a economy: cost, HP, name, footprint, job slots, category.
+		case Kind::Field:
+			return { 15, 60.0f, "field", 3, 3, 1, JobCat::Food };
+		case Kind::Farmhouse:
+			return { 60, 200.0f, "farmhouse", 2, 2, 2, JobCat::Food };
+		case Kind::HandPump:
+			return { 20, 80.0f, "hand_pump", 1, 1, 1, JobCat::Water };
+		case Kind::WaterPump:
+			return { 50, 120.0f, "water_pump", 1, 1, 1, JobCat::Water };
+		case Kind::Warehouse:
+			return { 80, 300.0f, "warehouse", 3, 2 };
+		case Kind::WaterTower:
+			return { 60, 200.0f, "water_tower", 2, 2 };
+		case Kind::Tent:
+			return { 25, 80.0f, "tent", 2, 2 };
+		case Kind::Windmill:
+			return { 70, 120.0f, "windmill" };
+		case Kind::Battery:
+			return { 60, 100.0f, "battery" };
 		default:
 			return { 0, 0.0f, "" };
 	}
@@ -43,7 +62,44 @@ Kind kind_from_name(const std::string &name) {
 	if (name == "pole") {
 		return Kind::Pole;
 	}
+	// Economy kinds by their contract name. command_post is not placeable, so it is skipped.
+	for (int k = static_cast<int>(Kind::Field); k < static_cast<int>(Kind::Count); ++k) {
+		if (name == kind_info(static_cast<Kind>(k)).name) {
+			return static_cast<Kind>(k);
+		}
+	}
 	return Kind::None;
+}
+
+const char *job_cat_name(JobCat c) {
+	switch (c) {
+		case JobCat::Food:
+			return "food";
+		case JobCat::Water:
+			return "water";
+		case JobCat::Defence:
+			return "defence";
+		case JobCat::Repair:
+			return "repair";
+		default:
+			return "";
+	}
+}
+
+JobCat job_cat_from_name(const std::string &name) {
+	for (JobCat c : { JobCat::Food, JobCat::Water, JobCat::Defence, JobCat::Repair }) {
+		if (name == job_cat_name(c)) {
+			return c;
+		}
+	}
+	return JobCat::None;
+}
+
+void footprint(Kind k, int rotation, int &w, int &h) {
+	const KindInfo ki = kind_info(k);
+	const bool turned = (normalize_rotation(rotation) / 2) % 2 == 1; // 90 or 270 degrees
+	w = turned ? ki.h : ki.w;
+	h = turned ? ki.w : ki.h;
 }
 
 const char *terrain_name(Terrain t) {
@@ -75,10 +131,42 @@ bool blocks_movement(Kind k, const Structure &s) {
 			return true;
 		case Kind::Gate:
 			return !(s.gate_open && s.gate_t > 0.9f);
+		// Economy buildings block like walls (attacked when in the way); fields are walked over (trampled).
+		case Kind::Farmhouse:
+		case Kind::HandPump:
+		case Kind::WaterPump:
+		case Kind::Warehouse:
+		case Kind::WaterTower:
+		case Kind::Tent:
+		case Kind::Windmill:
+		case Kind::Battery:
+			return true;
 		default:
 			return false;
 	}
 }
+
+// Structures whose flow-field cost follows their HP band (walls and everything that blocks like one).
+bool has_hp_cost(Kind k) {
+	switch (k) {
+		case Kind::Wall:
+		case Kind::Gate:
+		case Kind::MgNest:
+		case Kind::Farmhouse:
+		case Kind::HandPump:
+		case Kind::WaterPump:
+		case Kind::Warehouse:
+		case Kind::WaterTower:
+		case Kind::Tent:
+		case Kind::Windmill:
+		case Kind::Battery:
+			return true;
+		default:
+			return false;
+	}
+}
+
+bool is_storage(Kind k) { return k == Kind::Warehouse || k == Kind::WaterTower; }
 
 float terrain_cost(Terrain t) {
 	switch (t) {
@@ -133,6 +221,7 @@ void Game::new_game(uint64_t p_seed) {
 	wanderer_times_.clear();
 	horde_groups_.clear();
 	place_command_post();
+	reset_economy();
 	// A few wanderers for the rest of day 1.
 	const int n = rng_.range_i(2, 6);
 	for (int i = 0; i < n; ++i) {
@@ -223,6 +312,7 @@ int Game::add_structure(Kind k, CellPos c, int rotation) {
 	s.x = c.x;
 	s.y = c.y;
 	s.rotation = normalize_rotation(rotation);
+	footprint(k, s.rotation, s.w, s.h);
 	s.max_hp = kind_info(k).hp;
 	s.hp = s.max_hp;
 	if (k == Kind::MgNest) {
@@ -243,12 +333,19 @@ int Game::add_structure(Kind k, CellPos c, int rotation) {
 	} else {
 		structures[static_cast<size_t>(idx)] = s;
 	}
-	struct_at[static_cast<size_t>(cell_index(c))] = idx;
-	if (terrain.clear_trees(c.x, c.y)) {
-		++trees_version;
+	// Every footprint cell points at the structure (callers checked the footprint is on the map).
+	for (int oy = 0; oy < s.h; ++oy) {
+		for (int ox = 0; ox < s.w; ++ox) {
+			const CellPos fc{ c.x + ox, c.y + oy };
+			struct_at[static_cast<size_t>(cell_index(fc))] = idx;
+			if (terrain.clear_trees(fc.x, fc.y)) {
+				++trees_version;
+			}
+			rubble.erase(std::remove(rubble.begin(), rubble.end(), fc), rubble.end());
+		}
 	}
-	rubble.erase(std::remove(rubble.begin(), rubble.end(), c), rubble.end());
 	flow_dirty_ = true;
+	jobs_dirty_ = true;
 	++structures_version;
 	rebuild_power_nodes(); // so get_power_links() is right immediately, even while paused
 	return idx;
@@ -263,10 +360,16 @@ void Game::remove_structure(int idx, bool destroyed) {
 		}
 	}
 	const CellPos c = s.cell();
+	structure_lost_crew(idx, destroyed);
 	s.kind = Kind::None;
+	s.jobs_filled = 0;
 	flow_dirty_ = true;
+	jobs_dirty_ = true;
 	++structures_version;
 	rebuild_power_nodes();
+	if (is_storage(k)) {
+		clamp_to_caps(); // excess is lost
+	}
 	if (destroyed) {
 		if (k == Kind::Wall || k == Kind::Gate || (k == Kind::MgNest && s.on_wall)) {
 			rubble.push_back(c);
@@ -301,7 +404,7 @@ void Game::damage_structure(int idx, float dmg) {
 	s.hp -= dmg;
 	++walls_hp_version;
 	// Only walls, gates and MG nests have an HP-dependent flow cost (see rebuild_flow).
-	if ((s.kind == Kind::Wall || s.kind == Kind::Gate || s.kind == Kind::MgNest) && hp_band(s.hp, s.max_hp) != band) {
+	if (has_hp_cost(s.kind) && hp_band(s.hp, s.max_hp) != band) {
 		flow_hp_dirty_ = true;
 	}
 	if (s.hp <= 0.0f) {
@@ -373,7 +476,6 @@ int Game::build_wall_line(CellPos from, CellPos to) {
 }
 
 PlaceCheck Game::can_place(const std::string &kind_name, CellPos cell, int rotation) const {
-	(void)rotation;
 	PlaceCheck r;
 	const Kind k = kind_from_name(kind_name);
 	if (game_over) {
@@ -396,16 +498,31 @@ PlaceCheck Game::can_place(const std::string &kind_name, CellPos cell, int rotat
 			return r;
 		}
 	} else {
-		const Terrain t = terrain.at(cell.x, cell.y);
-		if (t == Terrain::Water || t == Terrain::House) {
-			r.reason = "ERR_NOT_BUILDABLE";
-			return r;
-		}
-		const Structure *s = structure_at(cell);
-		// An MG tower may be mounted on a wall cell (the wall stays part of it).
-		if (s && !(k == Kind::MgNest && s->kind == Kind::Wall)) {
-			r.reason = "ERR_OCCUPIED";
-			return r;
+		int fw = 1, fh = 1;
+		footprint(k, rotation, fw, fh);
+		if (fw * fh > 1) {
+			// Multi-cell: `cell` is the top-left (min x, min y) of the rotated footprint; every cell
+			// must be on the map, buildable and free. Anchor is in bounds, so no overflow below.
+			for (int oy = 0; oy < fh; ++oy) {
+				for (int ox = 0; ox < fw; ++ox) {
+					if (!cell_buildable({ cell.x + ox, cell.y + oy })) {
+						r.reason = "ERR_FOOTPRINT_BLOCKED";
+						return r;
+					}
+				}
+			}
+		} else {
+			const Terrain t = terrain.at(cell.x, cell.y);
+			if (t == Terrain::Water || t == Terrain::House) {
+				r.reason = "ERR_NOT_BUILDABLE";
+				return r;
+			}
+			const Structure *s = structure_at(cell);
+			// An MG tower may be mounted on a wall cell (the wall stays part of it).
+			if (s && !(k == Kind::MgNest && s->kind == Kind::Wall)) {
+				r.reason = "ERR_OCCUPIED";
+				return r;
+			}
 		}
 	}
 	if (materials < r.cost) {
@@ -459,6 +576,7 @@ bool Game::place(const std::string &kind_name, CellPos cell, int rotation) {
 	if (!clock.is_night()) {
 		construction_ = 1.0f;
 	}
+	ensure_jobs();
 	return true;
 }
 
@@ -467,12 +585,15 @@ bool Game::demolish(CellPos cell) {
 	if (!s || s->kind == Kind::CommandPost || game_over) {
 		return false;
 	}
-	materials += kind_info(s->kind).cost / 2;
+	const int refund = kind_info(s->kind).cost / 2;
 	const bool restore_wall = s->kind == Kind::MgNest && s->on_wall;
+	const CellPos origin = s->cell(); // any footprint cell demolishes the whole structure
 	remove_structure(struct_at[static_cast<size_t>(cell_index(cell))], false);
 	if (restore_wall) {
-		add_structure(Kind::Wall, cell, 0); // the wall under a wall-mounted MG stays
+		add_structure(Kind::Wall, origin, 0); // the wall under a wall-mounted MG stays
 	}
+	add_materials_capped(refund); // after the removal: a demolished warehouse lowers the cap first
+	ensure_jobs();
 	return true;
 }
 
@@ -567,6 +688,10 @@ void Game::rebuild_flow() {
 					goals.push_back({ static_cast<int>(i), 15.0f });
 					break;
 				default:
+					if (blocks_movement(s.kind, s)) { // economy buildings: like a wall of their HP
+						c = wall_cost(s);
+						d = 1;
+					}
 					break;
 			}
 		}
@@ -593,15 +718,18 @@ void Game::rebuild_power_nodes() {
 	for (size_t i = 0; i < structures.size(); ++i) {
 		const Structure &s = structures[i];
 		PowerNode n;
-		const Vec2 p = cell_center(s.x, s.y);
+		const Vec2 p = s.center();
 		n.x = p.x;
 		n.y = p.y;
 		if (s.kind == Kind::Generator) {
 			n.role = PowerRole::Generator;
 			n.source_active = fuel > 0.0f;
+		} else if (s.kind == Kind::Windmill || s.kind == Kind::Battery) {
+			n.role = PowerRole::Generator; // sources: carry power like a generator
+			n.source_active = true;
 		} else if (s.kind == Kind::Pole) {
 			n.role = PowerRole::Pole;
-		} else if (s.kind == Kind::MgNest || s.kind == Kind::Gate) {
+		} else if (s.kind == Kind::MgNest || s.kind == Kind::Gate || s.kind == Kind::WaterPump) {
 			n.role = PowerRole::Consumer;
 		} else {
 			continue;
@@ -610,74 +738,192 @@ void Game::rebuild_power_nodes() {
 		power_node_struct.push_back(static_cast<int32_t>(i));
 	}
 	power_links = compute_power(power_nodes);
+	for (Structure &s : structures) {
+		s.grid = -1;
+	}
 	for (size_t k = 0; k < power_nodes.size(); ++k) {
-		structures[static_cast<size_t>(power_node_struct[k])].connected = power_nodes[k].connected;
+		Structure &s = structures[static_cast<size_t>(power_node_struct[k])];
+		s.connected = power_nodes[k].connected;
+		s.grid = power_nodes[k].grid;
 	}
 	power_dirty_ = false;
 	++power_version;
 }
 
+// Switchboard, per connected grid (docs/ARCHITECTURE.md "Step 3a contract", power upgrade):
+// wind first, then batteries, then generators. Generators only start when the grid's batteries are
+// below gen_threshold (or it has none) and wind is short; with quiet_nights they never run at night.
+// Wind surplus charges the batteries (efficiency 0.9). Consumers are served greedily in structure order.
 void Game::update_power(float game_hours) {
 	if (power_dirty_) {
 		rebuild_power_nodes();
 	}
 	const bool night = clock.is_night();
-	float demand = 0.0f;
-	int gens = 0;
+	const bool has_fuel = fuel > 0.0f;
+	const bool gens_allowed = has_fuel && !(quiet_nights_ && night);
+	int ngrids = 0;
+	for (const PowerNode &n : power_nodes) {
+		ngrids = std::max(ngrids, n.grid + 1);
+	}
+	struct Grid {
+		float demand = 0.0f, wind = 0.0f, e = 0.0f, cap = 0.0f;
+		int gens = 0;
+		bool use_gen = false;
+		float left = 0.0f; // kW still to hand out this step
+		float battery_kw = 0.0f; // kW the batteries can give this step
+		float used = 0.0f;
+	};
+	// TODO(DevPiet): small per-step allocation; keep it as a member if grids get many.
+	std::vector<Grid> grids(static_cast<size_t>(ngrids));
+	const float wind_out = WINDMILL_KW * std::pow(clampf(wind_, 0.0f, 1.0f), 1.5f);
+	auto need_of = [&](const Structure &s) {
+		switch (s.kind) {
+			case Kind::MgNest:
+				return night ? SEARCHLIGHT_KW : 0.0f;
+			case Kind::Gate:
+				return GATE_MOTOR_KW;
+			case Kind::WaterPump:
+				return s.jobs_filled > 0 ? WATER_PUMP_KW : 0.0f; // only draws while staffed
+			default:
+				return 0.0f;
+		}
+	};
 	for (Structure &s : structures) {
-		if (!s.connected) {
+		if (!s.connected || s.grid < 0 || s.grid >= ngrids) {
 			continue;
 		}
-		if (s.kind == Kind::MgNest && night) {
-			demand += SEARCHLIGHT_KW;
-		} else if (s.kind == Kind::Gate) {
-			demand += GATE_MOTOR_KW;
-		} else if (s.kind == Kind::Generator) {
-			++gens;
+		Grid &g = grids[static_cast<size_t>(s.grid)];
+		switch (s.kind) {
+			case Kind::Generator:
+				g.gens += has_fuel ? 1 : 0;
+				break;
+			case Kind::Windmill:
+				g.wind += wind_out;
+				s.production = wind_out;
+				break;
+			case Kind::Battery:
+				g.e += s.charge;
+				g.cap += BATTERY_KWH;
+				break;
+			default:
+				g.demand += need_of(s);
+				break;
 		}
 	}
-	const bool has_fuel = fuel > 0.0f;
-	const float capacity = has_fuel ? GENERATOR_KW * static_cast<float>(gens) : 0.0f;
-	const bool run = has_fuel && demand > 0.0f && gens > 0;
-	bool run_changed = false;
+	float demand = 0.0f, capacity = 0.0f, wind_total = 0.0f;
+	for (Grid &g : grids) {
+		demand += g.demand;
+		wind_total += g.wind;
+		const bool low = g.cap <= 0.0f || g.e < gen_threshold_ * g.cap;
+		g.use_gen = gens_allowed && g.gens > 0 && g.demand > g.wind && low;
+		g.battery_kw = (g.e > 0.0f && game_hours > 0.0f) ? g.e / game_hours : (g.e > 0.0f ? 1e9f : 0.0f);
+		g.left = g.wind + (g.use_gen ? GENERATOR_KW * static_cast<float>(g.gens) : 0.0f) + g.battery_kw;
+		capacity += gens_allowed ? GENERATOR_KW * static_cast<float>(g.gens) : 0.0f;
+	}
+	// Serve consumers.
+	float unmet = 0.0f;
 	for (Structure &s : structures) {
-		if (s.kind == Kind::Generator) {
-			const bool r = run && s.connected;
+		if (s.kind != Kind::MgNest && s.kind != Kind::Gate && s.kind != Kind::WaterPump) {
+			continue;
+		}
+		const float need = need_of(s);
+		bool ok = false;
+		if (s.connected && s.grid >= 0 && s.grid < ngrids) {
+			Grid &g = grids[static_cast<size_t>(s.grid)];
+			// A consumer with no draw right now (searchlight by day) counts as powered when its grid has
+			// any supply, so the UI does not flicker it to "unpowered" at dawn.
+			ok = need > 0.0f ? g.left >= need : g.left > 0.0f;
+			if (ok) {
+				g.left -= need;
+				g.used += need;
+			}
+		}
+		if (!ok) {
+			unmet += need;
+		}
+		s.powered = ok;
+	}
+	// Energy flows: wind -> batteries -> generators, surplus wind charges.
+	bool run_changed = false, links_changed = false;
+	int running_total = 0;
+	float fuel_gens = 0.0f;
+	wind_kw_ = generator_kw_ = battery_kw_ = 0.0f;
+	battery_kwh_ = battery_cap_ = 0.0f;
+	std::vector<uint8_t> grid_running(static_cast<size_t>(ngrids), 0);
+	for (size_t gi = 0; gi < grids.size(); ++gi) {
+		Grid &g = grids[gi];
+		const float from_wind = std::min(g.used, g.wind);
+		float rest = g.used - from_wind;
+		float from_gen = 0.0f;
+		if (g.use_gen) {
+			from_gen = std::min(rest, GENERATOR_KW * static_cast<float>(g.gens));
+			rest -= from_gen;
+		}
+		const float from_bat = rest; // whatever is left came from the batteries
+		g.e = std::max(0.0f, g.e - from_bat * game_hours);
+		const float surplus = g.wind - from_wind;
+		float charged = 0.0f;
+		if (surplus > 0.0f && g.cap > 0.0f) {
+			const float room = g.cap - g.e;
+			charged = std::min(room, surplus * BATTERY_EFFICIENCY * game_hours);
+			g.e += charged;
+		}
+		wind_kw_ += from_wind + (game_hours > 0.0f ? charged / BATTERY_EFFICIENCY / game_hours : 0.0f);
+		generator_kw_ += from_gen;
+		battery_kw_ += from_bat - (game_hours > 0.0f ? charged / game_hours : 0.0f);
+		battery_kwh_ += g.e;
+		battery_cap_ += g.cap;
+		if (g.use_gen && g.used > 0.0f) {
+			grid_running[gi] = 1;
+			// Load sharing: burn for as many generators as the draw needs (at least one).
+			fuel_gens += static_cast<float>(std::max(1, std::min(g.gens, static_cast<int>(std::ceil(from_gen / GENERATOR_KW - 1e-4f)))));
+		}
+	}
+	// Battery charge back onto the battery structures (same fill level across a grid).
+	for (Structure &s : structures) {
+		if (s.kind == Kind::Battery) {
+			const bool in = s.connected && s.grid >= 0 && s.grid < ngrids;
+			if (in) {
+				const Grid &g = grids[static_cast<size_t>(s.grid)];
+				s.charge = g.cap > 0.0f ? g.e / g.cap * BATTERY_KWH : 0.0f;
+			}
+			s.production = s.charge;
+		} else if (s.kind == Kind::Generator) {
+			const bool r = s.connected && s.grid >= 0 && s.grid < ngrids && grid_running[static_cast<size_t>(s.grid)] && has_fuel;
 			if (r != s.running) {
 				run_changed = true;
 			}
 			s.running = r;
+			s.production = r ? GENERATOR_KW : 0.0f;
+			running_total += r ? 1 : 0;
 		}
 	}
+	// Power line glow follows whether the grid delivered anything.
+	for (PowerLink &l : power_links) {
+		const int ga = power_nodes[static_cast<size_t>(l.a)].grid;
+		bool p = false;
+		if (ga >= 0 && ga < ngrids && power_nodes[static_cast<size_t>(l.a)].connected && power_nodes[static_cast<size_t>(l.b)].connected) {
+			const Grid &g = grids[static_cast<size_t>(ga)];
+			p = g.wind > 0.0f || g.e > 0.0f || (g.gens > 0 && gens_allowed);
+		}
+		if (p != l.powered) {
+			l.powered = p;
+			links_changed = true;
+		}
+	}
+	generators_running_ = running_total;
 	if (run_changed) {
 		flow_dirty_ = true; // running generators attract harder
+	}
+	if (run_changed || links_changed) {
 		++power_version;
 	}
-	// Greedy allocation in structure order.
-	float left = run ? capacity : 0.0f;
-	for (Structure &s : structures) {
-		if (s.kind != Kind::MgNest && s.kind != Kind::Gate) {
-			continue;
-		}
-		const float need = s.kind == Kind::Gate ? GATE_MOTOR_KW : (night ? SEARCHLIGHT_KW : 0.0f);
-		const bool ok = s.connected && run && left >= need;
-		s.powered = ok;
-		if (ok) {
-			left -= need;
-		}
-	}
 	power_demand_ = demand;
-	power_produced_ = capacity; // generator capacity online (connected, fuelled), not the draw
-	if (run) {
-		// Load sharing: the demand is split over the running generators, and the grid burns fuel
-		// for as many generators as the demand needs (ceil(demand / 20 kW)), not for every
-		// connected one. One generator still burns 4 L/h whenever there is demand.
-		int running = 0;
-		for (const Structure &s : structures) {
-			running += s.kind == Kind::Generator && s.running ? 1 : 0;
-		}
-		const int needed = std::min(running, static_cast<int>(std::ceil(demand / GENERATOR_KW - 1e-4f)));
-		fuel -= GENERATOR_L_PER_HOUR * static_cast<float>(std::max(needed, 1)) * game_hours;
+	// Wind output plus generator capacity online (connected, fuelled, allowed to run), not the draw.
+	power_produced_ = wind_total + capacity;
+	base_powered_ = power_produced_ + battery_kwh_ > 0.0f && unmet <= 1e-4f;
+	if (fuel_gens > 0.0f) {
+		fuel -= GENERATOR_L_PER_HOUR * fuel_gens * game_hours;
 		if (fuel <= 0.0f) {
 			fuel = 0.0f;
 			power_dirty_ = true;
@@ -935,6 +1181,11 @@ void Game::update_horde(float dt) {
 		horde.y[i] = ny;
 		horde.heading[i] = yaw_of(dx, dy);
 		horde.anim[i] += step * 2.2f;
+		// Walkers trample fields they cross (fields do not block).
+		const int32_t fi = struct_at[static_cast<size_t>(cell_of(nx, ny))];
+		if (fi >= 0 && structures[static_cast<size_t>(fi)].kind == Kind::Field) {
+			damage_structure(fi, FIELD_TRAMPLE_DPS * dt);
+		}
 	}
 
 	// Separation, then undo pushes into blocked cells.
@@ -1014,7 +1265,17 @@ bool Game::zombie_near(float px, float py, float radius) const {
 
 void Game::update_repair(float dt) {
 	repairing_ = 0;
-	if (!auto_repair_) {
+	// Repair crew: one cell at once per survivor on it, slowed by low morale but at least 1 while
+	// anyone is assigned.
+	int crew = 0;
+	for (const Survivor &sv : survivors) {
+		crew += sv.cat == JobCat::Repair ? 1 : 0;
+	}
+	int max_cells = crew;
+	if (crew > 0 && work_speed() < 1.0f) {
+		max_cells = std::max(1, static_cast<int>(std::floor(static_cast<float>(crew) * work_speed())));
+	}
+	if (!auto_repair_ || max_cells <= 0) {
 		repair_targets_.clear();
 		return;
 	}
@@ -1041,9 +1302,12 @@ void Game::update_repair(float dt) {
 			return a.first < b.first;
 		});
 		repair_targets_.clear();
-		for (size_t i = 0; i < cands.size() && i < static_cast<size_t>(REPAIR_MAX_CELLS); ++i) {
+		for (size_t i = 0; i < cands.size() && i < static_cast<size_t>(max_cells); ++i) {
 			repair_targets_.push_back(cands[i].second);
 		}
+	}
+	if (repair_targets_.size() > static_cast<size_t>(max_cells)) {
+		repair_targets_.resize(static_cast<size_t>(max_cells)); // crew shrank since the scan
 	}
 	for (const CellPos &c : repair_targets_) {
 		const int32_t idx = struct_at[static_cast<size_t>(cell_index(c))];
@@ -1072,7 +1336,7 @@ void Game::update_repair(float dt) {
 			s.repair_hp = 0.0f;
 			s.repair_paid = 0;
 		}
-		if ((s.kind == Kind::Wall || s.kind == Kind::Gate || s.kind == Kind::MgNest) && hp_band(s.hp, s.max_hp) != band) {
+		if (has_hp_cost(s.kind) && hp_band(s.hp, s.max_hp) != band) {
 			flow_hp_dirty_ = true;
 		}
 		++walls_hp_version;
@@ -1085,6 +1349,7 @@ void Game::update_repair(float dt) {
 
 void Game::on_dusk() {
 	walls_breached = 0;
+	last_breaches_ = 0;
 	if (gate_auto_) {
 		for (Structure &s : structures) {
 			if (s.kind == Kind::Gate && s.powered && s.gate_open) {
@@ -1106,6 +1371,7 @@ void Game::on_dusk() {
 }
 
 void Game::on_dawn() {
+	economy_dawn();
 	wanderer_times_.clear();
 	const int n = rng_.range_i(2, 6);
 	for (int i = 0; i < n; ++i) {
@@ -1158,7 +1424,9 @@ void Game::substep(float dt) {
 		release_horde_groups(dt);
 	}
 
+	ensure_jobs();
 	update_power(game_hours);
+	update_economy(dt, game_hours);
 
 	if (flow_hp_dirty_) {
 		flow_hp_timer_ += dt;
@@ -1181,6 +1449,14 @@ void Game::substep(float dt) {
 	for (size_t i = 0; i < structures.size(); ++i) {
 		Structure &s = structures[i];
 		if (s.kind != Kind::MgNest) {
+			continue;
+		}
+		// An unmanned MG tower does not fire (and does not track).
+		if (s.jobs_filled <= 0) {
+			s.mg.target = -1;
+			s.mg.fire_acc = 0.0f;
+			s.mg.firing = std::max(0.0f, s.mg.firing - dt * 0.5f);
+			s.mg.flash = 0.0f;
 			continue;
 		}
 		// After rotate_structure the barrel may sit outside its new arc: slew it back first
@@ -1214,12 +1490,14 @@ void Game::substep(float dt) {
 }
 
 std::vector<NoiseSourceInfo> Game::noise_sources() const {
-	float gen = 0.0f, mg = 0.0f;
+	float gen = 0.0f, mg = 0.0f, wind = 0.0f;
 	for (const Structure &s : structures) {
 		if (s.kind == Kind::Generator && s.running) {
 			gen += NOISE_GENERATOR;
 		} else if (s.kind == Kind::MgNest) {
 			mg += NOISE_MG * s.mg.firing;
+		} else if (s.kind == Kind::Windmill && s.production > 0.0f) {
+			wind += NOISE_WINDMILL;
 		}
 	}
 	std::vector<NoiseSourceInfo> out;
@@ -1228,6 +1506,9 @@ std::vector<NoiseSourceInfo> Game::noise_sources() const {
 	}
 	if (mg > 0.0f) {
 		out.push_back({ "mg_nest", mg });
+	}
+	if (wind > 0.0f) {
+		out.push_back({ "windmill", wind });
 	}
 	if (construction_ > 0.0f && !clock.is_night()) {
 		out.push_back({ "construction", NOISE_CONSTRUCTION * construction_ });
