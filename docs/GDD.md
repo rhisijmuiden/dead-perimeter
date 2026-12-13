@@ -37,6 +37,12 @@ This also explains where tanks come from: you don't build them, High Command del
 - **You choose where to build your base.** There is no fixed start spot: you arrive by convoy and pick a location.
 - **The dead cannot swim.** Water is a natural wall. A river with one bridge makes that bridge your only entry point: build a defence line with a fence and a big gate at your end of the bridge. Hills slow the dead down and give towers extra range.
 - **Buildings on the map** (houses, barns, petrol stations) can be scavenged, demolished for materials, or taken over and fortified.
+- **Capturable sites** (decided 2026-12-13): several per map, each overrun by the dead and cleared with a military operation. Each gives a lasting bonus once held:
+  - **Coal plant + coal mine** (the biggest): massive power, massive noise
+  - **Military depot**: ammo and CP bonus, cheaper requisitions
+  - **Hospital**: survivors heal faster, more survivor arrivals
+  - **Farmstead / grain silo**: food bonus
+  - **Water treatment plant**: water bonus
 - **Petrol stations** hold diesel and petrol: claim one and set up a **fuel run**: a truck drives back and forth automatically until it is empty.
 
 ## 3. Core loop
@@ -332,5 +338,4 @@ Every setting can be changed on the *New Game* screen; presets (Relaxed, Standar
 
 ## 14. Open questions for Reinder
 
-- Should the coal plant be a single scripted mid-game goal, or one of several capturable sites (also a military depot, a hospital)? Proposal: several sites, coal plant is the biggest.
 - Permadeath per save, or allow loading? Proposal: normal saving, optional "Ironman" toggle.
