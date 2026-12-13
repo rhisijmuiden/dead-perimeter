@@ -26,20 +26,29 @@ namespace godot {
 // Barrel axis height above the nest ground (turret pivot 1.0 + barrel 0.15). Tracers start here.
 constexpr float MG_BARREL_HEIGHT = 1.15f;
 
-// A MultiMesh written through one float buffer per update.
+// A MultiMesh written through one float buffer per update. The buffer only grows (doubling), so
+// steady-state frames do no allocation; only visible_instance_count changes with the count.
+// Per-frame batches can use two buffers in turn (`double_buffer`), so writing this frame never
+// hits copy-on-write on an array the rendering server may still hold from the previous frame.
 struct MMBatch {
 	MultiMeshInstance3D *inst = nullptr;
 	Ref<MultiMesh> mm;
-	PackedFloat32Array buf;
+	PackedFloat32Array bufs[2];
+	int cur = 0;
 	int capacity = 0;
 	int count = 0;
+	int visible = -1; // last visible_instance_count sent
 	bool colors = false;
+	bool double_buffer = false;
 
-	void init(Node3D *parent, const Ref<Mesh> &mesh, bool use_colors, bool cast_shadows = true);
+	void init(Node3D *parent, const Ref<Mesh> &mesh, bool use_colors, bool cast_shadows = true, int reserve = 0,
+			bool per_frame = false);
 	int stride() const { return colors ? 16 : 12; }
 	// Starts a new frame of `n` instances; returns write pointer.
 	float *begin(int n);
 	void end();
+	// Changes one instance colour in place (no full buffer upload). Keeps the CPU copy in sync.
+	void set_color(int index, const Color &c);
 };
 
 class DPWorld : public Node3D {
@@ -57,6 +66,7 @@ public:
 	Vector2i world_to_cell(const Vector3 &pos) const;
 	Vector3 cell_to_world(const Vector2i &cell) const;
 	Vector2i get_map_size() const;
+	Vector2i get_command_post_cell() const; // top-left cell of the 2x2 command post
 	Dictionary get_cell_info(const Vector2i &cell) const;
 	Dictionary preview_wall_line(const Vector2i &from, const Vector2i &to) const;
 	int build_wall_line(const Vector2i &from, const Vector2i &to);
@@ -75,6 +85,10 @@ public:
 
 	// Dev helper (smoke test): run the simulation for `seconds` game seconds right now.
 	void debug_advance(double seconds);
+	// Dev helpers (game/dev/render_bench.gd): spawn `count` zombies on a ring around the command post,
+	// and render counters {sync_usec, wall_rebuilds, wall_color_updates, pole_lamps_lit}.
+	int debug_spawn_zombies(int count, double min_radius, double max_radius);
+	Dictionary debug_render_stats() const;
 
 protected:
 	static void _bind_methods();
@@ -119,6 +133,17 @@ private:
 	std::vector<StructVisual> visuals_;
 	std::vector<Tracer> tracers_;
 	uint32_t seen_structures_ = 0xFFFFFFFFu, seen_walls_hp_ = 0xFFFFFFFFu, seen_trees_ = 0xFFFFFFFFu, seen_power_ = 0xFFFFFFFFu;
+	// Wall panel instances per wall structure (built by rebuild_walls), so damage only recolours.
+	struct WallPanels {
+		int structure = -1;
+		int first = 0; // first panel instance
+		int count = 0;
+		int shade = -1; // quantised damage level last written
+	};
+	std::vector<WallPanels> wall_panel_ranges_;
+	// Dev counters (debug_render_stats).
+	uint64_t stat_sync_usec_ = 0;
+	uint32_t stat_wall_rebuilds_ = 0, stat_wall_color_updates_ = 0, stat_pole_lamps_ = 0;
 
 	// Shared materials
 	Ref<StandardMaterial3D> m_vcol_, m_olive_, m_dark_metal_, m_sandbag_, m_concrete_, m_muzzle_, m_tracer_, m_smoke_, m_wire_, m_cable_, m_wood_;
@@ -139,6 +164,7 @@ private:
 	void build_houses();
 	void rebuild_trees();
 	void rebuild_walls();
+	void update_wall_colors();
 	void rebuild_power_lines();
 	void rebuild_structure_visuals();
 	StructVisual make_visual(int index);

@@ -2,9 +2,13 @@
 # Run: godot --headless --path game --script res://dev/smoke_test.gd
 # Builds a small walled base via the public API, skips to night, simulates it and
 # exits non-zero if the night did not behave (no horde, no kills, no noise, no wall damage).
+# Balance (docs/ARCHITECTURE.md "Contract changes"): the south-west of the ring is not covered by
+# the two MG nests, so the night horde may breach it and even take the command post. Game over is
+# only allowed with GAME_OVER_COMMAND_POST_LOST; losing the generator alone must not end the game.
 extends SceneTree
 
 var _signals := {}
+var _destroyed: Array[String] = []
 var _errors: Array[String] = []
 
 
@@ -30,7 +34,9 @@ func _run() -> void:
 	w.connect("day_started", func(_day): _count("day_started"))
 	w.connect("night_started", func(_night, _size): _count("night_started"))
 	w.connect("wall_breached", func(_cell): _count("wall_breached"))
-	w.connect("structure_destroyed", func(_kind, _cell): _count("structure_destroyed"))
+	w.connect("structure_destroyed", func(kind, _cell):
+		_count("structure_destroyed")
+		_destroyed.append(str(kind)))
 	w.connect("out_of_ammo", func(): _count("out_of_ammo"))
 	w.connect("out_of_fuel", func(): _count("out_of_fuel"))
 	w.connect("game_over", func(reason): _count("game_over:" + str(reason)))
@@ -77,6 +83,11 @@ func _run() -> void:
 	var links: Array = w.get_power_links()
 	print("power links: ", links.size())
 	_check(links.size() >= 3, "power links")
+	_check(w.get_command_post_cell() == cp, "get_command_post_cell %s" % w.get_command_post_cell())
+	var gate_info: Dictionary = w.get_cell_info(Vector2i(cp.x, y0))
+	_check(gate_info.has("open") and gate_info["open"] == false, "new gate starts closed %s" % gate_info)
+	_check(w.toggle_gate(Vector2i(cp.x, y0)) and w.get_cell_info(Vector2i(cp.x, y0))["open"], "gate opens")
+	w.toggle_gate(Vector2i(cp.x, y0))
 
 	w.debug_advance(5.0)
 	var day_state: Dictionary = w.get_state()
@@ -95,18 +106,23 @@ func _run() -> void:
 			break
 	var night1: Dictionary = w.get_state()
 	print("night 1 done: ", _fmt(night1))
+	_check(night1["power_produced"] == 20.0 or night1["game_over"] or _destroyed.has("generator"),
+		"power_produced reports generator capacity (got %s)" % night1["power_produced"])
 
-	# Night 2 without guns: the dead must reach and damage the walls.
-	_check(w.demolish(Vector2i(cp.x, cp.y - 4)), "demolish mg N")
-	_check(w.demolish(Vector2i(cp.x + 4, cp.y + 4)), "demolish mg SE")
-	w.skip_to_night()
-	for i in range(240):
-		w.debug_advance(1.0)
-		var s: Dictionary = w.get_state()
-		if i % 30 == 0:
-			print("n2 t=%3ds " % i, _fmt(s))
-		if s["game_over"] or not s["is_night"] or s["walls_breached"] > 0:
-			break
+	# Night 2 without guns (if the base survived night 1): the dead must reach and damage the walls.
+	if not night1["game_over"]:
+		_check(w.demolish(Vector2i(cp.x, cp.y - 4)), "demolish mg N")
+		_check(w.demolish(Vector2i(cp.x + 4, cp.y + 4)), "demolish mg SE")
+		w.skip_to_night()
+		for i in range(240):
+			w.debug_advance(1.0)
+			var s: Dictionary = w.get_state()
+			if i % 30 == 0:
+				print("n2 t=%3ds " % i, _fmt(s))
+			if s["game_over"] or not s["is_night"] or s["walls_breached"] > 0:
+				break
+	else:
+		print("base fell on night 1 (expected with the open south-west); skipping night 2")
 	for y in range(y0, y1 + 1):
 		for x in range(x0, x1 + 1):
 			var info: Dictionary = w.get_cell_info(Vector2i(x, y))
@@ -121,6 +137,12 @@ func _run() -> void:
 	_check(night1["ammo"] < 3000, "ammo was used")
 	_check(max_noise > 20.0, "noise rose (max %.1f)" % max_noise)
 	_check(wall_damage or st["walls_breached"] > 0 or _signals.has("wall_breached"), "walls took damage")
+	# Game over only through the command post; a lost generator is just a structure_destroyed.
+	_check(not _signals.has("game_over:GAME_OVER_OVERRUN"), "no GAME_OVER_OVERRUN any more")
+	if st["game_over"]:
+		_check(_signals.has("game_over:GAME_OVER_COMMAND_POST_LOST"), "game over reason is the command post")
+		_check(_destroyed.has("command_post"), "command post destroyed before game over")
+	print("destroyed: ", _destroyed)
 
 	if _errors.is_empty():
 		print("SMOKE TEST OK")

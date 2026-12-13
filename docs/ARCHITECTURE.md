@@ -154,3 +154,33 @@ Small deviations/clarifications made while implementing `DPWorld`. UI code can r
   closed. A generator only runs (noise, fuel) when it has fuel **and** connected demand; without demand it is silent.
   Power links: generator/pole pairs within 12 m plus each consumer to its nearest pole/generator.
 - **Dev helper:** `debug_advance(seconds: float)` runs the simulation immediately (used by `game/dev/smoke_test.gd`).
+
+## Contract changes (C++ side, balance + performance pass)
+
+Prototype numbers requested by ProjectPiet; these replace the values in "Gameplay rules" above where they differ.
+
+- **Game over only when the command post is destroyed** (500 HP). The dead attack the generator and the command
+  post like any wall (they no longer end the game on contact). A destroyed generator is a normal
+  `structure_destroyed("generator", cell)`. `game_over` is now only emitted with `GAME_OVER_COMMAND_POST_LOST`;
+  **`GAME_OVER_OVERRUN` is no longer emitted** (the key can stay in `strings.csv`, it is unused).
+- **Zombie damage:** 1.5 HP/s per attacking zombie (was 5) against walls, gates, MG nests, generators and the
+  command post. Wall tier 1 stays 100 HP.
+- **MG hit chance:** 25 % (was 35 %), still ×2 at night with a powered searchlight.
+- **Night horde:** 4–6 groups on an arc of 160° around the command post (random direction), each group
+  90–140 m out. The groups are released one after another over 45 s from dusk, so `zombies_alive` grows during
+  the first minute of the night and the dead arrive over roughly 60–110 s (measured first-to-last arrival within
+  30 m of the command post, seeds 1–10: 59–109 s). `night_started(night, horde_size)` still reports the full size.
+- **Flow field and wall HP:** the path cost of a wall/gate/MG nest uses its HP rounded up to a quarter of max HP
+  (4 bands), so the horde re-plans when a section drops a band, not on every hit (rebuilds still batched ≤ 3 s).
+- **Fuel load sharing:** the grid burns 4 L/in-game-hour per generator *needed* for the demand
+  (`ceil(demand / 20 kW)`), not per connected generator. One generator still burns 4 L/h whenever there is demand.
+- **`get_state().power_produced`** = generator capacity online: 20 kW per connected generator while there is
+  fuel (was: power used). `power_demand` is still the draw.
+- **`get_cell_info`** adds `open: bool` (true for a gate whose commanded state is open; flips to false when
+  auto-close shuts it).
+- **New method `get_command_post_cell() -> Vector2i`**: top-left cell of the 2×2 command post (`(-1,-1)` before
+  `new_game`).
+- **Pole lamps:** at most 16 pole `OmniLight3D`s are lit at once, no shadows, range 9 m, distance fade from 90 m.
+  Idle MG muzzle lights are hidden instead of energy 0.
+- **Dev helpers** (for `game/dev/`, not for UI): `debug_spawn_zombies(count, min_radius, max_radius) -> int`,
+  `debug_render_stats() -> Dictionary`.

@@ -12,6 +12,7 @@
 #include <godot_cpp/classes/prism_mesh.hpp>
 #include <godot_cpp/classes/quad_mesh.hpp>
 #include <godot_cpp/classes/sphere_mesh.hpp>
+#include <godot_cpp/classes/time.hpp>
 #include <godot_cpp/classes/torus_mesh.hpp>
 #include <godot_cpp/variant/packed_color_array.hpp>
 #include <godot_cpp/variant/packed_int32_array.hpp>
@@ -160,17 +161,24 @@ MeshInstance3D *add_mesh(Node3D *parent, const Ref<Mesh> &mesh, const Vector3 &p
 	return mi;
 }
 
+// Pole lamps lit at the same time (each is an OmniLight3D; see make_visual).
+constexpr int POLE_LAMPS_MAX = 16;
+
 const AABB MAP_AABB(Vector3(-10, -20, -10), Vector3(dp::MAP_W *dp::CELL + 20, 80, dp::MAP_H *dp::CELL + 20));
 
 } // namespace
 
 // ---------------------------------------------------------------- MMBatch
 
-void MMBatch::init(Node3D *parent, const Ref<Mesh> &mesh, bool use_colors, bool cast_shadows) {
+void MMBatch::init(Node3D *parent, const Ref<Mesh> &mesh, bool use_colors, bool cast_shadows, int reserve, bool per_frame) {
 	colors = use_colors;
 	capacity = 0;
 	count = 0;
-	buf = PackedFloat32Array();
+	visible = -1;
+	cur = 0;
+	double_buffer = per_frame;
+	bufs[0] = PackedFloat32Array();
+	bufs[1] = PackedFloat32Array();
 	mm.instantiate();
 	mm->set_transform_format(MultiMesh::TRANSFORM_3D);
 	mm->set_use_colors(use_colors);
@@ -180,13 +188,25 @@ void MMBatch::init(Node3D *parent, const Ref<Mesh> &mesh, bool use_colors, bool 
 	inst->set_custom_aabb(MAP_AABB);
 	inst->set_cast_shadows_setting(cast_shadows ? GeometryInstance3D::SHADOW_CASTING_SETTING_ON : GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
 	parent->add_child(inst);
+	if (reserve > 0) {
+		begin(reserve);
+		count = 0;
+	}
 }
 
 float *MMBatch::begin(int n) {
+	if (double_buffer) {
+		cur ^= 1;
+	}
+	PackedFloat32Array &buf = bufs[cur];
 	if (n > capacity) {
 		capacity = std::max(std::max(n, capacity * 2), 64);
 		mm->set_instance_count(capacity);
-		buf.resize(static_cast<int64_t>(capacity) * stride());
+		visible = -1;
+	}
+	const int64_t size = static_cast<int64_t>(capacity) * stride();
+	if (buf.size() != size) {
+		buf.resize(size); // only after growth (or the first use of the second buffer)
 	}
 	count = n;
 	return buf.ptrw();
@@ -196,8 +216,23 @@ void MMBatch::end() {
 	if (capacity == 0) {
 		return;
 	}
-	mm->set_buffer(buf);
-	mm->set_visible_instance_count(count);
+	mm->set_buffer(bufs[cur]);
+	if (visible != count) {
+		mm->set_visible_instance_count(count);
+		visible = count;
+	}
+}
+
+void MMBatch::set_color(int index, const Color &c) {
+	if (!colors || index < 0 || index >= count) {
+		return;
+	}
+	mm->set_instance_color(index, c);
+	float *p = bufs[cur].ptrw() + static_cast<int64_t>(index) * 16;
+	p[12] = c.r;
+	p[13] = c.g;
+	p[14] = c.b;
+	p[15] = c.a;
 }
 
 // ---------------------------------------------------------------- setup
@@ -296,7 +331,8 @@ void DPWorld::build_static_world() {
 	body->set_radial_segments(8);
 	body->set_rings(2);
 	body->set_material(vcol);
-	zombies_.init(content_, body, true);
+	zombies_.init(content_, body, true, true, 2048, true); // GDD target: 2,000 visible
+	tracers_mm_.double_buffer = true;
 }
 
 void DPWorld::build_terrain_mesh() {
@@ -481,8 +517,24 @@ void DPWorld::rebuild_trees() {
 	tree_trunks_.end();
 }
 
+namespace {
+// Wall damage tint is quantised so a wall under attack is recoloured a few dozen times over its
+// life, not every frame.
+constexpr int WALL_SHADES = 32;
+int wall_shade(const dp::Structure &s) {
+	const float dmg = 1.0f - std::clamp(s.hp / s.max_hp, 0.0f, 1.0f);
+	return static_cast<int>(std::lround(dmg * static_cast<float>(WALL_SHADES)));
+}
+Color wall_color(int shade) {
+	return C_BARRIER.lerp(C_DAMAGE, static_cast<float>(shade) / static_cast<float>(WALL_SHADES));
+}
+} // namespace
+
+// Full rebuild of wall geometry: only when structures are added/removed. Damage goes through
+// update_wall_colors(), which touches just the panels of walls whose tint changed.
 void DPWorld::rebuild_walls() {
-	// TODO(DevPiet): rebuilds every wall instance whenever any wall takes damage (every frame under attack).
+	++stat_wall_rebuilds_;
+	wall_panel_ranges_.clear();
 	struct Seg {
 		Vector3 mid;
 		float yaw;
@@ -495,13 +547,17 @@ void DPWorld::rebuild_walls() {
 		const dp::Structure *s = game_.structure_at({ x, y });
 		return s && (s->kind == dp::Kind::Wall || s->kind == dp::Kind::Gate);
 	};
-	for (const dp::Structure &s : game_.structures) {
+	for (size_t si = 0; si < game_.structures.size(); ++si) {
+		const dp::Structure &s = game_.structures[si];
 		if (s.kind != dp::Kind::Wall) {
 			continue;
 		}
 		const dp::Vec2 c = dp::cell_center(s.x, s.y);
-		const float dmg = 1.0f - std::clamp(s.hp / s.max_hp, 0.0f, 1.0f);
-		const Color col = C_BARRIER.lerp(C_DAMAGE, dmg);
+		WallPanels range;
+		range.structure = static_cast<int>(si);
+		range.first = static_cast<int>(segs.size());
+		range.shade = wall_shade(s);
+		const Color col = wall_color(range.shade);
 		posts.push_back(world_pos(c.x, c.y, 0.62f));
 		bool any = false;
 		static const int DX[8] = { 1, -1, 0, 0, 1, 1, -1, -1 };
@@ -532,6 +588,8 @@ void DPWorld::rebuild_walls() {
 			sg.col = col;
 			segs.push_back(sg);
 		}
+		range.count = static_cast<int>(segs.size()) - range.first;
+		wall_panel_ranges_.push_back(range);
 	}
 	float *pp = wall_panels_.begin(static_cast<int>(segs.size()));
 	float *wp = wall_wire_.begin(static_cast<int>(segs.size()));
@@ -564,6 +622,25 @@ void DPWorld::rebuild_walls() {
 		}
 	}
 	rubble_.end();
+}
+
+void DPWorld::update_wall_colors() {
+	for (WallPanels &r : wall_panel_ranges_) {
+		const dp::Structure &s = game_.structures[static_cast<size_t>(r.structure)];
+		if (s.kind != dp::Kind::Wall) {
+			continue; // destroyed: a structures_version bump rebuilds the layout this frame
+		}
+		const int shade = wall_shade(s);
+		if (shade == r.shade) {
+			continue;
+		}
+		r.shade = shade;
+		const Color col = wall_color(shade);
+		for (int k = 0; k < r.count; ++k) {
+			wall_panels_.set_color(r.first + k, col);
+		}
+		++stat_wall_color_updates_;
+	}
 }
 
 void DPWorld::rebuild_power_lines() {
@@ -640,7 +717,9 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 			v.flash_light = memnew(OmniLight3D);
 			v.flash_light->set_color(C_MUZZLE);
 			v.flash_light->set_param(Light3D::PARAM_RANGE, 7.0f);
-			v.flash_light->set_param(Light3D::PARAM_ENERGY, 0.0f);
+			v.flash_light->set_param(Light3D::PARAM_ENERGY, 5.0f);
+			v.flash_light->set_shadow(false);
+			v.flash_light->set_visible(false);
 			v.flash_light->set_position(Vector3(0, 0.15f, -1.4f));
 			turret->add_child(v.flash_light);
 			// Searchlight rides on the turret, so it always points where the barrel points.
@@ -698,10 +777,16 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 			add_mesh(root, cylinder(0.08f, 0.11f, 6.0f, m_wood_, 6), Vector3(0, 3.0f, 0));
 			add_mesh(root, box(Vector3(1.3f, 0.09f, 0.09f), m_wood_), Vector3(0, 5.6f, 0));
 			add_mesh(root, box(Vector3(0.16f, 0.1f, 0.3f), m_dark_metal_), Vector3(0, 5.2f, -0.2f)); // lamp head
+			// Many poles: cheap lights. No shadows, short range, faded out with distance, and at most
+			// POLE_LAMPS_MAX lit at once (update_structures).
 			v.lamp = memnew(OmniLight3D);
 			v.lamp->set_color(C_SODIUM);
-			v.lamp->set_param(Light3D::PARAM_RANGE, 11.0f);
+			v.lamp->set_param(Light3D::PARAM_RANGE, 9.0f);
 			v.lamp->set_param(Light3D::PARAM_ENERGY, 1.4f);
+			v.lamp->set_shadow(false);
+			v.lamp->set_enable_distance_fade(true);
+			v.lamp->set_distance_fade_begin(90.0f);
+			v.lamp->set_distance_fade_length(30.0f);
 			v.lamp->set_position(Vector3(0, 5.0f, -0.3f));
 			v.lamp->set_visible(false);
 			root->add_child(v.lamp);
@@ -773,6 +858,7 @@ void DPWorld::sync_visuals(float real_dt) {
 	if (!content_) {
 		return;
 	}
+	const uint64_t t0 = Time::get_singleton()->get_ticks_usec();
 	anim_time_ += real_dt;
 	if (seen_trees_ != game_.trees_version) {
 		seen_trees_ = game_.trees_version;
@@ -783,9 +869,12 @@ void DPWorld::sync_visuals(float real_dt) {
 		seen_structures_ = game_.structures_version;
 		rebuild_structure_visuals();
 	}
-	if (structs_changed || seen_walls_hp_ != game_.walls_hp_version) {
+	if (structs_changed) {
 		seen_walls_hp_ = game_.walls_hp_version;
 		rebuild_walls();
+	} else if (seen_walls_hp_ != game_.walls_hp_version) {
+		seen_walls_hp_ = game_.walls_hp_version;
+		update_wall_colors();
 	}
 	if (structs_changed || seen_power_ != game_.power_version) {
 		seen_power_ = game_.power_version;
@@ -795,6 +884,7 @@ void DPWorld::sync_visuals(float real_dt) {
 	update_zombies();
 	update_tracers(real_dt);
 	update_lighting();
+	stat_sync_usec_ = Time::get_singleton()->get_ticks_usec() - t0;
 }
 
 void DPWorld::update_structures(float real_dt) {
@@ -804,6 +894,7 @@ void DPWorld::update_structures(float real_dt) {
 	for (const dp::Structure &s : game_.structures) {
 		any_running = any_running || (s.kind == dp::Kind::Generator && s.running);
 	}
+	int pole_lamps = 0;
 	for (size_t i = 0; i < visuals_.size() && i < game_.structures.size(); ++i) {
 		StructVisual &v = visuals_[i];
 		const dp::Structure &s = game_.structures[i];
@@ -818,7 +909,10 @@ void DPWorld::update_structures(float real_dt) {
 				if (flash) {
 					v.flash_mesh->set_rotation(Vector3(0, 0, anim_time_ * 37.0f));
 				}
-				v.flash_light->set_param(Light3D::PARAM_ENERGY, flash ? 5.0f : 0.0f);
+				// Hidden instead of energy 0, so an idle muzzle light costs nothing.
+				if (v.flash_light->is_visible() != flash) {
+					v.flash_light->set_visible(flash);
+				}
 				v.searchlight->set_visible(night && s.powered);
 				break;
 			}
@@ -830,9 +924,14 @@ void DPWorld::update_structures(float real_dt) {
 					v.smoke->set_emitting(s.running);
 				}
 				break;
-			case dp::Kind::Pole:
-				v.lamp->set_visible(night && s.connected && any_running);
+			case dp::Kind::Pole: {
+				const bool lit = night && s.connected && any_running && pole_lamps < POLE_LAMPS_MAX;
+				pole_lamps += lit ? 1 : 0;
+				if (v.lamp->is_visible() != lit) {
+					v.lamp->set_visible(lit);
+				}
 				break;
+			}
 			case dp::Kind::CommandPost:
 				v.lamp->set_visible(night);
 				break;
@@ -840,6 +939,7 @@ void DPWorld::update_structures(float real_dt) {
 				break;
 		}
 	}
+	stat_pole_lamps_ = static_cast<uint32_t>(pole_lamps);
 }
 
 void DPWorld::update_zombies() {

@@ -27,6 +27,7 @@ void DPWorld::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("world_to_cell", "pos"), &DPWorld::world_to_cell);
 	ClassDB::bind_method(D_METHOD("cell_to_world", "cell"), &DPWorld::cell_to_world);
 	ClassDB::bind_method(D_METHOD("get_map_size"), &DPWorld::get_map_size);
+	ClassDB::bind_method(D_METHOD("get_command_post_cell"), &DPWorld::get_command_post_cell);
 	ClassDB::bind_method(D_METHOD("get_cell_info", "cell"), &DPWorld::get_cell_info);
 	ClassDB::bind_method(D_METHOD("preview_wall_line", "from", "to"), &DPWorld::preview_wall_line);
 	ClassDB::bind_method(D_METHOD("build_wall_line", "from", "to"), &DPWorld::build_wall_line);
@@ -42,6 +43,8 @@ void DPWorld::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("skip_to_night"), &DPWorld::skip_to_night);
 	ClassDB::bind_method(D_METHOD("get_state"), &DPWorld::get_state);
 	ClassDB::bind_method(D_METHOD("debug_advance", "seconds"), &DPWorld::debug_advance);
+	ClassDB::bind_method(D_METHOD("debug_spawn_zombies", "count", "min_radius", "max_radius"), &DPWorld::debug_spawn_zombies);
+	ClassDB::bind_method(D_METHOD("debug_render_stats"), &DPWorld::debug_render_stats);
 	ClassDB::bind_static_method("DPWorld", D_METHOD("get_version"), &DPWorld::get_version);
 
 	ADD_SIGNAL(MethodInfo("day_started", PropertyInfo(Variant::INT, "day")));
@@ -86,6 +89,47 @@ void DPWorld::debug_advance(double seconds) {
 		seconds -= s;
 	}
 	sync_visuals(static_cast<float>(frame));
+}
+
+int DPWorld::debug_spawn_zombies(int count, double min_radius, double max_radius) {
+	if (!started_ || count <= 0) {
+		return 0;
+	}
+	if (game_.flow.empty()) {
+		game_.rebuild_flow();
+	}
+	const dp::CellPos cp = game_.command_post_cell();
+	const dp::Vec2 c = dp::cell_center(cp.x, cp.y);
+	dp::Rng rng(static_cast<uint64_t>(game_.horde.capacity()) * 7919u + game_.seed);
+	int made = 0;
+	for (int k = 0; k < count; ++k) {
+		for (int tries = 0; tries < 50; ++tries) {
+			const float a = rng.range(0.0f, 2.0f * dp::PI);
+			const float r = rng.range(static_cast<float>(min_radius), static_cast<float>(max_radius));
+			const float px = c.x + std::cos(a) * r, py = c.y + std::sin(a) * r;
+			const int gx = static_cast<int>(px / dp::CELL), gy = static_cast<int>(py / dp::CELL);
+			if (px < 0.0f || py < 0.0f || !game_.terrain.in_bounds(gx, gy)) {
+				continue;
+			}
+			const int ci = game_.terrain.idx(gx, gy);
+			if (game_.is_blocked(ci) || !game_.flow.reachable(ci)) {
+				continue;
+			}
+			game_.horde.spawn(px, py, rng.range(0.85f, 1.15f), static_cast<uint32_t>(rng.next()));
+			++made;
+			break;
+		}
+	}
+	return made;
+}
+
+Dictionary DPWorld::debug_render_stats() const {
+	Dictionary d;
+	d["sync_usec"] = static_cast<int64_t>(stat_sync_usec_);
+	d["wall_rebuilds"] = static_cast<int64_t>(stat_wall_rebuilds_);
+	d["wall_color_updates"] = static_cast<int64_t>(stat_wall_color_updates_);
+	d["pole_lamps_lit"] = static_cast<int64_t>(stat_pole_lamps_);
+	return d;
 }
 
 void DPWorld::new_game(int64_t seed) {
@@ -183,6 +227,13 @@ Vector2i DPWorld::get_map_size() const { return Vector2i(dp::MAP_W, dp::MAP_H); 
 
 // ---------------------------------------------------------------- queries / build API
 
+Vector2i DPWorld::get_command_post_cell() const {
+	if (!started_) {
+		return Vector2i(-1, -1);
+	}
+	return to_v2i(game_.command_post_cell());
+}
+
 Dictionary DPWorld::get_cell_info(const Vector2i &cell) const {
 	Dictionary d;
 	const dp::CellPos c = to_cell(cell);
@@ -193,6 +244,7 @@ Dictionary DPWorld::get_cell_info(const Vector2i &cell) const {
 		d["hp"] = 0.0;
 		d["max_hp"] = 0.0;
 		d["powered"] = false;
+		d["open"] = false;
 		return d;
 	}
 	d["terrain"] = String(dp::terrain_name(game_.terrain.at(c.x, c.y)));
@@ -202,6 +254,7 @@ Dictionary DPWorld::get_cell_info(const Vector2i &cell) const {
 	d["hp"] = s ? static_cast<double>(s->hp) : 0.0;
 	d["max_hp"] = s ? static_cast<double>(s->max_hp) : 0.0;
 	d["powered"] = s ? s->powered || (s->kind == dp::Kind::Generator && s->running) : false;
+	d["open"] = s && s->kind == dp::Kind::Gate && s->gate_open; // commanded state (auto-close flips it)
 	return d;
 }
 
