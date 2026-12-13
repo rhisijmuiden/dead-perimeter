@@ -40,7 +40,7 @@ int MgTurret::pick_target(const Horde &horde) const {
 	return best;
 }
 
-MgTurret::Result MgTurret::update(float dt, Horde &horde, bool lit, int &ammo, Rng &rng, std::vector<ShotEvent> *shots, int id) {
+MgTurret::Result MgTurret::update(float dt, Horde &horde, bool lit, int &ammo, Rng &rng, std::vector<ShotEvent> *shots, int id, const MgMods &mods) {
 	Result r;
 	firing -= dt * 0.5f;
 	if (firing < 0.0f) {
@@ -68,7 +68,7 @@ MgTurret::Result MgTurret::update(float dt, Horde &horde, bool lit, int &ammo, R
 	const float dx = horde.x[t] - x, dy = horde.y[t] - y;
 	const float want = yaw_of(dx, dy);
 	const float diff = wrap_angle(want - yaw);
-	const float step = MG_YAW_RATE * dt;
+	const float step = mods.yaw_rate * dt;
 	yaw = std::fabs(diff) <= step ? want : wrap_angle(yaw + (diff > 0.0f ? step : -step));
 	// Never leave the arc.
 	const float off = wrap_angle(yaw - yaw_center);
@@ -85,7 +85,8 @@ MgTurret::Result MgTurret::update(float dt, Horde &horde, bool lit, int &ammo, R
 	}
 
 	fire_acc += dt * MG_ROUNDS_PER_S;
-	const float hit_chance = lit ? MG_HIT_CHANCE * 2.0f : MG_HIT_CHANCE;
+	const float base_hit = MG_HIT_CHANCE + mods.hit_bonus;
+	const float hit_chance = lit ? base_hit * mods.lit_mult : base_hit;
 	const float dist = std::sqrt(dx * dx + dy * dy);
 	const Vec2 dir = yaw_dir(yaw);
 	while (fire_acc >= 1.0f && ammo > 0 && horde.alive[t]) {

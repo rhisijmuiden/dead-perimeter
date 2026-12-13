@@ -81,7 +81,8 @@ void Game::reset_economy() {
 	priority_[0] = JobCat::Defence;
 	priority_[1] = JobCat::Water;
 	priority_[2] = JobCat::Food;
-	priority_[3] = JobCat::Repair;
+	priority_[3] = JobCat::Research;
+	priority_[4] = JobCat::Repair;
 	next_survivor_id_ = 1;
 	last_breaches_ = 0;
 	base_powered_ = false;
@@ -136,10 +137,20 @@ void Game::set_job_priority(const std::vector<std::string> &order) {
 			out[n++] = c;
 		}
 	}
+	// A missing "research" (old 4-entry orders) goes directly in front of "repair", its default place.
+	const bool had_research = has(JobCat::Research);
 	for (JobCat c : { JobCat::Defence, JobCat::Water, JobCat::Food, JobCat::Repair }) {
 		if (!has(c)) {
 			out[n++] = c;
 		}
+	}
+	if (!had_research) {
+		const int r = static_cast<int>(std::find(out, out + n, JobCat::Repair) - out);
+		for (int i = n; i > r; --i) {
+			out[i] = out[i - 1];
+		}
+		out[r] = JobCat::Research;
+		++n;
 	}
 	std::copy(out, out + JOB_CATS, priority_);
 	jobs_dirty_ = true;
@@ -171,9 +182,11 @@ void Game::assign_jobs() {
 		const Vec2 c = structures[static_cast<size_t>(i)].center();
 		return (c.x - cp.x) * (c.x - cp.x) + (c.y - cp.y) * (c.y - cp.y);
 	};
+	// With auto repair off the crew slots stay while the upgrade queue has work.
+	crew_for_upgrades_ = !auto_repair_ && !upgrade_queue_.empty();
 	for (JobCat c : priority_) {
 		if (c == JobCat::Repair) {
-			if (auto_repair_) {
+			if (auto_repair_ || crew_for_upgrades_) {
 				for (int k = 0; k < REPAIR_CREW_SLOTS; ++k) {
 					slots.push_back({ c, -1 });
 				}
@@ -292,7 +305,7 @@ int Game::idle() const {
 float Game::food_cap() const {
 	float c = BASE_FOOD_CAP;
 	for (const Structure &s : structures) {
-		c += s.kind == Kind::Warehouse ? WAREHOUSE_FOOD : 0.0f;
+		c += s.kind == Kind::Warehouse ? WAREHOUSE_FOOD * storage_mult() : 0.0f;
 	}
 	return c;
 }
@@ -308,7 +321,7 @@ float Game::water_cap() const {
 int Game::materials_cap() const {
 	int c = BASE_MATERIALS_CAP;
 	for (const Structure &s : structures) {
-		c += s.kind == Kind::Warehouse ? WAREHOUSE_MATERIALS : 0;
+		c += s.kind == Kind::Warehouse ? warehouse_materials() : 0;
 	}
 	return c;
 }
@@ -316,7 +329,7 @@ int Game::materials_cap() const {
 int Game::ammo_cap() const {
 	int c = BASE_AMMO_CAP;
 	for (const Structure &s : structures) {
-		c += s.kind == Kind::Warehouse ? WAREHOUSE_AMMO : 0;
+		c += s.kind == Kind::Warehouse ? static_cast<int>(static_cast<float>(WAREHOUSE_AMMO) * storage_mult()) : 0;
 	}
 	return c;
 }
@@ -324,7 +337,7 @@ int Game::ammo_cap() const {
 float Game::fuel_cap() const {
 	float c = BASE_FUEL_CAP;
 	for (const Structure &s : structures) {
-		c += s.kind == Kind::Warehouse ? WAREHOUSE_FUEL : 0.0f;
+		c += s.kind == Kind::Warehouse ? WAREHOUSE_FUEL * storage_mult() : 0.0f;
 	}
 	return c;
 }
@@ -403,7 +416,7 @@ void Game::update_economy(float dt, float game_hours) {
 				break;
 			case Kind::Field:
 				if (!night && water >= 1.0f && staff > 0.0f) {
-					s.production = FIELD_FOOD_H * staff * (1.0f + farm_boost_[si]);
+					s.production = FIELD_FOOD_H * staff * (1.0f + farm_boost_[si] + (research_done(Research::Irrigation) ? IRRIGATION_BONUS : 0.0f));
 					irrigation += FIELD_WATER_H * staff;
 				} else {
 					s.production = 0.0f;
@@ -536,6 +549,9 @@ void Game::economy_dawn() {
 	const bool room = static_cast<int>(survivors.size()) < housing() + SLEEP_OUTSIDE_MAX;
 	if (econ_rng_.chance(chance) && room) {
 		add_survivor();
+		if (econ_rng_.chance(SPECIALIST_ARRIVAL_CHANCE)) {
+			survivors.back().skill = 1; // a trained researcher turned up
+		}
 		GameEvent e;
 		e.type = GameEvent::SurvivorArrived;
 		e.name = survivors.back().name;
@@ -580,7 +596,7 @@ void Game::structure_lost_crew(int idx, bool destroyed) {
 		if (sv.home == idx) {
 			// Asleep in a tent that is destroyed: they die with it. Not yet in bed (walking home, by
 			// day) or a demolished tent: they move to the command post.
-			if (destroyed && sv.inside && k == Kind::Tent) {
+			if (destroyed && sv.inside && k == Kind::Tent && sv.cat != JobCat::Research) {
 				die(i, "DEATH_BUILDING_LOST");
 				continue;
 			}
@@ -591,8 +607,8 @@ void Game::structure_lost_crew(int idx, bool destroyed) {
 			continue;
 		}
 		// Workers present in a destroyed structure die (gunners always are; at night the others
-		// are at home and survive).
-		if (destroyed && !sv.inside) {
+		// are at home and survive; researchers stay at the research tent at night).
+		if (destroyed && (!sv.inside || sv.cat == JobCat::Research)) {
 			die(i, k == Kind::MgNest ? "DEATH_TOWER_LOST" : "DEATH_BUILDING_LOST");
 			continue;
 		}
@@ -614,6 +630,12 @@ void Game::pick_survivor_target(Survivor &sv, bool night) {
 			: nullptr;
 	float ax = cp.x, ay = cp.y + 6.0f, rx = 4.0f, ry = 2.5f; // idle: loiter south of the command post
 	if (job && job->kind == Kind::MgNest) {
+		const Vec2 c = job->center();
+		ax = c.x;
+		ay = c.y;
+		rx = ry = 0.0f;
+	} else if (job && job->kind == Kind::ResearchTent) {
+		// Researchers work in the tent day and night (the one 24 h job).
 		const Vec2 c = job->center();
 		ax = c.x;
 		ay = c.y;
@@ -645,8 +667,10 @@ void Game::pick_survivor_target(Survivor &sv, bool night) {
 			}
 			nth += o.cat == JobCat::Repair ? 1 : 0;
 		}
-		if (!repair_targets_.empty()) {
-			const CellPos t = repair_targets_[static_cast<size_t>(nth) % repair_targets_.size()];
+		const size_t ntargets = repair_targets_.size() + upgrade_targets_.size();
+		if (ntargets > 0) {
+			const size_t k = static_cast<size_t>(nth) % ntargets;
+			const CellPos t = k < repair_targets_.size() ? repair_targets_[k] : upgrade_targets_[k - repair_targets_.size()];
 			const Vec2 c = cell_center(t.x, t.y);
 			ax = c.x;
 			ay = c.y + 1.3f;

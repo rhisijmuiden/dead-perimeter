@@ -28,6 +28,13 @@ struct ShotEvent {
 	bool hit = false;
 };
 
+// Research effects on every MG (step 3b). Defaults = no research.
+struct MgMods {
+	float hit_bonus = 0.0f; // added to MG_HIT_CHANCE (before the searchlight multiplier)
+	float lit_mult = 2.0f; // hit chance multiplier with the searchlight on
+	float yaw_rate = MG_YAW_RATE; // radians per second
+};
+
 struct MgTurret {
 	float x = 0.0f, y = 0.0f; // pivot position (metres)
 	float yaw_center = 0.0f;
@@ -55,7 +62,8 @@ struct MgTurret {
 
 	bool in_arc(float px, float py) const;
 	// lit: searchlight on (night + powered) -> hit chance x2.
-	Result update(float dt, Horde &horde, bool lit, int &ammo, Rng &rng, std::vector<ShotEvent> *shots, int id);
+	Result update(float dt, Horde &horde, bool lit, int &ammo, Rng &rng, std::vector<ShotEvent> *shots, int id,
+			const MgMods &mods = MgMods());
 	// Nearest live zombie in the arc (-1 if none). Uses the horde hash when it is valid and large.
 	int pick_target(const Horde &horde) const;
 };

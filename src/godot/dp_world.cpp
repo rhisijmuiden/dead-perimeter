@@ -17,6 +17,11 @@ namespace {
 constexpr double DEBUG_ADVANCE_MAX_S = 720.0; // one day/night cycle at x1
 constexpr int DEBUG_SPAWN_MAX = 20000; // per call
 
+// Script strings are only turned into std::string when short enough to be an id (hostile input).
+std::string short_id(const String &s) {
+	return s.length() <= dp::RESEARCH_ID_MAX_LEN ? std::string(s.utf8().get_data()) : std::string();
+}
+
 dp::CellPos to_cell(const Vector2i &v) { return dp::CellPos{ v.x, v.y }; }
 Vector2i to_v2i(const dp::CellPos &c) { return Vector2i(c.x, c.y); }
 
@@ -33,8 +38,8 @@ void DPWorld::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_map_size"), &DPWorld::get_map_size);
 	ClassDB::bind_method(D_METHOD("get_command_post_cell"), &DPWorld::get_command_post_cell);
 	ClassDB::bind_method(D_METHOD("get_cell_info", "cell"), &DPWorld::get_cell_info);
-	ClassDB::bind_method(D_METHOD("preview_wall_line", "from", "to"), &DPWorld::preview_wall_line);
-	ClassDB::bind_method(D_METHOD("build_wall_line", "from", "to"), &DPWorld::build_wall_line);
+	ClassDB::bind_method(D_METHOD("preview_wall_line", "from", "to", "tier"), &DPWorld::preview_wall_line, DEFVAL(-1));
+	ClassDB::bind_method(D_METHOD("build_wall_line", "from", "to", "tier"), &DPWorld::build_wall_line, DEFVAL(-1));
 	ClassDB::bind_method(D_METHOD("can_place", "kind", "cell", "rotation"), &DPWorld::can_place);
 	ClassDB::bind_method(D_METHOD("place", "kind", "cell", "rotation"), &DPWorld::place);
 	ClassDB::bind_method(D_METHOD("demolish", "cell"), &DPWorld::demolish);
@@ -52,12 +57,21 @@ void DPWorld::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_job_priority", "order"), &DPWorld::set_job_priority);
 	ClassDB::bind_method(D_METHOD("set_power_rule", "rule", "value"), &DPWorld::set_power_rule);
 	ClassDB::bind_method(D_METHOD("get_footprint", "kind", "rotation"), &DPWorld::get_footprint);
+	ClassDB::bind_method(D_METHOD("get_research_tree"), &DPWorld::get_research_tree);
+	ClassDB::bind_method(D_METHOD("queue_research", "id"), &DPWorld::queue_research);
+	ClassDB::bind_method(D_METHOD("dequeue_research", "id"), &DPWorld::dequeue_research);
+	ClassDB::bind_method(D_METHOD("get_wall_tiers"), &DPWorld::get_wall_tiers);
+	ClassDB::bind_method(D_METHOD("preview_upgrade", "from", "to", "tier"), &DPWorld::preview_upgrade, DEFVAL(-1));
+	ClassDB::bind_method(D_METHOD("upgrade_walls", "from", "to", "tier"), &DPWorld::upgrade_walls, DEFVAL(-1));
+	ClassDB::bind_method(D_METHOD("preview_upgrade_section", "cell", "tier"), &DPWorld::preview_upgrade_section, DEFVAL(-1));
+	ClassDB::bind_method(D_METHOD("upgrade_section", "cell", "tier"), &DPWorld::upgrade_section, DEFVAL(-1));
 #ifdef DEBUG_ENABLED
 	// Dev helpers: only in debug builds (editor, template_debug, smoke test); a release export has no
 	// way to fast-forward the sim or spawn zombies from script.
 	ClassDB::bind_method(D_METHOD("debug_advance", "seconds"), &DPWorld::debug_advance);
 	ClassDB::bind_method(D_METHOD("debug_spawn_zombies", "count", "min_radius", "max_radius"), &DPWorld::debug_spawn_zombies);
 	ClassDB::bind_method(D_METHOD("debug_render_stats"), &DPWorld::debug_render_stats);
+	ClassDB::bind_method(D_METHOD("debug_complete_research", "id"), &DPWorld::debug_complete_research);
 #endif
 	ClassDB::bind_static_method("DPWorld", D_METHOD("get_version"), &DPWorld::get_version);
 
@@ -72,6 +86,11 @@ void DPWorld::_bind_methods() {
 	ADD_SIGNAL(MethodInfo("survivor_left", PropertyInfo(Variant::STRING, "name"), PropertyInfo(Variant::STRING, "reason_key")));
 	ADD_SIGNAL(MethodInfo("survivor_died", PropertyInfo(Variant::STRING, "name"), PropertyInfo(Variant::STRING, "cause_key")));
 	ADD_SIGNAL(MethodInfo("shortage", PropertyInfo(Variant::STRING, "resource")));
+	ADD_SIGNAL(MethodInfo("research_started", PropertyInfo(Variant::STRING, "id")));
+	ADD_SIGNAL(MethodInfo("research_completed", PropertyInfo(Variant::STRING, "id")));
+	ADD_SIGNAL(MethodInfo("points_earned", PropertyInfo(Variant::FLOAT, "rp"), PropertyInfo(Variant::FLOAT, "cp"),
+			PropertyInfo(Variant::STRING, "reason_key")));
+	ADD_SIGNAL(MethodInfo("researcher_promoted", PropertyInfo(Variant::STRING, "name"), PropertyInfo(Variant::INT, "skill")));
 }
 
 String DPWorld::get_version() { return String(DP_VERSION); }
@@ -237,6 +256,18 @@ void DPWorld::drain_events() {
 			case dp::GameEvent::Shortage:
 				emit_signal("shortage", String(e.key.c_str()));
 				break;
+			case dp::GameEvent::ResearchStarted:
+				emit_signal("research_started", String(e.key.c_str()));
+				break;
+			case dp::GameEvent::ResearchCompleted:
+				emit_signal("research_completed", String(e.key.c_str()));
+				break;
+			case dp::GameEvent::PointsEarned:
+				emit_signal("points_earned", static_cast<double>(e.f), static_cast<double>(e.g), String(e.key.c_str()));
+				break;
+			case dp::GameEvent::ResearcherPromoted:
+				emit_signal("researcher_promoted", String::utf8(e.name.c_str()), e.a);
+				break;
 		}
 	}
 }
@@ -331,6 +362,20 @@ Dictionary DPWorld::get_cell_info(const Vector2i &cell) const {
 		}
 		d["origin"] = to_v2i(s->cell());
 		d["size"] = Vector2i(s->w, s->h);
+		if (s->kind == dp::Kind::Wall || (s->kind == dp::Kind::MgNest && s->on_wall)) {
+			// Step 3b wall tiers (an MG tower on a wall reports the wall's tier).
+			const int t = std::max(1, std::min(dp::WALL_TIERS, s->tier));
+			d["tier"] = t;
+			d["solid"] = dp::WALL_TIER_SOLID[t];
+			d["walkway"] = dp::WALL_TIER_WALKWAY[t];
+		}
+		if (s->kind == dp::Kind::Wall) {
+			d["upgrading"] = s->upgrade_to > 0;
+			d["upgrade_to"] = s->upgrade_to;
+			d["upgrade_progress"] = s->upgrade_to > 0
+					? static_cast<double>(dp::clampf(s->upgrade_min / (dp::UPGRADE_MIN_PER_TIER * static_cast<float>(s->upgrade_to)), 0.0f, 1.0f))
+					: 0.0;
+		}
 		switch (s->kind) {
 			case dp::Kind::Battery:
 				d["stored"] = static_cast<double>(s->charge);
@@ -346,9 +391,10 @@ Dictionary DPWorld::get_cell_info(const Vector2i &cell) const {
 			}
 			case dp::Kind::Warehouse: {
 				const float extra = static_cast<float>(std::max(0, game_.materials - dp::BASE_MATERIALS_CAP));
-				const float n = static_cast<float>(game_.materials_cap() - dp::BASE_MATERIALS_CAP) / static_cast<float>(dp::WAREHOUSE_MATERIALS);
-				d["stored"] = static_cast<double>(n > 0.0f ? std::min(static_cast<float>(dp::WAREHOUSE_MATERIALS), extra / n) : 0.0f);
-				d["capacity"] = static_cast<double>(dp::WAREHOUSE_MATERIALS);
+				const float per = static_cast<float>(game_.warehouse_materials()); // large_storage: x1.5
+				const float n = static_cast<float>(game_.materials_cap() - dp::BASE_MATERIALS_CAP) / per;
+				d["stored"] = static_cast<double>(n > 0.0f ? std::min(per, extra / n) : 0.0f);
+				d["capacity"] = static_cast<double>(per);
 				break;
 			}
 			default:
@@ -358,28 +404,50 @@ Dictionary DPWorld::get_cell_info(const Vector2i &cell) const {
 	return d;
 }
 
-Dictionary DPWorld::preview_wall_line(const Vector2i &from, const Vector2i &to) const {
+Dictionary DPWorld::wall_preview_dict(const dp::WallPreview &p) const {
 	Dictionary d;
 	PackedVector2Array cells;
-	if (!started_) {
-		d["cells"] = cells;
-		d["cost"] = 0;
-		d["valid"] = false;
-		return d;
-	}
-	const dp::WallPreview p = game_.preview_wall_line(to_cell(from), to_cell(to));
 	for (const dp::CellPos &c : p.cells) {
 		cells.push_back(Vector2(static_cast<real_t>(c.x), static_cast<real_t>(c.y)));
 	}
 	d["cells"] = cells;
 	d["cost"] = p.cost;
-	d["valid"] = p.valid && p.cost <= game_.materials;
+	d["valid"] = started_ && p.valid && p.cost <= game_.materials;
+	d["tier"] = p.tier;
+	d["reason"] = String(p.reason.c_str());
 	return d;
 }
 
-int DPWorld::build_wall_line(const Vector2i &from, const Vector2i &to) {
-	return started_ ? game_.build_wall_line(to_cell(from), to_cell(to)) : 0;
+Dictionary DPWorld::preview_wall_line(const Vector2i &from, const Vector2i &to, int tier) const {
+	if (!started_) {
+		return wall_preview_dict(dp::WallPreview());
+	}
+	return wall_preview_dict(game_.preview_wall_line(to_cell(from), to_cell(to), tier));
 }
+
+int DPWorld::build_wall_line(const Vector2i &from, const Vector2i &to, int tier) {
+	return started_ ? game_.build_wall_line(to_cell(from), to_cell(to), tier) : 0;
+}
+
+Dictionary DPWorld::preview_upgrade(const Vector2i &from, const Vector2i &to, int tier) const {
+	if (!started_) {
+		return wall_preview_dict(dp::WallPreview());
+	}
+	return wall_preview_dict(game_.preview_upgrade(to_cell(from), to_cell(to), tier));
+}
+
+int DPWorld::upgrade_walls(const Vector2i &from, const Vector2i &to, int tier) {
+	return started_ ? game_.upgrade_walls(to_cell(from), to_cell(to), tier) : 0;
+}
+
+Dictionary DPWorld::preview_upgrade_section(const Vector2i &cell, int tier) const {
+	if (!started_) {
+		return wall_preview_dict(dp::WallPreview());
+	}
+	return wall_preview_dict(game_.preview_upgrade_section(to_cell(cell), tier));
+}
+
+int DPWorld::upgrade_section(const Vector2i &cell, int tier) { return started_ ? game_.upgrade_section(to_cell(cell), tier) : 0; }
 
 Dictionary DPWorld::can_place(const String &kind, const Vector2i &cell, int rotation) const {
 	Dictionary d;
@@ -392,6 +460,9 @@ Dictionary DPWorld::can_place(const String &kind, const Vector2i &cell, int rota
 	d["valid"] = r.valid;
 	d["cost"] = r.cost;
 	d["reason"] = String(r.reason.c_str());
+	if (!r.required.empty()) {
+		d["requires"] = String(r.required.c_str()); // research node id (ERR_NOT_RESEARCHED)
+	}
 	// Footprint cells (multi-cell kinds), for the placement ghost.
 	const dp::Kind k = dp::kind_from_name(kind.utf8().get_data());
 	int fw = 1, fh = 1;
@@ -590,6 +661,28 @@ Dictionary DPWorld::get_state() const {
 		prio.push_back(String(c.c_str()));
 	}
 	d["job_priority"] = prio;
+	// Step 3b research + wall tiers
+	d["rp"] = static_cast<double>(game_.rp);
+	d["cp"] = static_cast<double>(game_.cp);
+	Array research;
+	for (const dp::ActiveResearch &a : game_.active_research()) {
+		Dictionary r;
+		r["id"] = String(dp::research_info(a.node).id);
+		r["progress"] = static_cast<double>(a.progress);
+		r["tent"] = to_v2i(a.tent);
+		r["rate"] = static_cast<double>(a.rate);
+		research.push_back(r);
+	}
+	d["research"] = research;
+	PackedStringArray queue;
+	for (const int n : game_.research_queue()) {
+		queue.push_back(String(dp::research_info(n).id));
+	}
+	d["research_queue"] = queue;
+	d["research_waiting_rp"] = game_.research_waiting_rp();
+	d["researchers"] = game_.researchers();
+	d["best_wall_tier"] = game_.best_wall_tier();
+	d["upgrading"] = game_.upgrading();
 	return d;
 }
 
@@ -611,6 +704,8 @@ Array DPWorld::get_survivors() const {
 			d["job_cell"] = Vector2i(-1, -1);
 		}
 		d["category"] = String(dp::job_cat_name(sv.cat));
+		d["skill"] = sv.skill;
+		d["skill_progress"] = static_cast<double>(sv.skill_progress());
 		out.push_back(d);
 	}
 	return out;
@@ -623,6 +718,7 @@ void DPWorld::set_job_priority(const PackedStringArray &order) {
 		const String &e = order[i];
 		v.push_back(e.length() <= 16 ? std::string(e.utf8().get_data()) : std::string());
 	}
+	// (Category names are at most 8 characters, so 16 still covers "research".)
 	game_.set_job_priority(v);
 }
 
@@ -645,6 +741,62 @@ Vector2i DPWorld::get_footprint(const String &kind, int rotation) const {
 		dp::footprint(k, rotation, w, h);
 	}
 	return Vector2i(w, h);
+}
+
+// ---------------------------------------------------------------- step 3b research + wall tiers
+
+Array DPWorld::get_research_tree() const {
+	Array out;
+	for (const dp::ResearchView &v : game_.research_tree()) {
+		const dp::ResearchInfo &ri = dp::research_info(v.node);
+		Dictionary d;
+		d["id"] = String(ri.id);
+		d["branch"] = String(ri.branch);
+		d["cost"] = ri.cost;
+		d["hours"] = static_cast<double>(ri.hours);
+		PackedStringArray req;
+		if (ri.prereq >= 0) {
+			req.push_back(String(dp::research_info(ri.prereq).id));
+		}
+		d["requires"] = req;
+		PackedStringArray unlocks;
+		if (ri.unlocks[0] != '\0') {
+			unlocks.push_back(String(ri.unlocks));
+		}
+		d["unlocks"] = unlocks;
+		d["state"] = String(v.state);
+		d["progress"] = static_cast<double>(v.progress);
+		out.push_back(d);
+	}
+	return out;
+}
+
+bool DPWorld::queue_research(const String &id) { return started_ && game_.queue_research(short_id(id)); }
+
+bool DPWorld::dequeue_research(const String &id) { return started_ && game_.dequeue_research(short_id(id)); }
+
+void DPWorld::debug_complete_research(const String &id) {
+	if (started_) {
+		game_.complete_research_now(short_id(id));
+	}
+}
+
+Array DPWorld::get_wall_tiers() const {
+	Array out;
+	for (int t = 1; t <= dp::WALL_TIERS; ++t) {
+		Dictionary d;
+		d["tier"] = t;
+		d["hp"] = static_cast<double>(dp::WALL_TIER_HP[t]);
+		d["cost"] = dp::WALL_TIER_COST[t];
+		d["solid"] = dp::WALL_TIER_SOLID[t];
+		d["walkway"] = dp::WALL_TIER_WALKWAY[t];
+		const int node = dp::research_for_tier(t);
+		d["requires"] = String(dp::research_info(node).id); // "" for tier 1
+		d["researched"] = started_ ? game_.research_done(node) : t == 1;
+		d["upgrade_minutes"] = static_cast<double>(dp::UPGRADE_MIN_PER_TIER * static_cast<float>(t));
+		out.push_back(d);
+	}
+	return out;
 }
 
 } // namespace godot

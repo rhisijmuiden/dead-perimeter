@@ -951,6 +951,7 @@ void DPWorld::rebuild_walls() {
 		range.structure = static_cast<int>(si);
 		range.first = static_cast<int>(segs.size());
 		range.shade = wall_shade(s);
+		range.tier = s.tier < 1 ? 1 : s.tier; // every tier still uses the tier-1 look (per-tier meshes: DesignPiet)
 		const Color col = wall_color(range.shade);
 		posts.push_back(world_pos(c.x, c.y, 0.62f));
 		bool any = false;
@@ -1361,6 +1362,18 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 			add_mesh(root, tent, Vector3(0, 0.95f, 0));
 			add_mesh(root, box(Vector3(0.7f, 1.2f, 0.04f), make_mat(hex(0x2A3020), 1.0f)), Vector3(0, 0.6f, H * 0.5f - 0.13f)); // flap
 			add_mesh(root, cylinder(0.03f, 0.03f, 2.1f, m_wood_, 5), Vector3(0, 1.05f, H * 0.5f - 0.1f)); // pole
+			break;
+		}
+		case dp::Kind::ResearchTent: {
+			// Placeholder (DesignPiet does the real army tent): olive canvas tent, a table and an antenna.
+			const float W = static_cast<float>(s.w) * dp::CELL, H = static_cast<float>(s.h) * dp::CELL;
+			Ref<PrismMesh> tent;
+			tent.instantiate();
+			tent->set_size(Vector3(W - 0.4f, 2.3f, H - 0.4f));
+			tent->set_material(m_olive_);
+			add_mesh(root, tent, Vector3(0, 1.15f, 0));
+			add_mesh(root, box(Vector3(1.0f, 0.08f, 0.6f), m_wood_), Vector3(0.9f, 0.75f, H * 0.5f + 0.1f)); // table
+			add_mesh(root, cylinder(0.02f, 0.03f, 3.0f, m_dark_metal_, 5), Vector3(-W * 0.5f + 0.5f, 1.5f, -H * 0.5f + 0.5f)); // antenna
 			break;
 		}
 		case dp::Kind::HandPump: {

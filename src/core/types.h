@@ -32,12 +32,14 @@ enum class Kind : uint8_t {
 	Tent,
 	Windmill,
 	Battery,
+	// Step 3b research (docs/ARCHITECTURE.md "Step 3b contract").
+	ResearchTent,
 	Count
 };
 
 // Job categories (survivors fill job slots by category priority).
-enum class JobCat : uint8_t { None, Food, Water, Defence, Repair };
-constexpr int JOB_CATS = 4; // Food, Water, Defence, Repair
+enum class JobCat : uint8_t { None, Food, Water, Defence, Repair, Research };
+constexpr int JOB_CATS = 5; // Food, Water, Defence, Repair, Research
 
 struct Vec2 {
 	float x = 0.0f;

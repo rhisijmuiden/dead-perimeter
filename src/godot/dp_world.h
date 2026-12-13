@@ -86,8 +86,8 @@ public:
 	Vector2i get_map_size() const;
 	Vector2i get_command_post_cell() const; // top-left cell of the 2x2 command post
 	Dictionary get_cell_info(const Vector2i &cell) const;
-	Dictionary preview_wall_line(const Vector2i &from, const Vector2i &to) const;
-	int build_wall_line(const Vector2i &from, const Vector2i &to);
+	Dictionary preview_wall_line(const Vector2i &from, const Vector2i &to, int tier = -1) const;
+	int build_wall_line(const Vector2i &from, const Vector2i &to, int tier = -1);
 	Dictionary can_place(const String &kind, const Vector2i &cell, int rotation) const;
 	bool place(const String &kind, const Vector2i &cell, int rotation);
 	bool demolish(const Vector2i &cell);
@@ -107,6 +107,17 @@ public:
 	void set_job_priority(const PackedStringArray &order);
 	void set_power_rule(const String &rule, const Variant &value);
 	Vector2i get_footprint(const String &kind, int rotation) const; // rotated size in cells, (1,1) for unknown
+	// Step 3b research + wall tiers
+	Array get_research_tree() const;
+	bool queue_research(const String &id);
+	bool dequeue_research(const String &id);
+	Array get_wall_tiers() const;
+	Dictionary preview_upgrade(const Vector2i &from, const Vector2i &to, int tier = -1) const;
+	int upgrade_walls(const Vector2i &from, const Vector2i &to, int tier = -1);
+	Dictionary preview_upgrade_section(const Vector2i &cell, int tier = -1) const;
+	int upgrade_section(const Vector2i &cell, int tier = -1);
+	// Dev helper (debug builds): completes a research node and its prerequisites now, free.
+	void debug_complete_research(const String &id);
 
 	// Dev helper (smoke test): run the simulation for `seconds` game seconds right now.
 	void debug_advance(double seconds);
@@ -183,6 +194,7 @@ private:
 		int first = 0; // first panel instance
 		int count = 0;
 		int shade = -1; // quantised damage level last written
+		int tier = 1; // wall tier (1..7) the panels were built for (per-tier meshes: DesignPiet)
 	};
 	std::vector<WallPanels> wall_panel_ranges_;
 	// Dev counters (debug_render_stats).
@@ -202,6 +214,7 @@ private:
 	Vector3 world_pos(float x, float y, float lift = 0.0f) const;
 	Vector3 attach_point(int structure_index) const;
 	Dictionary arc_dict(int cx, int cy, int rotation) const;
+	Dictionary wall_preview_dict(const dp::WallPreview &p) const;
 
 	// Render builders (dp_world_render.cpp)
 	void setup_environment();
