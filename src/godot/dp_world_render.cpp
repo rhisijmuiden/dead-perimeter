@@ -25,6 +25,7 @@
 #include <godot_cpp/variant/packed_vector3_array.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <utility>
 
@@ -219,6 +220,12 @@ void vertex() {
 	float attack = INSTANCE_CUSTOM.y;
 	float seed = INSTANCE_CUSTOM.z;
 	float jog = INSTANCE_CUSTOM.w;
+	// Gunner (survivor at an MG): custom.y = -grip height, custom.w = grip distance ahead; the
+	// arms reach the spade grips with bent elbows (two-bone IK below) and the back leans in.
+	float gun = upright * step(attack, -0.25);
+	vec2 grip = vec2(-attack, jog);
+	attack = max(attack, 0.0);
+	jog *= 1.0 - gun;
 	float part = UV.x;
 	vec3 v = VERTEX;
 	vec3 n = NORMAL;
@@ -241,12 +248,47 @@ void vertex() {
 	}
 	// Whole body: lean in when attacking, roll onto the stance leg, lopsided tilt, bob.
 	float above = clamp((v.y - 0.85) / 0.9, 0.0, 1.0);
-	mat3 body = rot_z((st * 0.07 + (seed - 0.5) * 0.16) * above * (1.0 - upright)) * rot_x(-attack * 0.22 * above + upright * 0.28 * above);
+	mat3 body = rot_z((st * 0.07 + (seed - 0.5) * 0.16) * above * (1.0 - upright)) * rot_x(-attack * 0.22 * above + upright * 0.28 * above - gun * 0.16 * above);
 	if (part < 2.5 && part > 0.5) {
 		body = rot_z(st * 0.03);
 	}
 	v = body * v;
 	n = body * n;
+	if (gun > 0.5 && part > 2.5) {
+		// Upper arm S0-E0 and forearm + hand E0-F0 of the rest mesh (make_walker_mesh), re-aimed
+		// from the leaning shoulder S through the elbow E to the grip.
+		float sx = part < 3.5 ? -0.25 : 0.25;
+		vec3 S0 = vec3(sx, 1.42, -0.08);
+		vec3 H0 = vec3(sx * 0.85, 1.28, -0.66);
+		vec3 E0 = (S0 + H0) * 0.5;
+		vec3 F0 = H0 + normalize(H0 - S0) * 0.13;
+		float l1 = length(E0 - S0);
+		float l2 = length(F0 - E0);
+		vec3 S = rot_x((0.28 - 0.16) * clamp((1.42 - 0.85) / 0.9, 0.0, 1.0)) * S0;
+		vec3 T = vec3(sx * 0.3, grip.x, -grip.y);
+		float dist = clamp(length(T - S), 0.1, l1 + l2 - 0.002);
+		vec3 dn = normalize(T - S);
+		float ea = (l1 * l1 - l2 * l2 + dist * dist) / (2.0 * dist);
+		float eh = sqrt(max(l1 * l1 - ea * ea, 0.0));
+		vec3 pole = vec3(sign(sx) * 0.35, -0.2, 1.0); // elbows back and a little out
+		pole = normalize(pole - dn * dot(pole, dn));
+		vec3 elb = S + dn * ea + pole * eh;
+		vec3 F = S + dn * dist;
+		bool fore = fract(part) > 0.1;
+		vec3 a0 = fore ? E0 : S0;
+		vec3 b0 = fore ? F0 : E0;
+		vec3 a1 = fore ? elb : S;
+		vec3 b1 = fore ? F : elb;
+		vec3 A = normalize(b0 - a0);
+		vec3 B = normalize(b1 - a1);
+		vec3 kx = cross(A, B);
+		float cs = dot(A, B);
+		vec3 r = VERTEX - a0;
+		float al = dot(r, A);
+		vec3 pp = r - A * al;
+		v = a1 + pp * cs + cross(kx, pp) + kx * dot(kx, pp) / (1.0 + cs) + B * al * (length(b1 - a1) / length(b0 - a0));
+		n = NORMAL * cs + cross(kx, NORMAL) + kx * dot(kx, NORMAL) / (1.0 + cs);
+	}
 	v.y += abs(cos(phase)) * mix(0.035, 0.07, jog) - 0.03;
 	VERTEX = v;
 	NORMAL = n;
@@ -438,8 +480,11 @@ Ref<ArrayMesh> make_walker_mesh(const Ref<Material> &mat) {
 		const Vector2 part(side == 0 ? 3.0f : 4.0f, 0.0f);
 		const Vector3 sh(sx, 1.42f, -0.08f);
 		const Vector3 hand(sx * 0.85f, 1.28f, -0.66f);
-		mb.limb(sh, hand, 0.06f, 0.045f, shirt, part); // arm reaching forward
-		mb.limb(hand, hand + (hand - sh).normalized() * 0.13f, 0.045f, 0.035f, skin, Vector2(part.x, 1.0f)); // hand
+		const Vector3 elbow = (sh + hand) * 0.5f;
+		const Vector2 fore(part.x + 0.2f, 0.0f); // forearm + hand: UV.x = 3.2 / 4.2 (walker shader)
+		mb.limb(sh, elbow, 0.06f, 0.0525f, shirt, part); // arm reaching forward, in two pieces so
+		mb.limb(elbow, hand, 0.0525f, 0.045f, shirt, fore); // a gunner's elbows can bend
+		mb.limb(hand, hand + (hand - sh).normalized() * 0.13f, 0.045f, 0.035f, skin, Vector2(fore.x, 1.0f)); // hand
 	}
 	return mb.build(mat);
 }
@@ -699,14 +744,25 @@ void DPWorld::build_static_world() {
 	if (wall_meshes_[1].node.is_null()) {
 		walls::build(wall_meshes_, scaffold_meshes_);
 	}
+	// Visible wall meshes cast no shadow; low-poly inset proxies do (walls::TierMeshes). The
+	// upgrade scaffolds (pipes, tape, netting) cast none at all.
+	auto init_shadow = [&](MMBatch &b, const Ref<ArrayMesh> &m) {
+		b = MMBatch();
+		if (m.is_valid()) {
+			b.init(content_, m, true, true, 0, false, true);
+			b.inst->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_SHADOWS_ONLY);
+		}
+	};
 	for (int t = 1; t <= WALL_TIER_COUNT; ++t) {
 		for (int v = 0; v < 2; ++v) {
-			wall_seg_[t][v].init(content_, wall_meshes_[t].seg[v], true, true, 0, false, true);
+			wall_seg_[t][v].init(content_, wall_meshes_[t].seg[v], true, false, 0, false, true);
+			init_shadow(wall_seg_sh_[t][v], wall_meshes_[t].shadow_seg[v]);
 		}
-		wall_node_[t].init(content_, wall_meshes_[t].node, true, true, 0, false, true);
+		wall_node_[t].init(content_, wall_meshes_[t].node, true, false, 0, false, true);
+		init_shadow(wall_node_sh_[t], wall_meshes_[t].shadow_node);
 	}
 	for (int i = 0; i < SCAFFOLD_SIZES; ++i) {
-		scaffold_[i].init(content_, scaffold_meshes_[i], true, true, 0, false, true);
+		scaffold_[i].init(content_, scaffold_meshes_[i], true, false, 0, false, true);
 	}
 	seen_upgrades_ = ~0ull;
 	Ref<BoxMesh> chunk = box(Vector3(0.7f, 0.25f, 0.5f), vcol);
@@ -963,6 +1019,7 @@ void DPWorld::rebuild_walls() {
 	struct Inst {
 		Vector3 o;
 		float yaw;
+		float shear; // basis Z's Y component: the half-link follows the ground slope
 		float c[4];
 	};
 	static thread_local std::vector<Inst> segs[WALL_TIER_COUNT + 1][2], nodes[WALL_TIER_COUNT + 1];
@@ -975,6 +1032,7 @@ void DPWorld::rebuild_walls() {
 		const dp::Structure *s = game_.structure_at({ x, y });
 		return s && (s->kind == dp::Kind::Wall || s->kind == dp::Kind::Gate || (s->kind == dp::Kind::MgNest && s->on_wall));
 	};
+	auto draws_wall = [](const dp::Structure &s) { return s.kind == dp::Kind::Wall || (s.kind == dp::Kind::MgNest && s.on_wall); };
 	const dp::CellPos cp = game_.command_post_cell();
 	const float cpx = (static_cast<float>(cp.x) + 1.0f) * dp::CELL, cpy = (static_cast<float>(cp.y) + 1.0f) * dp::CELL;
 	// Local +X of put_yaw(yaw) in plan is (cos yaw, -sin yaw); flip by PI to face (ix, iy).
@@ -984,12 +1042,80 @@ void DPWorld::rebuild_walls() {
 	};
 	static const int DX[8] = { 1, -1, 0, 0, 1, 1, -1, -1 };
 	static const int DY[8] = { 0, 0, 1, -1, 1, -1, 1, -1 };
+	static const int OPP[8] = { 1, 0, 3, 2, 7, 6, 5, 4 };
+	// Links of a wall cell: bit k = half-link towards direction k. A diagonal is skipped when an
+	// orthogonal pair already closes the corner; a lone cell gets a short east-west piece.
+	auto links_of = [&](int x, int y) {
+		int m = 0;
+		for (int k = 0; k < 8; ++k) {
+			if (!is_wallish(x + DX[k], y + DY[k])) {
+				continue;
+			}
+			if (k >= 4 && (is_wallish(x + DX[k], y) || is_wallish(x, y + DY[k]))) {
+				continue;
+			}
+			m |= 1 << k;
+		}
+		return m ? m : 3;
+	};
+	// Per link: yaw (walkway side towards the command post), its walkway-side unit vector and the
+	// corner mitre k = cot(theta / 2), theta = angle from this link to the next link of the same
+	// cell turning towards the walkway side (no other link: k = 0).
+	struct LinkInfo {
+		float yaw = 0.0f, bx = 0.0f, by = 0.0f, k = 0.0f;
+		bool flipped = false;
+	};
+	auto link_info = [&](int x, int y, int mask, int k) {
+		LinkInfo li;
+		const dp::Vec2 c = dp::cell_center(x, y);
+		const float hx = static_cast<float>(DX[k]) * dp::CELL * 0.5f, hy = static_cast<float>(DY[k]) * dp::CELL * 0.5f;
+		li.yaw = inward_yaw(dp::yaw_of(hx, hy), cpx - (c.x + hx * 0.5f), cpy - (c.y + hy * 0.5f), li.flipped);
+		li.bx = std::cos(li.yaw);
+		li.by = -std::sin(li.yaw);
+		const float ul = std::sqrt(static_cast<float>(DX[k] * DX[k] + DY[k] * DY[k]));
+		const float ux = static_cast<float>(DX[k]) / ul, uy = static_cast<float>(DY[k]) / ul;
+		const float sense = ux * li.by - uy * li.bx >= 0.0f ? 1.0f : -1.0f;
+		float theta = 10.0f;
+		for (int j = 0; j < 8; ++j) {
+			if (j == k || !(mask & (1 << j))) {
+				continue;
+			}
+			const float ol = std::sqrt(static_cast<float>(DX[j] * DX[j] + DY[j] * DY[j]));
+			const float ox = static_cast<float>(DX[j]) / ol, oy = static_cast<float>(DY[j]) / ol;
+			float ang = std::atan2(ux * oy - uy * ox, ux * ox + uy * oy) * sense;
+			if (ang <= 1e-4f) {
+				ang += 2.0f * dp::PI;
+			}
+			theta = std::min(theta, ang);
+		}
+		li.k = theta > 7.0f ? 0.0f : std::cos(theta * 0.5f) / std::sin(theta * 0.5f);
+		return li;
+	};
+	// Masks and link infos per wall structure, computed once (each is also read by neighbours).
+	static thread_local std::vector<int> mask_cache;
+	static thread_local std::vector<std::array<LinkInfo, 8>> info_cache;
+	mask_cache.assign(game_.structures.size(), -1);
+	info_cache.resize(game_.structures.size());
+	auto cached = [&](size_t si) {
+		if (mask_cache[si] < 0) {
+			const dp::Structure &cs = game_.structures[si];
+			const int m = links_of(cs.x, cs.y);
+			mask_cache[si] = m;
+			for (int k = 0; k < 8; ++k) {
+				if (m & (1 << k)) {
+					info_cache[si][static_cast<size_t>(k)] = link_info(cs.x, cs.y, m, k);
+				}
+			}
+		}
+		return mask_cache[si];
+	};
 	for (size_t si = 0; si < game_.structures.size(); ++si) {
 		const dp::Structure &s = game_.structures[si];
-		if (s.kind != dp::Kind::Wall && !(s.kind == dp::Kind::MgNest && s.on_wall)) {
+		if (!draws_wall(s)) {
 			continue; // a wall-mounted MG keeps drawing its wall underneath
 		}
 		const dp::Vec2 c = dp::cell_center(s.x, s.y);
+		const float hc = ground(c.x, c.y);
 		WallPanels range;
 		range.structure = static_cast<int>(si);
 		range.tier = clamp_tier(s.tier);
@@ -1001,39 +1127,41 @@ void DPWorld::rebuild_walls() {
 		range.first[1] = static_cast<int>(segs[t][1].size());
 		float node_yaw = 0.0f;
 		bool have_node_yaw = false;
-		auto add_seg = [&](float hx, float hy) {
-			const bool diag = hx != 0.0f && hy != 0.0f;
-			const float mx = c.x + hx * 0.5f, my = c.y + hy * 0.5f;
-			bool flipped = false;
-			const float yaw = inward_yaw(dp::yaw_of(hx, hy), cpx - mx, cpy - my, flipped);
-			Inst in;
-			in.o = world_pos(mx, my, 0.0f);
-			in.yaw = yaw;
-			in.c[0] = dmg;
-			in.c[1] = range.seed;
-			in.c[2] = flipped ? 1.0f : -1.0f; // local -Z points at the cell edge unless flipped
-			in.c[3] = walls::SEG_LEN[diag ? 1 : 0];
-			segs[t][diag ? 1 : 0].push_back(in);
-			if (!have_node_yaw && !diag) {
-				node_yaw = yaw;
-				have_node_yaw = true;
-			}
-		};
-		bool any = false;
+		const int mask = cached(si);
 		for (int k = 0; k < 8; ++k) {
-			const int nx = s.x + DX[k], ny = s.y + DY[k];
-			if (!is_wallish(nx, ny)) {
+			if (!(mask & (1 << k))) {
 				continue;
 			}
-			if (k >= 4 && (is_wallish(s.x + DX[k], s.y) || is_wallish(s.x, s.y + DY[k]))) {
-				continue; // orthogonal links already close this corner
+			const bool diag = k >= 4;
+			const float hx = static_cast<float>(DX[k]) * dp::CELL * 0.5f, hy = static_cast<float>(DY[k]) * dp::CELL * 0.5f;
+			const float d = std::sqrt(hx * hx + hy * hy);
+			const LinkInfo &li = info_cache[si][static_cast<size_t>(k)];
+			// The neighbour's corner (one link further on) can reach into this link when its
+			// walkway is wider than a half cell: its mitre in this link's frame.
+			float kn = 0.0f;
+			const dp::Structure *ns = game_.structure_at({ s.x + DX[k], s.y + DY[k] });
+			if (ns && draws_wall(*ns)) {
+				const size_t ni = static_cast<size_t>(ns - game_.structures.data());
+				if (cached(ni) & (1 << OPP[k])) {
+					const LinkInfo &nl = info_cache[ni][static_cast<size_t>(OPP[k])];
+					kn = nl.bx * li.bx + nl.by * li.by >= 0.0f ? nl.k : -nl.k;
+				}
 			}
-			any = true;
-			add_seg(static_cast<float>(DX[k]) * dp::CELL * 0.5f, static_cast<float>(DY[k]) * dp::CELL * 0.5f);
-		}
-		if (!any) { // lone cell: a short straight piece
-			add_seg(dp::CELL * 0.5f, 0.0f);
-			add_seg(-dp::CELL * 0.5f, 0.0f);
+			const float he = ground(c.x + hx, c.y + hy);
+			const float bz = li.flipped ? 1.0f : -1.0f; // local -Z points at the cell edge unless flipped
+			Inst in;
+			in.o = Vector3(c.x + hx * 0.5f, (hc + he) * 0.5f, c.y + hy * 0.5f);
+			in.yaw = li.yaw;
+			in.shear = (he - hc) * bz / d;
+			in.c[0] = dmg;
+			in.c[1] = range.seed;
+			in.c[2] = bz * d;
+			in.c[3] = walls::encode_mitre(li.k, kn);
+			segs[t][diag ? 1 : 0].push_back(in);
+			if (!have_node_yaw && !diag) {
+				node_yaw = li.yaw;
+				have_node_yaw = true;
+			}
 		}
 		if (!have_node_yaw) {
 			bool f = false;
@@ -1043,21 +1171,34 @@ void DPWorld::rebuild_walls() {
 		range.count[1] = static_cast<int>(segs[t][1].size()) - range.first[1];
 		range.node = static_cast<int>(nodes[t].size());
 		Inst nd;
-		nd.o = world_pos(c.x, c.y, 0.0f);
+		nd.o = Vector3(c.x, hc, c.y);
 		nd.yaw = node_yaw;
+		nd.shear = 0.0f;
 		nd.c[0] = dmg;
 		nd.c[1] = range.seed;
 		nd.c[2] = 0.0f;
-		nd.c[3] = 1.0f;
+		nd.c[3] = 0.0f;
 		nodes[t].push_back(nd);
 		wall_panel_ranges_.push_back(range);
 	}
-	auto write = [](MMBatch &b, const std::vector<Inst> &v) {
+	auto tris = [](const Ref<ArrayMesh> &m) {
+		int64_t n = 0;
+		if (m.is_valid()) {
+			for (int i = 0; i < m->get_surface_count(); ++i) {
+				n += m->surface_get_array_len(i) / 3;
+			}
+		}
+		return n;
+	};
+	stat_wall_tris_ = 0;
+	stat_wall_shadow_tris_ = 0;
+	auto write = [&](MMBatch &b, MMBatch &sh, const std::vector<Inst> &v) {
 		float *p = b.begin(static_cast<int>(v.size()));
 		const int st = b.stride();
 		for (size_t i = 0; i < v.size(); ++i) {
 			float *q = p + static_cast<int64_t>(i) * st;
 			put_yaw(q, v[i].yaw, Vector3(1, 1, 1), v[i].o);
+			q[6] = v[i].shear;
 			put_color(q, Color(1, 1, 1, 1));
 			q[16] = v[i].c[0];
 			q[17] = v[i].c[1];
@@ -1065,11 +1206,18 @@ void DPWorld::rebuild_walls() {
 			q[19] = v[i].c[3];
 		}
 		b.end();
+		stat_wall_tris_ += tris(b.mm->get_mesh()) * static_cast<int64_t>(v.size());
+		if (sh.mm.is_valid()) {
+			float *ps = sh.begin(static_cast<int>(v.size()));
+			std::copy(p, p + static_cast<int64_t>(v.size()) * st, ps);
+			sh.end();
+			stat_wall_shadow_tris_ += tris(sh.mm->get_mesh()) * static_cast<int64_t>(v.size());
+		}
 	};
 	for (int t = 1; t <= WALL_TIER_COUNT; ++t) {
-		write(wall_seg_[t][0], segs[t][0]);
-		write(wall_seg_[t][1], segs[t][1]);
-		write(wall_node_[t], nodes[t]);
+		write(wall_seg_[t][0], wall_seg_sh_[t][0], segs[t][0]);
+		write(wall_seg_[t][1], wall_seg_sh_[t][1], segs[t][1]);
+		write(wall_node_[t], wall_node_sh_[t], nodes[t]);
 	}
 
 	// Rubble: 4 chunks per destroyed cell.
@@ -1104,15 +1252,21 @@ void DPWorld::update_wall_colors() {
 		const float dmg = shade_damage(shade);
 		const int t = r.tier;
 		for (int v = 0; v < 2; ++v) {
-			const float L = walls::SEG_LEN[v];
 			MMBatch &b = wall_seg_[t][v];
 			for (int k = 0; k < r.count[v]; ++k) {
 				const int idx = r.first[v] + k;
 				const float *q = b.bufs[b.cur].ptr() + static_cast<int64_t>(idx) * b.stride();
-				b.set_custom(idx, Color(dmg, r.seed, q[18], L));
+				const Color cd(dmg, r.seed, q[18], q[19]);
+				b.set_custom(idx, cd);
+				if (wall_seg_sh_[t][v].mm.is_valid()) {
+					wall_seg_sh_[t][v].set_custom(idx, cd); // the proxy leans with the wall
+				}
 			}
 		}
-		wall_node_[t].set_custom(r.node, Color(dmg, r.seed, 0.0f, 1.0f));
+		wall_node_[t].set_custom(r.node, Color(dmg, r.seed, 0.0f, 0.0f));
+		if (wall_node_sh_[t].mm.is_valid()) {
+			wall_node_sh_[t].set_custom(r.node, Color(dmg, r.seed, 0.0f, 0.0f));
+		}
 		++stat_wall_color_updates_;
 	}
 }
@@ -1258,16 +1412,17 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 				add_mesh(root, box(Vector3(leg * 2.0f + 0.1f, 0.08f, 0.08f), m_steel_), Vector3(0, yb, leg));
 				add_mesh(root, box(Vector3(leg * 2.0f + 0.1f, 0.08f, 0.08f), m_steel_), Vector3(0, yb, -leg));
 			}
-			const float dsz = std::max(leg * 2.0f + 0.36f, 1.46f);
+			// Deck and sandbag ring roomy enough for the gunner to stand inside, behind the gun.
+			const float dsz = ow ? 1.84f : std::max(leg * 2.0f + 0.36f, 1.96f);
 			add_mesh(root, box(Vector3(dsz, 0.14f, dsz), ow ? Ref<Material>(m_steel_) : Ref<Material>(m_wood_)), Vector3(0, deck - 0.07f, 0)); // deck
 			Ref<TorusMesh> ring;
 			ring.instantiate();
-			ring->set_inner_radius(0.6f);
-			ring->set_outer_radius(0.9f);
+			ring->set_inner_radius(0.7f);
+			ring->set_outer_radius(0.96f);
 			ring->set_rings(14);
 			ring->set_ring_segments(6);
 			ring->set_material(m_sandbag_);
-			const float rs = ow ? 0.82f : 1.0f;
+			const float rs = ow ? 0.93f : 1.0f;
 			MeshInstance3D *r1 = add_mesh(root, ring, Vector3(0, deck + 0.17f, 0));
 			r1->set_scale(Vector3(rs, 1.3f, rs));
 			MeshInstance3D *r2 = add_mesh(root, ring, Vector3(0, deck + 0.42f, 0));
@@ -1289,6 +1444,11 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 			add_mesh(gun, box(Vector3(0.2f, 0.2f, 0.6f), m_dark_metal_), Vector3(0, 0, -0.05f));
 			add_mesh(gun, box(Vector3(0.75f, 0.45f, 0.04f), m_olive_), Vector3(0, 0.03f, -0.38f)); // shield
 			add_mesh(gun, box(Vector3(0.16f, 0.14f, 0.24f), m_olive_), Vector3(0.18f, -0.05f, 0.05f)); // ammo can
+			// Back plate with two spade grips: where the gunner's hands go (MG_GRIP_*).
+			add_mesh(gun, box(Vector3(0.2f, 0.16f, 0.08f), m_dark_metal_), Vector3(0, 0, 0.28f));
+			for (int g = 0; g < 2; ++g) {
+				add_mesh(gun, box(Vector3(0.04f, 0.13f, 0.04f), m_dark_metal_), Vector3(g ? 0.075f : -0.075f, MG_GRIP_ABOVE - 0.01f, MG_GRIP_BEHIND - 0.02f));
+			}
 			add_mesh(gun, cylinder(0.035f, 0.035f, 1.0f, m_dark_metal_, 8), Vector3(0, 0, -0.7f), Vector3(dp::PI * 0.5f, 0, 0));
 			add_mesh(gun, cylinder(0.05f, 0.05f, 0.12f, m_dark_metal_, 8), Vector3(0, 0, -1.16f), Vector3(dp::PI * 0.5f, 0, 0));
 			v.flash_mesh = add_mesh(gun, flash_mesh_, Vector3(0, 0, -1.22f));
@@ -1987,25 +2147,36 @@ void DPWorld::update_survivors(float real_dt) {
 				? &game_.structures[static_cast<size_t>(sv.job)]
 				: nullptr;
 		const bool gunner = job && job->kind == dp::Kind::MgNest;
+		float heading = sv.heading, pose_a = 0.0f, pose_b = 0.0f;
 		if (gunner && sv.at_job) {
-			// On the deck, just behind the gun, facing where it points.
+			// On the deck behind the gun, facing where it points, hands on the spade grips: the
+			// walker shader reaches the arms to (grip height, grip distance ahead) in its own
+			// unscaled frame when custom.y < 0 (custom.y = -height, custom.w = distance).
+			const bool ow = job->on_wall;
+			const float behind = mg_gunner_behind(ow);
 			const dp::Vec2 d = dp::yaw_dir(job->mg.yaw);
 			const dp::Vec2 c = job->center();
-			x = c.x - d.x * 0.55f;
-			y = c.y - d.y * 0.55f;
-			lift = ground(c.x, c.y) - ground(x, y) + mg_deck_height(job->on_wall, job->tier);
+			x = c.x - d.x * behind;
+			y = c.y - d.y * behind;
+			lift = ground(c.x, c.y) - ground(x, y) + mg_deck_height(ow, job->tier);
 			phase = 0.0f;
+			heading = job->mg.yaw;
+			const float pitch = mg_gun_pitch(ow);
+			const float grip_h = MG_PIVOT_ABOVE_DECK + MG_BARREL_ABOVE_PIVOT + MG_GRIP_ABOVE * std::cos(pitch) + MG_GRIP_BEHIND * std::sin(pitch);
+			const float grip_d = behind - (MG_GRIP_BEHIND * std::cos(pitch) - MG_GRIP_ABOVE * std::sin(pitch));
+			pose_a = -grip_h / 0.95f;
+			pose_b = grip_d / 0.95f;
 		}
 		float *q = p + k * st;
-		put_yaw(q, sv.heading, Vector3(0.95f, 0.95f, 0.95f), Vector3(x, ground(x, y) + lift, y));
+		put_yaw(q, heading, Vector3(0.95f, 0.95f, 0.95f), Vector3(x, ground(x, y) + lift, y));
 		const uint32_t look = static_cast<uint32_t>(sv.portrait);
 		const Color c = gunner ? hex(0x4A5A30) : hex(CLOTHES[look % 5]);
 		const float shade = 0.85f + 0.3f * hash01(look * 3u + 1u);
 		put_color(q, Color(c.r * shade, c.g * shade, c.b * shade, 1.0f));
 		q[16] = phase;
-		q[17] = 0.0f;
+		q[17] = pose_a;
 		q[18] = hash01(look * 2246822519u + 7u);
-		q[19] = 0.0f;
+		q[19] = pose_b;
 		++k;
 	}
 	survivors_mm_.count = k;

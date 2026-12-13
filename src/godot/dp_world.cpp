@@ -176,6 +176,8 @@ Dictionary DPWorld::debug_render_stats() const {
 	d["wall_rebuilds"] = static_cast<int64_t>(stat_wall_rebuilds_);
 	d["wall_color_updates"] = static_cast<int64_t>(stat_wall_color_updates_);
 	d["pole_lamps_lit"] = static_cast<int64_t>(stat_pole_lamps_);
+	d["wall_tris"] = stat_wall_tris_;
+	d["wall_shadow_tris"] = stat_wall_shadow_tris_; // per shadow pass (x splits for the sun)
 	return d;
 }
 

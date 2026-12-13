@@ -65,14 +65,32 @@ float bayer4(vec2 fc) {
 void vertex() {
 	v_dmg = INSTANCE_CUSTOM.x;
 	v_seed = INSTANCE_CUSTOM.y;
-	float bz = INSTANCE_CUSTOM.z;
-	float len = max(INSTANCE_CUSTOM.w, 0.01);
-	float w = abs(bz) < 0.5 ? 1.0 : clamp(0.5 - VERTEX.z * bz / len, 0.0, 1.0);
+	float ez = INSTANCE_CUSTOM.z;
+	float bz = ez > 0.0 ? 1.0 : (ez < 0.0 ? -1.0 : 0.0); // local Z end at the cell edge, 0 = node
+	float d = max(abs(ez), 0.01); // centre-to-edge distance
+	// Corner mitres (see walls::build): walkway parts (UV2.x = 1) end on the line
+	// along = k * across through the corner; posts (UV2.x = 2) slide out of the other link's
+	// walkway, or drop out (all vertices on one point) when there is no room left in this link.
+	if (bz != 0.0 && UV2.x > 0.5) {
+		float code = INSTANCE_CUSTOM.w;
+		float hi = floor((code + 0.5) / 81.0); // walls::encode_mitre
+		float kc = (floor(code + 0.5) - hi * 81.0 - 40.0) / 16.0;
+		float kn = hi / 4.0;
+		float x = VERTEX.x;
+		float along = VERTEX.z * bz + d * 0.5; // metres from the cell centre towards the edge
+		float far_end = min(d + 0.01, 2.0 * d - kn * x);
+		if (UV2.x < 1.5) {
+			float a = along < d * 0.5 ? along + kc * x : along;
+			VERTEX.z = (min(a, far_end) - d * 0.5) * bz;
+		} else if (kc * x > far_end) {
+			VERTEX = vec3(0.0, -20.0, 0.0);
+		} else {
+			VERTEX.z = (clamp(along, kc * x, far_end) - d * 0.5) * bz;
+		}
+	}
+	float w = bz == 0.0 ? 1.0 : clamp(0.5 - VERTEX.z * bz / d, 0.0, 1.0);
 	float lean = (step(0.5, v_dmg) * 0.03 + step(0.75, v_dmg) * 0.045) * (0.7 + 0.6 * v_seed);
 	VERTEX.x -= lean * w * max(VERTEX.y, 0.0);
-	// Overlapping walkway decks of two links meeting at a corner sit a few mm apart (no z-fight).
-	vec3 zax = normalize(MODEL_MATRIX[2].xyz);
-	VERTEX.y += 0.014 * abs(zax.x) * step(0.3, VERTEX.y);
 	v_wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 }
 
@@ -82,18 +100,30 @@ void fragment() {
 	float tw = COLOR.a;
 	float metal = UV.x;
 	float rough = UV.y;
+	if (pattern > 0) {
+		// Wire is round: light it like an up-facing surface (tilted to the viewer's side) so the
+		// mesh and coil stay bright from either side of the fence instead of going black when
+		// the sun is behind them.
+		vec3 nf = FRONT_FACING ? NORMAL : -NORMAL;
+		vec3 up_v = normalize((VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
+		NORMAL = normalize(nf * 0.45 + up_v);
+	}
 	if (pattern == 1) {
 		vec2 g = vec2(UV.x + UV.y, UV.x - UV.y) * 9.0;
 		vec2 f = abs(fract(g) - 0.5);
 		float dist = 0.5 - max(f.x, f.y);
 		float fw = max(fwidth(g.x), fwidth(g.y));
-		float cov = 1.0 - smoothstep(0.07 - fw * 0.5, 0.07 + fw * 0.5, dist);
-		cov = mix(cov, 0.42, clamp(fw * 1.6 - 0.45, 0.0, 1.0));
+		// Galvanised wire a touch thicker than life and a denser far-off average so the mesh
+		// still reads against grass by day; a grazing sheen picks out the diamonds.
+		float cov = 1.0 - smoothstep(0.085 - fw * 0.5, 0.085 + fw * 0.5, dist);
+		cov = mix(cov, 0.52, clamp(fw * 1.6 - 0.45, 0.0, 1.0));
 		if (cov < bayer4(FRAGCOORD.xy)) {
 			discard;
 		}
 		metal = pat_metal;
 		rough = pat_rough;
+		RIM = 0.45;
+		RIM_TINT = 0.55;
 	} else if (pattern == 2) {
 		float a = UV.x + UV.y * 3.2;
 		float b = UV.x - UV.y * 3.2 + 0.5;
@@ -146,8 +176,11 @@ struct WB {
 	struct Surf {
 		PackedVector3Array v, n;
 		PackedColorArray c;
-		PackedVector2Array uv;
+		PackedVector2Array uv, uv2;
 	} s[SURFACES];
+	// Corner-mitre role of the parts being added (UV2.x, see walls::build): 0 rigid, 1 walkway /
+	// railing run (ends cut on the mitre), 2 post (slides along the link or drops out).
+	float flag = 0.0f;
 	// Current part attributes for the solid surface.
 	Color col = Color(1, 1, 1);
 	float tint = 1.0f, metal = 0.0f, rough = 0.9f;
@@ -185,6 +218,7 @@ struct WB {
 			o.n.push_back(nn);
 			o.c.push_back(cc);
 			o.uv.push_back(Vector2(metal, rough));
+			o.uv2.push_back(Vector2(flag, 0.0f));
 		}
 	}
 	void quad(const Vector3 &a, const Vector3 &b, const Vector3 &c, const Vector3 &d, const Vector3 &inside) {
@@ -207,8 +241,19 @@ struct WB {
 			quad(k[0], k[1], k[2], k[3], ctr);
 		}
 	}
-	// Axis-aligned box from min to max corner.
+	// Axis-aligned box from min to max corner. Mitred walkway parts are cut into strips where the
+	// mitre line meets a link end (x = 1 m, 1.414 m): the shader moves vertices only, so a strip
+	// spanning that kink would leave a wedge-shaped gap at the corner.
 	void box(const Vector3 &lo, const Vector3 &hi, bool bottom = false) {
+		if (flag == 1.0f) {
+			for (float cut : { 1.0f, 1.414f }) {
+				if (lo.x < cut - 0.03f && hi.x > cut + 0.03f) {
+					box(lo, Vector3(cut, hi.y, hi.z), bottom);
+					box(Vector3(cut, lo.y, lo.z), hi, bottom);
+					return;
+				}
+			}
+		}
 		const Vector3 k[8] = {
 			Vector3(lo.x, lo.y, lo.z), Vector3(hi.x, lo.y, lo.z), Vector3(hi.x, lo.y, hi.z), Vector3(lo.x, lo.y, hi.z),
 			Vector3(lo.x, hi.y, lo.z), Vector3(hi.x, hi.y, lo.z), Vector3(hi.x, hi.y, hi.z), Vector3(lo.x, hi.y, hi.z)
@@ -279,6 +324,7 @@ struct WB {
 			o.n.push_back(Vector3(1, 0, 0));
 			o.c.push_back(cc);
 			o.uv.push_back(Vector2(q.z, q.y));
+			o.uv2.push_back(Vector2());
 		}
 	}
 	// Open cylinder along Z (razor coil), UV = (around 0..1, metres along).
@@ -298,6 +344,7 @@ struct WB {
 				o.n.push_back(nn[k]);
 				o.c.push_back(cc);
 				o.uv.push_back(t[k]);
+				o.uv2.push_back(Vector2());
 			}
 		}
 	}
@@ -314,6 +361,7 @@ struct WB {
 			arrays[Mesh::ARRAY_NORMAL] = s[i].n;
 			arrays[Mesh::ARRAY_COLOR] = s[i].c;
 			arrays[Mesh::ARRAY_TEX_UV] = s[i].uv;
+			arrays[Mesh::ARRAY_TEX_UV2] = s[i].uv2;
 			m->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES, arrays);
 			m->surface_set_material(m->get_surface_count() - 1, mats[i]);
 		}
@@ -324,7 +372,7 @@ struct WB {
 // ------------------------------------------------------------------ palette
 constexpr uint32_t T1_BARRIER = 0xBABDB4, T1_WIRE = 0x3A3B38, T1_POST = 0x2A2C2A;
 constexpr uint32_t T2_WOOD = 0x7A5C3A, T2_WOOD_B = 0x6A4F33, T2_TIP = 0xD2B482, T2_RAIL = 0x4E3C29, T2_ROPE = 0x2E2A22;
-constexpr uint32_t T3_POST = 0xA7ADAA, T3_MESH = 0x9AA3A0, T3_COIL = 0xC3C8C6;
+constexpr uint32_t T3_POST = 0xA7ADAA, T3_MESH = 0xCDD4D1, T3_COIL = 0xB2B8B6;
 constexpr uint32_t T4_LOG_A = 0x7A5D3E, T4_LOG_B = 0x6C5236, T4_LOG_C = 0x846641, T4_TIP = 0x9C805C, T4_BEAM = 0x3E3022,
 				   T4_DECK_A = 0x8F7550, T4_DECK_B = 0x806844;
 constexpr uint32_t T5_PLATE = 0x7A8890, T5_RIB = 0x66747C, T5_SEAM = 0x3A4348, T5_RUST = 0x94502A, T5_RUST_D = 0x744228,
@@ -405,7 +453,7 @@ void t3_seg(WB &b, float L) {
 	const float z0 = -L * 0.5f, z1 = L * 0.5f;
 	b.set(T3_MESH, 1.0f);
 	b.chain(0.0f, 0.06f, 2.2f, z0, z1);
-	b.set(T3_POST, 1.0f, 0.3f, 0.45f);
+	b.set(T3_POST, 1.0f, 0.15f, 0.45f);
 	b.prism(Vector3(0, 2.2f, z0), Vector3(0, 2.2f, z1), 0.032f, 0.032f, 6);
 	b.prism(Vector3(0, 0.07f, z0), Vector3(0, 0.07f, z1), 0.014f, 0.014f, 4);
 	b.prism(Vector3(0, 1.15f, z0), Vector3(0, 1.15f, z1), 0.01f, 0.01f, 4);
@@ -415,7 +463,7 @@ void t3_seg(WB &b, float L) {
 	b.coil(Vector3(-0.06f, 2.47f, 0), 0.27f, z0, z1, 10);
 }
 void t3_node(WB &b) {
-	b.set(T3_POST, 1.0f, 0.3f, 0.45f);
+	b.set(T3_POST, 1.0f, 0.15f, 0.45f);
 	b.prism(Vector3(0, -0.1f, 0), Vector3(0, 2.32f, 0), 0.05f, 0.05f, 8);
 	b.prism(Vector3(0, 2.32f, 0), Vector3(0, 2.38f, 0), 0.062f, 0.062f, 8, 0.0f, true, true);
 	b.prism(Vector3(0, 2.3f, 0), Vector3(-0.26f, 2.58f, 0), 0.025f, 0.025f, 4); // outward coil arm
@@ -443,17 +491,21 @@ void t4_seg(WB &b, float L, uint32_t seed) {
 	b.box(Vector3(0.14f, 0.85f, z0), Vector3(0.26f, 1.03f, z1));
 	b.box(Vector3(0.14f, 2.02f, z0), Vector3(0.26f, 2.2f, z1));
 	b.box(Vector3(-0.25f, 1.4f, z0), Vector3(-0.14f, 1.56f, z1));
-	// Walkway on the inside at 2.3 m: three boards on joists, a post and a knee brace.
+	// Walkway on the inside at 2.3 m: three boards on joists, a post and a knee brace. Boards and
+	// kick board are mitred at corners, the post slides out of the neighbouring walkway.
+	b.flag = 1.0f;
 	for (int k = 0; k < 3; ++k) {
 		b.set(k == 1 ? T4_DECK_B : T4_DECK_A, 1.0f, 0.0f, 0.9f);
 		const float x0 = 0.2f + static_cast<float>(k) * 0.34f;
 		b.box(Vector3(x0, 2.23f, z0), Vector3(x0 + 0.32f, 2.3f, z1));
 	}
 	b.set(T4_BEAM, 1.0f, 0.0f, 0.95f);
-	b.box(Vector3(0.15f, 2.11f, -0.07f), Vector3(1.24f, 2.23f, 0.07f));
-	b.prism(Vector3(1.14f, -0.15f, 0), Vector3(1.14f, 2.11f, 0), 0.075f, 0.07f, 6);
-	b.prism(Vector3(0.24f, 1.2f, 0), Vector3(0.95f, 2.12f, 0), 0.05f, 0.05f, 4);
 	b.box(Vector3(1.16f, 2.3f, z0), Vector3(1.24f, 2.42f, z1)); // kick board on the inner edge
+	b.flag = 2.0f;
+	b.prism(Vector3(1.14f, -0.15f, 0), Vector3(1.14f, 2.11f, 0), 0.075f, 0.07f, 6);
+	b.flag = 0.0f;
+	b.box(Vector3(0.15f, 2.11f, -0.07f), Vector3(1.24f, 2.23f, 0.07f));
+	b.prism(Vector3(0.24f, 1.2f, 0), Vector3(0.95f, 2.12f, 0), 0.05f, 0.05f, 4);
 }
 void t4_node(WB &b) {
 	b.set(T4_LOG_B, 1.0f, 0.0f, 0.95f);
@@ -531,25 +583,32 @@ void t6_seg(WB &b, float L, bool diag) {
 	b.decal(0.153f, 1.0f, 3.12f, 3.24f, -0.07f, 0.07f); // lifting holes
 	b.decal(-0.153f, -1.0f, 3.12f, 3.24f, -0.07f, 0.07f);
 	// Scaffold walkway behind (inside): standards, ledgers, transom, boards, guard rail, brace.
+	// Standards and the brace are posts (slide / drop out at corners), ledgers, rails and boards
+	// are mitred, so two walkways meet in a clean L with the guard rail only on the open edge.
 	const float xa = 0.55f, xb = 1.42f, zl0 = -L * 0.5f, zl1 = L * 0.5f;
 	b.set(T6_PIPE, 0.0f, 0.3f, 0.5f);
+	b.flag = 2.0f;
 	b.prism(Vector3(xa, -0.05f, 0), Vector3(xa, 3.35f, 0), 0.03f, 0.03f, 6);
 	b.prism(Vector3(xb, -0.05f, 0), Vector3(xb, 3.45f, 0), 0.03f, 0.03f, 6);
+	b.prism(Vector3(xb, 0.05f, zl0), Vector3(xb, 2.35f, zl1), 0.02f, 0.02f, 4); // face brace
+	b.flag = 1.0f;
 	for (float y : { 1.2f, 2.35f }) {
 		b.prism(Vector3(xa, y, zl0), Vector3(xa, y, zl1), 0.024f, 0.024f, 5);
 		b.prism(Vector3(xb, y, zl0), Vector3(xb, y, zl1), 0.024f, 0.024f, 5);
 	}
-	b.prism(Vector3(xa - 0.1f, 2.38f, 0), Vector3(xb + 0.1f, 2.38f, 0), 0.026f, 0.026f, 5);
 	b.prism(Vector3(xb, 3.4f, zl0), Vector3(xb, 3.4f, zl1), 0.024f, 0.024f, 5); // guard rail
 	b.prism(Vector3(xb, 2.95f, zl0), Vector3(xb, 2.95f, zl1), 0.02f, 0.02f, 5);
-	b.prism(Vector3(xb, 0.05f, zl0), Vector3(xb, 2.35f, zl1), 0.02f, 0.02f, 4); // face brace
+	b.flag = 0.0f;
+	b.prism(Vector3(xa - 0.1f, 2.38f, 0), Vector3(xb + 0.1f, 2.38f, 0), 0.026f, 0.026f, 5);
+	b.flag = 1.0f;
 	for (int k = 0; k < 3; ++k) {
 		b.set(k == 1 ? T6_BOARD_B : T6_BOARD_A, 1.0f, 0.0f, 0.9f);
 		const float x0 = 0.42f + static_cast<float>(k) * 0.35f;
-		b.box(Vector3(x0, 2.41f, zl0 + 0.01f), Vector3(x0 + 0.33f, 2.47f, zl1 - 0.01f));
+		b.box(Vector3(x0, 2.41f, zl0), Vector3(x0 + 0.33f, 2.47f, zl1));
 	}
 	b.set(T6_BOARD_B, 1.0f, 0.0f, 0.9f);
 	b.box(Vector3(xb - 0.02f, 2.47f, zl0), Vector3(xb + 0.02f, 2.62f, zl1)); // toe board
+	b.flag = 0.0f;
 }
 void t6_node(WB &b) {
 	b.set(T6_CONC, 1.0f, 0.0f, 0.95f);
@@ -574,9 +633,11 @@ void t7_seg(WB &b, float L) {
 	b.box(Vector3(-ht - 0.03f, 5.0f, z0), Vector3(-0.04f, 5.07f, z1));
 	b.set(0x2C2B28, 0.0f, 0.0f, 1.0f);
 	b.decal(-ht - 0.006f, -1.0f, 4.62f, 4.86f, -0.06f, 0.06f);
-	// Wide walkway slab, cantilevered inward on a corbel.
+	// Wide walkway slab, cantilevered inward on a corbel; mitred at corners.
 	b.set(T7_CONC_TOP, 1.0f, 0.0f, 0.9f);
+	b.flag = 1.0f;
 	b.box(Vector3(-0.07f, 4.24f, z0), Vector3(1.78f, 4.42f, z1));
+	b.flag = 0.0f;
 	b.set(T7_CONC, 1.0f, 0.0f, 0.95f);
 	{
 		const Vector3 k[8] = { Vector3(0.36f, 2.7f, -0.2f), Vector3(0.42f, 2.7f, -0.2f), Vector3(0.42f, 2.7f, 0.2f), Vector3(0.36f, 2.7f, 0.2f),
@@ -595,9 +656,12 @@ void t7_seg(WB &b, float L) {
 	b.decal(xo(0.35f) - 0.008f, -1.0f, 0.35f, 1.6f, z1 - 0.3f, z1 - 0.18f);
 	// Railing on the inner edge of the walkway.
 	b.set(T7_RAIL, 0.0f, 0.3f, 0.5f);
+	b.flag = 2.0f;
 	b.prism(Vector3(1.72f, 4.42f, 0), Vector3(1.72f, 5.4f, 0), 0.03f, 0.03f, 6);
+	b.flag = 1.0f;
 	b.prism(Vector3(1.72f, 5.4f, z0), Vector3(1.72f, 5.4f, z1), 0.028f, 0.028f, 6);
 	b.prism(Vector3(1.72f, 4.92f, z0), Vector3(1.72f, 4.92f, z1), 0.022f, 0.022f, 5);
+	b.flag = 0.0f;
 }
 void t7_node(WB &b) {
 	// Pilaster at the joint: just proud of the wall faces, up to the parapet top.
@@ -666,6 +730,88 @@ void scaffold(WB &b, int lifts) {
 	b.chain(-0.9f, 0.15f, h - 0.3f, -0.85f, 0.85f);
 }
 
+
+// ------------------------------------------------------------------ shadow proxies
+// Shadows-only stand-ins (see TierMeshes): inset boxes / low prisms, no thin parts. The insets
+// keep every visible face 1.5-2 cm in front of the caster, which removes self-shadow acne (the
+// sawtooth on thin tier-1 panels on diagonals) without raising the light's global bias.
+constexpr float IN = 0.02f;
+
+void p1_seg(WB &b, float L) { b.cbox(Vector3(0, 0.58f, 0), Vector3(0.05f - 0.015f, 0.5f - IN, L * 0.5f)); }
+void p1_node(WB &b) { b.cbox(Vector3(0, 0.62f, 0), Vector3(0.07f - IN, 0.625f - IN, 0.07f - IN)); }
+
+void p2_seg(WB &b, float L, uint32_t seed) {
+	// Same stakes as t2_seg (same jitter), as 3-sided spikes; no rails or prop.
+	const int n = count_for(L, 0.3f);
+	const float tilt = 0.55f;
+	for (int i = 0; i < n; ++i) {
+		const uint32_t h = seed * 131u + static_cast<uint32_t>(i) * 7919u;
+		const float a = tilt + (jit(h) - 0.5f) * 0.16f;
+		const float len = 2.1f + (jit(h + 1u) - 0.5f) * 0.3f;
+		const float z = slot(L, n, i) + (jit(h + 2u) - 0.5f) * 0.05f;
+		const Vector3 base(0.28f, -0.25f, z);
+		const Vector3 dir(-std::sin(a), std::cos(a), (jit(h + 3u) - 0.5f) * 0.12f);
+		b.prism(base, base + dir * (len - 0.34f), 0.05f, 0.045f, 3, 0.0f, false, false);
+		b.prism(base + dir * (len - 0.34f), base + dir * (len - 0.05f), 0.045f, 0.0f, 3);
+	}
+}
+void p2_node(WB &b) { b.prism(Vector3(0, -0.2f, 0), Vector3(0, 1.7f, 0), 0.085f, 0.0f, 4, PI_F * 0.25f); }
+
+void p3_node(WB &b) { b.prism(Vector3(0, -0.1f, 0), Vector3(0, 2.36f, 0), 0.035f, 0.035f, 4, PI_F * 0.25f, false, true); }
+
+void p4_seg(WB &b, float L, uint32_t seed) {
+	// Palisade as one slab, then each log's top and point (same jitter as t4_seg): the jagged
+	// shadow edge stays. Walkway deck as one mitred board.
+	const int n = count_for(L, 0.3f);
+	const float z0 = -L * 0.5f, z1 = L * 0.5f;
+	b.box(Vector3(-0.135f, -0.3f, z0), Vector3(0.135f, 2.9f, z1));
+	for (int i = 0; i < n; ++i) {
+		const uint32_t h = seed * 7u + static_cast<uint32_t>(i) * 2654435761u;
+		const float r = 0.155f + (jit(h) - 0.5f) * 0.03f - IN;
+		const float top = 3.18f + (jit(h + 1u) - 0.5f) * 0.24f;
+		const float z = slot(L, n, i);
+		b.prism(Vector3(0, 2.9f, z), Vector3(0, top, z), r, r, 4, PI_F * 0.25f, false, false);
+		b.prism(Vector3(0, top, z), Vector3(0, top + 0.32f, z), r, 0.0f, 4, PI_F * 0.25f);
+	}
+	b.flag = 1.0f;
+	b.box(Vector3(0.2f + IN, 2.23f + IN, z0), Vector3(1.24f - IN, 2.3f - 0.01f, z1));
+	b.flag = 0.0f;
+}
+void p4_node(WB &b) {
+	b.prism(Vector3(0, -0.3f, 0), Vector3(0, 3.35f, 0), 0.18f, 0.17f, 4, PI_F * 0.25f, false, false);
+	b.prism(Vector3(0, 3.35f, 0), Vector3(0, 3.7f, 0), 0.17f, 0.0f, 4, PI_F * 0.25f);
+}
+
+void p5_seg(WB &b, float L) { b.box(Vector3(-0.015f, -0.1f, -L * 0.5f), Vector3(0.015f, 1.94f, L * 0.5f)); }
+void p5_node(WB &b) { b.box(Vector3(-0.1f, -0.1f, -0.1f), Vector3(0.1f, 2.82f, 0.1f)); }
+
+void p6_seg(WB &b, float L) {
+	const float z0 = -L * 0.5f + 0.03f, z1 = L * 0.5f - 0.03f;
+	b.box(Vector3(-0.62f + IN, -0.3f, z0), Vector3(0.62f - IN, 0.32f - IN, z1));
+	b.taper(0.3f, 3.58f, -0.19f + IN, 0.19f - IN, -0.08f + IN, 0.08f - IN, z0, z1);
+	b.flag = 1.0f;
+	b.box(Vector3(0.42f + IN, 2.41f + IN, -L * 0.5f), Vector3(1.47f - IN, 2.47f - 0.01f, L * 0.5f));
+	b.flag = 0.0f;
+}
+void p6_node(WB &b) {
+	b.box(Vector3(-0.62f + IN, -0.3f, -0.62f + IN), Vector3(0.62f - IN, 0.3f - IN, 0.62f - IN));
+	b.taper(0.28f, 3.58f, -0.18f + IN, 0.18f - IN, -0.08f + IN, 0.08f - IN, -0.18f + IN, 0.18f - IN);
+}
+
+void p7_seg(WB &b, float L) {
+	const float z0 = -L * 0.5f, z1 = L * 0.5f;
+	b.box(Vector3(-0.55f + IN, -0.3f, z0), Vector3(0.55f - IN, 0.35f - IN, z1));
+	b.taper(-0.3f, 4.4f, -0.44f + IN, 0.44f - IN, -0.37f + IN, 0.37f - IN, z0, z1);
+	b.box(Vector3(-0.37f + IN, 4.38f, z0), Vector3(-0.07f - IN, 5.05f, z1));
+	b.flag = 1.0f;
+	b.box(Vector3(-0.07f, 4.24f + IN, z0), Vector3(1.78f - IN, 4.42f - IN, z1));
+	b.flag = 0.0f;
+	const Vector3 k[8] = { Vector3(0.38f, 2.72f, -0.18f), Vector3(0.4f, 2.72f, -0.18f), Vector3(0.4f, 2.72f, 0.18f), Vector3(0.38f, 2.72f, 0.18f),
+		Vector3(0.38f, 4.25f, -0.18f), Vector3(1.53f, 4.25f, -0.18f), Vector3(1.53f, 4.25f, 0.18f), Vector3(0.38f, 4.25f, 0.18f) };
+	b.hexa(k);
+}
+void p7_node(WB &b) { b.taper(-0.3f, 5.05f, -0.47f + IN, 0.47f - IN, -0.4f + IN, 0.4f - IN, -0.47f + IN, 0.47f - IN); }
+
 } // namespace
 
 uint32_t main_color(int tier) {
@@ -674,7 +820,7 @@ uint32_t main_color(int tier) {
 }
 
 void build(TierMeshes out[TIERS + 1], Ref<ArrayMesh> scaffold_out[SCAFFOLD_SIZES]) {
-	const Ref<Material> mats[SURFACES] = { wall_mat(false, 0), wall_mat(true, 1, 0.3f, 0.5f), wall_mat(true, 2, 0.15f, 0.4f) };
+	const Ref<Material> mats[SURFACES] = { wall_mat(false, 0), wall_mat(true, 1, 0.25f, 0.35f), wall_mat(true, 2, 0.15f, 0.4f) };
 	for (int t = 1; t <= TIERS; ++t) {
 		for (int v = 0; v < 2; ++v) {
 			const float L = SEG_LEN[v];
@@ -690,6 +836,17 @@ void build(TierMeshes out[TIERS + 1], Ref<ArrayMesh> scaffold_out[SCAFFOLD_SIZES
 				default: t7_seg(b, L); break;
 			}
 			out[t].seg[v] = b.build(mats);
+			WB p;
+			switch (t) {
+				case 1: p1_seg(p, L); break;
+				case 2: p2_seg(p, L, seed); break;
+				case 3: break; // chain-link, wire, rails: no shadow
+				case 4: p4_seg(p, L, seed); break;
+				case 5: p5_seg(p, L); break;
+				case 6: p6_seg(p, L); break;
+				default: p7_seg(p, L); break;
+			}
+			out[t].shadow_seg[v] = p.s[SOLID].v.is_empty() ? Ref<ArrayMesh>() : p.build(mats);
 		}
 		WB n;
 		switch (t) {
@@ -702,6 +859,17 @@ void build(TierMeshes out[TIERS + 1], Ref<ArrayMesh> scaffold_out[SCAFFOLD_SIZES
 			default: t7_node(n); break;
 		}
 		out[t].node = n.build(mats);
+		WB pn;
+		switch (t) {
+			case 1: p1_node(pn); break;
+			case 2: p2_node(pn); break;
+			case 3: p3_node(pn); break;
+			case 4: p4_node(pn); break;
+			case 5: p5_node(pn); break;
+			case 6: p6_node(pn); break;
+			default: p7_node(pn); break;
+		}
+		out[t].shadow_node = pn.build(mats);
 	}
 	for (int i = 0; i < SCAFFOLD_SIZES; ++i) {
 		WB b;

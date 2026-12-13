@@ -31,6 +31,8 @@ var _stats := {}
 var _queue_box: HBoxContainer
 var _queue_count: Label
 var _queue_note: Label
+var _queue_row: HBoxContainer  # chips + note side by side while the queue is short
+var _queue_col: VBoxContainer  # note drops below the chips when the queue fills the strip
 var _detail := {}
 var _detail_id := ""
 var _hover_id := ""
@@ -105,16 +107,21 @@ func _ready() -> void:
 	qhead.add_child(_queue_count)
 	qrow.add_child(qhead)
 	qrow.add_child(VSeparator.new())
+	_queue_col = UIKit.vbox(6)
+	_queue_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_queue_col.alignment = BoxContainer.ALIGNMENT_CENTER
+	qrow.add_child(_queue_col)
 	_queue_box = UIKit.hbox(8)
-	_queue_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_queue_box.custom_minimum_size = Vector2(0, 56)
-	qrow.add_child(_queue_box)
+	_queue_row = UIKit.hbox(12)
+	_queue_row.add_child(_queue_box)
+	_queue_col.add_child(_queue_row)
 	_queue_note = UIKit.value_label("HudLabel", T.TEXT_MUTED)
 	_queue_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_queue_note.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_queue_note.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_queue_note.custom_minimum_size = Vector2(300, 0)
-	qrow.add_child(_queue_note)
+	_queue_row.add_child(_queue_note)
 	qplate.add_child(qrow)
 	v.add_child(qplate)
 
@@ -675,7 +682,13 @@ func _refresh_queue(s: Dictionary) -> void:
 	_queue_note.text = note
 	_queue_note.add_theme_color_override(&"font_color", note_col)
 	_queue_note.visible = note != ""
-	_queue_note.size_flags_horizontal = Control.SIZE_EXPAND_FILL if queue.size() < 5 else Control.SIZE_FILL
+	# Five or more chips leave no room beside them (EN or NL): the note moves under the chips.
+	var below := queue.size() >= 5
+	var want: Control = _queue_col if below else _queue_row
+	if _queue_note.get_parent() != want:
+		_queue_note.get_parent().remove_child(_queue_note)
+		want.add_child(_queue_note)
+	_queue_note.custom_minimum_size = Vector2(0 if below else 300, 0)
 
 
 func _queue_chip(id: String, pos: int) -> Control:
@@ -701,7 +714,9 @@ func _queue_chip(id: String, pos: int) -> Control:
 	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var name := UIKit.value_label("HudStrong")
 	name.text = tr(Catalog.research_name_key(id))
-	name.clip_text = true
+	# Long names (NL "Gaashek met scheermesdraad") wrap to a second line instead of being cut.
+	name.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	name.max_lines_visible = 2
 	name.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	name.custom_minimum_size = Vector2(80, 0)
 	v.add_child(name)

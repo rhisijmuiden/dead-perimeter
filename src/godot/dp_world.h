@@ -41,11 +41,16 @@ inline float wall_top_height(int tier) {
 // A free-standing tower puts its deck at 3.4 m; a wall-mounted MG sits on a steel stand that
 // straddles the wall, 1.9 m on low walls and just above the wall top on taller tiers (tier 7:
 // 5.2 m), so the gun always clears the wall and the gunner stands on the deck. The turret pivots
-// 0.55 m above the deck, the barrel axis is 0.15 m above the pivot and the gun is pitched slightly
+// 0.7 m above the deck (spade grips at the gunner's hands, gun clear of the sandbags), the barrel axis is 0.15 m above the pivot and the gun is pitched slightly
 // down so it covers the ground beyond the wall.
 constexpr float MG_TOWER_DECK = 3.4f;
 constexpr float MG_WALL_DECK = 1.9f;
-constexpr float MG_PIVOT_ABOVE_DECK = 0.55f;
+constexpr float MG_PIVOT_ABOVE_DECK = 0.7f;
+// Gunner figure on the deck: standing this far behind the pivot (inside the sandbag ring), hands
+// on the spade grips MG_GRIP_BEHIND behind the pivot and MG_GRIP_ABOVE above the barrel axis.
+constexpr float MG_GRIP_BEHIND = 0.37f;
+constexpr float MG_GRIP_ABOVE = 0.05f;
+inline float mg_gunner_behind(bool on_wall) { return on_wall ? 0.5f : 0.54f; }
 constexpr float MG_BARREL_ABOVE_PIVOT = 0.15f;
 inline float mg_deck_height(bool on_wall, int tier = 1) {
 	return on_wall ? std::max(MG_WALL_DECK, wall_top_height(tier) + 0.15f) : MG_TOWER_DECK;
@@ -210,6 +215,9 @@ private:
 	static constexpr int WALL_TIER_COUNT = 7;
 	static constexpr int SCAFFOLD_SIZES = 3;
 	MMBatch wall_seg_[WALL_TIER_COUNT + 1][2], wall_node_[WALL_TIER_COUNT + 1];
+	// Shadow-only proxies with the same instance data (the batches above cast no shadow); an
+	// invalid mm means that piece casts none (tier 3 links).
+	MMBatch wall_seg_sh_[WALL_TIER_COUNT + 1][2], wall_node_sh_[WALL_TIER_COUNT + 1];
 	MMBatch scaffold_[SCAFFOLD_SIZES];
 	walls::TierMeshes wall_meshes_[WALL_TIER_COUNT + 1];
 	Ref<ArrayMesh> scaffold_meshes_[SCAFFOLD_SIZES];
@@ -240,6 +248,7 @@ private:
 	// Dev counters (debug_render_stats).
 	uint64_t stat_sync_usec_ = 0;
 	uint32_t stat_wall_rebuilds_ = 0, stat_wall_color_updates_ = 0, stat_pole_lamps_ = 0;
+	int64_t stat_wall_tris_ = 0, stat_wall_shadow_tris_ = 0; // per drawn copy, after the last rebuild
 
 	// Shared materials
 	Ref<StandardMaterial3D> m_vcol_, m_olive_, m_dark_metal_, m_sandbag_, m_concrete_, m_smoke_, m_wire_, m_cable_, m_wood_, m_steel_;
