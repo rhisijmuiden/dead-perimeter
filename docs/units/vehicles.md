@@ -4,6 +4,8 @@ Version 0.1 (ideas for review) · 2026-12-13 · Branch: ground vehicles
 
 This document collects unit ideas for every ground vehicle in Dead Perimeter. It builds on the GDD (§4.1 noise, §7 units, §7.2 High Command, §7.3 outposts, §7.5 garages, §9 resources). Ideas only: numbers are a first balance proposal, not final.
 
+Decided (2026-12-13): no flamethrower vehicles. Fire weapons stay in flamethrower bunkers only.
+
 Out of scope here (covered by other branches): infantry, helicopters and jets, towed and emplaced artillery, fortifications, drones.
 
 ---
@@ -32,7 +34,7 @@ Matches the GDD noise table. Radius is how far the dead hear it.
 | Medium | 250 m | Truck or armoured car moving |
 | High | 450 m | Tracked APC moving, MG fire |
 | Very high | 700 m | Tank moving, autocannon fire |
-| Extreme | 1,200 m | Tank main gun, flame carrier ignition |
+| Extreme | 1,200 m | Tank main gun, demolition charge |
 
 ### 2.2 Fuel
 
@@ -89,9 +91,8 @@ To give the numbers meaning: at Standard a well-held early night earns about **1
 | 15 | Recovery vehicle | Bergingsvoertuig | Tows wrecks, field repair | 3 Major | 300 | High | L | Extended |
 | 16 | Bridge layer | Bruglegtank | Lays and lifts a bridge | 3 Major | 450 | High | L | Extended |
 | 17 | Infantry fighting vehicle | Infanteriegevechtsvoertuig | Autocannon fire support + squad | 4 Colonel | 850 | High | L | Core |
-| 18 | Flame carrier | Vlammenwerpervoertuig | Burns hordes at a choke point | 4 Colonel | 700 | High | L | Extended |
-| 19 | Main battle tank | Gevechtstank | Heavy assault, site clearing | 4 Colonel | 1,500 | Very high | XL | Core |
-| 20 | Armoured engineer vehicle | Genietank | Heavy engineering on a tank hull | 5 General | 1,200 | Very high | XL | Extended |
+| 18 | Main battle tank | Gevechtstank | Heavy assault, site clearing | 4 Colonel | 1,500 | Very high | XL | Core |
+| 19 | Armoured engineer vehicle | Genietank | Heavy engineering on a tank hull | 5 General | 1,200 | Very high | XL | Extended |
 
 ---
 
@@ -326,20 +327,7 @@ To give the numbers meaning: at Standard a well-held early night earns about **1
 - **Weaknesses:** expensive, ammo-hungry, loud enough to draw a roaming mega-horde.
 - **Visual notes:** Tracked vehicle with a two-man turret and a slim autocannon barrel. Muzzle flash with each shot, shell casings ejected from the turret side, barrel recoils. The turret always rotates to the target first (GDD §2.2).
 
-### 7.7 Flame carrier — `veh_flame_carrier` (Extended)
-
-- **Role:** Based on real tracked flamethrower vehicles. Hoses a choke point, a bridge or a breach with burning fuel; the GDD fire rules (fire spreads, burns out, black smoke) do the rest.
-- **Weapons:** turret flamethrower (60 m range, creates burn zones that last ~30 seconds), coaxial MG.
-- **Crew:** 2.
-- **Noise:** High moving, **Extreme light** when firing (the flame is a bright light source at night, so it attracts as well as burns).
-- **Fuel:** Heavy; each flame burst uses Fuel from the global pool.
-- **Cost / unlock:** 700 CP, Rank 4, needs research *Flamethrower bunker* (Defence).
-- **Garage:** L bay.
-- **Strengths:** devastating against dense crowds at a breach or on a bridge.
-- **Weaknesses:** short range, sets your own wooden walls and crops on fire, explodes violently when destroyed.
-- **Visual notes:** APC hull with a squat turret and a thick nozzle. The flame is a long, rolling stream with heat haze, orange light flickering on everything around it, and thick black smoke rising from what it hits.
-
-### 7.8 Main battle tank — `veh_mbt`
+### 7.7 Main battle tank — `veh_mbt`
 
 - **Role:** GDD unit tier 6. The late-game hammer: clears the coal plant area and other big sites, breaks up mega-hordes, and anchors a gate at night.
 - **Weapons:** 120 mm-class main gun with two shell types: **HE** (big blast radius, kills dozens) and **canister** (giant shotgun cone, best at the gate), coaxial MG, roof MG.
