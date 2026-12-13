@@ -494,10 +494,12 @@ func _build_build_bar() -> void:
 
 	var head := UIKit.hbox(12)
 	head.add_child(UIKit.label("HUD_BUILD", "HudStrong"))
+	head.add_child(UIKit.spacer())
+	# The hint gets its own full-width line below the head (it used to be squeezed between the
+	# buttons and got cut off, especially in Dutch). Wraps to a second line when needed.
 	_hint_label = UIKit.value_label("BodyMuted")
 	_hint_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_hint_label.clip_text = true
-	head.add_child(_hint_label)
+	_hint_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_overlay_btn = UIKit.button("HUD_POWER_GRID", "ButtonSeg", "pole")
 	_overlay_btn.toggle_mode = true
 	_overlay_btn.focus_mode = Control.FOCUS_NONE
@@ -523,6 +525,7 @@ func _build_build_bar() -> void:
 	head.add_child(_base_btn)
 	head.add_child(UIKit.key_chip("B"))
 	v.add_child(head)
+	v.add_child(_hint_label)
 
 	# Category tabs (Tab / Shift+Tab cycle), mockup style: flat with a Sodium underline.
 	var tabs := UIKit.hbox(2)

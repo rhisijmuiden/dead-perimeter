@@ -1271,7 +1271,25 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 		// ------------------------------------------------ step 3a economy buildings
 		case dp::Kind::Field: {
 			const float W = static_cast<float>(s.w) * dp::CELL, H = static_cast<float>(s.h) * dp::CELL;
-			add_mesh(root, box(Vector3(W - 0.2f, 0.08f, H - 0.2f), m_soil_), Vector3(0, 0.03f, 0)); // tilled patch
+			// On a slope a flat plate sank into the hill. Make it a raised bed instead: the top sits
+			// level with the highest corner of the footprint and the soil block reaches down past
+			// the lowest one, so its earth bank shows on the low side.
+			float lo = 1e9f, hi = -1e9f;
+			for (int cy = 0; cy <= s.h; ++cy) {
+				for (int cx = 0; cx <= s.w; ++cx) {
+					const float g = game_.terrain.corner(s.x + cx, s.y + cy);
+					lo = std::min(lo, g);
+					hi = std::max(hi, g);
+				}
+			}
+			const float base = root->get_position().y;
+			const float top = std::max(hi - base, 0.0f) + 0.07f;
+			const float bottom = std::min(lo - base, 0.0f) - 0.25f;
+			add_mesh(root, box(Vector3(W - 0.2f, top - bottom, H - 0.2f), m_soil_), Vector3(0, (top + bottom) * 0.5f, 0)); // tilled bed
+			Node3D *bed = memnew(Node3D);
+			bed->set_position(Vector3(0, top - 0.07f, 0));
+			root->add_child(bed);
+			root = bed; // crops and furrows sit on the bed top
 			// Crop rows across the field (direction follows the rotation); one own material so the
 			// colour can follow growth and trampling.
 			v.crop_mat = make_mat(hex(0x5E7A2E), 0.95f);
@@ -1408,7 +1426,9 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 		}
 		case dp::Kind::Battery: {
 			add_mesh(root, box(Vector3(1.5f, 0.12f, 1.1f), m_concrete_), Vector3(0, 0.06f, 0));
-			add_mesh(root, box(Vector3(1.3f, 1.1f, 0.9f), make_mat(hex(0x3B4A36), 0.7f, 0.2f)), Vector3(0, 0.67f, 0));
+			// Light grey cabinet with a yellow hazard band, so it does not read as the olive generator.
+			add_mesh(root, box(Vector3(1.3f, 1.1f, 0.9f), make_mat(hex(0x9A9C98), 0.6f, 0.3f)), Vector3(0, 0.67f, 0));
+			add_mesh(root, box(Vector3(1.32f, 0.14f, 0.92f), make_mat(hex(0xD9A62B), 0.6f)), Vector3(0, 1.02f, 0));
 			for (int i = 0; i < 4; ++i) { // ribs
 				add_mesh(root, box(Vector3(0.05f, 1.0f, 0.94f), m_dark_metal_), Vector3(-0.5f + i * 0.33f, 0.67f, 0));
 			}
@@ -1536,7 +1556,8 @@ void DPWorld::update_structures(float real_dt) {
 				if (v.flash_light->is_visible() != flash) {
 					v.flash_light->set_visible(flash);
 				}
-				const bool lit = night && s.powered;
+				// Only a manned tower lights up: an empty one looked crewed while it never fires.
+				const bool lit = night && s.powered && s.jobs_filled > 0;
 				if (v.searchlight->is_visible() != lit) {
 					v.searchlight->set_visible(lit);
 					v.beam->set_visible(lit);

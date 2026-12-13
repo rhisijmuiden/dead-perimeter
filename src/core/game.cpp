@@ -1138,7 +1138,7 @@ void Game::update_horde(float dt) {
 	attractors_.clear();
 	const bool night = clock.is_night();
 	for (const Structure &s : structures) {
-		if ((s.kind == Kind::Generator && s.running) || (s.kind == Kind::MgNest && (s.mg.firing > 0.05f || (night && s.powered)))) {
+		if ((s.kind == Kind::Generator && s.running) || (s.kind == Kind::MgNest && (s.mg.firing > 0.05f || (night && s.powered && s.jobs_filled > 0)))) {
 			attractors_.push_back(cell_center(s.x, s.y));
 		}
 	}
