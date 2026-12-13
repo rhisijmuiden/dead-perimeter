@@ -114,6 +114,7 @@ func get_cell_info(cell: Vector2i) -> Dictionary:
 		"max_hp": float(s.get("max_hp", 0.0)),
 		"powered": bool(s.get("powered", false)),
 		"open": bool(s.get("open", false)),
+		"on_wall": bool(s.get("on_wall", false)),
 	}
 
 
@@ -160,8 +161,8 @@ func can_place(kind: String, cell: Vector2i, rotation: int) -> Dictionary:
 			reason = "ERR_GATE_NEEDS_WALL"
 	elif not info.buildable:
 		reason = "ERR_NOT_BUILDABLE"
-	elif info.structure != "":
-		reason = "ERR_OCCUPIED"
+	elif info.structure != "" and not (kind == "mg_nest" and info.structure == "wall"):
+		reason = "ERR_OCCUPIED"  # an MG tower may go on a wall cell
 	if reason == "" and cost > _materials:
 		reason = "ERR_NO_MATERIALS"
 	return {"valid": reason == "", "cost": cost, "reason": reason}
@@ -171,9 +172,13 @@ func place(kind: String, cell: Vector2i, rotation: int) -> bool:
 	var r := can_place(kind, cell, rotation)
 	if not r.valid:
 		return false
-	if kind == "gate":
+	var on_wall: bool = kind == "mg_nest" and get_cell_info(cell).structure == "wall"
+	if kind == "gate" or on_wall:
 		_remove_structure(cell)
 	_add_structure(kind, cell, rotation)
+	if on_wall:
+		_structures[cell].on_wall = true
+		_structures[cell].max_hp += float(MAX_HP.get("wall", 200.0))
 	_materials -= int(r.cost)
 	_recompute_power()
 	return true
@@ -183,8 +188,11 @@ func demolish(cell: Vector2i) -> bool:
 	if not _structures.has(cell):
 		return false
 	var kind: String = _structures[cell].kind
+	var on_wall: bool = _structures[cell].get("on_wall", false)
 	_materials += int(COSTS.get(kind, 0) * 0.5)
 	_remove_structure(cell)
+	if on_wall:
+		_add_structure("wall", cell, 0)  # the wall under a wall-mounted MG stays
 	_recompute_power()
 	return true
 
@@ -291,6 +299,7 @@ func get_state() -> Dictionary:
 		"noise_sources": sources,
 		"next_horde_estimate": horde,
 		"zombies_alive": _zombies.size(),
+		"horde_remaining": _zombies.size(),
 		"zombies_killed": _killed,
 		"materials": _materials,
 		"fuel": _fuel,

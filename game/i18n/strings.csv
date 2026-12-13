@@ -75,7 +75,7 @@ HUD_BUILD_IDLE,Pick a tool or press 1–5. Click a structure to inspect it.,Kies
 HUD_POWER_GRID,Power grid,Stroomnet
 HUD_POWER_GRID_TOOLTIP,Show power lines (P). Green: powered. Grey: no power.,Toon stroomkabels (P). Groen: stroom. Grijs: geen stroom.
 HUD_AUTO_REPAIR,Auto repair,Auto-reparatie
-HUD_AUTO_REPAIR_TOOLTIP,"Builders repair damaged walls and structures when no dead are within 15 m. Costs materials.","Bouwers repareren beschadigde muren en gebouwen als er geen doden binnen 15 m zijn. Kost materialen."
+HUD_AUTO_REPAIR_TOOLTIP,Builders repair damaged walls and structures when no dead are within 15 m. Costs materials.,Bouwers repareren beschadigde muren en gebouwen als er geen doden binnen 15 m zijn. Kost materialen.
 HUD_REPAIRING,Repairing {n},Repareren: {n}
 HUD_REFUND_HALF,50% back,50% terug
 HUD_SPEED,Speed,Snelheid
@@ -87,14 +87,14 @@ HUD_DESELECT,Deselect (Esc),Deselecteren (Esc)
 HUD_TIP_ROTATE,Rotate,Draaien
 STRUCT_WALL,Wall,Muur
 STRUCT_GATE,Gate,Poort
-STRUCT_MG_NEST,MG nest,MG-nest
+STRUCT_MG_NEST,MG tower,MG-toren
 STRUCT_GENERATOR,Generator,Generator
 STRUCT_POLE,Power pole,Stroompaal
 STRUCT_COMMAND_POST,Command post,Commandopost
 TOOL_DEMOLISH,Demolish,Slopen
 HINT_WALL,Click and drag to draw a wall. Lines snap straight or to 45°.,Klik en sleep om een muur te trekken. Lijnen lopen recht of onder 45°.
 HINT_GATE,Click a wall section to turn it into a gate.,Klik op een stuk muur om er een poort van te maken.
-HINT_MG_NEST,Click to place. R turns the 120° field of fire.,Klik om te plaatsen. Met R draai je het vuurveld van 120°.
+HINT_MG_NEST,Click open ground or a wall. R turns the 120° field of fire.,Klik op open grond of een muur. Met R draai je het vuurveld van 120°.
 HINT_GENERATOR,Powers everything its poles reach. Loud while it runs.,Levert stroom aan alles wat de palen bereiken. Luid zolang hij draait.
 HINT_POLE,Carries power 12 m. Place it within reach of a generator or pole.,Draagt stroom 12 m ver. Zet hem binnen bereik van een generator of paal.
 HINT_DEMOLISH,Click a structure to remove it. Half the materials come back.,Klik op een bouwwerk om het te slopen. De helft van het materiaal krijg je terug.
@@ -129,7 +129,7 @@ SEL_ROTATE_TOOLTIP,"Turn the field of fire 45° (R, Shift+R back). Free.","Draai
 TOAST_ROTATED,Field of fire turned.,Vuurveld gedraaid.
 SEL_NOTE_WALL,Crowd barriers with barbed wire. The dead go for the weakest section.,Dranghekken met prikkeldraad. De doden zoeken het zwakste stuk op.
 SEL_NOTE_GATE,Motor opens and closes it when powered. G works it by hand.,Met stroom gaat hij met een motor open en dicht. Met G bedien je hem met de hand.
-SEL_NOTE_MG_NEST,"Fires within its 120° arc. R turns it for free. With power, the searchlight doubles its hit rate at night.",Vuurt binnen een boog van 120°. Met R draai je hem gratis. Met stroom verdubbelt het zoeklicht 's nachts de trefkans.
+SEL_NOTE_MG_NEST,"Fires over your walls within its 120° arc. On a wall it is part of the line. R turns it for free. With power, the searchlight doubles its hit rate at night.",Vuurt over je muren binnen een boog van 120°. Op een muur hoort hij bij de linie. Met R draai je hem gratis. Met stroom verdubbelt het zoeklicht ’s nachts de trefkans.
 SEL_NOTE_GENERATOR,20 kW. Burns 4 L of fuel an hour while there is demand. Loud.,20 kW. Verbruikt 4 L brandstof per uur zolang er vraag is. Luid.
 SEL_NOTE_POLE,Carries power 12 m.,Draagt stroom 12 m ver.
 SEL_NOTE_COMMAND_POST,Lose this and the base falls.,"Valt deze, dan valt de basis."
@@ -144,6 +144,10 @@ ALERT_SHOW,Show,Toon
 ALERT_LOST_TITLE,{name} destroyed,{name} vernietigd
 ALERT_LOST_BODY,Grid {x}-{y}.,Vak {x}-{y}.
 ALERT_NO_AMMO_TITLE,Out of ammo,Munitie op
-ALERT_NO_AMMO_BODY,MG nests have stopped firing.,De MG-nesten vuren niet meer.
+ALERT_NO_AMMO_BODY,MG towers have stopped firing.,De MG-torens vuren niet meer.
 ALERT_NO_FUEL_TITLE,Out of fuel,Brandstof op
 ALERT_NO_FUEL_BODY,Generators are down. No searchlights; gates work by hand only.,De generatoren liggen stil. Geen zoeklichten; poorten alleen met de hand.
+ALERT_NIGHT_TITLE_ONE,Horde of 1 walker inbound,Horde van 1 loper op komst
+HUD_WALKERS_UNIT_ONE,walker,loper
+ERR_CP_NO_DEMOLISH,The command post can't be demolished.,De commandopost kun je niet slopen.
+GAMEOVER_NIGHTS,Nights survived,Nachten overleefd

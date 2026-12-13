@@ -136,3 +136,30 @@ static func motion_ok() -> bool:
 		return true
 	var settings := s.root.get_node_or_null("Settings")
 	return settings == null or not settings.reduce_motion
+
+
+## Translates a text spec in the active locale. A spec is a plain String (already final text),
+## a key String wrapped as [key] or [key, args]. Int args are formatted with the locale's digit
+## grouping. If args has an int "n" equal to 1 and a KEY_ONE translation exists, that singular
+## form is used (EN walker / NL loper). An Array arg is itself a spec (translated nested).
+static func trf(spec: Variant) -> String:
+	if spec is String:
+		return spec
+	if not (spec is Array) or spec.is_empty():
+		return ""
+	var key: String = spec[0]
+	var args: Dictionary = spec[1] if spec.size() > 1 else {}
+	if args.get("n", -1) is int and args.get("n", -1) == 1:
+		var one := key + "_ONE"
+		if TranslationServer.translate(one) != one:
+			key = one
+	var out := args.duplicate()
+	var s := Engine.get_main_loop() as SceneTree
+	var settings: Node = s.root.get_node_or_null("Settings") if s else null
+	for k in out:
+		if out[k] is int and settings:
+			out[k] = settings.fmt_int(out[k])
+		elif out[k] is Array:
+			out[k] = trf(out[k])  # nested spec, e.g. a structure name
+	var text := String(TranslationServer.translate(key))
+	return text.format(out) if not out.is_empty() else text

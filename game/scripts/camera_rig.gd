@@ -102,6 +102,7 @@ func _process(delta: float) -> void:
 		var speed := pan_speed * _distance * 1.1
 		_focus_target = _clamp(_focus_target + (right * input.x - fwd * input.y) * speed * delta)
 
+	_focus_target = _clamp(_focus_target)  # zooming out tightens the clamp
 	var k := 1.0 - exp(-smoothing * delta)
 	_focus = _focus.lerp(_focus_target, k)
 	_distance = lerpf(_distance, _distance_target, k)
@@ -120,8 +121,13 @@ func _apply() -> void:
 	camera.look_at(global_position, Vector3.UP)
 
 
+## Keeps the focus inside the map, inset by part of the visible ground half-width at the
+## current zoom so the map edge never fills half the screen.
 func _clamp(v: Vector3) -> Vector3:
-	return Vector3(clampf(v.x, _bounds.position.x, _bounds.end.x), v.y, clampf(v.z, _bounds.position.y, _bounds.end.y))
+	var half_w := _distance_target * tan(deg_to_rad(fov) * 0.5) * 1.78
+	var inset := minf(half_w * 0.6, minf(_bounds.size.x, _bounds.size.y) * 0.5 - 1.0)
+	var r := _bounds.grow(-inset)
+	return Vector3(clampf(v.x, r.position.x, r.end.x), v.y, clampf(v.z, r.position.y, r.end.y))
 
 
 ## Ground point under a screen position. Uses the world's terrain height at the hit

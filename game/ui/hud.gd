@@ -60,6 +60,7 @@ var _toast_label: Label
 var _toast_tween: Tween
 var _hint_label: Label
 var _overlay_btn: Button
+var _build_plate: PanelContainer
 var _repair_btn: Button
 var _repair_label: Label
 var _poll := Timer.new()
@@ -145,10 +146,12 @@ func _build_top_bar() -> void:
 	var tail := UIKit.hbox(10)
 	_lang_seg = UIKit.segmented([["en", "EN"], ["nl", "NL"]], Settings.locale,
 			func(v: String) -> void: Settings.set_locale(v), false)
-	_lang_seg.tooltip_text = "MENU_LANGUAGE"
+	# EN/NL labels must not be translated, which also switches off tooltip translation:
+	# set the tooltip text ourselves (and again in _on_locale_changed).
+	_lang_seg.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
 	for b in _lang_seg.get_children():
 		b.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
-		b.tooltip_text = "MENU_LANGUAGE"
+	_set_lang_tooltips()
 	_lang_seg.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	tail.add_child(_lang_seg)
 	var menu := UIKit.button("", "ButtonIcon", "menu")
@@ -186,11 +189,13 @@ func _build_clock(row: HBoxContainer) -> void:
 	var cell := UIKit.hbox(14)
 	var ic := UIKit.icon("sun", 26, T.ACCENT)
 	cell.add_child(ic)
-	var col := UIKit.vbox(6)
+	var col := UIKit.vbox(3)
 	col.alignment = BoxContainer.ALIGNMENT_CENTER
 	var top := UIKit.hbox(12)
 	var phase := UIKit.value_label("Display")
+	phase.add_theme_font_size_override(&"font_size", T.SIZE_XL)
 	var time := UIKit.value_label("HudValueLarge", T.TEXT_MUTED)
+	time.add_theme_font_size_override(&"font_size", 26)
 	top.add_child(phase)
 	top.add_child(time)
 	col.add_child(top)
@@ -207,7 +212,8 @@ func _build_clock(row: HBoxContainer) -> void:
 	bottom.add_child(until)
 	col.add_child(bottom)
 	cell.add_child(col)
-	row.add_child(UIKit.margin(cell, 20, 0, 22, 0))
+	# The stencil display face has tall caps: push the block down so "Night 1" clears the edge.
+	row.add_child(UIKit.margin(cell, 20, 8, 22, 4))
 	_clock = {"icon": ic, "phase": phase, "time": time, "bar": bar, "until": until}
 
 
@@ -271,11 +277,14 @@ func _build_noise_panel() -> void:
 	v.add_child(head)
 
 	var big := UIKit.hbox(10)
-	var count := UIKit.value_label("DisplayLarge")
+	# Big numerals in Barlow Condensed (tabular), not the stencil face: stencil gaps made
+	# "4" read as "4." and "40" as "4.0".
+	var count := UIKit.value_label("HudValueLarge")
+	count.add_theme_font_size_override(&"font_size", get_theme_font_size(&"font_size", "DisplayLarge"))
 	big.add_child(count)
 	var unit := UIKit.vbox(0)
 	unit.alignment = BoxContainer.ALIGNMENT_END
-	var walkers := UIKit.label("HUD_WALKERS_UNIT", "HudLabel", T.TEXT_MUTED)
+	var walkers := UIKit.value_label("HudLabel", T.TEXT_MUTED)
 	unit.add_child(walkers)
 	unit.add_child(UIKit.margin(Control.new(), 0, 0, 0, 8))
 	big.add_child(unit)
@@ -316,7 +325,7 @@ func _build_noise_panel() -> void:
 		src_rows.append({"row": r, "icon": ic, "name": name, "bar": bar, "amt": amt})
 	var empty := UIKit.label("HUD_NO_NOISE", "BodyMuted")
 	rows.add_child(empty)
-	_horde = {"title": title, "night": night, "count": count, "trend": trend, "rows": src_rows, "empty": empty}
+	_horde = {"title": title, "night": night, "count": count, "unit": walkers, "trend": trend, "rows": src_rows, "empty": empty}
 
 
 # =============================================================================
@@ -438,6 +447,7 @@ func _build_build_bar() -> void:
 	p.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	p.offset_bottom = -24
 	add_child(p)
+	_build_plate = p
 	var v := UIKit.vbox(10)
 	p.add_child(v)
 
@@ -622,6 +632,9 @@ func _on_poll() -> void:
 	_refresh_selection()
 	_refresh_affordability()
 	UIKit.set_segmented(_speed_seg, float(state.get("time_scale", 1.0)))
+	# P toggles the overlay in the build controller: keep the button in step.
+	if build:
+		_overlay_btn.set_pressed_no_signal(build.power_overlay or build.tool in ["generator", "pole"])
 
 
 func _refresh_top_bar() -> void:
@@ -777,7 +790,9 @@ func _on_preview_changed(info: Dictionary) -> void:
 		return
 	var tool := str(info.get("tool", ""))
 	var name_key: String = STRUCT_KEYS.get(tool, "TOOL_DEMOLISH")
-	if tool == "demolish" and str(info.get("structure", "")) != "":
+	if tool == "demolish" and str(info.get("structure", "")) == "command_post":
+		_tip_labels.name.text = tr("STRUCT_COMMAND_POST")
+	elif tool == "demolish" and str(info.get("structure", "")) != "":
 		_tip_labels.name.text = tr("TIP_DEMOLISH_X").format({"name": tr(STRUCT_KEYS.get(info.structure, "STRUCT_WALL"))})
 	else:
 		_tip_labels.name.text = tr(name_key)
@@ -797,14 +812,40 @@ func _on_preview_changed(info: Dictionary) -> void:
 		_tip_labels.reason.visible = true
 	else:
 		_tip_labels.reason.visible = false
-	_tip_labels.keys.visible = tool in ["mg_nest", "generator", "gate"]
+	# Gates follow the wall they sit on, so R does nothing there: no rotate hint.
+	_tip_labels.keys.visible = tool in ["mg_nest", "generator"]
 	_tip.visible = true
 	_tip.reset_size()
-	var m := get_viewport().get_mouse_position() + Vector2(22, 20)
+	_place_tip()
+
+
+## Puts the cursor tip next to the cursor without covering the toast or the build bar:
+## tries below-right, above-right, below-left, above-left and keeps it on screen.
+func _place_tip() -> void:
+	var mouse := get_viewport().get_mouse_position()
 	var vs := get_viewport_rect().size
-	m.x = minf(m.x, vs.x - _tip.size.x - 8)
-	m.y = minf(m.y, vs.y - _tip.size.y - 8)
-	_tip.position = m
+	var sz := _tip.size
+	var avoid: Array[Rect2] = [_build_plate.get_global_rect().grow(6)]
+	if _toast.visible:
+		avoid.append(_toast.get_global_rect().grow(6))
+	var offsets := [Vector2(22, 20), Vector2(22, -sz.y - 14), Vector2(-sz.x - 18, 20), Vector2(-sz.x - 18, -sz.y - 14)]
+	var best := Vector2.ZERO
+	for i in offsets.size():
+		var p: Vector2 = mouse + offsets[i]
+		p.x = clampf(p.x, 8.0, vs.x - sz.x - 8.0)
+		p.y = clampf(p.y, 72.0, vs.y - sz.y - 8.0)
+		if i == 0:
+			best = p
+		var r := Rect2(p, sz)
+		var clear := true
+		for a in avoid:
+			if r.intersects(a):
+				clear = false
+				break
+		if clear:
+			best = p
+			break
+	_tip.position = best
 
 
 func _on_action_result(r: Dictionary) -> void:
@@ -897,38 +938,38 @@ func _on_demolish_selected() -> void:
 
 func _on_day_started(day: int) -> void:
 	tonight_horde = 0
-	_alerts.push("info", "sun", tr("ALERT_DAWN_TITLE").format({"n": day}), tr("ALERT_DAWN_BODY"), [], [], 7.0)
+	_alerts.push("info", "sun", ["ALERT_DAWN_TITLE", {"n": day}], ["ALERT_DAWN_BODY"], [], [], 7.0)
 
 
 func _on_night_started(night: int, horde_size: int) -> void:
 	tonight_horde = horde_size
 	_alerts.push("danger", "horde",
-			tr("ALERT_NIGHT_TITLE").format({"n": Settings.fmt_int(horde_size)}),
-			tr("ALERT_NIGHT_BODY").format({"night": night}),
-			[tr("ALERT_WALKERS"), Settings.fmt_int(horde_size)], [], 12.0)
+			["ALERT_NIGHT_TITLE", {"n": horde_size}],
+			["ALERT_NIGHT_BODY", {"night": night}],
+			[["ALERT_WALKERS"], ["{n}", {"n": horde_size}]], [], 12.0)
 
 
 func _on_wall_breached(cell: Vector2i) -> void:
-	_alerts.push("danger", "walls", tr("ALERT_BREACH_TITLE"),
-			tr("ALERT_BREACH_BODY").format({"x": cell.x, "y": cell.y}), [],
-			[tr("ALERT_SHOW"), func() -> void: _focus_cell(cell)], 10.0)
+	_alerts.push("danger", "walls", ["ALERT_BREACH_TITLE"],
+			["ALERT_BREACH_BODY", {"x": cell.x, "y": cell.y}], [],
+			[["ALERT_SHOW"], func() -> void: _focus_cell(cell)], 10.0)
 
 
 func _on_structure_destroyed(kind: String, cell: Vector2i) -> void:
 	if kind in ["wall", "gate"]:
 		return  # covered by wall_breached
 	_alerts.push("intel", STRUCT_ICONS.get(kind, "horde"),
-			tr("ALERT_LOST_TITLE").format({"name": tr(STRUCT_KEYS.get(kind, "STRUCT_WALL"))}),
-			tr("ALERT_LOST_BODY").format({"x": cell.x, "y": cell.y}), [],
-			[tr("ALERT_SHOW"), func() -> void: _focus_cell(cell)], 8.0)
+			["ALERT_LOST_TITLE", {"name": [STRUCT_KEYS.get(kind, "STRUCT_WALL")]}],
+			["ALERT_LOST_BODY", {"x": cell.x, "y": cell.y}], [],
+			[["ALERT_SHOW"], func() -> void: _focus_cell(cell)], 8.0)
 
 
 func _on_out_of_ammo() -> void:
-	_alerts.push("danger", "ammo", tr("ALERT_NO_AMMO_TITLE"), tr("ALERT_NO_AMMO_BODY"), [], [], 12.0)
+	_alerts.push("danger", "ammo", ["ALERT_NO_AMMO_TITLE"], ["ALERT_NO_AMMO_BODY"], [], [], 12.0)
 
 
 func _on_out_of_fuel() -> void:
-	_alerts.push("danger", "fuel", tr("ALERT_NO_FUEL_TITLE"), tr("ALERT_NO_FUEL_BODY"), [], [], 12.0)
+	_alerts.push("danger", "fuel", ["ALERT_NO_FUEL_TITLE"], ["ALERT_NO_FUEL_BODY"], [], [], 12.0)
 
 
 func _focus_cell(cell: Vector2i) -> void:
@@ -936,8 +977,16 @@ func _focus_cell(cell: Vector2i) -> void:
 		rig.focus_on(world.call("cell_to_world", cell))
 
 
+func _set_lang_tooltips() -> void:
+	_lang_seg.tooltip_text = tr("MENU_LANGUAGE")
+	for b in _lang_seg.get_children():
+		b.tooltip_text = tr("MENU_LANGUAGE")
+
+
 func _on_locale_changed() -> void:
 	UIKit.set_segmented(_lang_seg, Settings.locale)
+	_set_lang_tooltips()
+	_alerts.retranslate()
 	var tips := ["HUD_SPEED_PAUSE_TOOLTIP", "HUD_SPEED_1_TOOLTIP", "HUD_SPEED_2_TOOLTIP", "HUD_SPEED_3_TOOLTIP"]
 	for i in _speed_seg.get_child_count():
 		_speed_seg.get_child(i).tooltip_text = tr(tips[i])

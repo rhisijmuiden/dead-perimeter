@@ -16,11 +16,13 @@ func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 
-## Adds an alert. Strings must already be translated.
-## side = [caption, value] shown right-aligned (e.g. ["Walkers", "212"]), or [].
-## action = [label, Callable] for a small primary button, or [].
-func push(kind: String, icon_name: String, title: String, body: String,
+## Adds an alert. Texts are UIKit.trf specs: [key, args] (re-translated when the language
+## changes) or plain final Strings.
+## side = [caption spec, value spec] shown right-aligned (e.g. [["ALERT_WALKERS"], ["{n}", {"n": 212}]]), or [].
+## action = [label spec, Callable] for a small primary button, or [].
+func push(kind: String, icon_name: String, title: Variant, body: Variant,
 		side: Array = [], action: Array = [], ttl := 8.0) -> void:
+	var texts: Array = []  # [[Label/Button, spec], ...] for retranslate()
 	var col: Color = KIND_COLORS.get(kind, T.INFO)
 	var plate := UIKit.plate("PlateFlush")
 	plate.custom_minimum_size = Vector2(440, 0)
@@ -53,12 +55,14 @@ func push(kind: String, icon_name: String, title: String, body: String,
 	text.custom_minimum_size.x = 250.0 if (not side.is_empty() or not action.is_empty()) else 330.0
 	text.alignment = BoxContainer.ALIGNMENT_CENTER
 	var h := UIKit.value_label("HudTitle")
-	h.text = title
+	h.text = UIKit.trf(title)
+	texts.append([h, title])
 	h.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	text.add_child(h)
-	if body != "":
+	if UIKit.trf(body) != "":
 		var b := UIKit.value_label("BodyMuted")
-		b.text = body
+		b.text = UIKit.trf(body)
+		texts.append([b, body])
 		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		text.add_child(b)
 	row.add_child(UIKit.margin(text, 0, 12, 0, 12))
@@ -67,17 +71,20 @@ func push(kind: String, icon_name: String, title: String, body: String,
 		var sv := UIKit.vbox(2)
 		sv.alignment = BoxContainer.ALIGNMENT_CENTER
 		var cap := UIKit.value_label("HudCaption")
-		cap.text = side[0]
+		cap.text = UIKit.trf(side[0])
+		texts.append([cap, side[0]])
 		cap.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		var val := UIKit.value_label("HudValue", col if kind != "intel" else T.TEXT)
-		val.text = side[1]
+		val.text = UIKit.trf(side[1])
+		texts.append([val, side[1]])
 		val.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		sv.add_child(cap)
 		sv.add_child(val)
 		row.add_child(sv)
 	if not action.is_empty():
 		var btn := UIKit.button("", "ButtonPrimary")
-		btn.text = action[0]
+		btn.text = UIKit.trf(action[0])
+		texts.append([btn, action[0]])
 		btn.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
 		btn.focus_mode = Control.FOCUS_NONE
 		btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -85,6 +92,7 @@ func push(kind: String, icon_name: String, title: String, body: String,
 		row.add_child(btn)
 	row.add_child(Control.new())  # right padding via separation
 	plate.add_child(row)
+	plate.set_meta("texts", texts)
 
 	add_child(plate)
 	move_child(plate, 0)
@@ -100,7 +108,21 @@ func push(kind: String, icon_name: String, title: String, body: String,
 		if kind == "danger":
 			_start_pulse(badge, col)
 
-	get_tree().create_timer(ttl, false).timeout.connect(func() -> void: _dismiss(plate))
+	# The timer lives on the plate, so it dies with it (no callback into a freed alert).
+	var timer := Timer.new()
+	timer.one_shot = true
+	timer.wait_time = ttl
+	timer.timeout.connect(_dismiss.bind(plate))
+	plate.add_child(timer)
+	timer.start()
+
+
+## Re-renders every visible alert in the active language.
+func retranslate() -> void:
+	for plate in get_children():
+		for pair in plate.get_meta("texts", []):
+			if is_instance_valid(pair[0]):
+				pair[0].text = UIKit.trf(pair[1])
 
 
 func clear_all() -> void:

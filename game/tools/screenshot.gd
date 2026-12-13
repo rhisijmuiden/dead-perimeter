@@ -25,7 +25,7 @@ func _process(_delta: float) -> bool:
 	_frame += 1
 	if _frame == 2 and _args.has("locale"):
 		root.get_node("Settings").set_locale(_args.locale)
-	if _frame == 20 and _args.get("demo", "") in ["night", "build", "hud", "day", "dusk", "fight"]:
+	if _frame == 20 and _args.get("demo", "") in ["night", "build", "hud", "day", "dusk", "fight", "tower"]:
 		_prepare(_args.demo)
 	if _frame == _target - 12:
 		_demo(_args.get("demo", ""))
@@ -56,6 +56,21 @@ func _prepare(kind: String) -> void:
 		w.debug_spawn_zombies(int(_args.get("count", "160")), 30.0, 55.0)
 		w.debug_advance(float(_args.get("advance", "6")))
 		game._set_speed(1.0)
+	elif kind == "tower":
+		# Close-up of the wall-mounted MG tower on the east wall firing over it at night.
+		w.skip_to_night()
+		w.debug_advance(40.0)
+		w.debug_spawn_zombies(int(_args.get("count", "220")), float(_args.get("rmin", "30")), float(_args.get("rmax", "48")))
+		w.debug_advance(float(_args.get("advance", "4")))
+		game._set_speed(1.0)
+		var mg: Vector2i = game.get_meta("demo_wall_mg")
+		var rig: Node3D = game.get_node("CameraRig")
+		rig.focus_on(w.cell_to_world(mg) + Vector3(5.0, 0, 1.0), true)
+		rig._distance = float(_args.get("dist", "30"))
+		rig._distance_target = rig._distance
+		rig._yaw = deg_to_rad(float(_args.get("yaw", "-65")))
+		rig._yaw_target = rig._yaw
+		rig._apply()
 	elif kind == "day":
 		w.debug_advance(60.0)
 	if kind == "night":
@@ -82,9 +97,10 @@ func _build_demo_base(game: Node) -> void:
 	w.place("pole", Vector2i(cp.x - 1, cp.y - 2), 0)
 	w.place("pole", Vector2i(cp.x + 3, cp.y + 2), 0)
 	w.place("mg_nest", Vector2i(cp.x, cp.y - 4), 0)
-	w.place("mg_nest", Vector2i(cp.x + 4, cp.y + 4), 3)
+	w.place("mg_nest", Vector2i(x1, cp.y), 2)  # wall-mounted, facing east
 	w.place("mg_nest", Vector2i(cp.x - 4, cp.y + 5), 5)
 	game.set_meta("demo_mg", Vector2i(cp.x, cp.y - 4))
+	game.set_meta("demo_wall_mg", Vector2i(x1, cp.y))
 
 
 func _demo(kind: String) -> void:

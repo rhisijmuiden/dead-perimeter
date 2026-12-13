@@ -163,7 +163,10 @@ func _on_primary_pressed() -> void:
 			_drag_from = _hover
 		"demolish":
 			var info: Dictionary = world.call("get_cell_info", _hover)
-			if str(info.get("structure", "")) in ["", "command_post"]:
+			var what := str(info.get("structure", ""))
+			if what == "command_post":
+				action_result.emit({"ok": false, "key": "ERR_CP_NO_DEMOLISH"})
+			elif what == "":
 				action_result.emit({"ok": false, "key": "ERR_NOTHING_TO_DEMOLISH"})
 			elif world.call("demolish", _hover):
 				action_result.emit({"ok": true, "key": "TOAST_DEMOLISHED"})
@@ -241,9 +244,11 @@ func _draw_preview() -> void:
 					"reason": "" if valid else _wall_reason(p)})
 		"demolish":
 			var ci: Dictionary = world.call("get_cell_info", _hover)
-			var has := str(ci.get("structure", "")) not in ["", "command_post"]
+			var what := str(ci.get("structure", ""))
+			var has := what not in ["", "command_post"]
 			_cells_fill([_hover], Color(T.DANGER, 0.35) if has else Color(T.TEXT_MUTED, 0.2))
-			info.merge({"valid": has, "cost": 0, "count": 1, "reason": "" if has else "ERR_NOTHING_TO_DEMOLISH",
+			var why := "" if has else ("ERR_CP_NO_DEMOLISH" if what == "command_post" else "ERR_NOTHING_TO_DEMOLISH")
+			info.merge({"valid": has, "cost": 0, "count": 1, "reason": why,
 					"structure": str(ci.get("structure", ""))})
 		_:
 			var r: Dictionary = world.call("can_place", tool, _hover, rotation_step)
@@ -385,12 +390,28 @@ func _ring(centre: Vector3, radius: float, col: Color) -> void:
 
 func _draw_power() -> void:
 	var links: Array = world.call("get_power_links")
-	if links.is_empty():
+	# Flat ribbons instead of 1 px lines: a wide faint halo plus a solid core, Sodium when the link
+	# carries power, muted when it does not. Readable at the default zoom.
+	var dist: float = rig.get("_distance") if rig.get("_distance") != null else 75.0
+	var w := 0.09 + 0.0012 * dist
+	var verts: Array = []
+	for pass_i in 2:
+		for l in links:
+			var on: bool = l.get("powered", false)
+			var col: Color = T.ACCENT if on else T.TEXT_MUTED
+			var a: Vector3 = l.get("from", Vector3.ZERO)
+			var b: Vector3 = l.get("to", Vector3.ZERO)
+			var side := (b - a).cross(Vector3.UP)
+			if side.length_squared() < 1e-6:
+				continue
+			side = side.normalized() * (w * 2.2 if pass_i == 0 else w)
+			var c := Color(col, 0.22 if pass_i == 0 else (0.95 if on else 0.75))
+			for p in [a - side, a + side, b + side, a - side, b + side, b - side]:
+				verts.append([c, p])
+	if verts.is_empty():
 		return
-	_mesh.surface_begin(Mesh.PRIMITIVE_LINES)
-	for l in links:
-		var on: bool = l.get("powered", false)
-		_mesh.surface_set_color(Color(T.OK, 0.95) if on else Color(T.TEXT_MUTED, 0.8))
-		_mesh.surface_add_vertex(l.get("from", Vector3.ZERO))
-		_mesh.surface_add_vertex(l.get("to", Vector3.ZERO))
+	_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+	for v in verts:
+		_mesh.surface_set_color(v[0])
+		_mesh.surface_add_vertex(v[1])
 	_mesh.surface_end()

@@ -24,7 +24,7 @@ func _ready() -> void:
 
 	var grid := HBoxContainer.new()
 	grid.add_theme_constant_override(&"separation", 40)
-	for pair in [["days", "GAMEOVER_DAYS"], ["killed", "GAMEOVER_KILLED"], ["seed", "GAMEOVER_SEED"]]:
+	for pair in [["days", "GAMEOVER_NIGHTS"], ["killed", "GAMEOVER_KILLED"], ["seed", "GAMEOVER_SEED"]]:
 		var v := UIKit.vbox(2)
 		v.add_child(UIKit.label(pair[1], "HudCaption"))
 		var val := UIKit.value_label("HudValueLarge")
@@ -46,7 +46,9 @@ func _ready() -> void:
 func show_result(reason_key: String, state: Dictionary, seed: int) -> void:
 	var reason := tr(reason_key)
 	_reason.text = reason if reason != reason_key else tr("GAME_OVER_OVERRUN")
-	_stats.days.text = Settings.fmt_int(int(state.get("day", 1)))
+	# Night N follows day N, so on day N only N - 1 nights are behind you (whether you fall on
+	# night N or on day N).
+	_stats.days.text = Settings.fmt_int(maxi(0, int(state.get("day", 1)) - 1))
 	_stats.killed.text = Settings.fmt_int(int(state.get("zombies_killed", 0)))
 	_stats.seed.text = str(seed)
 	open()
