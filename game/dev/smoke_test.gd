@@ -4,6 +4,8 @@
 # a warehouse, a windmill + battery (+ generator) and an MG tower, runs a day and a night and checks
 # that food/water move, survivors staff jobs, wind/battery/switchboard behave and the MG tower only
 # fires while manned.
+# Part 1b (step 3b, own game): research tent, research queue with prerequisites, points, wall tiers,
+# locked kinds and an upgrade in place worked by the repair crew.
 # Part 2: builds a small walled base via the public API, skips to night, simulates it and
 # exits non-zero if the night did not behave (no horde, no kills, no noise, no wall damage).
 # Balance (docs/ARCHITECTURE.md "Contract changes"): the south-west of the ring is not covered by
@@ -47,6 +49,7 @@ func _run() -> void:
 
 	print("Dead Perimeter ", w.get_version())
 	_economy(w)
+	_research(w)
 	_signals.clear()
 	_destroyed.clear()
 	w.new_game(1234)
@@ -184,6 +187,11 @@ func _economy(w: Node3D) -> void:
 	_check(w.get_footprint("warehouse", 2) == Vector2i(2, 3), "warehouse footprint rotates")
 	var survivors: Array = w.get_survivors()
 	_check(survivors.size() == 6 and str(survivors[0]["name"]) != "", "get_survivors %s" % [survivors.slice(0, 2)])
+	# Step 3b: water pumps and batteries are researched first (dev helper unlocks them here).
+	var locked: Dictionary = w.can_place("battery", cp + Vector2i(6, 6), 0)
+	_check(locked["reason"] == "ERR_NOT_RESEARCHED" and locked.get("requires", "") == "battery_banks", "battery locked %s" % locked)
+	w.debug_complete_research("groundwater_pumps")
+	w.debug_complete_research("battery_banks")
 
 	# Power strip: windmill, battery, water pump, generator, MG tower side by side (one grid).
 	var strip := Vector2i(-1, -1)
@@ -300,6 +308,70 @@ func _economy(w: Node3D) -> void:
 	print("economy destroyed: ", _destroyed)
 	# Deaths only come from destroyed structures (core rule).
 	_check(not econ_signals.has("died") or not _destroyed.is_empty(), "a death needs a destroyed structure")
+
+
+# ---------------------------------------------------------------- part 1b: research + wall tiers
+
+const STATE_KEYS_3B := ["rp", "cp", "research", "research_queue", "research_waiting_rp", "researchers",
+	"best_wall_tier", "upgrading"]
+
+
+func _research(w: Node3D) -> void:
+	var rs := {}
+	w.connect("research_started", func(id): rs["started:" + id] = true)
+	w.connect("research_completed", func(id): rs["completed:" + id] = true)
+	w.connect("points_earned", func(rp, cp, key): rs[key] = rp)
+	w.new_game(777)
+	var cp: Vector2i = w.get_command_post_cell()
+	var st: Dictionary = w.get_state()
+	for k in STATE_KEYS_3B:
+		_check(st.has(k), "get_state() has %s" % k)
+	_check(st["rp"] == 20.0 and st["cp"] == 20.0 and st["best_wall_tier"] == 1, "3b start state %s" % st)
+	_check(st["job_priority"] == PackedStringArray(["defence", "water", "food", "research", "repair"]), "default priority %s" % st["job_priority"])
+	var tree: Array = w.get_research_tree()
+	_check(tree.size() == 14 and tree[0]["id"] == "wall_t2" and tree[1]["requires"] == PackedStringArray(["wall_t2"]), "research tree %s" % [tree.slice(0, 2)])
+	_check(w.get_wall_tiers().size() == 7, "wall tiers")
+	var t2: Dictionary = w.preview_wall_line(cp + Vector2i(-6, 8), cp + Vector2i(6, 8), 2)
+	_check(not t2["valid"] and t2["reason"] == "ERR_NOT_RESEARCHED", "tier 2 locked %s" % t2)
+	var tent := _find_free(w, "research_tent", 0, cp, 4)
+	_check(tent.x >= 0 and w.place("research_tent", tent, 0), "place research tent at %s" % tent)
+	_check(w.queue_research("wall_t3"), "queue wall_t3")
+	_check(w.get_state()["research_queue"] == PackedStringArray(["wall_t2", "wall_t3"]), "prerequisite queued first %s" % w.get_state()["research_queue"])
+	_check(not w.queue_research("x".repeat(40)) and not w.queue_research("bogus"), "bad ids rejected")
+	_check(w.get_state()["researchers"] == 3, "3 researchers (%s)" % w.get_state()["researchers"])
+	for i in 120:
+		w.debug_advance(1.0)
+		if rs.has("completed:wall_t2"):
+			break
+	st = w.get_state()
+	print("research: rp %.1f queue %s active %s" % [st["rp"], st["research_queue"], st["research"]])
+	_check(rs.has("started:wall_t2") and rs.has("completed:wall_t2"), "wall_t2 researched %s" % rs)
+	_check(st["best_wall_tier"] >= 2, "best wall tier 2")
+	# Build a tier-1 line, upgrade it in place to tier 2 with the crew.
+	var a := cp + Vector2i(-5, 9)
+	var b := cp + Vector2i(5, 9)
+	var built: int = w.build_wall_line(a, b, 1)
+	_check(built > 0, "tier-1 wall built (%d)" % built)
+	_check(w.get_cell_info(a)["tier"] == 1, "wall cell reports tier %s" % w.get_cell_info(a))
+	var up: Dictionary = w.preview_upgrade(a, b, 2)
+	_check(up["valid"] and up["cost"] == built * 3 and up["tier"] == 2, "upgrade preview %s" % up)
+	var m0: int = w.get_state()["materials"]
+	_check(w.upgrade_walls(a, b, 2) == built, "upgrade ordered")
+	_check(w.get_state()["materials"] == m0 - built * 3 and w.get_state()["upgrading"] == built, "upgrade paid at order")
+	_check(w.get_cell_info(a)["upgrading"], "cell shows upgrading")
+	for i in 240:
+		w.debug_advance(1.0)
+		if w.get_state()["upgrading"] == 0:
+			break
+	var info: Dictionary = w.get_cell_info(a)
+	_check(info["tier"] == 2 and info["max_hp"] == 180.0, "wall upgraded to tier 2 %s" % info)
+	print("upgrade done: %s" % info)
+	# Debug helper saturates instead of overflowing the materials int (SecPiet 3b).
+	for i in 3000:
+		w.debug_add_materials(999999)
+	w.debug_add_materials(2147483647)
+	var mats: int = w.get_state()["materials"]
+	_check(mats > 0 and mats <= 1000000, "debug_add_materials saturates (%d)" % mats)
 
 
 # First anchor (spiral out from `from`, at least `min_r` cells away) where `kind` can be placed.

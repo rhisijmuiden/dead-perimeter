@@ -17,21 +17,54 @@ signal survivor_arrived(name: String)
 signal survivor_left(name: String, reason_key: String)
 signal survivor_died(name: String, cause_key: String)
 signal shortage(resource: String)
+# Step 3b (research tree + wall tiers).
+signal research_started(id: String)
+signal research_completed(id: String)
+signal points_earned(rp: float, cp: float, reason_key: String)
+signal researcher_promoted(name: String, skill: int)
 
 const MAP := Vector2i(256, 256)
 const CELL := 2.0
 const COSTS := {"wall": 5, "gate": 20, "mg_nest": 80, "generator": 60, "pole": 4,
 	"field": 15, "farmhouse": 60, "hand_pump": 20, "water_pump": 50, "warehouse": 80,
-	"water_tower": 60, "tent": 25, "windmill": 70, "battery": 60}
+	"water_tower": 60, "tent": 25, "windmill": 70, "battery": 60, "research_tent": 40}
 const MAX_HP := {"wall": 100.0, "gate": 150.0, "mg_nest": 200.0, "generator": 120.0, "pole": 40.0, "command_post": 1500.0,
 	"field": 60.0, "farmhouse": 200.0, "hand_pump": 80.0, "water_pump": 120.0, "warehouse": 300.0,
-	"water_tower": 200.0, "tent": 80.0, "windmill": 120.0, "battery": 100.0}
+	"water_tower": 200.0, "tent": 80.0, "windmill": 120.0, "battery": 100.0, "research_tent": 100.0}
 ## Step 3a footprints (unrotated w x h). Rotation quarter = rotation / 2; odd quarters swap w and h.
 ## The anchor cell passed to place/can_place is the top-left of the rotated footprint.
 const SIZES := {"field": Vector2i(3, 3), "farmhouse": Vector2i(2, 2), "warehouse": Vector2i(3, 2),
-	"water_tower": Vector2i(2, 2), "tent": Vector2i(2, 2)}
-const JOBS := {"field": 1, "farmhouse": 2, "hand_pump": 1, "water_pump": 1, "mg_nest": 1}
-const JOB_CATEGORY := {"field": "food", "farmhouse": "food", "hand_pump": "water", "water_pump": "water", "mg_nest": "defence"}
+	"water_tower": Vector2i(2, 2), "tent": Vector2i(2, 2), "research_tent": Vector2i(2, 2)}
+const JOBS := {"field": 1, "farmhouse": 2, "hand_pump": 1, "water_pump": 1, "mg_nest": 1, "research_tent": 3}
+const JOB_CATEGORY := {"field": "food", "farmhouse": "food", "hand_pump": "water", "water_pump": "water", "mg_nest": "defence",
+	"research_tent": "research"}
+const DEFAULT_PRIORITY := ["defence", "water", "food", "research", "repair"]
+## Step 3b wall tiers (index = tier): max HP and cost per cell.
+const WALL_HP := [0.0, 100.0, 180.0, 260.0, 420.0, 600.0, 900.0, 1400.0]
+const WALL_COST := [0, 5, 8, 12, 20, 26, 40, 60]
+const WALL_SOLID := [false, false, false, false, true, false, true, true]
+## Step 3b research tree in tree order: [id, branch, rp, hours, requires, unlocks].
+const TREE := [
+	["wall_t2", "construction", 10, 2, [], ["wall_t2"]],
+	["wall_t3", "construction", 20, 3, ["wall_t2"], ["wall_t3"]],
+	["wall_t4", "construction", 35, 4, ["wall_t3"], ["wall_t4"]],
+	["wall_t5", "construction", 55, 5, ["wall_t4"], ["wall_t5"]],
+	["wall_t6", "construction", 80, 6, ["wall_t5"], ["wall_t6"]],
+	["wall_t7", "construction", 120, 8, ["wall_t6"], ["wall_t7"]],
+	["reinforced_gates", "construction", 25, 3, ["wall_t3"], []],
+	["mg_drill", "defence", 15, 2, [], []],
+	["searchlight_optics", "defence", 25, 3, ["mg_drill"], []],
+	["fast_traverse", "defence", 30, 3, ["mg_drill"], []],
+	["groundwater_pumps", "economy", 15, 2, [], ["water_pump"]],
+	["battery_banks", "economy", 20, 3, [], ["battery"]],
+	["irrigation", "economy", 25, 3, ["groundwater_pumps"], []],
+	["large_storage", "economy", 30, 4, [], []],
+]
+const SKILL_SPEED := [1.0, 1.5, 2.0]
+## Stub-only box colours per wall tier (the real renderer draws a model per tier).
+const TIER_COLORS := [Color.WHITE, Color("#9aa0a0"), Color("#9c7a4c"), Color("#8fa3b0"), Color("#6e5236"),
+	Color("#8a5a44"), Color("#b5b1a6"), Color("#d6d2c6")]
+const SKILL_HOURS := [24.0, 72.0]  # research hours to the next level
 const PRODUCTION := {"field": 2.0, "farmhouse": 1.0, "hand_pump": 2.0, "water_pump": 6.0}
 const FIRST := ["Ada", "Bram", "Cor", "Dina", "Eli", "Fenna", "Gijs", "Hana", "Ivo", "Jet", "Kees", "Lotte",
 	"Milan", "Noor", "Otto", "Pien", "Ruben", "Sara", "Tim", "Uma", "Vera", "Wout", "Yara", "Zeno",
@@ -65,7 +98,7 @@ var _cp := Vector2i(127, 127)
 var _occ := {}  # footprint cell -> anchor cell (in _structures)
 var _survivors: Array = []
 var _next_survivor_id := 1
-var _job_priority := PackedStringArray(["defence", "water", "food", "repair"])
+var _job_priority := PackedStringArray(DEFAULT_PRIORITY)
 var _food := 60.0
 var _water := 80.0
 var _morale := 70.0
@@ -78,6 +111,15 @@ var _gens_running := 0
 var _shortage_warned := {}
 var _econ_timer := 0.0
 var _battery_kw := 0.0  # + discharging, - charging
+# Step 3b state.
+var _rp := 20.0
+var _cpts := 20.0  # command points ("cp" in get_state)
+var _done := {}            # node id -> true
+var _queue: Array[String] = []
+var _active := {}          # node id -> {progress: 0..1 (of hours), tent: Vector2i, paid: bool}
+var _waiting_rp := false
+var _upgrades: Array = []  # [{cell, to, progress}] in order
+var _night_breaches := 0
 
 var _sun: DirectionalLight3D
 var _env: Environment
@@ -122,7 +164,15 @@ func new_game(seed: int) -> void:
 	_occ.clear()
 	_survivors.clear()
 	_next_survivor_id = 1
-	_job_priority = PackedStringArray(["defence", "water", "food", "repair"])
+	_job_priority = PackedStringArray(DEFAULT_PRIORITY)
+	_rp = 20.0
+	_cpts = 20.0
+	_done.clear()
+	_queue.clear()
+	_active.clear()
+	_waiting_rp = false
+	_upgrades.clear()
+	_night_breaches = 0
 	_food = 40.0
 	_water = 40.0
 	_morale = 70.0
@@ -189,6 +239,12 @@ func get_cell_info(cell: Vector2i) -> Dictionary:
 			out.stored = _battery / maxf(1, _cells_of("battery").size())
 			out.capacity = 40.0
 		"windmill": out.production = 8.0 * pow(_wind, 1.5)
+		"wall":
+			out.tier = int(s.get("tier", 1))
+			var up := _upgrade_entry(anchor)
+			out.upgrading = not up.is_empty()
+			out.upgrade_progress = float(up.get("progress", 0.0))
+			out.upgrade_to = int(up.get("to", 0))
 	return out
 
 
@@ -205,10 +261,15 @@ func _cell_info_base(cell: Vector2i, terrain: String, s: Dictionary) -> Dictiona
 	}
 
 
-func preview_wall_line(from: Vector2i, to: Vector2i) -> Dictionary:
+func preview_wall_line(from: Vector2i, to: Vector2i, tier := -1) -> Dictionary:
+	tier = _resolve_tier(tier)
 	var cells := _line(from, to)
 	var cost := 0
 	var valid := true
+	var reason := ""
+	if not _tier_researched(tier):
+		valid = false
+		reason = "ERR_NOT_RESEARCHED"
 	var packed := PackedVector2Array()
 	for c in cells:
 		packed.append(Vector2(c))
@@ -217,14 +278,18 @@ func preview_wall_line(from: Vector2i, to: Vector2i) -> Dictionary:
 			continue
 		if not info.buildable or info.structure != "":
 			valid = false
-		cost += COSTS.wall
+		cost += WALL_COST[tier]
 	if cost > _materials:
 		valid = false
-	return {"cells": packed, "cost": cost, "valid": valid}
+	var out := {"cells": packed, "cost": cost, "valid": valid, "tier": tier}
+	if reason != "":
+		out.reason = reason
+	return out
 
 
-func build_wall_line(from: Vector2i, to: Vector2i) -> int:
-	var p := preview_wall_line(from, to)
+func build_wall_line(from: Vector2i, to: Vector2i, tier := -1) -> int:
+	tier = _resolve_tier(tier)
+	var p := preview_wall_line(from, to, tier)
 	if not p.valid:
 		return 0
 	var built := 0
@@ -232,9 +297,9 @@ func build_wall_line(from: Vector2i, to: Vector2i) -> int:
 		var c := Vector2i(v)
 		if _structures.has(c):
 			continue
-		_add_structure("wall", c, 0)
+		_add_structure("wall", c, 0, tier)
 		built += 1
-	_materials -= built * COSTS.wall
+	_materials -= built * WALL_COST[tier]
 	_noise = minf(100.0, _noise + 4.0)
 	return built
 
@@ -245,6 +310,9 @@ func can_place(kind: String, cell: Vector2i, rotation: int) -> Dictionary:
 	var reason := ""
 	if not COSTS.has(kind):
 		return {"valid": false, "cost": 0, "reason": "ERR_UNKNOWN_KIND"}
+	var req := _required_node(kind)
+	if req != "":
+		return {"valid": false, "cost": cost, "reason": "ERR_NOT_RESEARCHED", "requires": req}
 	if SIZES.has(kind):
 		var cells := footprint(kind, cell, rotation)
 		var packed := PackedVector2Array()
@@ -291,7 +359,9 @@ func demolish(cell: Vector2i) -> bool:
 		return false
 	var kind: String = _structures[cell].kind
 	var on_wall: bool = _structures[cell].get("on_wall", false)
-	_materials += int(COSTS.get(kind, 0) * 0.5)
+	var paid: int = WALL_COST[int(_structures[cell].get("tier", 1))] if kind == "wall" else int(COSTS.get(kind, 0))
+	_materials += int(paid * 0.5)
+	_drop_upgrade(cell, false)
 	_remove_structure(cell)
 	if on_wall:
 		_add_structure("wall", cell, 0)  # the wall under a wall-mounted MG stays
@@ -434,6 +504,15 @@ func get_state() -> Dictionary:
 		"walls_breached": _walls_breached,
 		"repairing": 0,
 		"game_over": _game_over,
+		# Step 3b.
+		"rp": _rp,
+		"cp": _cpts,
+		"research": _research_state(),
+		"research_queue": PackedStringArray(_queue),
+		"research_waiting_rp": _waiting_rp,
+		"researchers": _researchers().size(),
+		"best_wall_tier": _best_tier(),
+		"upgrading": _upgrades.size(),
 	}
 
 
@@ -465,7 +544,16 @@ func _process(delta: float) -> void:
 		night_started.emit(_day, horde)
 	elif _is_night and m >= DAY_START_MIN and m < NIGHT_START_MIN:
 		_is_night = false
+		var night_no := _day
 		_day += 1
+		var gain := 10.0 + 5.0 * night_no
+		_rp += gain
+		_cpts += gain
+		points_earned.emit(gain, gain, "POINTS_NIGHT_SURVIVED")
+		if _walls_breached == 0:
+			_rp += 5.0
+			_cpts += 5.0
+			points_earned.emit(5.0, 5.0, "POINTS_NO_BREACH")
 		_walls_breached = 0
 		if _rng.randf() < 0.5 and _survivors.size() < _housing() + 2:
 			var sv := _add_survivor()
@@ -476,6 +564,8 @@ func _process(delta: float) -> void:
 
 	var hours := dt * MINUTES_PER_SECOND / 60.0
 	_tick_economy(hours, m)
+	_tick_research(hours)
+	_tick_upgrades(hours)
 	if not _cells_of("generator").is_empty() and _fuel > 0.0:
 		_fuel = maxf(0.0, _fuel - 4.0 * hours)
 		if _fuel == 0.0 and not _fuel_warned:
@@ -509,6 +599,8 @@ func _update_zombies(dt: float) -> void:
 		if _rng.randf() < dt * 3.0 and not _zombies.is_empty():
 			_zombies.remove_at(_rng.randi() % _zombies.size())
 			_killed += 1
+			_rp += 0.2
+			_cpts += 0.2
 			_ammo = maxi(0, _ammo - 30)
 			if _ammo == 0 and not _ammo_warned:
 				_ammo_warned = true
@@ -691,18 +783,23 @@ func _build_demo_base() -> void:
 	_add_structure("hand_pump", Vector2i(_cp.x - 3, _cp.y - 1), 0)
 	_add_structure("windmill", Vector2i(_cp.x + 6, _cp.y - 3), 0)
 	_add_structure("battery", Vector2i(_cp.x + 5, _cp.y + 4), 0)
+	_add_structure("research_tent", Vector2i(_cp.x - 3, _cp.y + 6), 0)
 	_recompute_power()
 
 
-func _add_structure(kind: String, cell: Vector2i, rot: int) -> void:
+func _add_structure(kind: String, cell: Vector2i, rot: int, tier := 1) -> void:
 	var size := Vector3(1.9, 1.2, 1.9)
 	var col := Color("#8a8f86")
 	var y := 0.6
 	match kind:
 		"wall":
-			size = Vector3(1.95, 1.1, 1.95)
-			col = Color("#9aa0a0")
-			y = 0.55
+			size = Vector3(1.95, 0.9 + 0.25 * tier, 1.95)
+			col = TIER_COLORS[clampi(tier, 1, 7)]
+			y = size.y * 0.5
+		"research_tent":
+			size = Vector3(1, 1.6, 1)
+			col = Color("#5f6b3f")
+			y = 0.8
 		"gate":
 			col = Color("#b58a42")
 		"mg_nest":
@@ -776,9 +873,9 @@ func _add_structure(kind: String, cell: Vector2i, rot: int) -> void:
 		var ext := mx - mn
 		n.mesh.size = Vector3(ext.x - 0.2, size.y, ext.z - 0.2)
 		n.position = (mn + mx) * 0.5 + Vector3(0, y, 0)
-	var hp: float = MAX_HP.get(kind, 100.0)
+	var hp: float = WALL_HP[clampi(tier, 1, 7)] if kind == "wall" else float(MAX_HP.get(kind, 100.0))
 	_structures[cell] = {"kind": kind, "hp": hp * _rng.randf_range(0.6, 1.0), "max_hp": hp,
-			"rot": rot, "open": false, "powered": false, "node": n}
+			"rot": rot, "open": false, "powered": false, "node": n, "tier": tier}
 
 
 func _remove_structure(cell: Vector2i) -> void:
@@ -880,6 +977,9 @@ func get_survivors() -> Array:
 		var d: Dictionary = sv.duplicate()
 		var kind := str(d.job_kind)
 		d.category = "repair" if kind == "repair" else str(JOB_CATEGORY.get(kind, ""))
+		var sk := int(d.get("skill", 0))
+		d.skill_progress = clampf(float(d.get("skill_hours", 0.0)) / SKILL_HOURS[sk], 0.0, 1.0) if sk < 2 else 1.0
+		d.erase("skill_hours")
 		out.append(d)
 	return out
 
@@ -914,6 +1014,9 @@ func _add_survivor() -> Dictionary:
 		"portrait": _rng.randi(),
 		"job_kind": "",
 		"job_cell": Vector2i(-1, -1),
+		# Start survivors are novices; an arrival is a specialist 1 in 6.
+		"skill": 1 if (_day > 1 and _rng.randi() % 6 == 0) else 0,
+		"skill_hours": 0.0,
 	}
 	_next_survivor_id += 1
 	_survivors.append(sv)
@@ -1061,3 +1164,345 @@ func _tick_economy(hours: float, minutes: float) -> void:
 ## Dev helper (not in the contract): set the material stock, for screenshot demos.
 func debug_set_materials(n: int) -> void:
 	_materials = n
+
+
+# --- Step 3b: research tree + wall tiers (fake) ------------------------------
+
+func get_research_tree() -> Array:
+	var out := []
+	for n in TREE:
+		var id: String = n[0]
+		out.append({"id": id, "branch": n[1], "cost": n[2], "hours": n[3],
+			"requires": PackedStringArray(n[4]), "unlocks": PackedStringArray(n[5]),
+			"state": _node_state(id), "progress": float(_active.get(id, {}).get("progress", 1.0 if _done.has(id) else 0.0))})
+	return out
+
+
+func queue_research(id: String) -> bool:
+	var n := _node(id)
+	if n.is_empty() or _done.has(id):
+		return false
+	if id in _queue:
+		return true
+	# Missing prerequisites first, in tree order.
+	var need: Array[String] = []
+	_collect_missing(id, need)
+	var add: Array[String] = []
+	for t in TREE:
+		if t[0] in need and not (t[0] in _queue):
+			add.append(t[0])
+	if _queue.size() + add.size() > 8:
+		return false
+	_queue.append_array(add)
+	return true
+
+
+func dequeue_research(id: String) -> bool:
+	if not (id in _queue):
+		return false
+	_queue.erase(id)
+	if _active.has(id):
+		if bool(_active[id].get("paid", false)):
+			_rp += float(_node(id)[2])
+		_active.erase(id)
+	# Nodes that needed it can no longer run: drop them too.
+	for q in _queue.duplicate():
+		if id in _node(q)[4]:
+			dequeue_research(q)
+	return true
+
+
+func preview_upgrade(from: Vector2i, to: Vector2i, tier := -1) -> Dictionary:
+	tier = _resolve_tier(tier)
+	return _upgrade_preview(_line(from, to), tier)
+
+
+func upgrade_walls(from: Vector2i, to: Vector2i, tier := -1) -> int:
+	tier = _resolve_tier(tier)
+	return _order_upgrade(_upgrade_preview(_line(from, to), tier))
+
+
+func preview_upgrade_section(cell: Vector2i, tier := -1) -> Dictionary:
+	tier = _resolve_tier(tier)
+	return _upgrade_preview(_section(cell), tier)
+
+
+func get_wall_tiers() -> Array:
+	var out := []
+	for t in range(1, 8):
+		out.append({"tier": t, "hp": WALL_HP[t], "cost": WALL_COST[t], "solid": WALL_SOLID[t],
+			"walkway": t in [4, 6, 7], "requires": "" if t == 1 else "wall_t%d" % t,
+			"researched": _tier_researched(t), "upgrade_minutes": 10 * t})
+	return out
+
+
+func upgrade_section(cell: Vector2i, tier := -1) -> int:
+	tier = _resolve_tier(tier)
+	return _order_upgrade(_upgrade_preview(_section(cell), tier))
+
+
+func _upgrade_preview(line: Array, tier: int) -> Dictionary:
+	var packed := PackedVector2Array()
+	var cost := 0
+	for c in line:
+		var s: Dictionary = _structures.get(c, {})
+		if s.get("kind", "") != "wall" or int(s.get("tier", 1)) >= tier or not _upgrade_entry(c).is_empty():
+			continue
+		packed.append(Vector2(c))
+		cost += WALL_COST[tier] - WALL_COST[int(s.tier)]
+	var reason := ""
+	if not _tier_researched(tier):
+		reason = "ERR_NOT_RESEARCHED"
+	elif packed.is_empty():
+		reason = ""  # contract changes 3b: nothing to upgrade is not an error, valid stays false
+	elif cost > _materials:
+		reason = "ERR_NO_MATERIALS"
+	return {"cells": packed, "cost": cost, "valid": reason == "" and not packed.is_empty(), "tier": tier, "reason": reason}
+
+
+func _order_upgrade(p: Dictionary) -> int:
+	if not p.valid:
+		return 0
+	for v in p.cells:
+		_upgrades.append({"cell": Vector2i(v), "to": int(p.tier), "progress": 0.0})
+	_materials -= int(p.cost)
+	return p.cells.size()
+
+
+## Connected run of same-tier wall cells through `cell` (8-neighbour, max 256).
+func _section(cell: Vector2i) -> Array:
+	var s: Dictionary = _structures.get(cell, {})
+	if s.get("kind", "") != "wall":
+		return []
+	var tier := int(s.get("tier", 1))
+	var seen := {cell: true}
+	var todo: Array[Vector2i] = [cell]
+	var out: Array = []
+	while not todo.is_empty() and out.size() < 256:
+		var c: Vector2i = todo.pop_front()
+		out.append(c)
+		for dy in range(-1, 2):
+			for dx in range(-1, 2):
+				var nb := c + Vector2i(dx, dy)
+				if seen.has(nb):
+					continue
+				seen[nb] = true
+				var ns: Dictionary = _structures.get(nb, {})
+				if ns.get("kind", "") == "wall" and int(ns.get("tier", 1)) == tier:
+					todo.append(nb)
+	return out
+
+
+func _upgrade_entry(cell: Vector2i) -> Dictionary:
+	for u in _upgrades:
+		if u.cell == cell:
+			return u
+	return {}
+
+
+func _drop_upgrade(cell: Vector2i, refund: bool) -> void:
+	for u in _upgrades:
+		if u.cell == cell:
+			if refund:
+				_materials += WALL_COST[int(u.to)] - WALL_COST[int(_structures.get(cell, {}).get("tier", 1))]
+			_upgrades.erase(u)
+			return
+
+
+func _tick_upgrades(hours: float) -> void:
+	var crew := 0
+	for sv in _survivors:
+		if str(sv.job_kind) == "repair":
+			crew += 1
+	crew = clampi(crew, 1, 4)  # stub: always one builder so the demo shows progress
+	for k in mini(crew, _upgrades.size()):
+		var u: Dictionary = _upgrades[k]
+		u.progress = minf(1.0, float(u.progress) + hours * 60.0 / (10.0 * float(u.to)))
+	var i := 0
+	while i < _upgrades.size():
+		var u: Dictionary = _upgrades[i]
+		if float(u.progress) >= 1.0 and _structures.has(u.cell):
+			var s: Dictionary = _structures[u.cell]
+			var gain: float = WALL_HP[int(u.to)] - float(s.max_hp)
+			s.tier = int(u.to)
+			s.max_hp = WALL_HP[int(u.to)]
+			s.hp = float(s.hp) + gain
+			var n: MeshInstance3D = s.node
+			var size := Vector3(1.95, 0.9 + 0.25 * s.tier, 1.95)
+			(n.mesh as BoxMesh).size = size
+			((n.mesh as BoxMesh).material as StandardMaterial3D).albedo_color = TIER_COLORS[s.tier]
+			n.position.y = size.y * 0.5
+			_upgrades.remove_at(i)
+		else:
+			i += 1
+
+
+func _resolve_tier(tier: int) -> int:
+	return _best_tier() if tier < 1 else clampi(tier, 1, 7)
+
+
+func _tier_researched(tier: int) -> bool:
+	return tier <= 1 or _done.has("wall_t%d" % tier)
+
+
+func _best_tier() -> int:
+	var best := 1
+	for t in range(2, 8):
+		if _done.has("wall_t%d" % t):
+			best = t
+	return best
+
+
+## The node that unlocks `kind`, or "" when it is free to build.
+func _required_node(kind: String) -> String:
+	for n in TREE:
+		if kind in n[5] and not _done.has(n[0]):
+			return n[0]
+	return ""
+
+
+func _node(id: String) -> Array:
+	for n in TREE:
+		if n[0] == id:
+			return n
+	return []
+
+
+func _collect_missing(id: String, out: Array[String]) -> void:
+	if _done.has(id) or id in out:
+		return
+	for r in _node(id)[4]:
+		_collect_missing(r, out)
+	out.append(id)
+
+
+func _node_state(id: String) -> String:
+	if _done.has(id):
+		return "done"
+	if _active.has(id) and _active[id].get("tent", Vector2i(-1, -1)) != Vector2i(-1, -1):
+		return "active"
+	if id in _queue:
+		return "queued"
+	for r in _node(id)[4]:
+		if not _done.has(r):
+			return "locked"
+	return "available"
+
+
+func _researchers() -> Array:
+	var out := []
+	for sv in _survivors:
+		if str(sv.job_kind) == "research_tent":
+			out.append(sv)
+	return out
+
+
+func _tent_speed(tent: Vector2i) -> float:
+	var speed := 0.0
+	for sv in _survivors:
+		if sv.job_cell == tent and str(sv.job_kind) == "research_tent":
+			speed += SKILL_SPEED[int(sv.get("skill", 0))]
+	return speed * (0.6 if _morale < 30.0 else 1.0)
+
+
+func _research_state() -> Array:
+	var out := []
+	for id in _active:
+		var a: Dictionary = _active[id]
+		if a.get("tent", Vector2i(-1, -1)) == Vector2i(-1, -1):
+			continue
+		out.append({"id": id, "progress": float(a.progress), "tent": a.tent, "rate": _tent_speed(a.tent)})
+	return out
+
+
+func _tick_research(hours: float) -> void:
+	_waiting_rp = false
+	var busy := {}
+	for id in _active:
+		busy[_active[id].get("tent", Vector2i(-1, -1))] = id
+	for tent in _cells_of("research_tent"):
+		var speed := _tent_speed(tent)
+		if speed <= 0.0:
+			continue
+		if not busy.has(tent):
+			var picked := _pick_node(busy)
+			if picked == "":
+				continue
+			if not _active.has(picked):
+				_active[picked] = {"progress": 0.0, "paid": true}
+				_rp -= float(_node(picked)[2])
+			_active[picked].tent = tent
+			busy[tent] = picked
+			research_started.emit(picked)
+		var id: String = busy[tent]
+		var a: Dictionary = _active[id]
+		a.progress = minf(1.0, float(a.progress) + speed * hours / float(_node(id)[3]))
+		if a.progress >= 1.0:
+			_active.erase(id)
+			_queue.erase(id)
+			_done[id] = true
+			research_completed.emit(id)
+	# Skill grows with time at the tent.
+	for sv in _researchers():
+		var sk := int(sv.get("skill", 0))
+		if sk >= 2:
+			continue
+		sv.skill_hours = float(sv.get("skill_hours", 0.0)) + hours
+		if sv.skill_hours >= SKILL_HOURS[sk]:
+			sv.skill = sk + 1
+			sv.skill_hours = 0.0
+			researcher_promoted.emit(str(sv.name), sk + 1)
+
+
+## First queued node no other tent works on whose prerequisites are done. An unaffordable
+## head waits (research_waiting_rp) and is not jumped.
+func _pick_node(busy: Dictionary) -> String:
+	var running := busy.values()
+	for id in _queue:
+		if id in running:
+			continue
+		var ready := true
+		for r in _node(id)[4]:
+			if not _done.has(r):
+				ready = false
+		if not ready:
+			continue
+		if _active.has(id) or _rp >= float(_node(id)[2]):
+			return id
+		_waiting_rp = true
+		return ""
+	return ""
+
+
+## Dev helpers (not in the contract), for screenshot demos.
+func debug_set_points(rp: float, cp: float) -> void:
+	_rp = rp
+	_cpts = cp
+
+
+func debug_complete_research(id: String) -> void:
+	for r in _node(id)[4]:
+		debug_complete_research(r)
+	_done[id] = true
+	_queue.erase(id)
+	_active.erase(id)
+
+
+func debug_set_wall_tier(cell: Vector2i, tier: int) -> void:
+	if _structures.get(cell, {}).get("kind", "") == "wall":
+		_upgrades.append({"cell": cell, "to": tier, "progress": 1.0})
+		_tick_upgrades(0.0)
+
+
+func debug_emit(sig: String, a: Variant = null, b: Variant = null, c: Variant = null) -> void:
+	match sig:
+		"points_earned": points_earned.emit(float(a), float(b), str(c))
+		"research_completed": research_completed.emit(str(a))
+		"researcher_promoted": researcher_promoted.emit(str(a), int(b))
+		"day_started": day_started.emit(int(a))
+
+
+func debug_set_skill(index: int, skill: int, hours := 0.0) -> void:
+	if index >= 0 and index < _survivors.size():
+		_survivors[index].skill = clampi(skill, 0, 2)
+		_survivors[index].skill_hours = hours

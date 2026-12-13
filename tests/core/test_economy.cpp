@@ -157,13 +157,14 @@ TEST_CASE("economy: six named survivors fill jobs by category priority") {
 
 	// Food first, defence last: food takes 3, water 1, repair 2, the MG tower is unmanned.
 	g.set_job_priority({ "food", "bogus", "water", "repair", "repair", "defence" });
-	CHECK(g.job_priority() == std::vector<std::string>{ "food", "water", "repair", "defence" });
+	// Step 3b: a missing "research" goes directly in front of "repair".
+	CHECK(g.job_priority() == std::vector<std::string>{ "food", "water", "research", "repair", "defence" });
 	CHECK(at(g, mg).jobs_filled == 0);
 	CHECK(at(g, f).jobs_filled == 1);
 	CHECK(at(g, fh).jobs_filled == 2);
 	// Missing categories are appended in the default order.
 	g.set_job_priority({ "repair" });
-	CHECK(g.job_priority() == std::vector<std::string>{ "repair", "defence", "water", "food" });
+	CHECK(g.job_priority() == std::vector<std::string>{ "research", "repair", "defence", "water", "food" });
 }
 
 TEST_CASE("economy: survivors eat and drink, hand pump and field produce by day, caps hold") {
@@ -231,6 +232,7 @@ TEST_CASE("economy: windmill charges a battery, battery carries the night, gener
 	CellPos base = free_spot(g, 6, 2, 6);
 	REQUIRE(base.x >= 0);
 	REQUIRE(g.place("windmill", base, 0));
+	g.complete_research_now("battery_banks"); // step 3b: batteries are researched
 	REQUIRE(g.place("battery", { base.x + 1, base.y }, 0));
 	REQUIRE(g.place("mg_nest", { base.x + 2, base.y }, 0));
 	REQUIRE(g.place("generator", { base.x + 3, base.y }, 0));
@@ -652,6 +654,7 @@ PowerRig power_rig(Game &g, int consumers, bool generator) {
 	r.bat = free_spot(g, 9, 9, 8);
 	REQUIRE(r.bat.x >= 0);
 	r.bat = { r.bat.x + 4, r.bat.y + 4 };
+	g.complete_research_now("battery_banks"); // step 3b: batteries are researched
 	REQUIRE(g.place("battery", r.bat, 0));
 	if (generator) {
 		r.gen = { r.bat.x + 1, r.bat.y };
@@ -750,6 +753,7 @@ TEST_CASE("power: links connect every carrier pair in reach, windmills and batte
 	const CellPos c = free_spot(g, 3, 1, 8);
 	REQUIRE(c.x >= 0);
 	REQUIRE(g.place("windmill", c, 0));
+	g.complete_research_now("battery_banks"); // step 3b: batteries are researched
 	REQUIRE(g.place("battery", { c.x + 2, c.y }, 0));
 	const int wi = g.struct_at[static_cast<size_t>(g.cell_index(c))];
 	const int bi = g.struct_at[static_cast<size_t>(g.cell_index({ c.x + 2, c.y }))];

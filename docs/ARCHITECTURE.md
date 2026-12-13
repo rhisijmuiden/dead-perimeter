@@ -454,3 +454,244 @@ Numbers live in `src/core/game.h` (economy block).
   `SURVIVOR_LEFT_MORALE`; `DEATH_TOWER_LOST`, `DEATH_BUILDING_LOST`; `MORALE_FOOD_OK`, `MORALE_WATER_OK`,
   `MORALE_FOOD_SHORT`, `MORALE_WATER_SHORT`, `MORALE_POWERED`, `MORALE_HOUSED`, `MORALE_SLEEPING_OUTSIDE`,
   `MORALE_DEATHS`, `MORALE_BREACHES`. `shortage` sends `"food"` / `"water"` (not keys).
+
+## Step 3b contract: research tree + wall tiers (upgrade in place)
+
+Binding for slice 3b (GDD §5, §10; tier data from the fortifications idea doc, PR #5). Numbers are first-pass and
+tunable; they live in `src/core/game.h` (research block). Reinder hates grinding: one node should take about one to
+three real minutes with one researcher at x1 (1 in-game hour by day ≈ 34 real s).
+
+### Points
+
+- Two progress currencies, earned **from the same actions, both at once** (GDD decision): `rp` (Research Points)
+  and `cp` (Command Points). CP is only counted in 3b (requisitions come in 3d).
+- Start: 20 RP, 20 CP. Each dawn after a night: `+10 + 5 × night_number`; +5 extra when no wall cell was breached
+  that night. Kills: +0.2 each (fractional, `rp`/`cp` are floats; the UI shows floor).
+- Points never cap and are not stored in warehouses.
+
+### Research tent and researchers
+
+| kind | size | cost | HP | jobs | power | what |
+|---|---|---|---|---|---|---|
+| `research_tent` | 2×2 | 40 | 100 | 3 | – | Researchers work here. Blocks like other buildings. |
+
+- New job category `research`. Default priority becomes **defence > water > food > research > repair**
+  (`set_job_priority` accepts `"research"`; old 4-entry orders get it appended in the default place).
+- Researchers have a **skill**: 0 Novice, 1 Specialist, 2 Expert; speed 1.0 / 1.5 / 2.0 research-hours per in-game hour.
+  Skill grows with time actually spent researching (at the tent): Specialist after 24 in-game hours, Expert after 72
+  more. Start survivors are Novice; an arriving survivor is a Specialist with 1 in 6 chance (seeded RNG).
+- Research works day and night (the tent is lit): researchers stay at the tent at night instead of going to bed
+  (the one job that runs 24 h). Morale < 30 slows them like all work. Losing the tent with them inside kills them.
+
+### Research nodes
+
+One global **queue** (max 8). Each research tent works on its own node: the first queued node no other tent works on
+and whose prerequisites are done. A node's RP cost is **paid when it starts**; if RP is short it waits at the head of
+the queue (`research_waiting_rp: true`) and the next affordable node does not jump it. Progress per in-game hour =
+sum of researcher speeds at that tent. Destroying a tent pauses its node (progress kept, back in the queue head).
+
+`queue_research(id)` also queues missing prerequisites first (in tree order). Done nodes stay done. Dequeue refunds
+the RP of a started node in full.
+
+| id | branch | RP | hours | requires | effect |
+|---|---|---|---|---|---|
+| `wall_t2` | construction | 10 | 2 | – | wall tier 2 wooden stake fence |
+| `wall_t3` | construction | 20 | 3 | wall_t2 | tier 3 chain-link + razor wire |
+| `wall_t4` | construction | 35 | 4 | wall_t3 | tier 4 wooden fortress wall (palisade) |
+| `wall_t5` | construction | 55 | 5 | wall_t4 | tier 5 steel fencing |
+| `wall_t6` | construction | 80 | 6 | wall_t5 | tier 6 concrete T-walls |
+| `wall_t7` | construction | 120 | 8 | wall_t6 | tier 7 reinforced concrete wall |
+| `reinforced_gates` | construction | 25 | 3 | wall_t3 | gate max HP ×2 (existing gates too, HP scaled) |
+| `mg_drill` | defence | 15 | 2 | – | MG hit chance +10 points (35 → 45 %) |
+| `searchlight_optics` | defence | 25 | 3 | mg_drill | night searchlight multiplier 2.0 → 2.5 |
+| `fast_traverse` | defence | 30 | 3 | mg_drill | MG yaw speed 90 → 140 °/s |
+| `groundwater_pumps` | economy | 15 | 2 | – | unlocks `water_pump` |
+| `battery_banks` | economy | 20 | 3 | – | unlocks `battery` |
+| `irrigation` | economy | 25 | 3 | groundwater_pumps | fields +25 % food |
+| `large_storage` | economy | 30 | 4 | – | warehouse capacities +50 % |
+
+Unlocked from the start: tier 1 walls, gate, mg_nest, generator, pole and every 3a kind except `water_pump` and
+`battery`. `can_place` for a locked kind: `{valid: false, reason: "ERR_NOT_RESEARCHED", requires: "<node id>"}`.
+Names/descriptions are UI i18n keys `RESEARCH_<ID>` / `RESEARCH_<ID>_DESC` (uppercase id); C++ sends ids only.
+
+### Wall tiers
+
+| tier | name key | HP | cost / cell | solid (blocks ground fire) | walkway |
+|---|---|---|---|---|---|
+| 1 | `WALL_T1` crowd barriers + barbed wire | 100 | 5 | no | no |
+| 2 | `WALL_T2` wooden stake fence | 180 | 8 | no | no |
+| 3 | `WALL_T3` chain-link + razor wire | 260 | 12 | no (see-through) | no |
+| 4 | `WALL_T4` wooden fortress wall | 420 | 20 | yes | yes |
+| 5 | `WALL_T5` steel fencing | 600 | 26 | no (gaps) | no |
+| 6 | `WALL_T6` concrete T-walls | 900 | 40 | yes | yes |
+| 7 | `WALL_T7` reinforced concrete wall | 1400 | 60 | yes | yes, wide |
+
+- Every wall cell has a `tier`. Flow-field cost keeps using HP bands, so the dead still pick the weakest section.
+- `solid`/`walkway` are exposed now but have no gameplay effect in 3b (line of sight and wall guards come in 3d;
+  tier 4 flammability in 3c). MG towers on walls keep working on every tier.
+- Gates stay one type (150 HP, ×2 with `reinforced_gates`).
+- New walls are built at the **selected tier** (`build_wall_line(from, to, tier := -1)`, -1 = best researched).
+  `preview_wall_line(from, to, tier := -1)` adds `tier`; an unresearched tier gives `valid: false`,
+  `reason: "ERR_NOT_RESEARCHED"`.
+- **Upgrade in place:** `preview_upgrade(from, to, tier := -1) -> {cells, cost, valid, tier, reason}` and
+  `upgrade_walls(from, to, tier := -1) -> int` (cells ordered) take the same snapped line as wall drawing and select
+  existing wall cells on it with a lower tier (gates and other cells skipped). Cost = difference of cell costs,
+  **paid at order**. Also `upgrade_section(cell, tier := -1) -> int`: the connected run of same-tier wall cells
+  through `cell` (8-neighbour, max 256 cells).
+- Ordered cells go into an **upgrade queue** worked by the repair crew **after** repairs (repairs first). Each crew
+  member works one cell at once; a cell takes `UPGRADE_MIN[t] = 10 × t`
+  in-game minutes per crew member (tier 7 = 70 min). While upgrading the cell keeps its old tier and HP and stays a
+  wall (partly defended); when done it becomes the new tier with HP raised by the max-HP difference (damage kept).
+  With auto repair off the queue still runs (the crew slots stay for upgrades while the queue is non-empty).
+  A cell destroyed mid-upgrade drops out of the queue and refunds its cost difference.
+- `demolish` refunds 50 % of the cell's current tier cost.
+
+### `get_state()` additions
+
+```
+rp: float, cp: float,
+research: Array            # active nodes: [{id, progress: 0..1, tent: Vector2i, rate: float}] (rate = hours/hour)
+research_queue: PackedStringArray
+research_waiting_rp: bool
+researchers: int
+best_wall_tier: int        # highest researched tier
+upgrading: int             # wall cells in the upgrade queue (incl. in progress)
+```
+
+### New methods
+
+| Method | Returns |
+|---|---|
+| `get_research_tree()` | `Array` of `{id, branch, cost, hours, requires: PackedStringArray, unlocks: PackedStringArray (kinds or "wall_t3"), state: "locked"/"available"/"queued"/"active"/"done", progress: 0..1}` in tree order |
+| `queue_research(id)` | `bool` (false: unknown, done, queue full) |
+| `dequeue_research(id)` | `bool` |
+| `preview_upgrade`, `upgrade_walls`, `upgrade_section` | see above |
+| `get_cell_info` | wall cells add `tier`, `upgrading: bool`, `upgrade_progress: 0..1`, `upgrade_to: int` |
+| `get_survivors()` | entries add `skill: int` (0..2) and `skill_progress: 0..1` towards the next level |
+
+### New signals
+
+`research_started(id)`, `research_completed(id)`, `points_earned(rp: float, cp: float, reason_key: String)` (dawn
+only: `POINTS_NIGHT_SURVIVED`, `POINTS_NO_BREACH`), `researcher_promoted(name, skill)`.
+
+### Rendering (C++)
+
+One wall MultiMesh per tier (still batched), each readable at gameplay zoom: 1 grey barriers + wire, 2 angled
+sharpened stakes, 3 chain-link panels on posts with razor coil on top, 4 tall log palisade with inner walkway,
+5 welded steel panels with I-beam posts and rust, 6 grey T-wall blocks with scaffold walkway behind, 7 tall poured
+wall with parapet and wide walkway. Corners/diagonals like today. Damage states at 75/50/25 % as today. A cell being
+upgraded shows a scaffold + hazard tape overlay and the crew figure working at it. Research tent: army tent (olive
+canvas) with a table, lamp glow at night, antenna.
+
+### UI (DesignPiet)
+
+- **Research panel** (hotkey `T`, top-bar button with RP count): the three branches as columns of node cards
+  (icon, name, RP, hours, state), lines to prerequisites, click = queue (with prerequisites), right-click/×  =
+  dequeue. Queue strip with progress bars, researcher count and speed; a clear "waiting for RP" state.
+- Top bar: RP and CP counters (with the dawn gains as a toast via `points_earned`).
+- **Wall tool:** tier chips (only researched tiers enabled, locked ones show the lock and node name) and the cost
+  per cell; drawn preview uses the tier colour. **Upgrade tool** in the Defence category: drag along a wall,
+  preview shows the cells and total cost; selecting a wall cell shows its tier and an "Upgrade section to Tn" button.
+- Build tiles of locked kinds show a lock and "Research: <node>" instead of the cost.
+- Base panel: researcher skill badge (Novice/Specialist/Expert) next to the job.
+- Alert feed: research completed, researcher promoted.
+- All text EN + NL.
+
+## Contract changes (3b, C++)
+
+Deviations and clarifications from implementing the step 3b contract. UI code can rely on these.
+Numbers live in `src/core/game.h` (step 3b block); the research logic is in `src/core/game_research.cpp`.
+
+- **`mg_drill`** adds +10 points to the *current* hit chance: **25 → 35 %** (the contract's "35 → 45 %" predates
+  the balance pass that set 25 %). The searchlight multiplier applies after it (×2, ×2.5 with `searchlight_optics`).
+- **Job priority:** default `["defence", "water", "food", "research", "repair"]`. When `"research"` is missing from
+  an order passed to `set_job_priority` (old 4-entry orders) it is inserted **directly in front of `"repair"`**;
+  other missing categories are still appended in the default order (so `["repair"]` becomes
+  `["research", "repair", "defence", "water", "food"]`). `job_priority` in `get_state()` always has 5 entries.
+- **Research tent:** blocks and is attacked like other buildings. Researchers walk to the tent and stay there at
+  night (hidden inside it, like sleepers). A tent destroyed with researchers assigned kills them whenever they are
+  present (day or night), `DEATH_BUILDING_LOST`; a researcher's own sleeping tent being lost at night does not kill
+  them (they are at work). A tent only **starts** a node while at least one researcher is assigned; research
+  progress counts assigned researchers (like production in 3a), skill only grows while the researcher is actually
+  **at** the tent. `rate` = sum of skill speeds × morale work speed (0.6 below 30 morale).
+- **Queue rules:** `queue_research(id)` returns `true` when the node is already queued (nothing changes); `false`
+  for unknown ids, done nodes, ids over 32 characters, after game over, or when the node plus its missing
+  prerequisites would not fit in the 8-slot queue (**all or nothing**). The queue contains the active nodes too.
+  `dequeue_research(id)` also removes every **queued node that needs it** (directly or through a chain), refunds
+  the RP of each started one in full and resets its progress to 0. A destroyed or demolished tent pauses its node
+  (payment and progress kept) and moves it to the **head** of the queue; the next tent with researchers resumes it
+  without paying again and without a new `research_started`. `research_started` fires only when RP is paid.
+  A tent that **no longer has researchers assigned** lets go of its node too (DevPiet review fix: it used to hold it
+  as `active` at rate 0, so a newly staffed tent paid for the next node instead): payment and progress are kept and
+  the node **keeps its queue position** (state back to `queued`); a staffed free tent resumes it in the same step,
+  free, without a new `research_started` (researchers moved to a nearer tent simply carry on with it).
+- **Waiting for RP:** a tent that is free (has researchers, no node) and reaches an unpaid node it cannot afford
+  sets `research_waiting_rp: true`; no unpaid node behind it starts, but an already paid (paused) node behind it
+  may be resumed. With no tent or no free tent the flag is `false`.
+- **`get_research_tree()` states:** `done`, `active` (a tent works on it), `queued`, `available` (prerequisite
+  done or none), `locked`. `requires` holds at most one id (every node has a single prerequisite). `unlocks` is
+  `["wall_tN"]` for wall nodes, `["water_pump"]` / `["battery"]` for the two economy unlocks, else empty.
+  `hours` is a float.
+- **Points:** `points_earned(rp, cp, key)` is emitted at dawn once with `POINTS_NIGHT_SURVIVED` (10 + 5 × night)
+  and once more with `POINTS_NO_BREACH` (+5) when no wall cell was breached that night. Kill points are added
+  silently (0.2 per kill, every kill is an MG kill). RP and CP are always equal in 3b.
+- **Locked kinds:** `can_place` checks the lock right after `ERR_GAME_OVER` / `ERR_UNKNOWN_KIND` (before map and
+  materials checks) and still reports `cost`; the `requires` key is only present for `ERR_NOT_RESEARCHED`.
+- **Wall tier argument** (`preview_wall_line`, `build_wall_line`, `preview_upgrade`, `upgrade_walls`,
+  `upgrade_section`): any value `< 1` means best researched, values `> 7` are taken as 7.
+- **`preview_wall_line`** adds `tier` and `reason` (`""` when valid or when nothing on the line needs building;
+  otherwise `ERR_GAME_OVER`, `ERR_NOT_RESEARCHED`, `ERR_OFF_MAP`, `ERR_OCCUPIED`, `ERR_NOT_BUILDABLE` or
+  `ERR_NO_MATERIALS`). `cost` uses the tier's cost per cell.
+- **Upgrades:** `preview_upgrade` / `upgrade_walls` walk the same snapped line but simply stop at the map edge (an
+  off-map end is not an error). Only `wall` cells with a lower tier that are **not already in the upgrade queue**
+  are selected (one order per cell; gates, MG towers on walls and other cells are skipped). Same dictionary as
+  `preview_wall_line` (`cells, cost, valid, tier, reason`; reasons `ERR_GAME_OVER`, `ERR_NOT_RESEARCHED`,
+  `ERR_NO_MATERIALS`, or `""` when there is nothing to upgrade). `upgrade_section` follows wall cells of the same
+  tier as `cell` (8-neighbour; gates and MG towers break the run), at most 256, breadth first from `cell`.
+  **New: `preview_upgrade_section(cell, tier := -1) -> Dictionary`** (same keys) for the "Upgrade section" button.
+  The returned `int`s are the number of cells ordered.
+- **Upgrade work:** the crew re-picks targets every 0.5 s like repairs: repairs first, then the oldest orders, and
+  (like repairs) not on a cell with a walker within 15 m. Progress is in in-game minutes (10 × target tier per
+  cell per crew member), so it runs faster at night like everything else. Upgrading by day keeps the construction
+  noise at the repair level. With auto repair off the 4 crew slots exist only while the queue is non-empty (job
+  assignments change when the first order is placed and when the last one finishes). Removing a queued cell in
+  any way (destroyed, demolished, replaced by a gate or a wall-mounted MG) refunds its paid difference (capped
+  like other income); demolish additionally refunds 50 % of the cell's current tier cost.
+- **Wall-mounted MG:** keeps the wall's tier (`max_hp` = 200 + that tier's HP, `hp` = 200 + the wall's HP);
+  demolishing the MG leaves a full-HP wall of that tier.
+- **Effects:** `reinforced_gates` doubles max HP of existing gates (HP scaled) and of gates built later.
+  `irrigation` adds +25 % to the field's multiplier (additive with the farmhouse boost: `1 + 0.25 × farmhouses +
+  0.25`). `large_storage` ×1.5 on every warehouse capacity (materials, food, ammo, fuel); `get_cell_info` of a
+  warehouse reports the larger `capacity`.
+- **`get_cell_info()`**: wall cells add `tier`, `solid`, `walkway`, `upgrading`, `upgrade_to` (0 when not
+  queued) and `upgrade_progress`; a wall-mounted MG tower adds `tier`, `solid`, `walkway` (of its wall) only.
+- **`get_survivors()`**: `skill_progress` is 1.0 for an Expert. `category` can be `"research"`.
+- **New method `get_wall_tiers() -> Array`** of `{tier, hp, cost, solid, walkway, requires: String ("" for tier
+  1), researched: bool, upgrade_minutes}` for the tier chips.
+- **Render:** `Structure::tier` is the tier the renderer reads; `DPWorld::WallPanels` has a `tier` per wall
+  structure; walls of all tiers still use the tier-1 look in one batched MultiMesh. A completed upgrade bumps
+  `Game::walls_tier_version` (DevPiet review: not `structures_version`, which also rebuilt every structure visual,
+  the power lines, the survivor distance field and every survivor's path for a change that moves nothing); the
+  renderer then runs `rebuild_walls()` alone, so per-tier meshes can be swapped there.
+- **Render, per-tier walls (DesignPiet):** `src/godot/dp_walls.cpp` builds per tier one merged mesh for an
+  orthogonal half-link, one for a diagonal half-link and one for the post/column at the cell centre (21
+  MultiMeshes, one shared wall shader). Half-links face their local +X towards the command post, so walkways
+  and scaffolds land on the inside. Damage: the body tints towards Flare (32 steps, as before) and the shader
+  adds soot/chips at 75/50/25 % HP and a slight outward lean at 50/25 %; `update_wall_colors()` only rewrites
+  instance custom data. Wall instances carry a white colour slot because the Compatibility renderer misreads
+  custom data without one. Upgrading cells (core upgrade queue; no version counter, the renderer hashes the
+  queue each frame) get a batched scaffold + hazard tape overlay sized for the target tier (3 MultiMeshes).
+  `wall_top_height(tier)` (dp_world.h) is the visual top per tier; wall-mounted MG decks use
+  `mg_deck_height(on_wall, tier)` = max(1.9, top + 0.15) (tier 7: 5.2 m, the stand sits on the wall top), and
+  tracers, arc preview, cable attach point and the gunner figure follow it. Research tent: olive army tent
+  with awning, field table, lantern and antenna; doorway/windows/lantern glow and a warm light at night.
+- **Dev helpers (debug builds only, visual testing):** `debug_add_materials(amount)` (ignores the cap; the total saturates at 1 000 000) and
+  `debug_damage(cell, hp_fraction_lost)`.
+- **Dev helper (debug builds only):** `debug_complete_research(id)` completes a node and its prerequisites now,
+  free (used by `game/dev/smoke_test.gd` to unlock `water_pump` / `battery`). Core: `Game::complete_research_now`,
+  and `Game::damage_structure` is public (tests).
+- **Hostile input:** research ids longer than 32 characters are ignored before conversion; unknown ids return
+  false; NaN `rp` never affords a node; queue capped at 8; sections capped at 256 cells; line ends of any int value
+  are safe (64-bit snapping, walk stops at the map edge).
+- **New i18n keys emitted by C++:** `ERR_NOT_RESEARCHED`, `POINTS_NIGHT_SURVIVED`, `POINTS_NO_BREACH`. Research ids
+  (`RESEARCH_<ID>` keys are built by the UI) and `"research"` as a job category.

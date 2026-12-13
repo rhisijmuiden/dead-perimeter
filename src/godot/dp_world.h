@@ -21,27 +21,49 @@
 #include <godot_cpp/variant/packed_float32_array.hpp>
 #include <godot_cpp/variant/packed_string_array.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <vector>
 
 #include "core/game.h"
+#include "dp_walls.h"
 
 namespace godot {
 
+// Visual top of a wall of each tier above the ground (dp_walls.cpp builds the meshes to these).
+// 1 crowd barriers, 2 stakes, 3 chain-link + coil, 4 palisade, 5 steel, 6 T-walls, 7 poured wall.
+inline float wall_top_height(int tier) {
+	static constexpr float TOP[8] = { 1.3f, 1.3f, 1.8f, 2.75f, 3.55f, 2.68f, 3.6f, 5.05f };
+	return TOP[tier < 1 ? 1 : (tier > 7 ? 7 : tier)];
+}
+
 // MG tower geometry (shared by the renderer, tracers, arc preview and cable attach points).
-// A free-standing tower puts its deck at 3.4 m; a wall-mounted MG sits on a lower 1.9 m stand that
-// straddles the wall. The turret pivots 0.55 m above the deck, the barrel axis is 0.15 m above
-// the pivot and the gun is pitched slightly down so it covers the ground beyond the wall.
+// A free-standing tower puts its deck at 3.4 m; a wall-mounted MG sits on a steel stand that
+// straddles the wall, 1.9 m on low walls and just above the wall top on taller tiers (tier 7:
+// 5.2 m), so the gun always clears the wall and the gunner stands on the deck. The turret pivots
+// 0.7 m above the deck (spade grips at the gunner's hands, gun clear of the sandbags), the barrel axis is 0.15 m above the pivot and the gun is pitched slightly
+// down so it covers the ground beyond the wall.
 constexpr float MG_TOWER_DECK = 3.4f;
 constexpr float MG_WALL_DECK = 1.9f;
-constexpr float MG_PIVOT_ABOVE_DECK = 0.55f;
+constexpr float MG_PIVOT_ABOVE_DECK = 0.7f;
+// Gunner figure on the deck: standing this far behind the pivot (inside the sandbag ring), hands
+// on the spade grips MG_GRIP_BEHIND behind the pivot and MG_GRIP_ABOVE above the barrel axis.
+constexpr float MG_GRIP_BEHIND = 0.37f;
+constexpr float MG_GRIP_ABOVE = 0.05f;
+inline float mg_gunner_behind(bool on_wall) { return on_wall ? 0.5f : 0.54f; }
 constexpr float MG_BARREL_ABOVE_PIVOT = 0.15f;
-inline float mg_deck_height(bool on_wall) { return on_wall ? MG_WALL_DECK : MG_TOWER_DECK; }
+inline float mg_deck_height(bool on_wall, int tier = 1) {
+	return on_wall ? std::max(MG_WALL_DECK, wall_top_height(tier) + 0.15f) : MG_TOWER_DECK;
+}
+// Wall-mounted stand: leg offset from the cell centre and where the legs start. On the tier 7
+// wall the stand sits on the wall top (legs inside the wall's width); lower tiers stand on the ground.
+inline float mg_leg_offset(bool on_wall, int tier = 1) { return on_wall ? (tier >= 7 ? 0.3f : 0.55f) : 0.78f; }
+inline float mg_leg_base(bool on_wall, int tier = 1) { return on_wall && tier >= 7 ? 4.4f : 0.0f; }
 inline float mg_gun_pitch(bool on_wall) { return on_wall ? 0.06f : 0.12f; } // radians, nose down
 // Barrel axis height at the pivot above the cell's ground.
-inline float mg_barrel_height(bool on_wall) { return mg_deck_height(on_wall) + MG_PIVOT_ABOVE_DECK + MG_BARREL_ABOVE_PIVOT; }
+inline float mg_barrel_height(bool on_wall, int tier = 1) { return mg_deck_height(on_wall, tier) + MG_PIVOT_ABOVE_DECK + MG_BARREL_ABOVE_PIVOT; }
 // Height of the barrel tip (core MG_MUZZLE_OFFSET ahead of the pivot), where tracers start.
-inline float mg_muzzle_height(bool on_wall) { return mg_barrel_height(on_wall) - 1.2f * std::sin(mg_gun_pitch(on_wall)); }
+inline float mg_muzzle_height(bool on_wall, int tier = 1) { return mg_barrel_height(on_wall, tier) - 1.2f * std::sin(mg_gun_pitch(on_wall)); }
 
 // A MultiMesh written through one float buffer per update. The buffer only grows (doubling), so
 // steady-state frames do no allocation; only visible_instance_count changes with the count.
@@ -67,6 +89,8 @@ struct MMBatch {
 	void end();
 	// Changes one instance colour in place (no full buffer upload). Keeps the CPU copy in sync.
 	void set_color(int index, const Color &c);
+	// Changes one instance's custom data in place (same idea as set_color).
+	void set_custom(int index, const Color &c);
 };
 
 class DPWorld : public Node3D {
@@ -86,8 +110,8 @@ public:
 	Vector2i get_map_size() const;
 	Vector2i get_command_post_cell() const; // top-left cell of the 2x2 command post
 	Dictionary get_cell_info(const Vector2i &cell) const;
-	Dictionary preview_wall_line(const Vector2i &from, const Vector2i &to) const;
-	int build_wall_line(const Vector2i &from, const Vector2i &to);
+	Dictionary preview_wall_line(const Vector2i &from, const Vector2i &to, int tier = -1) const;
+	int build_wall_line(const Vector2i &from, const Vector2i &to, int tier = -1);
 	Dictionary can_place(const String &kind, const Vector2i &cell, int rotation) const;
 	bool place(const String &kind, const Vector2i &cell, int rotation);
 	bool demolish(const Vector2i &cell);
@@ -107,6 +131,21 @@ public:
 	void set_job_priority(const PackedStringArray &order);
 	void set_power_rule(const String &rule, const Variant &value);
 	Vector2i get_footprint(const String &kind, int rotation) const; // rotated size in cells, (1,1) for unknown
+	// Step 3b research + wall tiers
+	Array get_research_tree() const;
+	bool queue_research(const String &id);
+	bool dequeue_research(const String &id);
+	Array get_wall_tiers() const;
+	Dictionary preview_upgrade(const Vector2i &from, const Vector2i &to, int tier = -1) const;
+	int upgrade_walls(const Vector2i &from, const Vector2i &to, int tier = -1);
+	Dictionary preview_upgrade_section(const Vector2i &cell, int tier = -1) const;
+	int upgrade_section(const Vector2i &cell, int tier = -1);
+	// Dev helper (debug builds): completes a research node and its prerequisites now, free.
+	void debug_complete_research(const String &id);
+	// Dev helpers (debug builds, visual testing): add materials past the cap; damage a structure
+	// by a fraction of its max HP.
+	void debug_add_materials(int amount);
+	void debug_damage(const Vector2i &cell, double hp_fraction_lost);
 
 	// Dev helper (smoke test): run the simulation for `seconds` game seconds right now.
 	void debug_advance(double seconds);
@@ -124,6 +163,7 @@ private:
 		int x = -1, y = -1;
 		bool on_wall = false;
 		int rot = 0;
+		int tier = 0; // wall-mounted MG: tier of its wall (deck height)
 		Node3D *root = nullptr;
 		Node3D *turret = nullptr; // mg
 		OmniLight3D *flash_light = nullptr; // mg
@@ -147,6 +187,7 @@ private:
 		MeshInstance3D *beacon_mesh = nullptr;
 		Ref<StandardMaterial3D> led_mat; // battery status LED
 		int led_state = -1;
+		Node3D *glow = nullptr; // research tent: lit doorway/windows and lantern (night)
 	};
 
 	struct Tracer {
@@ -169,30 +210,50 @@ private:
 	Ref<Environment> env_;
 	MMBatch zombies_;
 	MMBatch tree_crowns_, tree_trunks_;
-	MMBatch wall_panels_, wall_posts_, wall_wire_, rubble_;
+	// Walls: per tier (index 1..7) one batch for orthogonal half-links, one for diagonal half-links
+	// and one for the post/column at each cell centre; plus the upgrade scaffolds (by height).
+	static constexpr int WALL_TIER_COUNT = 7;
+	static constexpr int SCAFFOLD_SIZES = 3;
+	MMBatch wall_seg_[WALL_TIER_COUNT + 1][2], wall_node_[WALL_TIER_COUNT + 1];
+	// Shadow-only proxies with the same instance data (the batches above cast no shadow); an
+	// invalid mm means that piece casts none (tier 3 links).
+	MMBatch wall_seg_sh_[WALL_TIER_COUNT + 1][2], wall_node_sh_[WALL_TIER_COUNT + 1];
+	MMBatch scaffold_[SCAFFOLD_SIZES];
+	walls::TierMeshes wall_meshes_[WALL_TIER_COUNT + 1];
+	Ref<ArrayMesh> scaffold_meshes_[SCAFFOLD_SIZES];
+	MMBatch rubble_;
 	MMBatch lines_;
 	MMBatch tracers_mm_;
 	MMBatch survivors_mm_; // humanoid mesh with the upright survivor material
 	std::vector<StructVisual> visuals_;
 	std::vector<Tracer> tracers_;
 	std::vector<float> walk_prev_, walk_rate_; // per horde slot: last phase, smoothed phase rate
-	uint32_t seen_structures_ = 0xFFFFFFFFu, seen_walls_hp_ = 0xFFFFFFFFu, seen_trees_ = 0xFFFFFFFFu, seen_power_ = 0xFFFFFFFFu;
-	// Wall panel instances per wall structure (built by rebuild_walls), so damage only recolours.
+	uint32_t seen_structures_ = 0xFFFFFFFFu, seen_walls_hp_ = 0xFFFFFFFFu, seen_trees_ = 0xFFFFFFFFu, seen_power_ = 0xFFFFFFFFu,
+			 seen_wall_tiers_ = 0xFFFFFFFFu;
+	// Wall instances per wall structure (built by rebuild_walls), so damage only rewrites their
+	// custom data (damage level for the wall shader).
 	struct WallPanels {
 		int structure = -1;
-		int first = 0; // first panel instance
-		int count = 0;
+		int first[2] = { 0, 0 }; // first half-link instance in wall_seg_[tier][orthogonal/diagonal]
+		int count[2] = { 0, 0 };
+		int node = 0; // instance in wall_node_[tier]
 		int shade = -1; // quantised damage level last written
+		int tier = 1; // wall tier (1..7) the instances were built for
+		float seed = 0.0f;
 	};
 	std::vector<WallPanels> wall_panel_ranges_;
+	// Upgrade scaffolds: rebuilt when the queue (or a queued cell's target) changes.
+	uint64_t seen_upgrades_ = ~0ull;
+	void rebuild_scaffolds();
 	// Dev counters (debug_render_stats).
 	uint64_t stat_sync_usec_ = 0;
 	uint32_t stat_wall_rebuilds_ = 0, stat_wall_color_updates_ = 0, stat_pole_lamps_ = 0;
+	int64_t stat_wall_tris_ = 0, stat_wall_shadow_tris_ = 0; // per drawn copy, after the last rebuild
 
 	// Shared materials
 	Ref<StandardMaterial3D> m_vcol_, m_olive_, m_dark_metal_, m_sandbag_, m_concrete_, m_smoke_, m_wire_, m_cable_, m_wood_, m_steel_;
 	Ref<ShaderMaterial> m_zombie_, m_flash_, m_tracer_, m_beam_, m_survivor_;
-	Ref<StandardMaterial3D> m_canvas_, m_soil_, m_tin_, m_white_, m_red_light_;
+	Ref<StandardMaterial3D> m_canvas_, m_soil_, m_tin_, m_white_, m_red_light_, m_lamp_glow_;
 	Ref<ArrayMesh> flash_mesh_, walker_mesh_;
 	Ref<CylinderMesh> beam_mesh_;
 
@@ -202,6 +263,15 @@ private:
 	Vector3 world_pos(float x, float y, float lift = 0.0f) const;
 	Vector3 attach_point(int structure_index) const;
 	Dictionary arc_dict(int cx, int cy, int rotation) const;
+	Dictionary wall_preview_dict(const dp::WallPreview &p) const;
+	// Research node strings, built once (get_research_tree / get_state run every frame with the panel
+	// open). The packed arrays are copy-on-write, so handing them to script is safe.
+	struct ResearchStrings {
+		String id, branch;
+		PackedStringArray prereq, unlocks;
+	};
+	mutable std::vector<ResearchStrings> research_strings_;
+	const ResearchStrings &research_strings(int node) const;
 
 	// Render builders (dp_world_render.cpp)
 	void setup_environment();

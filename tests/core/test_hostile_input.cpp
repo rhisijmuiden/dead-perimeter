@@ -147,16 +147,16 @@ TEST_CASE("hostile input: job priority and power rules accept any value") {
 	Game g;
 	g.new_game(7);
 	g.set_job_priority({});
-	CHECK(g.job_priority() == std::vector<std::string>{ "defence", "water", "food", "repair" });
+	CHECK(g.job_priority() == std::vector<std::string>{ "defence", "water", "food", "research", "repair" });
 	std::vector<std::string> junk(100000, "food");
 	junk.push_back("water");
 	junk.emplace_back(std::string("defence\0x", 9));
 	junk.emplace_back(10000, 'x');
 	g.set_job_priority(junk);
 	// Only the first entries are read; "food" once, then the defaults fill in.
-	CHECK(g.job_priority() == std::vector<std::string>{ "food", "defence", "water", "repair" });
+	CHECK(g.job_priority() == std::vector<std::string>{ "food", "defence", "water", "research", "repair" });
 	g.set_job_priority({ "", "DEFENCE", "repair", "repair" });
-	CHECK(g.job_priority() == std::vector<std::string>{ "repair", "defence", "water", "food" });
+	CHECK(g.job_priority() == std::vector<std::string>{ "research", "repair", "defence", "water", "food" });
 
 	const float inf = std::numeric_limits<float>::infinity();
 	const float nan = std::numeric_limits<float>::quiet_NaN();

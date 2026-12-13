@@ -2,14 +2,14 @@ class_name BuildCatalog
 ## What the build bar offers: categories, their tools in hotkey order (1-5), and per-kind
 ## metadata the UI needs before DPWorld answers (fallback cost, footprint, icon, i18n keys).
 ## Live costs and validity always come from DPWorld.can_place(); numbers here are the
-## step 3a contract values (docs/ARCHITECTURE.md) and only fill the tiles.
+## step 3a/3b contract values (docs/ARCHITECTURE.md) and only fill the tiles.
 
 const CATEGORIES := [
 	# [id, name key, icon, tools in slot order]
-	["defence", "CAT_DEFENCE", "shield", ["wall", "gate", "mg_nest"]],
+	["defence", "CAT_DEFENCE", "shield", ["wall", "gate", "mg_nest", "upgrade"]],
 	["power", "CAT_POWER", "power", ["generator", "pole", "windmill", "battery"]],
 	["food", "CAT_FOOD_WATER", "food", ["field", "farmhouse", "hand_pump", "water_pump", "water_tower"]],
-	["base", "CAT_BASE", "house", ["tent", "warehouse"]],
+	["base", "CAT_BASE", "house", ["tent", "warehouse", "research_tent"]],
 ]
 
 ## kind -> [name key, icon, fallback cost]
@@ -28,6 +28,9 @@ const KINDS := {
 	"water_tower": ["STRUCT_WATER_TOWER", "water_tower", 60],
 	"tent": ["STRUCT_TENT", "tent", 25],
 	"warehouse": ["STRUCT_WAREHOUSE", "warehouse", 80],
+	"research_tent": ["STRUCT_RESEARCH_TENT", "research_tent", 40],
+	# Not a structure: the wall upgrade tool (drag along a wall, step 3b).
+	"upgrade": ["TOOL_UPGRADE", "upgrade", 0],
 	"command_post": ["STRUCT_COMMAND_POST", "flag", 0],
 }
 
@@ -35,14 +38,53 @@ const KINDS := {
 ## odd quarters swap w and h. The anchor cell is the top-left of the rotated footprint.
 const SIZES := {
 	"field": Vector2i(3, 3), "farmhouse": Vector2i(2, 2), "warehouse": Vector2i(3, 2),
-	"water_tower": Vector2i(2, 2), "tent": Vector2i(2, 2),
+	"water_tower": Vector2i(2, 2), "tent": Vector2i(2, 2), "research_tent": Vector2i(2, 2),
 }
+
+## Tools that drag a line over the grid instead of placing one structure.
+const LINE_TOOLS := ["wall", "upgrade"]
+
+## Wall tiers (step 3b contract), index = tier: [name key, max HP, cost per cell, preview colour].
+## The colours are the main body tones of the 3D tier meshes (src/godot/dp_walls.cpp: grey
+## barriers, stake wood, galvanised chain-link, palisade logs, blue-grey steel, light T-wall
+## concrete, darker poured concrete), lifted where needed for 4.5:1 on the HUD plates, so the
+## drawn preview tells the tiers apart without competing with the state colours.
+const WALL_TIERS := [
+	["", 0, 0, Color.WHITE],
+	["WALL_T1", 100, 5, Color("#BABDB4")],
+	["WALL_T2", 180, 8, Color("#B98E5C")],
+	["WALL_T3", 260, 12, Color("#B4BAB7")],
+	["WALL_T4", 420, 20, Color("#B2814F")],
+	["WALL_T5", 600, 26, Color("#8496A0")],
+	["WALL_T6", 900, 40, Color("#B3B0A8")],
+	["WALL_T7", 1400, 60, Color("#98938A")],
+]
+const MAX_TIER := 7
+
+## Research branches in column order: [id, name key, icon].
+const BRANCHES := [
+	["construction", "BRANCH_CONSTRUCTION", "walls"],
+	["defence", "BRANCH_DEFENCE", "mg_nest"],
+	["economy", "BRANCH_ECONOMY", "food"],
+]
+
+## Icon per research node (the tree itself comes from DPWorld.get_research_tree()).
+const RESEARCH_ICONS := {
+	"wall_t2": "walls", "wall_t3": "walls", "wall_t4": "walls", "wall_t5": "walls", "wall_t6": "walls",
+	"wall_t7": "walls", "reinforced_gates": "gate", "mg_drill": "mg_nest", "searchlight_optics": "searchlight",
+	"fast_traverse": "rotate", "groundwater_pumps": "water_pump", "battery_banks": "battery",
+	"irrigation": "field", "large_storage": "warehouse",
+}
+
+## Researcher skill levels (get_survivors().skill): name key per level.
+const SKILLS := ["SKILL_NOVICE", "SKILL_SPECIALIST", "SKILL_EXPERT"]
 
 ## Job categories in the order the contract lists them, with name key and icon.
 const JOB_CATEGORIES := {
 	"defence": ["JOBCAT_DEFENCE", "mg_nest"],
 	"water": ["JOBCAT_WATER", "water"],
 	"food": ["JOBCAT_FOOD", "food"],
+	"research": ["JOBCAT_RESEARCH", "research"],
 	"repair": ["JOBCAT_REPAIR", "repair"],
 }
 
@@ -50,6 +92,7 @@ const JOB_CATEGORIES := {
 const JOB_TITLES := {
 	"mg_nest": "JOB_GUNNER", "field": "JOB_FIELD_HAND", "farmhouse": "JOB_FARMER",
 	"hand_pump": "JOB_WATER_CARRIER", "water_pump": "JOB_PUMP_OPERATOR", "repair": "JOB_BUILDER",
+	"research_tent": "JOB_RESEARCHER",
 }
 
 
@@ -97,3 +140,27 @@ static func footprint(kind: String, anchor: Vector2i, rotation: int) -> Array:
 		for x in sz.x:
 			out.append(anchor + Vector2i(x, y))
 	return out
+
+
+static func tier_name_key(tier: int) -> String:
+	return WALL_TIERS[clampi(tier, 1, MAX_TIER)][0]
+
+
+static func tier_hp(tier: int) -> int:
+	return WALL_TIERS[clampi(tier, 1, MAX_TIER)][1]
+
+
+static func tier_cost(tier: int) -> int:
+	return WALL_TIERS[clampi(tier, 1, MAX_TIER)][2]
+
+
+static func tier_color(tier: int) -> Color:
+	return WALL_TIERS[clampi(tier, 1, MAX_TIER)][3]
+
+
+static func research_icon(id: String) -> String:
+	return RESEARCH_ICONS.get(id, "research")
+
+
+static func research_name_key(id: String) -> String:
+	return "RESEARCH_" + id.to_upper()

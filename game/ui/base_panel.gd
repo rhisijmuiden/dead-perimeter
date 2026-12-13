@@ -14,7 +14,7 @@ const Catalog := preload("res://scripts/build_catalog.gd")
 const Portrait := preload("res://ui/portrait.gd")
 const RateArrow := preload("res://ui/rate_arrow.gd")
 
-const DEFAULT_PRIORITY := ["defence", "water", "food", "repair"]
+const DEFAULT_PRIORITY := ["defence", "water", "food", "research", "repair"]
 
 var world: Node
 
@@ -369,7 +369,8 @@ func _refresh_roster() -> void:
 		var cat := str(sv.get("category", "repair" if kind == "repair" else _job_category(kind)))
 		if kind != "":
 			_workers[cat] = int(_workers.get(cat, 0)) + 1
-		sig += "%s|%s|%s|%s;" % [sv.get("id", 0), sv.get("name", ""), kind, sv.get("job_cell", Vector2i(-1, -1))]
+		sig += "%s|%s|%s|%s|%s|%d;" % [sv.get("id", 0), sv.get("name", ""), kind, sv.get("job_cell", Vector2i(-1, -1)),
+				sv.get("skill", 0), roundi(float(sv.get("skill_progress", 0.0)) * 20.0)]
 	sig += TranslationServer.get_locale()
 	_refresh_workers()
 	_people_count.text = Settings.fmt_int(list.size())
@@ -394,6 +395,7 @@ func _job_category(kind: String) -> String:
 		"field", "farmhouse": return "food"
 		"hand_pump", "water_pump": return "water"
 		"mg_nest": return "defence"
+		"research_tent": return "research"
 	return kind
 
 
@@ -434,7 +436,18 @@ func _person_row(sv: Dictionary) -> Button:
 	var jl := UIKit.value_label("HudLabel", T.TEXT_MUTED if kind != "" else T.ACCENT)
 	jl.text = tr("JOB_AT").format({"job": job, "x": cell.x, "y": cell.y}) if cell.x >= 0 else job
 	jl.clip_text = true
-	tv.add_child(jl)
+	jl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	jl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	# Researcher skill (step 3b): a badge next to the job for researchers, and for anyone
+	# who already has a skill (an arriving specialist).
+	var skill: int = sv.get("skill", 0)
+	if sv.has("skill") and (kind == "research_tent" or skill > 0):
+		var jrow := UIKit.hbox(8)
+		jrow.add_child(jl)
+		jrow.add_child(_skill_badge(skill, float(sv.get("skill_progress", 0.0)), kind == "research_tent"))
+		tv.add_child(jrow)
+	else:
+		tv.add_child(jl)
 	h.add_child(tv)
 	if kind != "":
 		h.add_child(UIKit.icon(Catalog.JOB_CATEGORIES.get(_job_category(kind), ["", "people"])[1] if kind != "repair" else "repair", 20))
@@ -445,6 +458,44 @@ func _person_row(sv: Dictionary) -> Button:
 		b.tooltip_text = tr("BASE_SHOW_JOB").format({"name": name})
 		b.pressed.connect(func() -> void: focus_cell.emit(cell))
 	return b
+
+
+## "Specialist" chip with three level pips; the next pip fills with progress while researching.
+func _skill_badge(skill: int, progress: float, researching: bool) -> Control:
+	var p := PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	var col: Color = [T.TEXT_MUTED, T.INFO, T.ACCENT][clampi(skill, 0, 2)]
+	sb.bg_color = Color(col, 0.12)
+	sb.border_color = Color(col, 0.6)
+	sb.set_border_width_all(1)
+	sb.content_margin_left = 6
+	sb.content_margin_right = 6
+	sb.content_margin_top = 1
+	sb.content_margin_bottom = 1
+	p.add_theme_stylebox_override(&"panel", sb)
+	p.mouse_filter = Control.MOUSE_FILTER_PASS
+	p.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var key: String = Catalog.SKILLS[clampi(skill, 0, 2)]
+	var tip := tr("SKILL_TOOLTIP_%d" % clampi(skill, 0, 2))
+	if skill < 2 and researching:
+		tip += " " + tr("SKILL_PROGRESS").format({"p": roundi(progress * 100.0)})
+	p.tooltip_text = tip
+	var h := UIKit.hbox(5)
+	for i in 3:
+		var pip := ColorRect.new()
+		pip.custom_minimum_size = Vector2(4, 9)
+		pip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		pip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var filled := i <= skill
+		pip.color = col if filled else Color(T.TEXT_MUTED, 0.3)
+		if i == skill + 1 and researching and progress > 0.5:
+			pip.color = Color(col, 0.55)
+		h.add_child(pip)
+	var l := UIKit.value_label("HudCaption", col if skill > 0 else T.TEXT)
+	l.text = tr(key)
+	h.add_child(l)
+	p.add_child(h)
+	return p
 
 
 func _notification(what: int) -> void:

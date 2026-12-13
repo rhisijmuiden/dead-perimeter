@@ -101,6 +101,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			info_screen.close()
 		elif pause_menu.visible:
 			pause_menu.close()
+		elif hud.close_research_panel():
+			pass
 		elif hud.close_base_panel():
 			pass
 		elif not build.cancel():

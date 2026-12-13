@@ -1,0 +1,494 @@
+// Step 3b: research points, research tent + researchers, research queue and effects, wall tiers and
+// upgrade in place. Contract: docs/ARCHITECTURE.md "Step 3b contract: research tree + wall tiers".
+#include "game.h"
+
+#include <algorithm>
+
+namespace dp {
+
+namespace {
+
+// Tree order; `prereq` always points at an earlier node.
+const ResearchInfo NODES[RESEARCH_COUNT] = {
+	{ "wall_t2", "construction", 10, 2.0f, -1, "wall_t2" },
+	{ "wall_t3", "construction", 20, 3.0f, 0, "wall_t3" },
+	{ "wall_t4", "construction", 35, 4.0f, 1, "wall_t4" },
+	{ "wall_t5", "construction", 55, 5.0f, 2, "wall_t5" },
+	{ "wall_t6", "construction", 80, 6.0f, 3, "wall_t6" },
+	{ "wall_t7", "construction", 120, 8.0f, 4, "wall_t7" },
+	{ "reinforced_gates", "construction", 25, 3.0f, 1, "" },
+	{ "mg_drill", "defence", 15, 2.0f, -1, "" },
+	{ "searchlight_optics", "defence", 25, 3.0f, 7, "" },
+	{ "fast_traverse", "defence", 30, 3.0f, 7, "" },
+	{ "groundwater_pumps", "economy", 15, 2.0f, -1, "water_pump" },
+	{ "battery_banks", "economy", 20, 3.0f, -1, "battery" },
+	{ "irrigation", "economy", 25, 3.0f, 10, "" },
+	{ "large_storage", "economy", 30, 4.0f, -1, "" },
+};
+const ResearchInfo NO_NODE = { "", "", 0, 0.0f, -1, "" };
+
+} // namespace
+
+const ResearchInfo &research_info(int node) { return node >= 0 && node < RESEARCH_COUNT ? NODES[node] : NO_NODE; }
+
+int research_from_id(const std::string &id) {
+	if (id.empty() || id.size() > static_cast<size_t>(RESEARCH_ID_MAX_LEN)) {
+		return -1;
+	}
+	for (int i = 0; i < RESEARCH_COUNT; ++i) {
+		if (id == NODES[i].id) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+int research_for_kind(Kind k) {
+	switch (k) {
+		case Kind::WaterPump:
+			return static_cast<int>(Research::GroundwaterPumps);
+		case Kind::Battery:
+			return static_cast<int>(Research::BatteryBanks);
+		default:
+			return -1;
+	}
+}
+
+// ---------------------------------------------------------------- setup / points
+
+void Game::reset_research() {
+	rp = START_RP;
+	cp = START_CP;
+	std::fill(research_done_, research_done_ + RESEARCH_COUNT, false);
+	std::fill(research_paid_, research_paid_ + RESEARCH_COUNT, false);
+	std::fill(research_hours_, research_hours_ + RESEARCH_COUNT, 0.0f);
+	research_queue_.clear();
+	research_waiting_rp_ = false;
+	upgrade_queue_.clear();
+	upgrade_targets_.clear();
+	crew_for_upgrades_ = false;
+}
+
+void Game::add_points(float amount) {
+	rp += amount;
+	cp += amount;
+}
+
+void Game::research_dawn() {
+	const int night = clock.day - 1; // the day already advanced at dawn
+	if (night < 1) {
+		return;
+	}
+	auto earn = [&](float amount, const char *key) {
+		add_points(amount);
+		GameEvent e;
+		e.type = GameEvent::PointsEarned;
+		e.f = amount;
+		e.g = amount;
+		e.key = key;
+		events.push_back(e);
+	};
+	earn(POINTS_DAWN_BASE + POINTS_DAWN_PER_NIGHT * static_cast<float>(night), "POINTS_NIGHT_SURVIVED");
+	if (walls_breached == 0) {
+		earn(POINTS_NO_BREACH, "POINTS_NO_BREACH");
+	}
+}
+
+// ---------------------------------------------------------------- queries
+
+int Game::researchers() const {
+	int n = 0;
+	for (const Survivor &sv : survivors) {
+		n += sv.cat == JobCat::Research ? 1 : 0;
+	}
+	return n;
+}
+
+int Game::best_wall_tier() const {
+	int best = 1;
+	for (int t = 2; t <= WALL_TIERS; ++t) {
+		if (research_done(research_for_tier(t))) {
+			best = t;
+		}
+	}
+	return best;
+}
+
+float Game::mg_yaw_rate() const { return research_done(Research::FastTraverse) ? FAST_TRAVERSE_RATE : MG_YAW_RATE; }
+
+std::vector<ResearchView> Game::research_tree() const {
+	// One pass over the structures and the queue for the states (UI query, can run every frame).
+	bool queued[RESEARCH_COUNT] = {}, active[RESEARCH_COUNT] = {};
+	for (const int n : research_queue_) {
+		queued[n] = true;
+	}
+	for (const Structure &s : structures) {
+		if (s.kind == Kind::ResearchTent && s.research >= 0) {
+			active[s.research] = true;
+		}
+	}
+	std::vector<ResearchView> out;
+	out.reserve(RESEARCH_COUNT);
+	for (int i = 0; i < RESEARCH_COUNT; ++i) {
+		ResearchView v;
+		v.node = i;
+		v.progress = research_done_[i] ? 1.0f : clampf(research_hours_[i] / NODES[i].hours, 0.0f, 1.0f);
+		if (research_done_[i]) {
+			v.state = "done";
+		} else if (active[i]) {
+			v.state = "active";
+		} else if (queued[i]) {
+			v.state = "queued";
+		} else if (research_done(NODES[i].prereq)) {
+			v.state = "available";
+		} else {
+			v.state = "locked";
+		}
+		out.push_back(v);
+	}
+	return out;
+}
+
+std::vector<ActiveResearch> Game::active_research() const {
+	std::vector<ActiveResearch> out;
+	for (size_t i = 0; i < structures.size(); ++i) {
+		const Structure &s = structures[i];
+		if (s.kind != Kind::ResearchTent || s.research < 0) {
+			continue;
+		}
+		ActiveResearch a;
+		a.node = s.research;
+		a.tent = s.cell();
+		a.progress = clampf(research_hours_[s.research] / NODES[s.research].hours, 0.0f, 1.0f);
+		for (const Survivor &sv : survivors) {
+			if (sv.cat == JobCat::Research && sv.job == static_cast<int>(i)) {
+				a.rate += sv.research_speed();
+			}
+		}
+		a.rate *= work_speed();
+		out.push_back(a);
+	}
+	return out;
+}
+
+// ---------------------------------------------------------------- queue
+
+bool Game::queue_research(const std::string &id) {
+	const int n = research_from_id(id);
+	if (n < 0 || research_done_[n] || game_over) {
+		return false;
+	}
+	auto queued = [&](int c) { return std::find(research_queue_.begin(), research_queue_.end(), c) != research_queue_.end(); };
+	if (queued(n)) {
+		return true; // already there: nothing to do
+	}
+	// The node and its missing prerequisites, then in tree order (prerequisites first).
+	std::vector<int> add;
+	for (int c = n; c >= 0 && !research_done_[c] && !queued(c); c = NODES[c].prereq) {
+		add.push_back(c);
+	}
+	if (research_queue_.size() + add.size() > static_cast<size_t>(RESEARCH_QUEUE_MAX)) {
+		return false; // all or nothing
+	}
+	research_queue_.insert(research_queue_.end(), add.rbegin(), add.rend());
+	return true;
+}
+
+bool Game::dequeue_research(const std::string &id) {
+	const int n = research_from_id(id);
+	if (n < 0 || std::find(research_queue_.begin(), research_queue_.end(), n) == research_queue_.end()) {
+		return false;
+	}
+	// The node and every queued node that needs it (they could never start otherwise).
+	auto needs = [&](int c) {
+		for (int r = c; r >= 0; r = NODES[r].prereq) {
+			if (r == n) {
+				return true;
+			}
+		}
+		return false;
+	};
+	for (size_t q = 0; q < research_queue_.size();) {
+		const int c = research_queue_[q];
+		if (!needs(c)) {
+			++q;
+			continue;
+		}
+		if (research_paid_[c]) {
+			rp += static_cast<float>(NODES[c].cost); // started: full refund, progress lost
+		}
+		research_paid_[c] = false;
+		research_hours_[c] = 0.0f;
+		for (Structure &s : structures) {
+			if (s.kind == Kind::ResearchTent && s.research == c) {
+				s.research = -1;
+			}
+		}
+		research_queue_.erase(research_queue_.begin() + static_cast<std::ptrdiff_t>(q));
+	}
+	return true;
+}
+
+void Game::research_tent_lost(int idx) {
+	Structure &s = structures[static_cast<size_t>(idx)];
+	if (s.research < 0) {
+		return;
+	}
+	// Paused: progress and payment kept, back at the head of the queue.
+	const int node = s.research;
+	s.research = -1;
+	research_queue_.erase(std::remove(research_queue_.begin(), research_queue_.end(), node), research_queue_.end());
+	research_queue_.insert(research_queue_.begin(), node);
+}
+
+void Game::finish_research(int node) {
+	research_done_[node] = true;
+	research_paid_[node] = false;
+	research_hours_[node] = NODES[node].hours;
+	research_queue_.erase(std::remove(research_queue_.begin(), research_queue_.end(), node), research_queue_.end());
+	for (Structure &s : structures) {
+		if (s.kind == Kind::ResearchTent && s.research == node) {
+			s.research = -1;
+		}
+	}
+	if (node == static_cast<int>(Research::ReinforcedGates)) {
+		// Existing gates too, HP scaled with the max.
+		for (Structure &s : structures) {
+			if (s.kind == Kind::Gate) {
+				s.max_hp *= REINFORCED_GATE_MULT;
+				s.hp *= REINFORCED_GATE_MULT;
+			}
+		}
+		flow_hp_dirty_ = true;
+		++walls_hp_version;
+	}
+	// Every other effect is read live (MG mods, unlocked kinds and tiers, irrigation, storage caps).
+	GameEvent e;
+	e.type = GameEvent::ResearchCompleted;
+	e.key = NODES[node].id;
+	events.push_back(e);
+}
+
+void Game::complete_research_now(const std::string &id) {
+	const int n = research_from_id(id);
+	if (n < 0) {
+		return;
+	}
+	std::vector<int> chain;
+	for (int c = n; c >= 0 && !research_done_[c]; c = NODES[c].prereq) {
+		chain.push_back(c);
+	}
+	for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
+		finish_research(*it);
+	}
+}
+
+// ---------------------------------------------------------------- per step
+
+void Game::update_research(float game_hours) {
+	research_waiting_rp_ = false;
+	// Pass 1: tents let go of finished nodes and of their node when nobody is assigned any more (paused
+	// in place: payment, progress and queue position kept), so a staffed tent can carry on with it in
+	// pass 2 of this very step. `taken` marks the nodes a tent still holds.
+	bool taken[RESEARCH_COUNT] = {};
+	for (Structure &s : structures) {
+		if (s.kind != Kind::ResearchTent || s.research < 0) {
+			continue;
+		}
+		if (research_done_[s.research] || s.jobs_filled <= 0) {
+			s.research = -1;
+		} else {
+			taken[s.research] = true;
+		}
+	}
+	// Pass 2: free tents with researchers pick a node, then every tent works.
+	for (size_t i = 0; i < structures.size(); ++i) {
+		Structure &s = structures[i];
+		if (s.kind != Kind::ResearchTent) {
+			continue;
+		}
+		if (s.research < 0 && s.jobs_filled > 0) {
+			// The first queued node no other tent works on whose prerequisites are done. A node that
+			// still has to be paid and cannot be waits; no unpaid node behind it jumps it (a paused,
+			// already paid node may still be picked up).
+			bool blocked = false;
+			for (const int node : research_queue_) {
+				if (research_done_[node] || taken[node] || !research_done(NODES[node].prereq)) {
+					continue;
+				}
+				if (!research_paid_[node]) {
+					if (blocked) {
+						continue;
+					}
+					if (!(rp + 1e-4f >= static_cast<float>(NODES[node].cost))) { // NaN never affords
+						blocked = true;
+						research_waiting_rp_ = true;
+						continue;
+					}
+					rp -= static_cast<float>(NODES[node].cost);
+					research_paid_[node] = true;
+					GameEvent e;
+					e.type = GameEvent::ResearchStarted;
+					e.key = NODES[node].id;
+					events.push_back(e);
+				}
+				s.research = node;
+				taken[node] = true;
+				break;
+			}
+		}
+		if (s.research < 0 || !(game_hours > 0.0f)) {
+			continue;
+		}
+		float rate = 0.0f;
+		for (const Survivor &sv : survivors) {
+			if (sv.cat == JobCat::Research && sv.job == static_cast<int>(i)) {
+				rate += sv.research_speed();
+			}
+		}
+		const int node = s.research;
+		research_hours_[node] += rate * work_speed() * game_hours;
+		if (research_hours_[node] + 1e-4f >= NODES[node].hours) {
+			finish_research(node);
+		}
+	}
+	// Skill grows with time actually spent at the research tent.
+	if (game_hours > 0.0f) {
+		for (Survivor &sv : survivors) {
+			if (sv.cat != JobCat::Research || !sv.at_job || sv.skill >= SKILL_EXPERT) {
+				continue;
+			}
+			sv.skill_hours += game_hours;
+			if (sv.skill_hours >= SKILL_HOURS[sv.skill]) {
+				sv.skill_hours -= SKILL_HOURS[sv.skill];
+				++sv.skill;
+				if (sv.skill >= SKILL_EXPERT) {
+					sv.skill_hours = 0.0f;
+				}
+				++survivors_version;
+				GameEvent e;
+				e.type = GameEvent::ResearcherPromoted;
+				e.name = sv.name;
+				e.a = sv.skill;
+				events.push_back(e);
+			}
+		}
+	}
+}
+
+// ---------------------------------------------------------------- wall upgrades
+
+WallPreview Game::upgrade_preview(const std::vector<CellPos> &cand, int tier) const {
+	WallPreview p;
+	p.tier = resolve_tier(tier);
+	p.valid = !game_over;
+	for (const CellPos &c : cand) {
+		if (!in_bounds(c)) {
+			break;
+		}
+		const Structure *s = structure_at(c);
+		// Wall cells of a lower tier that are not already ordered; gates, MG towers and others skipped.
+		if (!s || s->kind != Kind::Wall || s->tier >= p.tier || s->upgrade_to > 0) {
+			continue;
+		}
+		p.cells.push_back(c);
+		p.cost += WALL_TIER_COST[p.tier] - WALL_TIER_COST[std::max(1, s->tier)];
+	}
+	if (p.cells.empty()) {
+		p.valid = false;
+	}
+	if (!research_done(research_for_tier(p.tier))) {
+		p.valid = false;
+		p.reason = "ERR_NOT_RESEARCHED";
+	}
+	if (game_over) {
+		p.reason = "ERR_GAME_OVER";
+	}
+	if (p.valid && p.cost > materials) {
+		p.valid = false;
+		p.reason = "ERR_NO_MATERIALS";
+	}
+	return p;
+}
+
+WallPreview Game::preview_upgrade(CellPos from, CellPos to, int tier) const {
+	std::vector<CellPos> line;
+	line_cells(from, to, line);
+	return upgrade_preview(line, tier);
+}
+
+WallPreview Game::preview_upgrade_section(CellPos cell, int tier) const {
+	std::vector<CellPos> run;
+	const Structure *s0 = structure_at(cell);
+	if (s0 && s0->kind == Kind::Wall) {
+		// Connected same-tier wall cells through `cell` (8-neighbour), breadth first, capped. Visited
+		// cells are marked in a map-sized scratch buffer (cleared again below), not searched in `run`.
+		const size_t cap = static_cast<size_t>(UPGRADE_SECTION_MAX);
+		section_seen_.resize(struct_at.size(), 0);
+		const int t0 = s0->tier;
+		run.reserve(cap);
+		run.push_back(cell);
+		section_seen_[static_cast<size_t>(cell_index(cell))] = 1;
+		for (size_t q = 0; q < run.size() && run.size() < cap; ++q) {
+			const CellPos c = run[q];
+			for (int dy = -1; dy <= 1; ++dy) {
+				for (int dx = -1; dx <= 1; ++dx) {
+					const CellPos n{ c.x + dx, c.y + dy };
+					if ((dx == 0 && dy == 0) || run.size() >= cap || !in_bounds(n)) {
+						continue;
+					}
+					uint8_t &seen = section_seen_[static_cast<size_t>(cell_index(n))];
+					if (seen) {
+						continue;
+					}
+					const Structure *s = structure_at(n);
+					if (s && s->kind == Kind::Wall && s->tier == t0) {
+						seen = 1;
+						run.push_back(n);
+					}
+				}
+			}
+		}
+		for (const CellPos &c : run) {
+			section_seen_[static_cast<size_t>(cell_index(c))] = 0;
+		}
+	}
+	return upgrade_preview(run, tier);
+}
+
+int Game::order_upgrades(const WallPreview &p) {
+	if (!p.valid || p.cost > materials || p.cells.empty()) {
+		return 0;
+	}
+	materials -= p.cost;
+	for (const CellPos &c : p.cells) {
+		const int32_t idx = struct_at[static_cast<size_t>(cell_index(c))];
+		Structure &s = structures[static_cast<size_t>(idx)];
+		s.upgrade_to = p.tier;
+		s.upgrade_min = 0.0f;
+		s.upgrade_paid = WALL_TIER_COST[p.tier] - WALL_TIER_COST[std::max(1, s.tier)];
+		upgrade_queue_.push_back(idx);
+	}
+	jobs_dirty_ = true; // with auto repair off the crew slots come with the queue
+	ensure_jobs();
+	return static_cast<int>(p.cells.size());
+}
+
+int Game::upgrade_walls(CellPos from, CellPos to, int tier) { return order_upgrades(preview_upgrade(from, to, tier)); }
+
+int Game::upgrade_section(CellPos cell, int tier) { return order_upgrades(preview_upgrade_section(cell, tier)); }
+
+void Game::upgrade_removed(int idx) {
+	Structure &s = structures[static_cast<size_t>(idx)];
+	const int refund = s.upgrade_paid;
+	s.upgrade_to = 0;
+	s.upgrade_min = 0.0f;
+	s.upgrade_paid = 0;
+	upgrade_queue_.erase(std::remove(upgrade_queue_.begin(), upgrade_queue_.end(), idx), upgrade_queue_.end());
+	add_materials_capped(refund);
+	if (upgrade_queue_.empty() && crew_for_upgrades_) {
+		jobs_dirty_ = true;
+	}
+}
+
+} // namespace dp

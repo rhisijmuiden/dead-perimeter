@@ -41,6 +41,9 @@ KindInfo kind_info(Kind k) {
 			return { 70, 120.0f, "windmill" };
 		case Kind::Battery:
 			return { 60, 100.0f, "battery" };
+		// Step 3b
+		case Kind::ResearchTent:
+			return { 40, 100.0f, "research_tent", 2, 2, 3, JobCat::Research };
 		default:
 			return { 0, 0.0f, "" };
 	}
@@ -81,13 +84,15 @@ const char *job_cat_name(JobCat c) {
 			return "defence";
 		case JobCat::Repair:
 			return "repair";
+		case JobCat::Research:
+			return "research";
 		default:
 			return "";
 	}
 }
 
 JobCat job_cat_from_name(const std::string &name) {
-	for (JobCat c : { JobCat::Food, JobCat::Water, JobCat::Defence, JobCat::Repair }) {
+	for (JobCat c : { JobCat::Food, JobCat::Water, JobCat::Defence, JobCat::Repair, JobCat::Research }) {
 		if (name == job_cat_name(c)) {
 			return c;
 		}
@@ -140,6 +145,7 @@ bool blocks_movement(Kind k, const Structure &s) {
 		case Kind::Tent:
 		case Kind::Windmill:
 		case Kind::Battery:
+		case Kind::ResearchTent:
 			return true;
 		default:
 			return false;
@@ -160,6 +166,7 @@ bool has_hp_cost(Kind k) {
 		case Kind::Tent:
 		case Kind::Windmill:
 		case Kind::Battery:
+		case Kind::ResearchTent:
 			return true;
 		default:
 			return false;
@@ -220,6 +227,7 @@ void Game::new_game(uint64_t p_seed) {
 	out_of_fuel_sent_ = false;
 	wanderer_times_.clear();
 	horde_groups_.clear();
+	reset_research();
 	place_command_post();
 	reset_economy();
 	// A few wanderers for the rest of day 1.
@@ -324,6 +332,12 @@ int Game::add_structure(Kind k, CellPos c, int rotation) {
 	s.rotation = normalize_rotation(rotation);
 	footprint(k, s.rotation, s.w, s.h);
 	s.max_hp = kind_info(k).hp;
+	if (k == Kind::Wall) {
+		s.tier = 1; // build_wall_line sets the tier it builds at
+		s.max_hp = WALL_TIER_HP[1];
+	} else if (k == Kind::Gate && research_done(Research::ReinforcedGates)) {
+		s.max_hp *= REINFORCED_GATE_MULT;
+	}
 	s.hp = s.max_hp;
 	if (k == Kind::MgNest) {
 		const Vec2 p = cell_center(c.x, c.y);
@@ -370,6 +384,12 @@ void Game::remove_structure(int idx, bool destroyed) {
 		}
 	}
 	const CellPos c = s.cell();
+	if (s.upgrade_to > 0) {
+		upgrade_removed(idx); // drops out of the upgrade queue, refunds the cost difference
+	}
+	if (k == Kind::ResearchTent) {
+		research_tent_lost(idx); // its node pauses (progress kept) and goes back to the queue head
+	}
 	structure_lost_crew(idx, destroyed);
 	s.kind = Kind::None;
 	s.jobs_filled = 0;
@@ -422,8 +442,10 @@ void Game::damage_structure(int idx, float dmg) {
 	}
 }
 
-WallPreview Game::preview_wall_line(CellPos from, CellPos to) const {
-	WallPreview p;
+// Snapped line (straight or 45 degrees) from `from` towards `to`, up to and including the first
+// off-map cell (callers check in_bounds).
+void Game::line_cells(CellPos from, CellPos to, std::vector<CellPos> &out) const {
+	out.clear();
 	// Cells come straight from script (any int32). Do the delta in 64 bit and clamp it to a span
 	// longer than any line on the map, so the snapping maths below cannot overflow; the walk stops
 	// at the first off-map cell anyway, so clamping never changes the result.
@@ -447,11 +469,37 @@ WallPreview Game::preview_wall_line(CellPos from, CellPos to) const {
 		sx = dx > 0 ? 1 : -1;
 		sy = dy > 0 ? 1 : -1;
 	}
-	p.valid = !game_over;
 	for (int i = 0; i <= n; ++i) {
-		const CellPos c{ from.x + sx * i, from.y + sy * i };
+		// from is in int range and |sx * i| <= the clamped span: do the sum in 64 bit anyway.
+		const int64_t x = static_cast<int64_t>(from.x) + sx * i, y = static_cast<int64_t>(from.y) + sy * i;
+		const CellPos c{ static_cast<int>(std::max<int64_t>(INT32_MIN, std::min<int64_t>(INT32_MAX, x))),
+			static_cast<int>(std::max<int64_t>(INT32_MIN, std::min<int64_t>(INT32_MAX, y))) };
+		out.push_back(c);
+		if (!in_bounds(c)) {
+			break;
+		}
+	}
+}
+
+int Game::resolve_tier(int tier) const {
+	if (tier < 1) {
+		return best_wall_tier();
+	}
+	return tier > WALL_TIERS ? WALL_TIERS : tier;
+}
+
+WallPreview Game::preview_wall_line(CellPos from, CellPos to, int tier) const {
+	WallPreview p;
+	p.tier = resolve_tier(tier);
+	std::vector<CellPos> line;
+	line_cells(from, to, line);
+	p.valid = !game_over;
+	for (const CellPos &c : line) {
 		if (!in_bounds(c)) {
 			p.valid = false;
+			if (p.reason.empty()) {
+				p.reason = "ERR_OFF_MAP";
+			}
 			break;
 		}
 		const Structure *s = structure_at(c);
@@ -461,22 +509,38 @@ WallPreview Game::preview_wall_line(CellPos from, CellPos to) const {
 		p.cells.push_back(c);
 		if (!cell_buildable(c)) {
 			p.valid = false;
+			if (p.reason.empty()) {
+				p.reason = s ? "ERR_OCCUPIED" : "ERR_NOT_BUILDABLE";
+			}
 		}
-		p.cost += kind_info(Kind::Wall).cost;
+		p.cost += WALL_TIER_COST[p.tier];
 	}
 	if (p.cells.empty()) {
 		p.valid = false;
 	}
+	if (!research_done(research_for_tier(p.tier))) {
+		p.valid = false;
+		p.reason = "ERR_NOT_RESEARCHED";
+	}
+	if (game_over) {
+		p.reason = "ERR_GAME_OVER";
+	}
+	if (p.valid && p.cost > materials) {
+		p.valid = false;
+		p.reason = "ERR_NO_MATERIALS";
+	}
 	return p;
 }
 
-int Game::build_wall_line(CellPos from, CellPos to) {
-	const WallPreview p = preview_wall_line(from, to);
+int Game::build_wall_line(CellPos from, CellPos to, int tier) {
+	const WallPreview p = preview_wall_line(from, to, tier);
 	if (!p.valid || p.cost > materials) {
 		return 0;
 	}
 	for (const CellPos &c : p.cells) {
-		add_structure(Kind::Wall, c, 0);
+		Structure &w = structures[static_cast<size_t>(add_structure(Kind::Wall, c, 0))];
+		w.tier = p.tier;
+		w.max_hp = w.hp = WALL_TIER_HP[p.tier];
 	}
 	materials -= p.cost;
 	if (!clock.is_night()) {
@@ -497,6 +561,11 @@ PlaceCheck Game::can_place(const std::string &kind_name, CellPos cell, int rotat
 		return r;
 	}
 	r.cost = kind_info(k).cost;
+	if (!kind_unlocked(k)) {
+		r.reason = "ERR_NOT_RESEARCHED";
+		r.required = research_info(research_for_kind(k)).id;
+		return r;
+	}
 	if (!in_bounds(cell)) {
 		r.reason = "ERR_OFF_MAP";
 		return r;
@@ -549,12 +618,17 @@ bool Game::place(const std::string &kind_name, CellPos cell, int rotation) {
 	}
 	const Kind k = kind_from_name(kind_name);
 	materials -= kind_info(k).cost;
-	float wall_hp = -1.0f;
+	float wall_hp = -1.0f, wall_max = 0.0f;
+	int wall_tier = 1;
 	if (k == Kind::Gate || k == Kind::MgNest) {
 		const int32_t wi = struct_at[static_cast<size_t>(cell_index(cell))];
 		if (wi >= 0) {
-			// Gate replaces the wall; an MG tower absorbs it (wall-mounted MG).
-			wall_hp = structures[static_cast<size_t>(wi)].hp;
+			// Gate replaces the wall; an MG tower absorbs it (wall-mounted MG). A queued upgrade of that
+			// wall is refunded by remove_structure.
+			const Structure &w = structures[static_cast<size_t>(wi)];
+			wall_hp = w.hp;
+			wall_max = w.max_hp;
+			wall_tier = w.tier;
 			remove_structure(wi, false);
 		}
 	}
@@ -562,7 +636,8 @@ bool Game::place(const std::string &kind_name, CellPos cell, int rotation) {
 	Structure &s = structures[static_cast<size_t>(idx)];
 	if (k == Kind::MgNest && wall_hp >= 0.0f) {
 		s.on_wall = true;
-		s.max_hp += kind_info(Kind::Wall).hp;
+		s.tier = wall_tier; // the wall keeps its tier under the MG (and when the MG is demolished)
+		s.max_hp += wall_max;
 		s.hp += wall_hp;
 	}
 	if (k == Kind::Gate) {
@@ -595,12 +670,17 @@ bool Game::demolish(CellPos cell) {
 	if (!s || s->kind == Kind::CommandPost || game_over) {
 		return false;
 	}
-	const int refund = kind_info(s->kind).cost / 2;
+	// Walls refund half of their current tier's cost.
+	const int refund = (s->kind == Kind::Wall ? WALL_TIER_COST[std::max(1, std::min(WALL_TIERS, s->tier))] : kind_info(s->kind).cost) / 2;
 	const bool restore_wall = s->kind == Kind::MgNest && s->on_wall;
+	const int restore_tier = std::max(1, std::min(WALL_TIERS, s->tier));
 	const CellPos origin = s->cell(); // any footprint cell demolishes the whole structure
 	remove_structure(struct_at[static_cast<size_t>(cell_index(cell))], false);
 	if (restore_wall) {
-		add_structure(Kind::Wall, origin, 0); // the wall under a wall-mounted MG stays
+		// The wall under a wall-mounted MG stays (new, full HP, same tier).
+		Structure &w = structures[static_cast<size_t>(add_structure(Kind::Wall, origin, 0))];
+		w.tier = restore_tier;
+		w.max_hp = w.hp = WALL_TIER_HP[restore_tier];
 	}
 	add_materials_capped(refund); // after the removal: a demolished warehouse lowers the cap first
 	ensure_jobs();
@@ -1275,10 +1355,10 @@ bool Game::zombie_near(float px, float py, float radius) const {
 	return near;
 }
 
-void Game::update_repair(float dt) {
+void Game::update_repair(float dt, float game_minutes) {
 	repairing_ = 0;
 	// Repair crew: one cell at once per survivor on it, slowed by low morale but at least 1 while
-	// anyone is assigned.
+	// anyone is assigned. Repairs come first; crew members left over work the upgrade queue.
 	int crew = 0;
 	for (const Survivor &sv : survivors) {
 		crew += sv.cat == JobCat::Repair ? 1 : 0;
@@ -1287,40 +1367,60 @@ void Game::update_repair(float dt) {
 	if (crew > 0 && work_speed() < 1.0f) {
 		max_cells = std::max(1, static_cast<int>(std::floor(static_cast<float>(crew) * work_speed())));
 	}
-	if (!auto_repair_ || max_cells <= 0) {
+	if (max_cells <= 0 || (!auto_repair_ && upgrade_queue_.empty())) {
 		repair_targets_.clear();
+		upgrade_targets_.clear();
 		return;
+	}
+	if (!auto_repair_) {
+		repair_targets_.clear(); // switched off: no repair, not even until the next scan
 	}
 	repair_scan_timer_ -= dt;
 	if (repair_scan_timer_ <= 0.0f) {
 		repair_scan_timer_ = REPAIR_SCAN_INTERVAL;
-		// Full scan over the structures every 0.5 s: a few hundred structures cost microseconds per
-		// scan (measured with core_bench); a damaged-set would only pay off far beyond that.
-		const Vec2 cp = cell_center(cp_cell_.x, cp_cell_.y);
-		std::vector<std::pair<float, CellPos>> cands;
-		for (const Structure &s : structures) {
-			if (!s.alive() || s.hp >= s.max_hp) {
-				continue;
-			}
-			const Vec2 p = cell_center(s.x, s.y);
-			// Zombie proximity is checked at scan time (every 0.5 s), not per substep: part of the
-			// auto-repair contract (a cell picked keeps being repaired until the next scan).
-			if (zombie_near(p.x, p.y, REPAIR_SAFE_RADIUS)) {
-				continue;
-			}
-			const float dx = p.x - cp.x, dy = p.y - cp.y;
-			cands.push_back({ dx * dx + dy * dy, s.cell() });
-		}
-		std::sort(cands.begin(), cands.end(), [](const std::pair<float, CellPos> &a, const std::pair<float, CellPos> &b) {
-			return a.first < b.first;
-		});
 		repair_targets_.clear();
-		for (size_t i = 0; i < cands.size() && i < static_cast<size_t>(max_cells); ++i) {
-			repair_targets_.push_back(cands[i].second);
+		upgrade_targets_.clear();
+		if (auto_repair_) {
+			// Full scan over the structures every 0.5 s: a few hundred structures cost microseconds per
+			// scan (measured with core_bench); a damaged-set would only pay off far beyond that.
+			const Vec2 cp = cell_center(cp_cell_.x, cp_cell_.y);
+			std::vector<std::pair<float, CellPos>> &cands = repair_cands_;
+			cands.clear();
+			for (const Structure &s : structures) {
+				if (!s.alive() || s.hp >= s.max_hp) {
+					continue;
+				}
+				const Vec2 p = cell_center(s.x, s.y);
+				// Zombie proximity is checked at scan time (every 0.5 s), not per substep: part of the
+				// auto-repair contract (a cell picked keeps being repaired until the next scan).
+				if (zombie_near(p.x, p.y, REPAIR_SAFE_RADIUS)) {
+					continue;
+				}
+				const float dx = p.x - cp.x, dy = p.y - cp.y;
+				cands.push_back({ dx * dx + dy * dy, s.cell() });
+			}
+			std::sort(cands.begin(), cands.end(), [](const std::pair<float, CellPos> &a, const std::pair<float, CellPos> &b) {
+				return a.first < b.first;
+			});
+			for (size_t i = 0; i < cands.size() && i < static_cast<size_t>(max_cells); ++i) {
+				repair_targets_.push_back(cands[i].second);
+			}
+		}
+		// Upgrades with the crew left over, in order of ordering; same zombie rule as repairs.
+		const size_t left = static_cast<size_t>(max_cells) - repair_targets_.size();
+		for (size_t q = 0; q < upgrade_queue_.size() && upgrade_targets_.size() < left; ++q) {
+			const Structure &s = structures[static_cast<size_t>(upgrade_queue_[q])];
+			const Vec2 p = cell_center(s.x, s.y);
+			if (!zombie_near(p.x, p.y, REPAIR_SAFE_RADIUS)) {
+				upgrade_targets_.push_back(s.cell());
+			}
 		}
 	}
 	if (repair_targets_.size() > static_cast<size_t>(max_cells)) {
 		repair_targets_.resize(static_cast<size_t>(max_cells)); // crew shrank since the scan
+	}
+	if (upgrade_targets_.size() > static_cast<size_t>(max_cells) - repair_targets_.size()) {
+		upgrade_targets_.resize(static_cast<size_t>(max_cells) - repair_targets_.size());
 	}
 	for (const CellPos &c : repair_targets_) {
 		const int32_t idx = struct_at[static_cast<size_t>(cell_index(c))];
@@ -1355,7 +1455,38 @@ void Game::update_repair(float dt) {
 		++walls_hp_version;
 		++repairing_;
 	}
-	if (repairing_ > 0 && !clock.is_night()) {
+	int upgrading_now = 0;
+	for (const CellPos &c : upgrade_targets_) {
+		const int32_t idx = struct_at[static_cast<size_t>(cell_index(c))];
+		if (idx < 0) {
+			continue;
+		}
+		Structure &s = structures[static_cast<size_t>(idx)];
+		if (s.kind != Kind::Wall || s.upgrade_to <= s.tier) {
+			continue; // destroyed and rebuilt since the scan, or already done
+		}
+		++upgrading_now;
+		s.upgrade_min += game_minutes;
+		if (s.upgrade_min + 1e-4f < UPGRADE_MIN_PER_TIER * static_cast<float>(s.upgrade_to)) {
+			continue;
+		}
+		// Done: new tier, HP raised by the max-HP difference (damage kept).
+		const float old_max = s.max_hp;
+		s.tier = s.upgrade_to;
+		s.max_hp = WALL_TIER_HP[s.tier];
+		s.hp = std::min(s.max_hp, s.hp + (s.max_hp - old_max));
+		s.upgrade_to = 0;
+		s.upgrade_min = 0.0f;
+		s.upgrade_paid = 0;
+		upgrade_queue_.erase(std::remove(upgrade_queue_.begin(), upgrade_queue_.end(), idx), upgrade_queue_.end());
+		if (upgrade_queue_.empty() && crew_for_upgrades_) {
+			jobs_dirty_ = true; // auto repair off: the crew slots go with the last order
+		}
+		flow_hp_dirty_ = true; // the flow cost follows max HP too (batched rebuild)
+		++walls_hp_version;
+		++walls_tier_version; // renderer: the wall changes look (per-tier meshes); layout unchanged
+	}
+	if ((repairing_ > 0 || upgrading_now > 0) && !clock.is_night()) {
 		construction_ = std::max(construction_, REPAIR_NOISE_ACTIVITY);
 	}
 }
@@ -1384,6 +1515,7 @@ void Game::on_dusk() {
 }
 
 void Game::on_dawn() {
+	research_dawn(); // points for the night (uses walls_breached before anything resets it)
 	economy_dawn();
 	wanderer_times_.clear();
 	const int n = rng_.range_i(2, 6);
@@ -1440,6 +1572,7 @@ void Game::substep(float dt) {
 	ensure_jobs();
 	update_power(game_hours);
 	update_economy(dt, game_hours);
+	update_research(game_hours);
 
 	if (flow_hp_dirty_) {
 		flow_hp_timer_ += dt;
@@ -1455,10 +1588,14 @@ void Game::substep(float dt) {
 		return;
 	}
 	update_gates(dt);
-	update_repair(dt);
+	update_repair(dt, tick.game_minutes);
 
-	// Turrets.
+	// Turrets. Research effects are the same for every MG this substep.
 	const bool night = clock.is_night();
+	MgMods mods;
+	mods.hit_bonus = research_done(Research::MgDrill) ? MG_DRILL_BONUS : 0.0f;
+	mods.lit_mult = research_done(Research::SearchlightOptics) ? SEARCHLIGHT_OPTICS_MULT : SEARCHLIGHT_MULT;
+	mods.yaw_rate = mg_yaw_rate();
 	for (size_t i = 0; i < structures.size(); ++i) {
 		Structure &s = structures[i];
 		if (s.kind != Kind::MgNest) {
@@ -1476,13 +1613,16 @@ void Game::substep(float dt) {
 		// (no firing while it swings round), so it never jumps.
 		const float off = wrap_angle(s.mg.yaw - s.mg.yaw_center);
 		if (std::fabs(off) > MG_HALF_ARC + 1e-4f) {
-			const float step = MG_YAW_RATE * dt;
+			const float step = mods.yaw_rate * dt;
 			s.mg.yaw = std::fabs(off) <= step ? s.mg.yaw_center : wrap_angle(s.mg.yaw - (off > 0.0f ? step : -step));
 			s.mg.fire_acc = 0.0f;
 			continue;
 		}
-		const MgTurret::Result r = s.mg.update(dt, horde, night && s.powered, ammo, rng_, &shots, static_cast<int>(i));
+		const MgTurret::Result r = s.mg.update(dt, horde, night && s.powered, ammo, rng_, &shots, static_cast<int>(i), mods);
 		zombies_killed += r.kills;
+		if (r.kills > 0) {
+			add_points(POINTS_PER_KILL * static_cast<float>(r.kills));
+		}
 	}
 	if (ammo <= 0 && !out_of_ammo_sent_) {
 		out_of_ammo_sent_ = true;

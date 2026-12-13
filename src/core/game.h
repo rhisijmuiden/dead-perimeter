@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "day_clock.h"
@@ -118,6 +119,69 @@ constexpr float GEN_HYSTERESIS = 0.15f;
 constexpr float GEN_THRESHOLD_DEFAULT = 0.1f;
 constexpr float NOISE_WINDMILL = 2.0f;
 
+// ---------------------------------------------------------------- step 3b research + wall tiers
+// Numbers from docs/ARCHITECTURE.md "Step 3b contract: research tree + wall tiers" (first pass).
+constexpr float START_RP = 20.0f, START_CP = 20.0f;
+constexpr float POINTS_DAWN_BASE = 10.0f; // + POINTS_DAWN_PER_NIGHT x night number, each dawn
+constexpr float POINTS_DAWN_PER_NIGHT = 5.0f;
+constexpr float POINTS_NO_BREACH = 5.0f; // extra at dawn when no wall cell was breached that night
+constexpr float POINTS_PER_KILL = 0.2f;
+constexpr int RESEARCH_QUEUE_MAX = 8;
+constexpr int RESEARCH_ID_MAX_LEN = 32; // longer ids are ignored (hostile input)
+constexpr int SKILL_EXPERT = 2; // 0 Novice, 1 Specialist, 2 Expert
+constexpr float RESEARCH_SPEED[3] = { 1.0f, 1.5f, 2.0f }; // research-hours per in-game hour, by skill
+constexpr float SKILL_HOURS[2] = { 24.0f, 72.0f }; // hours at the tent for the next level (Novice, Specialist)
+constexpr float SPECIALIST_ARRIVAL_CHANCE = 1.0f / 6.0f;
+// Effects
+constexpr float MG_DRILL_BONUS = 0.10f; // hit chance +10 points
+constexpr float SEARCHLIGHT_MULT = 2.0f, SEARCHLIGHT_OPTICS_MULT = 2.5f;
+constexpr float FAST_TRAVERSE_RATE = 140.0f * DEG; // MG yaw speed per second (was MG_YAW_RATE)
+constexpr float REINFORCED_GATE_MULT = 2.0f;
+constexpr float IRRIGATION_BONUS = 0.25f; // fields +25 % food (adds to the farmhouse boost)
+constexpr float LARGE_STORAGE_MULT = 1.5f; // warehouse capacities +50 %
+// Wall tiers (index = tier, 0 unused).
+constexpr int WALL_TIERS = 7;
+constexpr float WALL_TIER_HP[WALL_TIERS + 1] = { 0.0f, 100.0f, 180.0f, 260.0f, 420.0f, 600.0f, 900.0f, 1400.0f };
+constexpr int WALL_TIER_COST[WALL_TIERS + 1] = { 0, 5, 8, 12, 20, 26, 40, 60 };
+constexpr bool WALL_TIER_SOLID[WALL_TIERS + 1] = { false, false, false, false, true, false, true, true };
+constexpr bool WALL_TIER_WALKWAY[WALL_TIERS + 1] = { false, false, false, false, true, false, true, true };
+constexpr float UPGRADE_MIN_PER_TIER = 10.0f; // in-game minutes per crew member for a cell to tier t: 10 x t
+constexpr int UPGRADE_SECTION_MAX = 256; // cells per upgrade_section()
+
+// Research nodes in tree order (docs/ARCHITECTURE.md "Research nodes").
+enum class Research : uint8_t {
+	WallT2,
+	WallT3,
+	WallT4,
+	WallT5,
+	WallT6,
+	WallT7,
+	ReinforcedGates,
+	MgDrill,
+	SearchlightOptics,
+	FastTraverse,
+	GroundwaterPumps,
+	BatteryBanks,
+	Irrigation,
+	LargeStorage,
+	Count
+};
+constexpr int RESEARCH_COUNT = static_cast<int>(Research::Count);
+struct ResearchInfo {
+	const char *id;
+	const char *branch; // "construction" / "defence" / "economy"
+	int cost; // RP, paid when it starts
+	float hours; // research-hours
+	int prereq; // node index, -1 = none
+	const char *unlocks; // kind or "wall_tN", "" = none
+};
+const ResearchInfo &research_info(int node);
+int research_from_id(const std::string &id); // -1 when unknown
+// Node that unlocks a kind (-1 = unlocked from the start).
+int research_for_kind(Kind k);
+// Node that unlocks a wall tier (-1 for tier 1).
+inline int research_for_tier(int tier) { return tier >= 2 && tier <= WALL_TIERS ? static_cast<int>(Research::WallT2) + tier - 2 : -1; }
+
 struct KindInfo {
 	int cost;
 	float hp;
@@ -157,6 +221,12 @@ struct Survivor {
 	bool inside = false; // at home at night (not drawn)
 	bool at_job = false; // standing at the job (gunner on the deck)
 	int arrived_day = 1;
+	// Step 3b: researcher skill (0 Novice, 1 Specialist, 2 Expert) and in-game hours spent at the
+	// research tent towards the next level.
+	int skill = 0;
+	float skill_hours = 0.0f;
+	float skill_progress() const { return skill >= SKILL_EXPERT ? 1.0f : clampf(skill_hours / SKILL_HOURS[skill], 0.0f, 1.0f); }
+	float research_speed() const { return RESEARCH_SPEED[skill < 0 ? 0 : (skill > SKILL_EXPERT ? SKILL_EXPERT : skill)]; }
 };
 
 struct MoraleReason {
@@ -189,6 +259,14 @@ struct Structure {
 	float production = 0.0f; // current rate per in-game hour (windmill: kW)
 	float charge = 0.0f; // battery: kWh stored
 	int grid = -1; // power grid id (carriers and consumers), -1 = none
+	// Step 3b: wall tier (walls and wall-mounted MG towers: the tier of the wall under it; 0 others).
+	int tier = 0;
+	// Upgrade in place (walls): target tier (0 = not queued), in-game minutes worked, materials paid.
+	int upgrade_to = 0;
+	float upgrade_min = 0.0f;
+	int upgrade_paid = 0;
+	// Research tent: node being worked on (-1 = none).
+	int research = -1;
 
 	bool alive() const { return kind != Kind::None; }
 	CellPos cell() const { return CellPos{ x, y }; }
@@ -210,10 +288,15 @@ struct GameEvent {
 		SurvivorArrived, // name
 		SurvivorLeft, // name, key = reason
 		SurvivorDied, // name, key = cause
-		Shortage // key = "food" / "water"
+		Shortage, // key = "food" / "water"
+		ResearchStarted, // key = node id
+		ResearchCompleted, // key = node id
+		PointsEarned, // f = rp, g = cp, key = reason
+		ResearcherPromoted // name, a = skill
 	};
 	Type type = DayStarted;
 	int a = 0, b = 0;
+	float f = 0.0f, g = 0.0f;
 	CellPos cell;
 	Kind kind = Kind::None;
 	std::string key;
@@ -229,12 +312,30 @@ struct PlaceCheck {
 	bool valid = false;
 	int cost = 0;
 	std::string reason;
+	std::string required; // research node id when reason is ERR_NOT_RESEARCHED
 };
 
 struct WallPreview {
 	std::vector<CellPos> cells;
 	int cost = 0;
 	bool valid = false;
+	int tier = 1;
+	std::string reason; // "" when valid or nothing to do
+};
+
+// Research node as the UI sees it (get_research_tree).
+struct ResearchView {
+	int node = 0;
+	const char *state = "locked"; // locked / available / queued / active / done
+	float progress = 0.0f; // 0..1
+};
+
+// Active research (one per tent).
+struct ActiveResearch {
+	int node = 0;
+	CellPos tent;
+	float progress = 0.0f; // 0..1
+	float rate = 0.0f; // research-hours per in-game hour
 };
 
 class Game {
@@ -243,9 +344,33 @@ public:
 	// dt: game seconds (already multiplied by time scale). Internally substeps.
 	void step(float dt);
 
-	// Build API
-	WallPreview preview_wall_line(CellPos from, CellPos to) const;
-	int build_wall_line(CellPos from, CellPos to);
+	// Build API. tier: wall tier 1..7; < 1 = best researched, > 7 = 7.
+	WallPreview preview_wall_line(CellPos from, CellPos to, int tier = -1) const;
+	int build_wall_line(CellPos from, CellPos to, int tier = -1);
+	// Upgrade in place (step 3b): existing wall cells on the snapped line (or the connected same-tier
+	// run through `cell`, 8-neighbour, max UPGRADE_SECTION_MAX) with a lower tier than `tier`. Cells
+	// already in the upgrade queue are skipped. Cost = difference of cell costs, paid at order.
+	WallPreview preview_upgrade(CellPos from, CellPos to, int tier = -1) const;
+	int upgrade_walls(CellPos from, CellPos to, int tier = -1);
+	WallPreview preview_upgrade_section(CellPos cell, int tier = -1) const;
+	int upgrade_section(CellPos cell, int tier = -1);
+	// Research API (step 3b).
+	bool queue_research(const std::string &id); // also queues missing prerequisites first
+	bool dequeue_research(const std::string &id); // refunds a started node; queued dependents go too
+	bool research_done(int node) const { return node < 0 || (node < RESEARCH_COUNT && research_done_[node]); }
+	bool research_done(Research r) const { return research_done(static_cast<int>(r)); }
+	// Dev/test helper: marks a node (and its prerequisites) done with its effects, free.
+	void complete_research_now(const std::string &id);
+	std::vector<ResearchView> research_tree() const;
+	std::vector<ActiveResearch> active_research() const;
+	const std::vector<int> &research_queue() const { return research_queue_; }
+	bool research_waiting_rp() const { return research_waiting_rp_; }
+	int researchers() const;
+	int best_wall_tier() const;
+	bool kind_unlocked(Kind k) const { return research_done(research_for_kind(k)); }
+	int upgrading() const { return static_cast<int>(upgrade_queue_.size()); }
+	const std::vector<int> &upgrade_queue() const { return upgrade_queue_; }
+	float rp = 0.0f, cp = 0.0f;
 	PlaceCheck can_place(const std::string &kind, CellPos cell, int rotation) const;
 	bool place(const std::string &kind, CellPos cell, int rotation);
 	bool demolish(CellPos cell);
@@ -267,7 +392,8 @@ public:
 
 	// Step 3a economy API
 	// Category names in priority order; unknown names are dropped, missing ones appended in the
-	// default order (defence > water > food > repair).
+	// default order (defence > water > food > research > repair); a missing "research" goes directly
+	// in front of "repair".
 	void set_job_priority(const std::vector<std::string> &order);
 	std::vector<std::string> job_priority() const;
 	void set_quiet_nights(bool on) { quiet_nights_ = on; }
@@ -288,6 +414,9 @@ public:
 	float food_cap() const;
 	float water_cap() const;
 	int materials_cap() const;
+	// Warehouse capacity multiplier (large_storage research) and one warehouse's materials space.
+	float storage_mult() const { return research_done(Research::LargeStorage) ? LARGE_STORAGE_MULT : 1.0f; }
+	int warehouse_materials() const { return static_cast<int>(static_cast<float>(WAREHOUSE_MATERIALS) * storage_mult()); }
 	int ammo_cap() const;
 	float fuel_cap() const;
 	float food_rate() const { return food_rate_; }
@@ -356,11 +485,16 @@ public:
 	// Bumped when something visible changes, so the renderer can rebuild lazily.
 	uint32_t structures_version = 0; // add/remove
 	uint32_t walls_hp_version = 0; // damage
+	// Wall tier changes in place (finished upgrades): the renderer rebuilds the wall geometry only
+	// (no structure visuals, no friendly field / survivor paths, which structures_version would cost).
+	uint32_t walls_tier_version = 0;
 	uint32_t trees_version = 0;
 	uint32_t power_version = 0;
 	uint32_t survivors_version = 0; // arrivals, departures, deaths, job changes
 	uint32_t flow_rebuilds = 0; // stats (tests/bench)
 
+	// Damage through the normal path (destroyed at 0 HP: rubble, events, crew deaths). Also for tests.
+	void damage_structure(int idx, float dmg);
 	// For tests: force flow-field recompute now.
 	void rebuild_flow();
 	bool is_blocked(int cell) const;
@@ -386,7 +520,6 @@ private:
 	float farmhouse_boost(const Structure &field) const;
 	void pick_survivor_target(Survivor &sv, bool night);
 	void remove_structure(int idx, bool destroyed);
-	void damage_structure(int idx, float dmg);
 	void place_command_post();
 	void ensure_friendly();
 	void rebuild_friendly();
@@ -397,7 +530,20 @@ private:
 	void rebuild_power_nodes();
 	void update_horde(float dt);
 	void update_gates(float dt);
-	void update_repair(float dt);
+	void update_repair(float dt, float game_minutes);
+	// Step 3b research (game_research.cpp)
+	void reset_research();
+	void update_research(float game_hours);
+	void research_dawn();
+	void finish_research(int node);
+	void research_tent_lost(int idx);
+	void add_points(float amount);
+	int resolve_tier(int tier) const;
+	void line_cells(CellPos from, CellPos to, std::vector<CellPos> &out) const;
+	WallPreview upgrade_preview(const std::vector<CellPos> &cand, int tier) const;
+	int order_upgrades(const WallPreview &p);
+	void upgrade_removed(int idx);
+	float mg_yaw_rate() const;
 	bool zombie_near(float px, float py, float radius) const;
 	void spawn_night_horde(int count);
 	void release_horde_groups(float dt);
@@ -421,6 +567,8 @@ private:
 	int repairing_ = 0;
 	float repair_scan_timer_ = 0.0f;
 	std::vector<CellPos> repair_targets_; // picked every REPAIR_SCAN_INTERVAL s
+	std::vector<std::pair<float, CellPos>> repair_cands_; // scratch for the repair scan (reused)
+	mutable std::vector<uint8_t> section_seen_; // scratch for preview_upgrade_section (all 0 between calls)
 	float construction_ = 0.0f; // activity 0..1
 	float power_produced_ = 0.0f;
 	float power_demand_ = 0.0f;
@@ -444,7 +592,16 @@ private:
 
 	// Step 3a economy
 	Rng econ_rng_; // separate stream, so economy rolls do not shift horde spawns
-	JobCat priority_[JOB_CATS] = { JobCat::Defence, JobCat::Water, JobCat::Food, JobCat::Repair };
+	JobCat priority_[JOB_CATS] = { JobCat::Defence, JobCat::Water, JobCat::Food, JobCat::Research, JobCat::Repair };
+	// Step 3b research
+	bool research_done_[RESEARCH_COUNT] = {};
+	bool research_paid_[RESEARCH_COUNT] = {};
+	float research_hours_[RESEARCH_COUNT] = {}; // research-hours done
+	std::vector<int> research_queue_; // node indices, incl. the active ones
+	bool research_waiting_rp_ = false;
+	std::vector<int> upgrade_queue_; // wall structure indices, order of ordering
+	std::vector<CellPos> upgrade_targets_; // picked with the repair targets
+	bool crew_for_upgrades_ = false; // crew slots exist for the upgrade queue (auto repair off)
 	bool jobs_dirty_ = true;
 	int next_survivor_id_ = 1;
 	std::vector<MoraleReason> morale_reasons_;

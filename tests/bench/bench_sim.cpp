@@ -11,6 +11,9 @@
 //     3 batteries, fields, farmhouses, pumps, tents, storage) and 2,000 walkers attacking it;
 //     plus the cost of a job re-assignment and of a build/demolish cycle (structure change:
 //     flow field + power + jobs + survivor paths).
+//   - research + upgrades (step 3b): the economy base with two staffed research tents and the whole
+//     wall ring ordered for an upgrade (cells pre-worked so they finish every few substeps); plus
+//     upgrade_section over a 256-cell run and research_tree()/active_research() (UI queries).
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -176,6 +179,8 @@ void bench_steps(int n, float seconds) {
 // a gate, a generator and six MG nests; 40 survivors.
 void build_economy_base(Game &g) {
 	g.materials = 1000000;
+	g.complete_research_now("battery_banks"); // step 3b: batteries and water pumps are locked at the start
+	g.complete_research_now("groundwater_pumps");
 	const CellPos cp = g.command_post_cell();
 	const int r = 18;
 	const int x0 = cp.x - r, x1 = cp.x + r + 1, y0 = cp.y - r, y1 = cp.y + r + 1;
@@ -297,6 +302,94 @@ void bench_economy(int n, float seconds) {
 	// BENCH_FRIENDLY_END
 }
 
+// BENCH_RESEARCH_BEGIN (step 3b)
+void bench_research(float seconds) {
+	Game g;
+	g.new_game(42);
+	build_economy_base(g);
+	g.complete_research_now("wall_t7");
+	const CellPos cp = g.command_post_cell();
+	for (int k = 0; k < 2; ++k) {
+		bool ok = false;
+		for (int dy = -8; dy <= 8 && !ok; ++dy) {
+			for (int dx = -8; dx <= 8 && !ok; ++dx) {
+				ok = g.place("research_tent", { cp.x + dx * 2 + 1, cp.y + dy * 2 + 1 }, 0);
+			}
+		}
+	}
+	while (g.survivors.size() < 46) {
+		g.add_survivor();
+	}
+	g.ensure_jobs();
+	g.rp = 1.0e6f;
+	for (const char *id : { "mg_drill", "large_storage", "battery_banks", "irrigation", "fast_traverse", "searchlight_optics" }) {
+		g.queue_research(id);
+	}
+	const int r = 18;
+	const int x0 = cp.x - r, x1 = cp.x + r + 1, y0 = cp.y - r, y1 = cp.y + r + 1;
+	int ordered = g.upgrade_walls({ x0, y0 }, { x1, y0 }, 7) + g.upgrade_walls({ x1, y0 }, { x1, y1 }, 7) +
+			g.upgrade_walls({ x1, y1 }, { x0, y1 }, 7) + g.upgrade_walls({ x0, y1 }, { x0, y0 }, 7);
+	for (Structure &s : g.structures) {
+		if (s.upgrade_to > 0) {
+			s.upgrade_min = UPGRADE_MIN_PER_TIER * static_cast<float>(s.upgrade_to) - 1.0f; // ~0.6 s of work left
+		}
+	}
+	g.clock.minutes = 9.0f * 60.0f;
+	const int steps = static_cast<int>(seconds * 30.0f);
+	const uint32_t sv0 = g.structures_version, fr0 = g.friendly_rebuilds, flow0 = g.flow_rebuilds;
+	std::vector<double> times;
+	times.reserve(static_cast<size_t>(steps));
+	for (int s = 0; s < steps; ++s) {
+		const Clock::time_point t0 = Clock::now();
+		g.step(1.0f / 30.0f);
+		times.push_back(ms_since(t0));
+		g.events.clear();
+		g.shots.clear();
+		g.horde.clear();
+	}
+	double sum = 0.0;
+	for (double t : times) {
+		sum += t;
+	}
+	std::printf("research+upgrade step %2zu surv : mean %7.3f  p95 %7.3f  max %7.3f ms | %d researchers, upgrades "
+				"done %d of %d, structures_version +%u, friendly rebuilds %u, flow rebuilds %u\n",
+			g.survivors.size(), sum / static_cast<double>(times.size()), percentile(times, 0.95), percentile(times, 1.0),
+			g.researchers(), ordered - g.upgrading(), ordered, g.structures_version - sv0, g.friendly_rebuilds - fr0,
+			g.flow_rebuilds - flow0);
+
+	// UI queries (get_research_tree / get_state every frame while the panel is open).
+	const int qreps = 20000;
+	size_t sink = 0;
+	Clock::time_point t0 = Clock::now();
+	for (int i = 0; i < qreps; ++i) {
+		sink += g.research_tree().size() + g.active_research().size();
+	}
+	std::printf("research_tree+active_research : %8.4f ms (avg of %d, %zu structures)\n", ms_since(t0) / qreps, qreps,
+			g.structures.size() + sink % 1);
+
+	// upgrade_section preview over a long connected run (capped at 256 cells).
+	Game h;
+	h.new_game(7);
+	h.materials = 1000000;
+	const CellPos hc = h.command_post_cell();
+	// A solid 24x24 block of tier-1 walls north of the command post (8-neighbour BFS worst case).
+	int built = 0;
+	for (int y = hc.y - 40; y < hc.y - 16; ++y) {
+		for (int x = hc.x - 12; x < hc.x + 12; ++x) {
+			built += h.build_wall_line({ x, y }, { x, y }, 1);
+		}
+	}
+	const int sreps = 2000;
+	size_t cells = 0;
+	t0 = Clock::now();
+	for (int i = 0; i < sreps; ++i) {
+		cells += h.preview_upgrade_section({ hc.x, hc.y - 28 }, 2).cells.size();
+	}
+	std::printf("preview_upgrade_section       : %8.4f ms (avg of %d, %zu cells, %d walls built)\n", ms_since(t0) / sreps,
+			sreps, cells / static_cast<size_t>(sreps), built);
+}
+// BENCH_RESEARCH_END
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -313,5 +406,6 @@ int main(int argc, char **argv) {
 	}
 	bench_economy(0, seconds);
 	bench_economy(2000, seconds);
+	bench_research(seconds);
 	return 0;
 }
