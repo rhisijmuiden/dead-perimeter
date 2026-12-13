@@ -199,6 +199,14 @@ private:
 		int stage = 0; // command post: 0 post, 1 building the bunker, 2 bunker (rebuilt on change)
 		Node3D *site_forms = nullptr; // command post stage 1: rising walls, scaled with progress
 		float site_progress = -1.0f;
+		Node3D *site_band = nullptr; // stage 1: formwork + rebar riding on top of the walls
+		Node3D *site_lifts[3] = { nullptr, nullptr, nullptr }; // stage 1: scaffold lifts, shown as the walls rise
+		Node3D *site_deck = nullptr; // stage 1: roof formwork, near the end
+		Node3D *site_post = nullptr; // stage 1: the old post inside the plot (hidden under the roof formwork)
+		// Damage overlays (bunker, barracks): cumulative at < 75 / 50 / 25 % HP. Crane slew uses
+		// head (slewing unit) and spin (phase); bunker mast light uses beacon_mesh.
+		Node3D *damage[3] = { nullptr, nullptr, nullptr };
+		int damage_state = -1;
 	};
 
 	struct Tracer {
@@ -238,12 +246,20 @@ private:
 	MMBatch survivors_mm_; // humanoid mesh with the upright survivor material
 	// Step 3c: bodies (walker mesh lying down, same look data) and blood decals (flat quads).
 	MMBatch bodies_mm_, decals_mm_;
-	Ref<StandardMaterial3D> m_decal_;
-	// Step 3c: supply helicopter placeholder (one, shown while a flight is under way).
+	Ref<ShaderMaterial> m_body_, m_blood_;
+	// Per ring-buffer slot: the key (position, yaw, look / size) and the transform built for it, so a
+	// frame only re-writes cached floats (plus sink / fade) instead of re-sampling the terrain.
+	std::vector<float> body_cache_, decal_cache_;
+	// Step 3c models: vertex-coloured, sRGB vertex colours (same palette as the flat materials).
+	Ref<StandardMaterial3D> m_model_;
+	// Step 3c: supply helicopter (one, shown while a flight is under way), its dust rings and pallet.
 	Node3D *heli_ = nullptr;
 	Node3D *heli_rotor_ = nullptr, *heli_tail_rotor_ = nullptr;
 	MeshInstance3D *heli_crate_ = nullptr;
-	float heli_spin_ = 0.0f;
+	MeshInstance3D *heli_beacon_ = nullptr;
+	MeshInstance3D *heli_dust_[2] = { nullptr, nullptr };
+	Ref<StandardMaterial3D> m_dust_[2];
+	float heli_spin_ = 0.0f, heli_dust_t_ = 0.0f;
 	std::vector<StructVisual> visuals_;
 	std::vector<Tracer> tracers_;
 	std::vector<float> walk_prev_, walk_rate_; // per horde slot: last phase, smoothed phase rate
@@ -310,13 +326,16 @@ private:
 	void update_survivors(float real_dt);
 	void update_tracers(float real_dt);
 	void update_lighting();
-	// Step 3c placeholders (dp_world_render.cpp, end of file; DesignPiet replaces the looks).
+	// Step 3c models (dp_world_render.cpp, end of file).
 	void make_command_post_visual(StructVisual &v, Node3D *root, const dp::Structure &s);
 	void make_barracks_visual(StructVisual &v, Node3D *root, const dp::Structure &s);
 	void build_supply_heli();
 	void update_supply_heli(float real_dt);
 	void build_bodies();
 	void update_bodies();
+	void update_hq_visual(StructVisual &v, const dp::Structure &s, float real_dt, bool night);
+	void add_damage_overlays(StructVisual &v, Node3D *root, float hx, float hz, float h, uint32_t seed, const Color &debris);
+	void update_damage(StructVisual &v, const dp::Structure &s);
 };
 
 } // namespace godot
