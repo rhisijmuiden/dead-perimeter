@@ -37,8 +37,15 @@ inline Vec2 cell_center(int cx, int cy) {
 inline float yaw_of(float dx, float dy) { return std::atan2(-dx, -dy); }
 inline Vec2 yaw_dir(float yaw) { return Vec2{ -std::sin(yaw), -std::cos(yaw) }; }
 
-// Wraps an angle to (-PI, PI].
+// Wraps an angle to (-PI, PI]. Far-out or non-finite input is folded first, so the loop below
+// always ends (subtracting 2*PI from a huge float changes nothing and would spin forever).
 inline float wrap_angle(float a) {
+	if (!(std::fabs(a) <= 64.0f * PI)) {
+		if (!std::isfinite(a)) {
+			return 0.0f;
+		}
+		a = std::fmod(a, 2.0f * PI);
+	}
 	while (a > PI) {
 		a -= 2.0f * PI;
 	}
@@ -49,8 +56,13 @@ inline float wrap_angle(float a) {
 }
 
 // Rotation index 0..7 (45 deg steps, 0 = north = -Z, clockwise seen from above) to yaw.
-inline float rotation_to_yaw(int rotation) { return wrap_angle(-static_cast<float>(rotation) * PI / 4.0f); }
+// Any int is accepted and taken modulo 8.
+inline int normalize_rotation(int rotation) { return ((rotation % 8) + 8) % 8; }
+inline float rotation_to_yaw(int rotation) {
+	return wrap_angle(-static_cast<float>(normalize_rotation(rotation)) * PI / 4.0f);
+}
 
-inline float clampf(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
+// NaN maps to `lo`, so a clamped value is always safe to turn into an index.
+inline float clampf(float v, float lo, float hi) { return v >= lo ? (v > hi ? hi : v) : lo; }
 
 } // namespace dp

@@ -217,7 +217,7 @@ int Game::add_structure(Kind k, CellPos c, int rotation) {
 	s.kind = k;
 	s.x = c.x;
 	s.y = c.y;
-	s.rotation = ((rotation % 8) + 8) % 8;
+	s.rotation = normalize_rotation(rotation);
 	s.max_hp = kind_info(k).hp;
 	s.hp = s.max_hp;
 	if (k == Kind::MgNest) {
@@ -306,7 +306,15 @@ void Game::damage_structure(int idx, float dmg) {
 
 WallPreview Game::preview_wall_line(CellPos from, CellPos to) const {
 	WallPreview p;
-	int dx = to.x - from.x, dy = to.y - from.y;
+	// Cells come straight from script (any int32). Do the delta in 64 bit and clamp it to a span
+	// longer than any line on the map, so the snapping maths below cannot overflow; the walk stops
+	// at the first off-map cell anyway, so clamping never changes the result.
+	auto delta = [](int a, int b) {
+		const int64_t lim = 2 * static_cast<int64_t>(MAP_W + MAP_H);
+		const int64_t d = static_cast<int64_t>(b) - static_cast<int64_t>(a);
+		return static_cast<int>(d < -lim ? -lim : (d > lim ? lim : d));
+	};
+	const int dx = delta(from.x, to.x), dy = delta(from.y, to.y);
 	const int adx = std::abs(dx), ady = std::abs(dy);
 	int n, sx = 0, sy = 0;
 	// Snap to straight or 45 degrees.
@@ -427,7 +435,7 @@ bool Game::place(const std::string &kind_name, CellPos cell, int rotation) {
 		} else if (wall(1, -1) || wall(-1, 1)) {
 			s.gate_yaw = yaw_of(1.0f, -1.0f);
 		} else {
-			s.gate_yaw = rotation_to_yaw(rotation);
+			s.gate_yaw = rotation_to_yaw(s.rotation);
 		}
 	}
 	if (!clock.is_night()) {
@@ -469,7 +477,7 @@ bool Game::rotate_structure(CellPos cell, int rotation) {
 		return false;
 	}
 	Structure &s = structures[static_cast<size_t>(i)];
-	s.rotation = ((rotation % 8) + 8) % 8;
+	s.rotation = normalize_rotation(rotation);
 	s.mg.yaw_center = rotation_to_yaw(s.rotation);
 	s.mg.target = -1;
 	s.mg.retarget_timer = 0.0f;
@@ -999,12 +1007,13 @@ void Game::on_dawn() {
 // ---------------------------------------------------------------- step
 
 void Game::step(float dt) {
-	if (game_over || dt <= 0.0f) {
+	if (game_over || !(dt > 0.0f)) { // also rejects NaN
 		return;
 	}
-	// Substep so x3 speed stays stable.
+	// Substep so x3 speed stays stable. The substep count is capped (MAX_STEP_SUBSTEPS, a full
+	// day/night cycle): for a huge dt, `dt -= s` stops changing dt in float and would never end.
 	const float max_dt = 1.0f / 30.0f;
-	while (dt > 0.0f && !game_over) {
+	for (int k = 0; k < MAX_STEP_SUBSTEPS && dt > 0.0f && !game_over; ++k) {
 		const float s = std::min(dt, max_dt);
 		substep(s);
 		dt -= s;

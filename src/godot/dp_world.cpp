@@ -4,6 +4,7 @@
 #include <godot_cpp/variant/packed_vector2_array.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 
@@ -12,6 +13,9 @@
 namespace godot {
 
 namespace {
+
+constexpr double DEBUG_ADVANCE_MAX_S = 720.0; // one day/night cycle at x1
+constexpr int DEBUG_SPAWN_MAX = 20000; // per call
 
 dp::CellPos to_cell(const Vector2i &v) { return dp::CellPos{ v.x, v.y }; }
 Vector2i to_v2i(const dp::CellPos &c) { return Vector2i(c.x, c.y); }
@@ -43,9 +47,13 @@ void DPWorld::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_time_scale", "scale"), &DPWorld::set_time_scale);
 	ClassDB::bind_method(D_METHOD("skip_to_night"), &DPWorld::skip_to_night);
 	ClassDB::bind_method(D_METHOD("get_state"), &DPWorld::get_state);
+#ifdef DEBUG_ENABLED
+	// Dev helpers: only in debug builds (editor, template_debug, smoke test); a release export has no
+	// way to fast-forward the sim or spawn zombies from script.
 	ClassDB::bind_method(D_METHOD("debug_advance", "seconds"), &DPWorld::debug_advance);
 	ClassDB::bind_method(D_METHOD("debug_spawn_zombies", "count", "min_radius", "max_radius"), &DPWorld::debug_spawn_zombies);
 	ClassDB::bind_method(D_METHOD("debug_render_stats"), &DPWorld::debug_render_stats);
+#endif
 	ClassDB::bind_static_method("DPWorld", D_METHOD("get_version"), &DPWorld::get_version);
 
 	ADD_SIGNAL(MethodInfo("day_started", PropertyInfo(Variant::INT, "day")));
@@ -78,9 +86,11 @@ void DPWorld::_process(double delta) {
 }
 
 void DPWorld::debug_advance(double seconds) {
-	if (!started_) {
+	if (!started_ || !(seconds > 0.0)) { // also rejects NaN
 		return;
 	}
+	// Capped (one full day/night cycle per call): a huge value would freeze the game in this loop.
+	seconds = std::min(seconds, DEBUG_ADVANCE_MAX_S);
 	// Step in frame-sized chunks so events and visuals behave like normal play.
 	const double frame = 1.0 / 30.0;
 	while (seconds > 0.0 && !game_.game_over) {
@@ -96,6 +106,11 @@ int DPWorld::debug_spawn_zombies(int count, double min_radius, double max_radius
 	if (!started_ || count <= 0) {
 		return 0;
 	}
+	// Capped per call, and radii sanitised (NaN/inf/negative) so positions stay on the map.
+	count = std::min(count, DEBUG_SPAWN_MAX);
+	auto radius = [](double r) { return std::isfinite(r) ? std::clamp(r, 0.0, 400.0) : 0.0; };
+	min_radius = radius(min_radius);
+	max_radius = std::max(min_radius, radius(max_radius));
 	if (game_.flow.empty()) {
 		game_.rebuild_flow();
 	}
@@ -165,6 +180,11 @@ void DPWorld::drain_events() {
 		tracers_.push_back(t);
 	}
 	game_.shots.clear();
+	// update_tracers() keeps the newest 256; this bound only matters for debug_advance(), which
+	// drains many sim frames before one visual sync.
+	if (tracers_.size() > 1024) {
+		tracers_.erase(tracers_.begin(), tracers_.end() - 256);
+	}
 
 	// Copy first: handlers may call back into the world.
 	std::vector<dp::GameEvent> evs;
@@ -208,9 +228,15 @@ float DPWorld::ground(float x, float y) const {
 Vector3 DPWorld::world_pos(float x, float y, float lift) const { return Vector3(x, ground(x, y) + lift, y); }
 
 Vector2i DPWorld::world_to_cell(const Vector3 &pos) const {
-	const int cx = static_cast<int>(std::floor(pos.x / dp::CELL));
-	const int cy = static_cast<int>(std::floor(pos.z / dp::CELL));
-	if (!started_ || !game_.terrain.in_bounds(cx, cy)) {
+	const float fx = std::floor(pos.x / dp::CELL), fz = std::floor(pos.z / dp::CELL);
+	// Range-check in float first: a ray hit near the horizon can be huge or inf, and converting
+	// that to int is undefined behaviour.
+	if (!started_ || !(fx >= 0.0f && fz >= 0.0f && fx < static_cast<float>(game_.terrain.w) &&
+							fz < static_cast<float>(game_.terrain.h))) {
+		return Vector2i(-1, -1);
+	}
+	const int cx = static_cast<int>(fx), cy = static_cast<int>(fz);
+	if (!game_.terrain.in_bounds(cx, cy)) {
 		return Vector2i(-1, -1);
 	}
 	return Vector2i(cx, cy);
@@ -368,7 +394,7 @@ Dictionary DPWorld::get_mg_arc_preview(const Vector2i &cell, int rotation) const
 	return arc_dict(cell.x, cell.y, ((rotation % 8) + 8) % 8);
 }
 
-void DPWorld::set_time_scale(double scale) { time_scale_ = scale < 0.0 ? 0.0 : (scale > 3.0 ? 3.0 : scale); }
+void DPWorld::set_time_scale(double scale) { time_scale_ = scale > 0.0 ? (scale > 3.0 ? 3.0 : scale) : 0.0; } // NaN -> 0
 
 void DPWorld::skip_to_night() { game_.skip_to_night(); }
 

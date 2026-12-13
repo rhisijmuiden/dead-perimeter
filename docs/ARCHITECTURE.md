@@ -184,6 +184,13 @@ Prototype numbers requested by ProjectPiet; these replace the values in "Gamepla
   Idle MG muzzle lights are hidden instead of energy 0.
 - **Dev helpers** (for `game/dev/`, not for UI): `debug_spawn_zombies(count, min_radius, max_radius) -> int`,
   `debug_render_stats() -> Dictionary`.
+- **Dev helpers are debug-build only** (SecPiet): `debug_advance`, `debug_spawn_zombies` and `debug_render_stats`
+  are bound only when `DEBUG_ENABLED` (editor, `template_debug`); a release export does not have them, so check
+  `has_method()` from any script that might run there. `debug_advance` runs at most 720 game seconds per call,
+  `debug_spawn_zombies` at most 20 000 per call (radii clamped to 0–400 m). `game/tools/` is excluded from the
+  export like `dev/` and `scripts/dev/`.
+- **Hostile input** (SecPiet): every cell, rotation and kind argument is safe for any value. Rotations are taken
+  modulo 8 everywhere; `set_time_scale(NaN)` pauses; `Game::step()` runs at most one day/night cycle per call.
 
 ## Contract changes (UI round 2: MG rotation, command post HP, world look)
 

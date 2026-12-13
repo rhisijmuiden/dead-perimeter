@@ -45,6 +45,8 @@ constexpr int HORDE_GROUPS_MAX = 6;
 constexpr float HORDE_ARC = 160.0f * DEG; // angular spread of the group centres
 constexpr float HORDE_RELEASE_SPREAD = 45.0f; // seconds between the first and the last group
 constexpr float HORDE_GROUP_RADIUS = 10.0f; // metres around a group centre
+// Most 1/30 s substeps one Game::step() call runs (= 720 s, one full day/night cycle at x1).
+constexpr int MAX_STEP_SUBSTEPS = 30 * 720;
 
 struct KindInfo {
 	int cost;

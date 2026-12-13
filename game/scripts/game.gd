@@ -49,7 +49,9 @@ func _ready() -> void:
 
 
 func _create_world() -> Node3D:
-	if ClassDB.class_exists("DPWorld") and not "--dp-stub" in OS.get_cmdline_user_args():
+	# The stub lives in scripts/dev/ (not exported), so --dp-stub only works in debug builds.
+	var want_stub := OS.is_debug_build() and "--dp-stub" in OS.get_cmdline_user_args()
+	if ClassDB.class_exists("DPWorld") and not want_stub:
 		return ClassDB.instantiate("DPWorld")
 	push_warning("DPWorld extension not loaded; using the GDScript dev stub.")
 	return (load(STUB) as GDScript).new()
