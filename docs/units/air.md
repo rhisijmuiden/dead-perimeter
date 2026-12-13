@@ -226,19 +226,31 @@ Drones are the quiet side of the air wing. They are what the player uses when th
 - 2 jets to start, +1 per extra jet hangar (max 4). Jets are bought with CP once, then each sortie costs **fuel + bombs** instead of CP.
 - Strikes are **faster** (shorter countdown) and **cheaper** than calling High Command, but the air base itself is a huge noise and light source and must be walled in like a second fortress.
 
-### 5.3 Fixed-wing gunship "Spectre" (High Command support, optional / very late)
-*Reference: AC-130 class.*
+### 5.3 Heavy gunship "Spectre": the flying monster
+*Reference: AC-130 gunship. Confirmed by Reinder (2026-12-13) as the big late-game air unit.*
+
+The biggest, loudest machine in the game. It arrives, banks into a left-hand orbit over a chosen area and keeps firing until it runs out of ammo or the orbit time ends.
 
 | | |
 |---|---|
-| Role | Night-long orbit over one area, continuous fire on everything that moves near your walls |
-| Weapons | 25 mm, 40 mm and 105 mm guns |
-| Noise | Very high, sustained (circles for the whole night) |
-| Unlock | Rank 5 General + own air base *or* a big High Command objective reward |
-| Cost | Very high, once per X nights |
-| Strengths | Turns a losing night into a held night |
-| Weaknesses | The whole night's noise draws a giant horde for the *next* night |
-| Visual notes | Big four-engine shape circling in the dark, flashes from the side guns, tracer lines down to the ground, thermal camera view option. |
+| Role | Orbit over one area and shred everything in it: hold a breached wall, cover an outpost, or wipe out a roaming horde out on the map |
+| Weapons (all on the left side, firing down into the orbit centre) | **105 mm howitzer**: slow, huge blast, flattens dense horde cores, knocks down trees and houses · **40 mm Bofors autocannon**: rapid exploding shells, the main horde shredder · **25 mm Gatling**: constant stream for stragglers and close to own walls |
+| Orbit | Area chosen on the map (radius about a city block). Orbit time ~1 in-game night segment, or until ammo is gone. Guns aim along the barrels at the orbit centre |
+| Noise | Very high and sustained: everything in a wide circle walks towards the orbit for as long as it lasts |
+| Unlock, step 1 | **High Command call-in**: rank 5 General + Airstrike uplink. Costs CP per call, long cooldown (e.g. 1 per 3 nights) |
+| Unlock, step 2 | **Stationed at your own air base**: research "Gunship hangar" after Runway and control tower. Buy the aircraft once with CP; after that each sortie costs fuel + ammo, with a much shorter cooldown (rearm and refuel time) |
+| Limits | 1 gunship per air base. Needs a long runway and its own large hangar |
+| Friendly fire | 105 mm has a minimum safe distance from own walls and troops; 40 mm and 25 mm can fire close to the walls |
+| Strengths | Turns a losing night into a held night; the best tool for wiping a roaming mega-horde off the map before it ever reaches you |
+| Weaknesses | The noise pulls hordes from far around into the orbit (which is great out on the map, risky over your base); expensive; useless without a spotter (drone, recon team, radar, watchtower) for targets outside the base |
+
+**Combo with artillery (horde hunting):**
+1. A Kestrel drone or recon team spots a roaming horde.
+2. Artillery opens with HE / incendiary to break it up and slow it down.
+3. The Spectre takes over the orbit: its noise keeps the horde together *in the kill zone* instead of spreading out, while the 105 mm and Bofors work through it.
+4. Option: a Wren leads the stragglers back into the orbit; a Wasp drops the bridge they would escape over.
+
+**Visual notes:** big grey four-engine propeller aircraft, high and dark, circling slowly. From the side: muzzle flashes along the fuselage, the 105 mm with a heavy thump and recoil, Bofors in fast double bangs, the Gatling as a solid red tracer line down to the ground. On the ground: a ring of explosions, burning trees, black smoke, wrecked houses. Optional thermal camera view (white-hot / black-hot) with crosshairs and the three gun picks, but firing stays automatic: you pick the area, the crew does the rest (no micromanagement).
 
 ### 5.4 Cargo aircraft (delivery only, not a unit)
 - High Command uses a cargo plane for **parachute airdrops** (GDD §7.2). Visual only: high silhouette, crates under parachutes. With your own runway it can **land**, giving bigger, cheaper deliveries.
@@ -258,14 +270,15 @@ Drones are the quiet side of the air wing. They are what the player uses when th
 | Laser designation | Precision strikes, Kestrel designator |
 | Armed drones | Wasp, Harrier-UAV (rank 5) |
 | Airstrike uplink | Fast Air strikes (rank 5) |
-| Runway and control tower | Own air base, jets, landing cargo planes, Spectre |
+| Runway and control tower | Own air base, jets, landing cargo planes |
+| Gunship hangar | Spectre stationed at your own air base |
 
 | Rank | Air items in the catalogue |
 |---|---|
 | 2 Captain | Gnat recon drones |
 | 3 Major | Wren scout, Mule transport |
 | 4 Colonel | Hornet attack heli, Ox heavy lift, Kestrel recon drone |
-| 5 General | Wasp strike drones, Harrier-UAV, Fast Air strikes, Spectre (with air base) |
+| 5 General | Wasp strike drones, Harrier-UAV, Fast Air strikes, Spectre call-in from High Command |
 
 ## 7. Counterplay and fun moments (design hooks)
 
@@ -273,10 +286,11 @@ Drones are the quiet side of the air wing. They are what the player uses when th
 - **Hot LZ**: a Mule rescues a survivor family from a rooftop while the Hornet keeps the street clear; the noise means the next night will be worse. Worth it?
 - **Silent war**: a base that only uses drones stays quiet; a base that flies helicopters every hour pays with bigger nights.
 - **Crash site**: a downed Hornet pilot holds out in a petrol station; send the Mule, or write the pilot off.
+- **Monster in the sky**: drone spots a 4,000 horde drifting towards your farms; artillery breaks it up, the Spectre circles and its noise keeps the horde in the kill zone until nothing moves.
 - **Scorched earth**: incendiary airstrike on a forest the horde walks through; fires burn out over time and leave a black, smoking scar (matches the visual detail rules).
 
 ## 8. Open points for later balance
 
 - Exact CP prices, fuel use and cooldowns (needs the economy pass from the power/economy branch).
 - Pad limits per base size in tiles.
-- Whether the Spectre stays in or is too strong for the "walls win the night" pillar.
+- Spectre orbit time, ammo per sortie and cooldowns, so it stays a big moment and not an every-night button.
