@@ -313,7 +313,7 @@ Every setting can be changed on the *New Game* screen; presets (Relaxed, Standar
 | Starting rank | Lieutenant … General |
 | Map size and seed | Small / Medium / Large / Huge, seed field |
 | Ironman | One save, no reloading |
-- Save anywhere; autosave each dawn.
+- Save and load anywhere; autosave each dawn. Optional **Ironman** toggle at new game: one save, no reloading (decided 2026-12-13).
 
 ## 12. Technology
 
@@ -336,6 +336,6 @@ Every setting can be changed on the *New Game* screen; presets (Relaxed, Standar
 3. **Expand and atmosphere:** farms/water/storage, windmills + grid, research tree, units, vehicles, fire and explosions, EN + NL.
 4. **Release and updater:** Windows installer, Info screen, update from GitHub Releases, Production/Test channel.
 
-## 14. Open questions for Reinder
+## 14. Open questions
 
-- Permadeath per save, or allow loading? Proposal: normal saving, optional "Ironman" toggle.
+None. All questions from v0.2 were answered on 2026-12-13 and folded into the sections above.
