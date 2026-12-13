@@ -82,7 +82,7 @@ Friendly fire (GDD decision): only **heavy artillery (7)** and **rocket artiller
 - **Mobile:** the launcher is a vehicle. Park it next to your artillery at the base, or drive it to a **firing position** anywhere on the map (an outpost, a hill near a bridge, a captured site) to reach further. A parked launcher outside the walls is vulnerable and loud, so give it an escort or park it behind razor wire. A resupply truck follows it or it drives back to reload.
 - **Two fire modes** (decided by Reinder 2026-12-13):
   - **Area salvo:** all 12 rockets with unguided warheads saturate a large area. Wide spread, can hit your own buildings.
-  - **Precision strike:** 1–6 GPS-guided rockets on an exact point: a horde's head, a bridge, a single building, a wrecked convoy. Small spread, so it can also hit targets closer to your own walls without friendly fire (still ≥ 1,000 m). Costs more ammo per rocket, needs a spotter that can lase or mark the target (drone, recon team or observation post).
+  - **Precision strike:** 1–6 GPS-guided rockets on an exact point: a horde's head, a bridge, a single building, a wrecked convoy. Small spread, so it can also hit targets closer to your own walls without friendly fire (still ≥ 1,000 m). Costs more ammo per rocket, needs a spotter that can laser-designate or mark the target (sniper/recon team with Laser designation, drone or observation post).
 - **Danger:** louder than anything except a jet airstrike. Firing one at night will be remembered by every horde on the map.
 - **Visual:** launcher box raises and turns, rockets ripple out with long white-grey smoke trails that hang in the sky for half a minute; impact is a carpet of flashes walking across the target area.
 
@@ -94,15 +94,39 @@ Ammo comes out of the **Ammo** resource (armoury, ammo workshop, High Command dr
 |---|---|---|---|---|
 | **HE (high explosive)** | Blast + fragments, craters | Dense hordes, buildings, vehicles | — | Standard |
 | **HE airburst** (proximity fuze) | Bursts above the ground, big fragment cone | Large hordes on open ground, more kills per shell, fewer craters | +25% | Improved fuzes |
-| **Incendiary** | Sets the area on fire for 30–90 s; burning dead keep walking and can spread fire | Forest edges, wheat fields, kill zones with burnable barriers | +50% | Incendiary and smoke shells |
-| **Smoke** | Thick white smoke screen that drifts with the wind | Covering a rescue, an outpost retreat, or blocking line of sight of searchlights (the dead react to light) | +10% | Incendiary and smoke shells |
-| **Illumination** (flare under parachute) | Lights an area for 60 s, drifts and swings | Night: lets MGs and snipers see far out. **Bright light attracts the dead**: also usable as a lure | +10% | Mortar pit (mortars), Howitzer (others) |
+| **Incendiary** | Sets the area on fire for 30–90 s; burning dead keep walking and can spread fire | Forest edges, wheat fields, kill zones with burnable barriers | +50% | Incendiary mortar rounds (mortars), Incendiary shells (howitzers+) |
+| **Illumination, mortar** (flare under parachute) | Lights a small area (~150 m) for 45 s, drifts and swings | Night: MGs and snipers see far out and fire on what walks in the light. **Bright light attracts the dead**: also a lure | +10% | Illumination rounds |
+| **Illumination, artillery** (large long-burning flare) | Lights a big area (~400 m) for 2–3 min, slow descent | Lighting a whole kill zone for a night assault, or pulling a horde away from the base and keeping it there | +20% | Long-burn illumination |
 | **Precision-guided** (GPS shell) | One shell, very accurate, small spread | Destroying a **bridge** to cut a river crossing, or a single target near your own walls | +300% | Drone spotting, rank General |
 
 Notes:
-- Illumination and smoke are cheap but **change behaviour**: illumination pulls the dead towards the light, smoke blocks the light. That turns the ammo choice into a tactical decision, not just damage.
+- **Illumination has two uses** (Reinder 2026-12-13): (1) **light up** an area in front of the wall so MG nests, towers and snipers can see and engage; (2) **lure**: fire flares far from the base and the dead walk to the light. Every flare is a choice: light near your guns helps you shoot but also pulls the horde closer. Helicopter flares are in the air units doc.
+- **Smoke dropped** (Reinder 2026-12-13): the dead don't use sight like soldiers, so smoke has little use. Not in the game for now.
 - **Scatterable mines are not artillery ammo** (Reinder 2026-12-13): minefields are laid only from the air (aircraft/helicopter mine drops), see the air units doc. Artillery can still fire on a horde that a minefield has slowed down.
 - Demolishing a bridge with precision shells is permanent (until you rebuild it with engineers). It is the strongest use of rivers as chokepoints.
+
+## 4.1 Research nodes (Recon & Artillery branch)
+
+Proposed extension of the GDD §10 *Recon & Artillery* line. Each node unlocks a building, ammo type or ability; the guns themselves still come from High Command by rank.
+
+| Node | Unlocks | Needs |
+|---|---|---|
+| Mortar pit | Build the 81 mm mortar pit (sandbag → timber → concrete upgrades) | Recon teams |
+| Illumination rounds | Mortar flares: light up or lure | Mortar pit |
+| Incendiary mortar rounds | Incendiary for 60/81/120 mm mortars | Mortar pit |
+| Improved fuzes | HE airburst for all guns | Mortar pit |
+| Radio mast | Longer spotter-to-gun link range | Mortar pit |
+| Howitzer emplacement | 105/155 mm positions, Fire Direction Centre | Radio mast |
+| Incendiary shells | Incendiary for howitzers and heavier | Howitzer emplacement + Incendiary mortar rounds |
+| Long-burn illumination | Big 2–3 min artillery flares | Howitzer emplacement + Illumination rounds |
+| Observation posts | Fixed spotter buildings outside the walls | Howitzer emplacement |
+| Night vision optics | Recon teams and observation posts spot at night without flares (infantry thread covers infantry/sniper night vision) | Observation posts |
+| Laser designation | Snipers and recon teams can **laser-tag** a target from a distance; MLRS precision rockets home on the spot | Observation posts + MLRS available (rank General) |
+| Heavy artillery emplacement | 203 mm casemate | Long-burn illumination + Fire Direction Centre upgrade |
+| Drone spotting | Drones as spotters + target marking | Drone Operator Room |
+| Noise-dampening gun pits | Lower gun noise for all fixed artillery | Heavy artillery emplacement |
+
+**Laser designation in play:** a sniper team in bivouac selects "Designate", clicks a target (the head of a horde column, a bridge pier), and the target shows in the Call fire panel as *Laser-marked*. An MLRS precision strike on a laser-marked target has almost no spread and works even when the target moves. The sniper team must keep line of sight until impact; if they are found, the mark is lost.
 
 ## 5. Spotting and fire control
 
@@ -111,7 +135,7 @@ A fire mission needs a **spotter** that sees the target, plus a **communication 
 | Spotter | Range of vision | Accuracy bonus | Notes |
 |---|---|---|---|
 | Watchtower | 400 m | 0 | Static, inside or on the wall |
-| Recon team / sniper bivouac | 600 m around the bivouac | +10% | Hidden; if a barrage lands too close it may be discovered |
+| Recon team / sniper bivouac | 600 m around the bivouac | +10% | Hidden; if a barrage lands too close it may be discovered. With Laser designation: marks targets for MLRS precision |
 | Observation post | 800 m | +15% | Fixed building outside the walls |
 | Outpost radar (dead-scan) | Radar range | 0 | Sees the horde as a blob: size and direction, lower accuracy |
 | Scout helicopter | 700 m around the heli | +10% | Noise drags the horde along, so the target moves |
@@ -171,7 +195,7 @@ Two noise sources per shot (gun and impact) is the core trick: artillery can pul
 - **Trees:** shells snap trunks, throw branches, knock trees over in the direction of the blast. Repeated barrages turn a forest edge into stumps and splinters.
 - **Fire:** incendiary and HE in dry fields or forest start fires that spread with the wind, give **thick black smoke**, then burn out over time and leave a smouldering, smoking scorched area (GDD §2.2).
 - **Buildings and vehicles on the map:** walls collapse, roofs cave in, wrecked cars burn and then smoke.
-- **Weather:** rain reduces fire spread; wind blows smoke and illumination flares; fog lowers spotter range.
+- **Weather:** rain reduces fire spread; wind blows smoke and drifts illumination flares; fog lowers spotter range.
 - **Sound:** distant outgoing thump, a delay, then the impact rumble. The delay grows with distance (sound travels ~340 m/s), which sells the scale.
 
 ## 9. Progression summary
