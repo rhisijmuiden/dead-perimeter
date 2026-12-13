@@ -251,7 +251,7 @@ Plus two **progress currencies**, not stored in warehouses: **Command Points** (
 
 Every wall, tower and upgrade comes from the research tree.
 
-- **Research Points (RP)** are earned alongside Command Points: defending the base, kills, surviving nights, objectives. Nodes cost RP.
+- **Research Points (RP)** are earned from the same actions as Command Points, both at once (decided 2026-12-13): defending the base, kills, surviving nights, objectives. Nodes cost RP.
 - **Researchers** turn RP into finished research. You start with 1–2. Assign a building (e.g. an **army tent designated "Research"**, later a field lab) and set how many survivors work there. More researchers = faster progress.
 - Researchers have a **skill level** (Novice → Specialist → Expert). Smarter researchers work faster; skill grows over time, and High Command can send scientists as a requisition.
 - One node in progress at a time per research building; a queue so you don't have to babysit it.
@@ -331,7 +331,6 @@ Every setting can be changed on the *New Game* screen; presets (Relaxed, Standar
 
 ## 14. Open questions for Reinder
 
-- Command Points and Research Points from the same actions (simple), or separate sources? Proposal: same actions, both earned at once.
 - Helicopters following roads/rivers automatically (less micromanagement) or flying straight to the target? Proposal: straight, with an optional "quiet route" toggle.
 - Should the coal plant be a single scripted mid-game goal, or one of several capturable sites (also a military depot, a hospital)? Proposal: several sites, coal plant is the biggest.
 - Permadeath per save, or allow loading? Proposal: normal saving, optional "Ironman" toggle.
