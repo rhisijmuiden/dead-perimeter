@@ -72,6 +72,14 @@ void Horde::build_hash(int grid_w, int grid_h, float cell_size) {
 	hash_cell = cell_size;
 	const size_t nb = static_cast<size_t>(grid_w * grid_h);
 	const size_t n = x.size();
+	if (alive_count == 0 && bucket_start.size() == nb + 1 && bucket_start[nb] == 0) {
+		// Nobody alive and the last build was empty too (all offsets 0): nothing to redo. Saves the
+		// full-map clear + prefix sum on quiet days.
+		bucket_items.clear();
+		hash_valid_ = true;
+		hash_slack_ = 0.0f;
+		return;
+	}
 	bucket_start.assign(nb + 1, 0);
 	bucket_items.resize(static_cast<size_t>(alive_count));
 	item_bucket_.resize(n);
