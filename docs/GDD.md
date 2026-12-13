@@ -1,6 +1,6 @@
 # Dead Perimeter — Game Design Document
 
-Version 0.1 (draft for review) · 2026-12-13
+Version 0.2 (draft for review) · 2026-12-13
 
 ## 1. Pitch
 
@@ -29,7 +29,15 @@ This also explains where tanks come from: you don't build them, High Command del
 
 - 3D world with a fixed-pitch angled top-down camera (~50–55°), isometric feel. Pan with WASD/edge-scroll, zoom, rotate in 90° steps.
 - Detailed, grimy, modern-military look. Day/night cycle with real lighting: searchlights, muzzle flash, fire, explosions and smoke are the visual showpiece.
-- Large map (target 4×4 km for a standard map), generated from a seed with hand-placed points of interest (towns, farmsteads, coal plant, coal mine, military depot).
+- Large map (target 4×4 km for a standard map), fully **randomly generated** from a seed (see §2.1).
+
+### 2.1 The map and terrain
+
+- Every new game generates a new map: hills, forests, fields, **rivers and lakes**, roads, villages with houses, farmsteads, **petrol stations**, and points of interest (coal plant, coal mine, military depot, hospital).
+- **You choose where to build your base.** There is no fixed start spot: you arrive by convoy and pick a location.
+- **The dead cannot swim.** Water is a natural wall. A river with one bridge makes that bridge your only entry point: build a defence line with a fence and a big gate at your end of the bridge. Hills slow the dead down and give towers extra range.
+- **Buildings on the map** (houses, barns, petrol stations) can be scavenged, demolished for materials, or taken over and fortified.
+- **Petrol stations** hold diesel and petrol: claim one and set up a **fuel run**: a truck drives back and forth automatically until it is empty.
 
 ## 3. Core loop
 
@@ -48,7 +56,8 @@ A day lasts ~12 real minutes (8 day, 4 night) at normal speed; speed controls ×
 - **Hordes**: wanderers and small groups by day (sometimes a real daytime horde), the big attacks at night.
 - **Roaming mega-hordes**: large hordes (500–5,000) live on the map and drift slowly between areas. They are visible only when spotted (see §7.1). Too much noise, an explosion or artillery fire close by can pull one towards your base. Every few nights a "migration" horde crosses the map.
 - **Escalation**: hordes keep growing over time. How fast is set by the **rush timer** at the start of a game (§11).
-- Pathing: flow-field towards the nearest noise source / weakest wall section. Built for thousands of agents (see §12).
+- **Senses:** the dead react to **sound and bright light only**. They follow a noise source as long as it lasts: a helicopter taking off pulls everything below its flight path along with it. Searchlights help your guns but are visible from far away.
+- Pathing: flow-field towards the nearest noise or light source / weakest wall section. Built for thousands of agents (see §12).
 
 ### 4.1 Noise system
 
@@ -61,6 +70,9 @@ Every source emits noise with a radius and a strength. The base has a **Noise Le
 | Windmill | low |
 | Gunfire (MG nest) | high, while firing |
 | Explosions | very high, spike |
+| Helicopter | very high, moving: the dead follow it |
+| Jet airstrike | extreme, short |
+| Searchlights / floodlights | no sound, but light attracts at night |
 | Vehicles | medium while moving |
 | Workshop / construction | medium, daytime |
 
@@ -98,7 +110,14 @@ All weapons are real-world inspired, generic names, no brands.
 | 3 | Heavy MG nest, mortar pit, flamethrower bunker | Fire spreads, burn zones |
 | 4 | Claymore fields, autocannon emplacement | Loud, very effective |
 
-Defences need **ammo** (from storage via supply lines, no hauling clicks) and some need **power**. Searchlights double hit chance at night.
+Defences need **ammo** (delivered by High Command, stored in the armoury, distributed automatically) and some need **power**. Searchlights double hit chance at night.
+
+**Obstacles** (cheap, no crew, slow the dead down so the guns can work):
+- Razor-wire coils (concertina wire), rolled out in long lines
+- Czech hedgehogs and tank traps
+- Spike strips and stake fields
+- Trenches and ditches (later: flooded ditches next to a river)
+- Burnable barriers (set on fire when a horde piles up)
 
 ### 6.1 Towers
 
@@ -111,6 +130,7 @@ Towers are separate buildings with one clear function each, all upgradeable.
 | Sniper tower | Long range, slow fire, picks off stragglers quietly (low noise) |
 | MG tower | Short range, high damage, loud |
 | Radio mast | Extends artillery and recon communication range, attracts survivors |
+| Radar station | Scans an area: spots vehicles first; after research also **people and the dead**. Upgradeable to scan bigger areas. Needs power |
 | Siren tower | Deliberately makes noise to lure hordes away to a decoy point |
 
 ### 6.2 Artillery
@@ -144,6 +164,28 @@ Orders: *Guard zone*, *Man wall section*, *Patrol route*, *Sortie to marker*, *R
 - If they are found they retreat; if they are cut off you can send a vehicle to extract them.
 - Later research: observation posts (fixed buildings outside the walls) and drones.
 
+### 7.3 Outposts
+
+Small forward bases anywhere on the map, built for **early warning**, not for fighting.
+
+- Send an **outpost kit** vehicle (a truck with everything packed) with a few soldiers to a spot; they unfold a mini-base there.
+- Typical outpost: a **radar station**, a small windmill and a few solar panels, a battery, a tent, light defence (razor wire, one sniper or MG position).
+- Designed to be **quiet and camouflaged**: low noise, no searchlights, camo netting. A loud outpost becomes a horde magnet.
+- Outposts extend your vision and radar range, report hordes early, and give artillery spotting far from the main base. They can be upgraded (bigger radar, more panels) and abandoned (pack up and drive back).
+
+### 7.4 Air wing
+
+- **Helipads** hold one helicopter each; you build as many as you have room for, with a **hangar** for repair and rearming. Realistic limits: a few pads, not forty Apaches.
+- Choose per pad what you requisition: **attack helicopter** (Apache-style, horde thinning), **scout helicopter** (fast vision, can lead hordes away with its noise), **transport helicopter** (troops, outpost kits, rescues).
+- Every take-off is loud: hordes follow helicopters. Used well, that is a tool (pull a horde away from a weak wall); used badly, you lead them home.
+- **Jet airstrikes** can be called in from High Command for very large hordes (bombing runs, CP cost, cooldown). Extremely loud.
+- **Your own air base:** late game, if you have secured enough flat terrain, you can build a runway, control tower and hangars. That lets you station a small number of jets and call strikes faster and cheaper.
+
+### 7.5 Vehicles and garages
+
+- **Garages** and **vehicle hangars** park and repair your vehicles (trucks, armoured cars, APCs, tanks). Each has a fixed number of bays, so your fleet size grows with what you build.
+- Vehicles outside a garage slowly lose condition and are exposed.
+
 ### 7.2 High Command and requisitions
 
 - **Command Points (CP)** are earned by: killing the dead, surviving a night with walls intact, repelling a horde, rescuing survivors, capturing sites (coal plant, mine, depots), completing High Command objectives ("hold sector 4 for 3 nights").
@@ -159,7 +201,7 @@ Orders: *Guard zone*, *Man wall section*, *Patrol route*, *Sortie to marker*, *R
 | 4 Colonel | Main battle tank, attack helicopter (needs helipad), recon drones |
 | 5 General | Armed drones, heavy artillery, airstrike (one-off, very loud) |
 
-- **Helicopters**: with a helipad you can order your own helicopters: transport (extract recon teams, fast survivor rescues) and attack (horde thinning). Fuel and a hangar for repairs.
+- **Helicopters**: with a helipad you can order your own helicopters (§7.4).
 - **Drones**: order them from High Command, or build a **Drone Operator Room** to build and fly your own. Drones scout wide areas, reveal roaming hordes, spot for artillery and (late) carry small munitions. No micromanagement: assign a drone to a patrol area and it reports.
 - **Pacing / no grinding:** CP rates are tuned so a new rank arrives every 3–5 nights at Standard. Settings can speed this up (§11.1).
 
@@ -180,7 +222,7 @@ Seven physical resources, kept deliberately small. All shown in the top bar.
 | **Power** | Windmill, diesel generator, solar (late), captured coal plant | Pumps, searchlights, workshops, greenhouses |
 | **Materials** | Scavenging, sawmill (wood), scrapyard, later the coal mine supplies steel | Building and repairs |
 | **Ammo** | Ammo workshop (needs materials + power), High Command supply drops, scavenging | Defences and units |
-| **Fuel** | Scavenging, small refinery (late) | Generators, vehicles |
+| **Fuel** | Petrol stations on the map, High Command deliveries, scavenging, small refinery (late) | Generators, vehicles, helicopters |
 | **Survivors** | Arrivals | Workforce, researchers and units |
 
 Plus two **progress currencies**, not stored in warehouses: **Command Points** (requisitions, §7.2) and **Research Points** (§10).
@@ -194,7 +236,13 @@ Plus two **progress currencies**, not stored in warehouses: **Command Points** (
 - Power is a real network: producers and consumers connect via **power lines on pylons**, drawn like walls.
 - Every pylon has a reach; line segments can be cut by fire or breached zones.
 - Grid UI overlay shows supply vs. demand per network, and which buildings are unpowered.
-- Early: one diesel generator (loud). Mid: **windmill park** outside the inner ring, connected with pylons (quiet, but wind varies by weather). Late: **capture the coal plant** and the **coal mine** that feeds it: a big point of interest on the map, overrun by the dead, cleared with a military operation. Massive power, massive noise. Long power lines connect it to your base.
+- **Sources**, in order of how you get them:
+  - **Diesel generators**: delivered by High Command at the start. Reliable but loud, and they burn fuel.
+  - **Small windmills** → **large wind turbines** (research): quiet, output depends on wind.
+  - **Solar panels** → efficient solar (research): daytime only, silent.
+  - **Battery banks** store surplus wind and solar power; bigger and more efficient tiers in research.
+- **Switchboard (automatic power management):** set the order in which sources are used, once, and the base runs itself. Default: wind + solar → batteries → generators. Generators only start when batteries are empty, there is no wind and it is night. Rules can be tweaked (e.g. "keep batteries above 20%", "never run generators at night because of noise", per-building priority so searchlights and pumps stay on first).
+- **Mid:** a **wind park** outside the inner ring, connected with pylons. **Late: capture the coal plant** and the **coal mine** that feeds it: a big point of interest on the map, overrun by the dead, cleared with a military operation. Massive power, massive noise. Long power lines connect it to your base.
 
 ## 10. Research tree (proposal)
 
@@ -205,10 +253,10 @@ Every wall, tower and upgrade comes from the research tree.
 - Researchers have a **skill level** (Novice → Specialist → Expert). Smarter researchers work faster; skill grows over time, and High Command can send scientists as a requisition.
 - One node in progress at a time per research building; a queue so you don't have to babysit it.
 
-Six branches, ~8–10 nodes each, roughly three eras. Nodes are visible in advance so players can plan.
+Seven branches, ~8–10 nodes each, roughly three eras. Nodes are visible in advance so players can plan.
 
 **Construction**
-Crowd barriers + barbed wire (start) → Wooden stake fence → Chain-link + razor wire → Wooden fortress wall + walkways → Opening gates → Steel fencing → Concrete barriers → Reinforced concrete wall → Fire-resistant materials → Noise-dampening berms
+Crowd barriers + barbed wire (start) → Razor-wire coils → Wooden stake fence → Chain-link + razor wire → Tank traps and hedgehogs → Wooden fortress wall + walkways → Opening gates → Steel fencing → Concrete barriers → Reinforced concrete wall → Fire-resistant materials → Noise-dampening berms
 
 **Defence**
 Rifle positions → Watchtower → MG nest / MG tower → Searchlight tower → Sniper tower → Heavy MG → Flamethrower bunker → Claymore fields → Autocannon emplacement → Siren tower
@@ -217,14 +265,17 @@ Rifle positions → Watchtower → MG nest / MG tower → Searchlight tower → 
 Scouting → Recon teams (bivouac) → Mortar pit → Radio mast → Howitzer emplacement → Incendiary and smoke shells → Observation posts → Heavy artillery emplacement → Drone spotting
 
 **Military**
-Militia training → Barracks + soldiers → Armoury (auto resupply) → Radio room (requisitions) → Vehicle depot + road gate → Helipad → Hangar → Drone Operator Room
+Militia training → Barracks + soldiers → Armoury (auto resupply) → Radio room (requisitions) → Garage → Vehicle hangar → Drone Operator Room
 (Research unlocks the *infrastructure*; the units and vehicles themselves come from High Command by rank.)
 
 **Agriculture & Water**
 Field crops → Hand pump → Groundwater pump (powered) → Irrigation → Livestock → Greenhouse → Cold storage → Water tower
 
 **Power & Industry**
-Diesel generator → Power lines and pylons → Windmill → Windmill park (efficiency) → Ammo workshop → Battery bank → Coal plant operations (unlocks capture) → Coal mine operations → Small refinery → Silencers & noise control
+Power lines and pylons → Small windmill → Solar panel → Battery bank → Switchboard automation → Large wind turbine → Efficient solar → Large battery bank → Fuel runs (petrol stations) → Coal plant operations (unlocks capture) → Coal mine operations → Small refinery → Silencers & noise control
+
+**Intelligence & Air**
+Radar station (vehicles) → Radar: people scan → Radar: dead scan → Radar range upgrades → Outpost kit → Camouflage netting → Helipad + hangar → Scout / attack / transport helicopters → Airstrike uplink → Runway and control tower (own air base)
 
 Gating rule: era 2 needs 3 nodes in era 1 of any branch, era 3 needs 3 in era 2. So players specialise but are never stuck.
 
@@ -280,5 +331,6 @@ Every setting can be changed on the *New Game* screen; presets (Relaxed, Standar
 - Survivors as individuals with names (more attachment) or a simple headcount? Proposal: names and portraits, but no individual needs.
 - Artillery hitting your own walls (friendly fire on a bad spot) or not? Proposal: yes for heavy artillery only, with a warning on the target marker.
 - Command Points and Research Points from the same actions (simple), or separate sources? Proposal: same actions, both earned at once.
+- Helicopters following roads/rivers automatically (less micromanagement) or flying straight to the target? Proposal: straight, with an optional "quiet route" toggle.
 - Should the coal plant be a single scripted mid-game goal, or one of several capturable sites (also a military depot, a hospital)? Proposal: several sites, coal plant is the biggest.
 - Permadeath per save, or allow loading? Proposal: normal saving, optional "Ironman" toggle.
