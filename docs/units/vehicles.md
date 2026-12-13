@@ -57,7 +57,7 @@ From GDD §7.5. Bay size decides where a vehicle can park and repair.
 |---|---|---|
 | S | Garage (2 bays) | Pickup, armoured car, ambulance |
 | M | Garage (2 bays) or vehicle hangar | Trucks, MRAP, wheeled APC, special trucks |
-| L | Vehicle hangar (3 bays) | Tracked APC, IFV, flame carrier, bulldozer, recovery, bridge layer |
+| L | Vehicle hangar (3 bays) | Tracked APC, IFV, bulldozer, recovery, bridge layer |
 | XL | Heavy vehicle hangar (2 bays, late research) | MBT, AEV |
 
 A vehicle without a free bay can still be delivered, but parks outside and loses condition slowly (GDD §7.5).
