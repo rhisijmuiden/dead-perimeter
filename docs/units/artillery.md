@@ -78,7 +78,8 @@ Friendly fire (GDD decision): only **heavy artillery (7)** and **rocket artiller
 
 ### 3.8 Rocket artillery (MLRS)
 - **Role:** one enormous area salvo. Wipes out a horde column in a single strike, then needs a long reload (3 in-game minutes, needs a resupply truck).
-- **Cost:** 1,100 CP, 40 ammo per full salvo. Needs vehicle hangar.
+- **Cost:** 1,100 CP, 40 ammo per full salvo. Needs vehicle hangar. Ordered **separately** from High Command (its own requisition, not part of a battery).
+- **Mobile:** the launcher is a vehicle. Park it next to your artillery at the base, or drive it to a **firing position** anywhere on the map (an outpost, a hill near a bridge, a captured site) to reach further. A parked launcher outside the walls is vulnerable and loud, so give it an escort or park it behind razor wire. A resupply truck follows it or it drives back to reload.
 - **Two fire modes** (decided by Reinder 2026-12-13):
   - **Area salvo:** all 12 rockets with unguided warheads saturate a large area. Wide spread, can hit your own buildings.
   - **Precision strike:** 1–6 GPS-guided rockets on an exact point: a horde's head, a bridge, a single building, a wrecked convoy. Small spread, so it can also hit targets closer to your own walls without friendly fire (still ≥ 1,000 m). Costs more ammo per rocket, needs a spotter that can lase or mark the target (drone, recon team or observation post).
@@ -135,6 +136,8 @@ A fire mission needs a **spotter** that sees the target, plus a **communication 
 
 ## 6. Orders, without micromanagement
 
+- **Call fire from anywhere on the map** (Reinder 2026-12-13): wherever you are looking, right-click a spotted target, choose **Call fire**, and a panel lists every gun and launcher in range (base batteries, mobile howitzers, MLRS at a firing position), with time-to-impact and ammo left. Pick one or more, pick a shell, fire. You don't have to scroll back to the base.
+- **Move order for mobile artillery:** select an MLRS or self-propelled howitzer and click "Move to firing position"; it drives there (quiet route optional), sets up and reports ready.
 - **Fire mission:** target + shell type + size (1 round / burst of 3 / full barrage). One click on a spotted horde.
 - **Manual by default:** artillery only fires when you call it. That is the normal way to play.
 - **Overwatch mode** (optional, per battery): draw one or more Overwatch areas. When a group of dead enters an area **and is seen by a sensor** (radar with dead-scan, drone, tower, recon team, outpost), the battery fires automatically. Settings per Overwatch area:
