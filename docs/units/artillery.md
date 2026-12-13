@@ -98,10 +98,10 @@ Ammo comes out of the **Ammo** resource (armoury, ammo workshop, High Command dr
 | **Smoke** | Thick white smoke screen that drifts with the wind | Covering a rescue, an outpost retreat, or blocking line of sight of searchlights (the dead react to light) | +10% | Incendiary and smoke shells |
 | **Illumination** (flare under parachute) | Lights an area for 60 s, drifts and swings | Night: lets MGs and snipers see far out. **Bright light attracts the dead**: also usable as a lure | +10% | Mortar pit (mortars), Howitzer (others) |
 | **Precision-guided** (GPS shell) | One shell, very accurate, small spread | Destroying a **bridge** to cut a river crossing, or a single target near your own walls | +300% | Drone spotting, rank General |
-| **Scatterable mines** | Seeds a field of small mines, lasts one night | Slowing a horde on a road or at a bridge without building anything | +150% | Claymore fields + Heavy artillery |
 
 Notes:
 - Illumination and smoke are cheap but **change behaviour**: illumination pulls the dead towards the light, smoke blocks the light. That turns the ammo choice into a tactical decision, not just damage.
+- **Scatterable mines are not artillery ammo** (Reinder 2026-12-13): minefields are laid only from the air (aircraft/helicopter mine drops), see the air units doc. Artillery can still fire on a horde that a minefield has slowed down.
 - Demolishing a bridge with precision shells is permanent (until you rebuild it with engineers). It is the strongest use of rivers as chokepoints.
 
 ## 5. Spotting and fire control
@@ -190,5 +190,5 @@ Research gives the *buildings and shell types*; High Command gives the *guns* by
 
 - ~~MLRS yes/no~~ Decided: yes, with area salvo and precision strike.
 - ~~Automatic fire~~ Decided: manual by default, optional Overwatch mode with time window; drone patrols report and shadow, the player decides.
-- Should **scatterable mines** stay? They are realistic (modern armies have them) but add a second "mine" system next to claymore fields.
+- ~~Scatterable mines~~ Decided: yes, but only air-delivered minefields, not from artillery.
 - Numbers (CP, ammo, ranges) are first guesses and will be balanced in the prototype.
