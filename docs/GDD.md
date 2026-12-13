@@ -179,6 +179,7 @@ Small forward bases anywhere on the map, built for **early warning**, not for fi
 
 - **Helipads** hold one helicopter each; you build as many as you have room for, with a **hangar** for repair and rearming. Realistic limits: a few pads, not forty Apaches.
 - Choose per pad what you requisition: **attack helicopter** (Apache-style, horde thinning), **scout helicopter** (fast vision, can lead hordes away with its noise), **transport helicopter** (troops, outpost kits, rescues).
+- **Routing** (decided 2026-12-13): helicopters fly straight to the target. Optional **quiet route** toggle per flight: the route avoids known hordes and the base, so the noise trail does not lead the dead home.
 - Every take-off is loud: hordes follow helicopters. Used well, that is a tool (pull a horde away from a weak wall); used badly, you lead them home.
 - **Jet airstrikes** can be called in from High Command for very large hordes (bombing runs, CP cost, cooldown). Extremely loud.
 - **Your own air base:** late game, if you have secured enough flat terrain, you can build a runway, control tower and hangars. That lets you station a small number of jets and call strikes faster and cheaper.
@@ -331,6 +332,5 @@ Every setting can be changed on the *New Game* screen; presets (Relaxed, Standar
 
 ## 14. Open questions for Reinder
 
-- Helicopters following roads/rivers automatically (less micromanagement) or flying straight to the target? Proposal: straight, with an optional "quiet route" toggle.
 - Should the coal plant be a single scripted mid-game goal, or one of several capturable sites (also a military depot, a hospital)? Proposal: several sites, coal plant is the biggest.
 - Permadeath per save, or allow loading? Proposal: normal saving, optional "Ironman" toggle.
