@@ -171,13 +171,17 @@ void DPWorld::drain_events() {
 			continue;
 		}
 		Tracer t;
-		// Muzzle height must match the barrel: nest ground + turret pivot + barrel offset.
+		// Starts at the barrel tip of the tower (core gives the muzzle in plan) and runs down to
+		// walker chest height where the round ends, so it visibly crosses over the wall.
 		const dp::Structure &st = game_.structures[static_cast<size_t>(s.turret)];
 		const dp::Vec2 c = dp::cell_center(st.x, st.y);
-		t.origin = Vector3(s.ox, ground(c.x, c.y) + MG_BARREL_HEIGHT, s.oy);
+		t.origin = Vector3(s.ox, ground(c.x, c.y) + mg_muzzle_height(st.on_wall), s.oy);
 		const dp::Vec2 d = dp::yaw_dir(s.yaw);
-		t.dir = Vector3(d.x, 0.0f, d.y);
-		t.length = s.length;
+		const float ex = s.ox + d.x * s.length, ey = s.oy + d.y * s.length;
+		const Vector3 end(ex, ground(ex, ey) + 1.1f, ey);
+		const Vector3 span = end - t.origin;
+		t.length = span.length();
+		t.dir = t.length > 1e-3f ? span / t.length : Vector3(d.x, 0.0f, d.y);
 		tracers_.push_back(t);
 	}
 	game_.shots.clear();
@@ -273,6 +277,7 @@ Dictionary DPWorld::get_cell_info(const Vector2i &cell) const {
 		d["max_hp"] = 0.0;
 		d["powered"] = false;
 		d["open"] = false;
+		d["on_wall"] = false;
 		return d;
 	}
 	d["terrain"] = String(dp::terrain_name(game_.terrain.at(c.x, c.y)));
@@ -283,6 +288,7 @@ Dictionary DPWorld::get_cell_info(const Vector2i &cell) const {
 	d["max_hp"] = s ? static_cast<double>(s->max_hp) : 0.0;
 	d["powered"] = s ? s->powered || (s->kind == dp::Kind::Generator && s->running) : false;
 	d["open"] = s && s->kind == dp::Kind::Gate && s->gate_open; // commanded state (auto-close flips it)
+	d["on_wall"] = s && s->kind == dp::Kind::MgNest && s->on_wall;
 	return d;
 }
 
@@ -349,9 +355,11 @@ Vector3 DPWorld::attach_point(int structure_index) const {
 		case dp::Kind::Generator:
 			lift = 1.7f;
 			break;
-		case dp::Kind::MgNest:
-			lift = 1.6f;
-			break;
+		case dp::Kind::MgNest: {
+			// Junction box on the tower's south-east leg, just under the deck (see make_visual).
+			const float o = s.on_wall ? 0.55f : 0.78f;
+			return world_pos(c.x + o, c.y + o, mg_deck_height(s.on_wall) - 0.28f);
+		}
 		case dp::Kind::Gate:
 			lift = 2.1f;
 			break;
@@ -376,7 +384,9 @@ Array DPWorld::get_power_links() const {
 Dictionary DPWorld::arc_dict(int cx, int cy, int rotation) const {
 	Dictionary d;
 	Vector3 origin = cell_to_world(Vector2i(cx, cy));
-	origin.y += MG_BARREL_HEIGHT;
+	const dp::Structure *s = game_.structure_at({ cx, cy });
+	const bool on_wall = s && (s->kind == dp::Kind::Wall || (s->kind == dp::Kind::MgNest && s->on_wall));
+	origin.y += mg_barrel_height(on_wall);
 	d["origin"] = origin;
 	d["yaw_center"] = static_cast<double>(dp::rotation_to_yaw(rotation));
 	d["half_arc"] = static_cast<double>(dp::MG_HALF_ARC);
@@ -422,6 +432,8 @@ Dictionary DPWorld::get_state() const {
 	d["noise_sources"] = sources;
 	d["next_horde_estimate"] = game_.next_horde_estimate();
 	d["zombies_alive"] = game_.horde.alive_count;
+	// Walkers still to beat tonight: alive plus horde groups not released yet.
+	d["horde_remaining"] = game_.horde.alive_count + game_.pending_horde();
 	d["zombies_killed"] = game_.zombies_killed;
 	d["materials"] = game_.materials;
 	d["fuel"] = static_cast<double>(game_.fuel);

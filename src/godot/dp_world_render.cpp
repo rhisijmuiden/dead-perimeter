@@ -11,17 +11,22 @@
 #include <godot_cpp/classes/image.hpp>
 #include <godot_cpp/classes/image_texture.hpp>
 #include <godot_cpp/classes/mesh.hpp>
+#include <godot_cpp/classes/plane_mesh.hpp>
 #include <godot_cpp/classes/prism_mesh.hpp>
 #include <godot_cpp/classes/quad_mesh.hpp>
+#include <godot_cpp/classes/shader.hpp>
+#include <godot_cpp/classes/shader_material.hpp>
 #include <godot_cpp/classes/sphere_mesh.hpp>
 #include <godot_cpp/classes/time.hpp>
 #include <godot_cpp/classes/torus_mesh.hpp>
 #include <godot_cpp/variant/packed_color_array.hpp>
 #include <godot_cpp/variant/packed_int32_array.hpp>
+#include <godot_cpp/variant/packed_vector2_array.hpp>
 #include <godot_cpp/variant/packed_vector3_array.hpp>
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace godot {
 
@@ -191,6 +196,275 @@ Ref<ImageTexture> make_puff_texture() {
 	return ImageTexture::create_from_image(img);
 }
 
+// ---- shaders (spatial; all work in Forward+ and Compatibility)
+
+// Walker: UV.x = body part (0 trunk/head, 1 left leg, 2 right leg, 3 left arm, 4 right arm),
+// UV.y = 1 on skin. INSTANCE_CUSTOM = (walk phase rad, attacking 0/1, seed 0..1, jog 0..1).
+// Legs swing about the hip, arms hang forward and bob (flail when attacking), the body rolls
+// onto the stance leg and bobs; a per-walker lopsided tilt breaks up the crowd.
+const char *WALKER_SHADER = R"(
+shader_type spatial;
+render_mode cull_back, specular_schlick_ggx;
+uniform float night = 0.0;
+uniform vec3 night_tint : source_color = vec3(0.56, 0.63, 0.72);
+varying vec3 v_col;
+
+mat3 rot_x(float a) { float c = cos(a), s = sin(a); return mat3(vec3(1.0, 0.0, 0.0), vec3(0.0, c, s), vec3(0.0, -s, c)); }
+mat3 rot_z(float a) { float c = cos(a), s = sin(a); return mat3(vec3(c, s, 0.0), vec3(-s, c, 0.0), vec3(0.0, 0.0, 1.0)); }
+
+void vertex() {
+	float phase = INSTANCE_CUSTOM.x;
+	float attack = INSTANCE_CUSTOM.y;
+	float seed = INSTANCE_CUSTOM.z;
+	float jog = INSTANCE_CUSTOM.w;
+	float part = UV.x;
+	vec3 v = VERTEX;
+	vec3 n = NORMAL;
+	float st = sin(phase);
+	if (part > 0.5 && part < 2.5) {
+		float side = part < 1.5 ? 1.0 : -1.0;
+		mat3 r = rot_x(side * st * mix(0.32, 0.62, jog));
+		vec3 hip = vec3(0.0, 0.9, 0.0);
+		v = hip + r * (v - hip);
+		n = r * n;
+	} else if (part > 2.5) {
+		float side = part < 3.5 ? 1.0 : -1.0;
+		float a = 0.10 * sin(phase + side * 1.4 + seed * 6.28) - side * st * 0.12 * jog
+			+ attack * 0.55 * sin(TIME * 8.0 + side * 1.9 + seed * 9.0);
+		mat3 r = rot_x(a);
+		vec3 sh = vec3(0.0, 1.42, -0.06);
+		v = sh + r * (v - sh);
+		n = r * n;
+	}
+	// Whole body: lean in when attacking, roll onto the stance leg, lopsided tilt, bob.
+	float above = clamp((v.y - 0.85) / 0.9, 0.0, 1.0);
+	mat3 body = rot_z(st * 0.07 * above + (seed - 0.5) * 0.16 * above) * rot_x(-attack * 0.22 * above);
+	if (part < 2.5 && part > 0.5) {
+		body = rot_z(st * 0.03);
+	}
+	v = body * v;
+	n = body * n;
+	v.y += abs(cos(phase)) * mix(0.035, 0.07, jog) - 0.03;
+	VERTEX = v;
+	NORMAL = n;
+	// COLOR = vertex tint (trousers darker) * instance colour (clothes); skin gets its own pallor.
+	vec3 skin = mix(vec3(0.42, 0.46, 0.36), vec3(0.58, 0.57, 0.52), fract(seed * 7.13));
+	v_col = mix(COLOR.rgb, skin, UV.y);
+}
+
+void fragment() {
+	ALBEDO = v_col;
+	ROUGHNESS = 0.85;
+	RIM = 0.6;
+	RIM_TINT = 0.3;
+	EMISSION = night_tint * night * (0.10 + 0.06 * UV.y);
+}
+)";
+
+const char *FLASH_SHADER = R"(
+shader_type spatial;
+render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
+uniform vec4 col : source_color = vec4(1.0, 0.906, 0.639, 1.0);
+uniform float energy = 7.0;
+void fragment() {
+	float a;
+	if (COLOR.r > 0.5) {
+		// Front-facing star: hot core plus four soft spikes.
+		vec2 p = UV * 2.0 - 1.0;
+		float r = length(p);
+		float ang = atan(p.y, p.x);
+		float spikes = pow(abs(cos(ang * 2.0)), 10.0) * max(0.0, 1.0 - r);
+		a = exp(-r * r * 9.0) + spikes * 0.9;
+	} else {
+		// Side streak along the barrel: wide and hot at the muzzle, tapering to a point.
+		float d = abs(UV.x * 2.0 - 1.0);
+		float w = mix(0.95, 0.08, UV.y);
+		a = smoothstep(w, 0.0, d) * pow(1.0 - UV.y, 0.8);
+		a += exp(-d * d * 30.0) * (1.0 - UV.y) * 0.6;
+	}
+	ALBEDO = col.rgb * energy * a;
+}
+)";
+
+const char *TRACER_SHADER = R"(
+shader_type spatial;
+render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled;
+uniform vec4 col : source_color = vec4(1.0, 0.906, 0.639, 1.0);
+uniform float energy = 12.0;
+varying float along;
+void vertex() { along = clamp(0.5 - VERTEX.z, 0.0, 1.0); } // 1 at the head (local -Z), 0 at the tail
+void fragment() { ALBEDO = col.rgb * energy * (0.08 + 0.92 * along * along); }
+)";
+
+// Cone along local +Y (CylinderMesh: narrow end at the lamp, rotated so +Y points down the beam).
+const char *BEAM_SHADER = R"(
+shader_type spatial;
+render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled;
+uniform vec4 col : source_color = vec4(1.0, 0.706, 0.353, 1.0);
+uniform float energy = 0.55;
+uniform float height = 28.0;
+varying float along;
+void vertex() { along = clamp(VERTEX.y / height + 0.5, 0.0, 1.0); } // 0 at the lamp (bottom), 1 at the far end
+void fragment() {
+	float edge = pow(abs(dot(normalize(NORMAL), normalize(VIEW))), 1.6);
+	float fall = pow(1.0 - along, 1.8) * smoothstep(0.0, 0.04, along);
+	ALBEDO = col.rgb * energy * edge * fall;
+}
+)";
+
+Ref<ShaderMaterial> shader_mat(const char *code) {
+	Ref<Shader> sh;
+	sh.instantiate();
+	sh->set_code(String(code));
+	Ref<ShaderMaterial> m;
+	m.instantiate();
+	m->set_shader(sh);
+	return m;
+}
+
+// Builds triangles for a hexahedron from 8 corners (bottom 4 then top 4, both in the same order
+// around the side), flat shaded, outward normals, clockwise front faces (Godot convention).
+struct MeshBuilder {
+	PackedVector3Array v, n;
+	PackedColorArray c;
+	PackedVector2Array uv;
+	void tri(const Vector3 &a, const Vector3 &b, const Vector3 &d, const Vector3 &centre, const Color &col, const Vector2 &u) {
+		Vector3 nn = (b - a).cross(d - a).normalized();
+		const Vector3 mid = (a + b + d) / 3.0f;
+		Vector3 p0 = a, p1 = b, p2 = d;
+		if (nn.dot(mid - centre) > 0.0f) {
+			std::swap(p1, p2); // cross product pointed outward: flip so the front face is clockwise
+		} else {
+			nn = -nn;
+		}
+		const Vector3 ps[3] = { p0, p1, p2 };
+		for (const Vector3 &p : ps) {
+			v.push_back(p);
+			n.push_back(nn);
+			c.push_back(col);
+			uv.push_back(u);
+		}
+	}
+	void quad(const Vector3 &a, const Vector3 &b, const Vector3 &cc, const Vector3 &d, const Vector3 &centre, const Color &col, const Vector2 &u) {
+		tri(a, b, cc, centre, col, u);
+		tri(a, cc, d, centre, col, u);
+	}
+	// k: corners; skip_bottom drops the bottom face (hidden ones save 2 tris each).
+	void hex(const Vector3 k[8], const Color &col, const Vector2 &u, bool skip_bottom = true) {
+		Vector3 centre;
+		for (int i = 0; i < 8; ++i) {
+			centre += k[i];
+		}
+		centre /= 8.0f;
+		for (int i = 0; i < 4; ++i) {
+			const int j = (i + 1) % 4;
+			quad(k[i], k[j], k[j + 4], k[i + 4], centre, col, u);
+		}
+		quad(k[4], k[5], k[6], k[7], centre, col, u);
+		if (!skip_bottom) {
+			quad(k[0], k[1], k[2], k[3], centre, col, u);
+		}
+	}
+	// Axis-aligned tapered block: bottom centre b, bottom/top half sizes (x, z), height h, top shifted by shear.
+	void block(const Vector3 &b, const Vector2 &lo, const Vector2 &hi, float h, const Vector3 &shear, const Color &col, const Vector2 &u, bool skip_bottom = true) {
+		const Vector3 t = b + Vector3(0, h, 0) + shear;
+		const Vector3 k[8] = {
+			b + Vector3(-lo.x, 0, -lo.y), b + Vector3(lo.x, 0, -lo.y), b + Vector3(lo.x, 0, lo.y), b + Vector3(-lo.x, 0, lo.y),
+			t + Vector3(-hi.x, 0, -hi.y), t + Vector3(hi.x, 0, -hi.y), t + Vector3(hi.x, 0, hi.y), t + Vector3(-hi.x, 0, hi.y)
+		};
+		hex(k, col, u, skip_bottom);
+	}
+	// Square-section limb from a to b (thickness r at a, r2 at b).
+	void limb(const Vector3 &a, const Vector3 &b, float r, float r2, const Color &col, const Vector2 &u) {
+		const Vector3 d = (b - a).normalized();
+		Vector3 side = d.cross(Vector3(0, 1, 0));
+		if (side.length_squared() < 1e-4f) {
+			side = Vector3(1, 0, 0);
+		}
+		side = side.normalized();
+		const Vector3 up = side.cross(d).normalized();
+		const Vector3 k[8] = {
+			a + (-side - up) * r, a + (side - up) * r, a + (side + up) * r, a + (-side + up) * r,
+			b + (-side - up) * r2, b + (side - up) * r2, b + (side + up) * r2, b + (-side + up) * r2
+		};
+		hex(k, col, u, false);
+	}
+	Ref<ArrayMesh> build(const Ref<Material> &mat) const {
+		Array arrays;
+		arrays.resize(Mesh::ARRAY_MAX);
+		arrays[Mesh::ARRAY_VERTEX] = v;
+		arrays[Mesh::ARRAY_NORMAL] = n;
+		arrays[Mesh::ARRAY_COLOR] = c;
+		arrays[Mesh::ARRAY_TEX_UV] = uv;
+		Ref<ArrayMesh> m;
+		m.instantiate();
+		m->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES, arrays);
+		m->surface_set_material(0, mat);
+		return m;
+	}
+};
+
+// Low-poly walker, ~1.78 m, feet at y = 0, facing -Z, hunched with arms reaching forward.
+Ref<ArrayMesh> make_walker_mesh(const Ref<Material> &mat) {
+	MeshBuilder mb;
+	const Color shirt(1, 1, 1), pants(0.62f, 0.62f, 0.66f), skin(1, 1, 1);
+	const Vector2 TRUNK(0, 0), SKIN(0, 1);
+	for (int side = 0; side < 2; ++side) {
+		const float sx = side == 0 ? -0.11f : 0.11f;
+		const Vector2 part(side == 0 ? 1.0f : 2.0f, 0.0f);
+		mb.block(Vector3(sx, 0.06f, 0.02f), Vector2(0.065f, 0.075f), Vector2(0.09f, 0.10f), 0.86f, Vector3(sx * 0.1f, 0, -0.02f), pants, part); // leg
+		mb.block(Vector3(sx, 0.0f, -0.05f), Vector2(0.06f, 0.13f), Vector2(0.06f, 0.11f), 0.08f, Vector3(), pants * 0.6f, part); // boot
+	}
+	mb.block(Vector3(0, 0.84f, 0.0f), Vector2(0.18f, 0.11f), Vector2(0.19f, 0.12f), 0.2f, Vector3(0, 0, -0.01f), pants, TRUNK); // hips
+	mb.block(Vector3(0, 1.02f, -0.01f), Vector2(0.18f, 0.11f), Vector2(0.23f, 0.13f), 0.48f, Vector3(0, 0, -0.12f), shirt, TRUNK); // hunched torso
+	mb.block(Vector3(0, 1.5f, -0.2f), Vector2(0.095f, 0.11f), Vector2(0.085f, 0.1f), 0.24f, Vector3(0.02f, 0, -0.03f), skin, SKIN, false); // head, thrust forward
+	for (int side = 0; side < 2; ++side) {
+		const float sx = side == 0 ? -0.25f : 0.25f;
+		const Vector2 part(side == 0 ? 3.0f : 4.0f, 0.0f);
+		const Vector3 sh(sx, 1.42f, -0.08f);
+		const Vector3 hand(sx * 0.85f, 1.28f, -0.66f);
+		mb.limb(sh, hand, 0.06f, 0.045f, shirt, part); // arm reaching forward
+		mb.limb(hand, hand + (hand - sh).normalized() * 0.13f, 0.045f, 0.035f, skin, Vector2(part.x, 1.0f)); // hand
+	}
+	return mb.build(mat);
+}
+
+// Muzzle flash: two crossed streak quads along -Z plus one star quad facing forward.
+// COLOR.r = 1 marks the star (the shader draws the shape). Origin at the muzzle.
+Ref<ArrayMesh> make_flash_mesh(const Ref<Material> &mat) {
+	PackedVector3Array v;
+	PackedColorArray c;
+	PackedVector2Array uv;
+	auto quad = [&](const Vector3 &a, const Vector3 &b, const Vector3 &cc, const Vector3 &d, float star) {
+		const Vector3 p[6] = { a, b, cc, a, cc, d };
+		const Vector2 t[6] = { Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 0), Vector2(1, 1), Vector2(0, 1) };
+		for (int i = 0; i < 6; ++i) {
+			v.push_back(p[i]);
+			c.push_back(Color(star, 0, 0, 1));
+			uv.push_back(t[i]);
+		}
+	};
+	const float w = 0.26f, L = 0.95f;
+	quad(Vector3(-w, 0, 0), Vector3(w, 0, 0), Vector3(w, 0, -L), Vector3(-w, 0, -L), 0.0f);
+	quad(Vector3(0, -w, 0), Vector3(0, w, 0), Vector3(0, w, -L), Vector3(0, -w, -L), 0.0f);
+	const float s = 0.42f;
+	quad(Vector3(-s, -s, -0.05f), Vector3(s, -s, -0.05f), Vector3(s, s, -0.05f), Vector3(-s, s, -0.05f), 1.0f);
+	Array arrays;
+	arrays.resize(Mesh::ARRAY_MAX);
+	arrays[Mesh::ARRAY_VERTEX] = v;
+	arrays[Mesh::ARRAY_COLOR] = c;
+	arrays[Mesh::ARRAY_TEX_UV] = uv;
+	Ref<ArrayMesh> m;
+	m.instantiate();
+	m->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES, arrays);
+	m->surface_set_material(0, mat);
+	return m;
+}
+
+// Searchlight beam cone: visible length and half angle (matches the SpotLight3D).
+constexpr float BEAM_LENGTH = 28.0f; // BEAM_SHADER `height` must match
+constexpr float BEAM_HALF_ANGLE = 10.0f; // degrees
+
 // Pole lamps lit at the same time (each is an OmniLight3D; see make_visual).
 constexpr int POLE_LAMPS_MAX = 16;
 
@@ -200,8 +474,10 @@ const AABB MAP_AABB(Vector3(-10, -20, -10), Vector3(dp::MAP_W *dp::CELL + 20, 80
 
 // ---------------------------------------------------------------- MMBatch
 
-void MMBatch::init(Node3D *parent, const Ref<Mesh> &mesh, bool use_colors, bool cast_shadows, int reserve, bool per_frame) {
+void MMBatch::init(Node3D *parent, const Ref<Mesh> &mesh, bool use_colors, bool cast_shadows, int reserve, bool per_frame,
+		bool use_custom) {
 	colors = use_colors;
+	custom = use_custom;
 	capacity = 0;
 	count = 0;
 	visible = -1;
@@ -212,6 +488,7 @@ void MMBatch::init(Node3D *parent, const Ref<Mesh> &mesh, bool use_colors, bool 
 	mm.instantiate();
 	mm->set_transform_format(MultiMesh::TRANSFORM_3D);
 	mm->set_use_colors(use_colors);
+	mm->set_use_custom_data(use_custom);
 	mm->set_mesh(mesh);
 	inst = memnew(MultiMeshInstance3D);
 	inst->set_multimesh(mm);
@@ -258,7 +535,7 @@ void MMBatch::set_color(int index, const Color &c) {
 		return;
 	}
 	mm->set_instance_color(index, c);
-	float *p = bufs[cur].ptrw() + static_cast<int64_t>(index) * 16;
+	float *p = bufs[cur].ptrw() + static_cast<int64_t>(index) * stride();
 	p[12] = c.r;
 	p[13] = c.g;
 	p[14] = c.b;
@@ -274,7 +551,17 @@ void DPWorld::setup_environment() {
 	sun_ = memnew(DirectionalLight3D);
 	sun_->set_name("Sun");
 	sun_->set_shadow(true);
-	sun_->set_param(Light3D::PARAM_SHADOW_MAX_DISTANCE, 160.0f);
+	// Soft, stable sun shadows: 4 blended PSSM splits over the play distance, a little angular size
+	// (PCSS penumbra in Forward+) and blur, so edges stop stair-stepping by day.
+	sun_->set_shadow_mode(DirectionalLight3D::SHADOW_PARALLEL_4_SPLITS);
+	sun_->set_blend_splits(true);
+	sun_->set_param(Light3D::PARAM_SHADOW_MAX_DISTANCE, 130.0f);
+	sun_->set_param(Light3D::PARAM_SHADOW_SPLIT_1_OFFSET, 0.06f);
+	sun_->set_param(Light3D::PARAM_SHADOW_SPLIT_2_OFFSET, 0.16f);
+	sun_->set_param(Light3D::PARAM_SHADOW_SPLIT_3_OFFSET, 0.4f);
+	sun_->set_param(Light3D::PARAM_SIZE, 0.6f);
+	sun_->set_param(Light3D::PARAM_SHADOW_BLUR, 1.6f);
+	sun_->set_param(Light3D::PARAM_SHADOW_NORMAL_BIAS, 1.4f);
 	add_child(sun_);
 
 	env_.instantiate();
@@ -314,34 +601,33 @@ void DPWorld::build_materials() {
 	m_wood_ = make_mat(hex(0x4A3A2A), 0.95f);
 	m_wire_ = make_mat(hex(0x3A3B38), 0.5f, 0.7f);
 	m_cable_ = make_mat(hex(0x161616), 0.6f);
-	m_muzzle_ = make_mat(C_MUZZLE);
-	m_muzzle_->set_shading_mode(BaseMaterial3D::SHADING_MODE_UNSHADED);
-	m_muzzle_->set_feature(BaseMaterial3D::FEATURE_EMISSION, true);
-	m_muzzle_->set_emission(C_MUZZLE);
-	m_muzzle_->set_emission_energy_multiplier(6.0f);
-	m_tracer_ = make_mat(hex(0xFFD27A));
-	m_tracer_->set_shading_mode(BaseMaterial3D::SHADING_MODE_UNSHADED);
-	m_tracer_->set_feature(BaseMaterial3D::FEATURE_EMISSION, true);
-	m_tracer_->set_emission(hex(0xFFC060));
-	m_tracer_->set_emission_energy_multiplier(8.0f);
+	m_steel_ = make_mat(hex(0x3E4440), 0.5f, 0.55f);
+	// Muzzle flash: crossed additive quads, shapes drawn in the shader (see make_flash_mesh).
+	m_flash_ = shader_mat(FLASH_SHADER);
+	m_flash_->set_shader_parameter("col", C_MUZZLE);
+	m_flash_->set_shader_parameter("energy", 7.0f);
+	// Tracers: hot head fading to a tail, additive, #FFE7A3.
+	m_tracer_ = shader_mat(TRACER_SHADER);
+	m_tracer_->set_shader_parameter("col", C_MUZZLE);
+	m_tracer_->set_shader_parameter("energy", 6.0f);
+	// Searchlight: soft additive cone so the beam reads in the night air.
+	m_beam_ = shader_mat(BEAM_SHADER);
+	m_beam_->set_shader_parameter("col", C_SODIUM);
+	m_beam_->set_shader_parameter("energy", 0.55f);
 	m_smoke_ = make_mat(Color(1, 1, 1, 1), 1.0f);
 	m_smoke_->set_transparency(BaseMaterial3D::TRANSPARENCY_ALPHA);
 	m_smoke_->set_texture(BaseMaterial3D::TEXTURE_ALBEDO, make_puff_texture());
 	m_smoke_->set_depth_draw_mode(BaseMaterial3D::DEPTH_DRAW_DISABLED);
 	m_smoke_->set_shading_mode(BaseMaterial3D::SHADING_MODE_UNSHADED);
 	m_smoke_->set_flag(BaseMaterial3D::FLAG_ALBEDO_FROM_VERTEX_COLOR, true);
+	m_smoke_->set_flag(BaseMaterial3D::FLAG_DISABLE_FOG, true); // fog lit it up grey; diesel soot stays black
 	m_smoke_->set_billboard_mode(BaseMaterial3D::BILLBOARD_PARTICLES);
 	m_smoke_->set_flag(BaseMaterial3D::FLAG_BILLBOARD_KEEP_SCALE, true);
-	// Walkers: vertex-coloured clothes plus a faint cold self-light and rim so the silhouettes
-	// stay readable in the moonlight without looking lit by anything in particular.
-	m_zombie_ = make_mat(Color(1, 1, 1), 0.85f);
-	m_zombie_->set_flag(BaseMaterial3D::FLAG_ALBEDO_FROM_VERTEX_COLOR, true);
-	m_zombie_->set_feature(BaseMaterial3D::FEATURE_EMISSION, true);
-	m_zombie_->set_emission(hex(0x8FA0B8));
-	m_zombie_->set_emission_energy_multiplier(0.0f); // driven by update_lighting (night only)
-	m_zombie_->set_feature(BaseMaterial3D::FEATURE_RIM, true);
-	m_zombie_->set_rim(0.6f);
-	m_zombie_->set_rim_tint(0.3f);
+	// Walkers: humanoid mesh animated in the vertex shader (walk phase per instance), clothes from
+	// the instance colour, a faint cold self-light and rim at night for readable silhouettes.
+	m_zombie_ = shader_mat(WALKER_SHADER);
+	m_zombie_->set_shader_parameter("night", 0.0f);
+	m_zombie_->set_shader_parameter("night_tint", hex(0x8FA0B8));
 }
 
 void DPWorld::build_static_world() {
@@ -374,16 +660,20 @@ void DPWorld::build_static_world() {
 	rubble_.init(content_, chunk, true, false);
 
 	lines_.init(content_, box(Vector3(0.035f, 0.035f, 1.0f), m_cable_), false, false);
-	tracers_mm_.init(content_, box(Vector3(0.06f, 0.06f, 1.0f), m_tracer_), false, false);
+	tracers_mm_.init(content_, box(Vector3(0.09f, 0.09f, 1.0f), m_tracer_), false, false);
 
-	Ref<CapsuleMesh> body;
-	body.instantiate();
-	body->set_radius(0.25f);
-	body->set_height(1.75f);
-	body->set_radial_segments(8);
-	body->set_rings(2);
-	body->set_material(m_zombie_);
-	zombies_.init(content_, body, true, true, 2048, true); // GDD target: 2,000 visible
+	if (walker_mesh_.is_null()) {
+		walker_mesh_ = make_walker_mesh(m_zombie_);
+		flash_mesh_ = make_flash_mesh(m_flash_);
+		beam_mesh_ = cylinder(BEAM_LENGTH * std::tan(BEAM_HALF_ANGLE * dp::DEG), 0.16f, BEAM_LENGTH, m_beam_, 16);
+		beam_mesh_->set_cap_top(false);
+		beam_mesh_->set_cap_bottom(false);
+	}
+	// No shadows from walkers: 2,000 of them doubled the primitive count for little visual gain
+	// under a high camera; the night key light is too soft to sell them anyway.
+	zombies_.init(content_, walker_mesh_, true, false, 2048, true, true); // GDD target: 2,000 visible
+	walk_prev_.clear();
+	walk_rate_.clear();
 	tracers_mm_.double_buffer = true;
 }
 
@@ -458,6 +748,27 @@ void DPWorld::build_terrain_mesh() {
 	mi->set_name("Terrain");
 	mi->set_mesh(mesh);
 	content_->add_child(mi);
+
+	// Dark skirt beyond the map edge, a little below the lowest terrain, so the camera never shows
+	// the empty background (grey void by day) at the map border.
+	float lo = 1e9f;
+	for (int y = 0; y <= H; ++y) {
+		for (int x = 0; x <= W; ++x) {
+			lo = std::min(lo, t.corner(x, y));
+		}
+	}
+	Ref<PlaneMesh> skirt;
+	skirt.instantiate();
+	const float ext = 1400.0f;
+	skirt->set_size(Vector2(static_cast<float>(W) * dp::CELL + ext, static_cast<float>(H) * dp::CELL + ext));
+	Ref<StandardMaterial3D> sm = make_mat(Color(C_FOREST_FLOOR.r * 0.55f, C_FOREST_FLOOR.g * 0.55f, C_FOREST_FLOOR.b * 0.55f), 1.0f);
+	skirt->set_material(sm);
+	MeshInstance3D *sk = memnew(MeshInstance3D);
+	sk->set_name("Skirt");
+	sk->set_mesh(skirt);
+	sk->set_position(Vector3(static_cast<float>(W) * dp::CELL * 0.5f, lo - 0.35f, static_cast<float>(H) * dp::CELL * 0.5f));
+	sk->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+	content_->add_child(sk);
 }
 
 void DPWorld::build_water_mesh() {
@@ -597,12 +908,12 @@ void DPWorld::rebuild_walls() {
 	std::vector<Vector3> posts;
 	auto is_wallish = [&](int x, int y) {
 		const dp::Structure *s = game_.structure_at({ x, y });
-		return s && (s->kind == dp::Kind::Wall || s->kind == dp::Kind::Gate);
+		return s && (s->kind == dp::Kind::Wall || s->kind == dp::Kind::Gate || (s->kind == dp::Kind::MgNest && s->on_wall));
 	};
 	for (size_t si = 0; si < game_.structures.size(); ++si) {
 		const dp::Structure &s = game_.structures[si];
-		if (s.kind != dp::Kind::Wall) {
-			continue;
+		if (s.kind != dp::Kind::Wall && !(s.kind == dp::Kind::MgNest && s.on_wall)) {
+			continue; // a wall-mounted MG keeps drawing its wall underneath
 		}
 		const dp::Vec2 c = dp::cell_center(s.x, s.y);
 		WallPanels range;
@@ -679,7 +990,7 @@ void DPWorld::rebuild_walls() {
 void DPWorld::update_wall_colors() {
 	for (WallPanels &r : wall_panel_ranges_) {
 		const dp::Structure &s = game_.structures[static_cast<size_t>(r.structure)];
-		if (s.kind != dp::Kind::Wall) {
+		if (s.kind != dp::Kind::Wall && !(s.kind == dp::Kind::MgNest && s.on_wall)) {
 			continue; // destroyed: a structures_version bump rebuilds the layout this frame
 		}
 		const int shade = wall_shade(s);
@@ -719,6 +1030,7 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 	v.kind = s.kind;
 	v.x = s.x;
 	v.y = s.y;
+	v.on_wall = s.on_wall;
 	if (s.kind == dp::Kind::Wall || s.kind == dp::Kind::None) {
 		return v; // walls are batched
 	}
@@ -734,57 +1046,114 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 
 	switch (s.kind) {
 		case dp::Kind::MgNest: {
-			// Two stacked sandbag rings.
+			// MG tower: timber legs with steel X-braces, a deck with a sandbag parapet, the gun on a
+			// pintle and a searchlight beside it, so the muzzle sits well above the wall. On a wall
+			// cell it is a lower steel stand straddling the wall (the wall panels stay drawn).
+			const bool ow = s.on_wall;
+			const float deck = mg_deck_height(ow);
+			const float leg = ow ? 0.55f : 0.78f; // leg offset from the cell centre
+			const Ref<Material> leg_mat = ow ? Ref<Material>(m_steel_) : Ref<Material>(m_wood_);
+			const float lw = ow ? 0.1f : 0.16f;
+			for (int i = 0; i < 4; ++i) {
+				const float sx = (i & 1) ? leg : -leg, sz = (i & 2) ? leg : -leg;
+				// Slight splay: feet a little wider than the deck.
+				const float splay = ow ? 0.0f : 0.1f;
+				MeshInstance3D *l = add_mesh(root, box(Vector3(lw, deck, lw), leg_mat), Vector3(sx * (1.0f + splay * 0.5f), deck * 0.5f, sz * (1.0f + splay * 0.5f)));
+				l->set_rotation(Vector3((i & 2 ? -1.0f : 1.0f) * splay * leg / deck, 0, (i & 1 ? 1.0f : -1.0f) * splay * leg / deck));
+				add_mesh(root, box(Vector3(0.36f, 0.16f, 0.36f), m_concrete_), Vector3(sx * (1.0f + splay), 0.08f, sz * (1.0f + splay))); // footing
+			}
+			if (!ow) {
+				// X-braces on all four sides plus a mid-height ring beam.
+				const float span = leg * 2.0f, rise = deck - 0.5f;
+				const float diag = std::sqrt(span * span + rise * rise);
+				const float tilt = std::atan2(rise, span);
+				for (int side = 0; side < 4; ++side) {
+					Node3D *face = memnew(Node3D);
+					face->set_rotation(Vector3(0, side * dp::PI * 0.5f, 0));
+					root->add_child(face);
+					for (int d = 0; d < 2; ++d) {
+						add_mesh(face, box(Vector3(diag, 0.07f, 0.05f), m_steel_), Vector3(0, 0.3f + rise * 0.5f, leg + 0.06f), Vector3(0, 0, d ? tilt : -tilt));
+					}
+					add_mesh(face, box(Vector3(span + 0.2f, 0.1f, 0.1f), m_wood_), Vector3(0, deck * 0.45f, leg));
+				}
+				// Ladder up the back.
+				for (int r = 0; r < 2; ++r) {
+					add_mesh(root, box(Vector3(0.05f, deck + 0.3f, 0.05f), m_wood_), Vector3(r ? 0.22f : -0.22f, (deck + 0.3f) * 0.5f, leg + 0.32f));
+				}
+				for (int r = 0; r < 7; ++r) {
+					add_mesh(root, box(Vector3(0.44f, 0.04f, 0.04f), m_wood_), Vector3(0, 0.35f + r * 0.45f, leg + 0.32f));
+				}
+			} else {
+				add_mesh(root, box(Vector3(leg * 2.0f + 0.1f, 0.08f, 0.08f), m_steel_), Vector3(0, deck * 0.55f, leg));
+				add_mesh(root, box(Vector3(leg * 2.0f + 0.1f, 0.08f, 0.08f), m_steel_), Vector3(0, deck * 0.55f, -leg));
+			}
+			const float dsz = leg * 2.0f + 0.36f;
+			add_mesh(root, box(Vector3(dsz, 0.14f, dsz), ow ? Ref<Material>(m_steel_) : Ref<Material>(m_wood_)), Vector3(0, deck - 0.07f, 0)); // deck
 			Ref<TorusMesh> ring;
 			ring.instantiate();
-			ring->set_inner_radius(0.62f);
-			ring->set_outer_radius(1.0f);
-			ring->set_rings(16);
+			ring->set_inner_radius(0.6f);
+			ring->set_outer_radius(0.9f);
+			ring->set_rings(14);
 			ring->set_ring_segments(6);
 			ring->set_material(m_sandbag_);
-			MeshInstance3D *r1 = add_mesh(root, ring, Vector3(0, 0.2f, 0));
-			r1->set_scale(Vector3(1, 1.3f, 1));
-			MeshInstance3D *r2 = add_mesh(root, ring, Vector3(0, 0.52f, 0));
-			r2->set_scale(Vector3(0.93f, 1.2f, 0.93f));
-			add_mesh(root, cylinder(0.07f, 0.1f, 1.0f, m_dark_metal_, 8), Vector3(0, 0.5f, 0)); // pintle post
+			const float rs = ow ? 0.82f : 1.0f;
+			MeshInstance3D *r1 = add_mesh(root, ring, Vector3(0, deck + 0.17f, 0));
+			r1->set_scale(Vector3(rs, 1.3f, rs));
+			MeshInstance3D *r2 = add_mesh(root, ring, Vector3(0, deck + 0.42f, 0));
+			r2->set_scale(Vector3(rs * 0.93f, 1.1f, rs * 0.93f));
+			// Junction box where the power cable lands (attach_point), with a conduit up to the deck.
+			add_mesh(root, box(Vector3(0.24f, 0.3f, 0.14f), m_olive_), Vector3(leg + 0.1f, deck - 0.28f, leg + 0.1f));
+			add_mesh(root, cylinder(0.025f, 0.025f, 0.5f, m_cable_, 6), Vector3(leg + 0.1f, deck + 0.05f, leg + 0.1f));
+			add_mesh(root, cylinder(0.07f, 0.1f, MG_PIVOT_ABOVE_DECK, m_dark_metal_, 8), Vector3(0, deck + MG_PIVOT_ABOVE_DECK * 0.5f, 0)); // pintle
 			Node3D *turret = memnew(Node3D);
-			turret->set_position(Vector3(0, 1.0f, 0));
+			turret->set_position(Vector3(0, deck + MG_PIVOT_ABOVE_DECK, 0));
 			turret->set_rotation(Vector3(0, s.mg.yaw, 0));
 			root->add_child(turret);
 			v.turret = turret;
-			// Gun body, shield, barrel along -Z (barrel tip at z = -1.2 = core MG_MUZZLE_OFFSET).
-			add_mesh(turret, box(Vector3(0.2f, 0.2f, 0.6f), m_dark_metal_), Vector3(0, 0.15f, -0.05f));
-			add_mesh(turret, box(Vector3(0.75f, 0.45f, 0.04f), m_olive_), Vector3(0, 0.18f, -0.38f));
-			add_mesh(turret, box(Vector3(0.16f, 0.14f, 0.24f), m_olive_), Vector3(0.18f, 0.1f, 0.05f)); // ammo can
-			add_mesh(turret, cylinder(0.035f, 0.035f, 1.0f, m_dark_metal_, 8), Vector3(0, 0.15f, -0.7f), Vector3(dp::PI * 0.5f, 0, 0));
-			add_mesh(turret, cylinder(0.05f, 0.05f, 0.12f, m_dark_metal_, 8), Vector3(0, 0.15f, -1.16f), Vector3(dp::PI * 0.5f, 0, 0));
-			Ref<SphereMesh> flash;
-			flash.instantiate();
-			flash->set_radius(0.16f);
-			flash->set_height(0.42f);
-			flash->set_material(m_muzzle_);
-			v.flash_mesh = add_mesh(turret, flash, Vector3(0, 0.15f, -1.38f));
+			// Gun on a slightly nose-down cradle; barrel tip 1.2 m ahead of the pivot (core MG_MUZZLE_OFFSET).
+			Node3D *gun = memnew(Node3D);
+			gun->set_position(Vector3(0, MG_BARREL_ABOVE_PIVOT, 0));
+			gun->set_rotation(Vector3(-mg_gun_pitch(ow), 0, 0));
+			turret->add_child(gun);
+			add_mesh(gun, box(Vector3(0.2f, 0.2f, 0.6f), m_dark_metal_), Vector3(0, 0, -0.05f));
+			add_mesh(gun, box(Vector3(0.75f, 0.45f, 0.04f), m_olive_), Vector3(0, 0.03f, -0.38f)); // shield
+			add_mesh(gun, box(Vector3(0.16f, 0.14f, 0.24f), m_olive_), Vector3(0.18f, -0.05f, 0.05f)); // ammo can
+			add_mesh(gun, cylinder(0.035f, 0.035f, 1.0f, m_dark_metal_, 8), Vector3(0, 0, -0.7f), Vector3(dp::PI * 0.5f, 0, 0));
+			add_mesh(gun, cylinder(0.05f, 0.05f, 0.12f, m_dark_metal_, 8), Vector3(0, 0, -1.16f), Vector3(dp::PI * 0.5f, 0, 0));
+			v.flash_mesh = add_mesh(gun, flash_mesh_, Vector3(0, 0, -1.22f));
 			v.flash_mesh->set_visible(false);
 			v.flash_mesh->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
 			v.flash_light = memnew(OmniLight3D);
 			v.flash_light->set_color(C_MUZZLE);
-			v.flash_light->set_param(Light3D::PARAM_RANGE, 7.0f);
+			v.flash_light->set_param(Light3D::PARAM_RANGE, 8.0f);
 			v.flash_light->set_param(Light3D::PARAM_ENERGY, 5.0f);
 			v.flash_light->set_shadow(false);
 			v.flash_light->set_visible(false);
-			v.flash_light->set_position(Vector3(0, 0.15f, -1.4f));
-			turret->add_child(v.flash_light);
-			// Searchlight rides on the turret, so it always points where the barrel points.
-			add_mesh(turret, cylinder(0.12f, 0.1f, 0.22f, m_dark_metal_, 10), Vector3(0.28f, 0.36f, -0.1f), Vector3(dp::PI * 0.5f, 0, 0));
+			v.flash_light->set_position(Vector3(0, 0, -1.45f));
+			gun->add_child(v.flash_light);
+			// Searchlight on its own bracket beside the gun, aimed down at the ground ahead (not at
+			// our own wall); it turns with the turret.
+			Node3D *lamp = memnew(Node3D);
+			lamp->set_position(Vector3(0.36f, 0.42f, -0.12f));
+			const float lamp_h = deck + MG_PIVOT_ABOVE_DECK + 0.42f;
+			lamp->set_rotation(Vector3(-std::atan2(lamp_h - 0.3f, ow ? 18.0f : 22.0f), 0, 0));
+			turret->add_child(lamp);
+			add_mesh(turret, box(Vector3(0.06f, 0.4f, 0.06f), m_dark_metal_), Vector3(0.36f, 0.2f, -0.1f)); // bracket
+			add_mesh(lamp, cylinder(0.16f, 0.12f, 0.3f, m_dark_metal_, 12), Vector3(0, 0, 0.05f), Vector3(dp::PI * 0.5f, 0, 0));
 			v.searchlight = memnew(SpotLight3D);
 			v.searchlight->set_color(C_SODIUM);
-			v.searchlight->set_param(Light3D::PARAM_RANGE, 48.0f);
-			v.searchlight->set_param(Light3D::PARAM_SPOT_ANGLE, 13.0f);
-			v.searchlight->set_param(Light3D::PARAM_ENERGY, 9.0f);
-			v.searchlight->set_position(Vector3(0.28f, 0.36f, -0.22f));
-			v.searchlight->set_rotation(Vector3(-0.06f, 0, 0));
+			v.searchlight->set_param(Light3D::PARAM_RANGE, 62.0f);
+			v.searchlight->set_param(Light3D::PARAM_SPOT_ANGLE, BEAM_HALF_ANGLE + 1.5f);
+			v.searchlight->set_param(Light3D::PARAM_SPOT_ATTENUATION, 0.6f);
+			v.searchlight->set_param(Light3D::PARAM_ATTENUATION, 0.6f);
+			v.searchlight->set_param(Light3D::PARAM_ENERGY, 16.0f);
+			v.searchlight->set_position(Vector3(0, 0, -0.12f));
 			v.searchlight->set_visible(false);
-			turret->add_child(v.searchlight);
+			lamp->add_child(v.searchlight);
+			// Visible beam: cone along the lamp's -Z, narrow end at the lens.
+			v.beam = add_mesh(lamp, beam_mesh_, Vector3(0, 0, -0.12f - BEAM_LENGTH * 0.5f), Vector3(-dp::PI * 0.5f, 0, 0));
+			v.beam->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+			v.beam->set_visible(false);
 			break;
 		}
 		case dp::Kind::Generator: {
@@ -797,39 +1166,41 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 			// thin out and drift downwind (GDD 2.2).
 			CPUParticles3D *smoke = memnew(CPUParticles3D);
 			smoke->set_position(Vector3(0.25f, 2.08f, 0.5f));
-			smoke->set_amount(40);
-			smoke->set_lifetime(6.0);
+			smoke->set_amount(64);
+			smoke->set_lifetime(7.0);
 			smoke->set_randomness_ratio(0.4f);
 			smoke->set_emitting(false);
 			smoke->set_direction(Vector3(0, 1, 0));
-			smoke->set_spread(10.0f);
+			smoke->set_spread(12.0f);
 			smoke->set_param_min(CPUParticles3D::PARAM_INITIAL_LINEAR_VELOCITY, 1.0f);
-			smoke->set_param_max(CPUParticles3D::PARAM_INITIAL_LINEAR_VELOCITY, 1.6f);
+			smoke->set_param_max(CPUParticles3D::PARAM_INITIAL_LINEAR_VELOCITY, 1.7f);
 			smoke->set_param_min(CPUParticles3D::PARAM_DAMPING, 0.25f);
 			smoke->set_param_max(CPUParticles3D::PARAM_DAMPING, 0.45f);
-			smoke->set_gravity(Vector3(0.45f, 0.12f, 0.18f)); // buoyant, drifting with the wind
+			smoke->set_gravity(Vector3(0.55f, 0.1f, 0.22f)); // buoyant, drifting with the wind
 			smoke->set_param_min(CPUParticles3D::PARAM_ANGLE, 0.0f);
 			smoke->set_param_max(CPUParticles3D::PARAM_ANGLE, 360.0f);
-			smoke->set_param_min(CPUParticles3D::PARAM_ANGULAR_VELOCITY, -12.0f);
-			smoke->set_param_max(CPUParticles3D::PARAM_ANGULAR_VELOCITY, 12.0f);
-			smoke->set_param_min(CPUParticles3D::PARAM_SCALE, 0.7f);
-			smoke->set_param_max(CPUParticles3D::PARAM_SCALE, 1.1f);
+			smoke->set_param_min(CPUParticles3D::PARAM_ANGULAR_VELOCITY, -10.0f);
+			smoke->set_param_max(CPUParticles3D::PARAM_ANGULAR_VELOCITY, 10.0f);
+			smoke->set_param_min(CPUParticles3D::PARAM_SCALE, 0.8f);
+			smoke->set_param_max(CPUParticles3D::PARAM_SCALE, 1.2f);
 			Ref<Curve> grow;
 			grow.instantiate();
-			grow->add_point(Vector2(0.0f, 0.18f));
-			grow->add_point(Vector2(0.35f, 0.6f));
+			grow->add_point(Vector2(0.0f, 0.2f));
+			grow->add_point(Vector2(0.3f, 0.62f));
 			grow->add_point(Vector2(1.0f, 1.0f));
 			smoke->set_param_curve(CPUParticles3D::PARAM_SCALE, grow);
+			// Black diesel soot (GDD hard rule): near-black throughout, dense early, thinning late.
 			Ref<Gradient> ramp;
 			ramp.instantiate();
-			ramp->set_color(0, Color(0.05f, 0.05f, 0.05f, 0.0f));
-			ramp->set_color(1, Color(0.16f, 0.16f, 0.16f, 0.0f));
-			ramp->add_point(0.08f, Color(0.04f, 0.04f, 0.04f, 0.85f));
-			ramp->add_point(0.45f, Color(0.09f, 0.09f, 0.09f, 0.45f));
+			ramp->set_color(0, Color(0.015f, 0.015f, 0.015f, 0.0f));
+			ramp->set_color(1, Color(0.05f, 0.05f, 0.05f, 0.0f));
+			ramp->add_point(0.06f, Color(0.012f, 0.012f, 0.012f, 0.96f));
+			ramp->add_point(0.4f, Color(0.025f, 0.025f, 0.025f, 0.82f));
+			ramp->add_point(0.75f, Color(0.04f, 0.04f, 0.04f, 0.45f));
 			smoke->set_color_ramp(ramp);
 			Ref<QuadMesh> quad;
 			quad.instantiate();
-			quad->set_size(Vector2(2.6f, 2.6f));
+			quad->set_size(Vector2(3.0f, 3.0f));
 			quad->set_material(m_smoke_);
 			smoke->set_mesh(quad);
 			smoke->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
@@ -906,7 +1277,7 @@ void DPWorld::rebuild_structure_visuals() {
 	for (size_t i = 0; i < n; ++i) {
 		const dp::Structure &s = game_.structures[i];
 		StructVisual &v = visuals_[i];
-		if (v.kind == s.kind && v.x == s.x && v.y == s.y) {
+		if (v.kind == s.kind && v.x == s.x && v.y == s.y && v.on_wall == s.on_wall) {
 			continue;
 		}
 		if (v.root) {
@@ -945,7 +1316,7 @@ void DPWorld::sync_visuals(float real_dt) {
 		rebuild_power_lines();
 	}
 	update_structures(real_dt);
-	update_zombies();
+	update_zombies(real_dt);
 	update_tracers(real_dt);
 	update_lighting();
 	stat_sync_usec_ = Time::get_singleton()->get_ticks_usec() - t0;
@@ -969,15 +1340,27 @@ void DPWorld::update_structures(float real_dt) {
 			case dp::Kind::MgNest: {
 				v.turret->set_rotation(Vector3(0, s.mg.yaw, 0));
 				const bool flash = s.mg.flash > 0.0f;
-				v.flash_mesh->set_visible(flash);
-				if (flash) {
-					v.flash_mesh->set_rotation(Vector3(0, 0, anim_time_ * 37.0f));
+				if (flash && s.mg.flash > v.last_flash) {
+					// New round: re-roll the flash so no two look alike.
+					const uint32_t h = static_cast<uint32_t>(i * 2654435761u) ^ static_cast<uint32_t>(anim_time_ * 1000.0f);
+					const float sc = 0.7f + 0.6f * hash01(h);
+					v.flash_mesh->set_rotation(Vector3(0, 0, hash01(h + 1u) * dp::PI));
+					v.flash_mesh->set_scale(Vector3(sc, sc, 0.75f + 0.6f * hash01(h + 2u)));
+					v.flash_light->set_param(Light3D::PARAM_ENERGY, 4.0f + 3.0f * hash01(h + 3u));
+				}
+				v.last_flash = s.mg.flash;
+				if (v.flash_mesh->is_visible() != flash) {
+					v.flash_mesh->set_visible(flash);
 				}
 				// Hidden instead of energy 0, so an idle muzzle light costs nothing.
 				if (v.flash_light->is_visible() != flash) {
 					v.flash_light->set_visible(flash);
 				}
-				v.searchlight->set_visible(night && s.powered);
+				const bool lit = night && s.powered;
+				if (v.searchlight->is_visible() != lit) {
+					v.searchlight->set_visible(lit);
+					v.beam->set_visible(lit);
+				}
 				break;
 			}
 			case dp::Kind::Gate:
@@ -1006,24 +1389,40 @@ void DPWorld::update_structures(float real_dt) {
 	stat_pole_lamps_ = static_cast<uint32_t>(pole_lamps);
 }
 
-void DPWorld::update_zombies() {
+void DPWorld::update_zombies(float real_dt) {
 	static const uint32_t CLOTHES[6] = { 0x4E4A3E, 0x3C4148, 0x5A4636, 0x46503C, 0x5E5A52, 0x3A3030 };
 	const dp::Horde &h = game_.horde;
+	const float sim_dt = real_dt * static_cast<float>(time_scale_);
+	if (walk_prev_.size() < h.capacity()) {
+		walk_prev_.resize(h.capacity(), 0.0f);
+		walk_rate_.resize(h.capacity(), 0.0f);
+	}
 	float *p = zombies_.begin(h.alive_count);
+	const int st = zombies_.stride();
 	int k = 0;
 	for (size_t i = 0; i < h.capacity() && k < h.alive_count; ++i) {
 		if (!h.alive[i]) {
 			continue;
 		}
-		const float bob = std::fabs(std::sin(h.anim[i])) * 0.06f;
-		const float lean = h.attacking[i] ? 0.2f : 0.0f;
-		const dp::Vec2 fwd = dp::yaw_dir(h.heading[i]);
-		const Vector3 o(h.x[i] + fwd.x * lean * 0.4f, ground(h.x[i], h.y[i]) + 0.85f + bob, h.y[i] + fwd.y * lean * 0.4f);
-		put_yaw(p + k * 16, h.heading[i], Vector3(1, 1, 1), o);
+		// Gait speed from how fast the walk phase advances (2.2 rad per metre in the core):
+		// shambling ~2.4 rad/s, jogging ~5.3 rad/s. Smoothed so the stride does not twitch.
+		const float dph = h.anim[i] - walk_prev_[i];
+		walk_prev_[i] = h.anim[i];
+		if (sim_dt > 1e-4f && dph >= 0.0f && dph < 3.0f) {
+			walk_rate_[i] += (dph / sim_dt - walk_rate_[i]) * std::min(1.0f, sim_dt * 4.0f);
+		}
+		const float jog = std::clamp((walk_rate_[i] - 3.0f) / 2.3f, 0.0f, 1.0f);
+		const Vector3 o(h.x[i], ground(h.x[i], h.y[i]), h.y[i]);
+		float *q = p + k * st;
+		put_yaw(q, h.heading[i], Vector3(1, 1, 1), o);
 		const uint32_t look = h.look[i];
 		const float shade = 0.75f + 0.45f * hash01(look);
 		const Color c = hex(CLOTHES[look % 6]);
-		put_color(p + k * 16, Color(c.r * shade, c.g * shade, c.b * shade, 1.0f));
+		put_color(q, Color(c.r * shade, c.g * shade, c.b * shade, 1.0f));
+		q[16] = h.anim[i];
+		q[17] = h.attacking[i] ? 1.0f : 0.0f;
+		q[18] = hash01(look * 2246822519u + 7u);
+		q[19] = jog;
 		++k;
 	}
 	zombies_.count = k;
@@ -1031,29 +1430,33 @@ void DPWorld::update_zombies() {
 }
 
 void DPWorld::update_tracers(float real_dt) {
-	const float speed = 320.0f; // m/s, visual only
+	// Visual speed only (the hit is already resolved in the core): slow enough that a 7 m streak
+	// is seen over several frames at 60 fps.
+	const float speed = 170.0f; // m/s
+	const float streak = 7.0f;
 	const float sim_dt = real_dt * static_cast<float>(time_scale_);
+	if (tracers_.size() > 256) {
+		tracers_.erase(tracers_.begin(), tracers_.begin() + static_cast<long>(tracers_.size() - 256));
+	}
+	// Draw first, then advance: a new tracer shows on its first frame starting at the muzzle.
+	float *p = tracers_mm_.begin(static_cast<int>(tracers_.size()));
+	for (size_t i = 0; i < tracers_.size(); ++i) {
+		const Tracer &t = tracers_[i];
+		const float head = std::clamp(t.travelled + 0.9f, 0.0f, t.length);
+		const float tail = std::clamp(t.travelled + 0.9f - streak, 0.0f, head - 0.05f);
+		const Vector3 centre = t.origin + t.dir * ((head + tail) * 0.5f);
+		put_dir(p + i * 12, t.dir, Vector3(1, 1, std::max(0.05f, head - tail)), centre);
+	}
+	tracers_mm_.end();
 	for (size_t i = 0; i < tracers_.size();) {
 		tracers_[i].travelled += speed * sim_dt;
-		if (tracers_[i].travelled > tracers_[i].length + 1.5f) {
+		if (tracers_[i].travelled + 0.9f - streak >= tracers_[i].length) {
 			tracers_[i] = tracers_.back();
 			tracers_.pop_back();
 		} else {
 			++i;
 		}
 	}
-	if (tracers_.size() > 256) {
-		tracers_.erase(tracers_.begin(), tracers_.begin() + static_cast<long>(tracers_.size() - 256));
-	}
-	float *p = tracers_mm_.begin(static_cast<int>(tracers_.size()));
-	for (size_t i = 0; i < tracers_.size(); ++i) {
-		const Tracer &t = tracers_[i];
-		const float len = std::min(3.0f, std::max(0.2f, t.travelled));
-		const float head = std::min(t.travelled, t.length);
-		const Vector3 centre = t.origin + t.dir * (head - len * 0.5f);
-		put_dir(p + i * 12, t.dir, Vector3(1, 1, len), centre);
-	}
-	tracers_mm_.end();
 }
 
 void DPWorld::update_lighting() {
@@ -1082,19 +1485,23 @@ void DPWorld::update_lighting() {
 	// Night: a cool moonlit key plus the brand night ambient (#2A3A63), bright enough that walls,
 	// structures and walkers read as silhouettes; warmth comes only from sodium lamps and fire.
 	// Day: warm sun against a cooler, lower ambient for contrast; dusk tints everything orange.
-	const Color moon(0.58f, 0.68f, 1.0f);
+	// Moon kept only slightly cool: a strongly blue key turned sand/road into purple-blue blotches.
+	const Color moon(0.70f, 0.77f, 0.92f);
 	const Color day(1.0f, 0.93f, 0.80f);
 	const Color orange(1.0f, 0.58f, 0.32f);
 	sun_->set_color(moon.lerp(day, f).lerp(orange, dusk * 0.7f));
-	sun_->set_param(Light3D::PARAM_ENERGY, 0.42f + (1.55f - 0.42f) * f);
+	sun_->set_param(Light3D::PARAM_ENERGY, 0.5f + (1.55f - 0.5f) * f);
+	// Night ambient: the brand night blue (#2A3A63) lifted and pulled towards neutral, so roofs and
+	// faces turned away from the moon read as dark grey-blue instead of near-black.
+	const Color amb_night = C_AMBIENT_NIGHT.lerp(Color(0.46f, 0.50f, 0.56f), 0.55f);
 	const Color amb_day(0.52f, 0.58f, 0.66f);
-	env_->set_ambient_light_color(C_AMBIENT_NIGHT.lerp(amb_day, f));
-	env_->set_ambient_light_energy(1.25f - 0.75f * f);
+	env_->set_ambient_light_color(amb_night.lerp(amb_day, f));
+	env_->set_ambient_light_energy(1.15f - 0.65f * f);
 	const Color sky = Color(0.025f, 0.04f, 0.075f).lerp(Color(0.56f, 0.62f, 0.66f), f).lerp(Color(0.60f, 0.40f, 0.30f), dusk * 0.5f);
 	env_->set_bg_color(sky);
 	env_->set_fog_density(0.0006f + 0.0016f * (1.0f - f)); // clear days, hazy nights
 	if (m_zombie_.is_valid()) {
-		m_zombie_->set_emission_energy_multiplier(0.13f * (1.0f - f));
+		m_zombie_->set_shader_parameter("night", 1.0f - f);
 	}
 	env_->set_fog_light_color(sky);
 }

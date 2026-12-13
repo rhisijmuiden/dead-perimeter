@@ -67,6 +67,10 @@ func _init() -> void:
 	ProjectSettings.set_setting("application/boot_splash/bg_color", Color("#0F161B"))
 	ProjectSettings.set_setting("application/boot_splash/show_image", false)
 	ProjectSettings.set_setting("rendering/environment/defaults/default_clear_color", Color("#0F161B"))
+	# Shadows: big directional atlas and soft (PCF) filtering; the sun adds PCSS size and blur.
+	ProjectSettings.set_setting("rendering/lights_and_shadows/directional_shadow/size", 8192)
+	ProjectSettings.set_setting("rendering/lights_and_shadows/directional_shadow/soft_shadow_filter_quality", 4)
+	ProjectSettings.set_setting("rendering/lights_and_shadows/positional_shadow/soft_shadow_filter_quality", 3)
 	ProjectSettings.set_setting("display/window/stretch/mode", "canvas_items")
 	ProjectSettings.set_setting("display/window/stretch/aspect", "expand")
 	ProjectSettings.set_setting("display/window/size/viewport_width", 1920)
