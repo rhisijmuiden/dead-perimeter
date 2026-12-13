@@ -279,7 +279,7 @@ void fragment() {
 		// Side streak along the barrel: wide and hot at the muzzle, tapering to a point.
 		float d = abs(UV.x * 2.0 - 1.0);
 		float w = mix(0.95, 0.08, UV.y);
-		a = smoothstep(w, 0.0, d) * pow(1.0 - UV.y, 0.8);
+		a = smoothstep(w, 0.0, d) * pow(max(1.0 - UV.y, 0.0), 0.8); // max(): pow(<0) is NaN -> white bloom blotch
 		a += exp(-d * d * 30.0) * (1.0 - UV.y) * 0.6;
 	}
 	ALBEDO = col.rgb * energy * a;
@@ -303,12 +303,23 @@ render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabl
 uniform vec4 col : source_color = vec4(1.0, 0.706, 0.353, 1.0);
 uniform float energy = 0.55;
 uniform float height = 28.0;
+uniform sampler2D depth_tex : hint_depth_texture, filter_nearest;
 varying float along;
 void vertex() { along = clamp(VERTEX.y / height + 0.5, 0.0, 1.0); } // 0 at the lamp (bottom), 1 at the far end
 void fragment() {
 	float edge = pow(abs(dot(normalize(NORMAL), normalize(VIEW))), 1.6);
-	float fall = pow(1.0 - along, 1.8) * smoothstep(0.0, 0.04, along);
-	ALBEDO = col.rgb * energy * edge * fall;
+	// max(): pow() of a negative base is NaN, which bloom smears into a white arc at the cone end.
+	float fall = pow(max(1.0 - along, 0.0), 1.8) * smoothstep(0.0, 0.04, along);
+	// Soft fade where the cone cuts into the ground/walls (no hard polygon edge).
+	float d = texture(depth_tex, SCREEN_UV).r;
+#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
+	vec3 ndc = vec3(SCREEN_UV, d) * 2.0 - 1.0;
+#else
+	vec3 ndc = vec3(SCREEN_UV * 2.0 - 1.0, d);
+#endif
+	vec4 vpos = INV_PROJECTION_MATRIX * vec4(ndc, 1.0);
+	float soft = clamp((VERTEX.z - vpos.z / vpos.w) / 2.0, 0.0, 1.0);
+	ALBEDO = col.rgb * energy * edge * fall * soft;
 }
 )";
 
