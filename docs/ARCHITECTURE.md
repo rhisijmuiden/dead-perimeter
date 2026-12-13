@@ -621,6 +621,10 @@ Numbers live in `src/core/game.h` (step 3b block); the research logic is in `src
   the RP of each started one in full and resets its progress to 0. A destroyed or demolished tent pauses its node
   (payment and progress kept) and moves it to the **head** of the queue; the next tent with researchers resumes it
   without paying again and without a new `research_started`. `research_started` fires only when RP is paid.
+  A tent that **no longer has researchers assigned** lets go of its node too (DevPiet review fix: it used to hold it
+  as `active` at rate 0, so a newly staffed tent paid for the next node instead): payment and progress are kept and
+  the node **keeps its queue position** (state back to `queued`); a staffed free tent resumes it in the same step,
+  free, without a new `research_started` (researchers moved to a nearer tent simply carry on with it).
 - **Waiting for RP:** a tent that is free (has researchers, no node) and reaches an unpaid node it cannot afford
   sets `research_waiting_rp: true`; no unpaid node behind it starts, but an already paid (paused) node behind it
   may be resumed. With no tent or no free tent the flag is `false`.
@@ -666,7 +670,9 @@ Numbers live in `src/core/game.h` (step 3b block); the research logic is in `src
   1), researched: bool, upgrade_minutes}` for the tier chips.
 - **Render:** `Structure::tier` is the tier the renderer reads; `DPWorld::WallPanels` has a `tier` per wall
   structure; walls of all tiers still use the tier-1 look in one batched MultiMesh. A completed upgrade bumps
-  `structures_version` (full wall rebuild), so per-tier meshes can be swapped in `rebuild_walls()`. The research
+  `Game::walls_tier_version` (DevPiet review: not `structures_version`, which also rebuilt every structure visual,
+  the power lines, the survivor distance field and every survivor's path for a change that moves nothing); the
+  renderer then runs `rebuild_walls()` alone, so per-tier meshes can be swapped there. The research
   tent is a placeholder (olive prism tent, table, antenna).
 - **Dev helper (debug builds only):** `debug_complete_research(id)` completes a node and its prerequisites now,
   free (used by `game/dev/smoke_test.gd` to unlock `water_pump` / `battery`). Core: `Game::complete_research_now`,

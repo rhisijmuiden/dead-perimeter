@@ -187,7 +187,8 @@ private:
 	std::vector<StructVisual> visuals_;
 	std::vector<Tracer> tracers_;
 	std::vector<float> walk_prev_, walk_rate_; // per horde slot: last phase, smoothed phase rate
-	uint32_t seen_structures_ = 0xFFFFFFFFu, seen_walls_hp_ = 0xFFFFFFFFu, seen_trees_ = 0xFFFFFFFFu, seen_power_ = 0xFFFFFFFFu;
+	uint32_t seen_structures_ = 0xFFFFFFFFu, seen_walls_hp_ = 0xFFFFFFFFu, seen_trees_ = 0xFFFFFFFFu, seen_power_ = 0xFFFFFFFFu,
+			 seen_wall_tiers_ = 0xFFFFFFFFu;
 	// Wall panel instances per wall structure (built by rebuild_walls), so damage only recolours.
 	struct WallPanels {
 		int structure = -1;
@@ -215,6 +216,14 @@ private:
 	Vector3 attach_point(int structure_index) const;
 	Dictionary arc_dict(int cx, int cy, int rotation) const;
 	Dictionary wall_preview_dict(const dp::WallPreview &p) const;
+	// Research node strings, built once (get_research_tree / get_state run every frame with the panel
+	// open). The packed arrays are copy-on-write, so handing them to script is safe.
+	struct ResearchStrings {
+		String id, branch;
+		PackedStringArray prereq, unlocks;
+	};
+	mutable std::vector<ResearchStrings> research_strings_;
+	const ResearchStrings &research_strings(int node) const;
 
 	// Render builders (dp_world_render.cpp)
 	void setup_environment();

@@ -924,8 +924,9 @@ Color wall_color(int shade) {
 }
 } // namespace
 
-// Full rebuild of wall geometry: only when structures are added/removed. Damage goes through
-// update_wall_colors(), which touches just the panels of walls whose tint changed.
+// Full rebuild of wall geometry: only when structures are added/removed or a wall changes tier
+// (walls_tier_version, finished upgrades). Damage goes through update_wall_colors(), which touches
+// just the panels of walls whose tint changed.
 void DPWorld::rebuild_walls() {
 	++stat_wall_rebuilds_;
 	wall_panel_ranges_.clear();
@@ -1516,7 +1517,9 @@ void DPWorld::sync_visuals(float real_dt) {
 		seen_structures_ = game_.structures_version;
 		rebuild_structure_visuals();
 	}
-	if (structs_changed) {
+	// A finished upgrade only changes a wall's tier (same layout): rebuild the wall geometry, nothing else.
+	if (structs_changed || seen_wall_tiers_ != game_.walls_tier_version) {
+		seen_wall_tiers_ = game_.walls_tier_version;
 		seen_walls_hp_ = game_.walls_hp_version;
 		rebuild_walls();
 	} else if (seen_walls_hp_ != game_.walls_hp_version) {

@@ -1384,7 +1384,8 @@ void Game::update_repair(float dt, float game_minutes) {
 			// Full scan over the structures every 0.5 s: a few hundred structures cost microseconds per
 			// scan (measured with core_bench); a damaged-set would only pay off far beyond that.
 			const Vec2 cp = cell_center(cp_cell_.x, cp_cell_.y);
-			std::vector<std::pair<float, CellPos>> cands;
+			std::vector<std::pair<float, CellPos>> &cands = repair_cands_;
+			cands.clear();
 			for (const Structure &s : structures) {
 				if (!s.alive() || s.hp >= s.max_hp) {
 					continue;
@@ -1483,7 +1484,7 @@ void Game::update_repair(float dt, float game_minutes) {
 		}
 		flow_hp_dirty_ = true; // the flow cost follows max HP too (batched rebuild)
 		++walls_hp_version;
-		++structures_version; // renderer: the wall changes look (per-tier meshes)
+		++walls_tier_version; // renderer: the wall changes look (per-tier meshes); layout unchanged
 	}
 	if ((repairing_ > 0 || upgrading_now > 0) && !clock.is_night()) {
 		construction_ = std::max(construction_, REPAIR_NOISE_ACTIVITY);
@@ -1589,8 +1590,12 @@ void Game::substep(float dt) {
 	update_gates(dt);
 	update_repair(dt, tick.game_minutes);
 
-	// Turrets.
+	// Turrets. Research effects are the same for every MG this substep.
 	const bool night = clock.is_night();
+	MgMods mods;
+	mods.hit_bonus = research_done(Research::MgDrill) ? MG_DRILL_BONUS : 0.0f;
+	mods.lit_mult = research_done(Research::SearchlightOptics) ? SEARCHLIGHT_OPTICS_MULT : SEARCHLIGHT_MULT;
+	mods.yaw_rate = mg_yaw_rate();
 	for (size_t i = 0; i < structures.size(); ++i) {
 		Structure &s = structures[i];
 		if (s.kind != Kind::MgNest) {
@@ -1608,15 +1613,11 @@ void Game::substep(float dt) {
 		// (no firing while it swings round), so it never jumps.
 		const float off = wrap_angle(s.mg.yaw - s.mg.yaw_center);
 		if (std::fabs(off) > MG_HALF_ARC + 1e-4f) {
-			const float step = mg_yaw_rate() * dt;
+			const float step = mods.yaw_rate * dt;
 			s.mg.yaw = std::fabs(off) <= step ? s.mg.yaw_center : wrap_angle(s.mg.yaw - (off > 0.0f ? step : -step));
 			s.mg.fire_acc = 0.0f;
 			continue;
 		}
-		MgMods mods;
-		mods.hit_bonus = research_done(Research::MgDrill) ? MG_DRILL_BONUS : 0.0f;
-		mods.lit_mult = research_done(Research::SearchlightOptics) ? SEARCHLIGHT_OPTICS_MULT : SEARCHLIGHT_MULT;
-		mods.yaw_rate = mg_yaw_rate();
 		const MgTurret::Result r = s.mg.update(dt, horde, night && s.powered, ammo, rng_, &shots, static_cast<int>(i), mods);
 		zombies_killed += r.kills;
 		if (r.kills > 0) {

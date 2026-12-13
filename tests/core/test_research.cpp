@@ -797,3 +797,108 @@ TEST_CASE("upgrade: with auto repair on, crew members left over after repairs wo
 	CHECK(g.structure_at({ cp.x, cp.y - 12 })->tier == 2);
 	CHECK(g.structure_at({ cp.x, cp.y - 12 })->hp == doctest::Approx(180.0f));
 }
+
+TEST_CASE("research: a tent that loses its researchers lets go of its node; a staffed tent carries on with it") {
+	// Bug fix (DevPiet review): the unstaffed tent used to keep the node "active" at rate 0 forever, so
+	// the newly staffed tent paid for and started the next node instead.
+	Game g;
+	g.new_game(42);
+	g.survivors.resize(3); // exactly one tent's worth of researchers
+	g.set_job_priority({ "research", "defence", "water", "food", "repair" });
+	g.materials = 2000;
+	g.rp = 100.0f;
+	const CellPos far = free_spot(g, 2, 2, 14);
+	REQUIRE(far.x >= 0);
+	REQUIRE(g.place("research_tent", far, 0));
+	REQUIRE(g.queue_research("mg_drill"));
+	REQUIRE(g.queue_research("large_storage"));
+	run(g, day_hours(0.2f));
+	REQUIRE(g.active_research().size() == 1);
+	CHECK(g.active_research()[0].tent == far);
+	const float p = view(g.research_tree(), Research::MgDrill).progress;
+	CHECK(p > 0.05f);
+	CHECK(g.rp == doctest::Approx(85.0f));
+	// A tent nearer the command post takes all three researchers (slots fill nearest first).
+	const CellPos near = research_tent(g);
+	CHECK(g.structure_at(far)->jobs_filled == 0);
+	CHECK(g.structure_at(near)->jobs_filled == 3);
+	std::vector<GameEvent> evs = run(g, 0.5f);
+	CHECK(count(evs, GameEvent::ResearchStarted) == 0); // large_storage did not jump in
+	CHECK(g.rp == doctest::Approx(85.0f));
+	REQUIRE(g.active_research().size() == 1);
+	CHECK(g.active_research()[0].tent == near);
+	CHECK(g.active_research()[0].node == static_cast<int>(Research::MgDrill));
+	CHECK(g.active_research()[0].rate == doctest::Approx(3.0f));
+	CHECK(g.structure_at(far)->research == -1);
+	CHECK(view(g.research_tree(), Research::MgDrill).progress > p);
+	CHECK(std::string(view(g.research_tree(), Research::LargeStorage).state) == "queued");
+	CHECK(queue_ids(g) == std::vector<std::string>{ "mg_drill", "large_storage" }); // queue order kept
+	// Everyone off research (the repair crew, 4 slots, now comes first): the node pauses in place (paid, progress kept), nothing is active.
+	g.set_job_priority({ "defence", "water", "food", "repair", "research" });
+	REQUIRE(g.researchers() == 0);
+	run(g, 0.5f);
+	CHECK(g.active_research().empty());
+	CHECK(std::string(view(g.research_tree(), Research::MgDrill).state) == "queued");
+	const float p2 = view(g.research_tree(), Research::MgDrill).progress;
+	CHECK(p2 > p);
+	// Researchers back: it resumes without paying again.
+	g.set_job_priority({ "research", "defence", "water", "food", "repair" });
+	evs = run(g, 0.5f);
+	CHECK(count(evs, GameEvent::ResearchStarted) == 0);
+	CHECK(g.rp == doctest::Approx(85.0f));
+	REQUIRE(g.active_research().size() == 1);
+	CHECK(g.active_research()[0].node == static_cast<int>(Research::MgDrill));
+}
+
+TEST_CASE("upgrade: a finished upgrade bumps walls_tier_version, not structures_version") {
+	Game g;
+	g.new_game(42);
+	g.materials = 1000;
+	g.complete_research_now("wall_t2");
+	const CellPos cp = g.command_post_cell();
+	REQUIRE(g.build_wall_line({ cp.x - 1, cp.y - 12 }, { cp.x + 1, cp.y - 12 }, 1) == 3);
+	REQUIRE(g.upgrade_walls({ cp.x - 1, cp.y - 12 }, { cp.x + 1, cp.y - 12 }, 2) == 3);
+	run(g, 0.5f);
+	const uint32_t sv = g.structures_version, tv = g.walls_tier_version, fr = g.friendly_rebuilds;
+	run(g, day_hours(0.4f));
+	REQUIRE(g.upgrading() == 0);
+	CHECK(g.walls_tier_version - tv == 3);
+	CHECK(g.structures_version == sv); // layout unchanged: no structure visuals, friendly field or paths
+	CHECK(g.friendly_rebuilds == fr);
+}
+
+TEST_CASE("upgrade: section preview is breadth first from the cell, capped, and repeatable") {
+	Game g;
+	g.new_game(42);
+	g.materials = 1000000;
+	g.complete_research_now("wall_t2");
+	const CellPos cp = g.command_post_cell();
+	// A solid block of tier-1 walls (more than 256 cells), cell by cell.
+	int built = 0;
+	for (int y = cp.y - 40; y < cp.y - 16; ++y) {
+		for (int x = cp.x - 12; x < cp.x + 12; ++x) {
+			built += g.build_wall_line({ x, y }, { x, y }, 1);
+		}
+	}
+	REQUIRE(built > UPGRADE_SECTION_MAX);
+	const CellPos start{ cp.x, cp.y - 28 };
+	REQUIRE(g.structure_at(start) != nullptr);
+	const WallPreview a = g.preview_upgrade_section(start, 2);
+	CHECK(a.cells.size() == static_cast<size_t>(UPGRADE_SECTION_MAX));
+	REQUIRE(!a.cells.empty());
+	CHECK(a.cells.front() == start);
+	// Breadth first: distances (Chebyshev) never decrease, no duplicates.
+	int last = 0;
+	for (size_t i = 0; i < a.cells.size(); ++i) {
+		const int d = std::max(std::abs(a.cells[i].x - start.x), std::abs(a.cells[i].y - start.y));
+		CHECK(d >= last);
+		last = d;
+		for (size_t j = 0; j < i; ++j) {
+			CHECK_FALSE(a.cells[j] == a.cells[i]);
+		}
+	}
+	// Same result again (the scratch marks are cleared), and from a corner of the block too.
+	const WallPreview b = g.preview_upgrade_section(start, 2);
+	CHECK(b.cells == a.cells);
+	CHECK(g.preview_upgrade_section({ cp.x - 12, cp.y - 40 }, 2).cells.size() == static_cast<size_t>(UPGRADE_SECTION_MAX));
+}

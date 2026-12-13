@@ -187,7 +187,7 @@ void DPWorld::new_game(int64_t seed) {
 	time_scale_ = 1.0;
 	tracers_.clear();
 	build_static_world();
-	seen_structures_ = seen_walls_hp_ = seen_trees_ = seen_power_ = 0xFFFFFFFFu;
+	seen_structures_ = seen_walls_hp_ = seen_trees_ = seen_power_ = seen_wall_tiers_ = 0xFFFFFFFFu;
 	sync_visuals(0.0f);
 }
 
@@ -667,7 +667,7 @@ Dictionary DPWorld::get_state() const {
 	Array research;
 	for (const dp::ActiveResearch &a : game_.active_research()) {
 		Dictionary r;
-		r["id"] = String(dp::research_info(a.node).id);
+		r["id"] = research_strings(a.node).id;
 		r["progress"] = static_cast<double>(a.progress);
 		r["tent"] = to_v2i(a.tent);
 		r["rate"] = static_cast<double>(a.rate);
@@ -676,7 +676,7 @@ Dictionary DPWorld::get_state() const {
 	d["research"] = research;
 	PackedStringArray queue;
 	for (const int n : game_.research_queue()) {
-		queue.push_back(String(dp::research_info(n).id));
+		queue.push_back(research_strings(n).id);
 	}
 	d["research_queue"] = queue;
 	d["research_waiting_rp"] = game_.research_waiting_rp();
@@ -745,28 +745,43 @@ Vector2i DPWorld::get_footprint(const String &kind, int rotation) const {
 
 // ---------------------------------------------------------------- step 3b research + wall tiers
 
+const DPWorld::ResearchStrings &DPWorld::research_strings(int node) const {
+	if (research_strings_.empty()) {
+		research_strings_.resize(dp::RESEARCH_COUNT);
+		for (int i = 0; i < dp::RESEARCH_COUNT; ++i) {
+			const dp::ResearchInfo &ri = dp::research_info(i);
+			ResearchStrings &rs = research_strings_[static_cast<size_t>(i)];
+			rs.id = String(ri.id);
+			rs.branch = String(ri.branch);
+			if (ri.prereq >= 0) {
+				rs.prereq.push_back(String(dp::research_info(ri.prereq).id));
+			}
+			if (ri.unlocks[0] != '\0') {
+				rs.unlocks.push_back(String(ri.unlocks));
+			}
+		}
+	}
+	return research_strings_[static_cast<size_t>(node)];
+}
+
 Array DPWorld::get_research_tree() const {
 	Array out;
-	for (const dp::ResearchView &v : game_.research_tree()) {
+	const std::vector<dp::ResearchView> tree = game_.research_tree();
+	out.resize(static_cast<int64_t>(tree.size()));
+	for (size_t i = 0; i < tree.size(); ++i) {
+		const dp::ResearchView &v = tree[i];
 		const dp::ResearchInfo &ri = dp::research_info(v.node);
+		const ResearchStrings &rs = research_strings(v.node);
 		Dictionary d;
-		d["id"] = String(ri.id);
-		d["branch"] = String(ri.branch);
+		d["id"] = rs.id;
+		d["branch"] = rs.branch;
 		d["cost"] = ri.cost;
 		d["hours"] = static_cast<double>(ri.hours);
-		PackedStringArray req;
-		if (ri.prereq >= 0) {
-			req.push_back(String(dp::research_info(ri.prereq).id));
-		}
-		d["requires"] = req;
-		PackedStringArray unlocks;
-		if (ri.unlocks[0] != '\0') {
-			unlocks.push_back(String(ri.unlocks));
-		}
-		d["unlocks"] = unlocks;
+		d["requires"] = rs.prereq;
+		d["unlocks"] = rs.unlocks;
 		d["state"] = String(v.state);
 		d["progress"] = static_cast<double>(v.progress);
-		out.push_back(d);
+		out[static_cast<int64_t>(i)] = d;
 	}
 	return out;
 }

@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "day_clock.h"
@@ -484,6 +485,9 @@ public:
 	// Bumped when something visible changes, so the renderer can rebuild lazily.
 	uint32_t structures_version = 0; // add/remove
 	uint32_t walls_hp_version = 0; // damage
+	// Wall tier changes in place (finished upgrades): the renderer rebuilds the wall geometry only
+	// (no structure visuals, no friendly field / survivor paths, which structures_version would cost).
+	uint32_t walls_tier_version = 0;
 	uint32_t trees_version = 0;
 	uint32_t power_version = 0;
 	uint32_t survivors_version = 0; // arrivals, departures, deaths, job changes
@@ -563,6 +567,8 @@ private:
 	int repairing_ = 0;
 	float repair_scan_timer_ = 0.0f;
 	std::vector<CellPos> repair_targets_; // picked every REPAIR_SCAN_INTERVAL s
+	std::vector<std::pair<float, CellPos>> repair_cands_; // scratch for the repair scan (reused)
+	mutable std::vector<uint8_t> section_seen_; // scratch for preview_upgrade_section (all 0 between calls)
 	float construction_ = 0.0f; // activity 0..1
 	float power_produced_ = 0.0f;
 	float power_demand_ = 0.0f;

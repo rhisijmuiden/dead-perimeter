@@ -117,22 +117,27 @@ int Game::best_wall_tier() const {
 float Game::mg_yaw_rate() const { return research_done(Research::FastTraverse) ? FAST_TRAVERSE_RATE : MG_YAW_RATE; }
 
 std::vector<ResearchView> Game::research_tree() const {
+	// One pass over the structures and the queue for the states (UI query, can run every frame).
+	bool queued[RESEARCH_COUNT] = {}, active[RESEARCH_COUNT] = {};
+	for (const int n : research_queue_) {
+		queued[n] = true;
+	}
+	for (const Structure &s : structures) {
+		if (s.kind == Kind::ResearchTent && s.research >= 0) {
+			active[s.research] = true;
+		}
+	}
 	std::vector<ResearchView> out;
 	out.reserve(RESEARCH_COUNT);
 	for (int i = 0; i < RESEARCH_COUNT; ++i) {
 		ResearchView v;
 		v.node = i;
 		v.progress = research_done_[i] ? 1.0f : clampf(research_hours_[i] / NODES[i].hours, 0.0f, 1.0f);
-		const bool queued = std::find(research_queue_.begin(), research_queue_.end(), i) != research_queue_.end();
-		bool active = false;
-		for (const Structure &s : structures) {
-			active = active || (s.kind == Kind::ResearchTent && s.research == i);
-		}
 		if (research_done_[i]) {
 			v.state = "done";
-		} else if (active) {
+		} else if (active[i]) {
 			v.state = "active";
-		} else if (queued) {
+		} else if (queued[i]) {
 			v.state = "queued";
 		} else if (research_done(NODES[i].prereq)) {
 			v.state = "available";
@@ -282,21 +287,25 @@ void Game::complete_research_now(const std::string &id) {
 
 void Game::update_research(float game_hours) {
 	research_waiting_rp_ = false;
-	auto taken = [&](int node) {
-		for (const Structure &s : structures) {
-			if (s.kind == Kind::ResearchTent && s.research == node) {
-				return true;
-			}
+	// Pass 1: tents let go of finished nodes and of their node when nobody is assigned any more (paused
+	// in place: payment, progress and queue position kept), so a staffed tent can carry on with it in
+	// pass 2 of this very step. `taken` marks the nodes a tent still holds.
+	bool taken[RESEARCH_COUNT] = {};
+	for (Structure &s : structures) {
+		if (s.kind != Kind::ResearchTent || s.research < 0) {
+			continue;
 		}
-		return false;
-	};
+		if (research_done_[s.research] || s.jobs_filled <= 0) {
+			s.research = -1;
+		} else {
+			taken[s.research] = true;
+		}
+	}
+	// Pass 2: free tents with researchers pick a node, then every tent works.
 	for (size_t i = 0; i < structures.size(); ++i) {
 		Structure &s = structures[i];
 		if (s.kind != Kind::ResearchTent) {
 			continue;
-		}
-		if (s.research >= 0 && research_done_[s.research]) {
-			s.research = -1;
 		}
 		if (s.research < 0 && s.jobs_filled > 0) {
 			// The first queued node no other tent works on whose prerequisites are done. A node that
@@ -304,7 +313,7 @@ void Game::update_research(float game_hours) {
 			// already paid node may still be picked up).
 			bool blocked = false;
 			for (const int node : research_queue_) {
-				if (research_done_[node] || taken(node) || !research_done(NODES[node].prereq)) {
+				if (research_done_[node] || taken[node] || !research_done(NODES[node].prereq)) {
 					continue;
 				}
 				if (!research_paid_[node]) {
@@ -324,6 +333,7 @@ void Game::update_research(float game_hours) {
 					events.push_back(e);
 				}
 				s.research = node;
+				taken[node] = true;
 				break;
 			}
 		}
@@ -411,23 +421,36 @@ WallPreview Game::preview_upgrade_section(CellPos cell, int tier) const {
 	std::vector<CellPos> run;
 	const Structure *s0 = structure_at(cell);
 	if (s0 && s0->kind == Kind::Wall) {
-		// Connected same-tier wall cells through `cell` (8-neighbour), breadth first, capped.
+		// Connected same-tier wall cells through `cell` (8-neighbour), breadth first, capped. Visited
+		// cells are marked in a map-sized scratch buffer (cleared again below), not searched in `run`.
+		const size_t cap = static_cast<size_t>(UPGRADE_SECTION_MAX);
+		section_seen_.resize(struct_at.size(), 0);
 		const int t0 = s0->tier;
+		run.reserve(cap);
 		run.push_back(cell);
-		for (size_t q = 0; q < run.size() && run.size() < static_cast<size_t>(UPGRADE_SECTION_MAX); ++q) {
+		section_seen_[static_cast<size_t>(cell_index(cell))] = 1;
+		for (size_t q = 0; q < run.size() && run.size() < cap; ++q) {
 			const CellPos c = run[q];
 			for (int dy = -1; dy <= 1; ++dy) {
 				for (int dx = -1; dx <= 1; ++dx) {
 					const CellPos n{ c.x + dx, c.y + dy };
-					if ((dx == 0 && dy == 0) || run.size() >= static_cast<size_t>(UPGRADE_SECTION_MAX)) {
+					if ((dx == 0 && dy == 0) || run.size() >= cap || !in_bounds(n)) {
+						continue;
+					}
+					uint8_t &seen = section_seen_[static_cast<size_t>(cell_index(n))];
+					if (seen) {
 						continue;
 					}
 					const Structure *s = structure_at(n);
-					if (s && s->kind == Kind::Wall && s->tier == t0 && std::find(run.begin(), run.end(), n) == run.end()) {
+					if (s && s->kind == Kind::Wall && s->tier == t0) {
+						seen = 1;
 						run.push_back(n);
 					}
 				}
 			}
+		}
+		for (const CellPos &c : run) {
+			section_seen_[static_cast<size_t>(cell_index(c))] = 0;
 		}
 	}
 	return upgrade_preview(run, tier);
