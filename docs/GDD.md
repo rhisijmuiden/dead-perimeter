@@ -208,6 +208,7 @@ Small forward bases anywhere on the map, built for **early warning**, not for fi
 ## 8. Survivors and staffing
 
 - Survivors arrive on their own: walkers at the gate, radio calls (research), rescues from points of interest. Arrival rate rises with food surplus and safety rating, and falls with deaths.
+- Every survivor has a **name and a portrait** (decided 2026-12-13), so losses hurt. No individual needs: no hunger, thirst or mood per person.
 - Each building has **job slots**. Survivors fill slots automatically by priority (player sets a priority per building category: e.g. Food > Defence > Research). No per-survivor scheduling.
 - Survivors have a single **Morale** value for the whole base (food variety, water, power, recent deaths, sleep quality in housing). Low morale slows work; very low morale makes people leave.
 
@@ -328,7 +329,6 @@ Every setting can be changed on the *New Game* screen; presets (Relaxed, Standar
 
 ## 14. Open questions for Reinder
 
-- Survivors as individuals with names (more attachment) or a simple headcount? Proposal: names and portraits, but no individual needs.
 - Artillery hitting your own walls (friendly fire on a bad spot) or not? Proposal: yes for heavy artillery only, with a warning on the target marker.
 - Command Points and Research Points from the same actions (simple), or separate sources? Proposal: same actions, both earned at once.
 - Helicopters following roads/rivers automatically (less micromanagement) or flying straight to the target? Proposal: straight, with an optional "quiet route" toggle.
