@@ -271,3 +271,99 @@ GDD §5: "Repair is automatic by assigned builders, using materials from storage
 - **UI:** "MG tower"/"MG-toren"; singular forms (`*_ONE` keys, chosen when `n == 1`); alerts store their keys and
   arguments and re-translate on a language switch; game over counts **nights survived** (`day - 1`); the command
   post shows "The command post can't be demolished." (`ERR_CP_NO_DEMOLISH`).
+
+## Step 3a contract: base economy (survivors, food, water, storage, wind + batteries)
+
+Roadmap step 3 is split into slices, each its own PR into `test`:
+**3a economy** (this section) → 3b research tree + wall tiers (upgrade in place) → 3c fire and explosions →
+3d soldiers on walls + vehicles. Everything below is binding for 3a; numbers are first-pass and tunable.
+
+### New structure kinds (`place(kind, cell, rotation)`, footprint in cells, cost in materials, HP)
+
+| kind | size | cost | HP | jobs | power | what |
+|---|---|---|---|---|---|---|
+| `field` | 3×3 | 15 | 60 | 1 | – | +food, needs water supply; only by day; trampled = HP loss |
+| `farmhouse` | 2×2 | 60 | 200 | 2 | – | +food, boosts adjacent fields (within 8 m) +25 % each |
+| `hand_pump` | 1×1 | 20 | 80 | 1 | – | +water, slow |
+| `water_pump` | 1×1 | 50 | 120 | 1 | 3 kW | +water, fast (groundwater, powered) |
+| `warehouse` | 3×2 | 80 | 300 | 0 | – | +storage for materials, food, ammo, fuel |
+| `water_tower` | 2×2 | 60 | 200 | 0 | – | +water storage |
+| `tent` | 2×2 | 25 | 80 | 0 | – | housing for 4 survivors (morale: sleep) |
+| `windmill` | 1×1 | 70 | 120 | 0 | – | 0–8 kW by wind; low noise (2) |
+| `battery` | 1×1 | 60 | 100 | 0 | – | stores 40 kWh |
+
+Rotation is 0..7 like MG; footprints rotate in 90° steps (rotation/2). Footprint cells must all be buildable and free.
+`can_place` reasons: existing keys plus `ERR_FOOTPRINT_BLOCKED`.
+
+### Survivors and jobs
+
+- Start: 6 survivors. Each has `id`, `name`, `portrait` (int seed for a procedural portrait), `job` (structure cell or none).
+  Names come from a built-in EN/NL-neutral first+last name list in C++ (≥60 each).
+- **Job slots** fill automatically by **category priority**: categories `food` (field, farmhouse),
+  `water` (pumps), `defence` (MG towers: 1 gunner each; an unmanned MG tower does not fire), `repair` (auto-repair crew: each survivor here = 1 cell repaired at once, replaces the fixed 4).
+  Default priority: defence > water > food > repair. API `set_job_priority(order: PackedStringArray)`.
+  A building produces at `filled/slots` rate.
+- **Consumption**: each survivor eats 1 food and drinks 1.5 water per in-game day (drawn continuously).
+  Out of food or water → morale drops fast; at 0 for a full day one survivor leaves (signal).
+- **Arrivals**: a walker survivor arrives at the gate/command post at dawn with chance
+  `clamp(0.25 + 0.1*food_surplus_days - 0.15*deaths_last_3_days, 0, 0.9)` if housing has room (or 2 survive outside without tents, morale penalty).
+- **Morale** 0..100 (start 70): + food and water stock > 1 day, + powered base, + tents for everyone;
+  − shortage, − deaths (−10 each, recovers), − night breaches. Morale < 30 → work speed ×0.6; < 10 → someone leaves each dawn.
+- **Death**: a survivor working in a structure dies when that structure is destroyed (gunners too); signal `survivor_died`.
+
+### Production (per in-game hour, at full staffing)
+
+field 2 food (needs ≥1 water in stock; consumes 0.5 water/h), farmhouse 1 food, hand_pump 2 water, water_pump 6 water.
+Fields only produce by day. Storage caps: base (command post) 100 materials-equivalent each of food/water, 600 materials,
+4000 ammo, 400 fuel; warehouse +400 materials, +200 food, +3000 ammo, +300 fuel; water_tower +300 water. Excess is lost.
+
+### Power upgrade
+
+- Wind: one global wind value 0..1, slowly varying (smooth noise, period ~1–3 in-game hours) and a wind direction
+  (radians); `get_state.wind`, `wind_dir`. Windmill output = 8 kW × wind^1.5.
+- Batteries charge from surplus and discharge on deficit (efficiency 0.9), per connected grid.
+- **Switchboard** (automatic, per grid): order wind → batteries → generators. Generators only start when batteries are
+  below `gen_threshold` (default 10 %) and production is short. Option `set_power_rule("quiet_nights", bool)`: generators
+  never run at night (noise), even if consumers lose power. Generator smoke and noise only while running (already so).
+- `get_state` adds: `battery` (kWh stored, existing key now real), `battery_capacity`, `wind`, `wind_dir`, `generators_running`.
+
+### `get_state()` additions
+
+```
+survivors: int, survivors_max_housing: int, idle: int,
+food: float, food_cap: float, water: float, water_cap: float,
+materials_cap: int, ammo_cap: int, fuel_cap: float,
+food_rate: float, water_rate: float      # net per in-game hour (production - consumption)
+morale: float, morale_reasons: Array     # [{key: "MORALE_FOOD_OK", amount: +5}, ...] i18n keys
+job_priority: PackedStringArray
+```
+
+### New methods
+
+| Method | Returns |
+|---|---|
+| `get_survivors()` | `Array` of `{id, name, portrait, job_kind, job_cell}` |
+| `set_job_priority(order: PackedStringArray)` | void |
+| `set_power_rule(rule: String, value)` | void (`quiet_nights`: bool, `gen_threshold`: float 0..1) |
+| `get_cell_info` | adds `jobs: int, jobs_filled: int, production: float, stored: float` when relevant |
+
+### New signals
+
+`survivor_arrived(name: String)`, `survivor_left(name: String, reason_key: String)`,
+`survivor_died(name: String, cause_key: String)`, `shortage(resource: String)` (once when it hits 0).
+
+### Rendering
+
+Fields: tilled soil patch with crop rows that grow over the day (scale/colour), trampled → flattened brown.
+Farmhouse/warehouse/tents: simple readable low-poly with house-style palette. Windmill: lattice mast + 3 blades
+rotating with wind speed and facing `wind_dir`; aviation-red light at night (#FF3B2F). Battery: container with
+status LED. Water tower on legs. Survivors are drawn as small figures walking between the command post and their job
+(MultiMesh, reuse the humanoid mesh with a different colour/no shamble, simple walk); gunners stand on MG towers.
+
+### UI (DesignPiet)
+
+Build bar gets categories (Defence / Power / Food & water / Base) with the same hotkey scheme (1–5 within the open
+category, Tab cycles categories). Top bar adds food, water (with net rate arrows), survivors (count/housing) and morale.
+A **Base panel** (hotkey B, left side): survivor list with portrait + name + job, job priority drag-to-reorder
+(or up/down buttons), morale breakdown. Power panel (in the overlay): production by source, battery bar, switchboard
+toggles. All text EN + NL.
