@@ -14,6 +14,7 @@ const AlertFeed := preload("res://ui/alert_feed.gd")
 const RateArrow := preload("res://ui/rate_arrow.gd")
 const BasePanel := preload("res://ui/base_panel.gd")
 const PowerPanel := preload("res://ui/power_panel.gd")
+const ResearchPanel := preload("res://ui/research_panel.gd")
 const Catalog := preload("res://scripts/build_catalog.gd")
 
 ## Power draw of consumer kinds, for the tile caption (contract values).
@@ -53,7 +54,21 @@ var _overlay_btn: Button
 var _build_plate: PanelContainer
 var _repair_btn: Button
 var _repair_label: Label
+var _upgrade_label: Label
 var _poll := Timer.new()
+var _poll_n := 0
+# Step 3b.
+var _research: PanelContainer
+var _points := {}           # top-bar research cell
+var _ptoast: PanelContainer # "+25 RP +25 CP" under the research cell at dawn
+var _ptoast_lines: VBoxContainer
+var _ptoast_tween: Tween
+var _tree := []             # cached get_research_tree()
+var _locked := {}           # kind -> research node id that unlocks it
+var _tier_row: VBoxContainer
+var _tier_chips: Array[Button] = []
+var _tier_detail: Label
+var _tier_hover := 0
 
 
 func _ready() -> void:
@@ -67,8 +82,10 @@ func _ready() -> void:
 	_build_speed()
 	_build_power_panel()
 	_build_base_panel()
+	_build_research_panel()
 	_build_cursor_tip()
 	_build_toast()
+	_build_points_toast()
 	_poll.wait_time = 0.1
 	_poll.timeout.connect(_on_poll)
 	add_child(_poll)
@@ -80,7 +97,8 @@ func setup(p_world: Node, p_build: Node, p_rig: Node3D) -> void:
 	build = p_build
 	rig = p_rig
 	for sig in ["day_started", "night_started", "wall_breached", "structure_destroyed", "out_of_ammo", "out_of_fuel",
-			"survivor_arrived", "survivor_left", "survivor_died", "shortage"]:
+			"survivor_arrived", "survivor_left", "survivor_died", "shortage",
+			"research_started", "research_completed", "points_earned", "researcher_promoted"]:
 		if world.has_signal(sig):
 			world.connect(sig, Callable(self, "_on_" + sig))
 	build.tool_changed.connect(_on_tool_changed)
@@ -88,7 +106,9 @@ func setup(p_world: Node, p_build: Node, p_rig: Node3D) -> void:
 	build.selection_changed.connect(_on_selection_changed)
 	build.action_result.connect(_on_action_result)
 	build.category_changed.connect(_on_category_changed)
+	build.tier_changed.connect(func(_t: int) -> void: _refresh_tier_row())
 	_base.world = world
+	_research.world = world
 	_power.world = world
 	_power.rig = rig
 	_on_category_changed(build.category)
@@ -103,6 +123,9 @@ func reset() -> void:
 	_alerts.clear_all()
 	_base.reset()
 	_power.reset()
+	build.wall_tier = -1
+	_tree = []
+	close_research_panel()
 
 
 # =============================================================================
@@ -139,6 +162,7 @@ func _build_top_bar() -> void:
 	_res.fuel = _res_cell(row, "fuel", "RES_FUEL")
 	_res.survivors = _res_cell(row, "people", "RES_SURVIVORS")
 	_res.morale = _res_cell(row, "morale", "RES_MORALE")
+	_build_points_cell(row)
 	for k in ["survivors", "morale"]:
 		var wrap: Control = _res[k].wrap
 		wrap.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
@@ -193,13 +217,58 @@ func _res_cell(row: HBoxContainer, icon_name: String, caption_key: String, with_
 	vrow.add_child(small)
 	col.add_child(vrow)
 	cell.add_child(col)
-	var m := UIKit.margin(cell, 14, 0, 14, 0)
-	m.custom_minimum_size = Vector2(104, 0)
+	var m := UIKit.margin(cell, 12, 0, 12, 0)
+	m.custom_minimum_size = Vector2(100, 0)
 	m.mouse_filter = Control.MOUSE_FILTER_PASS
 	row.add_child(m)
 	var sep := VSeparator.new()
 	row.add_child(sep)
 	return {"icon": ic, "value": val, "small": small, "arrow": arrow, "wrap": m, "sep": sep}
+
+
+## Research cell (step 3b): RP and CP side by side, and the button that opens the research
+## panel (T). RP leads in Sodium because it is what the player spends here.
+func _build_points_cell(row: HBoxContainer) -> void:
+	var b := Button.new()
+	b.theme_type_variation = "ButtonRow"
+	b.focus_mode = Control.FOCUS_NONE
+	b.toggle_mode = true
+	b.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	b.toggled.connect(func(_on: bool) -> void: toggle_research_panel())
+	var cell := UIKit.hbox(10)
+	cell.add_child(UIKit.icon("research", 22, T.ACCENT))
+	var col := UIKit.vbox(3)
+	col.alignment = BoxContainer.ALIGNMENT_CENTER
+	var cap := UIKit.hbox(6)
+	var cap_l := UIKit.label("RES_RESEARCH", "HudCaption")
+	cap_l.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_ALWAYS  # the button itself does not translate
+	cap.add_child(cap_l)
+	col.add_child(cap)
+	var vrow := UIKit.hbox(1)
+	var rp := UIKit.value_label("HudValue")
+	var rp_u := UIKit.value_label("HudValueSmall", T.ACCENT)
+	rp_u.size_flags_vertical = Control.SIZE_SHRINK_END
+	var cp := UIKit.value_label("HudValue")
+	var cp_u := UIKit.value_label("HudValueSmall", T.TEXT_MUTED)
+	cp_u.size_flags_vertical = Control.SIZE_SHRINK_END
+	vrow.add_child(rp)
+	vrow.add_child(UIKit.margin(rp_u, 2, 0, 0, 3))
+	vrow.add_child(UIKit.margin(UIKit.icon("command", 14, T.TEXT_MUTED), 10, 0, 2, 0))
+	vrow.add_child(cp)
+	vrow.add_child(UIKit.margin(cp_u, 2, 0, 0, 3))
+	col.add_child(vrow)
+	cell.add_child(col)
+	var m := UIKit.margin(cell, 12, 0, 12, 0)
+	m.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	b.add_child(m)
+	b.custom_minimum_size = Vector2(0, 64)
+	row.add_child(b)
+	var sep := VSeparator.new()
+	row.add_child(sep)
+	_points = {"button": b, "cell": m, "rp": rp, "rp_u": rp_u, "cp": cp, "cp_u": cp_u, "sep": sep}
+	rp_u.text = tr("UNIT_RP")
+	cp_u.text = tr("UNIT_CP")
 
 
 func _build_clock(row: HBoxContainer) -> void:
@@ -237,7 +306,7 @@ func _build_clock(row: HBoxContainer) -> void:
 func _build_noise_cell(row: HBoxContainer) -> void:
 	var col := UIKit.vbox(6)
 	col.alignment = BoxContainer.ALIGNMENT_CENTER
-	col.custom_minimum_size = Vector2(290, 0)
+	col.custom_minimum_size = Vector2(250, 0)
 	var head := UIKit.hbox(6)
 	head.add_child(UIKit.icon("noise", 16))
 	head.add_child(UIKit.label("HUD_NOISE", "HudCaption"))
@@ -443,6 +512,55 @@ func _build_selection_panel() -> void:
 	econ.add_child(stored_row)
 	v.add_child(econ)
 
+	# Research tent: the node it works on.
+	var res_row := UIKit.hbox(8)
+	res_row.add_child(UIKit.label("SEL_RESEARCH", "HudCaption"))
+	res_row.add_child(UIKit.spacer())
+	var res_val := UIKit.value_label("HudValueSmall", T.TEXT)
+	res_val.clip_text = true
+	res_val.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	res_val.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	res_val.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	res_row.add_child(res_val)
+	v.add_child(res_row)
+
+	# Wall tier and upgrade (step 3b).
+	var wall := UIKit.vbox(8)
+	var trow := UIKit.hbox(8)
+	trow.add_child(UIKit.label("SEL_TIER", "HudCaption"))
+	trow.add_child(UIKit.spacer())
+	var tier_sw := ColorRect.new()
+	tier_sw.custom_minimum_size = Vector2(10, 10)
+	tier_sw.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	tier_sw.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	trow.add_child(tier_sw)
+	var tier_val := UIKit.value_label("HudValueSmall", T.TEXT)
+	trow.add_child(tier_val)
+	wall.add_child(trow)
+	var up_box := UIKit.vbox(4)
+	var up_lbl := UIKit.value_label("HudLabel", T.ACCENT)
+	up_box.add_child(up_lbl)
+	var up_bar := ProgressBar.new()
+	up_bar.theme_type_variation = "BarAccent"
+	up_bar.show_percentage = false
+	up_bar.max_value = 1.0
+	up_bar.custom_minimum_size = Vector2(0, 4)
+	up_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	up_box.add_child(up_bar)
+	wall.add_child(up_box)
+	var up_btn := UIKit.button("", "ButtonPrimary", "upgrade")
+	up_btn.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+	up_btn.focus_mode = Control.FOCUS_NONE
+	up_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	up_btn.pressed.connect(_on_upgrade_section)
+	up_btn.mouse_entered.connect(func() -> void: _highlight_section(true))
+	up_btn.mouse_exited.connect(func() -> void: _highlight_section(false))
+	wall.add_child(up_btn)
+	var up_note := UIKit.value_label("HudCaption")
+	up_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	wall.add_child(up_note)
+	v.add_child(wall)
+
 	var note := UIKit.value_label("BodyMuted")
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	v.add_child(note)
@@ -474,7 +592,10 @@ func _build_selection_panel() -> void:
 	v.add_child(actions)
 	_sel = {"panel": p, "art": art, "name": name, "grid": grid, "status": status, "hp": hp, "bar": bar,
 			"note": note, "auto": auto, "jobs_row": jobs_row, "jobs": jobs, "pips": pips,
-				"prod_row": prod_row, "prod": prod, "stored_row": stored_row, "stored": stored, "gate": gate_btn, "rotate": rot_btn, "demolish": demo, "cell": Vector2i(-1, -1), "info": {}}
+				"prod_row": prod_row, "prod": prod, "stored_row": stored_row, "stored": stored, "gate": gate_btn, "rotate": rot_btn, "demolish": demo, "cell": Vector2i(-1, -1), "info": {},
+			"res_row": res_row, "res_val": res_val, "wall": wall, "tier_sw": tier_sw, "tier_val": tier_val,
+			"up_box": up_box, "up_lbl": up_lbl, "up_bar": up_bar, "up_btn": up_btn, "up_note": up_note,
+			"section": [], "section_sig": ""}
 
 
 # =============================================================================
@@ -510,6 +631,9 @@ func _build_build_bar() -> void:
 	_repair_label = UIKit.value_label("HudCaption", T.ACCENT)
 	_repair_label.visible = false
 	head.add_child(_repair_label)
+	_upgrade_label = UIKit.value_label("HudCaption", T.ACCENT)
+	_upgrade_label.visible = false
+	head.add_child(_upgrade_label)
 	_repair_btn = UIKit.button("HUD_AUTO_REPAIR", "ButtonSeg", "walls")
 	_repair_btn.toggle_mode = true
 	_repair_btn.button_pressed = true # core default: on
@@ -526,6 +650,7 @@ func _build_build_bar() -> void:
 	head.add_child(UIKit.key_chip("B"))
 	v.add_child(head)
 	v.add_child(_hint_label)
+	_build_tier_row(v)
 
 	# Category tabs (Tab / Shift+Tab cycle), mockup style: flat with a Sodium underline.
 	var tabs := UIKit.hbox(2)
@@ -548,6 +673,136 @@ func _build_build_bar() -> void:
 	# Fixed width (5 slots + demolish) so the bar does not jump when the category changes.
 	_tile_row.custom_minimum_size = Vector2((TILE_SLOTS + 1) * TILE_W + (TILE_SLOTS + 1) * 8 + 1, 100)
 	v.add_child(_tile_row)
+
+
+## Wall tier chips (step 3b), shown with the wall and upgrade tools: T1..T7, researched
+## tiers clickable, locked ones with a lock. The line under the chips names the hovered or
+## picked tier with HP and cost, or the research node a locked tier needs.
+func _build_tier_row(v: VBoxContainer) -> void:
+	_tier_row = UIKit.vbox(6)
+	_tier_row.visible = false
+	var chips := UIKit.hbox(6)
+	var group := ButtonGroup.new()
+	group.allow_unpress = false
+	for t in range(1, Catalog.MAX_TIER + 1):
+		var b := Button.new()
+		b.theme_type_variation = "ButtonSeg"
+		b.toggle_mode = true
+		b.button_group = group
+		b.focus_mode = Control.FOCUS_NONE
+		b.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+		b.custom_minimum_size = Vector2(0, 46)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.pressed.connect(func() -> void: _on_tier_chip(t))
+		b.mouse_entered.connect(func() -> void:
+			_tier_hover = t
+			_refresh_tier_row())
+		b.mouse_exited.connect(func() -> void:
+			if _tier_hover == t:
+				_tier_hover = 0
+				_refresh_tier_row())
+		var stripe := ColorRect.new()
+		stripe.color = Catalog.tier_color(t)
+		stripe.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		stripe.set_anchors_preset(Control.PRESET_LEFT_WIDE)
+		stripe.offset_left = 1
+		stripe.offset_right = 4
+		stripe.offset_top = 1
+		stripe.offset_bottom = -1
+		b.add_child(stripe)
+		var m := UIKit.margin(UIKit.vbox(0), 11, 5, 8, 5)
+		m.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		b.add_child(m)
+		var col: VBoxContainer = m.get_child(0)
+		var top := UIKit.hbox(4)
+		var name := UIKit.value_label("HudStrong")
+		name.text = tr("WALL_TIER_SHORT").format({"n": t})
+		top.add_child(name)
+		top.add_child(UIKit.spacer())
+		var lock := UIKit.icon("lock", 13, T.TEXT_MUTED)
+		top.add_child(lock)
+		col.add_child(top)
+		var cost_row := UIKit.hbox(3)
+		var mat := UIKit.icon("materials", 11)
+		cost_row.add_child(mat)
+		var cost := UIKit.value_label("HudCaption")
+		cost.clip_text = true
+		cost.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		cost.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		cost_row.add_child(cost)
+		col.add_child(cost_row)
+		b.set_meta("tier", t)
+		b.set_meta("stripe", stripe)
+		b.set_meta("name", name)
+		b.set_meta("lock", lock)
+		b.set_meta("mat", mat)
+		b.set_meta("cost", cost)
+		chips.add_child(b)
+		_tier_chips.append(b)
+	_tier_row.add_child(chips)
+	var foot := UIKit.hbox(8)
+	_tier_detail = UIKit.value_label("HudLabel")
+	_tier_detail.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_tier_detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	foot.add_child(_tier_detail)
+	foot.add_child(UIKit.key_chip("R"))
+	foot.add_child(UIKit.label("HUD_TIER_CYCLE", "HudCaption"))
+	_tier_row.add_child(foot)
+	v.add_child(_tier_row)
+
+
+func _on_tier_chip(t: int) -> void:
+	if t > build.best_tier():
+		# Locked: open the research panel on the node that unlocks it.
+		_refresh_tier_row()
+		open_research_panel(false, "wall_t%d" % t)
+		return
+	build.set_wall_tier(t)
+
+
+func _refresh_tier_row() -> void:
+	if _tier_row == null or build == null:
+		return
+	var show: bool = build.tool in Catalog.LINE_TOOLS
+	_tier_row.visible = show
+	if not show:
+		return
+	var best: int = build.best_tier()
+	var cur: int = build.effective_tier()
+	var upgrading: bool = build.tool == "upgrade"
+	var mats: int = state.get("materials", 0)
+	for b in _tier_chips:
+		var t: int = b.get_meta("tier")
+		var locked := t > best
+		var useless := upgrading and t == 1  # nothing upgrades to T1
+		b.set_pressed_no_signal(t == cur)
+		b.disabled = useless
+		(b.get_meta("lock") as Control).visible = locked
+		(b.get_meta("stripe") as CanvasItem).modulate.a = 0.35 if locked else 1.0
+		(b.get_meta("mat") as Control).visible = not locked
+		var name: Label = b.get_meta("name")
+		name.text = tr("WALL_TIER_SHORT").format({"n": t})
+		name.add_theme_color_override(&"font_color", T.TEXT_MUTED if locked else (T.ON_ACCENT if t == cur else T.TEXT))
+		var cost: Label = b.get_meta("cost")
+		if locked:
+			cost.text = tr("HUD_TIER_LOCKED")
+			cost.add_theme_color_override(&"font_color", T.TEXT_MUTED)
+		else:
+			cost.text = tr("HUD_PER_CELL").format({"n": Settings.fmt_int(Catalog.tier_cost(t))})
+			var col: Color = T.ON_ACCENT if t == cur else (T.DANGER if Catalog.tier_cost(t) > mats else T.TEXT_MUTED)
+			cost.add_theme_color_override(&"font_color", col)
+		(b.get_meta("mat") as CanvasItem).modulate = T.ON_ACCENT if t == cur else T.TEXT_MUTED
+		b.tooltip_text = tr("HUD_TIER_LOCKED_TIP").format({"name": tr(Catalog.research_name_key("wall_t%d" % t))}) if locked else ""
+	var t := _tier_hover if _tier_hover > 0 else cur
+	if t > best:
+		var node := _node("wall_t%d" % t)
+		_tier_detail.text = tr("HUD_TIER_NEEDS").format({"tier": t, "name": tr(Catalog.tier_name_key(t)),
+				"node": tr(Catalog.research_name_key("wall_t%d" % t)), "rp": Settings.fmt_int(int(node.get("cost", 0)))})
+		_tier_detail.add_theme_color_override(&"font_color", T.TEXT_MUTED)
+	else:
+		_tier_detail.text = tr("HUD_TIER_LINE").format({"tier": t, "name": tr(Catalog.tier_name_key(t)),
+				"hp": Settings.fmt_int(Catalog.tier_hp(t)), "n": Settings.fmt_int(Catalog.tier_cost(t))})
+		_tier_detail.add_theme_color_override(&"font_color", T.TEXT)
 
 
 func _on_category_changed(index: int) -> void:
@@ -594,13 +849,26 @@ func _make_tile(tool: String, hotkey: String) -> Button:
 	v.add_child(name)
 	var cost_row := UIKit.hbox(4)
 	var cost: Label
+	var mat_icon: Control = null
 	if tool == "demolish":
 		cost = UIKit.label("HUD_REFUND_HALF", "HudCaption")
 		cost_row.add_child(cost)
+	elif tool == "upgrade":
+		# Caption filled by _refresh_affordability ("To T3" / "Research first").
+		mat_icon = UIKit.icon("upgrade", 12)
+		cost_row.add_child(mat_icon)
+		cost = UIKit.value_label("HudCaption")
+		cost.clip_text = true
+		cost.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		cost_row.add_child(cost)
 	else:
-		cost_row.add_child(UIKit.icon("materials", 12))
+		mat_icon = UIKit.icon("materials", 12)
+		cost_row.add_child(mat_icon)
 		cost = UIKit.value_label("HudCaption")
 		cost.text = Settings.fmt_int(Catalog.cost(tool))
+		cost.clip_text = true
+		cost.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		cost.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		cost_row.add_child(cost)
 		var extra := ""
 		if Catalog.is_multi(tool):
@@ -609,16 +877,21 @@ func _make_tile(tool: String, hotkey: String) -> Button:
 		elif POWER_USE.has(tool):
 			extra = "%d %s" % [POWER_USE[tool], tr("UNIT_KW")]
 		if extra != "":
-			cost_row.add_child(UIKit.spacer())
 			var ex := UIKit.value_label("HudCaption")
 			ex.text = extra
+			ex.name = "Extra"
 			cost_row.add_child(ex)
 	v.add_child(cost_row)
 
 	var chip := UIKit.key_chip(hotkey)
 	b.add_child(chip)
 	chip.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 6)
-	_tiles[tool] = {"button": b, "cost": cost, "art": art}
+	# Locked kinds (step 3b): a lock in the top-left corner; the cost line says what to research.
+	var lock := UIKit.icon("lock", 14, T.TEXT_MUTED)
+	b.add_child(lock)
+	lock.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT, Control.PRESET_MODE_MINSIZE, 8)
+	lock.visible = false
+	_tiles[tool] = {"button": b, "cost": cost, "art": art, "lock": lock, "mat": mat_icon, "row": cost_row}
 	return b
 
 
@@ -684,6 +957,55 @@ func _build_base_panel() -> void:
 	add_child(_base)
 
 
+func _build_research_panel() -> void:
+	_research = ResearchPanel.new()
+	_research.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_research.offset_left = 24
+	_research.offset_right = -24
+	_research.offset_top = 80
+	_research.offset_bottom = -24
+	_research.visible = false
+	_research.closed.connect(close_research_panel)
+	add_child(_research)
+
+
+func toggle_research_panel(keyboard := false) -> void:
+	if _research.visible:
+		close_research_panel()
+	else:
+		open_research_panel(keyboard)
+
+
+## Opens the research panel; `node` puts that node in the detail strip (locked tiles, chips).
+func open_research_panel(keyboard := false, node := "") -> void:
+	if world == null or not world.has_method("get_research_tree"):
+		show_toast(tr("RESEARCH_UNAVAILABLE"), T.TEXT_MUTED)
+		_points.button.set_pressed_no_signal(false)
+		return
+	close_base_panel()
+	build.set_tool("")
+	_research.visible = true
+	_points.button.set_pressed_no_signal(true)
+	_research.refresh(world.call("get_state"))
+	if node != "":
+		_research.show_node(node)
+	elif keyboard:
+		_research.focus_first()
+
+
+## Returns true when the panel was open (Esc consumed).
+func close_research_panel() -> bool:
+	if _research == null or not _research.visible:
+		return false
+	var owner := get_viewport().gui_get_focus_owner()
+	if owner and _research.is_ancestor_of(owner):
+		owner.release_focus()
+	_research.visible = false
+	if not _points.is_empty():
+		_points.button.set_pressed_no_signal(false)
+	return true
+
+
 func toggle_base_panel(keyboard := false) -> void:
 	if _base.visible:
 		close_base_panel()
@@ -692,6 +1014,7 @@ func toggle_base_panel(keyboard := false) -> void:
 
 
 func open_base_panel(keyboard := false) -> void:
+	close_research_panel()
 	_base.visible = true
 	_base_btn.set_pressed_no_signal(true)
 	_alerts.position.x = 24 + 420 + 16
@@ -721,6 +1044,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("toggle_base_panel"):
 		toggle_base_panel(true)
 		get_viewport().set_input_as_handled()
+	elif event.is_action_pressed("toggle_research_panel"):
+		toggle_research_panel(true)
+		get_viewport().set_input_as_handled()
 
 
 # =============================================================================
@@ -745,6 +1071,15 @@ func _build_cursor_tip() -> void:
 	head.add_child(name)
 	head.add_child(count)
 	v.add_child(head)
+	var tier_row := UIKit.hbox(6)
+	var tier_sw := ColorRect.new()
+	tier_sw.custom_minimum_size = Vector2(10, 10)
+	tier_sw.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	tier_sw.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tier_row.add_child(tier_sw)
+	var tier_lbl := UIKit.value_label("HudLabel", T.TEXT_MUTED)
+	tier_row.add_child(tier_lbl)
+	v.add_child(tier_row)
 	var cost_row := UIKit.hbox(5)
 	cost_row.add_child(UIKit.icon("materials", 14))
 	var cost := UIKit.value_label("HudLabel")
@@ -759,7 +1094,8 @@ func _build_cursor_tip() -> void:
 	keys.add_child(UIKit.label("HUD_TIP_ROTATE", "HudCaption"))
 	v.add_child(keys)
 	_tip.add_child(v)
-	_tip_labels = {"name": name, "count": count, "cost": cost, "cost_row": cost_row, "reason": reason, "keys": keys}
+	_tip_labels = {"name": name, "count": count, "cost": cost, "cost_row": cost_row, "reason": reason, "keys": keys,
+			"tier_row": tier_row, "tier_sw": tier_sw, "tier": tier_lbl, "key_lbl": keys.get_child(1)}
 
 
 func _build_toast() -> void:
@@ -798,6 +1134,9 @@ func _on_poll() -> void:
 	if world == null:
 		return
 	state = world.call("get_state")
+	_poll_n += 1
+	if _tree.is_empty() or _poll_n % 5 == 0:
+		_refresh_research_cache()
 	_refresh_top_bar()
 	_refresh_noise()
 	_refresh_selection()
@@ -811,6 +1150,53 @@ func _on_poll() -> void:
 		_power.refresh(state)
 	if _base.visible:
 		_base.refresh(state)
+	if _research.visible:
+		_research.refresh(state)
+	_refresh_tier_row()
+
+
+## Research tree cache (step 3b): which build kinds are still locked and by which node.
+func _refresh_research_cache() -> void:
+	_tree = world.call("get_research_tree") if world.has_method("get_research_tree") else []
+	_locked.clear()
+	for n in _tree:
+		if str(n.get("state", "")) == "done":
+			continue
+		for u in n.get("unlocks", []):
+			if Catalog.KINDS.has(str(u)) and not _locked.has(str(u)):
+				_locked[str(u)] = str(n.get("id", ""))
+
+
+func _node(id: String) -> Dictionary:
+	for n in _tree:
+		if str(n.get("id", "")) == id:
+			return n
+	return {}
+
+
+func _refresh_points(s: Dictionary) -> void:
+	var has := s.has("rp")
+	_points.button.visible = has
+	_points.sep.visible = has
+	if not has:
+		return
+	_points.rp.text = Settings.fmt_int(floori(float(s.get("rp", 0.0))))
+	_points.cp.text = Settings.fmt_int(floori(float(s.get("cp", 0.0))))
+	_points.rp_u.text = tr("UNIT_RP")
+	_points.cp_u.text = tr("UNIT_CP")
+	# The button holds the cell as a child: size it to the content.
+	_points.button.custom_minimum_size.x = (_points.cell as Control).get_combined_minimum_size().x
+	var active: Array = s.get("research", [])
+	var tip := tr("TIP_POINTS").format({"rp": Settings.fmt_int(floori(float(s.get("rp", 0.0)))),
+			"cp": Settings.fmt_int(floori(float(s.get("cp", 0.0))))})
+	if not active.is_empty():
+		var a: Dictionary = active[0]
+		tip += "\n" + tr("TIP_POINTS_ACTIVE").format({"name": tr(Catalog.research_name_key(str(a.get("id", "")))),
+				"p": roundi(float(a.get("progress", 0.0)) * 100.0)})
+	elif bool(s.get("research_waiting_rp", false)):
+		tip += "\n" + tr("RESEARCH_STATE_WAITING")
+	_points.button.tooltip_text = tip
+	_points.rp.add_theme_color_override(&"font_color", T.DANGER if bool(s.get("research_waiting_rp", false)) else T.TEXT)
 
 
 func _refresh_top_bar() -> void:
@@ -828,9 +1214,13 @@ func _refresh_top_bar() -> void:
 	_stock_tip(_res.ammo, "RES_AMMO", float(ammo), s.get("ammo_cap", null))
 	_stock_tip(_res.fuel, "RES_FUEL", fuel, s.get("fuel_cap", null))
 	_refresh_economy(s)
+	_refresh_points(s)
 	var repairing: int = s.get("repairing", 0)
 	_repair_label.visible = repairing > 0
 	_repair_label.text = tr("HUD_REPAIRING").format({"n": repairing})
+	var upgrading: int = s.get("upgrading", 0)
+	_upgrade_label.visible = upgrading > 0
+	_upgrade_label.text = tr("HUD_UPGRADING").format({"n": upgrading})
 
 	var night: bool = s.get("is_night", false)
 	var day: int = s.get("day", 1)
@@ -984,12 +1374,44 @@ func _noise_source_name(kind: String) -> String:
 
 func _refresh_affordability() -> void:
 	var mats: int = state.get("materials", 0)
+	var tier: int = build.effective_tier() if build else 1
+	var best := clampi(int(state.get("best_wall_tier", 1)), 1, Catalog.MAX_TIER)
 	for tool in _tiles:
 		if tool == "demolish":
 			continue
-		var cost: int = Catalog.cost(tool)
-		var lbl: Label = _tiles[tool].cost
-		lbl.text = Settings.fmt_int(cost)
+		var tile: Dictionary = _tiles[tool]
+		var lbl: Label = tile.cost
+		var req := str(_locked.get(tool, ""))
+		var locked := req != ""
+		if tool == "upgrade":
+			# Nothing to upgrade to until tier 2 is researched.
+			locked = best < 2
+			req = "wall_t2" if locked else ""
+		tile.lock.visible = locked
+		(tile.art as CanvasItem).modulate.a = 0.45 if locked else 1.0
+		var extra: Node = (tile.row as Node).get_node_or_null("Extra")
+		if extra:
+			extra.visible = not locked
+		if tile.mat:
+			(tile.mat as CanvasItem).visible = not locked
+		(tile.button as Control).tooltip_text = tr("HUD_TILE_LOCKED_TIP").format(
+				{"name": tr(Catalog.research_name_key(req))}) if locked else "HINT_" + tool.to_upper()
+		# Locked: "Research: Groundwater pumps" on two lines (it never fits on one in Dutch).
+		lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if locked else TextServer.AUTOWRAP_OFF
+		lbl.clip_text = not locked
+		lbl.max_lines_visible = 2 if locked else -1
+		lbl.add_theme_constant_override(&"line_spacing", -3 if locked else 0)
+		if locked:
+			lbl.text = tr("HUD_RESEARCH_X").format({"name": tr(Catalog.research_name_key(req))})
+			lbl.add_theme_color_override(&"font_color", T.TEXT_MUTED)
+			continue
+		if tool == "upgrade":
+			lbl.text = tr("HUD_UPGRADE_TO").format({"n": maxi(2, tier)})
+			lbl.add_theme_color_override(&"font_color", T.TEXT_MUTED)
+			continue
+		var cost: int = Catalog.tier_cost(tier) if tool == "wall" else Catalog.cost(tool)
+		lbl.text = Settings.fmt_int(cost) if tool != "wall" else tr("HUD_PER_CELL_TIER").format(
+				{"n": Settings.fmt_int(cost), "tier": tier})
 		lbl.add_theme_color_override(&"font_color", T.DANGER if cost > mats else T.TEXT_MUTED)
 
 
@@ -1006,6 +1428,8 @@ func _on_tool_changed(tool: String) -> void:
 	_hint_label.text = tr("HINT_" + tool.to_upper()) if tool != "" else tr("HUD_BUILD_IDLE_CAT").format({"n": n_tools})
 	_overlay_btn.set_pressed_no_signal(_overlay_shown())
 	_tip.visible = false
+	_refresh_tier_row()
+	_refresh_affordability()
 
 
 func _on_preview_changed(info: Dictionary) -> void:
@@ -1014,33 +1438,41 @@ func _on_preview_changed(info: Dictionary) -> void:
 		return
 	var tool := str(info.get("tool", ""))
 	var name_key: String = "TOOL_DEMOLISH" if tool == "demolish" else Catalog.name_key(tool)
-	if tool == "demolish" and str(info.get("structure", "")) == "command_post":
+	var tier: int = info.get("tier", 0)
+	_tip_labels.tier_row.visible = tool in Catalog.LINE_TOOLS and tier > 0
+	if tier > 0:
+		_tip_labels.tier_sw.color = Catalog.tier_color(tier)
+		_tip_labels.tier.text = tr("TIP_TIER").format({"tier": tier, "name": tr(Catalog.tier_name_key(tier))})
+	if tool == "upgrade":
+		_tip_labels.name.text = tr("TIP_UPGRADE_TO").format({"tier": tier})
+	elif tool == "demolish" and str(info.get("structure", "")) == "command_post":
 		_tip_labels.name.text = tr("STRUCT_COMMAND_POST")
 	elif tool == "demolish" and str(info.get("structure", "")) != "":
 		_tip_labels.name.text = tr("TIP_DEMOLISH_X").format({"name": tr(Catalog.name_key(str(info.structure)))})
 	else:
 		_tip_labels.name.text = tr(name_key)
 	var count: int = info.get("count", 1)
-	_tip_labels.count.text = tr("TIP_CELLS").format({"n": count}) if tool == "wall" and count > 1 else ""
+	_tip_labels.count.text = tr("TIP_CELLS").format({"n": count}) if tool in Catalog.LINE_TOOLS and count > 1 else ""
 	if info.has("size"):
 		var sz: Vector2i = info.size
 		_tip_labels.count.text = tr("TIP_SIZE").format({"w": sz.x, "h": sz.y})
 	var cost: int = info.get("cost", 0)
-	_tip_labels.cost_row.visible = tool != "demolish"
+	_tip_labels.cost_row.visible = tool != "demolish" and not (tool == "upgrade" and count == 0)
 	_tip_labels.cost.text = Settings.fmt_int(cost)
 	var mats: int = state.get("materials", 0)
 	_tip_labels.cost.add_theme_color_override(&"font_color", T.DANGER if cost > mats else T.TEXT)
 	var reason := str(info.get("reason", ""))
 	if not info.get("valid", false) and reason != "":
-		var txt := tr(reason)
-		if reason == "ERR_NO_MATERIALS":
-			txt = tr("ERR_NO_MATERIALS_NEED").format({"n": Settings.fmt_int(maxi(0, cost - mats))})
+		var txt := _reason_text(reason, str(info.get("requires", "")), cost - mats)
+		if reason == "ERR_NOT_RESEARCHED":
+			_tip_labels.cost_row.visible = false
 		_tip_labels.reason.text = txt
 		_tip_labels.reason.visible = true
 	else:
 		_tip_labels.reason.visible = false
 	# Gates follow the wall they sit on, so R does nothing there: no rotate hint.
-	_tip_labels.keys.visible = tool in ["mg_nest", "generator"] or Catalog.is_multi(tool)
+	_tip_labels.keys.visible = tool in ["mg_nest", "generator"] or Catalog.is_multi(tool) or tool in Catalog.LINE_TOOLS
+	_tip_labels.key_lbl.text = tr("HUD_TIER_CYCLE" if tool in Catalog.LINE_TOOLS else "HUD_TIP_ROTATE")
 	_tip.visible = true
 	_tip.reset_size()
 	_place_tip()
@@ -1078,15 +1510,30 @@ func _place_tip() -> void:
 	_tip.position = best
 
 
+## Error text for a reason key. ERR_NOT_RESEARCHED names the node when it is known
+## (can_place sends `requires`), ERR_NO_MATERIALS says how much is missing.
+func _reason_text(reason: String, requires: String, short: int) -> String:
+	if reason == "ERR_NOT_RESEARCHED" and requires != "":
+		return tr("ERR_NOT_RESEARCHED_NODE").format({"name": tr(Catalog.research_name_key(requires))})
+	if reason == "ERR_NO_MATERIALS" and short > 0:
+		return tr("ERR_NO_MATERIALS_NEED").format({"n": Settings.fmt_int(short)})
+	return tr(reason)
+
+
 func _on_action_result(r: Dictionary) -> void:
 	var key := str(r.get("key", ""))
 	if r.get("ok", false):
 		if key == "TOAST_BUILT":
 			show_toast(tr(key).format({"n": Settings.fmt_int(int(r.get("cost", 0)))}), T.OK)
+		elif key == "TOAST_UPGRADE_ORDERED":
+			var t: int = r.get("tier", -1)
+			show_toast(tr(key).format({"n": int(r.get("n", 0)), "tier": t if t > 0 else build.effective_tier(),
+					"cost": Settings.fmt_int(int(r.get("cost", 0)))}), T.OK)
 		else:
 			show_toast(tr(key), T.TEXT)
 	else:
-		show_toast(tr(key), T.DANGER)
+		var short := int(r.get("cost", 0)) - int(state.get("materials", 0))
+		show_toast(_reason_text(key, str(r.get("requires", "")) if key == "ERR_NOT_RESEARCHED" else "", short), T.DANGER)
 	_on_poll()
 
 
@@ -1135,6 +1582,8 @@ func _refresh_selection() -> void:
 	var note_key := "SEL_NOTE_" + kind.to_upper()
 	var note := tr(note_key)
 	_sel.note.text = "" if note == note_key else note
+	_refresh_wall_selection(kind, info)
+	_refresh_tent_selection(kind, info)
 	var unmanned := _refresh_jobs(kind, info)
 	if unmanned and kind == "mg_nest":
 		_sel.status.text = tr("SEL_NO_GUNNER")
@@ -1186,6 +1635,145 @@ func _refresh_jobs(kind: String, info: Dictionary) -> bool:
 			sv = tr("SEL_STORED_OF").format({"v": sv, "cap": Settings.fmt_float(float(info.capacity), 0)})
 		_sel.stored.text = tr("SEL_STORED_KWH" if kind == "battery" else "SEL_STORED_UNITS").format({"v": sv})
 	return jobs > 0 and filled == 0
+
+
+## Wall tier line, upgrade progress and the "Upgrade section to Tn" button (step 3b).
+func _refresh_wall_selection(kind: String, info: Dictionary) -> void:
+	var is_wall := kind == "wall" and info.has("tier")
+	_sel.wall.visible = is_wall
+	if not is_wall:
+		_highlight_section(false)
+		return
+	var tier := clampi(int(info.get("tier", 1)), 1, Catalog.MAX_TIER)
+	_sel.name.text = tr(Catalog.tier_name_key(tier))
+	_sel.note.text = tr("SEL_NOTE_WALL_T%d" % tier)
+	_sel.tier_sw.color = Catalog.tier_color(tier)
+	_sel.tier_val.text = tr("SEL_TIER_VALUE").format({"tier": tier, "hp": Settings.fmt_int(Catalog.tier_hp(tier))})
+	var upgrading := bool(info.get("upgrading", false))
+	_sel.up_box.visible = upgrading
+	if upgrading:
+		var p := float(info.get("upgrade_progress", 0.0))
+		_sel.up_lbl.text = tr("SEL_UPGRADING_TO").format({"tier": int(info.get("upgrade_to", tier + 1)), "p": roundi(p * 100.0)})
+		_sel.up_bar.value = p
+	var best := clampi(int(state.get("best_wall_tier", 1)), 1, Catalog.MAX_TIER)
+	# The best researched tier, unless the player picked a lower one on the tier chips.
+	var target: int = build.effective_tier()
+	var btn: Button = _sel.up_btn
+	var sec := _section_cells(_sel.cell, tier, best)
+	var n := 0
+	for c in sec:
+		if not bool(c[1]):
+			n += 1
+	var cost := n * (Catalog.tier_cost(target) - Catalog.tier_cost(tier))
+	# The core's own answer when it has one (contract changes 3b: preview_upgrade_section).
+	if world.has_method("preview_upgrade_section") and target > tier:
+		var pv: Dictionary = world.call("preview_upgrade_section", _sel.cell, target)
+		n = (pv.get("cells", PackedVector2Array()) as PackedVector2Array).size()
+		cost = int(pv.get("cost", cost))
+		_sel.section = []
+		for v in pv.get("cells", PackedVector2Array()):
+			_sel.section.append([Vector2i(v), false])
+	btn.set_meta("target", target)
+	var mats: int = state.get("materials", 0)
+	if tier >= Catalog.MAX_TIER:
+		btn.visible = false
+		_sel.up_note.text = tr("SEL_TIER_MAX")
+	elif target <= tier:
+		btn.visible = true
+		btn.disabled = true
+		btn.text = tr("SEL_UPGRADE_SECTION").format({"tier": tier + 1})
+		_sel.up_note.text = tr("SEL_UPGRADE_NEEDS").format({"name": tr(Catalog.research_name_key("wall_t%d" % (tier + 1)))})
+	else:
+		btn.visible = true
+		btn.disabled = n == 0 or cost > mats
+		btn.text = tr("SEL_UPGRADE_SECTION").format({"tier": target})
+		if n == 0:
+			_sel.up_note.text = tr("SEL_UPGRADE_ALL_QUEUED")
+		else:
+			_sel.up_note.text = tr("SEL_UPGRADE_COST" if cost <= mats else "SEL_UPGRADE_COST_SHORT").format(
+					{"n": n, "cost": Settings.fmt_int(cost), "short": Settings.fmt_int(cost - mats)})
+	var short: bool = btn.visible and target > tier and n > 0 and cost > mats
+	_sel.up_note.add_theme_color_override(&"font_color", T.DANGER if short else T.TEXT_MUTED)
+
+
+## Connected run of same-tier wall cells through `cell` (8-neighbour, max 256), as
+## [[cell, upgrading], ...]. Mirrors DPWorld.upgrade_section so the button can show the
+## cell count and cost before ordering; cached until the selection or the walls change.
+func _section_cells(cell: Vector2i, tier: int, best: int) -> Array:
+	var sig := "%s|%d|%d|%d|%d|%d" % [cell, tier, best, int(state.get("upgrading", 0)), int(state.get("materials", 0)) / 50,
+			int(state.get("walls_breached", 0))]
+	if _sel.section_sig == sig:
+		return _sel.section
+	var seen := {cell: true}
+	var todo: Array[Vector2i] = [cell]
+	var out: Array = []
+	while not todo.is_empty() and out.size() < 256:
+		var c: Vector2i = todo.pop_front()
+		var ci: Dictionary = world.call("get_cell_info", c)
+		out.append([c, bool(ci.get("upgrading", false))])
+		for dy in range(-1, 2):
+			for dx in range(-1, 2):
+				var nb := c + Vector2i(dx, dy)
+				if seen.has(nb):
+					continue
+				seen[nb] = true
+				var ni: Dictionary = world.call("get_cell_info", nb)
+				if str(ni.get("structure", "")) == "wall" and int(ni.get("tier", 1)) == tier:
+					todo.append(nb)
+	_sel.section = out
+	_sel.section_sig = sig
+	return out
+
+
+func _highlight_section(on: bool) -> void:
+	if build == null:
+		return
+	if not on:
+		build.highlight_cells = []
+		return
+	var cells: Array = []
+	for c in _sel.section:
+		if not bool(c[1]):
+			cells.append(c[0])
+	build.highlight_cells = cells
+	build.highlight_color = Catalog.tier_color(int(_sel.up_btn.get_meta("target", 2)))
+
+
+func _on_upgrade_section() -> void:
+	var cell: Vector2i = _sel.cell
+	if cell.x < 0:
+		return
+	var target: int = _sel.up_btn.get_meta("target", -1)
+	var before := int(state.get("materials", 0))
+	var n: int = world.call("upgrade_section", cell, target) if world.has_method("upgrade_section") else 0
+	if n > 0:
+		var after := int(world.call("get_state").get("materials", before))
+		show_toast(tr("TOAST_UPGRADE_ORDERED").format({"n": n, "tier": target, "cost": Settings.fmt_int(before - after)}), T.OK)
+	else:
+		show_toast(tr("ERR_NOTHING_TO_UPGRADE"), T.DANGER)
+	_sel.section_sig = ""
+	_highlight_section(false)
+	_on_poll()
+
+
+## Research tent: which node it works on, at what speed.
+func _refresh_tent_selection(kind: String, info: Dictionary) -> void:
+	_sel.res_row.visible = kind == "research_tent"
+	if kind != "research_tent":
+		return
+	var origin: Vector2i = info.get("origin", _sel.cell)
+	var text := tr("SEL_RESEARCH_IDLE")
+	var col := T.TEXT_MUTED
+	for a in state.get("research", []):
+		if Vector2i(a.get("tent", Vector2i(-1, -1))) == origin:
+			text = tr("SEL_RESEARCH_ON").format({"name": tr(Catalog.research_name_key(str(a.get("id", "")))),
+					"p": roundi(float(a.get("progress", 0.0)) * 100.0), "rate": Settings.fmt_float(float(a.get("rate", 0.0)), 1)})
+			col = T.TEXT
+	if col == T.TEXT_MUTED and bool(state.get("research_waiting_rp", false)):
+		text = tr("RESEARCH_STATE_WAITING")
+		col = T.DANGER
+	_sel.res_val.text = text
+	_sel.res_val.add_theme_color_override(&"font_color", col)
 
 
 func _on_gate_button() -> void:
@@ -1269,6 +1857,88 @@ func _on_shortage(resource: String) -> void:
 	_alerts.push("danger", icon, title, body, [], [], 12.0)
 
 
+func _on_research_started(_id: String) -> void:
+	_refresh_research_cache()
+
+
+func _on_research_completed(id: String) -> void:
+	_refresh_research_cache()
+	var body: Array = ["ALERT_RESEARCH_DONE_BODY"]
+	var tier := ResearchPanel._tier_of(id)
+	if tier > 0:
+		body = ["ALERT_RESEARCH_DONE_TIER", {"tier": tier}]
+	else:
+		for n in _tree:
+			if str(n.get("id", "")) == id:
+				for u in n.get("unlocks", []):
+					if Catalog.KINDS.has(str(u)):
+						body = ["ALERT_RESEARCH_DONE_UNLOCK", {"name": [Catalog.name_key(str(u))]}]
+	_alerts.push("info", "research", ["ALERT_RESEARCH_DONE_TITLE", {"name": [Catalog.research_name_key(id)]}],
+			body, [], [["RESEARCH_TITLE"], func() -> void: open_research_panel()], 9.0)
+
+
+func _on_researcher_promoted(p_name: String, skill: int) -> void:
+	var key: String = Catalog.SKILLS[clampi(skill, 0, Catalog.SKILLS.size() - 1)]
+	_alerts.push("info", "people", ["ALERT_PROMOTED_TITLE", {"name": p_name, "skill": [key]}],
+			["ALERT_PROMOTED_BODY_%d" % clampi(skill, 1, 2)], [], [["BASE_TITLE"], func() -> void: open_base_panel()], 8.0)
+
+
+## Dawn points (step 3b): one toast under the research cell collects the gains that arrive
+## together (night survived + no breach), then fades.
+func _on_points_earned(rp: float, cp: float, reason_key: String) -> void:
+	if _ptoast_tween and _ptoast_tween.is_valid():
+		_ptoast_tween.kill()
+	if not _ptoast.visible:
+		for c in _ptoast_lines.get_children():
+			_ptoast_lines.remove_child(c)
+			c.queue_free()
+	var row := UIKit.hbox(10)
+	var why := UIKit.value_label("HudLabel", T.TEXT_MUTED)
+	why.text = tr(reason_key)
+	why.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(why)
+	var a := UIKit.value_label("HudStrong", T.ACCENT)
+	a.text = tr("POINTS_GAIN_RP").format({"n": Settings.fmt_float(rp, 0 if is_equal_approx(rp, roundf(rp)) else 1)})
+	row.add_child(a)
+	var b := UIKit.value_label("HudStrong", T.TEXT)
+	b.text = tr("POINTS_GAIN_CP").format({"n": Settings.fmt_float(cp, 0 if is_equal_approx(cp, roundf(cp)) else 1)})
+	row.add_child(b)
+	_ptoast_lines.add_child(row)
+	_ptoast.visible = true
+	_ptoast.modulate.a = 1.0
+	_ptoast.reset_size()
+	_place_points_toast()
+	_ptoast_tween = create_tween()
+	_ptoast_tween.tween_interval(6.0)
+	if UIKit.motion_ok():
+		_ptoast_tween.tween_property(_ptoast, "modulate:a", 0.0, T.DUR_SLOW)
+	_ptoast_tween.tween_callback(func() -> void: _ptoast.visible = false)
+
+
+func _build_points_toast() -> void:
+	_ptoast = UIKit.plate()
+	_ptoast.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_ptoast.visible = false
+	var v := UIKit.vbox(6)
+	var head := UIKit.hbox(8)
+	head.add_child(UIKit.icon("research", 18, T.ACCENT))
+	head.add_child(UIKit.label("POINTS_TITLE", "HudTitle"))
+	v.add_child(head)
+	_ptoast_lines = UIKit.vbox(4)
+	v.add_child(_ptoast_lines)
+	_ptoast.add_child(v)
+	_ptoast.custom_minimum_size = Vector2(300, 0)
+	add_child(_ptoast)
+
+
+## Under the research cell, left edges aligned, kept on screen.
+func _place_points_toast() -> void:
+	var b: Control = _points.button
+	var r := b.get_global_rect()
+	var x := clampf(r.position.x, 8.0, get_viewport_rect().size.x - _ptoast.size.x - 8.0)
+	_ptoast.position = Vector2(x, r.end.y + 10.0)
+
+
 func _focus_cell(cell: Vector2i) -> void:
 	if rig and world:
 		rig.focus_on(world.call("cell_to_world", cell))
@@ -1289,3 +1959,5 @@ func _on_locale_changed() -> void:
 		_speed_seg.get_child(i).tooltip_text = tr(tips[i])
 	_on_tool_changed(build.tool if build else "")
 	_on_poll()
+	if _ptoast.visible:
+		_ptoast.visible = false  # its lines were built in the old language
