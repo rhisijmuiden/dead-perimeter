@@ -114,6 +114,9 @@ public:
 	bool place(const std::string &kind, CellPos cell, int rotation);
 	bool demolish(CellPos cell);
 	bool toggle_gate(CellPos cell);
+	// MG nest only, free: moves the centre of the 120 degree arc to `rotation` (0..7). The barrel
+	// keeps its yaw and slews back into the new arc before it fires again.
+	bool rotate_structure(CellPos cell, int rotation);
 	void set_gate_auto(bool on) { gate_auto_ = on; }
 	void skip_to_night();
 

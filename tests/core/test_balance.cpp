@@ -1,6 +1,7 @@
 // Gameplay rules from docs/ARCHITECTURE.md "Contract changes" (prototype balance pass).
 #include "doctest.h"
 
+#include <cmath>
 #include <vector>
 
 #include "game.h"
@@ -237,4 +238,42 @@ TEST_CASE("power: fuel burn is shared, one generator still burns 4 L/h under dem
 	};
 	CHECK(burn(1) == doctest::Approx(GENERATOR_L_PER_HOUR).epsilon(0.02));
 	CHECK(burn(3) == doctest::Approx(GENERATOR_L_PER_HOUR).epsilon(0.02)); // 2 kW needs one generator
+}
+
+TEST_CASE("rotate_structure: MG nest only, free, barrel swings into the new arc before firing") {
+	Game g;
+	g.new_game(7);
+	const CellPos cp = g.command_post_cell();
+	const CellPos mg_cell{ cp.x, cp.y - 8 };
+	REQUIRE(g.place("mg_nest", mg_cell, 6)); // facing west
+	const int mg = find_kind(g, Kind::MgNest);
+	const int materials = g.materials;
+	// Non-MG cells are refused.
+	CHECK_FALSE(g.rotate_structure({ cp.x, cp.y }, 2));
+	CHECK_FALSE(g.rotate_structure({ cp.x + 30, cp.y + 30 }, 2));
+
+	const Vec2 c = cell_center(mg_cell.x, mg_cell.y);
+	g.horde.spawn(c.x + 20.0f, c.y, 1.0f, 1); // 20 m east: outside the western arc
+	for (int i = 0; i < 30; ++i) {
+		g.step(1.0f / 30.0f);
+	}
+	CHECK(g.zombies_killed == 0);
+	g.shots.clear();
+
+	REQUIRE(g.rotate_structure(mg_cell, 2)); // face east
+	CHECK(g.materials == materials);
+	const Structure &s = g.structures[static_cast<size_t>(mg)];
+	CHECK(s.rotation == 2);
+	CHECK(std::fabs(wrap_angle(s.mg.yaw_center - rotation_to_yaw(2))) < 1e-4f);
+	bool killed = false;
+	for (int i = 0; i < 30 * 20 && !killed; ++i) {
+		g.step(1.0f / 30.0f);
+		killed = g.zombies_killed > 0;
+		for (const ShotEvent &shot : g.shots) {
+			CHECK(std::fabs(wrap_angle(shot.yaw - s.mg.yaw_center)) <= MG_HALF_ARC + 1e-3f);
+		}
+		g.shots.clear();
+	}
+	CHECK(killed);
+	CHECK(std::fabs(wrap_angle(s.mg.yaw - s.mg.yaw_center)) <= MG_HALF_ARC + 1e-3f);
 }

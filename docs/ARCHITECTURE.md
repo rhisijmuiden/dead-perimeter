@@ -184,3 +184,17 @@ Prototype numbers requested by ProjectPiet; these replace the values in "Gamepla
   Idle MG muzzle lights are hidden instead of energy 0.
 - **Dev helpers** (for `game/dev/`, not for UI): `debug_spawn_zombies(count, min_radius, max_radius) -> int`,
   `debug_render_stats() -> Dictionary`.
+
+## Contract changes (UI round 2: MG rotation, command post HP, world look)
+
+- **New method `rotate_structure(cell: Vector2i, rotation: int) -> bool`**: MG nest only (false for any other
+  cell), free. Sets the centre of the 120° arc to `rotation` (0..7, same convention as `place`); the turret drops
+  its target and, if the barrel is outside the new arc, slews back into it at 90°/s without firing before it
+  re-aims. The UI binds it to a Rotate button and R (Shift+R back) while an MG nest is selected.
+- **Command post HP 1500** (was 500), so a single breach is no longer the end of the game.
+- **World look (dp_world_render.cpp):** AgX tonemapper, warmer sun and cooler, lower day ambient; night uses a
+  blue moon key (energy 0.42) plus the `#2A3A63` ambient at 1.25, so walls and structures read as silhouettes;
+  walkers get a faint cold emission (night only) and rim; command post lamp range 26 m. Generator smoke is soft
+  textured puffs (procedural texture) that grow, thin out and drift. Sun and moon directions blend with the
+  daylight factor, so dusk never goes black. Compatibility renderer ignores SSAO, glow and colour adjustments:
+  Forward+ will look somewhat richer.

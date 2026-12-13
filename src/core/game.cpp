@@ -20,7 +20,7 @@ KindInfo kind_info(Kind k) {
 		case Kind::Pole:
 			return { 4, 40.0f, "pole" };
 		case Kind::CommandPost:
-			return { 0, 500.0f, "command_post" };
+			return { 0, 1500.0f, "command_post" };
 		default:
 			return { 0, 0.0f, "" };
 	}
@@ -458,6 +458,23 @@ bool Game::toggle_gate(CellPos cell) {
 	s.gate_open = !s.gate_open;
 	flow_dirty_ = true;
 	return s.gate_open;
+}
+
+bool Game::rotate_structure(CellPos cell, int rotation) {
+	if (!in_bounds(cell) || game_over) {
+		return false;
+	}
+	const int32_t i = struct_at[static_cast<size_t>(cell_index(cell))];
+	if (i < 0 || structures[static_cast<size_t>(i)].kind != Kind::MgNest) {
+		return false;
+	}
+	Structure &s = structures[static_cast<size_t>(i)];
+	s.rotation = ((rotation % 8) + 8) % 8;
+	s.mg.yaw_center = rotation_to_yaw(s.rotation);
+	s.mg.target = -1;
+	s.mg.retarget_timer = 0.0f;
+	s.mg.fire_acc = 0.0f;
+	return true; // the renderer follows mg.yaw every frame, no visual rebuild needed
 }
 
 void Game::skip_to_night() {
@@ -1041,6 +1058,15 @@ void Game::substep(float dt) {
 	for (size_t i = 0; i < structures.size(); ++i) {
 		Structure &s = structures[i];
 		if (s.kind != Kind::MgNest) {
+			continue;
+		}
+		// After rotate_structure the barrel may sit outside its new arc: slew it back first
+		// (no firing while it swings round), so it never jumps.
+		const float off = wrap_angle(s.mg.yaw - s.mg.yaw_center);
+		if (std::fabs(off) > MG_HALF_ARC + 1e-4f) {
+			const float step = MG_YAW_RATE * dt;
+			s.mg.yaw = std::fabs(off) <= step ? s.mg.yaw_center : wrap_angle(s.mg.yaw - (off > 0.0f ? step : -step));
+			s.mg.fire_acc = 0.0f;
 			continue;
 		}
 		const MgTurret::Result r = s.mg.update(dt, horde, night && s.powered, ammo, rng_, &shots, static_cast<int>(i));

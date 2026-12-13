@@ -35,6 +35,7 @@ void DPWorld::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("place", "kind", "cell", "rotation"), &DPWorld::place);
 	ClassDB::bind_method(D_METHOD("demolish", "cell"), &DPWorld::demolish);
 	ClassDB::bind_method(D_METHOD("toggle_gate", "cell"), &DPWorld::toggle_gate);
+	ClassDB::bind_method(D_METHOD("rotate_structure", "cell", "rotation"), &DPWorld::rotate_structure);
 	ClassDB::bind_method(D_METHOD("set_gate_auto", "enabled"), &DPWorld::set_gate_auto);
 	ClassDB::bind_method(D_METHOD("get_power_links"), &DPWorld::get_power_links);
 	ClassDB::bind_method(D_METHOD("get_mg_arc", "cell"), &DPWorld::get_mg_arc);
@@ -302,6 +303,10 @@ bool DPWorld::place(const String &kind, const Vector2i &cell, int rotation) {
 bool DPWorld::demolish(const Vector2i &cell) { return started_ && game_.demolish(to_cell(cell)); }
 
 bool DPWorld::toggle_gate(const Vector2i &cell) { return started_ && game_.toggle_gate(to_cell(cell)); }
+
+bool DPWorld::rotate_structure(const Vector2i &cell, int rotation) {
+	return started_ && game_.rotate_structure(to_cell(cell), rotation);
+}
 
 void DPWorld::set_gate_auto(bool enabled) { game_.set_gate_auto(enabled); }
 

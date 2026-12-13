@@ -74,6 +74,7 @@ public:
 	bool place(const String &kind, const Vector2i &cell, int rotation);
 	bool demolish(const Vector2i &cell);
 	bool toggle_gate(const Vector2i &cell);
+	bool rotate_structure(const Vector2i &cell, int rotation); // MG nest only, free
 	void set_gate_auto(bool enabled);
 	Array get_power_links() const;
 	Dictionary get_mg_arc(const Vector2i &cell) const;
@@ -146,7 +147,7 @@ private:
 	uint32_t stat_wall_rebuilds_ = 0, stat_wall_color_updates_ = 0, stat_pole_lamps_ = 0;
 
 	// Shared materials
-	Ref<StandardMaterial3D> m_vcol_, m_olive_, m_dark_metal_, m_sandbag_, m_concrete_, m_muzzle_, m_tracer_, m_smoke_, m_wire_, m_cable_, m_wood_;
+	Ref<StandardMaterial3D> m_vcol_, m_olive_, m_dark_metal_, m_sandbag_, m_concrete_, m_muzzle_, m_tracer_, m_smoke_, m_wire_, m_cable_, m_wood_, m_zombie_;
 
 	void drain_events();
 	void sync_visuals(float real_dt);
