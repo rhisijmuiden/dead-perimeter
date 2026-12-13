@@ -1,6 +1,6 @@
 # Dead Perimeter: Infantry units
 
-Ideas document, version 0.2 · 2026-12-13 · branch **Infantry**
+Ideas document, version 0.3 · 2026-12-13 · branch **Infantry**
 
 Part of the unit design set in `docs/units/` (vehicles, air, artillery and fortifications are written in parallel). Ideas only: no numbers here are final balance, they are a first pass so the branches can be compared. Everything follows the GDD: real-world weapons with generic names, no sci-fi, squads not individuals, no micromanagement.
 
@@ -12,7 +12,7 @@ Part of the unit design set in `docs/units/` (vehicles, air, artillery and forti
 - **Downed, not dead.** A soldier who is overwhelmed goes **down** and bleeds out over ~30 s. A medic or any squadmate who reaches them in time saves them (lightly wounded, back in the infirmary). A **bitten** soldier is never brought back inside the walls: the squad leaves them behind (a short farewell moment, name in the night report), so in practice you lose them at once. No cure, no exceptions, and no infection inside the base. That is the Walking Dead rule and it keeps losses dramatic without being random (decided 2026-12-13).
 - **Headshots matter.** The dead only stop for good from head hits. Accuracy is the main stat; body hits slow and stagger. Better-trained units waste less ammo.
 - **Noise per unit.** Every unit has a noise value while firing. Suppressors (research) lower it a step. This is the infantry side of the noise system (GDD §4.1).
-- **Light is a trade-off.** Weapon lights and flares help aim at night but attract the dead like a searchlight. **Night vision** (rank/research) removes that problem for elite units.
+- **Light is a trade-off.** Weapon lights and flares help aim at night but attract the dead like a searchlight. **Night vision** (research, snipers and recon first, then all squads) removes that problem. Flares can also be used on purpose as a lure (§4.1).
 
 ### 1.1 Shared stat block
 
@@ -72,7 +72,7 @@ CP scale used here: rank 1 items roughly 20–60 CP, rank 5 items 200+. With a n
 - **Stats:** range 150 m, accuracy Medium, ammo use Medium, speed normal.
 - **Strengths:** reliable all-rounder, can be trained at home *or* requisitioned when survivors are scarce.
 - **Weaknesses:** nothing special against big hordes; needs walls and MGs alongside.
-- **Upgrades (research):** suppressors (noise Medium → Low), body armour (survives being downed longer), night vision for squads at Veteran+.
+- **Upgrades (research):** suppressors (noise Medium → Low), body armour (survives being downed longer), night vision (Night vision II), flare pistols.
 - **Visual:** standard camo, helmets, plate carriers, squad leader with a radio antenna. Banner colour per squad for quick recognition.
 
 ### 3.3 Machine-Gun Team (MG-team)
@@ -96,13 +96,13 @@ CP scale used here: rank 1 items roughly 20–60 CP, rank 5 items 200+. With a n
 - **Role:** Quiet long-range killer and spotter. The tool for picking off stragglers without raising the Noise Level.
 - **Weapons:** suppressed bolt-action precision rifle (sniper) + suppressed carbine and spotting scope (spotter). Late upgrade: heavy anti-materiel rifle for destroying wrecks and opening locked buildings (loud).
 - **Stats:** range 800 m, accuracy Very high, rate very low, ammo use Low, noise Low.
-- **Strengths:** almost silent, every shot counts, can **bivouac** outside the walls and act as artillery spotter (GDD §7.1).
+- **Strengths:** almost silent, every shot counts, can **bivouac** outside the walls and act as artillery spotter (GDD §7.1). With research: night vision, thermal sights and a **laser designator** for precision rocket strikes (§4.2).
 - **Weaknesses:** useless against a big wave, slow to relocate, must be extracted if found.
 - **Visual:** ghillie suits that blend with the biome (forest green, field brown, snow white), prone animation, small muzzle puff instead of a flash.
 
 ### 3.6 Recon Team (Verkenningsteam)
 - **Role:** Eyes on the map. Finds mega-hordes, survivors and capturable sites.
-- **Weapons:** suppressed carbines, binoculars, long-range radio, smoke grenades to break contact.
+- **Weapons:** suppressed carbines, binoculars, long-range radio, flare pistol (light and lure, §4.1).
 - **Stats:** range 150 m, accuracy Medium, noise Low, speed Fast (can outrun a jogging horde on open ground).
 - **Strengths:** large vision radius, reports horde size and direction, can **bivouac** and spot for artillery. Can mark houses for scavenging.
 - **Weaknesses:** light firepower; if found they retreat, which can drag a horde along.
@@ -182,13 +182,39 @@ Research unlocks the infrastructure and gear; the units themselves come from bar
 | Militia training | Militia (start) |
 | Barracks + soldiers | Rifle squads, medics |
 | Marksmanship | +accuracy for trained units |
-| Suppressors | Noise one step lower for rifles, recon and snipers |
+| Suppressors I | Noise one step lower for rifles, recon and snipers |
+| Suppressors II: MG suppressors | Noise one step lower for MG teams, MG nests and MG towers (High → Medium). Slightly shorter range |
 | Body armour | Downed soldiers survive longer |
-| Night vision | No weapon lights needed at night (Veteran+ squads, all special forces) |
+| Flare pistols | Every squad can fire hand flares (see §4.1) |
+| Night vision I | Night vision for snipers, recon and special forces: no weapon lights needed at night |
+| Night vision II | Night vision for all rifle squads and MG teams |
+| Thermal sights | Snipers and recon see the dead through smoke, rain and light woodland at night; +range at night |
+| Explosive rounds | High-explosive incendiary (HEI) belts for heavy MGs and the anti-materiel rifle: small blast per hit, hits several dead in a pile, can start fires. Very high ammo cost |
+| Laser designator | Snipers, recon and forward observers can **laser-tag** a target for precision rocket strikes (see §4.2) |
 | Field hospital | Wounded return faster; medics revive faster |
 | Demolitions | Engineers can blow bridges and houses |
 | Claymore drill | Engineers lay claymore fields |
 | K9 kennel | K9 teams, quieter dogs after a second level |
+
+Order in the tree (era 1 → 3): Suppressors I, Flare pistols, Marksmanship → Night vision I, Body armour, Suppressors II → Explosive rounds, Night vision II, Thermal sights, Laser designator.
+
+No smoke grenades for infantry: smoke does nothing against the dead (Reinder, 2026-12-13). Recon keeps a smoke grenade only as flavour for breaking line of sight with people, it has no gameplay effect on hordes.
+
+### 4.1 Flares: light as a weapon and as a lure
+
+The dead react to sound and bright light (GDD §4). Flares use both sides of that:
+
+- **Illumination:** a squad fires a flare over an area. For ~20 s everything under it is lit: MG teams, MG nests and snipers can see and shoot at full accuracy without searchlights. Bigger and longer flares come from the light mortar (§3.8), mortar pits, artillery illumination shells (artillery branch) and helicopter flares (air branch).
+- **Lure:** fire flares *away* from the base, onto a field or across a river, and nearby dead turn towards the light. Used to pull a horde off a weak wall, into a kill zone or away from a recon team. Chained flares keep them moving.
+- **Trade-off:** a flare over your own wall lights up the attackers *and* draws more of them. The order panel shows the lure radius before firing.
+- **Visual:** red or white flare on a small parachute, swaying shadows that move with it, falling sparks, smoke trail that drifts with the wind.
+
+### 4.2 Laser designation for precision strikes
+
+- With the *Laser designator* node, snipers, recon teams and forward observers get a **Designate target** order: they paint a spot (a horde core, a bridge, a wrecked convoy) from far away, while staying hidden.
+- A **rocket artillery battery** (MLRS, artillery branch) or an attack helicopter (air branch) can then fire **precision-guided rockets** on that spot: almost no scatter, can be used closer to your own lines than normal barrages.
+- The designator must keep line of sight until impact; if the team is spotted or has to flee, the strike falls back to normal scatter.
+- **Visual:** a thin laser beam visible through night vision and in rain or dust, a pulsing marker on the target, the rocket trails curving onto it.
 
 ## 5. Interfaces with other branches
 
