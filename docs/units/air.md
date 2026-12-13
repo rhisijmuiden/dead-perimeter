@@ -1,0 +1,282 @@
+# Air Wing: unit ideas
+
+> Status: **ideas / proposal**, not final balance. Part of the per-branch unit design (infantry, armour, air, artillery, fortifications, power/economy, recon). Builds on GDD §4.1 (noise), §7.2 (High Command), §7.4 (air wing) and the Intelligence & Air research line (§10).
+
+Modern military, realistic, no sci-fi. Real aircraft are only used as a *reference* for silhouette and role; in-game names are generic designations so we are free with stats and art.
+
+---
+
+## 1. Design pillars for air
+
+1. **Air power is a scalpel, not a lawnmower.** Aircraft thin hordes, scout and rescue. They do not hold walls. Walls and guns still win the night.
+2. **Noise is the price.** Every rotor and jet engine pulls the dead. Air units are the strongest *tool* for moving hordes and the easiest way to lead them home by mistake.
+3. **Hard limits, few units.** A handful of helipads, a small drone fleet, a couple of jets late. Each aircraft matters and has a name and a pilot.
+4. **No micromanagement.** Aircraft get an *order* (patrol area, escort, strike target, ferry run) and execute it, then return to rearm on their own.
+5. **Fuel and ammo matter.** Aircraft burn fuel (petrol stations, HQ deliveries) and rearm at a hangar. Running dry means grounded, not lost.
+
+## 2. Shared rules
+
+### 2.1 Noise
+| Noise class | Meaning | Horde reaction |
+|---|---|---|
+| Low | Hearing range ~ a city block | Only nearby stragglers turn |
+| Medium | ~ a neighbourhood | Small groups drift towards it |
+| High | ~ a district | Hordes on the flight path follow while it lasts |
+| Very high | ~ a quarter of the map | Hordes follow, roaming mega-hordes may wake |
+| Extreme | Map-wide spike, short | Everything turns towards the impact point for a while |
+
+- A flying aircraft leaves a **noise trail** along its route; the dead follow the trail, not just the aircraft.
+- **Quiet route** toggle (GDD §7.4): route avoids known hordes and the base. Longer flight, more fuel.
+- **Hover and landing** are louder than cruise. Take-off from the base is always loud: pad placement in the inner ring with noise berms helps.
+- Night flights with searchlight on add a **light** attraction on top of the noise.
+
+### 2.2 Limits and infrastructure
+| Building | Holds | Notes |
+|---|---|---|
+| Helipad | 1 helicopter | Max pads scale with base size, roughly 2 / 4 / 6 (small / medium / large base) |
+| Helicopter hangar | Repairs + rearms 2 helicopters | Needed to rearm attack helis; without it only refuel |
+| Fuel depot (aviation) | Fuel stock for aircraft | Linked to the fuel resource |
+| Drone Operator Room | 4 drone slots, +2 per upgrade (max 8) | Needs power + an operator survivor |
+| Drone launch rail | Launch point for fixed-wing drones | Small, cheap, outside the inner ring is fine |
+| Airstrike uplink | Allows jet strikes from High Command | Radio room upgrade, research node |
+| Runway + control tower + jet hangar | Own air base: 2 jets, +1 per extra hangar (max 4) | Needs a long flat secured strip, very late game |
+
+### 2.3 Cost model (proposal)
+- **CP** buys the airframe (one-off requisition, delivered by HQ).
+- **Fuel** per sortie; **ammo** per rearm (from storage or HQ ammo drops).
+- **Lost aircraft** can be re-requisitioned at 50 % CP if the pilot survived (rescue mission with a transport heli or ground team).
+- CP values below are relative, assuming a rank arrives every 3–5 nights at Standard. Balance pass later.
+
+### 2.4 Pilots and crew
+- Every helicopter and jet has a named pilot (survivor portrait system, GDD §8). Pilots gain experience: faster turnarounds, better accuracy, fewer crashes.
+- A downed aircraft becomes a **crash site**: pilot holds out for a limited time, the crash draws the dead (fire + noise). Rescue = CP bonus + pilot keeps rank.
+- No anti-air from zombies, so aircraft are only lost to: crashes from damage while hovering low over big hordes (dead pulling at skids at landing zones), running out of fuel far away, friendly fire from heavy artillery, or landing in an overrun zone.
+
+---
+
+## 3. Helicopters
+
+### 3.1 OH-scout helicopter "Wren"
+*Reference: light observation helicopter (OH-58 / Bell 407 class).*
+
+| | |
+|---|---|
+| Role | Fast recon, horde spotting, decoy / horde shepherd |
+| Weapons | Door-mounted 7.62 mm MG (self-defence, light thinning), smoke grenades for marking |
+| Optional loadout | Loudspeaker pod: +noise on purpose to lead hordes (the "Pied Piper") |
+| Noise | High (lowest of the helicopters) |
+| Unlock | Research: Helipad + hangar → Scout helicopter. Rank 3 Major |
+| CP cost | Low-medium (~150 CP) |
+| Fuel | Low |
+| Limits | Uses a helipad |
+| Strengths | Fastest unit in the game, big vision radius, spots for artillery, can drag a horde away from a weak wall |
+| Weaknesses | Almost no firepower, fragile when hovering low; its noise trail can lead a horde home if routed badly |
+| Orders | Patrol area · Scout point · Shepherd horde to point (flies slow, low and loud along a path) · Spot for artillery |
+| Visual notes | Small, bubble canopy, olive drab with faded unit markings, a crew member leaning out of the open door. Rotor wash flattens grass and blows debris. Night: thin searchlight cone, red nav lights. |
+
+### 3.2 Utility / transport helicopter "Mule"
+*Reference: medium utility helicopter (UH-60 / NH90 class).*
+
+| | |
+|---|---|
+| Role | Troop transport, rescues, outpost kits, sling-load supplies, medevac |
+| Weapons | 2× door guns (7.62 mm MG) |
+| Capacity | 1 infantry squad (8) or 1 outpost kit (sling load) or 4 survivors + 1 supply crate |
+| Noise | Very high |
+| Unlock | Research: Scout / attack / transport helicopters. Rank 3 Major |
+| CP cost | Medium (~250 CP) |
+| Fuel | Medium |
+| Limits | Uses a helipad |
+| Strengths | Reaches anywhere without roads or bridges, rescues survivors and downed pilots, builds outposts behind rivers, fast reinforcements to a breached wall |
+| Weaknesses | Landing zone must be clear or it gets swarmed; loud: every rescue run moves hordes |
+| Orders | Ferry squad A → B · Rescue at point · Deploy outpost kit · Resupply outpost |
+| Visual notes | Bigger, boxy cabin, sliding doors open with gunners strapped in, sling-load crate swinging under it. Landing: dust cloud, troops jumping out and fanning into a perimeter. |
+
+### 3.3 Heavy lift helicopter "Ox"
+*Reference: tandem-rotor heavy lift (CH-47 class).*
+
+| | |
+|---|---|
+| Role | Heavy logistics: lifts a vehicle (armoured car, APC, howitzer), large supply loads, mass evacuation |
+| Weapons | Ramp MG only |
+| Capacity | 2 squads, or 1 light vehicle / artillery piece slung, or a large supply load |
+| Noise | Very high (louder than the Mule, longer hearing range) |
+| Unlock | Rank 4 Colonel, needs hangar upgrade "Heavy pad" (occupies 2 pad slots) |
+| CP cost | High (~400 CP) |
+| Fuel | High |
+| Limits | Max 1 per base, needs heavy pad |
+| Strengths | Moves artillery and vehicles over rivers, builds forward fire bases fast, evacuates a falling outpost in one trip |
+| Weaknesses | Huge noise footprint, slow, expensive to run, useless in combat |
+| Visual notes | Twin rotors, long fuselage, open rear ramp, a howitzer swinging underneath. Very heavy rotor wash: trees sway, loose sheets of metal fly. |
+
+### 3.4 Attack helicopter "Hornet"
+*Reference: dedicated attack helicopter (AH-64 class).*
+
+| | |
+|---|---|
+| Role | Horde thinning, close air support for walls and outposts, hunting roaming hordes |
+| Weapons | 30 mm chain gun (turret, aims where the nose sensor points), rocket pods (70 mm, HE / flechette for crowds), optional incendiary rockets (research, sets trees and buildings on fire) |
+| Noise | Very high |
+| Unlock | Rank 4 Colonel, needs helipad + hangar (for rearming) |
+| CP cost | High (~450 CP) |
+| Fuel / ammo | Medium fuel, high ammo use; rearm at hangar after every sortie |
+| Limits | Max 2 per base (High Command won't trust you with more) |
+| Strengths | Best single anti-horde unit outside artillery; fast response anywhere on the map; can break up a horde before it reaches the walls |
+| Weaknesses | Short sorties (ammo), expensive to rearm, its noise pulls *more* dead into the fight. Hovering over a dense horde at low level is risky |
+| Orders | Close air support on wall section · Engage horde at point · Patrol and engage · Escort Mule |
+| Visual notes | Narrow, angular silhouette, stepped tandem cockpit, stub wings with rocket pods. Muzzle flashes from the chin gun, rockets streaking out with smoke trails, shell casings raining down. Night: IR sensor ball glows faintly, no searchlight needed (quieter on light). |
+
+### 3.5 Gunship variant "Hornet-FLIR" (research upgrade, not a new unit)
+- Night-vision / thermal sensor upgrade for attack and scout helis: engages at night **without** searchlights, so no light attraction. Research node after Scout / attack / transport helicopters.
+
+---
+
+## 4. Drones
+
+Drones are the quiet side of the air wing. They are what the player uses when they *don't* want to move hordes.
+
+### 4.1 Quadcopter recon drone "Gnat"
+*Reference: small commercial-style military quadcopter.*
+
+| | |
+|---|---|
+| Role | Close recon, spotting over walls and around outposts, looking inside buildings for survivors |
+| Weapons | None |
+| Noise | Low (high-pitched buzz, only nearby dead react) |
+| Range / endurance | Short range (~ district), short battery; auto-returns to recharge |
+| Unlock | Research: Drone Operator Room. Rank 2 Captain (via HQ) or built in-house |
+| Cost | Very low (~40 CP or built from materials + power) |
+| Limits | Uses a drone slot |
+| Strengths | Cheap, quiet, many of them, perfect wall spotter for mortars and artillery |
+| Weaknesses | Short range, fragile, no night vision until upgraded |
+| Visual notes | Tiny four-rotor drone, blinking LED (can be turned off at night), little camera gimbal. Feed shown as a small picture-in-picture camera window with grainy, desaturated look. |
+
+### 4.2 Fixed-wing recon drone "Kestrel"
+*Reference: hand/rail-launched tactical UAV (Raven / ScanEagle class).*
+
+| | |
+|---|---|
+| Role | Wide-area patrols, finds roaming mega-hordes and survivor groups, artillery spotter at long range |
+| Weapons | None (laser designator after research: lets jets and artillery hit with precision) |
+| Noise | Low (barely audible from the ground) |
+| Range / endurance | Long range (whole map regions), long endurance |
+| Unlock | Rank 4 Colonel ("recon drones") or Drone Operator Room upgrade |
+| Cost | Low-medium (~120 CP) |
+| Limits | Uses a drone slot + needs a launch rail |
+| Strengths | Quietest way to see the map, patrols a route automatically, reports "horde of ~2,000 moving north-east" |
+| Weaknesses | Can't hover, no weapons, crash = lost drone |
+| Visual notes | Slim grey fuselage, long wings, pusher prop. Launched off a rail with a pneumatic thump. Loiters in slow circles. |
+
+### 4.3 Loitering munition / FPV strike drone "Wasp"
+*Reference: FPV kamikaze drones and small loitering munitions.*
+
+| | |
+|---|---|
+| Role | Precision strikes on horde cores, destroying blocked bridges, igniting fuel dumps near hordes |
+| Weapons | Single-use warhead: HE (crowd), incendiary (fire), breaching (structures) |
+| Noise | Low in flight, explosion is a very high spike (pulls the dead *to the impact point*, which is often the point) |
+| Unlock | Rank 5 General ("armed drones") or late Drone Operator Room research |
+| Cost | Low per drone (~30 CP or built), consumed on use |
+| Limits | Uses a drone slot while flying; stockpile limited by storage |
+| Strengths | Cheap explosive at any range; the impact noise doubles as a lure ("make them go there") |
+| Weaknesses | One shot, small radius, needs a spotter/designation for long range |
+| Visual notes | Scrappy look: zip ties, exposed electronics, a warhead taped underneath. Camera feed goes static on impact. |
+
+### 4.4 Armed overwatch drone "Harrier-UAV"
+*Reference: MALE armed UAV (MQ-9 class), heavily scaled down in game.*
+
+| | |
+|---|---|
+| Role | Persistent armed overwatch of a sector, outposts or a supply convoy route |
+| Weapons | 2–4 light guided missiles / small guided bombs; laser designator |
+| Noise | Medium (high altitude turboprop hum) |
+| Unlock | Rank 5 General + Airstrike uplink |
+| Cost | Very high (~600 CP), max 1 (2 with own air base) |
+| Limits | Operated from the Drone Operator Room, takes 2 drone slots |
+| Strengths | Hours of coverage, strikes anywhere, designates for jets and artillery |
+| Weaknesses | Very expensive, slow to rearm (must return to base / air base) |
+| Visual notes | Long thin wings, bulbous nose, V-tail. Seen from far above as a small silhouette; strike shown via grey thermal camera view with crosshair. |
+
+### 4.5 Drone Operator Room (building)
+- Holds operators (survivors with a drone skill level) and drone slots.
+- Each operator runs a couple of drones on autopilot patrols; higher skill = longer patrols, better spotting, faster strikes.
+- Upgrades: extra slots · Thermal cameras (night) · Laser designation · In-house assembly of Gnats and Wasps from materials · Signal relay mast (extends range to outposts).
+
+---
+
+## 5. Fixed-wing / jets
+
+### 5.1 High Command airstrike: "Fast Air"
+*Reference: multirole fighter-bombers (F-16 / F-35 / Gripen class), never controlled directly.*
+
+| | |
+|---|---|
+| Role | Answer to a mega-horde: one devastating bombing run |
+| Strike types | Carpet run (line of unguided bombs) · Precision strike (guided bombs on a designated point, needs drone/spotter) · Incendiary run (napalm-style fire line; research, burns the landscape for a long time with heavy black smoke) |
+| Noise | Extreme, short (jet roar + explosions); everything for a large area turns towards the impact |
+| Unlock | Rank 5 General + Airstrike uplink research |
+| Cost | Very high per strike (~500 CP), long cooldown (e.g. 1 per 2 nights) |
+| Limits | Target must be spotted; minimum distance from own walls; friendly fire possible |
+| Strengths | Kills thousands in one pass, destroys bridges to cut a horde route (rebuild later) |
+| Weaknesses | Expensive, delayed (strike arrives after a short countdown), the noise can wake other mega-hordes |
+| Visual notes | Jets enter from the map edge at low level, sonic roar arrives after them, bombs tumble out, a chain of explosions walks across the horde, burning wrecks of houses and splintered trees afterwards. |
+
+### 5.2 Own air base: station jets
+- Unlocked via research Runway and control tower (end of the Intelligence & Air line), needs a long flat cleared strip inside a secured zone.
+- 2 jets to start, +1 per extra jet hangar (max 4). Jets are bought with CP once, then each sortie costs **fuel + bombs** instead of CP.
+- Strikes are **faster** (shorter countdown) and **cheaper** than calling High Command, but the air base itself is a huge noise and light source and must be walled in like a second fortress.
+
+### 5.3 Fixed-wing gunship "Spectre" (High Command support, optional / very late)
+*Reference: AC-130 class.*
+
+| | |
+|---|---|
+| Role | Night-long orbit over one area, continuous fire on everything that moves near your walls |
+| Weapons | 25 mm, 40 mm and 105 mm guns |
+| Noise | Very high, sustained (circles for the whole night) |
+| Unlock | Rank 5 General + own air base *or* a big High Command objective reward |
+| Cost | Very high, once per X nights |
+| Strengths | Turns a losing night into a held night |
+| Weaknesses | The whole night's noise draws a giant horde for the *next* night |
+| Visual notes | Big four-engine shape circling in the dark, flashes from the side guns, tracer lines down to the ground, thermal camera view option. |
+
+### 5.4 Cargo aircraft (delivery only, not a unit)
+- High Command uses a cargo plane for **parachute airdrops** (GDD §7.2). Visual only: high silhouette, crates under parachutes. With your own runway it can **land**, giving bigger, cheaper deliveries.
+
+---
+
+## 6. Research and unlock summary
+
+| Research node (Intelligence & Air) | Unlocks |
+|---|---|
+| Helipad + hangar | Helipad, helicopter hangar, aviation fuel depot |
+| Scout / attack / transport helicopters | Wren, Mule (rank 3); Hornet (rank 4) |
+| Thermal sensors | Night operations without searchlights for helis and drones |
+| Heavy pad | Ox heavy lift (rank 4) |
+| Drone Operator Room (Logistics line) | Gnat, operator room |
+| Fixed-wing drones | Launch rail, Kestrel |
+| Laser designation | Precision strikes, Kestrel designator |
+| Armed drones | Wasp, Harrier-UAV (rank 5) |
+| Airstrike uplink | Fast Air strikes (rank 5) |
+| Runway and control tower | Own air base, jets, landing cargo planes, Spectre |
+
+| Rank | Air items in the catalogue |
+|---|---|
+| 2 Captain | Gnat recon drones |
+| 3 Major | Wren scout, Mule transport |
+| 4 Colonel | Hornet attack heli, Ox heavy lift, Kestrel recon drone |
+| 5 General | Wasp strike drones, Harrier-UAV, Fast Air strikes, Spectre (with air base) |
+
+## 7. Counterplay and fun moments (design hooks)
+
+- **The Pied Piper**: a Wren with loudspeaker leads a 3,000-strong horde away from a breached wall and into an artillery kill zone or across a bridge you then blow with a Wasp.
+- **Hot LZ**: a Mule rescues a survivor family from a rooftop while the Hornet keeps the street clear; the noise means the next night will be worse. Worth it?
+- **Silent war**: a base that only uses drones stays quiet; a base that flies helicopters every hour pays with bigger nights.
+- **Crash site**: a downed Hornet pilot holds out in a petrol station; send the Mule, or write the pilot off.
+- **Scorched earth**: incendiary airstrike on a forest the horde walks through; fires burn out over time and leave a black, smoking scar (matches the visual detail rules).
+
+## 8. Open points for later balance
+
+- Exact CP prices, fuel use and cooldowns (needs the economy pass from the power/economy branch).
+- Pad limits per base size in tiles.
+- Whether the Spectre stays in or is too strong for the "walls win the night" pillar.
