@@ -1,6 +1,10 @@
 # Headless smoke test for the DPWorld GDExtension.
 # Run: godot --headless --path game --script res://dev/smoke_test.gd
-# Builds a small walled base via the public API, skips to night, simulates it and
+# Part 1 (step 3a economy, own game): builds tents, a field + farmhouse, a hand pump, a water pump,
+# a warehouse, a windmill + battery (+ generator) and an MG tower, runs a day and a night and checks
+# that food/water move, survivors staff jobs, wind/battery/switchboard behave and the MG tower only
+# fires while manned.
+# Part 2: builds a small walled base via the public API, skips to night, simulates it and
 # exits non-zero if the night did not behave (no horde, no kills, no noise, no wall damage).
 # Balance (docs/ARCHITECTURE.md "Contract changes"): the south-west of the ring is not covered by
 # the two MG nests, so the night horde may breach it and even take the command post. Game over is
@@ -42,6 +46,9 @@ func _run() -> void:
 	w.connect("game_over", func(reason): _count("game_over:" + str(reason)))
 
 	print("Dead Perimeter ", w.get_version())
+	_economy(w)
+	_signals.clear()
+	_destroyed.clear()
 	w.new_game(1234)
 	var size: Vector2i = w.get_map_size()
 	_check(size == Vector2i(256, 256), "map size %s" % size)
@@ -153,6 +160,181 @@ func _run() -> void:
 		for e in _errors:
 			printerr("FAIL: ", e)
 		quit(1)
+
+
+# ---------------------------------------------------------------- part 1: economy
+
+const STATE_KEYS_3A := ["survivors", "survivors_max_housing", "idle", "food", "food_cap", "water", "water_cap",
+	"materials_cap", "ammo_cap", "fuel_cap", "food_rate", "water_rate", "morale", "morale_reasons", "job_priority",
+	"battery", "battery_capacity", "wind", "wind_dir", "generators_running"]
+
+
+func _economy(w: Node3D) -> void:
+	var econ_signals := {}
+	w.connect("survivor_arrived", func(n): econ_signals["arrived"] = econ_signals.get("arrived", 0) + 1; print("  arrived: ", n))
+	w.connect("survivor_left", func(n, r): econ_signals["left"] = econ_signals.get("left", 0) + 1; print("  left: ", n, " ", r))
+	w.connect("survivor_died", func(n, c): econ_signals["died"] = econ_signals.get("died", 0) + 1; print("  died: ", n, " ", c))
+	w.connect("shortage", func(r): econ_signals["shortage"] = econ_signals.get("shortage", 0) + 1; print("  shortage: ", r))
+	w.new_game(4242)
+	var cp: Vector2i = w.get_command_post_cell()
+	var st: Dictionary = w.get_state()
+	for k in STATE_KEYS_3A:
+		_check(st.has(k), "get_state() has %s" % k)
+	_check(st["survivors"] == 6, "6 start survivors (%s)" % st["survivors"])
+	_check(w.get_footprint("warehouse", 2) == Vector2i(2, 3), "warehouse footprint rotates")
+	var survivors: Array = w.get_survivors()
+	_check(survivors.size() == 6 and str(survivors[0]["name"]) != "", "get_survivors %s" % [survivors.slice(0, 2)])
+
+	# Power strip: windmill, battery, water pump, generator, MG tower side by side (one grid).
+	var strip := Vector2i(-1, -1)
+	var row := _find_strip(w, cp, 5)
+	_check(row.x >= 0, "free strip for the power row")
+	_check(w.place("windmill", row, 0), "place windmill")
+	_check(w.place("battery", row + Vector2i(1, 0), 0), "place battery")
+	_check(w.place("water_pump", row + Vector2i(2, 0), 0), "place water pump")
+	_check(w.place("generator", row + Vector2i(3, 0), 0), "place generator")
+	_check(w.place("mg_nest", row + Vector2i(4, 0), 4), "place mg tower")
+	var mg := row + Vector2i(4, 0)
+	var field := _find_free(w, "field", 0, cp, 4)
+	_check(field.x >= 0 and w.place("field", field, 0), "place field at %s" % field)
+	var fh := _find_near(w, "farmhouse", field, 3)
+	_check(fh.x >= 0 and w.place("farmhouse", fh, 0), "place farmhouse next to the field at %s" % fh)
+	_check(w.place("hand_pump", _find_free(w, "hand_pump", 0, cp, 4), 0), "place hand pump")
+	for i in 2:
+		_check(w.place("tent", _find_free(w, "tent", 0, cp, 4), 0), "place tent %d" % i)
+	strip = _find_free(w, "warehouse", 0, cp, 5)
+	_check(strip.x >= 0 and w.place("warehouse", strip, 0), "place warehouse")
+	var wh_info: Dictionary = w.get_cell_info(strip + Vector2i(2, 1))
+	_check(wh_info["structure"] == "warehouse", "warehouse covers its whole footprint %s" % wh_info)
+	_check(w.can_place("tent", strip + Vector2i(1, 0), 0)["reason"] == "ERR_FOOTPRINT_BLOCKED", "footprint blocked reason")
+
+	st = w.get_state()
+	print("economy built: materials=%d survivors=%d housing=%d idle=%d prio=%s" % [st["materials"], st["survivors"],
+		st["survivors_max_housing"], st["idle"], st["job_priority"]])
+	_check(st["survivors_max_housing"] == 4 + 8, "housing: command post 4 + 2 tents (%s)" % st["survivors_max_housing"])
+	_check(st["food_cap"] == 300.0 and st["materials_cap"] == 1000, "warehouse raises caps")
+	# defence 1 > water 2 > food 3 > repair 0: everyone has a job.
+	_check(w.get_cell_info(mg)["jobs_filled"] == 1, "MG tower manned")
+	_check(w.get_cell_info(field)["jobs_filled"] == 1, "field staffed")
+	_check(w.get_cell_info(fh)["jobs_filled"] == 2, "farmhouse staffed")
+	_check(w.get_cell_info(row + Vector2i(2, 0))["jobs"] == 1, "water pump has a job slot")
+	_check(st["idle"] == 0, "nobody idle (%d)" % st["idle"])
+
+	# A few in-game hours of day: food and water go up, the windmill turns.
+	var f0: float = st["food"]
+	var w0: float = st["water"]
+	for i in 6:
+		w.debug_advance(30.0)
+	st = w.get_state()
+	var mill: Dictionary = w.get_cell_info(row)
+	var bat: Dictionary = w.get_cell_info(row + Vector2i(1, 0))
+	print("day:   %s" % _fmt_econ(st))
+	print("       windmill %.2f kW, battery %.1f/%.0f kWh, field %.2f food/h, pump %.2f water/h" % [mill["production"],
+		bat["stored"], bat["capacity"], w.get_cell_info(field)["production"], w.get_cell_info(row + Vector2i(2, 0))["production"]])
+	_check(st["food"] > f0, "food went up by day (%.2f -> %.2f)" % [f0, st["food"]])
+	_check(st["water"] > w0, "water went up by day (%.2f -> %.2f)" % [w0, st["water"]])
+	_check(st["food_rate"] > 0.0, "food rate positive by day")
+	_check(w.get_cell_info(field)["production"] > 2.0, "field boosted by the farmhouse")
+	_check(absf(mill["production"] - 8.0 * pow(st["wind"], 1.5)) < 0.05, "windmill output = 8 kW x wind^1.5")
+	_check(st["battery_capacity"] == 40.0 and st["battery"] >= 0.0 and st["battery"] <= 40.0, "battery in range")
+	_check(st["generators_running"] == 0 or st["power_demand"] > mill["production"], "generator idle while wind covers the demand")
+
+	# MG tower only fires when manned: defence last -> nobody left for the tower.
+	w.set_job_priority(PackedStringArray(["water", "food", "repair", "defence"]))
+	_check(w.get_cell_info(mg)["jobs_filled"] == 0, "MG tower unmanned with defence last")
+	var spawned: int = w.debug_spawn_zombies(25, 22.0, 34.0)
+	var ammo0: int = w.get_state()["ammo"]
+	var killed0: int = w.get_state()["zombies_killed"]
+	w.debug_advance(12.0)
+	_check(w.get_state()["ammo"] == ammo0, "unmanned MG did not fire")
+	w.set_job_priority(PackedStringArray(["defence", "water", "food", "repair"]))
+	_check(w.get_cell_info(mg)["jobs_filled"] == 1, "MG tower manned again")
+	for i in 30:
+		w.debug_advance(1.0)
+		if w.get_state()["ammo"] < ammo0:
+			break
+	st = w.get_state()
+	print("mg test: spawned %d, ammo %d -> %d, killed %d -> %d" % [spawned, ammo0, st["ammo"], killed0, st["zombies_killed"]])
+	_check(st["ammo"] < ammo0, "manned MG fired")
+
+	# Night: switchboard. Threshold 100 % = batteries always "low": the generator starts when wind is short,
+	# unless quiet nights is on.
+	w.set_power_rule("gen_threshold", 1.0)
+	w.set_power_rule("quiet_nights", true)
+	w.skip_to_night()
+	w.debug_advance(3.0)
+	st = w.get_state()
+	_check(st["is_night"], "night")
+	_check(st["quiet_nights"] == true and st["gen_threshold"] == 1.0, "power rules in state")
+	_check(st["generators_running"] == 0, "quiet nights: no generator at night")
+	_check(w.get_cell_info(field)["production"] == 0.0, "fields do not grow at night")
+	w.set_power_rule("quiet_nights", false)
+	w.debug_advance(2.0)
+	st = w.get_state()
+	mill = w.get_cell_info(row)
+	print("night: %s" % _fmt_econ(st))
+	if st["power_demand"] > mill["production"] + 0.01:
+		_check(st["generators_running"] == 1, "generator runs when wind is short and batteries are below threshold")
+	w.set_power_rule("gen_threshold", 0.1)
+	for i in 240:
+		w.debug_advance(1.0)
+		st = w.get_state()
+		if st["game_over"] or not st["is_night"]:
+			break
+	print("dawn:  %s" % _fmt_econ(st))
+	print("economy signals: ", econ_signals, " survivors: ", w.get_survivors().map(func(s): return "%s (%s)" % [s["name"], s["job_kind"]]))
+	if not st["game_over"]:
+		_check(st["survivors"] >= 1, "survivors still there")
+		_check(st["morale"] > 0.0 and st["morale"] <= 100.0, "morale in range")
+	print("economy destroyed: ", _destroyed)
+	# Deaths only come from destroyed structures (core rule).
+	_check(not econ_signals.has("died") or not _destroyed.is_empty(), "a death needs a destroyed structure")
+
+
+# First anchor (spiral out from `from`, at least `min_r` cells away) where `kind` can be placed.
+func _find_free(w: Node3D, kind: String, rot: int, from: Vector2i, min_r: int) -> Vector2i:
+	for r in range(min_r, 40):
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				if absi(dx) != r and absi(dy) != r:
+					continue
+				var c := from + Vector2i(dx, dy)
+				if w.can_place(kind, c, rot)["valid"]:
+					return c
+	return Vector2i(-1, -1)
+
+
+func _find_near(w: Node3D, kind: String, rect_at: Vector2i, rect_size: int) -> Vector2i:
+	for c in [rect_at + Vector2i(rect_size, 0), rect_at + Vector2i(-2, 0), rect_at + Vector2i(0, rect_size),
+			rect_at + Vector2i(0, -2), rect_at + Vector2i(rect_size, 1), rect_at + Vector2i(1, rect_size)]:
+		if w.can_place(kind, c, 0)["valid"]:
+			return c
+	return Vector2i(-1, -1)
+
+
+# `n` free cells in a row (x direction), near the command post.
+func _find_strip(w: Node3D, from: Vector2i, n: int) -> Vector2i:
+	for r in range(4, 40):
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				if absi(dx) != r and absi(dy) != r:
+					continue
+				var c := from + Vector2i(dx, dy)
+				var ok := true
+				for i in n:
+					if not w.can_place("battery", c + Vector2i(i, 0), 0)["valid"]:
+						ok = false
+						break
+				if ok:
+					return c
+	return Vector2i(-1, -1)
+
+
+func _fmt_econ(s: Dictionary) -> String:
+	return "day %d %s food %.1f/%.0f (%+.2f/h) water %.1f/%.0f (%+.2f/h) morale %.1f survivors %d/%d idle %d wind %.2f battery %.1f/%.0f gens %d power %.1f/%.1f kW materials %d" % [
+		s["day"], s["clock"], s["food"], s["food_cap"], s["food_rate"], s["water"], s["water_cap"], s["water_rate"],
+		s["morale"], s["survivors"], s["survivors_max_housing"], s["idle"], s["wind"], s["battery"], s["battery_capacity"],
+		s["generators_running"], s["power_produced"], s["power_demand"], s["materials"]]
 
 
 func _count(sig: String) -> void:
