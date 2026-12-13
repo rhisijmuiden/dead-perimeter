@@ -242,6 +242,8 @@ func _on_primary_pressed() -> void:
 			select(_hover)
 		"wall", "upgrade":
 			_drag_from = _hover
+		"hq_bunker":
+			_place_hq()
 		"demolish":
 			var info: Dictionary = world.call("get_cell_info", _hover)
 			var what := str(info.get("structure", ""))
@@ -284,6 +286,29 @@ func _on_primary_released() -> void:
 	else:
 		action_result.emit({"ok": false, "key": _wall_reason(p), "requires": "wall_t%d" % tier})
 	_drag_from = Vector2i(-1, -1)
+
+
+## Step 3c: the HQ bunker footprint (4×4) must contain the 2×2 command post, so the ghost
+## snaps to the nearest of the 9 anchors that do: the hovered cell centres the footprint,
+## clamped so the post stays inside.
+func hq_anchor_for(hover: Vector2i) -> Vector2i:
+	var cp: Vector2i = world.call("get_command_post_cell") if world.has_method("get_command_post_cell") else hover
+	var want := hover - Vector2i((Catalog.HQ_SIZE.x - 1) / 2, (Catalog.HQ_SIZE.y - 1) / 2)
+	var lo := cp + Vector2i(2, 2) - Catalog.HQ_SIZE
+	return Vector2i(clampi(want.x, lo.x, cp.x), clampi(want.y, lo.y, cp.y))
+
+
+func _place_hq() -> void:
+	var at := hq_anchor_for(_hover)
+	var r: Dictionary = world.call("preview_hq", at)
+	if r.get("valid", false) and world.call("upgrade_hq", at):
+		action_result.emit({"ok": true, "key": "TOAST_HQ_ORDERED", "cost": int(r.get("cost", 0))})
+		var cp: Vector2i = world.call("get_command_post_cell")
+		set_tool("")
+		select(cp)
+	else:
+		action_result.emit({"ok": false, "key": str(r.get("reason", "ERR_FOOTPRINT_BLOCKED")),
+				"requires": str(r.get("requires", "hq_bunker"))})
 
 
 ## Orders the upgrade of the connected same-tier wall run through `cell` to the tool tier
@@ -372,6 +397,18 @@ func _draw_preview() -> void:
 			info.merge({"valid": valid, "cost": int(p.get("cost", 0)), "count": cells.size(),
 					"reason": "" if valid else _wall_reason(p, "ERR_NOTHING_TO_UPGRADE"),
 					"tier": int(p.get("tier", tier)), "requires": "wall_t%d" % tier})
+		"hq_bunker":
+			var at := hq_anchor_for(_hover)
+			var r: Dictionary = world.call("preview_hq", at)
+			var valid: bool = r.get("valid", false)
+			var cells := _result_cells(r, _hq_cells(at))
+			# Entrance on the south side (contract): the ghost's front tick points south.
+			_footprint_ghost(cells, 4, valid)
+			# The post it grows from, outlined, so "must cover the post" is visible.
+			var cp: Vector2i = world.call("get_command_post_cell")
+			_cells_outline([cp, cp + Vector2i(1, 0), cp + Vector2i(0, 1), cp + Vector2i(1, 1)], Color(T.TEXT, 0.9))
+			info.merge({"valid": valid, "cost": int(r.get("cost", Catalog.HQ_COST)), "count": 1,
+					"reason": str(r.get("reason", "")), "size": Catalog.HQ_SIZE, "requires": str(r.get("requires", ""))})
 		"demolish":
 			var ci: Dictionary = world.call("get_cell_info", _hover)
 			var what := str(ci.get("structure", ""))
@@ -411,6 +448,14 @@ func _draw_selection() -> void:
 	_cells_outline(_result_cells(info, [selected]), T.ACCENT)
 	if kind == "mg_nest":
 		_draw_arc(world.call("get_mg_arc", selected), true)
+
+
+static func _hq_cells(at: Vector2i) -> Array:
+	var out: Array = []
+	for y in Catalog.HQ_SIZE.y:
+		for x in Catalog.HQ_SIZE.x:
+			out.append(at + Vector2i(x, y))
+	return out
 
 
 ## Footprint cells from a DPWorld answer (`cells`, if the core sends them) or the fallback.

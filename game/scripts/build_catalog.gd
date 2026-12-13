@@ -2,14 +2,14 @@ class_name BuildCatalog
 ## What the build bar offers: categories, their tools in hotkey order (1-5), and per-kind
 ## metadata the UI needs before DPWorld answers (fallback cost, footprint, icon, i18n keys).
 ## Live costs and validity always come from DPWorld.can_place(); numbers here are the
-## step 3a/3b contract values (docs/ARCHITECTURE.md) and only fill the tiles.
+## step 3a/3b/3c contract values (docs/ARCHITECTURE.md) and only fill the tiles.
 
 const CATEGORIES := [
 	# [id, name key, icon, tools in slot order]
 	["defence", "CAT_DEFENCE", "shield", ["wall", "gate", "mg_nest", "upgrade"]],
 	["power", "CAT_POWER", "power", ["generator", "pole", "windmill", "battery"]],
 	["food", "CAT_FOOD_WATER", "food", ["field", "farmhouse", "hand_pump", "water_pump", "water_tower"]],
-	["base", "CAT_BASE", "house", ["tent", "warehouse", "research_tent"]],
+	["base", "CAT_BASE", "house", ["tent", "warehouse", "research_tent", "barracks"]],
 ]
 
 ## kind -> [name key, icon, fallback cost]
@@ -29,16 +29,30 @@ const KINDS := {
 	"tent": ["STRUCT_TENT", "tent", 25],
 	"warehouse": ["STRUCT_WAREHOUSE", "warehouse", 80],
 	"research_tent": ["STRUCT_RESEARCH_TENT", "research_tent", 40],
+	"barracks": ["STRUCT_BARRACKS", "barracks", 120],
 	# Not a structure: the wall upgrade tool (drag along a wall, step 3b).
 	"upgrade": ["TOOL_UPGRADE", "upgrade", 0],
 	"command_post": ["STRUCT_COMMAND_POST", "flag", 0],
+	# Not a build-bar kind: the command post upgrade (step 3c), placed from the post's selection.
+	"hq_bunker": ["STRUCT_HQ_BUNKER", "bunker", 300],
 }
+
+## Step 3c HQ bunker (command post upgrade): footprint, cost and build time (contract values;
+## preview_hq() has the live answer).
+const HQ_SIZE := Vector2i(4, 4)
+const HQ_COST := 300
+const HQ_HOURS := 6
+## Beds per housing kind (contract: post 4, bunker 8, tent 4, barracks 8).
+const HOUSING := {"command_post": 4, "hq_bunker": 8, "tent": 4, "barracks": 8}
+## Whole-wall upgrade discount (contract: ceil(0.9 x sum)).
+const LOOP_DISCOUNT := 0.10
 
 ## Unrotated footprint (w x h) of multi-cell kinds. Rotation quarter = rotation / 2;
 ## odd quarters swap w and h. The anchor cell is the top-left of the rotated footprint.
 const SIZES := {
 	"field": Vector2i(3, 3), "farmhouse": Vector2i(2, 2), "warehouse": Vector2i(3, 2),
 	"water_tower": Vector2i(2, 2), "tent": Vector2i(2, 2), "research_tent": Vector2i(2, 2),
+	"barracks": Vector2i(3, 2),
 }
 
 ## Tools that drag a line over the grid instead of placing one structure.
@@ -74,6 +88,7 @@ const RESEARCH_ICONS := {
 	"wall_t7": "walls", "reinforced_gates": "gate", "mg_drill": "mg_nest", "searchlight_optics": "searchlight",
 	"fast_traverse": "rotate", "groundwater_pumps": "water_pump", "battery_banks": "battery",
 	"irrigation": "field", "large_storage": "warehouse",
+	"hq_bunker": "bunker", "barracks": "barracks", "self_sufficiency": "farmhouse",
 }
 
 ## Researcher skill levels (get_survivors().skill): name key per level.
@@ -92,7 +107,7 @@ const JOB_CATEGORIES := {
 const JOB_TITLES := {
 	"mg_nest": "JOB_GUNNER", "field": "JOB_FIELD_HAND", "farmhouse": "JOB_FARMER",
 	"hand_pump": "JOB_WATER_CARRIER", "water_pump": "JOB_PUMP_OPERATOR", "repair": "JOB_BUILDER",
-	"research_tent": "JOB_RESEARCHER",
+	"research_tent": "JOB_RESEARCHER", "command_post": "JOB_RESEARCHER",
 }
 
 
