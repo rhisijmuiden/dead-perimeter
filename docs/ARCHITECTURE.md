@@ -132,3 +132,25 @@ game_over: bool
 `VERSION` at repo root (`0.2.0-proto`). `DPWorld` exposes static `get_version()`
 (compiled in from `VERSION`); the Info screen shows it. Update check / channel switch is step 4;
 the Info screen shows the buttons disabled with a "coming in a later build" note.
+
+## Contract changes (C++ side, prototype step 2)
+
+Small deviations/clarifications made while implementing `DPWorld`. UI code can rely on these.
+
+- **Yaw convention:** all yaws (`get_mg_arc*().yaw_center`) use Godot's `rotation.y` convention, forward = -Z:
+  direction = `Vector3(-sin(yaw), 0, -cos(yaw))`. `rotation` index 0..7 = 45° steps, 0 = north (-Z),
+  clockwise seen from above (2 = east/+X, 4 = south/+Z, 6 = west/-X). `half_arc` is in radians.
+- **Night horde spawn:** on a ring 90–140 m from the command post (2–3 groups), not at the map edge:
+  at 1.1 m/s a horde from the edge of a 512 m map would arrive after dawn. Day wanderers still come from map edges.
+- **`get_cell_info`:** `structure` can also be `"command_post"`. River banks (internal "sand") report `terrain: "grass"`.
+  `powered` is true for a running generator.
+- **Reason keys** (`can_place`): besides `ERR_NOT_BUILDABLE`, `ERR_NO_MATERIALS`, `ERR_GATE_NEEDS_WALL` also
+  `ERR_OCCUPIED`, `ERR_OFF_MAP`, `ERR_UNKNOWN_KIND`, `ERR_GAME_OVER`.
+  **`game_over` reason keys:** `GAME_OVER_OVERRUN` (the dead reach the generator/command post),
+  `GAME_OVER_COMMAND_POST_LOST`.
+- **`preview_wall_line`:** existing wall/gate cells on the line are skipped (free); `valid` is false when not affordable.
+- **`get_mg_arc(cell)`** returns `{}` when the cell holds no MG nest.
+- **Numbers not in the table:** MG nest 200 HP, generator 150 HP, pole 40 HP, command post 500 HP. A new gate starts
+  closed. A generator only runs (noise, fuel) when it has fuel **and** connected demand; without demand it is silent.
+  Power links: generator/pole pairs within 12 m plus each consumer to its nearest pole/generator.
+- **Dev helper:** `debug_advance(seconds: float)` runs the simulation immediately (used by `game/dev/smoke_test.gd`).
