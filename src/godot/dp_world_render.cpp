@@ -8,6 +8,8 @@
 #include <godot_cpp/classes/curve.hpp>
 #include <godot_cpp/classes/cylinder_mesh.hpp>
 #include <godot_cpp/classes/gradient.hpp>
+#include <godot_cpp/classes/image.hpp>
+#include <godot_cpp/classes/image_texture.hpp>
 #include <godot_cpp/classes/mesh.hpp>
 #include <godot_cpp/classes/prism_mesh.hpp>
 #include <godot_cpp/classes/quad_mesh.hpp>
@@ -35,13 +37,13 @@ const Color C_AMBIENT_NIGHT = hex(0x2A3A63);
 const Color C_SODIUM = hex(0xFFB45A);
 const Color C_MUZZLE = hex(0xFFE7A3);
 const Color C_DAMAGE = hex(0xF2664D);
-const Color C_GRASS = hex(0x4B5432);
+const Color C_GRASS = hex(0x4D5A30);
 const Color C_FOREST_FLOOR = hex(0x323A22);
 const Color C_ROAD = hex(0x45423C);
 const Color C_SAND = hex(0x726750);
 const Color C_RIVERBED = hex(0x2E2B23);
 const Color C_HOUSE_GROUND = hex(0x4F4A40);
-const Color C_BARRIER = hex(0x6A6C60);
+const Color C_BARRIER = hex(0x7E8176); // galvanised crowd barriers: light enough to read at night
 
 uint32_t mix32(uint32_t h) {
 	h ^= h >> 16;
@@ -161,6 +163,34 @@ MeshInstance3D *add_mesh(Node3D *parent, const Ref<Mesh> &mesh, const Vector3 &p
 	return mi;
 }
 
+// Soft, slightly lumpy smoke puff (white; tinted by the particle colour ramp). Radial falloff times
+// a little value noise so the puffs read as smoke rather than discs.
+Ref<ImageTexture> make_puff_texture() {
+	const int N = 64;
+	Ref<Image> img = Image::create_empty(N, N, false, Image::FORMAT_RGBA8);
+	auto vnoise = [](float x, float y) {
+		const int xi = static_cast<int>(std::floor(x)), yi = static_cast<int>(std::floor(y));
+		const float fx = x - xi, fy = y - yi;
+		auto h = [](int a, int b) { return hash01(static_cast<uint32_t>(a * 73856093) ^ static_cast<uint32_t>(b * 19349663)); };
+		const float sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy);
+		const float top = h(xi, yi) + (h(xi + 1, yi) - h(xi, yi)) * sx;
+		const float bot = h(xi, yi + 1) + (h(xi + 1, yi + 1) - h(xi, yi + 1)) * sx;
+		return top + (bot - top) * sy;
+	};
+	for (int y = 0; y < N; ++y) {
+		for (int x = 0; x < N; ++x) {
+			const float u = (x + 0.5f) / N * 2.0f - 1.0f, v = (y + 0.5f) / N * 2.0f - 1.0f;
+			const float r = std::sqrt(u * u + v * v);
+			const float n = 0.6f * vnoise(u * 3.0f + 7.0f, v * 3.0f + 3.0f) + 0.4f * vnoise(u * 7.0f + 1.0f, v * 7.0f + 9.0f);
+			float a = std::clamp(1.0f - (r + (n - 0.5f) * 0.45f), 0.0f, 1.0f);
+			a = a * a * (3.0f - 2.0f * a);
+			img->set_pixel(x, y, Color(1, 1, 1, a));
+		}
+	}
+	img->generate_mipmaps();
+	return ImageTexture::create_from_image(img);
+}
+
 // Pole lamps lit at the same time (each is an OmniLight3D; see make_visual).
 constexpr int POLE_LAMPS_MAX = 16;
 
@@ -250,11 +280,21 @@ void DPWorld::setup_environment() {
 	env_.instantiate();
 	env_->set_background(Environment::BG_COLOR);
 	env_->set_ambient_source(Environment::AMBIENT_SOURCE_COLOR);
-	env_->set_tonemapper(Environment::TONE_MAPPER_FILMIC);
+	// AgX keeps the warm sodium/fire highlights from clipping and holds contrast by day.
+	env_->set_tonemapper(Environment::TONE_MAPPER_AGX);
+	env_->set_tonemap_exposure(1.0f);
 	env_->set_glow_enabled(true);
+	env_->set_glow_intensity(0.6f);
+	env_->set_glow_hdr_bleed_threshold(1.2f);
 	env_->set_ssao_enabled(true);
+	env_->set_ssao_intensity(1.6f);
 	env_->set_fog_enabled(true);
-	env_->set_fog_density(0.0025f);
+	env_->set_fog_density(0.0016f);
+	env_->set_fog_sky_affect(0.0f);
+	// Slight lift in saturation/contrast: grimy, not washed out. (Ignored by the Compatibility renderer.)
+	env_->set_adjustment_enabled(true);
+	env_->set_adjustment_contrast(1.08f);
+	env_->set_adjustment_saturation(1.05f);
 	world_env_ = memnew(WorldEnvironment);
 	world_env_->set_name("Environment");
 	world_env_->set_environment(env_);
@@ -286,10 +326,22 @@ void DPWorld::build_materials() {
 	m_tracer_->set_emission_energy_multiplier(8.0f);
 	m_smoke_ = make_mat(Color(1, 1, 1, 1), 1.0f);
 	m_smoke_->set_transparency(BaseMaterial3D::TRANSPARENCY_ALPHA);
+	m_smoke_->set_texture(BaseMaterial3D::TEXTURE_ALBEDO, make_puff_texture());
+	m_smoke_->set_depth_draw_mode(BaseMaterial3D::DEPTH_DRAW_DISABLED);
 	m_smoke_->set_shading_mode(BaseMaterial3D::SHADING_MODE_UNSHADED);
 	m_smoke_->set_flag(BaseMaterial3D::FLAG_ALBEDO_FROM_VERTEX_COLOR, true);
 	m_smoke_->set_billboard_mode(BaseMaterial3D::BILLBOARD_PARTICLES);
 	m_smoke_->set_flag(BaseMaterial3D::FLAG_BILLBOARD_KEEP_SCALE, true);
+	// Walkers: vertex-coloured clothes plus a faint cold self-light and rim so the silhouettes
+	// stay readable in the moonlight without looking lit by anything in particular.
+	m_zombie_ = make_mat(Color(1, 1, 1), 0.85f);
+	m_zombie_->set_flag(BaseMaterial3D::FLAG_ALBEDO_FROM_VERTEX_COLOR, true);
+	m_zombie_->set_feature(BaseMaterial3D::FEATURE_EMISSION, true);
+	m_zombie_->set_emission(hex(0x8FA0B8));
+	m_zombie_->set_emission_energy_multiplier(0.0f); // driven by update_lighting (night only)
+	m_zombie_->set_feature(BaseMaterial3D::FEATURE_RIM, true);
+	m_zombie_->set_rim(0.6f);
+	m_zombie_->set_rim_tint(0.3f);
 }
 
 void DPWorld::build_static_world() {
@@ -326,11 +378,11 @@ void DPWorld::build_static_world() {
 
 	Ref<CapsuleMesh> body;
 	body.instantiate();
-	body->set_radius(0.22f);
-	body->set_height(1.7f);
+	body->set_radius(0.25f);
+	body->set_height(1.75f);
 	body->set_radial_segments(8);
 	body->set_rings(2);
-	body->set_material(vcol);
+	body->set_material(m_zombie_);
 	zombies_.init(content_, body, true, true, 2048, true); // GDD target: 2,000 visible
 	tracers_mm_.double_buffer = true;
 }
@@ -741,31 +793,43 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 			add_mesh(root, box(Vector3(0.6f, 0.08f, 0.5f), m_dark_metal_), Vector3(0, 1.22f, -0.35f)); // vent
 			add_mesh(root, box(Vector3(0.05f, 0.3f, 0.4f), make_mat(hex(0x8C7A2A))), Vector3(0.44f, 0.75f, 0.3f)); // panel
 			add_mesh(root, cylinder(0.06f, 0.06f, 0.9f, m_dark_metal_, 8), Vector3(0.25f, 1.6f, 0.5f)); // exhaust
+			// Black diesel smoke: soft round puffs that start small and dense at the exhaust, then grow,
+			// thin out and drift downwind (GDD 2.2).
 			CPUParticles3D *smoke = memnew(CPUParticles3D);
 			smoke->set_position(Vector3(0.25f, 2.08f, 0.5f));
-			smoke->set_amount(56);
-			smoke->set_lifetime(5.0);
+			smoke->set_amount(40);
+			smoke->set_lifetime(6.0);
+			smoke->set_randomness_ratio(0.4f);
 			smoke->set_emitting(false);
 			smoke->set_direction(Vector3(0, 1, 0));
-			smoke->set_spread(14.0f);
-			smoke->set_param_min(CPUParticles3D::PARAM_INITIAL_LINEAR_VELOCITY, 0.7f);
-			smoke->set_param_max(CPUParticles3D::PARAM_INITIAL_LINEAR_VELOCITY, 1.3f);
-			smoke->set_gravity(Vector3(0.35f, 0.22f, 0.12f)); // buoyant, drifting with the wind
-			smoke->set_param_min(CPUParticles3D::PARAM_SCALE, 0.6f);
-			smoke->set_param_max(CPUParticles3D::PARAM_SCALE, 1.0f);
+			smoke->set_spread(10.0f);
+			smoke->set_param_min(CPUParticles3D::PARAM_INITIAL_LINEAR_VELOCITY, 1.0f);
+			smoke->set_param_max(CPUParticles3D::PARAM_INITIAL_LINEAR_VELOCITY, 1.6f);
+			smoke->set_param_min(CPUParticles3D::PARAM_DAMPING, 0.25f);
+			smoke->set_param_max(CPUParticles3D::PARAM_DAMPING, 0.45f);
+			smoke->set_gravity(Vector3(0.45f, 0.12f, 0.18f)); // buoyant, drifting with the wind
+			smoke->set_param_min(CPUParticles3D::PARAM_ANGLE, 0.0f);
+			smoke->set_param_max(CPUParticles3D::PARAM_ANGLE, 360.0f);
+			smoke->set_param_min(CPUParticles3D::PARAM_ANGULAR_VELOCITY, -12.0f);
+			smoke->set_param_max(CPUParticles3D::PARAM_ANGULAR_VELOCITY, 12.0f);
+			smoke->set_param_min(CPUParticles3D::PARAM_SCALE, 0.7f);
+			smoke->set_param_max(CPUParticles3D::PARAM_SCALE, 1.1f);
 			Ref<Curve> grow;
 			grow.instantiate();
-			grow->add_point(Vector2(0.0f, 0.25f));
+			grow->add_point(Vector2(0.0f, 0.18f));
+			grow->add_point(Vector2(0.35f, 0.6f));
 			grow->add_point(Vector2(1.0f, 1.0f));
 			smoke->set_param_curve(CPUParticles3D::PARAM_SCALE, grow);
 			Ref<Gradient> ramp;
 			ramp.instantiate();
-			ramp->set_color(0, Color(0.04f, 0.04f, 0.04f, 0.9f));
-			ramp->set_color(1, Color(0.10f, 0.10f, 0.10f, 0.0f));
+			ramp->set_color(0, Color(0.05f, 0.05f, 0.05f, 0.0f));
+			ramp->set_color(1, Color(0.16f, 0.16f, 0.16f, 0.0f));
+			ramp->add_point(0.08f, Color(0.04f, 0.04f, 0.04f, 0.85f));
+			ramp->add_point(0.45f, Color(0.09f, 0.09f, 0.09f, 0.45f));
 			smoke->set_color_ramp(ramp);
 			Ref<QuadMesh> quad;
 			quad.instantiate();
-			quad->set_size(Vector2(1.5f, 1.5f));
+			quad->set_size(Vector2(2.6f, 2.6f));
 			quad->set_material(m_smoke_);
 			smoke->set_mesh(quad);
 			smoke->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
@@ -818,8 +882,8 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 			}
 			v.lamp = memnew(OmniLight3D);
 			v.lamp->set_color(C_SODIUM);
-			v.lamp->set_param(Light3D::PARAM_RANGE, 18.0f);
-			v.lamp->set_param(Light3D::PARAM_ENERGY, 2.0f);
+			v.lamp->set_param(Light3D::PARAM_RANGE, 26.0f);
+			v.lamp->set_param(Light3D::PARAM_ENERGY, 2.6f);
 			v.lamp->set_position(Vector3(0, 3.6f, 1.6f));
 			v.lamp->set_visible(false);
 			root->add_child(v.lamp);
@@ -1004,24 +1068,34 @@ void DPWorld::update_lighting() {
 	// Daylight factor: 0 at night, 1 by day, smooth dawn/dusk.
 	const float f = std::min(sstep(5.5f * 60.0f, 7.0f * 60.0f, m), 1.0f - sstep(19.0f * 60.0f, 20.5f * 60.0f, m));
 	const float dusk = 4.0f * f * (1.0f - f);
+	// Sun arc by day, a fixed high moon by night; blend the two by the daylight factor so the key
+	// light never grazes the horizon (which made dusk pitch black) and shadows swing smoothly.
+	const Vector3 moon_rot(-0.85f, 2.4f, 0);
+	Vector3 sun_rot = moon_rot;
 	if (m > 5.0f * 60.0f && m < 21.0f * 60.0f) {
 		const float t = std::clamp((m - 5.5f * 60.0f) / (15.0f * 60.0f), 0.0f, 1.0f);
-		const float elev = std::sin(t * dp::PI) * 1.05f + 0.08f;
+		const float elev = std::sin(t * dp::PI) * 1.05f + 0.2f;
 		const float az = 1.2f - t * 2.4f;
-		sun_->set_rotation(Vector3(-elev, az, 0));
-	} else {
-		sun_->set_rotation(Vector3(-0.75f, 2.4f, 0)); // moon
+		sun_rot = Vector3(-elev, az, 0);
 	}
-	const Color moon(0.55f, 0.63f, 0.92f);
-	const Color day(1.0f, 0.95f, 0.86f);
-	const Color orange(1.0f, 0.62f, 0.38f);
-	sun_->set_color(moon.lerp(day, f).lerp(orange, dusk * 0.6f));
-	sun_->set_param(Light3D::PARAM_ENERGY, 0.14f + (1.25f - 0.14f) * f);
-	const Color amb_day(0.60f, 0.62f, 0.64f);
+	sun_->set_rotation(moon_rot.lerp(sun_rot, f));
+	// Night: a cool moonlit key plus the brand night ambient (#2A3A63), bright enough that walls,
+	// structures and walkers read as silhouettes; warmth comes only from sodium lamps and fire.
+	// Day: warm sun against a cooler, lower ambient for contrast; dusk tints everything orange.
+	const Color moon(0.58f, 0.68f, 1.0f);
+	const Color day(1.0f, 0.93f, 0.80f);
+	const Color orange(1.0f, 0.58f, 0.32f);
+	sun_->set_color(moon.lerp(day, f).lerp(orange, dusk * 0.7f));
+	sun_->set_param(Light3D::PARAM_ENERGY, 0.42f + (1.55f - 0.42f) * f);
+	const Color amb_day(0.52f, 0.58f, 0.66f);
 	env_->set_ambient_light_color(C_AMBIENT_NIGHT.lerp(amb_day, f));
-	env_->set_ambient_light_energy(0.55f + 0.15f * f);
-	const Color sky = Color(0.02f, 0.03f, 0.06f).lerp(Color(0.50f, 0.56f, 0.60f), f).lerp(Color(0.55f, 0.38f, 0.30f), dusk * 0.5f);
+	env_->set_ambient_light_energy(1.25f - 0.75f * f);
+	const Color sky = Color(0.025f, 0.04f, 0.075f).lerp(Color(0.56f, 0.62f, 0.66f), f).lerp(Color(0.60f, 0.40f, 0.30f), dusk * 0.5f);
 	env_->set_bg_color(sky);
+	env_->set_fog_density(0.0006f + 0.0016f * (1.0f - f)); // clear days, hazy nights
+	if (m_zombie_.is_valid()) {
+		m_zombie_->set_emission_energy_multiplier(0.13f * (1.0f - f));
+	}
 	env_->set_fog_light_color(sky);
 }
 
