@@ -12,7 +12,8 @@
 2. **Upgrade in place.** Every wall, gate, tower and bunker has a next tier. Select, click *Upgrade*, builders rebuild it while it stays partly defended (GDD §5).
 3. **Quiet vs. strong.** Stronger defences tend to be louder or brighter. The best base balances them; it should never be "just build the top tier everywhere".
 4. **No micromanagement.** Crewed structures fill themselves from the job-slot priority (GDD §8). Ammo and power arrive automatically if the network reaches them.
-5. **Readable at a glance.** Each tier has a distinct silhouette and colour so the player sees the state of the perimeter from zoomed-out view.
+5. **Guns need height (line of sight).** A wall blocks fire at ground level: a gun standing *behind* a wall is useless. Machine guns and heavier weapons go **in towers** (shooting over the wall) or **on top of walls** with a walkway (tier 4, 6, 7). Thick concrete walls (tier 7) are the end goal: the base sits behind them, the heavy guns sit on top. See §1.1.
+6. **Readable at a glance.** Each tier has a distinct silhouette and colour so the player sees the state of the perimeter from zoomed-out view.
 
 **Scales used below**
 
@@ -59,6 +60,22 @@ The backbone of the base. Drawn as free lines (click-drag), auto-corners, auto-g
 - The dead damage walls by **pressure**: the more bodies against a section, the faster it loses HP. A pile can form against high walls; at enough height the dead start climbing over (razor topping and burnable barriers counter this).
 - A section at 0 HP becomes a **breach** (visible rubble gap). The zone is marked *breached*, production inside stops (GDD §9).
 - Damaged sections show visual states at 75 / 50 / 25%: bent panels, splintered logs, cracked concrete with exposed rebar.
+
+### 1.1 Line of sight and gun placement (rule)
+
+The prototype placed MGs at ground level behind walls. That is wrong and will change (Reinder, 2026-12-13).
+
+| Wall tier | Height | Can guns fire over it from the ground? | Where guns go |
+|---|---|---|---|
+| 1–3, 5 (barriers, stakes, chain-link, steel panels) | ~1.2–2.5 m | Chain-link and steel panels: **through** it (steel: −25% accuracy). Barriers/stakes: over it | Ground positions are allowed, but towers are better |
+| 4 Wooden fortress wall | 3.5 m | **No**, blocks fire | Walkway (MG nest, rifle), or towers |
+| 6 Concrete T-walls | 3.6 m | **No** | Scaffold walkway (MG nest), or towers |
+| 7 Reinforced concrete wall | 5 m | **No** | Wide walkway: MG nests, heavy MG, **CIWS minigun** on top |
+
+- The build tool **refuses** to place a ground gun position where a solid wall blocks its arc, and shows the blocked arc in red.
+- Towers are always taller than the highest wall tier next to them; they always see and shoot over walls.
+- Units on a walkway or in a tower get a height bonus: +15% range, +10% accuracy.
+- Ground-level positions (rifle position, pillbox) are meant for **in front of** the wall or behind see-through fences only.
 
 ---
 
@@ -120,6 +137,7 @@ Separate buildings, one function each, all upgradeable in place (GDD §6.1). Tow
 | MG tower | Short–medium range, high damage, crowd killer | IV | 2 | — | high | 3 | muzzle flash | Research |
 | Heavy MG tower | Like MG tower, heavier, penetrates rows of dead | V | 2 | — | very high | 3 | muzzle flash | Research |
 | Autocannon emplacement | Very high damage, explosive rounds, area hits | VI | 2 | 2 kW (traverse) | very high | 4 | bright flash | Research (late) |
+| CIWS minigun (rotary cannon) | Automatic wall of fire on an approaching horde; on a tower or on a tier 7 wall | VI | 0 (automatic) or 1 | 8 kW | extreme | 4+ (loudest defence) | huge flash, tracer stream | Research (late) + Command Rank |
 | Radio mast | Extends artillery/recon communication range, attracts survivors | II | 0 | 1 kW | — | 0 | red aviation light (toggle) | Research |
 | Radar station | Scans an area: vehicles, later people and the dead | IV | 1 | 4–12 kW | — | 1 (hum) | — | Research (recon branch) |
 | Siren tower | Deliberately loud; lures hordes to a decoy point | II | 0 | 2 kW | — | 4 (by design) | — | Research (late) |
@@ -163,6 +181,20 @@ Separate buildings, one function each, all upgradeable in place (GDD §6.1). Tow
 - *Cost:* 150 / 220 M, power 2 kW, ammo use very high.
 - *Visual:* thudding muzzle flashes, small explosions and dirt fountains in the crowd, spent casings the size of a hand.
 
+**CIWS minigun (rotary cannon)**
+- *Inspired by:* naval close-in weapon systems (a radar-guided multi-barrel rotary cannon, normally used against aircraft and missiles) and their land-based counter-rocket versions. Generic name in game, no brand.
+- *Function:* fully automatic. Its own small search radar locks onto the densest approaching group and fires a solid stream of rounds: a **mega barrage** that mows down whole lanes of the dead. Range 200 m, 360° traverse, very short spin-up (1 s) with the iconic whine before firing.
+- *Placement:* only on a **tower base** or on top of a **reinforced concrete wall** (tier 7). Never at ground level.
+- *Activation modes* (per gun, no micromanagement):
+  - **Auto**: fires as soon as a horde enters range (default).
+  - **Horde alert**: stays silent and only arms when a horde is marked as incoming (watchtower/radar warning), then fires at everything in range.
+  - **Last line**: only fires when a wall section within range drops below 50% HP.
+  - **Hold**: off, to keep the noise down.
+- *Trade-off:* the loudest defence in the game (noise 4, very large radius) and it eats ammo at an extreme rate (one long burst empties an armoury fast). Strong enough that it should feel like a reward, not the default. It overheats after ~8 s of continuous fire and needs 5 s to cool down: two CIWS covering each other is the ideal setup.
+- *Tiers:* I single CIWS, manual reload by crew → II linked ammo feed from a nearby armoury, faster cooling → III paired with the radar network: engages hordes the radar has spotted as soon as they come in range, even outside the CIWS's own sensor.
+- *Cost:* 250 / 350 / 450 M, power 8 kW. Unlock: research *CIWS integration* (after autocannon) **and** Command Rank 6, or requisition a prefab unit from High Command as a one-off (high CP cost, delivered by cargo heli).
+- *Visual:* white-grey dome housing the radar on top, rotating barrel cluster underneath, huge flame from the muzzle, a continuous red tracer stream at night, a waterfall of brass casings, barrel glowing orange when it overheats, dense smoke hanging around it after a long burst. Ground in front kicks up as a line of dust and debris. Sound: rising electric whine, then a deep continuous *brrrrt*.
+
 **Radio mast**
 - *Function:* extends the radius in which artillery and recon teams can be used (+300 m per tier). Every night there's a small chance a survivor group hears the base and comes.
 - *Tiers:* I guyed lattice mast → II tall mast with repeater → III long-range relay (links outposts).
@@ -189,9 +221,9 @@ Ground-level positions, often built **into** or **just in front of** a wall. Har
 
 | Structure | Function | HP | Crew | Ammo | Noise | Unlock | Visual notes |
 |---|---|---|---|---|---|---|---|
-| Rifle position | 2 riflemen behind sandbags, cheap early defence | II | 2 | low | 2 | Start | Ring of sandbags, ammo box. |
-| MG nest (wall-mounted) | MG on a walkway, uses the wall's protection | wall + I | 2 | high | 3 | MG nest | Sandbag horseshoe on the parapet. |
-| Pillbox | Small concrete bunker with three firing slits, 1 MG | V | 2 | high | 3 | Research | Hexagonal, moss, firing slits glowing with muzzle flash at night. |
+| Rifle position | 2 riflemen behind sandbags, cheap early defence. Ground level: only in front of walls or behind see-through fences (§1.1) | II | 2 | low | 2 | Start | Ring of sandbags, ammo box. |
+| MG nest (wall-mounted) | MG on a walkway, uses the wall's protection. Only on walls with a walkway (tier 4, 6, 7) | wall + I | 2 | high | 3 | MG nest | Sandbag horseshoe on the parapet. |
+| Pillbox | Small concrete bunker with three firing slits, 1 MG. Built **in front of** or **into** the wall line, never behind it | V | 2 | high | 3 | Research | Hexagonal, moss, firing slits glowing with muzzle flash at night. |
 | Command bunker | Gives nearby defences +10% accuracy and faster repair; survives breaches as a last stand point | VI | 1 | — | 0 | Research | Half-buried, antenna, sandbags. |
 | Flamethrower bunker | Short range (25 m) cone of fire; the dead keep burning, **black smoke**, fire can spread to grass/wood | V | 1 | fuel | 2 | Research | Low bunker with a nozzle; sets wooden walls alight if built next to them without fire cladding. |
 | Mortar pit | Indirect fire, needs a spotter, min. range 150 m | III | 2 | medium | 4 per shot | Research | Sandbag circle, shell crates, crew animations. |
@@ -227,7 +259,7 @@ Start: crowd barriers + barbed wire, barrier gate, rifle position, spike strips,
   → Steel fencing → Steel sliding gate → Sniper tower → Pillbox
   → Concrete barriers (T-walls) → Heavy MG tower → Mortar pit → Flamethrower bunker
   → Reinforced concrete wall → Armoured blast gate → Command bunker → Claymore fields
-  → Autocannon emplacement → Fire-resistant materials → Noise-dampening berms → Flooded ditch → Siren tower
+  → Autocannon emplacement → CIWS integration (+ Command Rank 6) → Fire-resistant materials → Noise-dampening berms → Flooded ditch → Siren tower
 ```
 
 Radar, radio mast and outposts sit in the recon branch; they are listed here because they are towers.
@@ -245,6 +277,7 @@ Radar, radio mast and outposts sit in the recon branch; they are listed here bec
 | Rifle position | 2 | muzzle flash | — |
 | MG nest / MG tower | 3 | muzzle flash, tracers | Fire only when the dead are in range (default) |
 | Heavy MG / autocannon | 3–4 | strong flashes | Put them in inner rings so walls dampen them |
+| CIWS minigun | 4+ (loudest defence, very large radius) | huge flash, tracer stream | *Horde alert* or *Last line* mode keeps it silent until needed |
 | Sniper tower | 1 → 0 with silencers | tiny flash | Silencers research |
 | Searchlight tower | 0 | strong, far | *Only during attack* toggle, camo netting |
 | Floodlight pole | 0 | small | Same toggle |
