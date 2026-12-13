@@ -12,11 +12,33 @@ signal structure_destroyed(kind: String, cell: Vector2i)
 signal out_of_ammo()
 signal out_of_fuel()
 signal game_over(reason_key: String)
+# Step 3a (base economy).
+signal survivor_arrived(name: String)
+signal survivor_left(name: String, reason_key: String)
+signal survivor_died(name: String, cause_key: String)
+signal shortage(resource: String)
 
 const MAP := Vector2i(256, 256)
 const CELL := 2.0
-const COSTS := {"wall": 5, "gate": 20, "mg_nest": 80, "generator": 60, "pole": 4}
-const MAX_HP := {"wall": 100.0, "gate": 150.0, "mg_nest": 200.0, "generator": 120.0, "pole": 40.0, "command_post": 500.0}
+const COSTS := {"wall": 5, "gate": 20, "mg_nest": 80, "generator": 60, "pole": 4,
+	"field": 15, "farmhouse": 60, "hand_pump": 20, "water_pump": 50, "warehouse": 80,
+	"water_tower": 60, "tent": 25, "windmill": 70, "battery": 60}
+const MAX_HP := {"wall": 100.0, "gate": 150.0, "mg_nest": 200.0, "generator": 120.0, "pole": 40.0, "command_post": 1500.0,
+	"field": 60.0, "farmhouse": 200.0, "hand_pump": 80.0, "water_pump": 120.0, "warehouse": 300.0,
+	"water_tower": 200.0, "tent": 80.0, "windmill": 120.0, "battery": 100.0}
+## Step 3a footprints (unrotated w x h). Rotation quarter = rotation / 2; odd quarters swap w and h.
+## The anchor cell passed to place/can_place is the top-left of the rotated footprint.
+const SIZES := {"field": Vector2i(3, 3), "farmhouse": Vector2i(2, 2), "warehouse": Vector2i(3, 2),
+	"water_tower": Vector2i(2, 2), "tent": Vector2i(2, 2)}
+const JOBS := {"field": 1, "farmhouse": 2, "hand_pump": 1, "water_pump": 1, "mg_nest": 1}
+const JOB_CATEGORY := {"field": "food", "farmhouse": "food", "hand_pump": "water", "water_pump": "water", "mg_nest": "defence"}
+const PRODUCTION := {"field": 2.0, "farmhouse": 1.0, "hand_pump": 2.0, "water_pump": 6.0}
+const FIRST := ["Ada", "Bram", "Cor", "Dina", "Eli", "Fenna", "Gijs", "Hana", "Ivo", "Jet", "Kees", "Lotte",
+	"Milan", "Noor", "Otto", "Pien", "Ruben", "Sara", "Tim", "Uma", "Vera", "Wout", "Yara", "Zeno",
+	"Anna", "Daan", "Emma", "Finn", "Iris", "Jonas", "Lena", "Mats", "Nina", "Sam", "Tess", "Lucas"]
+const LAST := ["Visser", "Bakker", "Smit", "Mulder", "de Boer", "Kok", "Brouwer", "Dekker", "Vos", "Peters",
+	"Hendriks", "Bos", "Meijer", "Jansen", "Kramer", "Hartman", "Novak", "Moreau", "Keller", "Rossi",
+	"Lindqvist", "Okafor", "Silva", "Weber", "Haas", "Roth", "Becker", "Lange", "Wolff", "Kuiper"]
 const DAY_START_MIN := 6 * 60
 const NIGHT_START_MIN := 20 * 60
 const MINUTES_PER_SECOND := 2.0  # 1440 in-game minutes per 720 real seconds at x1
@@ -39,6 +61,23 @@ var _game_over := false
 var _ammo_warned := false
 var _fuel_warned := false
 var _cp := Vector2i(127, 127)
+# Step 3a state.
+var _occ := {}  # footprint cell -> anchor cell (in _structures)
+var _survivors: Array = []
+var _next_survivor_id := 1
+var _job_priority := PackedStringArray(["defence", "water", "food", "repair"])
+var _food := 60.0
+var _water := 80.0
+var _morale := 70.0
+var _battery := 12.0
+var _wind := 0.5
+var _wind_dir := 0.8
+var _quiet_nights := false
+var _gen_threshold := 0.1
+var _gens_running := 0
+var _shortage_warned := {}
+var _econ_timer := 0.0
+var _battery_kw := 0.0  # + discharging, - charging
 
 var _sun: DirectionalLight3D
 var _env: Environment
@@ -80,7 +119,21 @@ func new_game(seed: int) -> void:
 	_ammo_warned = false
 	_fuel_warned = false
 	_zombies.clear()
+	_occ.clear()
+	_survivors.clear()
+	_next_survivor_id = 1
+	_job_priority = PackedStringArray(["defence", "water", "food", "repair"])
+	_food = 40.0
+	_water = 40.0
+	_morale = 70.0
+	_battery = 12.0
+	_quiet_nights = false
+	_gen_threshold = 0.1
+	_shortage_warned.clear()
+	for i in 6:
+		_add_survivor()
 	_build_demo_base()
+	_assign_jobs()
 	_apply_lighting()
 
 
@@ -105,7 +158,35 @@ func get_map_size() -> Vector2i:
 
 func get_cell_info(cell: Vector2i) -> Dictionary:
 	var terrain := _terrain(cell)
-	var s: Dictionary = _structures.get(cell, {})
+	var anchor: Vector2i = _occ.get(cell, cell)
+	var s: Dictionary = _structures.get(anchor, {})
+	var out := _cell_info_base(cell, terrain, s)
+	var kind := str(s.get("kind", ""))
+	if kind != "":
+		out.origin = anchor
+		out.size = get_footprint(kind, int(s.get("rot", 0)))
+	if JOBS.has(kind):
+		out.jobs = int(JOBS[kind])
+		out.jobs_filled = _workers_at(anchor)
+	if PRODUCTION.has(kind):
+		var filled := float(_workers_at(anchor)) / float(JOBS[kind])
+		var rate: float = PRODUCTION[kind] * filled
+		if kind == "field" and _is_night:
+			rate = 0.0
+		out.production = rate
+	match kind:
+		"warehouse": out.stored = 400.0
+		"water_tower":
+			out.stored = clampf(_water - 100.0, 0.0, 300.0)
+			out.capacity = 300.0
+		"battery":
+			out.stored = _battery / maxf(1, _cells_of("battery").size())
+			out.capacity = 40.0
+		"windmill": out.production = 8.0 * pow(_wind, 1.5)
+	return out
+
+
+func _cell_info_base(cell: Vector2i, terrain: String, s: Dictionary) -> Dictionary:
 	return {
 		"terrain": terrain,
 		"buildable": terrain in ["grass", "road"] and not _in_cp(cell),
@@ -156,6 +237,19 @@ func can_place(kind: String, cell: Vector2i, rotation: int) -> Dictionary:
 	var cost: int = COSTS.get(kind, 0)
 	var info := get_cell_info(cell)
 	var reason := ""
+	if not COSTS.has(kind):
+		return {"valid": false, "cost": 0, "reason": "ERR_UNKNOWN_KIND"}
+	if SIZES.has(kind):
+		var cells := footprint(kind, cell, rotation)
+		var packed := PackedVector2Array()
+		for c in cells:
+			packed.append(Vector2(c))
+			var ci := get_cell_info(c)
+			if reason == "" and (not ci.buildable or ci.structure != ""):
+				reason = "ERR_FOOTPRINT_BLOCKED"
+		if reason == "" and cost > _materials:
+			reason = "ERR_NO_MATERIALS"
+		return {"valid": reason == "", "cost": cost, "reason": reason, "cells": packed}
 	if kind == "gate":
 		if info.structure != "wall":
 			reason = "ERR_GATE_NEEDS_WALL"
@@ -176,6 +270,7 @@ func place(kind: String, cell: Vector2i, rotation: int) -> bool:
 	if kind == "gate" or on_wall:
 		_remove_structure(cell)
 	_add_structure(kind, cell, rotation)
+	_assign_jobs()
 	if on_wall:
 		_structures[cell].on_wall = true
 		_structures[cell].max_hp += float(MAX_HP.get("wall", 200.0))
@@ -185,6 +280,7 @@ func place(kind: String, cell: Vector2i, rotation: int) -> bool:
 
 
 func demolish(cell: Vector2i) -> bool:
+	cell = _occ.get(cell, cell)
 	if not _structures.has(cell):
 		return false
 	var kind: String = _structures[cell].kind
@@ -194,6 +290,7 @@ func demolish(cell: Vector2i) -> bool:
 	if on_wall:
 		_add_structure("wall", cell, 0)  # the wall under a wall-mounted MG stays
 	_recompute_power()
+	_assign_jobs()
 	return true
 
 
@@ -283,10 +380,7 @@ func get_state() -> Dictionary:
 		sources.append({"kind": "mg_nest", "amount": 25.0 * minf(1.0, _mg_heat)})
 	if not _is_night:
 		sources.append({"kind": "construction", "amount": 6.0})
-	var demand := 0.0
-	if _is_night:
-		demand += 2.0 * _cells_of("mg_nest").size()
-	demand += 1.0 * _cells_of("gate").size()
+	var demand := _demand()
 	var night := _day
 	var horde := maxi(8, roundi((10.0 + 1.2 * _noise) * (1.0 + 0.35 * (night - 1))))
 	return {
@@ -307,7 +401,30 @@ func get_state() -> Dictionary:
 		# Capacity online: 20 kW per generator while there is fuel (contract balance pass).
 		"power_produced": 20.0 * _cells_of("generator").size() if _fuel > 0.0 else 0.0,
 		"power_demand": demand,
-		"battery": 0.0,
+		"battery": _battery,
+		"battery_capacity": 40.0 * _cells_of("battery").size(),
+		"wind": _wind,
+		"wind_dir": _wind_dir,
+		"generators_running": _gens_running,
+		# Not in the 3a contract (yet): per-source breakdown for the power panel.
+		"power_sources": _power_sources(),
+		"survivors": _survivors.size(),
+		"survivors_max_housing": _housing(),
+		"quiet_nights": _quiet_nights,
+		"gen_threshold": _gen_threshold,
+		"idle": _idle_count(),
+		"food": _food,
+		"food_cap": 100.0 + 200.0 * _cells_of("warehouse").size(),
+		"water": _water,
+		"water_cap": 100.0 + 300.0 * _cells_of("water_tower").size(),
+		"materials_cap": 600 + 400 * _cells_of("warehouse").size(),
+		"ammo_cap": 4000 + 3000 * _cells_of("warehouse").size(),
+		"fuel_cap": 400.0 + 300.0 * _cells_of("warehouse").size(),
+		"food_rate": _food_rate(),
+		"water_rate": _water_rate(),
+		"morale": _morale,
+		"morale_reasons": _morale_reasons(),
+		"job_priority": _job_priority,
 		"walls_breached": _walls_breached,
 		"repairing": 0,
 		"game_over": _game_over,
@@ -344,10 +461,15 @@ func _process(delta: float) -> void:
 		_is_night = false
 		_day += 1
 		_walls_breached = 0
+		if _rng.randf() < 0.5 and _survivors.size() < _housing() + 2:
+			var sv := _add_survivor()
+			_assign_jobs()
+			survivor_arrived.emit(str(sv.name))
 		_apply_lighting()
 		day_started.emit(_day)
 
 	var hours := dt * MINUTES_PER_SECOND / 60.0
+	_tick_economy(hours, m)
 	if not _cells_of("generator").is_empty() and _fuel > 0.0:
 		_fuel = maxf(0.0, _fuel - 4.0 * hours)
 		if _fuel == 0.0 and not _fuel_warned:
@@ -557,6 +679,12 @@ func _build_demo_base() -> void:
 	_add_structure("generator", Vector2i(_cp.x - 4, _cp.y + 4), 0)
 	_add_structure("pole", Vector2i(_cp.x - 4, _cp.y - 1), 0)
 	_add_structure("pole", Vector2i(_cp.x + 2, _cp.y + 4), 0)
+	# Step 3a demo economy inside the walls.
+	_add_structure("tent", Vector2i(_cp.x + 3, _cp.y - 6), 0)
+	_add_structure("field", Vector2i(_cp.x - 6, _cp.y - 6), 0)
+	_add_structure("hand_pump", Vector2i(_cp.x - 3, _cp.y - 1), 0)
+	_add_structure("windmill", Vector2i(_cp.x + 6, _cp.y - 3), 0)
+	_add_structure("battery", Vector2i(_cp.x + 5, _cp.y + 4), 0)
 	_recompute_power()
 
 
@@ -583,6 +711,32 @@ func _add_structure(kind: String, cell: Vector2i, rot: int) -> void:
 			size = Vector3(0.25, 6.0, 0.25)
 			col = Color("#6b5a44")
 			y = 3.0
+		"field":
+			size = Vector3(1, 0.1, 1)
+			col = Color("#6b5634")
+			y = 0.05
+		"farmhouse", "warehouse":
+			size = Vector3(1, 2.4, 1)
+			col = Color("#7b6a55") if kind == "farmhouse" else Color("#5f6a6e")
+			y = 1.2
+		"tent":
+			size = Vector3(1, 1.2, 1)
+			col = Color("#5c6a4b")
+		"water_tower":
+			size = Vector3(1, 5.0, 1)
+			col = Color("#7f8c8f")
+			y = 2.5
+		"windmill":
+			size = Vector3(0.4, 7.0, 0.4)
+			col = Color("#a8adaa")
+			y = 3.5
+		"battery":
+			size = Vector3(1.6, 1.0, 1.0)
+			col = Color("#4c5a63")
+			y = 0.5
+		"hand_pump", "water_pump":
+			size = Vector3(0.8, 1.2, 0.8)
+			col = Color("#4f6f80")
 	var n := _box_node(size, col)
 	n.position = cell_to_world(cell) + Vector3(0, y, 0)
 	_structure_root.add_child(n)
@@ -604,12 +758,27 @@ func _add_structure(kind: String, cell: Vector2i, rot: int) -> void:
 		lamp.visible = _is_night
 		n.add_child(lamp)
 		_lamps.append(lamp)
+	if SIZES.has(kind):
+		var cells := footprint(kind, cell, rot)
+		var mn := Vector3(INF, 0, INF)
+		var mx := Vector3(-INF, 0, -INF)
+		for c in cells:
+			_occ[c] = cell
+			var w := cell_to_world(c)
+			mn = Vector3(minf(mn.x, w.x - 1), 0, minf(mn.z, w.z - 1))
+			mx = Vector3(maxf(mx.x, w.x + 1), 0, maxf(mx.z, w.z + 1))
+		var ext := mx - mn
+		n.mesh.size = Vector3(ext.x - 0.2, size.y, ext.z - 0.2)
+		n.position = (mn + mx) * 0.5 + Vector3(0, y, 0)
 	var hp: float = MAX_HP.get(kind, 100.0)
 	_structures[cell] = {"kind": kind, "hp": hp * _rng.randf_range(0.6, 1.0), "max_hp": hp,
 			"rot": rot, "open": false, "powered": false, "node": n}
 
 
 func _remove_structure(cell: Vector2i) -> void:
+	for c in _occ.keys():
+		if _occ[c] == cell:
+			_occ.erase(c)
 	if _structures.has(cell):
 		var n: Node = _structures[cell].node
 		n.queue_free()
@@ -683,3 +852,206 @@ func _animate_sky() -> void:
 	_env.ambient_light_color = Color("#8c9aa0").lerp(Color("#2A3A63"), night_amt)
 	_env.ambient_light_energy = lerpf(0.35, 0.45, night_amt)
 	_env.fog_light_color = Color("#a8b6bc").lerp(Color("#121a24"), night_amt)
+
+
+# --- Step 3a: base economy (fake) --------------------------------------------
+
+## Footprint cells of a kind placed at `anchor` (top-left of the rotated footprint).
+static func footprint(kind: String, anchor: Vector2i, rotation: int) -> Array[Vector2i]:
+	var sz: Vector2i = SIZES.get(kind, Vector2i.ONE)
+	if (posmod(rotation, 8) / 2) % 2 == 1:
+		sz = Vector2i(sz.y, sz.x)
+	var out: Array[Vector2i] = []
+	for y in sz.y:
+		for x in sz.x:
+			out.append(anchor + Vector2i(x, y))
+	return out
+
+
+func get_survivors() -> Array:
+	var out := []
+	for sv in _survivors:
+		var d: Dictionary = sv.duplicate()
+		var kind := str(d.job_kind)
+		d.category = "repair" if kind == "repair" else str(JOB_CATEGORY.get(kind, ""))
+		out.append(d)
+	return out
+
+
+func get_footprint(kind: String, rotation: int) -> Vector2i:
+	var sz: Vector2i = SIZES.get(kind, Vector2i.ONE)
+	if (posmod(rotation, 8) / 2) % 2 == 1:
+		sz = Vector2i(sz.y, sz.x)
+	return sz
+
+
+## The command post sleeps 4, each tent 4 more (contract changes 3a).
+func _housing() -> int:
+	return 4 + 4 * _cells_of("tent").size()
+
+
+func set_job_priority(order: PackedStringArray) -> void:
+	_job_priority = order.duplicate()
+	_assign_jobs()
+
+
+func set_power_rule(rule: String, value: Variant) -> void:
+	match rule:
+		"quiet_nights": _quiet_nights = bool(value)
+		"gen_threshold": _gen_threshold = clampf(float(value), 0.0, 1.0)
+
+
+func _add_survivor() -> Dictionary:
+	var sv := {
+		"id": _next_survivor_id,
+		"name": "%s %s" % [FIRST[_rng.randi() % FIRST.size()], LAST[_rng.randi() % LAST.size()]],
+		"portrait": _rng.randi(),
+		"job_kind": "",
+		"job_cell": Vector2i(-1, -1),
+	}
+	_next_survivor_id += 1
+	_survivors.append(sv)
+	return sv
+
+
+## Fills job slots by category priority. Repair takes whoever is left.
+func _assign_jobs() -> void:
+	for sv in _survivors:
+		sv.job_kind = ""
+		sv.job_cell = Vector2i(-1, -1)
+	var free: Array = _survivors.duplicate()
+	for cat in _job_priority:
+		if cat == "repair":
+			for sv in free:
+				sv.job_kind = "repair"
+			free.clear()
+			break
+		var anchors: Array = _structures.keys()
+		anchors.sort()
+		for a in anchors:
+			var kind: String = _structures[a].kind
+			if JOB_CATEGORY.get(kind, "") != cat:
+				continue
+			for i in int(JOBS[kind]):
+				if free.is_empty():
+					return
+				var sv: Dictionary = free.pop_front()
+				sv.job_kind = kind
+				sv.job_cell = a
+
+
+func _workers_at(anchor: Vector2i) -> int:
+	var n := 0
+	for sv in _survivors:
+		if sv.job_cell == anchor:
+			n += 1
+	return n
+
+
+func _idle_count() -> int:
+	var n := 0
+	for sv in _survivors:
+		if str(sv.job_kind) == "":
+			n += 1
+	return n
+
+
+func _production(kind_filter: Array) -> float:
+	var total := 0.0
+	for a in _structures:
+		var kind: String = _structures[a].kind
+		if kind in kind_filter and PRODUCTION.has(kind):
+			if kind == "field" and _is_night:
+				continue
+			total += PRODUCTION[kind] * float(_workers_at(a)) / float(JOBS[kind])
+	return total
+
+
+func _food_rate() -> float:
+	return _production(["field", "farmhouse"]) - _survivors.size() / 24.0
+
+
+func _water_rate() -> float:
+	var fields := 0.0 if _is_night else 0.5 * _cells_of("field").size()
+	return _production(["hand_pump", "water_pump"]) - _survivors.size() * 1.5 / 24.0 - fields
+
+
+func _demand() -> float:
+	var d := 0.0
+	if _is_night:
+		d += 2.0 * _cells_of("mg_nest").size()
+	d += 1.0 * _cells_of("gate").size()
+	d += 3.0 * _cells_of("water_pump").size()
+	return d
+
+
+func _power_sources() -> Array:
+	var wind_kw := 8.0 * pow(_wind, 1.5) * _cells_of("windmill").size()
+	return [
+		{"kind": "windmill", "count": _cells_of("windmill").size(), "kw": wind_kw},
+		{"kind": "generator", "count": _cells_of("generator").size(), "running": _gens_running, "kw": 20.0 * _gens_running},
+		{"kind": "battery", "count": _cells_of("battery").size(), "kw": _battery_kw},
+	]
+
+
+func _morale_reasons() -> Array:
+	var out := []
+	var n := maxf(1.0, _survivors.size())
+	if _food > n:
+		out.append({"key": "MORALE_FOOD_OK", "amount": 5.0})
+	elif _food <= 0.0:
+		out.append({"key": "MORALE_FOOD_SHORT", "amount": -25.0})
+	if _water > n * 1.5:
+		out.append({"key": "MORALE_WATER_OK", "amount": 5.0})
+	elif _water <= 0.0:
+		out.append({"key": "MORALE_WATER_SHORT", "amount": -30.0})
+	if _gens_running > 0 or _cells_of("windmill").size() > 0:
+		out.append({"key": "MORALE_POWERED", "amount": 3.0})
+	var housing := _housing()
+	if housing >= _survivors.size():
+		out.append({"key": "MORALE_HOUSED", "amount": 5.0})
+	else:
+		out.append({"key": "MORALE_SLEEPING_OUTSIDE", "amount": -8.0})
+	if _walls_breached > 0:
+		out.append({"key": "MORALE_BREACHES", "amount": -2.0 * _walls_breached})
+	return out
+
+
+func _tick_economy(hours: float, minutes: float) -> void:
+	# Wind: slow sum of sines, period ~1-3 in-game hours.
+	var t := (_day * 1440.0 + minutes) / 60.0
+	_wind = clampf(0.5 + 0.3 * sin(t * 2.1 + _seed) + 0.18 * sin(t * 4.7 + _seed * 0.3), 0.0, 1.0)
+	_wind_dir = 0.8 + 0.6 * sin(t * 0.7 + _seed)
+	# Power: wind -> batteries -> generators.
+	var cap := 40.0 * _cells_of("battery").size()
+	var wind_kw := 8.0 * pow(_wind, 1.5) * _cells_of("windmill").size()
+	var deficit := _demand() - wind_kw
+	_gens_running = 0
+	var low := cap <= 0.0 or _battery / cap < _gen_threshold
+	if deficit > 0.0 and low and not (_quiet_nights and _is_night) and _fuel > 0.0:
+		_gens_running = mini(_cells_of("generator").size(), ceili(deficit / 20.0))
+	var net := wind_kw + 20.0 * _gens_running - _demand()
+	var before := _battery
+	_battery = clampf(_battery + (net * 0.9 if net > 0.0 else net / 0.9) * hours, 0.0, cap)
+	_battery_kw = (before - _battery) / hours if hours > 0.0 else 0.0
+	# Food and water.
+	var fcap := 100.0 + 200.0 * _cells_of("warehouse").size()
+	var wcap := 100.0 + 300.0 * _cells_of("water_tower").size()
+	_food = clampf(_food + _food_rate() * hours, 0.0, fcap)
+	_water = clampf(_water + _water_rate() * hours, 0.0, wcap)
+	for res in ["food", "water"]:
+		var v: float = _food if res == "food" else _water
+		if v <= 0.0 and not _shortage_warned.get(res, false):
+			_shortage_warned[res] = true
+			shortage.emit(res)
+		elif v > 1.0:
+			_shortage_warned[res] = false
+	var target := 60.0
+	for r in _morale_reasons():
+		target += float(r.amount)
+	_morale = clampf(lerpf(_morale, target, 1.0 - exp(-hours * 0.5)), 0.0, 100.0)
+
+
+## Dev helper (not in the contract): set the material stock, for screenshot demos.
+func debug_set_materials(n: int) -> void:
+	_materials = n
