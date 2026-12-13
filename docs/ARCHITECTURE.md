@@ -1,0 +1,134 @@
+# Dead Perimeter: prototype architecture and C++ ↔ UI contract
+
+Scope: roadmap step 2 (GDD §13). Camera, generated terrain grid, wall drawing + gate,
+one MG nest type, power line + diesel generator, a night horde on a flow field, noise meter.
+
+## Layout
+
+| Path | Owner | What |
+|---|---|---|
+| `src/core/` | C++ | Pure C++17 simulation. **No Godot headers.** Unit-tested in `tests/core/`. |
+| `src/godot/` | C++ | GDExtension bindings: `DPWorld` node, rendering of the world, `register_types.cpp`. |
+| `tests/core/` | C++ | doctest unit tests (`scons core_tests`). |
+| `game/` | Godot | The Godot project (`game/project.godot`). |
+| `game/bin/` | build | Compiled library + `deadperimeter.gdextension`. |
+| `game/scenes/` | UI | `main_menu.tscn`, `game.tscn` (root of a match). |
+| `game/scripts/` | UI | GDScript glue: camera rig, input/build tools, HUD logic. |
+| `game/ui/` | UI | Theme (`theme.tres`, built from `brand/tokens.json`), HUD scenes, Info screen. |
+| `game/i18n/` | UI | `strings.csv` (keys, `en`, `nl`). No hardcoded UI strings. |
+| `game/fonts/` | UI | Barlow, Barlow Condensed, Big Shoulders Stencil (OFL, woff2). |
+
+Gameplay rules live in C++. GDScript only does camera, input, HUD and menus.
+
+## Units and coordinates
+
+- Grid cell = **2 m**. Prototype map = **256 × 256 cells** (512 m). Cell `(x, y)` maps to world
+  `Vector3(x*2+1, height, y*2+1)` (cell centre). World Y is up. Grid y = world Z.
+- Time: one in-game day = 720 real seconds at ×1. Day phase 06:00–20:00 (480 s), night 20:00–06:00 (240 s).
+  A new game starts on day 1 at 08:00. The UI only reads `clock` from `get_state()`.
+
+## `DPWorld` (Node3D, C++) — the only object the UI talks to
+
+`game.tscn` contains one `DPWorld` named `World`. It creates its own children
+(terrain mesh, walls, structures, zombie MultiMesh, tracers, lights, sun/environment).
+
+### Methods
+
+| Method | Returns | Notes |
+|---|---|---|
+| `new_game(seed: int)` | void | Generates terrain, resets everything. Gives starting stock. |
+| `world_to_cell(pos: Vector3)` | `Vector2i` | `(-1,-1)` if off-map. |
+| `cell_to_world(cell: Vector2i)` | `Vector3` | Cell centre on the terrain surface. |
+| `get_map_size()` | `Vector2i` | In cells. |
+| `get_cell_info(cell: Vector2i)` | `Dictionary` | `{terrain: "grass"/"forest"/"water"/"road"/"house", buildable: bool, structure: String ("" / "wall" / "gate" / "mg_nest" / "generator" / "pole"), hp: float, max_hp: float, powered: bool}` |
+| `preview_wall_line(from: Vector2i, to: Vector2i)` | `Dictionary` | `{cells: PackedVector2Array, cost: int, valid: bool}`. Line snaps to straight or 45°. |
+| `build_wall_line(from: Vector2i, to: Vector2i)` | `int` | Cells actually built (0 if not affordable / invalid). |
+| `can_place(kind: String, cell: Vector2i, rotation: int)` | `Dictionary` | `{valid: bool, cost: int, reason: String}`; `reason` is an i18n key (e.g. `ERR_NOT_BUILDABLE`, `ERR_NO_MATERIALS`, `ERR_GATE_NEEDS_WALL`). |
+| `place(kind: String, cell: Vector2i, rotation: int)` | `bool` | kinds: `"gate"` (replaces a wall cell, opens along the wall), `"mg_nest"`, `"generator"`, `"pole"`. Rotation 0..7 in 45° steps; for `mg_nest` it is the centre of the 120° firing arc. |
+| `demolish(cell: Vector2i)` | `bool` | Refunds 50 %. |
+| `toggle_gate(cell: Vector2i)` | `bool` | Returns new state (true = open). |
+| `set_gate_auto(enabled: bool)` | void | Auto-close at dusk / when the dead are within 30 m. Default on. |
+| `get_power_links()` | `Array` | `[{from: Vector3, to: Vector3, powered: bool}]` for the power overlay. |
+| `get_mg_arc(cell: Vector2i)` | `Dictionary` | `{origin: Vector3, yaw_center: float, half_arc: float, range: float}` for drawing the arc preview. Also valid for a hypothetical placement: `get_mg_arc_preview(cell, rotation)`. |
+| `set_time_scale(scale: float)` | void | 0 = pause, 1, 2, 3. Build actions work while paused. |
+| `skip_to_night()` | void | Debug/dev helper, also on F9. |
+| `get_state()` | `Dictionary` | Polled by the HUD ~10×/s, see below. |
+
+### `get_state()` keys
+
+```
+day: int                 # 1-based
+clock: String            # "21:40"
+is_night: bool
+phase_progress: float    # 0..1 through current day or night
+time_scale: float
+noise: float             # Noise Level 0..100
+noise_sources: Array     # [{kind: "generator"/"mg_nest"/..., amount: float}]
+next_horde_estimate: int # predicted size of the coming night horde
+zombies_alive: int
+zombies_killed: int      # this game
+materials: int
+fuel: float              # litres
+ammo: int                # rounds
+power_produced: float    # kW
+power_demand: float      # kW
+battery: float           # 0 in prototype
+walls_breached: int      # wall cells destroyed this night
+game_over: bool
+```
+
+### Signals
+
+| Signal | When |
+|---|---|
+| `day_started(day: int)` | Dawn. |
+| `night_started(night: int, horde_size: int)` | Dusk; horde spawns from map edges. |
+| `wall_breached(cell: Vector2i)` | A wall/gate cell is destroyed. |
+| `structure_destroyed(kind: String, cell: Vector2i)` | Any structure lost. |
+| `out_of_ammo()` / `out_of_fuel()` | Once when stock hits 0. |
+| `game_over(reason_key: String)` | The dead reach the generator/command post. `reason_key` is an i18n key. |
+
+## Gameplay rules (prototype numbers, tune later)
+
+- **Start stock:** 600 materials, 400 L fuel, 3000 rounds. Command post (2×2 cells, cannot be built over)
+  placed at the most open buildable spot near the map centre; camera starts there. Losing it = game over.
+- **Costs:** wall 5/cell (tier 1 crowd barrier + barbed wire, 100 HP), gate 20 (150 HP), MG nest 80,
+  generator 60, pole 4.
+- **MG nest:** range 40 m, 120° arc around its rotation, turret yaws at 90°/s and only fires when
+  the barrel is within 3° of the target. 10 rounds/s, tracer every 3rd round **along the barrel
+  direction**. Hit chance 35 % (×2 at night if powered: searchlight). Each hit 34 damage
+  (zombie 100 HP). Needs ammo; works without power but without the searchlight. Noise while firing.
+- **Power:** generator produces 20 kW, burns 4 L/in-game-hour while there is demand, emits high
+  constant noise when running. Pole reach 12 m (6 cells); a consumer/pole is connected if within
+  reach of a connected pole or the generator. Consumers: MG nest searchlight 2 kW (night only),
+  gate motor 1 kW (gate only opens/closes automatically when powered; manual toggle always works).
+- **Noise Level (0–100):** sum of active sources, smoothed (rises fast, decays ~5/in-game-hour).
+  Generator running 30, MG firing 25 each (decays fast), construction 10 (day only, brief).
+  `horde_size = round((10 + 1.2*noise) * (1 + 0.35*(night-1)))`, minimum 8.
+  By day: a few wanderers (2–6) drift in.
+- **The dead:** 100 HP, shamble 1.1 m/s, jog 2.4 m/s within 25 m of a noise source or lit target.
+  Cannot enter water. Follow a **flow field** (Dijkstra over the grid) towards the loudest source
+  (generator/command post/firing MG); walls are passable at high cost (cost ~ wall HP), so the
+  horde chooses the weakest section. A zombie whose next cell is a wall/gate attacks it
+  (5 HP/s each). Separation via spatial hash so they pile up instead of overlapping.
+- **Flow field** recomputed only when walls/targets change (dirty flag), not per frame.
+
+## Rendering (C++ side)
+
+- Terrain: one `ArrayMesh` with vertex colours (grass/forest/road/water/sand), gentle hills
+  from seeded value noise; rivers carved as water cells; trees as a `MultiMeshInstance3D`;
+  a few houses as boxes. Day/night: `DirectionalLight3D` + `WorldEnvironment` animated by the clock
+  (night ambient `#2A3A63`, see `brand/tokens.json` → `color.world`).
+- Zombies: one `MultiMeshInstance3D` (capsule mesh, per-instance colour variation), transforms
+  written in one buffer per frame (`multimesh.buffer`), not per-instance calls.
+- MG nest: sandbag ring + rotating turret with a visible barrel; muzzle flash `OmniLight3D`
+  `#FFE7A3`; tracers as short stretched quads along the barrel; searchlight `SpotLight3D`
+  `#FFB45A` at night when powered.
+- Generator: box with exhaust; black smoke particles while running.
+- Walls: crowd-barrier boxes + wire; damaged sections tint towards `#F2664D`, destroyed = rubble.
+
+## Versioning
+
+`VERSION` at repo root (`0.2.0-proto`). `DPWorld` exposes static `get_version()`
+(compiled in from `VERSION`); the Info screen shows it. Update check / channel switch is step 4;
+the Info screen shows the buttons disabled with a "coming in a later build" note.

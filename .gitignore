@@ -1,0 +1,15 @@
+.sconsign.dblite
+*.o
+*.os
+*.obj
+*.lib
+*.exp
+*.pdb
+*.ilk
+build/
+game/bin/*.dll
+game/bin/*.so
+game/bin/*.dylib
+game/.godot/
+export/
+__pycache__/
