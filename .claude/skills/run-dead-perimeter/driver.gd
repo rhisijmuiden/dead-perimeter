@@ -1,16 +1,17 @@
 extends SceneTree
 ## Dead Perimeter agent driver: runs the real game and executes commands appended
 ## to an inbox file, one per line; writes one JSON result line per command to an outbox.
-## Normally started via drive.py (same dir). Godot must be run with --path game.
-##   godot --path game --script res://../.claude/... is NOT possible (outside res://),
-##   so drive.py copies this file to game/dev/agent_driver.gd before launch.
+## Normally started via drive.py (same dir), which runs it from its absolute path
+## (Godot accepts --script paths outside res://) with --path game.
 ##
 ## Commands:
 ##   wait N                 advance N frames
 ##   key NAME               press+release a key (Godot key name: W, Escape, Space, F9, 1 ...)
 ##   hold NAME FRAMES       hold a key for N frames (camera pan with W/A/S/D)
 ##   move X Y               move mouse (viewport px)
-##   click X Y [right]      mouse click at X,Y
+##   click X Y [right]      move, wait 3 frames (hover updates in _process), then click
+##   type TEXT              type into the focused LineEdit (key events carry no unicode)
+##   cell CX CY             screen px of a map cell centre (needs the game scene)
 ##   drag X1 Y1 X2 Y2       left-drag over ~22 frames (wall drawing)
 ##   down / up              left button press / release at the current mouse position
 ##   wheel up|down [N]      mouse wheel at current position (zoom)
@@ -32,6 +33,7 @@ var _frame := 0
 var _mouse := Vector2(960, 540)
 var _silent := false       # current command came from an internal "!" step
 var _wait_silent := false
+var _seed_arg := ""
 
 
 func _initialize() -> void:
@@ -45,7 +47,8 @@ func _initialize() -> void:
 	if settings:
 		settings.edge_scroll = false   # xvfb mouse at the edge would scroll forever
 		if args.has("seed"):
-			settings.pending_seed = int(args.seed)
+			settings.pending_seed = int(args.seed)   # used when --scene is game.tscn
+			_seed_arg = str(args.seed)               # also typed into the menu's seed field
 		if args.has("locale"):
 			settings.set_locale(args.locale)
 	change_scene_to_file(args.get("scene", "res://scenes/main_menu.tscn"))
@@ -54,6 +57,11 @@ func _initialize() -> void:
 
 func _process(_delta: float) -> bool:
 	_frame += 1
+	# The main menu overwrites pending_seed from its (empty) seed field on "New game",
+	# so put --seed into that field once the menu exists.
+	if _seed_arg != "" and current_scene != null and "_seed" in current_scene and current_scene._seed is LineEdit:
+		current_scene._seed.text = _seed_arg
+		_seed_arg = ""
 	for h in _hold:
 		h[1] -= 1
 		if h[1] <= 0:
@@ -131,10 +139,31 @@ func _run(line: String) -> void:
 			_move(Vector2(float(p[1]), float(p[2])))
 		"click":
 			var pos := Vector2(float(p[1]), float(p[2]))
-			var btn := MOUSE_BUTTON_RIGHT if p.size() > 3 and p[3] == "right" else MOUSE_BUTTON_LEFT
-			_move(pos)
+			var rb := "right" if p.size() > 3 and p[3] == "right" else "left"
+			var csteps: Array[String] = ["!move %f %f" % [pos.x, pos.y], "!wait 3", "!clicknow %s" % rb, "!wait 1", "!reply " + line]
+			_queue = csteps + _queue
+			return
+		"clicknow":
+			var btn := MOUSE_BUTTON_RIGHT if rest == "right" else MOUSE_BUTTON_LEFT
 			_mouse_button(btn, true)
 			_mouse_button(btn, false)
+		"type":
+			var fo := root.gui_get_focus_owner()
+			if fo is LineEdit:
+				fo.insert_text_at_caret(rest)
+				fo.text_changed.emit(fo.text)
+			else:
+				_reply({"ok": false, "cmd": line, "error": "focused control is not a LineEdit: %s" % fo})
+				return
+		"cell":
+			var sc := current_scene
+			if sc == null or not ("world" in sc) or sc.world == null:
+				_reply({"ok": false, "cmd": line, "error": "no world in current scene"})
+				return
+			var wp: Vector3 = sc.world.cell_to_world(Vector2i(int(p[1]), int(p[2])))
+			var sp := root.get_camera_3d().unproject_position(wp)
+			_reply({"ok": true, "cmd": line, "result": [int(sp.x), int(sp.y)]})
+			return
 		"drag":
 			# Spread over frames: the build controller reads the mouse in _process,
 			# so press/move/release in one frame would build a single cell.

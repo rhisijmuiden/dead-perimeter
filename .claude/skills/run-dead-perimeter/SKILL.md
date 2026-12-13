@@ -34,9 +34,10 @@ scons -j4                                    # ~4 min first time; -> game/bin/li
 
 ```bash
 D=.claude/skills/run-dead-perimeter/drive.py
-python3 $D start --seed 4242                 # optional: --locale nl, --scene res://scenes/game.tscn
+python3 $D start --seed 4242                 # seed is typed into the menu's seed field; optional: --locale nl, --scene res://scenes/game.tscn
 python3 $D send "wait 20" "buttons" "ss /tmp/dpskill/menu.png"
 python3 $D send "press new game" "wait 60" "eval world.get_state()"
+python3 $D send "click 300 630" "type 12" "eval _seed.text"   # typing into the menu seed field
 python3 $D run .claude/skills/run-dead-perimeter/demo_night.txt   # full flow, screenshot at /tmp/dp-driver/night.png
 python3 $D log                               # Godot output, look for SCRIPT ERROR
 python3 $D stop
@@ -48,7 +49,9 @@ Commands (full list at the top of `driver.gd`):
 |---|---|
 | `wait N` | advance N frames |
 | `key NAME` / `hold NAME FRAMES` | Godot key names: `1`..`5` build tools, `Escape`, `Space`, `F9` skip to night, `W` pan |
-| `move X Y`, `click X Y [right]`, `drag X1 Y1 X2 Y2`, `wheel up\|down N` | mouse in 1920×1080 viewport pixels |
+| `move X Y`, `click X Y [right]`, `drag X1 Y1 X2 Y2`, `wheel up\|down N` | mouse in 1920×1080 viewport pixels; `click` moves, waits 3 frames, then clicks |
+| `type TEXT` | types into the focused LineEdit (click it first) |
+| `cell CX CY` | screen pixel of a map cell centre, e.g. `cell 128 128` → `[960,530]` |
 | `press TEXT` | clicks the visible button whose **translated** label contains TEXT |
 | `buttons` | lists visible buttons with label, i18n key and centre |
 | `eval EXPR` | GDScript `Expression` with the current scene as `self`: in game, `world` (C++ `DPWorld`), `rig`, `build`, `hud`, `find_command_post()` |
@@ -75,6 +78,15 @@ come from CI (`.github/workflows/build.yml`, artifact `DeadPerimeter-windows-<sh
 
 ## Gotchas
 
+- **Hover is updated in `_process`.** A click without a prior move acts on the old hovered cell;
+  `click` therefore moves and waits 3 frames itself. Do the same with `move` + `wait 3` before `key` actions that use the cursor (G toggles the gate under it).
+- **Eval is `Expression`, not GDScript:** no lambdas (`.map(func…)` fails), autoloads are not names:
+  use `get_tree().root.get_node('Settings')`.
+- `buttons` also lists buttons hidden behind an open modal; `press` can hit those.
+- Alerts and toasts expire in ~10 s of real time, usually before the next command lands.
+  Tracers live a fraction of a second: at llvmpipe frame rates they are never captured. Check them on a GPU machine.
+- `key` sends no unicode, so it cannot type into text fields: use `type`.
+
 - **Slow frames.** llvmpipe renders the 3D world at ~1–5 fps at 1080p, worse when another Godot
   is running. `wait 150` can take minutes of wall time; `drive.py` scales its timeout with N.
   Game time advances per frame, so expect fewer in-game minutes than at 60 fps.
@@ -88,7 +100,7 @@ come from CI (`.github/workflows/build.yml`, artifact `DeadPerimeter-windows-<sh
 - The driver runs from its absolute path (`--script /abs/.../driver.gd`); Godot accepts scripts
   outside `res://`.
 - The language choice persists in `user://settings.cfg` (`~/.local/share/godot/app_userdata/Dead Perimeter/`);
-  a previous `--locale nl` run sticks. Pass `--locale en` to reset.
+  a previous `--locale nl` run sticks and is shared with every agent on the machine. Pass `--locale en` to reset, and leave it on EN.
 
 ## Troubleshooting
 
