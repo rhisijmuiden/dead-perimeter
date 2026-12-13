@@ -174,8 +174,14 @@ func get_cell_info(cell: Vector2i) -> Dictionary:
 		if kind == "field" and _is_night:
 			rate = 0.0
 		out.production = rate
+	# Same keys per kind as DPWorld: production only for producers (windmill/generator in kW),
+	# stored/capacity only for battery, water_tower and warehouse.
 	match kind:
-		"warehouse": out.stored = 400.0
+		"generator": out.production = 20.0 if _gens_running > 0 else 0.0
+		"warehouse":
+			var n := maxf(1, _cells_of("warehouse").size())
+			out.stored = clampf((_materials - 600.0) / n, 0.0, 400.0)
+			out.capacity = 400.0
 		"water_tower":
 			out.stored = clampf(_water - 100.0, 0.0, 300.0)
 			out.capacity = 300.0
