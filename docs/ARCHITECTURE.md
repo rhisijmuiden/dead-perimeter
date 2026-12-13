@@ -391,13 +391,17 @@ Numbers live in `src/core/game.h` (economy block).
 - **Repair crew:** the `repair` category has **4 slots** (only while auto repair is on). Each crew member repairs
   one cell at once; below 30 morale `max(1, floor(crew × 0.6))`. `repairing` is therefore 0..4. With auto repair
   off, nobody is put on the crew.
-- **Job filling:** slots are filled in priority order, within a category in structure order; survivors keep their
-  current slot if it is still among the slots that get filled (stable assignments). An MG tower fires as soon as a
+- **Job filling:** slots are filled in priority order, within a category **nearest the command post first**
+  (footprint centre to command post centre; equal distances in structure order); survivors keep their current slot
+  if it is still among the slots that get filled (stable assignments). An MG tower fires as soon as a
   gunner is **assigned** (the figure walks there, but the gun does not wait for it). An unmanned tower keeps its
   searchlight (power) but does not track or fire. The water pump only draws its 3 kW while staffed.
 - **Deaths:** a worker dies with a destroyed structure only when present: gunners always, other workers not when at
-  home at night. Cause keys `DEATH_TOWER_LOST` (MG tower) and `DEATH_BUILDING_LOST` (any other). Survivors in a
-  destroyed tent do not die yet (they move to the command post).
+  home at night. Cause keys `DEATH_TOWER_LOST` (MG tower) and `DEATH_BUILDING_LOST` (any other). **Tent sleepers:** at night
+  survivors sleep in their tent (tents fill 4 each in structure order, the rest at the command post); a tent
+  **destroyed** while they are in it kills them (`survivor_died`, `DEATH_BUILDING_LOST`). Survivors not yet in bed,
+  a tent lost by day or a demolished tent: they move to the command post. Command post sleepers as before (losing it
+  ends the game).
 - **Leaving:** `shortage(resource)` fires once when food or water hits 0 (re-armed at ≥ 1). After 24 in-game hours
   at 0 one survivor leaves (the idle first, else the newest): `SURVIVOR_LEFT_HUNGER` / `SURVIVOR_LEFT_THIRST`.
   Morale < 10 at dawn: `SURVIVOR_LEFT_MORALE`.
@@ -408,20 +412,39 @@ Numbers live in `src/core/game.h` (economy block).
   cell, max −15). Deaths and breaches recover 5 per in-game day.
 - **Storage caps** are applied to income (production, demolish refunds). Losing a warehouse/water tower clamps every
   stock to the new caps. A stock set above its cap by other means is not cut.
-- **Power:** windmills and batteries are grid carriers like a generator (12 m reach; no line drawn between two
-  sources). Battery efficiency 0.9 applies on charging; discharge has no rate limit. Generators do not charge
-  batteries. `power_produced` = windmill output + generator capacity online (connected, fuelled, not held off by
+- **Power:** windmills and batteries are grid carriers like a generator (12 m reach). `get_power_links()` (and the
+  drawn cables) has a link for **every carrier pair within reach, sources included** (generator, windmill, battery,
+  pole) plus each consumer's attachment. Battery efficiency 0.9 applies on charging. **Rate limit:** each battery
+  charges (grid side) and discharges at most 20 kW (`BATTERY_MAX_KW`), so a grid's batteries give at most 20 kW ×
+  batteries. **Generators** start when the wind is short and either the batteries are below `gen_threshold` (or there
+  are none) or the batteries cannot deliver the rest (rate limit); a running generator keeps running until its
+  batteries are 15 points above `gen_threshold` (`GEN_HYSTERESIS`), so it does not flip on/off. A generator never
+  starts just to charge, but while it runs anyway its spare capacity charges the batteries (after wind surplus); fuel
+  is burnt for the output incl. charging. `power_sources` generator `kw` includes that charging power. `power_produced` = windmill output + generator capacity online (connected, fuelled, not held off by
   quiet nights). Power links are `powered` when their grid has any supply available. A consumer with no draw right
   now (searchlight by day) counts as `powered` when its grid has supply.
+- **Survivor paths:** survivors no longer walk through walls or buildings. One shared distance field ("friendly"
+  field, `Game::friendly_field()`) runs from the command post **door** (first walkable cell around it, south side
+  first) over cells survivors can walk on: open ground, fields and **own gates, open or closed** (water, houses and
+  every other structure block). It covers the structures' bounding box + 12 cells and is rebuilt only when
+  structures are added or removed (not on gate toggles or damage). A survivor walks down the field from where it
+  stands until it meets the target's own way to the door, then back up that way (CP → job and back along one tree),
+  cell centre to cell centre, no corner cutting. Targets inside a building (MG tower, tent, command post, a job
+  spot that is built over) end on the reachable cell next to it; survivors at home at night are hidden as before.
+  A survivor with no way to its target (enclosed) stands still until the layout changes. Jobs outside the walls are
+  fine (through a gate).
 - **Wind:** `wind_dir` uses the yaw convention and is the direction the wind **blows towards** (generator smoke drifts
   that way; the windmill rotor faces `wind_dir + PI`). Wind is two octaves of smooth noise (2 h and 0.7 h knots).
 - **`get_state()` extras:** `quiet_nights: bool`, `gen_threshold: float`, and
   `power_sources: Array` = `[{kind: "windmill", count, kw}, {kind: "generator", count, running, kw}, {kind: "battery",
-  count, kw}]` (battery kw: + discharging, − charging). `noise_sources` can contain `"windmill"` (2 per turning windmill).
+  count, kw}]`. Windmill `kw` is what the connected windmills **generate** (8 kW × wind^1.5 each), not what is
+  drawn; generator `kw` is the output drawn (consumers + charging); battery `kw`: + discharging, − charging. `noise_sources` can contain `"windmill"` (2 per turning windmill).
 - **`get_survivors()`** entries add `category` (`"food"/"water"/"defence"/"repair"/""`). `job_kind` is the structure
   kind, `"repair"` for the crew, `""` when idle; `job_cell` is the job structure's anchor cell.
-- **`get_cell_info()`**: `production` is per in-game hour for food/water buildings and kW for windmills and running
-  generators; `stored` is kWh for a battery, the tower's share of water above the base cap for a water tower and the
+- **`get_cell_info()`**: the `production` key is only present for `field`, `farmhouse`, `hand_pump`, `water_pump`,
+  `windmill` and `generator`, and `stored` (with `capacity`) only for `battery`, `water_tower` and `warehouse`; other
+  cells have neither key (`jobs`/`jobs_filled` stay on every cell). `production` is per in-game hour for food/water
+  buildings and kW for windmills and running generators; `stored` is kWh for a battery, the tower's share of water above the base cap for a water tower and the
   warehouse's share of materials above the base cap; those three also give `capacity`. Every structure also reports
   `origin: Vector2i` (anchor) and `size: Vector2i`.
 - **Hostile input:** `set_job_priority` drops unknown names and duplicates and appends missing categories in the
