@@ -1,0 +1,111 @@
+name: Build
+
+on:
+  push:
+    branches: [main, test]
+  pull_request:
+    branches: [main, test]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  GODOT_VERSION: "4.8"
+  # SHA-512 of the official 4.8-stable downloads, from the release's SHA512-SUMS.txt
+  # (https://github.com/godotengine/godot/releases/download/4.8-stable/SHA512-SUMS.txt).
+  # Update together with GODOT_VERSION. Pinned here, not fetched, so a swapped release asset fails.
+  GODOT_LINUX_SHA512: "3b56f9fe8f0ea24c9af9ed820d6f7897664aef4aa0fba5fa8cfc2ed6022782bba1a7a1ca69b940e680b0e942b3e154c651db1609c9eb9c96f31f2fad8352193b"
+  GODOT_TEMPLATES_SHA512: "1a9f118018565249d83751c9278940b08c1c00bf5c02951a55741a122cefed497fe7178832ec3818b3887f7adab03b0e4f07b0526080325292d2a08679f7e307"
+
+jobs:
+  linux-tests:
+    name: Core tests + extension (Linux)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - run: pip install scons==4.10.1
+      - name: Core unit tests
+        run: scons core_tests && ./build/tests/core_tests
+      - name: Build extension
+        run: scons -j4 target=template_debug
+      - name: Smoke test in Godot (headless)
+        run: |
+          curl -fsSL -o godot.zip "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
+          echo "${GODOT_LINUX_SHA512}  godot.zip" | sha512sum -c -
+          unzip -q godot.zip
+          GODOT="./Godot_v${GODOT_VERSION}-stable_linux.x86_64"
+          $GODOT --headless --path game --import || true
+          if [ -f game/dev/smoke_test.gd ]; then $GODOT --headless --path game --script res://dev/smoke_test.gd; fi
+
+  windows:
+    name: Windows build
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - run: pip install scons==4.10.1
+      - name: Core unit tests (MSVC)
+        run: |
+          scons core_tests
+          ./build/tests/core_tests.exe
+      - name: Build extension (debug + release)
+        run: |
+          scons -j4 platform=windows target=template_debug
+          scons -j4 platform=windows target=template_release
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windows-extension
+          path: game/bin/*.dll
+          if-no-files-found: error
+
+  export:
+    name: Export Windows game
+    needs: [windows, linux-tests]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: windows-extension
+          path: game/bin
+      - name: Install Godot + Windows export templates
+        run: |
+          curl -fsSL -o godot.zip "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
+          echo "${GODOT_LINUX_SHA512}  godot.zip" | sha512sum -c -
+          unzip -q godot.zip
+          curl -fsSL -o templates.tpz "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_export_templates.tpz"
+          echo "${GODOT_TEMPLATES_SHA512}  templates.tpz" | sha512sum -c -
+          TPL="$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable"
+          mkdir -p "$TPL"
+          unzip -q -j templates.tpz "templates/windows_release_x86_64.exe" "templates/windows_debug_x86_64.exe" "templates/version.txt" -d "$TPL"
+          rm templates.tpz
+      - name: Export
+        run: |
+          GODOT="./Godot_v${GODOT_VERSION}-stable_linux.x86_64"
+          mkdir -p export/DeadPerimeter
+          $GODOT --headless --path game --import || true
+          $GODOT --headless --path game --export-release "Windows Desktop" ../export/DeadPerimeter/DeadPerimeter.exe
+          cp VERSION export/DeadPerimeter/
+          ls -la export/DeadPerimeter
+          test -f export/DeadPerimeter/DeadPerimeter.exe
+      - name: Checksums
+        run: cd export/DeadPerimeter && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: DeadPerimeter-windows-${{ github.sha }}
+          path: export/DeadPerimeter
+          if-no-files-found: error

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-labelledby="t">
+  <title id="t">Dead Perimeter</title>
+  <!-- App icon. Blackout plate with chamfered corners; emblem scaled to keep 2px+ strokes at 32px. -->
+  <path d="M6 0 H58 L64 6 V58 L58 64 H6 L0 58 V6 Z" fill="#0F161B"/>
+  <g transform="translate(2 2) scale(0.9375)">
+    <path d="M41.45 49.55 L32 59 L5 32 L32 5 L59 32 L49.55 41.45" fill="none" stroke="#E4DFD1" stroke-width="6" stroke-linejoin="miter"/>
+    <path d="M21.5 36.5 L17 32 L32 17 L47 32 L32 47 L27.5 42.5" fill="none" stroke="#F2A33A" stroke-width="5" stroke-linejoin="miter"/>
+    <path d="M32 27.5 L36.5 32 L32 36.5 L27.5 32 Z" fill="#E4DFD1"/>
+  </g>
+</svg>

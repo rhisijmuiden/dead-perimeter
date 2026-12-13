@@ -1,0 +1,153 @@
+keys,en,nl
+TAGLINE,Every wall buys another night.,Elke muur koopt weer een nacht.
+MENU_NEW_GAME,New game,Nieuw spel
+MENU_SEED,Map seed,Kaartseed
+MENU_SEED_PLACEHOLDER,Random,Willekeurig
+MENU_SEED_HINT,"Leave empty for a random map. Same seed, same map.","Laat leeg voor een willekeurige kaart. Zelfde seed, zelfde kaart."
+MENU_SEED_ROLL,Roll a random seed,Kies een willekeurige seed
+MENU_INFO,Info,Info
+MENU_QUIT,Quit to desktop,Afsluiten
+MENU_LANGUAGE,Language,Taal
+MENU_CLOSE,Close,Sluiten
+MENU_BUILD,Build {v},Versie {v}
+LANG_EN,English,English
+LANG_NL,Nederlands,Nederlands
+INFO_TITLE,About this build,Over deze versie
+INFO_VERSION,Version,Versie
+INFO_CHANNEL,Update channel,Updatekanaal
+INFO_CHANNEL_PRODUCTION,Production,Productie
+INFO_CHANNEL_TEST,Test,Test
+INFO_CHECK_UPDATES,Check for updates,Zoek naar updates
+INFO_UPDATE_NOW,Update now,Nu bijwerken
+INFO_UPDATER_LATER,"Updates and channels arrive in a later build. Until then, install new builds by hand.",Updates en kanalen komen in een latere versie. Installeer nieuwe versies tot die tijd met de hand.
+INFO_CREDITS,"Fonts: Barlow, Barlow Condensed and Big Shoulders Stencil, under the SIL Open Font License 1.1. Made with Godot Engine.","Lettertypen: Barlow, Barlow Condensed en Big Shoulders Stencil, onder de SIL Open Font License 1.1. Gemaakt met Godot Engine."
+INFO_DEV_STUB,"dev stub, no C++ world","dev-stub, zonder C++-wereld"
+PAUSE_TITLE,Paused,Gepauzeerd
+PAUSE_SUBTITLE,Time is stopped. The dead wait too.,De tijd staat stil. De doden wachten ook.
+PAUSE_RESUME,Resume,Verder spelen
+PAUSE_MAIN_MENU,Main menu,Hoofdmenu
+GAMEOVER_TITLE,The perimeter fell,De linie is gevallen
+GAME_OVER_COMMAND_POST_LOST,"The command post is lost. Without it, the base cannot hold.",De commandopost is verloren. Zonder commandopost houdt de basis geen stand.
+GAME_OVER_OVERRUN,The dead overran the base.,De doden hebben de basis onder de voet gelopen.
+GAMEOVER_DAYS,Days survived,Dagen overleefd
+GAMEOVER_KILLED,Walkers down,Lopers neergehaald
+GAMEOVER_SEED,Map seed,Kaartseed
+GAMEOVER_RESTART,Restart this map,Deze kaart opnieuw
+RES_MATERIALS,Materials,Materiaal
+RES_FUEL,Fuel,Brandstof
+RES_AMMO,Ammo,Munitie
+RES_POWER,Power,Stroom
+RES_WALKERS,Walkers,Lopers
+RES_KILLED,Down,Neergehaald
+UNIT_LITRE,L,L
+UNIT_KW,kW,kW
+HUD_DAY_N,Day {n},Dag {n}
+HUD_NIGHT_N,Night {n},Nacht {n}
+HUD_DUSK_IN,Dusk in {h}h {m}m,Schemer over {h}u {m}m
+HUD_DAWN_IN,Dawn in {h}h {m}m,Zonsopgang over {h}u {m}m
+HUD_NOISE,Noise,Geluid
+HUD_NOISE_TOOLTIP,"Noise level 0–100. The louder the base, the bigger tonight's horde.","Geluidsniveau 0–100. Hoe luider de basis, hoe groter de horde vannacht."
+NOISE_QUIET,Quiet,Stil
+NOISE_AUDIBLE,Audible,Hoorbaar
+NOISE_LOUD,Loud,Luid
+NOISE_DEAFENING,Deafening,Oorverdovend
+HUD_HORDE_THREAT,Horde threat,Hordedreiging
+THREAT_LOW,low,laag
+THREAT_MODERATE,moderate,matig
+THREAT_HIGH,high,hoog
+THREAT_SEVERE,severe,ernstig
+HUD_NEXT_HORDE,Expected horde tonight,Verwachte horde vannacht
+HUD_HORDE_TONIGHT,Walkers left tonight,Lopers over vannacht
+HUD_WALKERS_UNIT,walkers,lopers
+HUD_HORDE_REMAINING,Out of a horde of {n}. Hold until dawn.,Van een horde van {n}. Houd stand tot zonsopgang.
+HUD_HOLD_THE_LINE,Hold until dawn.,Houd stand tot zonsopgang.
+HUD_NOISE_ADVICE,Every point of noise draws more walkers. A quiet day shrinks the horde.,Elk punt geluid trekt meer lopers. Een stille dag maakt de horde kleiner.
+HUD_LOUDEST_SOURCES,Loudest sources,Luidste bronnen
+HUD_NO_NOISE,Nothing is making noise.,Niets maakt geluid.
+NOISE_SRC_GENERATOR,Generator,Generator
+NOISE_SRC_MG_NEST,MG fire,MG-vuur
+NOISE_SRC_CONSTRUCTION,Construction,Bouwwerk
+NOISE_SRC_GATE,Gate motor,Poortmotor
+NOISE_SRC_EXPLOSION,Explosion,Explosie
+HUD_MENU_TOOLTIP,Menu (Esc),Menu (Esc)
+HUD_BUILD,Build,Bouwen
+HUD_BUILD_IDLE,Pick a tool or press 1–5. Click a structure to inspect it.,Kies een onderdeel of druk op 1–5. Klik op een bouwwerk om het te bekijken.
+HUD_POWER_GRID,Power grid,Stroomnet
+HUD_POWER_GRID_TOOLTIP,Show power lines (P). Green: powered. Grey: no power.,Toon stroomkabels (P). Groen: stroom. Grijs: geen stroom.
+HUD_AUTO_REPAIR,Auto repair,Auto-reparatie
+HUD_AUTO_REPAIR_TOOLTIP,Builders repair damaged walls and structures when no dead are within 15 m. Costs materials.,Bouwers repareren beschadigde muren en gebouwen als er geen doden binnen 15 m zijn. Kost materialen.
+HUD_REPAIRING,Repairing {n},Repareren: {n}
+HUD_REFUND_HALF,50% back,50% terug
+HUD_SPEED,Speed,Snelheid
+HUD_SPEED_PAUSE_TOOLTIP,Pause (Space),Pauze (spatie)
+HUD_SPEED_1_TOOLTIP,Normal speed (F1),Normale snelheid (F1)
+HUD_SPEED_2_TOOLTIP,Double speed (F2),Dubbele snelheid (F2)
+HUD_SPEED_3_TOOLTIP,Triple speed (F3),Driedubbele snelheid (F3)
+HUD_DESELECT,Deselect (Esc),Deselecteren (Esc)
+HUD_TIP_ROTATE,Rotate,Draaien
+STRUCT_WALL,Wall,Muur
+STRUCT_GATE,Gate,Poort
+STRUCT_MG_NEST,MG tower,MG-toren
+STRUCT_GENERATOR,Generator,Generator
+STRUCT_POLE,Power pole,Stroompaal
+STRUCT_COMMAND_POST,Command post,Commandopost
+TOOL_DEMOLISH,Demolish,Slopen
+HINT_WALL,Click and drag to draw a wall. Lines snap straight or to 45°.,Klik en sleep om een muur te trekken. Lijnen lopen recht of onder 45°.
+HINT_GATE,Click a wall section to turn it into a gate.,Klik op een stuk muur om er een poort van te maken.
+HINT_MG_NEST,Click open ground or a wall. R turns the 120° field of fire.,Klik op open grond of een muur. Met R draai je het vuurveld van 120°.
+HINT_GENERATOR,Powers everything its poles reach. Loud while it runs.,Levert stroom aan alles wat de palen bereiken. Luid zolang hij draait.
+HINT_POLE,Carries power 12 m. Place it within reach of a generator or pole.,Draagt stroom 12 m ver. Zet hem binnen bereik van een generator of paal.
+HINT_DEMOLISH,Click a structure to remove it. Half the materials come back.,Klik op een bouwwerk om het te slopen. De helft van het materiaal krijg je terug.
+TIP_CELLS,{n} cells,{n} vakken
+TIP_DEMOLISH_X,Demolish {name},{name} slopen
+ERR_NOT_BUILDABLE,"Can't build here. Pick open, dry ground.","Hier kun je niet bouwen. Kies open, droge grond."
+ERR_NO_MATERIALS,Not enough materials.,Niet genoeg materiaal.
+ERR_NO_MATERIALS_NEED,Not enough materials. Need {n} more.,Niet genoeg materiaal. Je komt er {n} tekort.
+ERR_GATE_NEEDS_WALL,A gate goes on an existing wall.,Een poort komt op een bestaande muur.
+ERR_OCCUPIED,Something is already built here.,Hier staat al iets.
+ERR_UNKNOWN_KIND,This structure can't be built in this build.,Dit bouwwerk kan in deze versie niet gebouwd worden.
+ERR_GAME_OVER,The game is over. Restart to build again.,Het spel is voorbij. Begin opnieuw om weer te bouwen.
+ERR_OFF_MAP,Outside the map.,Buiten de kaart.
+ERR_NOTHING_TO_DEMOLISH,Nothing to demolish here.,Hier valt niets te slopen.
+ERR_NO_POWER_REACH,Too far from a generator or pole.,Te ver van een generator of paal.
+TOAST_BUILT,Built. {n} materials used.,Gebouwd. {n} materiaal gebruikt.
+TOAST_DEMOLISHED,Demolished. Half the materials are back.,Gesloopt. De helft van het materiaal is terug.
+TOAST_GATE_OPENED,Gate opened.,Poort geopend.
+TOAST_GATE_CLOSED,Gate closed.,Poort gesloten.
+SEL_CONDITION,Condition,Staat
+SEL_GRID,Grid {x}-{y},Vak {x}-{y}
+SEL_OPEN,Open,Open
+SEL_CLOSED,Closed,Dicht
+SEL_POWERED,Powered,Heeft stroom
+SEL_UNPOWERED,No power,Geen stroom
+SEL_GATE_AUTO,Close automatically at dusk,Automatisch sluiten bij schemer
+SEL_OPEN_GATE,Open gate,Poort openen
+SEL_CLOSE_GATE,Close gate,Poort sluiten
+SEL_DEMOLISH,Demolish,Slopen
+SEL_ROTATE,Rotate,Draaien
+SEL_ROTATE_TOOLTIP,"Turn the field of fire 45° (R, Shift+R back). Free.","Draai het vuurveld 45° (R, Shift+R terug). Kost niets."
+TOAST_ROTATED,Field of fire turned.,Vuurveld gedraaid.
+SEL_NOTE_WALL,Crowd barriers with barbed wire. The dead go for the weakest section.,Dranghekken met prikkeldraad. De doden zoeken het zwakste stuk op.
+SEL_NOTE_GATE,Motor opens and closes it when powered. G works it by hand.,Met stroom gaat hij met een motor open en dicht. Met G bedien je hem met de hand.
+SEL_NOTE_MG_NEST,"Fires over your walls within its 120° arc. On a wall it is part of the line. R turns it for free. With power, the searchlight doubles its hit rate at night.",Vuurt over je muren binnen een boog van 120°. Op een muur hoort hij bij de linie. Met R draai je hem gratis. Met stroom verdubbelt het zoeklicht ’s nachts de trefkans.
+SEL_NOTE_GENERATOR,20 kW. Burns 4 L of fuel an hour while there is demand. Loud.,20 kW. Verbruikt 4 L brandstof per uur zolang er vraag is. Luid.
+SEL_NOTE_POLE,Carries power 12 m.,Draagt stroom 12 m ver.
+SEL_NOTE_COMMAND_POST,Lose this and the base falls.,"Valt deze, dan valt de basis."
+ALERT_DAWN_TITLE,Dawn. Day {n},Zonsopgang. Dag {n}
+ALERT_DAWN_BODY,The dead fall back. Repair the walls and expand.,De doden trekken zich terug. Herstel de muren en breid uit.
+ALERT_NIGHT_TITLE,Horde of {n} walkers inbound,Horde van {n} lopers op komst
+ALERT_NIGHT_BODY,"Night {night}. They come out of the dark, group after group.",Nacht {night}. Ze komen groep na groep uit het donker.
+ALERT_WALKERS,Walkers,Lopers
+ALERT_BREACH_TITLE,Wall breached,Muur doorbroken
+ALERT_BREACH_BODY,Grid {x}-{y}. The dead are through the line.,Vak {x}-{y}. De doden zijn door de linie.
+ALERT_SHOW,Show,Toon
+ALERT_LOST_TITLE,{name} destroyed,{name} vernietigd
+ALERT_LOST_BODY,Grid {x}-{y}.,Vak {x}-{y}.
+ALERT_NO_AMMO_TITLE,Out of ammo,Munitie op
+ALERT_NO_AMMO_BODY,MG towers have stopped firing.,De MG-torens vuren niet meer.
+ALERT_NO_FUEL_TITLE,Out of fuel,Brandstof op
+ALERT_NO_FUEL_BODY,Generators are down. No searchlights; gates work by hand only.,De generatoren liggen stil. Geen zoeklichten; poorten alleen met de hand.
+ALERT_NIGHT_TITLE_ONE,Horde of 1 walker inbound,Horde van 1 loper op komst
+HUD_WALKERS_UNIT_ONE,walker,loper
+ERR_CP_NO_DEMOLISH,The command post can't be demolished.,De commandopost kun je niet slopen.
+GAMEOVER_NIGHTS,Nights survived,Nachten overleefd

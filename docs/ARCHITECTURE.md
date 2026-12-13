@@ -1,0 +1,273 @@
+# Dead Perimeter: prototype architecture and C++ ↔ UI contract
+
+Scope: roadmap step 2 (GDD §13). Camera, generated terrain grid, wall drawing + gate,
+one MG nest type, power line + diesel generator, a night horde on a flow field, noise meter.
+
+## Layout
+
+| Path | Owner | What |
+|---|---|---|
+| `src/core/` | C++ | Pure C++17 simulation. **No Godot headers.** Unit-tested in `tests/core/`. |
+| `src/godot/` | C++ | GDExtension bindings: `DPWorld` node, rendering of the world, `register_types.cpp`. |
+| `tests/core/` | C++ | doctest unit tests (`scons core_tests`). |
+| `game/` | Godot | The Godot project (`game/project.godot`). |
+| `game/bin/` | build | Compiled library + `deadperimeter.gdextension`. |
+| `game/scenes/` | UI | `main_menu.tscn`, `game.tscn` (root of a match). |
+| `game/scripts/` | UI | GDScript glue: camera rig, input/build tools, HUD logic. |
+| `game/ui/` | UI | Theme (`theme.tres`, built from `brand/tokens.json`), HUD scenes, Info screen. |
+| `game/i18n/` | UI | `strings.csv` (keys, `en`, `nl`). No hardcoded UI strings. |
+| `game/fonts/` | UI | Barlow, Barlow Condensed, Big Shoulders Stencil (OFL, woff2). |
+
+Gameplay rules live in C++. GDScript only does camera, input, HUD and menus.
+
+## Units and coordinates
+
+- Grid cell = **2 m**. Prototype map = **256 × 256 cells** (512 m). Cell `(x, y)` maps to world
+  `Vector3(x*2+1, height, y*2+1)` (cell centre). World Y is up. Grid y = world Z.
+- Time: one in-game day = 720 real seconds at ×1. Day phase 06:00–20:00 (480 s), night 20:00–06:00 (240 s).
+  A new game starts on day 1 at 08:00. The UI only reads `clock` from `get_state()`.
+
+## `DPWorld` (Node3D, C++) — the only object the UI talks to
+
+`game.tscn` contains one `DPWorld` named `World`. It creates its own children
+(terrain mesh, walls, structures, zombie MultiMesh, tracers, lights, sun/environment).
+
+### Methods
+
+| Method | Returns | Notes |
+|---|---|---|
+| `new_game(seed: int)` | void | Generates terrain, resets everything. Gives starting stock. |
+| `world_to_cell(pos: Vector3)` | `Vector2i` | `(-1,-1)` if off-map. |
+| `cell_to_world(cell: Vector2i)` | `Vector3` | Cell centre on the terrain surface. |
+| `get_map_size()` | `Vector2i` | In cells. |
+| `get_cell_info(cell: Vector2i)` | `Dictionary` | `{terrain: "grass"/"forest"/"water"/"road"/"house", buildable: bool, structure: String ("" / "wall" / "gate" / "mg_nest" / "generator" / "pole"), hp: float, max_hp: float, powered: bool}` |
+| `preview_wall_line(from: Vector2i, to: Vector2i)` | `Dictionary` | `{cells: PackedVector2Array, cost: int, valid: bool}`. Line snaps to straight or 45°. |
+| `build_wall_line(from: Vector2i, to: Vector2i)` | `int` | Cells actually built (0 if not affordable / invalid). |
+| `can_place(kind: String, cell: Vector2i, rotation: int)` | `Dictionary` | `{valid: bool, cost: int, reason: String}`; `reason` is an i18n key (e.g. `ERR_NOT_BUILDABLE`, `ERR_NO_MATERIALS`, `ERR_GATE_NEEDS_WALL`). |
+| `place(kind: String, cell: Vector2i, rotation: int)` | `bool` | kinds: `"gate"` (replaces a wall cell, opens along the wall), `"mg_nest"`, `"generator"`, `"pole"`. Rotation 0..7 in 45° steps; for `mg_nest` it is the centre of the 120° firing arc. |
+| `demolish(cell: Vector2i)` | `bool` | Refunds 50 %. |
+| `toggle_gate(cell: Vector2i)` | `bool` | Returns new state (true = open). |
+| `set_gate_auto(enabled: bool)` | void | Auto-close at dusk / when the dead are within 30 m. Default on. |
+| `set_auto_repair(enabled: bool)` | void | Automatic repair of damaged structures. Default on. See "Contract changes (auto repair)". |
+| `get_power_links()` | `Array` | `[{from: Vector3, to: Vector3, powered: bool}]` for the power overlay. |
+| `get_mg_arc(cell: Vector2i)` | `Dictionary` | `{origin: Vector3, yaw_center: float, half_arc: float, range: float}` for drawing the arc preview. Also valid for a hypothetical placement: `get_mg_arc_preview(cell, rotation)`. |
+| `set_time_scale(scale: float)` | void | 0 = pause, 1, 2, 3. Build actions work while paused. |
+| `skip_to_night()` | void | Debug/dev helper, also on F9. |
+| `get_state()` | `Dictionary` | Polled by the HUD ~10×/s, see below. |
+
+### `get_state()` keys
+
+```
+day: int                 # 1-based
+clock: String            # "21:40"
+is_night: bool
+phase_progress: float    # 0..1 through current day or night
+time_scale: float
+noise: float             # Noise Level 0..100
+noise_sources: Array     # [{kind: "generator"/"mg_nest"/..., amount: float}]
+next_horde_estimate: int # predicted size of the coming night horde
+zombies_alive: int
+zombies_killed: int      # this game
+materials: int
+fuel: float              # litres
+ammo: int                # rounds
+power_produced: float    # kW
+power_demand: float      # kW
+battery: float           # 0 in prototype
+walls_breached: int      # wall cells destroyed this night
+repairing: int           # cells being auto-repaired (see "Contract changes (auto repair)")
+game_over: bool
+```
+
+### Signals
+
+| Signal | When |
+|---|---|
+| `day_started(day: int)` | Dawn. |
+| `night_started(night: int, horde_size: int)` | Dusk; horde spawns from map edges. |
+| `wall_breached(cell: Vector2i)` | A wall/gate cell is destroyed. |
+| `structure_destroyed(kind: String, cell: Vector2i)` | Any structure lost. |
+| `out_of_ammo()` / `out_of_fuel()` | Once when stock hits 0. |
+| `game_over(reason_key: String)` | The dead reach the generator/command post. `reason_key` is an i18n key. |
+
+## Gameplay rules (prototype numbers, tune later)
+
+- **Start stock:** 600 materials, 400 L fuel, 3000 rounds. Command post (2×2 cells, cannot be built over)
+  placed at the most open buildable spot near the map centre; camera starts there. Losing it = game over.
+- **Costs:** wall 5/cell (tier 1 crowd barrier + barbed wire, 100 HP), gate 20 (150 HP), MG nest 80,
+  generator 60, pole 4.
+- **MG nest:** range 40 m, 120° arc around its rotation, turret yaws at 90°/s and only fires when
+  the barrel is within 3° of the target. 10 rounds/s, tracer every 3rd round **along the barrel
+  direction**. Hit chance 35 % (×2 at night if powered: searchlight). Each hit 34 damage
+  (zombie 100 HP). Needs ammo; works without power but without the searchlight. Noise while firing.
+- **Power:** generator produces 20 kW, burns 4 L/in-game-hour while there is demand, emits high
+  constant noise when running. Pole reach 12 m (6 cells); a consumer/pole is connected if within
+  reach of a connected pole or the generator. Consumers: MG nest searchlight 2 kW (night only),
+  gate motor 1 kW (gate only opens/closes automatically when powered; manual toggle always works).
+- **Noise Level (0–100):** sum of active sources, smoothed (rises fast, decays ~5/in-game-hour).
+  Generator running 30, MG firing 25 each (decays fast), construction 10 (day only, brief).
+  `horde_size = round((10 + 1.2*noise) * (1 + 0.35*(night-1)))`, minimum 8.
+  By day: a few wanderers (2–6) drift in.
+- **The dead:** 100 HP, shamble 1.1 m/s, jog 2.4 m/s within 25 m of a noise source or lit target.
+  Cannot enter water. Follow a **flow field** (Dijkstra over the grid) towards the loudest source
+  (generator/command post/firing MG); walls are passable at high cost (cost ~ wall HP), so the
+  horde chooses the weakest section. A zombie whose next cell is a wall/gate attacks it
+  (5 HP/s each). Separation via spatial hash so they pile up instead of overlapping.
+- **Flow field** recomputed only when walls/targets change (dirty flag), not per frame.
+
+## Rendering (C++ side)
+
+- Terrain: one `ArrayMesh` with vertex colours (grass/forest/road/water/sand), gentle hills
+  from seeded value noise; rivers carved as water cells; trees as a `MultiMeshInstance3D`;
+  a few houses as boxes. Day/night: `DirectionalLight3D` + `WorldEnvironment` animated by the clock
+  (night ambient `#2A3A63`, see `brand/tokens.json` → `color.world`).
+- Zombies: one `MultiMeshInstance3D` (capsule mesh, per-instance colour variation), transforms
+  written in one buffer per frame (`multimesh.buffer`), not per-instance calls.
+- MG nest: sandbag ring + rotating turret with a visible barrel; muzzle flash `OmniLight3D`
+  `#FFE7A3`; tracers as short stretched quads along the barrel; searchlight `SpotLight3D`
+  `#FFB45A` at night when powered.
+- Generator: box with exhaust; black smoke particles while running.
+- Walls: crowd-barrier boxes + wire; damaged sections tint towards `#F2664D`, destroyed = rubble.
+
+## Versioning
+
+`VERSION` at repo root (`0.2.0-proto`). `DPWorld` exposes static `get_version()`
+(compiled in from `VERSION`); the Info screen shows it. Update check / channel switch is step 4;
+the Info screen shows the buttons disabled with a "coming in a later build" note.
+
+## Contract changes (C++ side, prototype step 2)
+
+Small deviations/clarifications made while implementing `DPWorld`. UI code can rely on these.
+
+- **Yaw convention:** all yaws (`get_mg_arc*().yaw_center`) use Godot's `rotation.y` convention, forward = -Z:
+  direction = `Vector3(-sin(yaw), 0, -cos(yaw))`. `rotation` index 0..7 = 45° steps, 0 = north (-Z),
+  clockwise seen from above (2 = east/+X, 4 = south/+Z, 6 = west/-X). `half_arc` is in radians.
+- **Night horde spawn:** on a ring 90–140 m from the command post (2–3 groups), not at the map edge:
+  at 1.1 m/s a horde from the edge of a 512 m map would arrive after dawn. Day wanderers still come from map edges.
+- **`get_cell_info`:** `structure` can also be `"command_post"`. River banks (internal "sand") report `terrain: "grass"`.
+  `powered` is true for a running generator.
+- **Reason keys** (`can_place`): besides `ERR_NOT_BUILDABLE`, `ERR_NO_MATERIALS`, `ERR_GATE_NEEDS_WALL` also
+  `ERR_OCCUPIED`, `ERR_OFF_MAP`, `ERR_UNKNOWN_KIND`, `ERR_GAME_OVER`.
+  **`game_over` reason keys:** `GAME_OVER_OVERRUN` (the dead reach the generator/command post),
+  `GAME_OVER_COMMAND_POST_LOST`.
+- **`preview_wall_line`:** existing wall/gate cells on the line are skipped (free); `valid` is false when not affordable.
+- **`get_mg_arc(cell)`** returns `{}` when the cell holds no MG nest.
+- **Numbers not in the table:** MG nest 200 HP, generator 150 HP, pole 40 HP, command post 500 HP. A new gate starts
+  closed. A generator only runs (noise, fuel) when it has fuel **and** connected demand; without demand it is silent.
+  Power links: generator/pole pairs within 12 m plus each consumer to its nearest pole/generator.
+- **Dev helper:** `debug_advance(seconds: float)` runs the simulation immediately (used by `game/dev/smoke_test.gd`).
+
+## Contract changes (C++ side, balance + performance pass)
+
+Prototype numbers requested by ProjectPiet; these replace the values in "Gameplay rules" above where they differ.
+
+- **Game over only when the command post is destroyed** (500 HP). The dead attack the generator and the command
+  post like any wall (they no longer end the game on contact). A destroyed generator is a normal
+  `structure_destroyed("generator", cell)`. `game_over` is now only emitted with `GAME_OVER_COMMAND_POST_LOST`;
+  **`GAME_OVER_OVERRUN` is no longer emitted** (the key can stay in `strings.csv`, it is unused).
+- **Zombie damage:** 1.5 HP/s per attacking zombie (was 5) against walls, gates, MG nests, generators and the
+  command post. Wall tier 1 stays 100 HP.
+- **MG hit chance:** 25 % (was 35 %), still ×2 at night with a powered searchlight.
+- **Night horde:** 4–6 groups on an arc of 160° around the command post (random direction), each group
+  90–140 m out. The groups are released one after another over 45 s from dusk, so `zombies_alive` grows during
+  the first minute of the night and the dead arrive over roughly 60–110 s (measured first-to-last arrival within
+  30 m of the command post, seeds 1–10: 59–109 s). `night_started(night, horde_size)` still reports the full size.
+- **Flow field and wall HP:** the path cost of a wall/gate/MG nest uses its HP rounded up to a quarter of max HP
+  (4 bands), so the horde re-plans when a section drops a band, not on every hit (rebuilds still batched ≤ 3 s).
+- **Fuel load sharing:** the grid burns 4 L/in-game-hour per generator *needed* for the demand
+  (`ceil(demand / 20 kW)`), not per connected generator. One generator still burns 4 L/h whenever there is demand.
+- **`get_state().power_produced`** = generator capacity online: 20 kW per connected generator while there is
+  fuel (was: power used). `power_demand` is still the draw.
+- **`get_cell_info`** adds `open: bool` (true for a gate whose commanded state is open; flips to false when
+  auto-close shuts it).
+- **New method `get_command_post_cell() -> Vector2i`**: top-left cell of the 2×2 command post (`(-1,-1)` before
+  `new_game`).
+- **Pole lamps:** at most 16 pole `OmniLight3D`s are lit at once, no shadows, range 9 m, distance fade from 90 m.
+  Idle MG muzzle lights are hidden instead of energy 0.
+- **Dev helpers** (for `game/dev/`, not for UI): `debug_spawn_zombies(count, min_radius, max_radius) -> int`,
+  `debug_render_stats() -> Dictionary`.
+- **Dev helpers are debug-build only** (SecPiet): `debug_advance`, `debug_spawn_zombies` and `debug_render_stats`
+  are bound only when `DEBUG_ENABLED` (editor, `template_debug`); a release export does not have them, so check
+  `has_method()` from any script that might run there. `debug_advance` runs at most 720 game seconds per call,
+  `debug_spawn_zombies` at most 20 000 per call (radii clamped to 0–400 m). `game/tools/` is excluded from the
+  export like `dev/` and `scripts/dev/`.
+- **Hostile input** (SecPiet): every cell, rotation and kind argument is safe for any value. Rotations are taken
+  modulo 8 everywhere; `set_time_scale(NaN)` pauses; `Game::step()` runs at most one day/night cycle per call.
+
+## Contract changes (UI round 2: MG rotation, command post HP, world look)
+
+- **New method `rotate_structure(cell: Vector2i, rotation: int) -> bool`**: MG nest only (false for any other
+  cell), free. Sets the centre of the 120° arc to `rotation` (0..7, same convention as `place`); the turret drops
+  its target and, if the barrel is outside the new arc, slews back into it at 90°/s without firing before it
+  re-aims. The UI binds it to a Rotate button and R (Shift+R back) while an MG nest is selected.
+- **Command post HP 1500** (was 500), so a single breach is no longer the end of the game.
+- **World look (dp_world_render.cpp):** AgX tonemapper, warmer sun and cooler, lower day ambient; night uses a
+  blue moon key (energy 0.42) plus the `#2A3A63` ambient at 1.25, so walls and structures read as silhouettes;
+  walkers get a faint cold emission (night only) and rim; command post lamp range 26 m. Generator smoke is soft
+  textured puffs (procedural texture) that grow, thin out and drift. Sun and moon directions blend with the
+  daylight factor, so dusk never goes black. Compatibility renderer ignores SSAO, glow and colour adjustments:
+  Forward+ will look somewhat richer.
+
+## Contract changes (auto repair)
+
+GDD §5: "Repair is automatic by assigned builders, using materials from storage." Prototype version
+(no builder units yet; numbers in `src/core/game.h`, `REPAIR_*`):
+
+- **Who:** any damaged structure (wall, gate, MG nest, generator, pole, command post) whose cell has **no
+  zombie within 15 m**. Destroyed cells (rubble) are **never** auto-rebuilt; the player builds them again.
+- **Rate:** 10 HP/s per cell, at most **4 cells at once**, nearest the command post first. Targets are re-picked
+  every 0.5 s (zombie check included), so a cell may get up to 0.5 s of repair after a zombie comes close.
+- **Cost:** 5 materials per 100 HP restored (same rate for every kind), rounded up per cell: a repair run is
+  charged as the rounded-up total crosses each whole material, so a finished cell has paid
+  `ceil(hp_restored * 0.05)`. When the next material cannot be paid the cell stops (no HP without materials).
+  A run interrupted by zombies keeps its tally and continues later.
+- **Noise:** while repairing by day the existing construction source is kept at 30 % (3 noise); silent at night.
+- **Flow field:** a repair that lifts a wall/gate/MG nest into a higher HP band dirties the field the same way
+  damage does (batched rebuild).
+- **New method `set_auto_repair(enabled: bool)`**, default on; `new_game` turns it back on.
+- **`get_state()` adds `repairing: int`**: cells repaired in the last simulation step (0..4).
+- **Render:** repairs bump `walls_hp_version`, so the existing in-place wall recolour returns repaired walls to
+  their normal tint. No new visuals.
+- **UI:** build bar head has an "Auto repair" toggle (on by default, reset on new game) and a "Repairing N"
+  caption that shows only while `repairing > 0`. Keys: `HUD_AUTO_REPAIR`, `HUD_AUTO_REPAIR_TOOLTIP`,
+  `HUD_REPAIRING`.
+
+## Contract changes (UI round 3: MG tower, walkers, effects, playtest fixes)
+
+- **MG nest becomes the "MG tower"** (UI name only; the kind string stays `"mg_nest"`). A free-standing tower
+  puts its deck at 3.4 m (turret pivot 3.95 m, barrel axis 4.1 m, gun pitched 0.12 rad nose-down), so the muzzle
+  is well above the 1.25 m walls and tracers visibly cross over them.
+- **Wall-mounted MG:** `can_place("mg_nest", cell)` now also accepts a cell that holds a **wall** (any other
+  occupied cell still gives `ERR_OCCUPIED`). `place` absorbs the wall: the MG gets `on_wall = true`,
+  `max_hp = 200 + 100` and `hp = 200 + the wall's current hp`; it keeps blocking the cell (MG cells were already
+  blocking in the flow field) and wall panels stay drawn through it. Lower stand: deck 1.9 m, barrel 2.6 m.
+  Losing it counts as a **breach** (rubble, `walls_breached`, `wall_breached` signal) and also emits
+  `structure_destroyed("mg_nest", cell)`. `demolish` refunds half the MG cost and **leaves the wall** (new, full
+  HP). `preview_wall_line` treats an on-wall MG as walled (free). Gate placement counts it as wall when choosing
+  the gate direction.
+- **`get_cell_info()` adds `on_wall: bool`** (MG towers only). `get_mg_arc*().origin` height follows the mount
+  (barrel 4.1 m or 2.6 m; the preview uses the wall height when the hovered cell is a wall).
+- **`get_state()` adds `horde_remaining: int`**: walkers still to beat tonight, alive plus horde groups not yet
+  released (`zombies_alive` alone under-counted at night start). The HUD "Walkers left tonight" uses it.
+- **Power cable attach point** for MG towers is a junction box on the south-east leg just under the deck.
+- **Render (dp_world_render.cpp):**
+  - Walkers: procedural low-poly humanoid `ArrayMesh` (**120 triangles**; head, hunched torso, hips, two legs
+    with boots, arms reaching forward with hands), animated in a vertex shader from `INSTANCE_CUSTOM` =
+    (walk phase, attacking, seed, jog): leg swing about the hip, arm bob plus attack flail, body roll, lopsided
+    tilt and bob; jog widens the stride. Clothes from the instance colour, skin from the seed. **Walkers no longer
+    cast shadows** (was the biggest primitive cost at 2,000). `MMBatch` gained optional custom data (stride 20).
+  - Tracers start at the barrel tip on their first frame (drawn before they advance), run down to chest height
+    at the hit distance, 7 m streak, 170 m/s visual speed, additive `#FFE7A3` with a hot head fading to the tail.
+  - Muzzle flash: two crossed streak quads plus a front star quad, additive shader; random roll, size and length
+    per round, plus the existing light (energy varies per round).
+  - Searchlight: on a bracket beside the gun, aimed at the ground ~20 m ahead (no longer at our own wall), range
+    62 m, energy 16, plus a soft additive beam cone (28 m, view-angle and length falloff).
+  - Generator smoke: near-black (GDD hard rule), denser and bigger, fog disabled on the smoke material.
+  - Lighting: moon less saturated (`0.70, 0.77, 0.92`) and night ambient lifted towards neutral (fixes black
+    roofs and purple-blue ground blotches). Sun: 4 blended PSSM splits over 130 m, angular size 0.6 (PCSS in
+    Forward+), blur 1.6. Project: directional shadow atlas 8192, soft shadow filter quality "high".
+  - A dark ground skirt beyond the map edge (no grey void at the border); the camera clamp is also inset by part
+    of the visible half-width at the current zoom.
+- **UI:** "MG tower"/"MG-toren"; singular forms (`*_ONE` keys, chosen when `n == 1`); alerts store their keys and
+  arguments and re-translate on a language switch; game over counts **nights survived** (`day - 1`); the command
+  post shows "The command post can't be demolished." (`ERR_CP_NO_DEMOLISH`).

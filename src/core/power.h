@@ -1,0 +1,30 @@
+// Power network: generators and poles carry power; consumers connect to a nearby pole/generator.
+#pragma once
+
+#include <vector>
+
+namespace dp {
+
+constexpr float POLE_REACH = 12.0f; // metres
+
+enum class PowerRole { Generator, Pole, Consumer };
+
+struct PowerNode {
+	float x = 0.0f, y = 0.0f;
+	PowerRole role = PowerRole::Pole;
+	bool source_active = true; // generator: has fuel
+	bool connected = false; // output
+	int parent = -1; // output: node this one connects through (for drawing links)
+};
+
+struct PowerLink {
+	int a = 0, b = 0;
+	bool powered = false;
+};
+
+// Marks nodes reachable from an active generator. Poles chain to poles/generators within reach;
+// consumers attach to the nearest connected pole or generator within reach.
+// Returns links for drawing (all pole/generator pairs within reach + consumer attachments).
+std::vector<PowerLink> compute_power(std::vector<PowerNode> &nodes, float reach = POLE_REACH);
+
+} // namespace dp

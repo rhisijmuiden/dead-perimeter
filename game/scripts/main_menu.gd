@@ -1,0 +1,122 @@
+extends Control
+## Title screen: logo + tagline, new game with an optional seed, language, info, quit.
+
+const T := preload("res://ui/tokens.gd")
+const Backdrop := preload("res://ui/menu_backdrop.gd")
+const InfoScene := preload("res://ui/info_screen.tscn")
+
+var _seed: LineEdit
+var _lang: HBoxContainer
+var _info: Control
+var _version: Label
+
+
+func _ready() -> void:
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(Backdrop.new())
+
+	var col := UIKit.vbox(0)
+	col.set_anchors_preset(Control.PRESET_LEFT_WIDE)
+	col.offset_left = 140
+	col.offset_right = 140 + 560
+	col.alignment = BoxContainer.ALIGNMENT_CENTER
+	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(col)
+
+	var logo := TextureRect.new()
+	logo.texture = load("res://ui/logo.svg")
+	logo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	logo.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT
+	logo.custom_minimum_size = Vector2(500, 195)
+	logo.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	col.add_child(logo)
+	var tagline := UIKit.label("TAGLINE", "Label", T.TEXT_MUTED)
+	tagline.add_theme_font_size_override(&"font_size", T.SIZE_LG)
+	col.add_child(UIKit.margin(tagline, 4, 22, 0, 56))
+
+	# New game block.
+	var start := UIKit.button("MENU_NEW_GAME", "ButtonPrimary")
+	start.add_theme_font_size_override(&"font_size", T.SIZE_LG)
+	start.custom_minimum_size = Vector2(380, 54)
+	start.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	start.pressed.connect(_start_game)
+	col.add_child(start)
+
+	col.add_child(UIKit.margin(UIKit.label("MENU_SEED", "HudCaption"), 0, 18, 0, 6))
+	var seed_row := UIKit.hbox(8)
+	_seed = LineEdit.new()
+	_seed.placeholder_text = "MENU_SEED_PLACEHOLDER"
+	_seed.custom_minimum_size = Vector2(330, 0)
+	_seed.max_length = 9
+	_seed.tooltip_text = "MENU_SEED_HINT"
+	_seed.text_changed.connect(_on_seed_changed)
+	_seed.text_submitted.connect(func(_t: String) -> void: _start_game())
+	seed_row.add_child(_seed)
+	var dice := UIKit.button("", "ButtonIcon", "dice")
+	dice.tooltip_text = "MENU_SEED_ROLL"
+	dice.custom_minimum_size = Vector2(42, 42)
+	dice.expand_icon = false
+	dice.pressed.connect(func() -> void: _seed.text = str(randi() % 1000000))
+	seed_row.add_child(dice)
+	col.add_child(seed_row)
+	var hint := UIKit.label("MENU_SEED_HINT", "BodyMuted")
+	col.add_child(UIKit.margin(hint, 0, 6, 0, 36))
+
+	for pair in [["MENU_INFO", _open_info], ["MENU_QUIT", func() -> void: get_tree().quit()]]:
+		var b := UIKit.button(pair[0], "ButtonMenu")
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.custom_minimum_size = Vector2(380, 0)
+		b.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+		b.pressed.connect(pair[1])
+		# Pull the flat menu buttons left so their text lines up with the column edge;
+		# the hover bar then sits in the gutter.
+		col.add_child(UIKit.margin(b, -T.SPACE_5, 0, 0, 0))
+
+	var lang_row := UIKit.hbox(14)
+	var lang_label := UIKit.label("MENU_LANGUAGE", "HudCaption")
+	lang_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	lang_row.add_child(lang_label)
+	_lang = UIKit.segmented([["en", "LANG_EN"], ["nl", "LANG_NL"]], Settings.locale,
+			func(v: String) -> void: Settings.set_locale(v))
+	lang_row.add_child(_lang)
+	col.add_child(UIKit.margin(lang_row, 0, 28, 0, 0))
+
+	_version = UIKit.value_label("HudCaption")
+	_version.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	_version.position = Vector2(140, -48)
+	_version.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_version.offset_top = -48
+	_version.offset_bottom = -32
+	add_child(_version)
+
+	_info = InfoScene.instantiate()
+	add_child(_info)
+	Settings.locale_changed.connect(func(_l: String) -> void: _refresh())
+	_refresh()
+	start.grab_focus.call_deferred()
+
+
+func _refresh() -> void:
+	UIKit.set_segmented(_lang, Settings.locale)
+	_version.text = tr("MENU_BUILD").format({"v": preload("res://ui/info_screen.gd").version_string()})
+
+
+func _on_seed_changed(t: String) -> void:
+	# Digits only; keep the caret where it was.
+	var clean := ""
+	for ch in t:
+		if ch >= "0" and ch <= "9":
+			clean += ch
+	if clean != t:
+		var caret := _seed.caret_column
+		_seed.text = clean
+		_seed.caret_column = mini(caret, clean.length())
+
+
+func _open_info() -> void:
+	_info.open()
+
+
+func _start_game() -> void:
+	Settings.pending_seed = int(_seed.text) if _seed.text != "" else -1
+	get_tree().change_scene_to_file("res://scenes/game.tscn")
