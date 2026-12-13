@@ -1576,10 +1576,19 @@ void DPWorld::update_structures(float real_dt) {
 			}
 			case dp::Kind::Windmill: {
 				// Rotor faces into the wind (upwind = wind_dir + PI) and spins with the wind speed.
-				v.head->set_rotation(Vector3(0, dp::wrap_angle(game_.wind_dir() + dp::PI), 0));
+				// Node calls only when something moved (wind direction drifts slowly; a calm or paused
+				// rotor stands still).
+				const float head_yaw = dp::wrap_angle(game_.wind_dir() + dp::PI);
+				if (std::fabs(dp::wrap_angle(head_yaw - v.head_yaw)) > 0.002f) {
+					v.head_yaw = head_yaw;
+					v.head->set_rotation(Vector3(0, head_yaw, 0));
+				}
 				const float w = game_.wind();
-				v.spin = std::fmod(v.spin + real_dt * static_cast<float>(time_scale_) * (w > 0.04f ? 1.0f + 7.0f * w : 0.0f), 2.0f * dp::PI);
-				v.rotor->set_rotation(Vector3(0, 0, v.spin));
+				const float dspin = real_dt * static_cast<float>(time_scale_) * (w > 0.04f ? 1.0f + 7.0f * w : 0.0f);
+				if (dspin > 0.0f) {
+					v.spin = std::fmod(v.spin + dspin, 2.0f * dp::PI);
+					v.rotor->set_rotation(Vector3(0, 0, v.spin));
+				}
 				// Aviation-red light at night, slow blink.
 				const bool on = night && std::fmod(anim_time_, 2.0f) < 1.2f;
 				if (v.beacon->is_visible() != on) {
@@ -1609,7 +1618,9 @@ void DPWorld::update_structures(float real_dt) {
 				break;
 			}
 			case dp::Kind::CommandPost:
-				v.lamp->set_visible(night);
+				if (v.lamp->is_visible() != night) {
+					v.lamp->set_visible(night);
+				}
 				break;
 			default:
 				break;

@@ -302,8 +302,6 @@ Dictionary DPWorld::get_cell_info(const Vector2i &cell) const {
 	}
 	d["jobs"] = 0;
 	d["jobs_filled"] = 0;
-	d["production"] = 0.0;
-	d["stored"] = 0.0;
 	d["terrain"] = String(dp::terrain_name(game_.terrain.at(c.x, c.y)));
 	d["buildable"] = game_.cell_buildable(c);
 	const dp::Structure *s = game_.structure_at(c);
@@ -314,11 +312,23 @@ Dictionary DPWorld::get_cell_info(const Vector2i &cell) const {
 	d["open"] = s && s->kind == dp::Kind::Gate && s->gate_open; // commanded state (auto-close flips it)
 	d["on_wall"] = s && s->kind == dp::Kind::MgNest && s->on_wall;
 	if (s) {
-		// Step 3a: job slots, current production per in-game hour (windmill: kW) and stock held.
+		// Step 3a: job slots; `production` (per in-game hour, windmill/generator: kW) and `stored` only
+		// for the kinds where they mean something.
 		const dp::KindInfo ki = dp::kind_info(s->kind);
 		d["jobs"] = ki.jobs;
 		d["jobs_filled"] = s->jobs_filled;
-		d["production"] = static_cast<double>(s->production);
+		switch (s->kind) {
+			case dp::Kind::Field:
+			case dp::Kind::Farmhouse:
+			case dp::Kind::HandPump:
+			case dp::Kind::WaterPump:
+			case dp::Kind::Windmill:
+			case dp::Kind::Generator:
+				d["production"] = static_cast<double>(s->production);
+				break;
+			default:
+				break;
+		}
 		d["origin"] = to_v2i(s->cell());
 		d["size"] = Vector2i(s->w, s->h);
 		switch (s->kind) {
@@ -540,7 +550,7 @@ Dictionary DPWorld::get_state() const {
 	Dictionary wsrc;
 	wsrc["kind"] = "windmill";
 	wsrc["count"] = windmills;
-	wsrc["kw"] = static_cast<double>(game_.wind_kw());
+	wsrc["kw"] = static_cast<double>(game_.wind_generated_kw()); // what the wind gives, not the draw
 	src.push_back(wsrc);
 	Dictionary gsrc;
 	gsrc["kind"] = "generator";

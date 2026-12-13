@@ -238,6 +238,17 @@ func _economy(w: Node3D) -> void:
 	_check(absf(mill["production"] - 8.0 * pow(st["wind"], 1.5)) < 0.05, "windmill output = 8 kW x wind^1.5")
 	_check(st["battery_capacity"] == 40.0 and st["battery"] >= 0.0 and st["battery"] <= 40.0, "battery in range")
 	_check(st["generators_running"] == 0 or st["power_demand"] > mill["production"], "generator idle while wind covers the demand")
+	# power_sources: the windmill entry reports what the wind generates, not what is drawn.
+	var wind_src: Dictionary = st["power_sources"][0]
+	_check(wind_src["kind"] == "windmill" and absf(wind_src["kw"] - mill["production"]) < 0.05,
+		"power_sources windmill kw = generated (%s vs %s)" % [wind_src["kw"], mill["production"]])
+	# get_cell_info: production/stored only where they mean something.
+	var mg_info: Dictionary = w.get_cell_info(mg)
+	_check(not mg_info.has("production") and not mg_info.has("stored"), "MG tower has no production/stored %s" % mg_info)
+	var wh_now: Dictionary = w.get_cell_info(strip)
+	_check(wh_now.has("stored") and not wh_now.has("production"), "warehouse has stored, no production")
+	_check(bat.has("stored") and not bat.has("production"), "battery has stored, no production")
+	_check(mill.has("production") and not mill.has("stored"), "windmill has production, no stored")
 
 	# MG tower only fires when manned: defence last -> nobody left for the tower.
 	w.set_job_priority(PackedStringArray(["water", "food", "repair", "defence"]))

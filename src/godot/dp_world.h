@@ -142,6 +142,7 @@ private:
 		Node3D *head = nullptr; // windmill: nacelle, faces the wind
 		Node3D *rotor = nullptr; // windmill: blades, spin with the wind
 		float spin = 0.0f; // windmill: rotor angle
+		float head_yaw = 1e9f; // windmill: nacelle yaw last written
 		OmniLight3D *beacon = nullptr; // windmill: aviation light (night)
 		MeshInstance3D *beacon_mesh = nullptr;
 		Ref<StandardMaterial3D> led_mat; // battery status LED
