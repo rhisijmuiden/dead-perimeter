@@ -36,6 +36,7 @@ This also explains where tanks come from: you don't build them, High Command del
 - Every new game generates a new map: hills, forests, fields, **rivers and lakes**, roads, villages with houses, farmsteads, **petrol stations**, and points of interest (coal plant, coal mine, military depot, hospital).
 - **You choose where to build your base.** There is no fixed start spot: you arrive by convoy and pick a location.
 - **The dead cannot swim.** Water is a natural wall. A river with one bridge makes that bridge your only entry point: build a defence line with a fence and a big gate at your end of the bridge. Hills slow the dead down and give towers extra range.
+- **Bridges as an emergency brake:** any bridge can be rigged with demolition charges (research) and **blown up** when a mega-horde heads for it; rebuilding costs materials and time, and it also cuts your own road. Late research adds a **lift / drawbridge** you can build or retrofit: raise it at night or when a horde approaches, lower it for convoys. Blowing a bridge is extremely loud.
 - **Buildings on the map** (houses, barns, petrol stations) can be scavenged, demolished for materials, or taken over and fortified.
 - **Capturable sites** (decided 2026-12-13): several per map, each overrun by the dead and cleared with a military operation. Each gives a lasting bonus once held:
   - **Coal plant + coal mine** (the biggest): massive power, massive noise
@@ -143,7 +144,7 @@ Towers are separate buildings with one clear function each, all upgradeable.
 | Searchlight tower | Lights up an area at night (needs power) |
 | Sniper tower | Long range, slow fire, picks off stragglers quietly (low noise) |
 | MG tower | Short range, high damage, loud |
-| Radio mast | Extends artillery and recon communication range, attracts survivors |
+| Radio mast | Extends artillery and recon communication range, attracts survivors. Doubles as the base **radio** (§11.3) |
 | Radar station | Scans an area: spots vehicles first; after research also **people and the dead**. Upgradeable to scan bigger areas. Needs power |
 | Siren tower | Deliberately makes noise to lure hordes away to a decoy point |
 
@@ -160,7 +161,7 @@ Long-range fire support for hordes that are spotted far from the base.
 
 ## 7. Units
 
-Basic units (armed survivors, soldiers) are trained from survivors at a barracks. Heavier units and all vehicles are **requisitioned from High Command** (§7.2) and delivered to your base. Units get orders by squad, not individually.
+Basic units (armed survivors, soldiers) are trained from survivors at a barracks. Heavier units and all vehicles are **requisitioned from High Command** (§7.5) and delivered to your base. Units get orders by squad, not individually.
 
 | Tier | Unit | Role |
 |---|---|---|
@@ -180,7 +181,7 @@ Orders: *Guard zone*, *Man wall section*, *Patrol route*, *Sortie to marker*, *R
 - If they are found they retreat; if they are cut off you can send a vehicle to extract them.
 - Later research: observation posts (fixed buildings outside the walls) and drones.
 
-### 7.3 Outposts
+### 7.2 Outposts
 
 Small forward bases anywhere on the map, built for **early warning**, not for fighting.
 
@@ -189,7 +190,7 @@ Small forward bases anywhere on the map, built for **early warning**, not for fi
 - Designed to be **quiet and camouflaged**: low noise, no searchlights, camo netting. A loud outpost becomes a horde magnet.
 - Outposts extend your vision and radar range, report hordes early, and give artillery spotting far from the main base. They can be upgraded (bigger radar, more panels) and abandoned (pack up and drive back).
 
-### 7.4 Air wing
+### 7.3 Air wing
 
 - **Helipads** hold one helicopter each; you build as many as you have room for, with a **hangar** for repair and rearming. Realistic limits: a few pads, not forty Apaches.
 - Choose per pad what you requisition: **attack helicopter** (Apache-style, horde thinning), **scout helicopter** (fast vision, can lead hordes away with its noise), **transport helicopter** (troops, outpost kits, rescues).
@@ -198,12 +199,12 @@ Small forward bases anywhere on the map, built for **early warning**, not for fi
 - **Jet airstrikes** can be called in from High Command for very large hordes (bombing runs, CP cost, cooldown). Extremely loud.
 - **Your own air base:** late game, if you have secured enough flat terrain, you can build a runway, control tower and hangars. That lets you station a small number of jets and call strikes faster and cheaper.
 
-### 7.5 Vehicles and garages
+### 7.4 Vehicles and garages
 
 - **Garages** and **vehicle hangars** park and repair your vehicles (trucks, armoured cars, APCs, tanks). Each has a fixed number of bays, so your fleet size grows with what you build.
 - Vehicles outside a garage slowly lose condition and are exposed.
 
-### 7.2 High Command and requisitions
+### 7.5 High Command and requisitions
 
 - **Command Points (CP)** are earned by: killing the dead, surviving a night with walls intact, repelling a horde, rescuing survivors, capturing sites (coal plant, mine, depots), completing High Command objectives ("hold sector 4 for 3 nights").
 - **Command Rank** rises with total CP earned. Each rank unlocks more of the requisition catalogue, up to high-tech gear.
@@ -218,7 +219,7 @@ Small forward bases anywhere on the map, built for **early warning**, not for fi
 | 4 Colonel | Main battle tank, attack helicopter (needs helipad), recon drones |
 | 5 General | Armed drones, heavy artillery, airstrike (one-off, very loud) |
 
-- **Helicopters**: with a helipad you can order your own helicopters (§7.4).
+- **Helicopters**: with a helipad you can order your own helicopters (§7.3).
 - **Drones**: order them from High Command, or build a **Drone Operator Room** to build and fly your own. Drones scout wide areas, reveal roaming hordes, spot for artillery and (late) carry small munitions. No micromanagement: assign a drone to a patrol area and it reports.
 - **Pacing / no grinding:** CP rates are tuned so a new rank arrives every 3–5 nights at Standard. Settings can speed this up (§11.1).
 
@@ -243,7 +244,7 @@ Seven physical resources, kept deliberately small. All shown in the top bar.
 | **Fuel** | Petrol stations on the map, High Command deliveries, scavenging, small refinery (late) | Generators, vehicles, helicopters |
 | **Survivors** | Arrivals | Workforce, researchers and units |
 
-Plus two **progress currencies**, not stored in warehouses: **Command Points** (requisitions, §7.2) and **Research Points** (§10).
+Plus two **progress currencies**, not stored in warehouses: **Command Points** (requisitions, §7.5) and **Research Points** (§10).
 
 **Storage:** each resource has a cap set by storage buildings (warehouse, cold store for food, water tower, fuel tank, armoury for ammo). Excess is lost. Storage is a target: the dead don't care, but fire does.
 
@@ -286,13 +287,13 @@ Every wall, tower and upgrade comes from the research tree.
 Seven branches, ~8–10 nodes each, roughly three eras. Nodes are visible in advance so players can plan.
 
 **Construction**
-Crowd barriers + barbed wire (start) → Razor-wire coils → Wooden stake fence → Chain-link + razor wire → Tank traps and hedgehogs → Wooden fortress wall + walkways → Opening gates → Steel fencing → Concrete barriers → Reinforced concrete wall → Fire-resistant materials → Noise-dampening berms
+Crowd barriers + barbed wire (start) → Razor-wire coils → Wooden stake fence → Chain-link + razor wire → Tank traps and hedgehogs → Lift bridge / drawbridge → Wooden fortress wall + walkways → Opening gates → Steel fencing → Concrete barriers → Reinforced concrete wall → Fire-resistant materials → Noise-dampening berms
 
 **Defence**
 Rifle positions → Watchtower → MG nest / MG tower → Searchlight tower → Sniper tower → Heavy MG → Flamethrower bunker → Claymore fields → Autocannon emplacement → Siren tower
 
 **Recon & Artillery**
-Scouting → Recon teams (bivouac) → Mortar pit → Radio mast → Howitzer emplacement → Incendiary and smoke shells → Observation posts → Heavy artillery emplacement → Drone spotting
+Scouting → Recon teams (bivouac) → Demolition charges (bridges) → Mortar pit → Radio mast → Howitzer emplacement → Incendiary and smoke shells → Observation posts → Heavy artillery emplacement → Drone spotting
 
 **Military**
 Militia training → Barracks + soldiers → Armoury (auto resupply) → Radio room (requisitions) → Garage → Vehicle hangar → Drone Operator Room
@@ -334,6 +335,18 @@ Every setting can be changed on the *New Game* screen; presets (Relaxed, Standar
 | Map size and seed | Small / Medium / Large / Huge, seed field |
 | Ironman | One save, no reloading |
 - Save and load anywhere; autosave each dawn. Optional **Ironman** toggle at new game: one save, no reloading (decided 2026-12-13).
+
+### 11.2 Night report and replay
+
+Every dawn opens a short **night report** (skippable, always available from the log):
+- Kills, losses (named survivors who died), ammo and fuel used, damage to walls and buildings, CP and RP earned.
+- A **replay map**: a fast-forward top-down playback of the night showing the horde's routes, where walls were hit and **where they broke through**, plus a heatmap of pressure per wall section. One click jumps the camera to a weak spot so you can fix it.
+- Best defender of the night (tower, unit or survivor) for a bit of pride.
+
+### 11.3 Radio and photo mode
+
+- **Radio:** the radio mast lets you tune in. You hear High Command orders and objectives, other survivor groups calling for help, scraps of news from the outbreak and the occasional strange broadcast. Short voiced or text messages, used for atmosphere and **small story moments** (a rescue request, a warning about a horde, a reward for holding a sector). Never interrupts play; messages queue in a radio log.
+- **Photo mode:** pause the game, free camera, depth of field, time of day and weather sliders, hide HUD, filters in the house style, save screenshot. Made for the explosions and burning hordes.
 
 ## 12. Technology
 
