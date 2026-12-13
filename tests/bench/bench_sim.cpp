@@ -7,11 +7,16 @@
 //     base is "repaired" (structure HP back to max once it drops below 30 %) so the siege lasts
 //     the whole run and the numbers do not depend on balance tuning (game over, wall HP, DPS).
 //   - power network computation with 300 / 1,000 / 3,000 nodes on a pole grid.
+//   - economy: a bigger walled base by day with 40 survivors, 30 economy buildings (4 windmills,
+//     3 batteries, fields, farmhouses, pumps, tents, storage) and 2,000 walkers attacking it;
+//     plus the cost of a job re-assignment and of a build/demolish cycle (structure change:
+//     flow field + power + jobs + survivor paths).
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <string>
 #include <vector>
 
 #include "game.h"
@@ -166,6 +171,132 @@ void bench_steps(int n, float seconds) {
 			game_over_at >= 0 ? " (GAME OVER, stopped early)" : "");
 }
 
+
+// 30 economy buildings on a 4-cell lattice inside a 37x37 wall ring (1-cell lanes between them),
+// a gate, a generator and six MG nests; 40 survivors.
+void build_economy_base(Game &g) {
+	g.materials = 1000000;
+	const CellPos cp = g.command_post_cell();
+	const int r = 18;
+	const int x0 = cp.x - r, x1 = cp.x + r + 1, y0 = cp.y - r, y1 = cp.y + r + 1;
+	g.build_wall_line({ x0, y0 }, { x1, y0 });
+	g.build_wall_line({ x1, y0 }, { x1, y1 });
+	g.build_wall_line({ x1, y1 }, { x0, y1 });
+	g.build_wall_line({ x0, y1 }, { x0, y0 });
+	g.place("gate", { cp.x, y0 }, 0);
+	g.place("gate", { cp.x, y1 }, 0);
+	g.place("generator", { cp.x - 3, cp.y + 3 }, 0);
+	const int rot[6] = { 0, 1, 3, 4, 5, 7 };
+	const int ox[6] = { 0, 15, 15, 0, -15, -15 };
+	const int oy[6] = { -15, -10, 10, 15, 10, -10 };
+	for (int i = 0; i < 6; ++i) {
+		g.place("mg_nest", { cp.x + ox[i], cp.y + oy[i] }, rot[i]);
+	}
+	const char *kinds[30] = { "windmill", "windmill", "windmill", "windmill", "battery", "battery", "battery", "field",
+		"field", "field", "field", "field", "field", "farmhouse", "farmhouse", "farmhouse", "hand_pump", "hand_pump",
+		"hand_pump", "water_pump", "water_pump", "warehouse", "warehouse", "water_tower", "tent", "tent", "tent", "tent",
+		"tent", "tent" };
+	int placed = 0, slot = 0;
+	for (int k = 0; k < 30; ++k) {
+		for (; slot < 81; ++slot) {
+			const int i = slot % 9 - 4, j = slot / 9 - 4;
+			if (std::abs(i) <= 1 && std::abs(j) <= 1) {
+				continue; // keep the command post surroundings open
+			}
+			if (g.place(kinds[k], { cp.x + i * 4, cp.y + j * 4 }, 0)) {
+				++placed;
+				++slot;
+				break;
+			}
+		}
+	}
+	while (g.survivors.size() < 40) {
+		g.add_survivor();
+	}
+	g.ammo = 100000000;
+	g.fuel = 100000.0f;
+	g.food = 1000.0f;
+	g.water = 1000.0f;
+	if (placed != 30) {
+		std::printf("  (economy base: only %d of 30 buildings placed)\n", placed);
+	}
+}
+
+void bench_economy(int n, float seconds) {
+	Game g;
+	g.new_game(42);
+	build_economy_base(g);
+	g.clock.minutes = 9.0f * 60.0f; // by day: everyone at work, walking
+	g.step(1.0f / 30.0f);
+	Rng rng(n * 7919u + 3u);
+	spawn_ring(g, rng, n);
+	const int steps = static_cast<int>(seconds * 30.0f);
+	std::vector<double> times;
+	times.reserve(static_cast<size_t>(steps));
+	for (int s = 0; s < steps; ++s) {
+		const Clock::time_point t0 = Clock::now();
+		g.step(1.0f / 30.0f);
+		times.push_back(ms_since(t0));
+		g.events.clear();
+		g.shots.clear();
+		if (g.game_over) {
+			break;
+		}
+		spawn_ring(g, rng, n - g.horde.alive_count);
+		repair(g);
+	}
+	double sum = 0.0;
+	for (double t : times) {
+		sum += t;
+	}
+	int working = 0;
+	for (const Survivor &sv : g.survivors) {
+		working += sv.cat != JobCat::None ? 1 : 0;
+	}
+	std::printf("economy step %2zu surv %5d zom : mean %7.3f  p95 %7.3f  max %7.3f ms | steps %d, working %d, "
+				"battery %.1f kWh, flow rebuilds %u%s\n",
+			g.survivors.size(), n, sum / static_cast<double>(times.size()), percentile(times, 0.95), percentile(times, 1.0),
+			static_cast<int>(times.size()), working, g.battery_kwh(), g.flow_rebuilds, g.game_over ? " (GAME OVER)" : "");
+
+	if (n > 0) {
+		return; // the micro benchmarks below run once, on the walker-free base
+	}
+	// Job re-assignment (set_job_priority re-fills every slot).
+	const std::vector<std::string> a = { "food", "water", "defence", "repair" }, b = { "defence", "water", "food", "repair" };
+	const int reps = 2000;
+	Clock::time_point t0 = Clock::now();
+	for (int i = 0; i < reps; ++i) {
+		g.set_job_priority(i % 2 ? a : b);
+	}
+	std::printf("economy assign_jobs           : %8.4f ms (avg of %d)\n", ms_since(t0) / reps, reps);
+
+	// Structure change: place + demolish a pole, then one substep (flow field, power, jobs, paths).
+	const CellPos cp = g.command_post_cell();
+	const int creps = 40;
+	t0 = Clock::now();
+	for (int i = 0; i < creps; ++i) {
+		g.place("pole", { cp.x - 2, cp.y - 2 }, 0);
+		g.step(1.0f / 30.0f);
+		g.demolish({ cp.x - 2, cp.y - 2 });
+		g.step(1.0f / 30.0f);
+		g.events.clear();
+		g.shots.clear();
+	}
+	std::printf("economy build+demolish cycle  : %8.3f ms (avg of %d, 2 substeps each)\n", ms_since(t0) / creps, creps);
+	// BENCH_FRIENDLY_BEGIN (survivor distance field, rebuilt on structure changes only)
+	const int freps = 200;
+	const uint32_t r0 = g.friendly_rebuilds;
+	t0 = Clock::now();
+	for (int i = 0; i < freps; ++i) {
+		++g.structures_version; // pretend the layout changed
+		g.friendly_field();
+	}
+	const FlowField &ff = g.friendly_field();
+	std::printf("economy friendly field rebuild: %8.3f ms (avg of %u, %dx%d cells)\n", ms_since(t0) / freps,
+			g.friendly_rebuilds - r0, ff.width(), ff.height());
+	// BENCH_FRIENDLY_END
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -180,5 +311,7 @@ int main(int argc, char **argv) {
 	for (int n : counts) {
 		bench_steps(n, seconds);
 	}
+	bench_economy(0, seconds);
+	bench_economy(2000, seconds);
 	return 0;
 }

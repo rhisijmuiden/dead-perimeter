@@ -207,6 +207,8 @@ shader_type spatial;
 render_mode cull_back, specular_schlick_ggx;
 uniform float night = 0.0;
 uniform vec3 night_tint : source_color = vec3(0.56, 0.63, 0.72);
+// 1 = survivor: straight back, arms hanging and swinging, no lopsided shamble, living skin.
+uniform float upright = 0.0;
 varying vec3 v_col;
 
 mat3 rot_x(float a) { float c = cos(a), s = sin(a); return mat3(vec3(1.0, 0.0, 0.0), vec3(0.0, c, s), vec3(0.0, -s, c)); }
@@ -231,6 +233,7 @@ void vertex() {
 		float side = part < 3.5 ? 1.0 : -1.0;
 		float a = 0.10 * sin(phase + side * 1.4 + seed * 6.28) - side * st * 0.12 * jog
 			+ attack * 0.55 * sin(TIME * 8.0 + side * 1.9 + seed * 9.0);
+		a = mix(a, -1.3 + 0.35 * side * st, upright); // arms down, swinging with the stride
 		mat3 r = rot_x(a);
 		vec3 sh = vec3(0.0, 1.42, -0.06);
 		v = sh + r * (v - sh);
@@ -238,7 +241,7 @@ void vertex() {
 	}
 	// Whole body: lean in when attacking, roll onto the stance leg, lopsided tilt, bob.
 	float above = clamp((v.y - 0.85) / 0.9, 0.0, 1.0);
-	mat3 body = rot_z(st * 0.07 * above + (seed - 0.5) * 0.16 * above) * rot_x(-attack * 0.22 * above);
+	mat3 body = rot_z((st * 0.07 + (seed - 0.5) * 0.16) * above * (1.0 - upright)) * rot_x(-attack * 0.22 * above + upright * 0.28 * above);
 	if (part < 2.5 && part > 0.5) {
 		body = rot_z(st * 0.03);
 	}
@@ -249,6 +252,7 @@ void vertex() {
 	NORMAL = n;
 	// COLOR = vertex tint (trousers darker) * instance colour (clothes); skin gets its own pallor.
 	vec3 skin = mix(vec3(0.42, 0.46, 0.36), vec3(0.58, 0.57, 0.52), fract(seed * 7.13));
+	skin = mix(skin, mix(vec3(0.45, 0.32, 0.24), vec3(0.86, 0.68, 0.55), fract(seed * 7.13)), upright);
 	v_col = mix(COLOR.rgb, skin, UV.y);
 }
 
@@ -257,7 +261,7 @@ void fragment() {
 	ROUGHNESS = 0.85;
 	RIM = 0.6;
 	RIM_TINT = 0.3;
-	EMISSION = night_tint * night * (0.10 + 0.06 * UV.y);
+	EMISSION = night_tint * night * (0.10 + 0.06 * UV.y) * (1.0 - 0.6 * upright);
 }
 )";
 
@@ -639,6 +643,20 @@ void DPWorld::build_materials() {
 	m_zombie_ = shader_mat(WALKER_SHADER);
 	m_zombie_->set_shader_parameter("night", 0.0f);
 	m_zombie_->set_shader_parameter("night_tint", hex(0x8FA0B8));
+	// Survivors: same humanoid mesh and shader, upright pose and living skin.
+	m_survivor_ = shader_mat(WALKER_SHADER);
+	m_survivor_->set_shader_parameter("night", 0.0f);
+	m_survivor_->set_shader_parameter("night_tint", hex(0xFFD9A0));
+	m_survivor_->set_shader_parameter("upright", 1.0f);
+	// Step 3a building materials (house-style palette).
+	m_canvas_ = make_mat(hex(0x4A563C), 1.0f); // tent canvas
+	m_soil_ = make_mat(hex(0x4A3826), 1.0f); // tilled soil
+	m_tin_ = make_mat(hex(0x5F6A6E), 0.6f, 0.4f); // corrugated warehouse sheet
+	m_white_ = make_mat(hex(0xC9C6BC), 0.7f); // windmill blades, tank
+	m_red_light_ = make_mat(hex(0xFF3B2F), 0.4f);
+	m_red_light_->set_feature(BaseMaterial3D::FEATURE_EMISSION, true);
+	m_red_light_->set_emission(hex(0xFF3B2F));
+	m_red_light_->set_emission_energy_multiplier(3.0f);
 }
 
 void DPWorld::build_static_world() {
@@ -683,6 +701,8 @@ void DPWorld::build_static_world() {
 	// No shadows from walkers: 2,000 of them doubled the primitive count for little visual gain
 	// under a high camera; the night key light is too soft to sell them anyway.
 	zombies_.init(content_, walker_mesh_, true, false, 2048, true, true); // GDD target: 2,000 visible
+	survivors_mm_.init(content_, walker_mesh_, true, true, 64, true, true);
+	survivors_mm_.inst->set_material_override(m_survivor_);
 	walk_prev_.clear();
 	walk_rate_.clear();
 	tracers_mm_.double_buffer = true;
@@ -1042,16 +1062,13 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 	v.x = s.x;
 	v.y = s.y;
 	v.on_wall = s.on_wall;
+	v.rot = s.rotation;
 	if (s.kind == dp::Kind::Wall || s.kind == dp::Kind::None) {
 		return v; // walls are batched
 	}
 	Node3D *root = memnew(Node3D);
 	v.root = root;
-	dp::Vec2 c = dp::cell_center(s.x, s.y);
-	if (s.kind == dp::Kind::CommandPost) {
-		c.x += dp::CELL * 0.5f;
-		c.y += dp::CELL * 0.5f;
-	}
+	const dp::Vec2 c = s.center(); // footprint centre (multi-cell structures)
 	root->set_position(world_pos(c.x, c.y));
 	content_->add_child(root);
 
@@ -1251,6 +1268,177 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 			v.gate_hinge = hinge;
 			break;
 		}
+		// ------------------------------------------------ step 3a economy buildings
+		case dp::Kind::Field: {
+			const float W = static_cast<float>(s.w) * dp::CELL, H = static_cast<float>(s.h) * dp::CELL;
+			// On a slope a flat plate sank into the hill. Make it a raised bed instead: the top sits
+			// level with the highest corner of the footprint and the soil block reaches down past
+			// the lowest one, so its earth bank shows on the low side.
+			float lo = 1e9f, hi = -1e9f;
+			for (int cy = 0; cy <= s.h; ++cy) {
+				for (int cx = 0; cx <= s.w; ++cx) {
+					const float g = game_.terrain.corner(s.x + cx, s.y + cy);
+					lo = std::min(lo, g);
+					hi = std::max(hi, g);
+				}
+			}
+			const float base = root->get_position().y;
+			const float top = std::max(hi - base, 0.0f) + 0.07f;
+			const float bottom = std::min(lo - base, 0.0f) - 0.25f;
+			add_mesh(root, box(Vector3(W - 0.2f, top - bottom, H - 0.2f), m_soil_), Vector3(0, (top + bottom) * 0.5f, 0)); // tilled bed
+			Node3D *bed = memnew(Node3D);
+			bed->set_position(Vector3(0, top - 0.07f, 0));
+			root->add_child(bed);
+			root = bed; // crops and furrows sit on the bed top
+			// Crop rows across the field (direction follows the rotation); one own material so the
+			// colour can follow growth and trampling.
+			v.crop_mat = make_mat(hex(0x5E7A2E), 0.95f);
+			v.crops = memnew(Node3D);
+			v.crops->set_position(Vector3(0, 0.07f, 0));
+			root->add_child(v.crops);
+			const bool along_x = (s.rotation / 2) % 2 == 0;
+			const int rows = 6;
+			const float span = (along_x ? H : W) - 0.8f;
+			const float len = (along_x ? W : H) - 0.6f;
+			for (int r = 0; r < rows; ++r) {
+				const float o = -span * 0.5f + span * (static_cast<float>(r) + 0.5f) / static_cast<float>(rows);
+				add_mesh(v.crops, box(along_x ? Vector3(len, 0.6f, 0.32f) : Vector3(0.32f, 0.6f, len), v.crop_mat),
+						along_x ? Vector3(0, 0.3f, o) : Vector3(o, 0.3f, 0));
+				add_mesh(root, box(along_x ? Vector3(len, 0.06f, 0.18f) : Vector3(0.18f, 0.06f, len), m_wood_),
+						along_x ? Vector3(0, 0.08f, o + span / rows * 0.5f) : Vector3(o + span / rows * 0.5f, 0.08f, 0)); // furrow
+			}
+			break;
+		}
+		case dp::Kind::Farmhouse: {
+			const float W = static_cast<float>(s.w) * dp::CELL, H = static_cast<float>(s.h) * dp::CELL;
+			Ref<StandardMaterial3D> wall = make_mat(hex(0x8A8172), 0.95f);
+			add_mesh(root, box(Vector3(W - 0.6f, 2.4f, H - 0.6f), wall), Vector3(0, 1.2f, 0));
+			Ref<PrismMesh> roof;
+			roof.instantiate();
+			roof->set_size(Vector3(W - 0.2f, 1.6f, H - 0.2f));
+			roof->set_material(make_mat(hex(0x5A2E26), 0.85f));
+			add_mesh(root, roof, Vector3(0, 2.4f + 0.8f, 0));
+			add_mesh(root, box(Vector3(0.9f, 1.8f, 0.06f), m_wood_), Vector3(0.5f, 0.9f, H * 0.5f - 0.28f)); // door
+			add_mesh(root, box(Vector3(0.7f, 0.6f, 0.05f), make_mat(hex(0x15181A), 0.3f, 0.3f)), Vector3(-0.8f, 1.5f, H * 0.5f - 0.28f));
+			add_mesh(root, box(Vector3(0.4f, 1.0f, 0.4f), m_concrete_), Vector3(-0.9f, 3.5f, -0.5f)); // chimney
+			break;
+		}
+		case dp::Kind::Warehouse: {
+			const float W = static_cast<float>(s.w) * dp::CELL, H = static_cast<float>(s.h) * dp::CELL;
+			add_mesh(root, box(Vector3(W - 0.3f, 0.2f, H - 0.3f), m_concrete_), Vector3(0, 0.1f, 0)); // slab
+			add_mesh(root, box(Vector3(W - 0.5f, 3.0f, H - 0.5f), m_tin_), Vector3(0, 1.6f, 0));
+			add_mesh(root, box(Vector3(W - 0.3f, 0.15f, H - 0.3f), m_dark_metal_), Vector3(0, 3.15f, 0)); // roof
+			const bool long_x = s.w >= s.h;
+			add_mesh(root, box(long_x ? Vector3(2.2f, 2.3f, 0.06f) : Vector3(0.06f, 2.3f, 2.2f), m_olive_),
+					long_x ? Vector3(0, 1.25f, H * 0.5f - 0.24f) : Vector3(W * 0.5f - 0.24f, 1.25f, 0)); // roller door
+			for (int i = 0; i < 3; ++i) { // crates by the door
+				add_mesh(root, box(Vector3(0.6f, 0.6f, 0.6f), m_wood_),
+						long_x ? Vector3(1.6f + 0.1f * i, 0.4f + 0.6f * (i == 2), H * 0.5f + 0.25f) : Vector3(W * 0.5f + 0.25f, 0.4f + 0.6f * (i == 2), 1.6f + 0.1f * i));
+			}
+			break;
+		}
+		case dp::Kind::WaterTower: {
+			const float leg = 1.2f, top = 5.0f;
+			for (int i = 0; i < 4; ++i) {
+				const float sx = (i & 1) ? leg : -leg, sz = (i & 2) ? leg : -leg;
+				add_mesh(root, box(Vector3(0.14f, top, 0.14f), m_steel_), Vector3(sx, top * 0.5f, sz));
+			}
+			for (int side = 0; side < 2; ++side) { // cross braces
+				add_mesh(root, box(Vector3(leg * 2.0f, 0.06f, 0.06f), m_steel_), Vector3(0, top * 0.5f, side ? leg : -leg), Vector3(0, 0, 0.9f));
+				add_mesh(root, box(Vector3(0.06f, 0.06f, leg * 2.0f), m_steel_), Vector3(side ? leg : -leg, top * 0.5f, 0), Vector3(0.9f, 0, 0));
+			}
+			add_mesh(root, cylinder(1.5f, 1.5f, 2.2f, m_white_, 16), Vector3(0, top + 1.1f, 0)); // tank
+			add_mesh(root, cylinder(0.1f, 1.6f, 0.7f, m_dark_metal_, 16), Vector3(0, top + 2.55f, 0)); // cone roof
+			add_mesh(root, cylinder(0.08f, 0.08f, top, m_dark_metal_, 6), Vector3(0.4f, top * 0.5f, 0.4f)); // pipe
+			break;
+		}
+		case dp::Kind::Tent: {
+			const float W = static_cast<float>(s.w) * dp::CELL, H = static_cast<float>(s.h) * dp::CELL;
+			Ref<PrismMesh> tent;
+			tent.instantiate();
+			tent->set_size(Vector3(W - 0.5f, 1.9f, H - 0.3f));
+			tent->set_material(m_canvas_);
+			add_mesh(root, tent, Vector3(0, 0.95f, 0));
+			add_mesh(root, box(Vector3(0.7f, 1.2f, 0.04f), make_mat(hex(0x2A3020), 1.0f)), Vector3(0, 0.6f, H * 0.5f - 0.13f)); // flap
+			add_mesh(root, cylinder(0.03f, 0.03f, 2.1f, m_wood_, 5), Vector3(0, 1.05f, H * 0.5f - 0.1f)); // pole
+			break;
+		}
+		case dp::Kind::HandPump: {
+			add_mesh(root, box(Vector3(1.2f, 0.15f, 1.2f), m_concrete_), Vector3(0, 0.08f, 0));
+			add_mesh(root, cylinder(0.12f, 0.15f, 1.0f, m_dark_metal_, 8), Vector3(0, 0.65f, 0));
+			add_mesh(root, cylinder(0.04f, 0.04f, 0.4f, m_dark_metal_, 6), Vector3(0, 0.9f, -0.25f), Vector3(dp::PI * 0.5f, 0, 0)); // spout
+			add_mesh(root, box(Vector3(0.06f, 0.06f, 0.9f), m_dark_metal_), Vector3(0, 1.2f, 0.35f), Vector3(-0.35f, 0, 0)); // handle
+			add_mesh(root, cylinder(0.25f, 0.22f, 0.3f, m_wood_, 10), Vector3(0, 0.3f, -0.55f)); // bucket
+			break;
+		}
+		case dp::Kind::WaterPump: {
+			add_mesh(root, box(Vector3(1.6f, 0.15f, 1.6f), m_concrete_), Vector3(0, 0.08f, 0));
+			add_mesh(root, box(Vector3(1.2f, 1.3f, 1.0f), m_olive_), Vector3(0, 0.8f, 0)); // pump house
+			add_mesh(root, box(Vector3(1.35f, 0.08f, 1.15f), m_dark_metal_), Vector3(0, 1.49f, 0));
+			add_mesh(root, cylinder(0.09f, 0.09f, 1.4f, m_steel_, 8), Vector3(0.75f, 0.5f, 0), Vector3(0, 0, dp::PI * 0.5f)); // pipe
+			break;
+		}
+		case dp::Kind::Windmill: {
+			// Lattice mast: four tapered legs with braces; nacelle on top turns into the wind and
+			// carries a three-blade rotor.
+			const float mast = 8.0f, base = 0.7f, topw = 0.18f;
+			for (int i = 0; i < 4; ++i) {
+				const float sx = (i & 1) ? 1.0f : -1.0f, sz = (i & 2) ? 1.0f : -1.0f;
+				const float mid = (base + topw) * 0.5f;
+				const float tilt = std::atan2(base - topw, mast);
+				add_mesh(root, box(Vector3(0.07f, mast, 0.07f), m_steel_), Vector3(sx * mid, mast * 0.5f, sz * mid), Vector3(-sz * tilt, 0, sx * tilt));
+			}
+			for (int k = 1; k < 5; ++k) {
+				const float y = mast * static_cast<float>(k) / 5.0f;
+				const float wdt = (base + (topw - base) * (y / mast)) * 2.0f;
+				add_mesh(root, box(Vector3(wdt, 0.04f, 0.04f), m_steel_), Vector3(0, y, wdt * 0.5f));
+				add_mesh(root, box(Vector3(wdt, 0.04f, 0.04f), m_steel_), Vector3(0, y, -wdt * 0.5f));
+				add_mesh(root, box(Vector3(0.04f, 0.04f, wdt), m_steel_), Vector3(wdt * 0.5f, y, 0));
+				add_mesh(root, box(Vector3(0.04f, 0.04f, wdt), m_steel_), Vector3(-wdt * 0.5f, y, 0));
+			}
+			add_mesh(root, box(Vector3(0.5f, 0.6f, 0.4f), m_olive_), Vector3(0.0f, 1.3f, base + 0.05f)); // junction box (cable)
+			v.head = memnew(Node3D);
+			v.head->set_position(Vector3(0, mast + 0.2f, 0));
+			root->add_child(v.head);
+			add_mesh(v.head, box(Vector3(0.35f, 0.35f, 1.1f), m_white_), Vector3(0, 0, 0.1f)); // nacelle
+			add_mesh(v.head, box(Vector3(0.04f, 0.6f, 0.5f), m_white_), Vector3(0, 0.1f, 0.8f)); // tail vane
+			v.rotor = memnew(Node3D);
+			v.rotor->set_position(Vector3(0, 0, -0.55f)); // rotor faces local -Z (into the wind)
+			v.head->add_child(v.rotor);
+			add_mesh(v.rotor, cylinder(0.12f, 0.16f, 0.3f, m_dark_metal_, 8), Vector3(), Vector3(dp::PI * 0.5f, 0, 0)); // hub
+			for (int b = 0; b < 3; ++b) {
+				Node3D *arm = memnew(Node3D);
+				arm->set_rotation(Vector3(0, 0, static_cast<float>(b) * 2.0f * dp::PI / 3.0f));
+				v.rotor->add_child(arm);
+				add_mesh(arm, box(Vector3(0.22f, 2.4f, 0.04f), m_white_), Vector3(0.05f, 1.3f, 0), Vector3(0, 0.25f, 0));
+			}
+			v.beacon_mesh = add_mesh(v.head, cylinder(0.07f, 0.07f, 0.12f, m_red_light_, 8), Vector3(0, 0.25f, 0.2f));
+			v.beacon_mesh->set_visible(false);
+			v.beacon = memnew(OmniLight3D);
+			v.beacon->set_color(hex(0xFF3B2F));
+			v.beacon->set_param(Light3D::PARAM_RANGE, 3.0f);
+			v.beacon->set_param(Light3D::PARAM_ENERGY, 1.2f);
+			v.beacon->set_shadow(false);
+			v.beacon->set_position(Vector3(0, 0.4f, 0.2f));
+			v.beacon->set_visible(false);
+			v.head->add_child(v.beacon);
+			break;
+		}
+		case dp::Kind::Battery: {
+			add_mesh(root, box(Vector3(1.5f, 0.12f, 1.1f), m_concrete_), Vector3(0, 0.06f, 0));
+			// Light grey cabinet with a yellow hazard band, so it does not read as the olive generator.
+			add_mesh(root, box(Vector3(1.3f, 1.1f, 0.9f), make_mat(hex(0x9A9C98), 0.6f, 0.3f)), Vector3(0, 0.67f, 0));
+			add_mesh(root, box(Vector3(1.32f, 0.14f, 0.92f), make_mat(hex(0xD9A62B), 0.6f)), Vector3(0, 1.02f, 0));
+			for (int i = 0; i < 4; ++i) { // ribs
+				add_mesh(root, box(Vector3(0.05f, 1.0f, 0.94f), m_dark_metal_), Vector3(-0.5f + i * 0.33f, 0.67f, 0));
+			}
+			v.led_mat = make_mat(hex(0x3AD06A), 0.4f);
+			v.led_mat->set_feature(BaseMaterial3D::FEATURE_EMISSION, true);
+			v.led_mat->set_emission(hex(0x3AD06A));
+			v.led_mat->set_emission_energy_multiplier(2.5f);
+			add_mesh(root, box(Vector3(0.12f, 0.08f, 0.04f), v.led_mat), Vector3(0.4f, 1.0f, 0.47f));
+			break;
+		}
 		case dp::Kind::CommandPost: {
 			add_mesh(root, box(Vector3(3.4f, 0.3f, 3.4f), m_concrete_), Vector3(0, 0.15f, 0));
 			add_mesh(root, box(Vector3(3.0f, 2.4f, 2.6f), m_olive_), Vector3(0, 1.5f, 0));
@@ -1288,7 +1476,7 @@ void DPWorld::rebuild_structure_visuals() {
 	for (size_t i = 0; i < n; ++i) {
 		const dp::Structure &s = game_.structures[i];
 		StructVisual &v = visuals_[i];
-		if (v.kind == s.kind && v.x == s.x && v.y == s.y && v.on_wall == s.on_wall) {
+		if (v.kind == s.kind && v.x == s.x && v.y == s.y && v.on_wall == s.on_wall && v.rot == s.rotation) {
 			continue;
 		}
 		if (v.root) {
@@ -1328,6 +1516,7 @@ void DPWorld::sync_visuals(float real_dt) {
 	}
 	update_structures(real_dt);
 	update_zombies(real_dt);
+	update_survivors(real_dt);
 	update_tracers(real_dt);
 	update_lighting();
 	stat_sync_usec_ = Time::get_singleton()->get_ticks_usec() - t0;
@@ -1367,7 +1556,8 @@ void DPWorld::update_structures(float real_dt) {
 				if (v.flash_light->is_visible() != flash) {
 					v.flash_light->set_visible(flash);
 				}
-				const bool lit = night && s.powered;
+				// Only a manned tower lights up: an empty one looked crewed while it never fires.
+				const bool lit = night && s.powered && s.jobs_filled > 0;
 				if (v.searchlight->is_visible() != lit) {
 					v.searchlight->set_visible(lit);
 					v.beam->set_visible(lit);
@@ -1381,7 +1571,65 @@ void DPWorld::update_structures(float real_dt) {
 				if (v.smoke->is_emitting() != s.running) {
 					v.smoke->set_emitting(s.running);
 				}
+				// Smoke drifts downwind (wind_dir = direction the wind blows towards).
+				if (std::fabs(dp::wrap_angle(game_.wind_dir() - v.smoke_dir)) > 0.1f) {
+					v.smoke_dir = game_.wind_dir();
+					const dp::Vec2 d = dp::yaw_dir(v.smoke_dir);
+					const float k = 0.25f + 0.6f * game_.wind();
+					v.smoke->set_gravity(Vector3(d.x * k, 0.1f, d.y * k));
+				}
 				break;
+			case dp::Kind::Field: {
+				// Crops grow over the day (harvested overnight), flatten and brown when trampled.
+				const float m = game_.clock.minutes;
+				// Ripe through the night, fresh rows again at dawn.
+				const float growth = game_.clock.is_night() ? 1.0f : std::clamp((m - dp::DAY_START_MIN) / (dp::NIGHT_START_MIN - dp::DAY_START_MIN), 0.0f, 1.0f);
+				const float health = s.max_hp > 0.0f ? std::clamp(s.hp / s.max_hp, 0.0f, 1.0f) : 1.0f;
+				const int state = static_cast<int>(growth * 20.0f) * 32 + static_cast<int>(health * 20.0f);
+				if (state != v.crop_state) {
+					v.crop_state = state;
+					const float h = (0.12f + 0.88f * growth) * (0.15f + 0.85f * health);
+					v.crops->set_scale(Vector3(1.0f, std::max(0.05f, h), 0.6f + 0.4f * growth));
+					const Color young = hex(0x6E9A34), ripe = hex(0xB49A3E), flat = hex(0x5A4630);
+					v.crop_mat->set_albedo(young.lerp(ripe, growth * growth).lerp(flat, 1.0f - health));
+				}
+				break;
+			}
+			case dp::Kind::Windmill: {
+				// Rotor faces into the wind (upwind = wind_dir + PI) and spins with the wind speed.
+				// Node calls only when something moved (wind direction drifts slowly; a calm or paused
+				// rotor stands still).
+				const float head_yaw = dp::wrap_angle(game_.wind_dir() + dp::PI);
+				if (std::fabs(dp::wrap_angle(head_yaw - v.head_yaw)) > 0.002f) {
+					v.head_yaw = head_yaw;
+					v.head->set_rotation(Vector3(0, head_yaw, 0));
+				}
+				const float w = game_.wind();
+				const float dspin = real_dt * static_cast<float>(time_scale_) * (w > 0.04f ? 1.0f + 7.0f * w : 0.0f);
+				if (dspin > 0.0f) {
+					v.spin = std::fmod(v.spin + dspin, 2.0f * dp::PI);
+					v.rotor->set_rotation(Vector3(0, 0, v.spin));
+				}
+				// Aviation-red light at night, slow blink.
+				const bool on = night && std::fmod(anim_time_, 2.0f) < 1.2f;
+				if (v.beacon->is_visible() != on) {
+					v.beacon->set_visible(on);
+					v.beacon_mesh->set_visible(on);
+				}
+				break;
+			}
+			case dp::Kind::Battery: {
+				// Status LED: green > 50 %, amber > 10 %, red below.
+				const float f = s.charge / dp::BATTERY_KWH;
+				const int state = f > 0.5f ? 2 : (f > 0.1f ? 1 : 0);
+				if (state != v.led_state) {
+					v.led_state = state;
+					const Color c = state == 2 ? hex(0x3AD06A) : (state == 1 ? hex(0xFFB45A) : hex(0xF2664D));
+					v.led_mat->set_albedo(c);
+					v.led_mat->set_emission(c);
+				}
+				break;
+			}
 			case dp::Kind::Pole: {
 				const bool lit = night && s.connected && any_running && pole_lamps < POLE_LAMPS_MAX;
 				pole_lamps += lit ? 1 : 0;
@@ -1391,7 +1639,9 @@ void DPWorld::update_structures(float real_dt) {
 				break;
 			}
 			case dp::Kind::CommandPost:
-				v.lamp->set_visible(night);
+				if (v.lamp->is_visible() != night) {
+					v.lamp->set_visible(night);
+				}
 				break;
 			default:
 				break;
@@ -1438,6 +1688,48 @@ void DPWorld::update_zombies(float real_dt) {
 	}
 	zombies_.count = k;
 	zombies_.end();
+}
+
+void DPWorld::update_survivors(float real_dt) {
+	(void)real_dt;
+	// Work clothes; gunners in olive. Survivors at home at night are not drawn.
+	static const uint32_t CLOTHES[5] = { 0x3E5C7A, 0x8A6A3A, 0x6E7276, 0xB0562E, 0x4F5E3A };
+	const std::vector<dp::Survivor> &svs = game_.survivors;
+	float *p = survivors_mm_.begin(static_cast<int>(svs.size()));
+	const int st = survivors_mm_.stride();
+	int k = 0;
+	for (const dp::Survivor &sv : svs) {
+		if (sv.inside) {
+			continue;
+		}
+		float x = sv.x, y = sv.y, lift = 0.0f, phase = sv.anim;
+		const dp::Structure *job = sv.job >= 0 && sv.job < static_cast<int>(game_.structures.size())
+				? &game_.structures[static_cast<size_t>(sv.job)]
+				: nullptr;
+		const bool gunner = job && job->kind == dp::Kind::MgNest;
+		if (gunner && sv.at_job) {
+			// On the deck, just behind the gun, facing where it points.
+			const dp::Vec2 d = dp::yaw_dir(job->mg.yaw);
+			const dp::Vec2 c = job->center();
+			x = c.x - d.x * 0.55f;
+			y = c.y - d.y * 0.55f;
+			lift = ground(c.x, c.y) - ground(x, y) + mg_deck_height(job->on_wall);
+			phase = 0.0f;
+		}
+		float *q = p + k * st;
+		put_yaw(q, sv.heading, Vector3(0.95f, 0.95f, 0.95f), Vector3(x, ground(x, y) + lift, y));
+		const uint32_t look = static_cast<uint32_t>(sv.portrait);
+		const Color c = gunner ? hex(0x4A5A30) : hex(CLOTHES[look % 5]);
+		const float shade = 0.85f + 0.3f * hash01(look * 3u + 1u);
+		put_color(q, Color(c.r * shade, c.g * shade, c.b * shade, 1.0f));
+		q[16] = phase;
+		q[17] = 0.0f;
+		q[18] = hash01(look * 2246822519u + 7u);
+		q[19] = 0.0f;
+		++k;
+	}
+	survivors_mm_.count = k;
+	survivors_mm_.end();
 }
 
 void DPWorld::update_tracers(float real_dt) {
@@ -1513,6 +1805,9 @@ void DPWorld::update_lighting() {
 	env_->set_fog_density(0.0006f + 0.0016f * (1.0f - f)); // clear days, hazy nights
 	if (m_zombie_.is_valid()) {
 		m_zombie_->set_shader_parameter("night", 1.0f - f);
+	}
+	if (m_survivor_.is_valid()) {
+		m_survivor_->set_shader_parameter("night", 1.0f - f);
 	}
 	env_->set_fog_light_color(sky);
 }

@@ -50,20 +50,119 @@ constexpr int MAX_STEP_SUBSTEPS = 30 * 720;
 
 // Auto repair (GDD 5, "Contract changes (auto repair)" in docs/ARCHITECTURE.md).
 constexpr float REPAIR_HP_PER_SEC = 10.0f; // per cell being repaired
-constexpr int REPAIR_MAX_CELLS = 4; // repaired at once, nearest the command post first
+// Step 3a: the repair crew replaces the fixed 4 cells. Each survivor on the crew repairs one cell at
+// once (at least 1 while anyone is on it, also with the low-morale slowdown). Crew slots:
+constexpr int REPAIR_CREW_SLOTS = 4;
 constexpr float REPAIR_SAFE_RADIUS = 15.0f; // no zombie within this many metres of the cell
 constexpr float REPAIR_MATERIALS_PER_HP = 0.05f; // 5 materials per 100 HP, rounded up per cell
 constexpr float REPAIR_SCAN_INTERVAL = 0.5f; // seconds between re-picking the cells to repair
 constexpr float REPAIR_NOISE_ACTIVITY = 0.3f; // construction activity while repairing (day only)
 
+// ---------------------------------------------------------------- step 3a economy
+// Numbers from docs/ARCHITECTURE.md "Step 3a contract: base economy" (first pass, tunable).
+constexpr int START_SURVIVORS = 6;
+constexpr float START_FOOD = 40.0f;
+constexpr float START_WATER = 40.0f;
+constexpr float FOOD_PER_SURVIVOR_DAY = 1.0f;
+constexpr float WATER_PER_SURVIVOR_DAY = 1.5f;
+// Storage caps: command post base + per storage building.
+constexpr float BASE_FOOD_CAP = 100.0f;
+constexpr float BASE_WATER_CAP = 100.0f;
+constexpr int BASE_MATERIALS_CAP = 600;
+constexpr int BASE_AMMO_CAP = 4000;
+constexpr float BASE_FUEL_CAP = 400.0f;
+constexpr int WAREHOUSE_MATERIALS = 400;
+constexpr float WAREHOUSE_FOOD = 200.0f;
+constexpr int WAREHOUSE_AMMO = 3000;
+constexpr float WAREHOUSE_FUEL = 300.0f;
+constexpr float WATER_TOWER_WATER = 300.0f;
+// Production per in-game hour at full staffing.
+constexpr float FIELD_FOOD_H = 2.0f; // by day only, needs >= 1 water in stock
+constexpr float FIELD_WATER_H = 0.5f; // irrigation
+constexpr float FARMHOUSE_FOOD_H = 1.0f;
+constexpr float FARMHOUSE_BOOST = 0.25f; // per farmhouse within FARMHOUSE_RANGE of a field
+constexpr float FARMHOUSE_RANGE = 8.0f; // metres, footprint edge to edge
+constexpr float HAND_PUMP_WATER_H = 2.0f;
+constexpr float WATER_PUMP_WATER_H = 6.0f;
+constexpr float WATER_PUMP_KW = 3.0f;
+constexpr float FIELD_TRAMPLE_DPS = 0.5f; // HP/s per walker standing in a field
+// Housing.
+constexpr int TENT_HOUSING = 4;
+constexpr int COMMAND_POST_HOUSING = 4; // the command post sleeps the first 4
+constexpr int SLEEP_OUTSIDE_MAX = 2; // arrivals may exceed housing by this many (morale penalty)
+// Morale.
+constexpr float MORALE_START = 70.0f;
+constexpr float MORALE_BASE = 60.0f; // target before the reasons below
+constexpr float MORALE_FOOD_OK = 5.0f, MORALE_WATER_OK = 5.0f, MORALE_POWERED = 5.0f, MORALE_HOUSED = 5.0f;
+constexpr float MORALE_FOOD_SHORT = -25.0f, MORALE_WATER_SHORT = -30.0f, MORALE_SLEEP_OUTSIDE = -8.0f;
+constexpr float MORALE_PER_DEATH = -10.0f; // recovers at MORALE_GRIEF_RECOVERY per in-game day
+constexpr float MORALE_GRIEF_RECOVERY = 5.0f;
+constexpr float MORALE_PER_BREACH = -2.0f, MORALE_BREACH_MAX = -15.0f; // recovers like grief
+constexpr float MORALE_RISE_H = 4.0f; // morale moves towards its target this fast (per in-game hour) ...
+constexpr float MORALE_FALL_H = 12.0f; // ... and falls this fast ("drops fast" on shortages)
+constexpr float MORALE_SLOW = 30.0f; // below: work speed x0.6
+constexpr float MORALE_SLOW_FACTOR = 0.6f;
+constexpr float MORALE_LEAVE = 10.0f; // below: someone leaves each dawn
+constexpr float SHORTAGE_LEAVE_HOURS = 24.0f; // at 0 food or water this long: one survivor leaves
+constexpr float SURVIVOR_WALK = 1.4f; // m/s
+// Survivor paths: the friendly distance field covers the structures' bounding box plus this margin.
+constexpr int FRIENDLY_MARGIN = 12; // cells
+// Power upgrade.
+constexpr float WINDMILL_KW = 8.0f; // x wind^1.5
+constexpr float BATTERY_KWH = 40.0f;
+constexpr float BATTERY_EFFICIENCY = 0.9f; // applied when charging
+constexpr float BATTERY_MAX_KW = 20.0f; // per battery: most it charges (grid side) or discharges
+// A generator that is running keeps running until its grid's batteries are this far above
+// gen_threshold (so charging from it cannot flip it on and off every step).
+constexpr float GEN_HYSTERESIS = 0.15f;
+constexpr float GEN_THRESHOLD_DEFAULT = 0.1f;
+constexpr float NOISE_WINDMILL = 2.0f;
+
 struct KindInfo {
 	int cost;
 	float hp;
 	const char *name;
+	int w = 1, h = 1; // footprint at rotation 0 (rotates in 90 degree steps)
+	int jobs = 0;
+	JobCat cat = JobCat::None;
 };
 KindInfo kind_info(Kind k);
 Kind kind_from_name(const std::string &name);
 const char *terrain_name(Terrain t);
+const char *job_cat_name(JobCat c);
+JobCat job_cat_from_name(const std::string &name);
+// Footprint size for a kind at a rotation (0..7; 90 degree steps = rotation / 2).
+void footprint(Kind k, int rotation, int &w, int &h);
+
+struct Survivor {
+	int id = 0;
+	std::string name;
+	uint32_t portrait = 0; // seed for the procedural portrait
+	int job = -1; // structure index, -1 = none (repair crew has job -1 and cat Repair)
+	JobCat cat = JobCat::None;
+	int home = -1; // tent structure index, -1 = command post
+	// Visual walk (core space, metres): along `path` (cells on the friendly field, see
+	// Game::friendly_field()) towards the target point (tx, ty).
+	float x = 0.0f, y = 0.0f;
+	float tx = 0.0f, ty = 0.0f;
+	std::vector<int32_t> path; // map cell indices still to walk through (centres), in order
+	size_t path_i = 0; // next entry of `path`
+	float path_tx = -1.0f, path_ty = -1.0f; // target the path was planned for
+	float end_x = 0.0f, end_y = 0.0f; // where the path ends: the target, or the nearest reachable cell to it
+	uint32_t path_ver = 0; // friendly field version the path was planned on
+	bool stuck = false; // no way to the target on the friendly field: stands still
+	float heading = 0.0f;
+	float anim = 0.0f; // walk phase
+	float wander = 0.0f; // seconds until a new wander point
+	bool inside = false; // at home at night (not drawn)
+	bool at_job = false; // standing at the job (gunner on the deck)
+	int arrived_day = 1;
+};
+
+struct MoraleReason {
+	const char *key;
+	float amount;
+};
 
 struct Structure {
 	Kind kind = Kind::None;
@@ -85,18 +184,40 @@ struct Structure {
 	// Auto repair: HP restored in the current repair run and materials already charged for it.
 	float repair_hp = 0.0f;
 	int repair_paid = 0;
+	// Step 3a economy
+	int jobs_filled = 0;
+	float production = 0.0f; // current rate per in-game hour (windmill: kW)
+	float charge = 0.0f; // battery: kWh stored
+	int grid = -1; // power grid id (carriers and consumers), -1 = none
 
 	bool alive() const { return kind != Kind::None; }
 	CellPos cell() const { return CellPos{ x, y }; }
+	// Footprint centre in metres (core space).
+	Vec2 center() const {
+		return Vec2{ (static_cast<float>(x) + 0.5f * static_cast<float>(w)) * CELL, (static_cast<float>(y) + 0.5f * static_cast<float>(h)) * CELL };
+	}
 };
 
 struct GameEvent {
-	enum Type { DayStarted, NightStarted, WallBreached, StructureDestroyed, OutOfAmmo, OutOfFuel, GameOver };
+	enum Type {
+		DayStarted,
+		NightStarted,
+		WallBreached,
+		StructureDestroyed,
+		OutOfAmmo,
+		OutOfFuel,
+		GameOver,
+		SurvivorArrived, // name
+		SurvivorLeft, // name, key = reason
+		SurvivorDied, // name, key = cause
+		Shortage // key = "food" / "water"
+	};
 	Type type = DayStarted;
 	int a = 0, b = 0;
 	CellPos cell;
 	Kind kind = Kind::None;
 	std::string key;
+	std::string name;
 };
 
 struct NoiseSourceInfo {
@@ -134,11 +255,50 @@ public:
 	bool rotate_structure(CellPos cell, int rotation);
 	void set_gate_auto(bool on) { gate_auto_ = on; }
 	// Damaged structures (not rubble) are repaired automatically when no zombie is near. Default on.
-	void set_auto_repair(bool on) { auto_repair_ = on; }
+	void set_auto_repair(bool on) {
+		auto_repair_ = on;
+		jobs_dirty_ = true; // the repair crew slots come and go with it
+		ensure_jobs();
+	}
 	bool auto_repair() const { return auto_repair_; }
-	// Cells repaired in the last substep (0..REPAIR_MAX_CELLS).
+	// Cells repaired in the last substep (0..repair crew size).
 	int repairing() const { return repairing_; }
 	void skip_to_night();
+
+	// Step 3a economy API
+	// Category names in priority order; unknown names are dropped, missing ones appended in the
+	// default order (defence > water > food > repair).
+	void set_job_priority(const std::vector<std::string> &order);
+	std::vector<std::string> job_priority() const;
+	void set_quiet_nights(bool on) { quiet_nights_ = on; }
+	bool quiet_nights() const { return quiet_nights_; }
+	void set_gen_threshold(float t) { gen_threshold_ = clampf(t, 0.0f, 1.0f); } // NaN -> 0
+	float gen_threshold() const { return gen_threshold_; }
+	float wind() const { return wind_; }
+	float wind_dir() const { return wind_dir_; }
+	float battery_kwh() const { return battery_kwh_; }
+	float battery_capacity() const { return battery_cap_; }
+	int generators_running() const { return generators_running_; }
+	float wind_kw() const { return wind_kw_; } // windmill output used + stored this step
+	float wind_generated_kw() const { return power_wind_kw_; } // output of all connected windmills (generated)
+	float generator_kw() const { return generator_kw_; } // generator power drawn
+	float battery_kw() const { return battery_kw_; } // + discharging, - charging
+	int housing() const;
+	int idle() const;
+	float food_cap() const;
+	float water_cap() const;
+	int materials_cap() const;
+	int ammo_cap() const;
+	float fuel_cap() const;
+	float food_rate() const { return food_rate_; }
+	float water_rate() const { return water_rate_; }
+	const std::vector<MoraleReason> &morale_reasons() const { return morale_reasons_; }
+	// Survivors who could work right now (morale slowdown included): 1.0 or MORALE_SLOW_FACTOR.
+	float work_speed() const { return morale < MORALE_SLOW ? MORALE_SLOW_FACTOR : 1.0f; }
+	// Re-fills job slots now if anything changed (also done every substep).
+	void ensure_jobs();
+	// Adds a survivor (start crew, arrivals; also for tests). Returns its id.
+	int add_survivor();
 
 	// Queries
 	bool in_bounds(CellPos c) const { return terrain.in_bounds(c.x, c.y); }
@@ -151,6 +311,19 @@ public:
 	float power_produced() const { return power_produced_; }
 	float power_demand() const { return power_demand_; }
 	CellPos command_post_cell() const { return cp_cell_; }
+	// Survivor paths. Cells survivors may walk on: open ground, fields and own gates (open or
+	// closed); not water, houses or any other structure.
+	bool survivor_walkable(int cell) const;
+	// Shared distance field from the command post door over survivor-walkable cells, covering the
+	// structures' bounding box + FRIENDLY_MARGIN. Rebuilt lazily when structures change.
+	const FlowField &friendly_field() {
+		ensure_friendly();
+		return friendly_;
+	}
+	// Map cell index <-> friendly field cell index (-1 when outside the field's window).
+	int friendly_local(int cell) const;
+	int friendly_global(int local) const { return (local / friendly_.width() + friendly_y0_) * terrain.w + local % friendly_.width() + friendly_x0_; }
+	uint32_t friendly_rebuilds = 0; // stats (tests/bench)
 
 	// Drained by the owner after each step.
 	std::vector<GameEvent> events;
@@ -171,6 +344,10 @@ public:
 	int materials = 0;
 	float fuel = 0.0f;
 	int ammo = 0;
+	float food = 0.0f;
+	float water = 0.0f;
+	float morale = MORALE_START;
+	std::vector<Survivor> survivors;
 	int zombies_killed = 0;
 	int walls_breached = 0;
 	bool game_over = false;
@@ -181,6 +358,7 @@ public:
 	uint32_t walls_hp_version = 0; // damage
 	uint32_t trees_version = 0;
 	uint32_t power_version = 0;
+	uint32_t survivors_version = 0; // arrivals, departures, deaths, job changes
 	uint32_t flow_rebuilds = 0; // stats (tests/bench)
 
 	// For tests: force flow-field recompute now.
@@ -193,9 +371,28 @@ public:
 
 private:
 	int add_structure(Kind k, CellPos c, int rotation);
+	// Step 3a economy (game_economy.cpp)
+	void reset_economy();
+	void assign_jobs();
+	void update_economy(float dt, float game_hours);
+	void update_wind(float game_hours);
+	void update_morale(float game_hours);
+	void update_survivors(float dt);
+	void economy_dawn();
+	void survivor_leaves(size_t idx, const char *reason);
+	void structure_lost_crew(int idx, bool destroyed);
+	void clamp_to_caps();
+	void add_materials_capped(int amount);
+	float farmhouse_boost(const Structure &field) const;
+	void pick_survivor_target(Survivor &sv, bool night);
 	void remove_structure(int idx, bool destroyed);
 	void damage_structure(int idx, float dmg);
 	void place_command_post();
+	void ensure_friendly();
+	void rebuild_friendly();
+	int friendly_entry(int cell, int radius) const;
+	void plan_survivor_path(Survivor &sv);
+	void refresh_farm_boost();
 	void update_power(float game_hours);
 	void rebuild_power_nodes();
 	void update_horde(float dt);
@@ -227,6 +424,7 @@ private:
 	float construction_ = 0.0f; // activity 0..1
 	float power_produced_ = 0.0f;
 	float power_demand_ = 0.0f;
+	float power_wind_kw_ = 0.0f; // connected windmill output this step
 	bool out_of_ammo_sent_ = false;
 	bool out_of_fuel_sent_ = false;
 	float gate_scan_timer_ = 0.0f;
@@ -243,6 +441,62 @@ private:
 		float delay = 0.0f; // seconds until release
 	};
 	std::vector<HordeGroup> horde_groups_;
+
+	// Step 3a economy
+	Rng econ_rng_; // separate stream, so economy rolls do not shift horde spawns
+	JobCat priority_[JOB_CATS] = { JobCat::Defence, JobCat::Water, JobCat::Food, JobCat::Repair };
+	bool jobs_dirty_ = true;
+	int next_survivor_id_ = 1;
+	std::vector<MoraleReason> morale_reasons_;
+	float grief_ = 0.0f; // morale penalty from deaths (negative, recovers)
+	float breach_penalty_ = 0.0f; // morale penalty from night breaches (negative, recovers)
+	std::vector<int> death_days_; // day of each death, for the arrival chance
+	float food_rate_ = 0.0f, water_rate_ = 0.0f;
+	float food_short_h_ = 0.0f, water_short_h_ = 0.0f;
+	bool food_short_sent_ = false, water_short_sent_ = false;
+	float wind_ = 0.5f, wind_dir_ = 0.0f, wind_time_h_ = 0.0f;
+	bool quiet_nights_ = false;
+	float gen_threshold_ = GEN_THRESHOLD_DEFAULT;
+	float battery_kwh_ = 0.0f, battery_cap_ = 0.0f;
+	int generators_running_ = 0;
+	float wind_kw_ = 0.0f, generator_kw_ = 0.0f, battery_kw_ = 0.0f;
+	int last_breaches_ = 0;
+	bool base_powered_ = false;
+	// Scratch kept between calls (no per-step allocation).
+	struct PowerGrid {
+		float demand = 0.0f, wind = 0.0f, e = 0.0f, cap = 0.0f;
+		int gens = 0, batteries = 0;
+		bool use_gen = false;
+		bool was_running = false; // a generator on this grid ran last step
+		float left = 0.0f; // kW still to hand out this step
+		float battery_kw = 0.0f; // kW the batteries can give this step
+		float used = 0.0f;
+		bool running = false;
+	};
+	std::vector<PowerGrid> grids_;
+	struct JobSlot {
+		JobCat cat;
+		int s; // structure index, -1 for the repair crew
+	};
+	std::vector<JobSlot> slots_;
+	std::vector<int> job_structs_; // structures of one category, nearest the command post first
+	std::vector<uint8_t> slot_taken_, sv_placed_;
+	// Farmhouse boost per structure index (fields), recomputed when structures change.
+	std::vector<float> farm_boost_;
+	uint32_t farm_boost_version_ = ~0u;
+	// Friendly (survivor) distance field over a window of the map.
+	FlowField friendly_;
+	int friendly_x0_ = 0, friendly_y0_ = 0;
+	uint32_t friendly_version_ = ~0u; // structures_version it was built for
+	uint32_t friendly_seq_ = 0; // bumped per rebuild (survivor paths compare against it)
+	bool friendly_ok_ = false; // a door cell was found
+	std::vector<float> friendly_cost_;
+	std::vector<uint8_t> friendly_diag_;
+	std::vector<FlowGoal> friendly_goals_;
+	std::vector<int32_t> chain_; // path planning scratch
+	std::vector<uint32_t> chain_mark_;
+	std::vector<int32_t> chain_pos_;
+	uint32_t chain_stamp_ = 0;
 };
 
 } // namespace dp

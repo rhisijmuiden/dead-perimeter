@@ -79,19 +79,65 @@ Polyline meander(Rng &rng, int w, int h, int axis, float start_frac, float amp) 
 	return p;
 }
 
-float dist_to_polyline(const Polyline &pl, float x, float y) {
-	float best = 1e9f;
-	for (size_t i = 1; i < pl.pts.size(); ++i) {
-		const Vec2 a = pl.pts[i - 1], b = pl.pts[i];
-		const float abx = b.x - a.x, aby = b.y - a.y;
-		const float l2 = abx * abx + aby * aby;
-		float t = l2 > 0.0f ? ((x - a.x) * abx + (y - a.y) * aby) / l2 : 0.0f;
-		t = clampf(t, 0.0f, 1.0f);
-		const float dx = a.x + abx * t - x, dy = a.y + aby * t - y;
-		best = std::min(best, dx * dx + dy * dy);
-	}
-	return std::sqrt(best);
+// Squared distance from (x, y) to segment i (pts[i-1] -> pts[i]).
+float seg_dist2(const Polyline &pl, size_t i, float x, float y) {
+	const Vec2 a = pl.pts[i - 1], b = pl.pts[i];
+	const float abx = b.x - a.x, aby = b.y - a.y;
+	const float l2 = abx * abx + aby * aby;
+	float t = l2 > 0.0f ? ((x - a.x) * abx + (y - a.y) * aby) / l2 : 0.0f;
+	t = clampf(t, 0.0f, 1.0f);
+	const float dx = a.x + abx * t - x, dy = a.y + aby * t - y;
+	return dx * dx + dy * dy;
 }
+
+// Distance to a polyline, exact below `radius`: segments are bucketed (BUCKET cells) by their
+// bounding box grown by `radius`, so a query only looks at the segments that can be that close.
+// Below `radius` the nearest segment is always in the query's bucket and the result is the same
+// float as a scan over all segments; at or beyond it the result is just some value >= radius.
+struct PolylineIndex {
+	static constexpr int BUCKET = 8;
+	const Polyline *pl = nullptr;
+	float radius = 0.0f;
+	int bw = 0, bh = 0;
+	std::vector<int> start; // bw*bh + 1
+	std::vector<int> segs;
+
+	void build(const Polyline &p, int w, int h, float r) {
+		pl = &p;
+		radius = r;
+		bw = w / BUCKET + 2;
+		bh = h / BUCKET + 2;
+		std::vector<std::vector<int>> lists(static_cast<size_t>(bw * bh));
+		for (size_t i = 1; i < p.pts.size(); ++i) {
+			const Vec2 a = p.pts[i - 1], b = p.pts[i];
+			const int x0 = bucket(std::min(a.x, b.x) - r, bw), x1 = bucket(std::max(a.x, b.x) + r, bw);
+			const int y0 = bucket(std::min(a.y, b.y) - r, bh), y1 = bucket(std::max(a.y, b.y) + r, bh);
+			for (int by = y0; by <= y1; ++by) {
+				for (int bx = x0; bx <= x1; ++bx) {
+					lists[static_cast<size_t>(by * bw + bx)].push_back(static_cast<int>(i));
+				}
+			}
+		}
+		start.assign(lists.size() + 1, 0);
+		segs.clear();
+		for (size_t k = 0; k < lists.size(); ++k) {
+			segs.insert(segs.end(), lists[k].begin(), lists[k].end());
+			start[k + 1] = static_cast<int>(segs.size());
+		}
+	}
+	static int bucket(float v, int n) {
+		const int b = static_cast<int>(std::floor(v / static_cast<float>(BUCKET)));
+		return b < 0 ? 0 : (b >= n ? n - 1 : b);
+	}
+	float dist(float x, float y) const {
+		const size_t k = static_cast<size_t>(bucket(y, bh) * bw + bucket(x, bw));
+		float best = 1e9f;
+		for (int j = start[k]; j < start[k + 1]; ++j) {
+			best = std::min(best, seg_dist2(*pl, static_cast<size_t>(segs[static_cast<size_t>(j)]), x, y));
+		}
+		return best < 1e9f ? std::sqrt(best) : radius;
+	}
+};
 
 } // namespace
 
@@ -146,9 +192,13 @@ void generate_terrain(TerrainMap &map, uint64_t seed, int w, int h) {
 	}
 	const float lake_r = rng.range(7.0f, 13.0f);
 
-	// Signed distance to water surface edge (cells), sampled at corners.
+	// Signed distance to water surface edge (cells), sampled at corners. Its users only tell values
+	// apart below 3 (bank smoothstep -1.5..3; water < 0, sand < 1.3), so the river distance only has
+	// to be exact below river_half + 3 (one cell of slack on top).
+	PolylineIndex river_index;
+	river_index.build(river, w, h, river_half + 4.0f);
 	auto water_dist = [&](float x, float y) {
-		const float dr = dist_to_polyline(river, x, y) - river_half;
+		const float dr = river_index.dist(x, y) - river_half;
 		const float lx = x - lake.x, ly = y - lake.y;
 		const float wobble = (value_noise(x * 0.15f, y * 0.15f, s32 + 11u) - 0.5f) * 0.5f * lake_r;
 		const float dl = std::sqrt(lx * lx + ly * ly) - (lake_r + wobble);
@@ -156,13 +206,10 @@ void generate_terrain(TerrainMap &map, uint64_t seed, int w, int h) {
 	};
 
 	// --- Heights at corners.
-	// TODO(DevPiet): dist_to_polyline per corner is O(corners * river points), ~1.3M*260; fine once per new game but slow-ish.
-	std::vector<float> wd(static_cast<size_t>((w + 1) * (h + 1)));
 	for (int y = 0; y <= h; ++y) {
 		for (int x = 0; x <= w; ++x) {
 			const float fx = static_cast<float>(x), fy = static_cast<float>(y);
 			const float d = water_dist(fx - 0.0f, fy - 0.0f);
-			wd[static_cast<size_t>(y * (w + 1) + x)] = d;
 			const float hills = fbm(fx / 60.0f, fy / 60.0f, s32 + 1u, 4) * 9.0f + fbm(fx / 14.0f, fy / 14.0f, s32 + 2u, 2) * 0.8f;
 			const float land = 0.5f + hills - 3.0f;
 			const float base = std::max(land, 0.6f);

@@ -48,6 +48,10 @@ void DPWorld::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_time_scale", "scale"), &DPWorld::set_time_scale);
 	ClassDB::bind_method(D_METHOD("skip_to_night"), &DPWorld::skip_to_night);
 	ClassDB::bind_method(D_METHOD("get_state"), &DPWorld::get_state);
+	ClassDB::bind_method(D_METHOD("get_survivors"), &DPWorld::get_survivors);
+	ClassDB::bind_method(D_METHOD("set_job_priority", "order"), &DPWorld::set_job_priority);
+	ClassDB::bind_method(D_METHOD("set_power_rule", "rule", "value"), &DPWorld::set_power_rule);
+	ClassDB::bind_method(D_METHOD("get_footprint", "kind", "rotation"), &DPWorld::get_footprint);
 #ifdef DEBUG_ENABLED
 	// Dev helpers: only in debug builds (editor, template_debug, smoke test); a release export has no
 	// way to fast-forward the sim or spawn zombies from script.
@@ -64,6 +68,10 @@ void DPWorld::_bind_methods() {
 	ADD_SIGNAL(MethodInfo("out_of_ammo"));
 	ADD_SIGNAL(MethodInfo("out_of_fuel"));
 	ADD_SIGNAL(MethodInfo("game_over", PropertyInfo(Variant::STRING, "reason_key")));
+	ADD_SIGNAL(MethodInfo("survivor_arrived", PropertyInfo(Variant::STRING, "name")));
+	ADD_SIGNAL(MethodInfo("survivor_left", PropertyInfo(Variant::STRING, "name"), PropertyInfo(Variant::STRING, "reason_key")));
+	ADD_SIGNAL(MethodInfo("survivor_died", PropertyInfo(Variant::STRING, "name"), PropertyInfo(Variant::STRING, "cause_key")));
+	ADD_SIGNAL(MethodInfo("shortage", PropertyInfo(Variant::STRING, "resource")));
 }
 
 String DPWorld::get_version() { return String(DP_VERSION); }
@@ -217,6 +225,18 @@ void DPWorld::drain_events() {
 			case dp::GameEvent::GameOver:
 				emit_signal("game_over", String(e.key.c_str()));
 				break;
+			case dp::GameEvent::SurvivorArrived:
+				emit_signal("survivor_arrived", String::utf8(e.name.c_str()));
+				break;
+			case dp::GameEvent::SurvivorLeft:
+				emit_signal("survivor_left", String::utf8(e.name.c_str()), String(e.key.c_str()));
+				break;
+			case dp::GameEvent::SurvivorDied:
+				emit_signal("survivor_died", String::utf8(e.name.c_str()), String(e.key.c_str()));
+				break;
+			case dp::GameEvent::Shortage:
+				emit_signal("shortage", String(e.key.c_str()));
+				break;
 		}
 	}
 }
@@ -280,6 +300,8 @@ Dictionary DPWorld::get_cell_info(const Vector2i &cell) const {
 		d["on_wall"] = false;
 		return d;
 	}
+	d["jobs"] = 0;
+	d["jobs_filled"] = 0;
 	d["terrain"] = String(dp::terrain_name(game_.terrain.at(c.x, c.y)));
 	d["buildable"] = game_.cell_buildable(c);
 	const dp::Structure *s = game_.structure_at(c);
@@ -289,6 +311,50 @@ Dictionary DPWorld::get_cell_info(const Vector2i &cell) const {
 	d["powered"] = s ? s->powered || (s->kind == dp::Kind::Generator && s->running) : false;
 	d["open"] = s && s->kind == dp::Kind::Gate && s->gate_open; // commanded state (auto-close flips it)
 	d["on_wall"] = s && s->kind == dp::Kind::MgNest && s->on_wall;
+	if (s) {
+		// Step 3a: job slots; `production` (per in-game hour, windmill/generator: kW) and `stored` only
+		// for the kinds where they mean something.
+		const dp::KindInfo ki = dp::kind_info(s->kind);
+		d["jobs"] = ki.jobs;
+		d["jobs_filled"] = s->jobs_filled;
+		switch (s->kind) {
+			case dp::Kind::Field:
+			case dp::Kind::Farmhouse:
+			case dp::Kind::HandPump:
+			case dp::Kind::WaterPump:
+			case dp::Kind::Windmill:
+			case dp::Kind::Generator:
+				d["production"] = static_cast<double>(s->production);
+				break;
+			default:
+				break;
+		}
+		d["origin"] = to_v2i(s->cell());
+		d["size"] = Vector2i(s->w, s->h);
+		switch (s->kind) {
+			case dp::Kind::Battery:
+				d["stored"] = static_cast<double>(s->charge);
+				d["capacity"] = static_cast<double>(dp::BATTERY_KWH);
+				break;
+			case dp::Kind::WaterTower: {
+				// Its share of the water above the base cap (stock is global).
+				const float extra = std::max(0.0f, game_.water - dp::BASE_WATER_CAP);
+				const float towers = (game_.water_cap() - dp::BASE_WATER_CAP) / dp::WATER_TOWER_WATER;
+				d["stored"] = static_cast<double>(towers > 0.0f ? std::min(dp::WATER_TOWER_WATER, extra / towers) : 0.0f);
+				d["capacity"] = static_cast<double>(dp::WATER_TOWER_WATER);
+				break;
+			}
+			case dp::Kind::Warehouse: {
+				const float extra = static_cast<float>(std::max(0, game_.materials - dp::BASE_MATERIALS_CAP));
+				const float n = static_cast<float>(game_.materials_cap() - dp::BASE_MATERIALS_CAP) / static_cast<float>(dp::WAREHOUSE_MATERIALS);
+				d["stored"] = static_cast<double>(n > 0.0f ? std::min(static_cast<float>(dp::WAREHOUSE_MATERIALS), extra / n) : 0.0f);
+				d["capacity"] = static_cast<double>(dp::WAREHOUSE_MATERIALS);
+				break;
+			}
+			default:
+				break;
+		}
+	}
 	return d;
 }
 
@@ -326,6 +392,21 @@ Dictionary DPWorld::can_place(const String &kind, const Vector2i &cell, int rota
 	d["valid"] = r.valid;
 	d["cost"] = r.cost;
 	d["reason"] = String(r.reason.c_str());
+	// Footprint cells (multi-cell kinds), for the placement ghost.
+	const dp::Kind k = dp::kind_from_name(kind.utf8().get_data());
+	int fw = 1, fh = 1;
+	if (k != dp::Kind::None) {
+		dp::footprint(k, rotation, fw, fh);
+	}
+	if (fw * fh > 1 && game_.in_bounds(to_cell(cell))) {
+		PackedVector2Array cells;
+		for (int oy = 0; oy < fh; ++oy) {
+			for (int ox = 0; ox < fw; ++ox) {
+				cells.push_back(Vector2(static_cast<real_t>(cell.x + ox), static_cast<real_t>(cell.y + oy)));
+			}
+		}
+		d["cells"] = cells;
+	}
 	return d;
 }
 
@@ -346,7 +427,7 @@ void DPWorld::set_auto_repair(bool enabled) { game_.set_auto_repair(enabled); }
 
 Vector3 DPWorld::attach_point(int structure_index) const {
 	const dp::Structure &s = game_.structures[static_cast<size_t>(structure_index)];
-	const dp::Vec2 c = dp::cell_center(s.x, s.y);
+	const dp::Vec2 c = s.center();
 	float lift = 1.5f;
 	switch (s.kind) {
 		case dp::Kind::Pole:
@@ -362,6 +443,14 @@ Vector3 DPWorld::attach_point(int structure_index) const {
 		}
 		case dp::Kind::Gate:
 			lift = 2.1f;
+			break;
+		case dp::Kind::Windmill:
+			return world_pos(c.x, c.y + 0.75f, 1.3f); // junction box on the mast's south face
+		case dp::Kind::Battery:
+			lift = 1.25f;
+			break;
+		case dp::Kind::WaterPump:
+			lift = 1.55f;
 			break;
 		default:
 			break;
@@ -440,11 +529,122 @@ Dictionary DPWorld::get_state() const {
 	d["ammo"] = game_.ammo;
 	d["power_produced"] = static_cast<double>(game_.power_produced());
 	d["power_demand"] = static_cast<double>(game_.power_demand());
-	d["battery"] = 0.0;
 	d["walls_breached"] = game_.walls_breached;
 	d["repairing"] = game_.repairing();
 	d["game_over"] = game_.game_over;
+	// Step 3a economy
+	d["battery"] = static_cast<double>(game_.battery_kwh());
+	d["battery_capacity"] = static_cast<double>(game_.battery_capacity());
+	d["wind"] = static_cast<double>(game_.wind());
+	d["wind_dir"] = static_cast<double>(game_.wind_dir());
+	d["generators_running"] = game_.generators_running();
+	d["quiet_nights"] = game_.quiet_nights();
+	d["gen_threshold"] = static_cast<double>(game_.gen_threshold());
+	int windmills = 0, generators = 0, batteries = 0;
+	for (const dp::Structure &s : game_.structures) {
+		windmills += s.kind == dp::Kind::Windmill ? 1 : 0;
+		generators += s.kind == dp::Kind::Generator ? 1 : 0;
+		batteries += s.kind == dp::Kind::Battery ? 1 : 0;
+	}
+	Array src;
+	Dictionary wsrc;
+	wsrc["kind"] = "windmill";
+	wsrc["count"] = windmills;
+	wsrc["kw"] = static_cast<double>(game_.wind_generated_kw()); // what the wind gives, not the draw
+	src.push_back(wsrc);
+	Dictionary gsrc;
+	gsrc["kind"] = "generator";
+	gsrc["count"] = generators;
+	gsrc["running"] = game_.generators_running();
+	gsrc["kw"] = static_cast<double>(game_.generator_kw());
+	src.push_back(gsrc);
+	Dictionary bsrc;
+	bsrc["kind"] = "battery";
+	bsrc["count"] = batteries;
+	bsrc["kw"] = static_cast<double>(game_.battery_kw()); // + discharging, - charging
+	src.push_back(bsrc);
+	d["power_sources"] = src;
+	d["survivors"] = static_cast<int>(game_.survivors.size());
+	d["survivors_max_housing"] = game_.housing();
+	d["idle"] = game_.idle();
+	d["food"] = static_cast<double>(game_.food);
+	d["food_cap"] = static_cast<double>(game_.food_cap());
+	d["water"] = static_cast<double>(game_.water);
+	d["water_cap"] = static_cast<double>(game_.water_cap());
+	d["materials_cap"] = game_.materials_cap();
+	d["ammo_cap"] = game_.ammo_cap();
+	d["fuel_cap"] = static_cast<double>(game_.fuel_cap());
+	d["food_rate"] = static_cast<double>(game_.food_rate());
+	d["water_rate"] = static_cast<double>(game_.water_rate());
+	d["morale"] = static_cast<double>(game_.morale);
+	Array reasons;
+	for (const dp::MoraleReason &r : game_.morale_reasons()) {
+		Dictionary m;
+		m["key"] = String(r.key);
+		m["amount"] = static_cast<double>(r.amount);
+		reasons.push_back(m);
+	}
+	d["morale_reasons"] = reasons;
+	PackedStringArray prio;
+	for (const std::string &c : game_.job_priority()) {
+		prio.push_back(String(c.c_str()));
+	}
+	d["job_priority"] = prio;
 	return d;
+}
+
+Array DPWorld::get_survivors() const {
+	Array out;
+	for (const dp::Survivor &sv : game_.survivors) {
+		Dictionary d;
+		d["id"] = sv.id;
+		d["name"] = String::utf8(sv.name.c_str());
+		d["portrait"] = static_cast<int64_t>(sv.portrait);
+		const dp::Structure *job = sv.job >= 0 && sv.job < static_cast<int>(game_.structures.size())
+				? &game_.structures[static_cast<size_t>(sv.job)]
+				: nullptr;
+		if (job && job->alive()) {
+			d["job_kind"] = String(dp::kind_info(job->kind).name);
+			d["job_cell"] = to_v2i(job->cell());
+		} else {
+			d["job_kind"] = sv.cat == dp::JobCat::Repair ? String("repair") : String();
+			d["job_cell"] = Vector2i(-1, -1);
+		}
+		d["category"] = String(dp::job_cat_name(sv.cat));
+		out.push_back(d);
+	}
+	return out;
+}
+
+void DPWorld::set_job_priority(const PackedStringArray &order) {
+	std::vector<std::string> v;
+	// Bounded copy: the core reads at most 64 entries anyway; long strings are just not a category.
+	for (int64_t i = 0; i < order.size() && i < 64; ++i) {
+		const String &e = order[i];
+		v.push_back(e.length() <= 16 ? std::string(e.utf8().get_data()) : std::string());
+	}
+	game_.set_job_priority(v);
+}
+
+void DPWorld::set_power_rule(const String &rule, const Variant &value) {
+	if (rule == "quiet_nights") {
+		game_.set_quiet_nights(value.booleanize());
+	} else if (rule == "gen_threshold") {
+		const Variant::Type t = value.get_type();
+		if (t == Variant::FLOAT || t == Variant::INT) {
+			game_.set_gen_threshold(static_cast<float>(static_cast<double>(value))); // NaN -> 0, clamped 0..1
+		}
+	}
+	// Unknown rules are ignored.
+}
+
+Vector2i DPWorld::get_footprint(const String &kind, int rotation) const {
+	const dp::Kind k = dp::kind_from_name(kind.utf8().get_data());
+	int w = 1, h = 1;
+	if (k != dp::Kind::None) {
+		dp::footprint(k, rotation, w, h);
+	}
+	return Vector2i(w, h);
 }
 
 } // namespace godot

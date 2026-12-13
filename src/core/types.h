@@ -14,7 +14,30 @@ constexpr float DEG = PI / 180.0f;
 
 enum class Terrain : uint8_t { Grass, Forest, Water, Road, House, Sand };
 
-enum class Kind : uint8_t { None, Wall, Gate, MgNest, Generator, Pole, CommandPost };
+enum class Kind : uint8_t {
+	None,
+	Wall,
+	Gate,
+	MgNest,
+	Generator,
+	Pole,
+	CommandPost,
+	// Step 3a economy (docs/ARCHITECTURE.md "Step 3a contract").
+	Field,
+	Farmhouse,
+	HandPump,
+	WaterPump,
+	Warehouse,
+	WaterTower,
+	Tent,
+	Windmill,
+	Battery,
+	Count
+};
+
+// Job categories (survivors fill job slots by category priority).
+enum class JobCat : uint8_t { None, Food, Water, Defence, Repair };
+constexpr int JOB_CATS = 4; // Food, Water, Defence, Repair
 
 struct Vec2 {
 	float x = 0.0f;

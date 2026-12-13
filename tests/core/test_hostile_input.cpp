@@ -101,3 +101,73 @@ TEST_CASE("hostile input: step() ignores bad dt and bounds a huge one") {
 	g.step(1e30f);
 	CHECK(g.clock.day <= 3);
 }
+
+TEST_CASE("hostile input: economy kinds at extreme cells and rotations, footprints at the map edge") {
+	Game g;
+	g.new_game(7);
+	g.materials = 1000000;
+	const char *kinds[] = { "field", "farmhouse", "hand_pump", "water_pump", "warehouse", "water_tower", "tent", "windmill",
+		"battery", "command_post" };
+	const size_t structures_before = g.structures.size();
+	for (const char *k : kinds) {
+		for (int ax : EXTREMES) {
+			for (int ay : EXTREMES) {
+				const CellPos a{ ax, ay };
+				for (int r : { INT_MIN, -1, 0, 3, 7, INT_MAX }) {
+					const PlaceCheck pc = g.can_place(k, a, r);
+					if (!g.in_bounds(a)) {
+						CHECK_FALSE(pc.valid);
+						CHECK_FALSE(g.place(k, a, r));
+					} else if (ax >= MAP_W - 1 || ay >= MAP_W - 1) {
+						// Anchor on the last row/column: any footprint wider than 1 cell runs off the map.
+						int w = 1, h = 1;
+						footprint(kind_from_name(k), r, w, h);
+						if (w > 1 || h > 1) {
+							CHECK(pc.reason == "ERR_FOOTPRINT_BLOCKED");
+							CHECK_FALSE(g.place(k, a, r));
+						}
+					}
+				}
+			}
+		}
+	}
+	// The command post is not a placeable kind.
+	CHECK(g.can_place("command_post", { 10, 10 }, 0).reason == "ERR_UNKNOWN_KIND");
+	// Nothing was placed off the map (in-bounds corner placements are allowed and fine).
+	for (size_t i = structures_before; i < g.structures.size(); ++i) {
+		const Structure &s = g.structures[i];
+		if (s.alive()) {
+			CHECK(g.in_bounds({ s.x, s.y }));
+			CHECK(g.in_bounds({ s.x + s.w - 1, s.y + s.h - 1 }));
+		}
+	}
+}
+
+TEST_CASE("hostile input: job priority and power rules accept any value") {
+	Game g;
+	g.new_game(7);
+	g.set_job_priority({});
+	CHECK(g.job_priority() == std::vector<std::string>{ "defence", "water", "food", "repair" });
+	std::vector<std::string> junk(100000, "food");
+	junk.push_back("water");
+	junk.emplace_back(std::string("defence\0x", 9));
+	junk.emplace_back(10000, 'x');
+	g.set_job_priority(junk);
+	// Only the first entries are read; "food" once, then the defaults fill in.
+	CHECK(g.job_priority() == std::vector<std::string>{ "food", "defence", "water", "repair" });
+	g.set_job_priority({ "", "DEFENCE", "repair", "repair" });
+	CHECK(g.job_priority() == std::vector<std::string>{ "repair", "defence", "water", "food" });
+
+	const float inf = std::numeric_limits<float>::infinity();
+	const float nan = std::numeric_limits<float>::quiet_NaN();
+	for (float t : { nan, inf, -inf, -5.0f, 5.0f, 0.5f }) {
+		g.set_gen_threshold(t);
+		CHECK(g.gen_threshold() >= 0.0f);
+		CHECK(g.gen_threshold() <= 1.0f);
+	}
+	g.set_gen_threshold(0.3f);
+	CHECK(g.gen_threshold() == doctest::Approx(0.3f));
+	g.step(1.0f);
+	CHECK(g.wind() >= 0.0f);
+	CHECK(g.wind() <= 1.0f);
+}

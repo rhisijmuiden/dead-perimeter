@@ -84,7 +84,7 @@ TEST_CASE("repair: destroyed cells (rubble) are not rebuilt, at most 4 cells at 
 		g.structures[static_cast<size_t>(g.struct_at[static_cast<size_t>(g.cell_index({ x, cp.y - 16 }))])].hp = 20.0f;
 	}
 	run(g, 1.0f);
-	CHECK(g.repairing() == REPAIR_MAX_CELLS);
+	CHECK(g.repairing() == REPAIR_CREW_SLOTS); // 6 survivors, no other jobs: a full crew of 4
 
 	// Destroy one cell through the normal damage path (a zombie finishes it): it becomes rubble.
 	const CellPos dead{ cp.x, cp.y - 16 };

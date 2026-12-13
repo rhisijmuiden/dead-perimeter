@@ -88,6 +88,37 @@ func _focus() -> StyleBoxFlat:
 	return s
 
 
+## Switch icon for CheckButton: 40x20 track, 14 px knob.
+func _toggle(on: bool, disabled: bool) -> ImageTexture:
+	var w := 40
+	var h := 20
+	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0, 0, 0, 0))
+	var track := T.ACCENT if on else Color(T.SURFACE_RAISED, 1.0)
+	var edge := T.ACCENT if on else T.TEXT_MUTED
+	var knob := T.ON_ACCENT if on else T.TEXT_MUTED
+	if disabled:
+		track = Color(track, 0.4)
+		edge = Color(edge, 0.4)
+		knob = Color(knob, 0.5)
+	for y in h:
+		for x in w:
+			var border := x == 0 or y == 0 or x == w - 1 or y == h - 1
+			img.set_pixel(x, y, edge if border else track)
+	var kx := w - 17 if on else 3
+	for y in range(3, h - 3):
+		for x in range(kx, kx + 14):
+			img.set_pixel(x, y, knob)
+	return ImageTexture.create_from_image(img)
+
+
+## Square slider grabber (stencil look, no round knobs), drawn into an ImageTexture.
+func _grabber(col: Color, w := 10, h := 18) -> ImageTexture:
+	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
+	img.fill(col)
+	return ImageTexture.create_from_image(img)
+
+
 func _empty() -> StyleBoxEmpty:
 	return StyleBoxEmpty.new()
 
@@ -237,6 +268,9 @@ func _build() -> void:
 	theme.set_constant(&"icon_max_width", "ButtonIcon", 22)
 	theme.set_stylebox(&"hover", "ButtonIcon", ibh)
 	theme.set_stylebox(&"pressed", "ButtonIcon", ibh)
+	var ibd := ib.duplicate() as StyleBoxFlat
+	ibd.border_color = Color(T.LINE, 0.45)
+	theme.set_stylebox(&"disabled", "ButtonIcon", ibd)
 	_button_colors("ButtonIcon", T.TEXT_MUTED, T.TEXT, T.ACCENT, Color(T.TEXT_MUTED, 0.5))
 
 	# Large menu button on the title screen: flat until hovered, then a Sodium bar on the left.
@@ -341,6 +375,71 @@ func _build() -> void:
 	theme.set_font(&"font", "TooltipLabel", fonts.hud)
 	theme.set_font_size(&"font_size", "TooltipLabel", 14)
 	theme.set_color(&"font_color", "TooltipLabel", T.TEXT)
+
+	# Category tabs on the build bar: flat, Sodium underline when active (mockup).
+	theme.set_type_variation("ButtonTab", "Button")
+	theme.set_font(&"font", "ButtonTab", fonts.hud)
+	theme.set_font_size(&"font_size", "ButtonTab", T.SIZE_BASE + 1)
+	var tab_n := _box(Color.TRANSPARENT)
+	tab_n.content_margin_left = T.SPACE_5
+	tab_n.content_margin_right = T.SPACE_5
+	tab_n.content_margin_top = 8
+	tab_n.content_margin_bottom = 9
+	tab_n.border_width_bottom = 2
+	tab_n.border_color = Color(T.LINE, 0.0)
+	var tab_h := tab_n.duplicate() as StyleBoxFlat
+	tab_h.bg_color = Color(T.SURFACE_RAISED, 0.45)
+	var tab_p := tab_n.duplicate() as StyleBoxFlat
+	tab_p.bg_color = Color(T.ACCENT, 0.08)
+	tab_p.border_color = T.ACCENT
+	theme.set_stylebox(&"normal", "ButtonTab", tab_n)
+	theme.set_stylebox(&"hover", "ButtonTab", tab_h)
+	theme.set_stylebox(&"pressed", "ButtonTab", tab_p)
+	theme.set_stylebox(&"hover_pressed", "ButtonTab", tab_p)
+	theme.set_stylebox(&"focus", "ButtonTab", _focus())
+	theme.set_constant(&"icon_max_width", "ButtonTab", 18)
+	theme.set_constant(&"h_separation", "ButtonTab", T.SPACE_3)
+	_button_colors("ButtonTab", T.TEXT_MUTED, T.TEXT, T.ACCENT, Color(T.TEXT_MUTED, 0.6))
+	theme.set_color(&"font_hover_pressed_color", "ButtonTab", T.ACCENT)
+	theme.set_color(&"icon_hover_pressed_color", "ButtonTab", T.ACCENT)
+
+	# List row (survivor list, job priority): flat, raised on hover, Sodium ring on focus.
+	theme.set_type_variation("ButtonRow", "Button")
+	var row_n := _box(Color.TRANSPARENT)
+	row_n.set_content_margin_all(T.SPACE_2)
+	var row_h := row_n.duplicate() as StyleBoxFlat
+	row_h.bg_color = T.SURFACE_HOVER
+	theme.set_stylebox(&"normal", "ButtonRow", row_n)
+	theme.set_stylebox(&"hover", "ButtonRow", row_h)
+	theme.set_stylebox(&"pressed", "ButtonRow", row_h)
+	theme.set_stylebox(&"hover_pressed", "ButtonRow", row_h)
+	theme.set_stylebox(&"disabled", "ButtonRow", row_n)
+	var row_f := _focus()
+	row_f.set_expand_margin_all(0)
+	theme.set_stylebox(&"focus", "ButtonRow", row_f)
+	_button_colors("ButtonRow", T.TEXT, T.TEXT, T.TEXT, T.TEXT_MUTED)
+
+	# CheckButton switch: square track and knob (stencil look), Sodium when on.
+	for state in [["checked", true, false], ["unchecked", false, false],
+			["checked_disabled", true, true], ["unchecked_disabled", false, true]]:
+		theme.set_icon(StringName(state[0]), "CheckButton", _toggle(state[1], state[2]))
+		theme.set_icon(StringName(state[0] + "_mirrored"), "CheckButton", _toggle(state[1], state[2]))
+	theme.set_constant(&"h_separation", "CheckButton", T.SPACE_4)
+	theme.set_constant(&"icon_max_width", "CheckButton", 0)
+
+	# Slider (switchboard threshold): Steel track, Sodium fill and grabber.
+	var sl_track := _box(T.SURFACE_RAISED)
+	sl_track.set_content_margin_all(3)
+	var sl_fill := _box(T.ACCENT)
+	sl_fill.set_content_margin_all(3)
+	theme.set_stylebox(&"slider", "HSlider", sl_track)
+	theme.set_stylebox(&"grabber_area", "HSlider", sl_fill)
+	theme.set_stylebox(&"grabber_area_highlight", "HSlider", sl_fill)
+	theme.set_stylebox(&"focus", "HSlider", _focus())
+	theme.set_icon(&"grabber", "HSlider", _grabber(T.TEXT))
+	theme.set_icon(&"grabber_highlight", "HSlider", _grabber(T.ACCENT))
+	theme.set_icon(&"grabber_disabled", "HSlider", _grabber(T.TEXT_MUTED))
+	theme.set_icon(&"tick", "HSlider", _grabber(T.LINE, 2, 8))
 
 	# Scrollbars kept thin.
 	for sb in ["VScrollBar", "HScrollBar"]:
