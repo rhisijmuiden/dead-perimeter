@@ -8,7 +8,29 @@ import os
 ARGUMENTS.setdefault("api_version", "4.8")  # target Godot 4.8 API
 env = SConscript("godot-cpp/SConstruct")
 
-env.Append(CPPPATH=["src/", "src/core/"])
+# VERSION -> build/gen/dp_version.h (DPWorld.get_version()). Rewritten only when it changes.
+with open("VERSION") as f:
+    dp_version = f.read().strip()
+gen_dir = os.path.join("build", "gen")
+os.makedirs(gen_dir, exist_ok=True)
+version_header = os.path.join(gen_dir, "dp_version.h")
+version_text = '#pragma once\n#define DP_VERSION "{}"\n'.format(dp_version.replace('"', ""))
+old_text = open(version_header).read() if os.path.exists(version_header) else ""
+if old_text != version_text:
+    with open(version_header, "w") as f:
+        f.write(version_text)
+
+env = env.Clone()  # our flags only, not godot-cpp's
+env.Append(CPPPATH=["src/", "src/core/", gen_dir])
+if env.get("is_msvc", False):
+    env.Append(CCFLAGS=["/W3"])
+else:
+    # Treat godot-cpp headers as system headers so -Wextra only reports our code.
+    sys_paths = [p for p in env["CPPPATH"] if "godot-cpp" in str(p)]
+    env["CPPPATH"] = [p for p in env["CPPPATH"] if p not in sys_paths]
+    for p in sys_paths:
+        env.Append(CCFLAGS=["-isystem", Dir(p).abspath if isinstance(p, str) else p.abspath])
+    env.Append(CCFLAGS=["-Wall", "-Wextra"])
 core_sources = Glob("src/core/*.cpp")
 godot_sources = Glob("src/godot/*.cpp")
 
