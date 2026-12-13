@@ -14,6 +14,9 @@
 //   - research + upgrades (step 3b): the economy base with two staffed research tents and the whole
 //     wall ring ordered for an upgrade (cells pre-worked so they finish every few substeps); plus
 //     upgrade_section over a 256-cell run and research_tree()/active_research() (UI queries).
+//   - HQ and logistics (step 3c): mass kills (an artillery-style wipe of 500 walkers in one substep,
+//     repeated, so the body/decal ring buffers stay full), preview_upgrade_loop over a 4096-cell
+//     wall block, and the supply landing-zone search (worst case: no free 3x3 within range).
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -391,6 +394,122 @@ void bench_research(float seconds) {
 }
 // BENCH_RESEARCH_END
 
+// BENCH_HQ_BEGIN (step 3c)
+// Make a rect plain grass without trees (bench layouts must not depend on the seed's terrain);
+// cells under a structure are left alone.
+void grass(Game &g, int x0, int y0, int x1, int y1) {
+	for (int y = std::max(0, y0); y <= std::min(g.terrain.h - 1, y1); ++y) {
+		for (int x = std::max(0, x0); x <= std::min(g.terrain.w - 1, x1); ++x) {
+			if (g.structure_at({ x, y })) {
+				continue;
+			}
+			g.terrain.clear_trees(x, y);
+			g.terrain.cells[static_cast<size_t>(g.terrain.idx(x, y))] = Terrain::Grass;
+		}
+	}
+	++g.trees_version;
+	++g.structures_version;
+}
+
+void bench_hq(float seconds) {
+	// Mass kills: 500 walkers spawned around the post and all killed in one go every second; the
+	// substep that turns them into bodies is the one measured (plus the steady state in between).
+	Game g;
+	g.new_game(42);
+	g.clock.minutes = 9.0f * 60.0f;
+	Rng rng(4242u);
+	const int steps = static_cast<int>(seconds * 30.0f);
+	std::vector<double> wipe, other;
+	for (int s = 0; s < steps; ++s) {
+		const bool kill_now = s % 30 == 0;
+		if (kill_now) {
+			spawn_ring(g, rng, 500);
+			for (size_t i = 0; i < g.horde.capacity(); ++i) {
+				if (g.horde.alive[i]) {
+					g.horde.kill(static_cast<int>(i));
+				}
+			}
+		}
+		const Clock::time_point t0 = Clock::now();
+		g.step(1.0f / 30.0f);
+		(kill_now ? wipe : other).push_back(ms_since(t0));
+		g.events.clear();
+		g.shots.clear();
+	}
+	double ws = 0.0, os = 0.0;
+	for (double t : wipe) {
+		ws += t;
+	}
+	for (double t : other) {
+		os += t;
+	}
+	std::printf("mass kill 500 (wipe substep)  : mean %7.3f  max %7.3f ms | other substeps mean %7.3f ms | bodies %d, "
+				"decals %d\n",
+			ws / static_cast<double>(wipe.size()), percentile(wipe, 1.0), os / static_cast<double>(other.size()),
+			g.body_count(), g.decal_count());
+	const int creps = 20000;
+	int sink = 0;
+	Clock::time_point t0 = Clock::now();
+	for (int i = 0; i < creps; ++i) {
+		sink += g.body_count() + g.decal_count();
+	}
+	std::printf("body_count+decal_count        : %8.5f ms (avg of %d, %d)\n", ms_since(t0) / creps, creps, sink / creps);
+
+	// Whole-wall upgrade preview over a 64x64 block of tier-1 walls (4096 cells, the cap).
+	Game h;
+	h.new_game(7);
+	h.materials = 100000000;
+	h.complete_research_now("wall_t7");
+	const CellPos hc = h.command_post_cell();
+	int built = 0;
+	const int bx = std::max(1, std::min(h.terrain.w - 66, hc.x - 32)), by = hc.y - 70 >= 1 ? hc.y - 70 : hc.y + 8;
+	grass(h, bx, by, bx + 63, by + 63);
+	for (int y = by; y < by + 64; ++y) {
+		built += h.build_wall_line({ bx, y }, { bx + 63, y }, 1);
+	}
+	// Best of 10 batches (the number is small and the machine may be busy).
+	const int lreps = 200;
+	size_t cells = 0;
+	double best = 1e9;
+	for (int b = 0; b < 10; ++b) {
+		t0 = Clock::now();
+		for (int i = 0; i < lreps; ++i) {
+			cells += h.preview_upgrade_loop({ bx + 10, by + 10 }, 7).cells.size();
+		}
+		best = std::min(best, ms_since(t0) / lreps);
+	}
+	std::printf("preview_upgrade_loop          : %8.4f ms (best of 10 x %d, %zu cells, %d walls built)\n", best, lreps,
+			cells / static_cast<size_t>(10 * lreps), built);
+
+	// Landing zone search, worst case: every cell within range blocked by a wall, so nothing is found.
+	Game z;
+	z.new_game(9);
+	z.materials = 100000000;
+	const CellPos zc = z.command_post_cell();
+	grass(z, zc.x - 22, zc.y - 22, zc.x + 23, zc.y + 23);
+	for (int y = zc.y - 22; y <= zc.y + 23; ++y) {
+		z.build_wall_line({ zc.x - 22, y }, { zc.x + 23, y }, 1);
+	}
+	const int zreps = 500;
+	bool crate = false;
+	t0 = Clock::now();
+	for (int i = 0; i < zreps; ++i) {
+		++z.structures_version;
+		z.supply_landing(nullptr, &crate);
+	}
+	std::printf("supply_landing (none in range): %8.4f ms (avg of %d, crate %d)\n", ms_since(t0) / zreps, zreps, crate ? 1 : 0);
+	// Typical: open ground next to the post.
+	Game o;
+	o.new_game(9);
+	t0 = Clock::now();
+	for (int i = 0; i < zreps; ++i) {
+		++o.structures_version;
+		o.supply_landing(nullptr, &crate);
+	}
+	std::printf("supply_landing (open ground)  : %8.4f ms (avg of %d, crate %d)\n", ms_since(t0) / zreps, zreps, crate ? 1 : 0);
+}
+// BENCH_HQ_END
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -408,5 +527,6 @@ int main(int argc, char **argv) {
 	bench_economy(0, seconds);
 	bench_economy(2000, seconds);
 	bench_research(seconds);
+	bench_hq(seconds);
 	return 0;
 }

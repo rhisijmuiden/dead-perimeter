@@ -422,6 +422,7 @@ WallPreview Game::upgrade_preview(const std::vector<CellPos> &cand, int tier, bo
 	WallPreview p;
 	p.tier = resolve_tier(tier);
 	p.valid = !game_over;
+	p.cells.reserve(cand.size());
 	for (const CellPos &c : cand) {
 		if (!in_bounds(c)) {
 			break;
@@ -539,7 +540,10 @@ int Game::upgrade_walls(CellPos from, CellPos to, int tier) { return order_upgra
 int Game::upgrade_section(CellPos cell, int tier) { return order_upgrades(preview_upgrade_section(cell, tier)); }
 
 WallPreview Game::preview_upgrade_loop(CellPos cell, int tier) const {
-	std::vector<CellPos> run;
+	// Scratch buffers (run, stack, visited) are reused: the UI previews this on every hover. They are
+	// moved into locals for the walk and back afterwards (no allocation once they have grown).
+	std::vector<CellPos> run = std::move(loop_run_);
+	run.clear();
 	auto conducts = [&](const Structure *s) {
 		return s && (s->kind == Kind::Wall || s->kind == Kind::Gate || (s->kind == Kind::MgNest && s->on_wall));
 	};
@@ -551,7 +555,9 @@ WallPreview Game::preview_upgrade_loop(CellPos cell, int tier) const {
 		const int rt = resolve_tier(tier);
 		const size_t cap = static_cast<size_t>(UPGRADE_LOOP_MAX);
 		section_seen_.resize(struct_at.size(), 0);
-		std::vector<CellPos> stack, visited;
+		std::vector<CellPos> stack = std::move(loop_stack_), visited = std::move(loop_visited_);
+		stack.clear();
+		visited.clear();
 		stack.push_back(cell);
 		static const int NB[8][2] = { { -1, -1 }, { 1, -1 }, { -1, 1 }, { 1, 1 }, { 0, -1 }, { -1, 0 }, { 0, 1 }, { 1, 0 } };
 		while (!stack.empty() && run.size() < cap) {
@@ -578,8 +584,12 @@ WallPreview Game::preview_upgrade_loop(CellPos cell, int tier) const {
 		for (const CellPos &c : visited) {
 			section_seen_[static_cast<size_t>(cell_index(c))] = 0;
 		}
+		loop_stack_ = std::move(stack);
+		loop_visited_ = std::move(visited);
 	}
-	return upgrade_preview(run, tier, true);
+	WallPreview p = upgrade_preview(run, tier, true);
+	loop_run_ = std::move(run);
+	return p;
 }
 
 int Game::upgrade_loop(CellPos cell, int tier) { return order_upgrades(preview_upgrade_loop(cell, tier), true); }

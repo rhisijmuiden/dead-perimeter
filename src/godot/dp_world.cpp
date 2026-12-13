@@ -711,7 +711,8 @@ Dictionary DPWorld::get_state() const {
 	src.push_back(bsrc);
 	d["power_sources"] = src;
 	d["survivors"] = static_cast<int>(game_.survivors.size());
-	d["survivors_max_housing"] = game_.housing();
+	const dp::Game::HousingParts hp = game_.housing_parts(); // one pass for the total and the breakdown
+	d["survivors_max_housing"] = hp.post + hp.tents + hp.barracks;
 	d["idle"] = game_.idle();
 	d["food"] = static_cast<double>(game_.food);
 	d["food_cap"] = static_cast<double>(game_.food_cap());
@@ -769,20 +770,17 @@ Dictionary DPWorld::get_state() const {
 	sup["next"] = "10:00";
 	sup["eta_hours"] = static_cast<double>(game_.supply_eta_hours());
 	sup["inbound"] = game_.supply_inbound();
+	sup["phase"] = String(game_.supply_phase_name());
+	sup["delivered_today"] = game_.supply_delivered_today();
 	const dp::SupplyFlight &f = game_.supply_flight();
 	const dp::Vec2 land = f.phase > 0 ? f.landing : (started_ ? game_.supply_landing() : dp::Vec2());
 	sup["landing"] = started_ ? world_pos(land.x, land.y) : Vector3();
 	d["supply"] = sup;
 	d["bodies"] = game_.body_count();
-	int tents = 0, barracks = 0;
-	for (const dp::Structure &s : game_.structures) {
-		tents += s.kind == dp::Kind::Tent ? 1 : 0;
-		barracks += s.kind == dp::Kind::Barracks ? 1 : 0;
-	}
 	Dictionary housing;
-	housing["post"] = game_.housing_post();
-	housing["tents"] = tents * dp::TENT_HOUSING;
-	housing["barracks"] = barracks * dp::BARRACKS_HOUSING;
+	housing["post"] = hp.post;
+	housing["tents"] = hp.tents;
+	housing["barracks"] = hp.barracks;
 	d["housing"] = housing;
 	return d;
 }

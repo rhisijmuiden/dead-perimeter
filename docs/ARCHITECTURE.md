@@ -840,13 +840,16 @@ barracks/housing in `game_economy.cpp`, the research nodes and the whole-wall up
 - **Bunker research slots:** category `research`, 4 slots, filled like tent slots (nearest the command post first, so
   the bunker comes before tents). The bunker works its own node like a tent (`get_state.research[].tent` = bunker
   anchor). Researchers in it are hidden at night and die only with the bunker (= game over).
+- **Survivor paths, bunker occupants (review fix):** a survivor heading for or leaving a cell of the command post
+  footprint looks for a walkable cell up to 3 cells away (2 elsewhere), so bunker researchers and sleepers are not
+  `stuck` when only the west/north sides of the 4x4 are open (its centre cell is 3 cells from those edges).
 - **Survivor paths:** the friendly field's door is the first walkable cell around the **whole footprint** (post 2x2,
   site/bunker 4x4): south side west to east, then east and west (bottom up), north, corners. Idle loitering, the
   repair crew's waiting spot and new arrivals moved south with the bigger footprint.
 - **Housing:** `survivors_max_housing` = post 4 (bunker 8) + 4 per tent + 8 per barracks. Sleepers fill tents and
   barracks **in structure order** (4 / 8 each), the rest sleep in the post/bunker. A barracks destroyed at night kills
   the sleepers inside (like a tent). `get_cell_info` adds `housing: int` for the command post (4 or 8), tents (4) and
-  barracks (8). **New `get_state.housing = {post, tents, barracks}`** (beds per part) for the Base panel breakdown.
+  barracks (8). **New `get_state.housing = {post, tents, barracks}`** (beds per part) for the Base panel breakdown (core: `Game::housing_parts()`).
 - **Barracks:** 3x2, 120, 400 HP, blocks and is attacked like other buildings, a power consumer (attaches to
   poles like a water pump) drawing 2 kW at night only (lights); it is not a job building. Unpowered barracks still house 8.
 - **Supplies, timing:** touchdown at **10:00** every day (day 1 included). The helicopter enters the map **20 s
@@ -864,6 +867,14 @@ barracks/housing in `game_economy.cpp`, the research nodes and the whole-wall up
   inbound the time left), `inbound` (true from 09:25 until the helicopter has left, i.e. also on the ground and
   outbound), `landing` (Vector3 on the terrain: of the flight under way, otherwise where the next one would land now;
   for the helipad it is the ground under the bunker centre, the roof is ~4 m above).
+  **`phase`** (String): `"idle"`, `"inbound"`, `"landed"`, `"outbound"`: the flight under way (debug show flights
+  included; `"landed"` also for a crate hover). **`delivered_today`** (bool): today's 10:00 delivery has been handed
+  in (true from touchdown until midnight; `debug_supply_now()` does not set it). Core: `Game::supply_phase_name()`,
+  `Game::supply_delivered_today()`.
+- **Supplies, timing on the clock (review fix):** the inbound leg of the 10:00 flight is timed on the game clock
+  (`t = (clock - 09:25) / rate`), so touchdown is the first substep at or after 10:00 also after a big step or float
+  drift of the clock; the ground and outbound legs run on game seconds as before (loud window 60 s, ±1 substep).
+  Core: `SupplyFlight::scheduled` (false for a debug show flight).
 - **`debug_supply_now()`** (debug builds only): adds the goods **at once** (`supply_delivered` right away) and, if no
   flight is under way, starts a show flight (inbound/ground/outbound with the noise) that brings nothing more. The
   10:00 delivery still comes. Core: `Game::debug_supply_now()`.
@@ -880,7 +891,7 @@ barracks/housing in `game_economy.cpp`, the research nodes and the whole-wall up
   hash per body (not the game RNG, so bodies never change horde spawns or hit rolls); it sinks 0.5 m over its last
   5 s. Decals: 120 s, alpha fades linearly. Ring buffers of 600 / 400: once full the oldest slot is reused even if
   still visible. `get_state.bodies` = bodies currently visible. Core: `Game::bodies()`, `Game::decals()` (inactive
-  slots have `active == false`), `Body::sink()`, `Decal::alpha()`, `Game::body_count()`; kills reach the game through
+  slots have `active == false`), `Body::sink()`, `Decal::alpha()`, `Game::body_count()` / `decal_count()` (kept counts, O(1)); kills reach the game through
   `Horde::killed` (drained at the start and end of every substep).
 - **Signals:** `hq_completed()`, `supply_inbound(eta_seconds: float)`, `supply_delivered(food: float, ammo: int,
   fuel: float)`.

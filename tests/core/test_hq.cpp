@@ -892,3 +892,120 @@ TEST_CASE("hostile input: HQ anchors, loop cells and tiers, debug supply") {
 	b.step(1e30f);
 	CHECK(b.body_count() <= 1);
 }
+
+// ---------------------------------------------------------------- review fixes (DevPiet)
+
+TEST_CASE("hq review: bunker occupants are not stuck when only the west/north sides are open") {
+	// The bunker centre is 2 cells from its south/east edges but 3 from its west/north edges: a
+	// survivor heading for (or leaving) the bunker must still find the open sides.
+	Game g;
+	const CellPos a = start_hq(g);
+	g.set_auto_repair(false);
+	run(g, day_hours(6.2f));
+	REQUIRE(g.hq_stage() == 2);
+	g.materials = 100000;
+	// An L of walls hugging the south and east sides (one cell gap-free, corners included).
+	REQUIRE(g.build_wall_line({ a.x - 1, a.y + 4 }, { a.x + 4, a.y + 4 }, 1) == 6);
+	REQUIRE(g.build_wall_line({ a.x + 4, a.y - 1 }, { a.x + 4, a.y + 3 }, 1) == 5);
+	g.rp = 1000.0f;
+	REQUIRE(g.queue_research("mg_drill"));
+	REQUIRE(g.queue_research("large_storage"));
+	run(g, 30.0f);
+	int researchers = 0;
+	for (const Survivor &sv : g.survivors) {
+		if (sv.cat == JobCat::Research) {
+			++researchers;
+			CHECK_FALSE(sv.stuck);
+			CHECK(sv.at_job);
+		}
+	}
+	CHECK(researchers == HQ_RESEARCH_SLOTS);
+	// At night the others sleep in the bunker (no tents): inside, not stuck at the wall.
+	g.skip_to_night();
+	run(g, 40.0f);
+	for (const Survivor &sv : g.survivors) {
+		CHECK_FALSE(sv.stuck);
+		CHECK(sv.inside);
+	}
+}
+
+TEST_CASE("supply review: touchdown (and the goods) never come before 10:00") {
+	for (const uint64_t seed : { 42ull, 7ull, 3ull }) {
+		Game g;
+		g.new_game(seed);
+		g.set_auto_repair(false);
+		run_to(g, 9.0f * 60.0f);
+		float at = -1.0f;
+		int loud = 0;
+		for (int i = 0; i < 30 * 200 && g.clock.minutes < 11.5f * 60.0f; ++i) {
+			g.step(1.0f / 30.0f);
+			g.horde.clear();
+			loud += g.supply_flight().phase > 0 ? 1 : 0;
+			if (at < 0.0f && find(g.events, GameEvent::SupplyDelivered)) {
+				at = g.clock.minutes;
+			}
+			g.events.clear();
+		}
+		CHECK(at >= SUPPLY_TOUCHDOWN_MIN - 1e-3f);
+		CHECK(at < SUPPLY_TOUCHDOWN_MIN + 840.0f / 480.0f / 30.0f + 1e-3f); // within one substep after
+		CHECK(loud == doctest::Approx(60.0f * 30.0f).epsilon(0.002)); // 1800 substeps, +-3
+	}
+	// Started late (the clock jumped into the window): still lands at 10:00, already part way in.
+	Game l;
+	l.new_game(42);
+	l.clock.minutes = 9.0f * 60.0f + 50.0f;
+	l.step(1.0f / 30.0f);
+	REQUIRE(l.supply_flight().phase == 1);
+	CHECK(l.supply_flight().t == doctest::Approx((50.0f - 25.0f + 840.0f / 480.0f / 30.0f) / (840.0f / 480.0f)).epsilon(0.01));
+	float at = -1.0f;
+	for (int i = 0; i < 30 * 30 && at < 0.0f; ++i) {
+		l.step(1.0f / 30.0f);
+		l.horde.clear();
+		if (find(l.events, GameEvent::SupplyDelivered)) {
+			at = l.clock.minutes;
+		}
+		l.events.clear();
+	}
+	CHECK(at >= SUPPLY_TOUCHDOWN_MIN - 1e-3f);
+	CHECK(at < SUPPLY_TOUCHDOWN_MIN + 840.0f / 480.0f / 30.0f + 1e-3f);
+}
+
+TEST_CASE("supply: phase names and delivered_today (get_state.supply.phase / delivered_today)") {
+	Game g;
+	g.new_game(42);
+	g.set_auto_repair(false);
+	CHECK(std::string(g.supply_phase_name()) == "idle");
+	CHECK_FALSE(g.supply_delivered_today());
+	{
+		Game d;
+		d.new_game(42);
+		d.debug_supply_now(); // a show flight: inbound, but not the daily delivery
+		CHECK(std::string(d.supply_phase_name()) == "inbound");
+		run(d, 30.0f);
+		CHECK(std::string(d.supply_phase_name()) == "landed");
+		CHECK_FALSE(d.supply_delivered_today());
+	}
+	run_to(g, 9.0f * 60.0f);
+	CHECK(std::string(g.supply_phase_name()) == "idle");
+	run_to(g, 9.0f * 60.0f + 40.0f);
+	CHECK(std::string(g.supply_phase_name()) == "inbound");
+	CHECK_FALSE(g.supply_delivered_today());
+	run_to(g, 10.0f * 60.0f + 1.0f);
+	CHECK(std::string(g.supply_phase_name()) == "landed");
+	CHECK(g.supply_delivered_today());
+	run_to(g, 10.0f * 60.0f + 40.0f);
+	CHECK(std::string(g.supply_phase_name()) == "outbound");
+	run_to(g, 11.0f * 60.0f + 15.0f);
+	CHECK(std::string(g.supply_phase_name()) == "idle");
+	CHECK(g.supply_delivered_today());
+	// Next day: false again until 10:00.
+	for (int i = 0; i < 30 * 720 && g.clock.day == 1; ++i) {
+		g.step(1.0f / 30.0f);
+		g.horde.clear();
+		g.events.clear();
+	}
+	REQUIRE(g.clock.day == 2);
+	CHECK_FALSE(g.supply_delivered_today());
+	run_to(g, 10.0f * 60.0f + 1.0f);
+	CHECK(g.supply_delivered_today());
+}

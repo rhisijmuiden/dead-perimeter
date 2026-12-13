@@ -1657,16 +1657,22 @@ void Game::substep(float dt) {
 
 	// Noise.
 	construction_ = std::max(0.0f, construction_ - dt / 15.0f);
+	// Same sum, in the same order, as over noise_sources(), without building the list every substep.
+	float gen, mg, wind, heli, build;
+	noise_parts(gen, mg, wind, heli, build);
 	float target = 0.0f;
-	for (const NoiseSourceInfo &n : noise_sources()) {
-		target += n.amount;
+	for (const float a : { gen, mg, wind, heli, build }) {
+		if (a > 0.0f) {
+			target += a;
+		}
 	}
 	noise.update(target, dt, game_hours);
 }
 
-std::vector<NoiseSourceInfo> Game::noise_sources() const {
-	float gen = 0.0f, mg = 0.0f, wind = 0.0f;
-	const float heli = supply_.phase > 0 ? NOISE_HELICOPTER : 0.0f;
+void Game::noise_parts(float &gen, float &mg, float &wind, float &heli, float &build) const {
+	gen = mg = wind = 0.0f;
+	heli = supply_.phase > 0 ? NOISE_HELICOPTER : 0.0f;
+	build = construction_ > 0.0f && !clock.is_night() ? NOISE_CONSTRUCTION * construction_ : 0.0f;
 	for (const Structure &s : structures) {
 		if (s.kind == Kind::Generator && s.running) {
 			gen += NOISE_GENERATOR;
@@ -1676,6 +1682,11 @@ std::vector<NoiseSourceInfo> Game::noise_sources() const {
 			wind += NOISE_WINDMILL;
 		}
 	}
+}
+
+std::vector<NoiseSourceInfo> Game::noise_sources() const {
+	float gen, mg, wind, heli, build;
+	noise_parts(gen, mg, wind, heli, build);
 	std::vector<NoiseSourceInfo> out;
 	if (gen > 0.0f) {
 		out.push_back({ "generator", gen });
@@ -1689,8 +1700,8 @@ std::vector<NoiseSourceInfo> Game::noise_sources() const {
 	if (heli > 0.0f) {
 		out.push_back({ "helicopter", heli });
 	}
-	if (construction_ > 0.0f && !clock.is_night()) {
-		out.push_back({ "construction", NOISE_CONSTRUCTION * construction_ });
+	if (build > 0.0f) {
+		out.push_back({ "construction", build });
 	}
 	return out;
 }

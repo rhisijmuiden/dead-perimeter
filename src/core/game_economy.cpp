@@ -293,12 +293,19 @@ void Game::assign_jobs() {
 	}
 }
 
-int Game::housing() const {
-	int n = housing_post();
+Game::HousingParts Game::housing_parts() const {
+	HousingParts h;
+	h.post = housing_post();
 	for (const Structure &s : structures) {
-		n += s.kind == Kind::Tent ? TENT_HOUSING : (s.kind == Kind::Barracks ? BARRACKS_HOUSING : 0);
+		h.tents += s.kind == Kind::Tent ? TENT_HOUSING : 0;
+		h.barracks += s.kind == Kind::Barracks ? BARRACKS_HOUSING : 0;
 	}
-	return n;
+	return h;
+}
+
+int Game::housing() const {
+	const HousingParts h = housing_parts();
+	return h.post + h.tents + h.barracks;
 }
 
 int Game::jobs_of(const Structure &s) const {
@@ -901,8 +908,13 @@ void Game::plan_survivor_path(Survivor &sv) {
 	if (sc == tc) {
 		return; // same cell: straight there
 	}
-	const int s = friendly_ok_ ? friendly_entry(sc, 2) : -1;
-	const int t = friendly_ok_ ? friendly_entry(tc, 2) : -1;
+	// Search radius: 2 cells reach every side of a 2x2 building from its centre cell; inside the 4x4
+	// HQ bunker / construction site it takes 3 (its centre cell is 2 cells from the south/east edges
+	// but 3 from the west/north ones), else bunker researchers and sleepers get stuck when only the
+	// west/north sides are open.
+	auto radius = [&](int cell) { return cp_idx_ >= 0 && struct_at[static_cast<size_t>(cell)] == cp_idx_ ? HQ_SIZE / 2 + 1 : 2; };
+	const int s = friendly_ok_ ? friendly_entry(sc, radius(sc)) : -1;
+	const int t = friendly_ok_ ? friendly_entry(tc, radius(tc)) : -1;
 	if (s < 0 || t < 0) {
 		sv.stuck = true;
 		return;

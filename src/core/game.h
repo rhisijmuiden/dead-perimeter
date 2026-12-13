@@ -293,6 +293,7 @@ struct SupplyFlight {
 	bool on_helipad = false; // landing on the bunker roof
 	bool crate = false; // no landing zone: hovers over the post and drops a crate
 	bool delivered = false;
+	bool scheduled = false; // the daily 10:00 flight (inbound leg timed on the clock), not a debug show flight
 	// Current position (metres), height above the landing point's ground (metres) and yaw.
 	float x = 0.0f, y = 0.0f, alt = 0.0f, yaw = 0.0f;
 };
@@ -462,14 +463,19 @@ public:
 	// In-game hours until the next touchdown (10:00).
 	float supply_eta_hours() const;
 	bool supply_inbound() const { return supply_.phase > 0 || supply_signalled_; }
+	// get_state.supply.phase: "idle", "inbound", "landed", "outbound" (the flight under way, debug
+	// show flights included).
+	const char *supply_phase_name() const;
+	// The 10:00 delivery of the current day has been handed in (debug_supply_now does not count).
+	bool supply_delivered_today() const { return supply_delivered_day_ == clock.day; }
 	// Dev/test: deliver now (goods at once, plus a flight if none is under way).
 	void debug_supply_now();
 	Vec2 supply_entry() const { return supply_entry_; }
 	// Bodies and decals (ring buffers; inactive slots have active == false).
 	const std::vector<Body> &bodies() const { return bodies_; }
 	const std::vector<Decal> &decals() const { return decals_; }
-	int body_count() const;
-	int decal_count() const;
+	int body_count() const { return bodies_active_; } // visible bodies (kept count, O(1))
+	int decal_count() const { return decals_active_; }
 	// Research API (step 3b).
 	bool queue_research(const std::string &id); // also queues missing prerequisites first
 	bool dequeue_research(const std::string &id); // refunds a started node; queued dependents go too
@@ -526,6 +532,10 @@ public:
 	float generator_kw() const { return generator_kw_; } // generator power drawn
 	float battery_kw() const { return battery_kw_; } // + discharging, - charging
 	int housing() const; // post/bunker + 4 per tent + 8 per barracks
+	struct HousingParts {
+		int post = 0, tents = 0, barracks = 0; // beds per part (get_state.housing)
+	};
+	HousingParts housing_parts() const; // one pass over the structures; sum = housing()
 	int idle() const;
 	float food_cap() const;
 	float water_cap() const;
@@ -648,6 +658,8 @@ private:
 	void add_body(float x, float y, float yaw, uint32_t look);
 	void find_supply_entry();
 	Vec2 cp_center() const; // centre of the post / bunker footprint (metres)
+	// Noise per source kind (0 = silent); noise_sources() lists the non-zero ones.
+	void noise_parts(float &gen, float &mg, float &wind, float &heli, float &build) const;
 	void ensure_friendly();
 	void rebuild_friendly();
 	int friendly_entry(int cell, int radius) const;
@@ -692,6 +704,7 @@ private:
 	SupplyFlight supply_;
 	int supply_day_ = 0; // day of the last 10:00 flight started
 	int supply_signal_day_ = 0; // day supply_inbound was sent
+	int supply_delivered_day_ = 0; // day the 10:00 delivery was handed in
 	bool supply_signalled_ = false; // between 09:30 and the flight start
 	Vec2 supply_entry_;
 	mutable uint32_t landing_version_ = ~0u; // structures_version the cached landing was found for
@@ -701,6 +714,7 @@ private:
 	std::vector<Decal> decals_;
 	size_t body_head_ = 0, decal_head_ = 0;
 	uint32_t body_seq_ = 0;
+	int bodies_active_ = 0, decals_active_ = 0; // slots with active == true
 	bool flow_dirty_ = true;
 	bool flow_hp_dirty_ = false;
 	float flow_hp_timer_ = 0.0f;
@@ -712,6 +726,7 @@ private:
 	std::vector<CellPos> repair_targets_; // picked every REPAIR_SCAN_INTERVAL s
 	std::vector<std::pair<float, CellPos>> repair_cands_; // scratch for the repair scan (reused)
 	mutable std::vector<uint8_t> section_seen_; // scratch for preview_upgrade_section (all 0 between calls)
+	mutable std::vector<CellPos> loop_stack_, loop_visited_, loop_run_; // scratch for preview_upgrade_loop
 	float construction_ = 0.0f; // activity 0..1
 	float power_produced_ = 0.0f;
 	float power_demand_ = 0.0f;

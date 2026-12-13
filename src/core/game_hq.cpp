@@ -38,11 +38,15 @@ void Game::reset_hq() {
 	supply_ = SupplyFlight();
 	supply_day_ = 0;
 	supply_signal_day_ = 0;
+	supply_delivered_day_ = 0;
 	supply_signalled_ = false;
 	landing_version_ = ~0u;
 	bodies_.clear();
 	decals_.clear();
+	bodies_.reserve(static_cast<size_t>(BODY_MAX)); // no reallocation in the middle of a mass kill
+	decals_.reserve(static_cast<size_t>(DECAL_MAX));
 	body_head_ = decal_head_ = 0;
+	bodies_active_ = decals_active_ = 0;
 	body_seq_ = 0;
 }
 
@@ -268,6 +272,19 @@ Vec2 Game::supply_landing(bool *on_helipad, bool *crate) const {
 	return landing_cache_;
 }
 
+const char *Game::supply_phase_name() const {
+	switch (supply_.phase) {
+		case 1:
+			return "inbound";
+		case 2:
+			return "landed";
+		case 3:
+			return "outbound";
+		default:
+			return "idle";
+	}
+}
+
 float Game::supply_eta_hours() const {
 	const float now = clock.minutes;
 	const bool today = supply_day_ != clock.day && now < SUPPLY_TOUCHDOWN_MIN;
@@ -344,19 +361,28 @@ void Game::update_supply(float dt) {
 			deliver_supply(); // a debug flight was still under way: hand its goods in now
 		}
 		start_supply_flight();
-		// Started late (a big step): skip into the flight so touchdown stays at 10:00.
-		supply_.t = std::max(0.0f, (now - (SUPPLY_TOUCHDOWN_MIN - leg_min)) / clock.rate());
+		supply_.scheduled = true;
 	}
 	if (supply_.phase == 0) {
 		return;
 	}
-	supply_.t += dt;
+	if (supply_.phase == 1 && supply_.scheduled) {
+		// Inbound leg of the 10:00 flight runs on the clock (also when a big step started it late),
+		// so touchdown is the first substep at or after 10:00 exactly. Accumulating dt instead
+		// counted the start substep twice and drifted against the float clock by about a substep.
+		supply_.t = std::max(0.0f, (now - (SUPPLY_TOUCHDOWN_MIN - leg_min)) / clock.rate());
+	} else {
+		supply_.t += dt;
+	}
 	// Phase changes (one substep is far shorter than a leg, but loop to be safe).
 	while (supply_.phase > 0 && supply_.t >= SUPPLY_LEG_S) {
 		supply_.t -= SUPPLY_LEG_S;
 		if (supply_.phase == 1 && !supply_.delivered) {
 			supply_.delivered = true;
 			deliver_supply();
+			if (supply_.scheduled) {
+				supply_delivered_day_ = day;
+			}
 		}
 		if (++supply_.phase > 3) {
 			supply_ = SupplyFlight();
@@ -413,7 +439,9 @@ void Game::add_body(float x, float y, float yaw, uint32_t look) {
 	b.active = true;
 	if (bodies_.size() < static_cast<size_t>(BODY_MAX)) {
 		bodies_.push_back(b);
+		++bodies_active_;
 	} else {
+		bodies_active_ += bodies_[body_head_].active ? 0 : 1;
 		bodies_[body_head_] = b; // the oldest slot is reused first
 		body_head_ = (body_head_ + 1) % static_cast<size_t>(BODY_MAX);
 	}
@@ -425,41 +453,38 @@ void Game::add_body(float x, float y, float yaw, uint32_t look) {
 	d.active = true;
 	if (decals_.size() < static_cast<size_t>(DECAL_MAX)) {
 		decals_.push_back(d);
+		++decals_active_;
 	} else {
+		decals_active_ += decals_[decal_head_].active ? 0 : 1;
 		decals_[decal_head_] = d;
 		decal_head_ = (decal_head_ + 1) % static_cast<size_t>(DECAL_MAX);
 	}
 }
 
 void Game::update_bodies(float dt) {
-	for (Body &b : bodies_) {
-		if (b.active) {
-			b.t += dt;
-			b.active = b.t < b.life;
+	// Nothing visible (most of the day): skip the walk over the ring buffers.
+	if (bodies_active_ > 0) {
+		for (Body &b : bodies_) {
+			if (b.active) {
+				b.t += dt;
+				if (!(b.t < b.life)) {
+					b.active = false;
+					--bodies_active_;
+				}
+			}
 		}
 	}
-	for (Decal &d : decals_) {
-		if (d.active) {
-			d.t += dt;
-			d.active = d.t < DECAL_LIFE;
+	if (decals_active_ > 0) {
+		for (Decal &d : decals_) {
+			if (d.active) {
+				d.t += dt;
+				if (!(d.t < DECAL_LIFE)) {
+					d.active = false;
+					--decals_active_;
+				}
+			}
 		}
 	}
-}
-
-int Game::body_count() const {
-	int n = 0;
-	for (const Body &b : bodies_) {
-		n += b.active ? 1 : 0;
-	}
-	return n;
-}
-
-int Game::decal_count() const {
-	int n = 0;
-	for (const Decal &d : decals_) {
-		n += d.active ? 1 : 0;
-	}
-	return n;
 }
 
 } // namespace dp
