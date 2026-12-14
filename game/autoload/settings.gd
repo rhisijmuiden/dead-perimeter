@@ -13,6 +13,9 @@ var reduce_motion := false
 ## Edge-scroll the camera when the mouse touches the window border.
 var edge_scroll := true
 
+## Fog of war for the dead (step 3e), set on the New-game screen; default on.
+var fog_of_war := true
+
 ## Seed for the next game. -1 = pick a random one.
 var pending_seed := -1
 ## Seed of the game that is running, for "Restart".
@@ -26,6 +29,7 @@ func _ready() -> void:
 		locale = str(_cfg.get_value("general", "locale", _system_locale()))
 		reduce_motion = bool(_cfg.get_value("accessibility", "reduce_motion", false))
 		edge_scroll = bool(_cfg.get_value("controls", "edge_scroll", true))
+		fog_of_war = bool(_cfg.get_value("game", "fog_of_war", true))
 	else:
 		locale = _system_locale()
 	if locale not in LOCALES:
@@ -46,6 +50,7 @@ func save() -> void:
 	_cfg.set_value("general", "locale", locale)
 	_cfg.set_value("accessibility", "reduce_motion", reduce_motion)
 	_cfg.set_value("controls", "edge_scroll", edge_scroll)
+	_cfg.set_value("game", "fog_of_war", fog_of_war)
 	_cfg.save(PATH)
 
 

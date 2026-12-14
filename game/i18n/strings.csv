@@ -669,3 +669,172 @@ BASE_BEDS_LEG_FREE,{n} free,{n} vrij
 TIP_SURVIVORS_SOLDIERS,{n} survivors and {s} soldiers share {cap} beds. {idle} without work. Open the base panel with B.,{n} overlevenden en {s} soldaten delen {cap} bedden. {idle} zonder werk. Open het basispaneel met B.
 NOISE_SRC_RIFLES,Rifles,Geweren
 NOISE_SRC_CIWS,CIWS,CIWS
+_BLOCK_STEP_3E_UI,Step 3e UI strings (DesignPiet) start here,Stap 3e UI-teksten (DesignPiet) beginnen hier
+CAT_INTEL,Intel,Verkenning
+BRANCH_INTEL,Intel,Verkenning
+STRUCT_MOTION_SENSOR,Motion sensor,Bewegingssensor
+STRUCT_DRONE_STATION,Drone station,Dronestation
+STRUCT_RADAR_TOWER,Radar tower,Radartoren
+TOOL_MINES,Minefield,Mijnenveld
+TOOL_MINES_REARM,Re-arm,Herladen
+TOOL_MINES_CLEAR,Clear,Ruimen
+TOOL_DRONE_TARGET,Send drone,Drone sturen
+TOOL_AEROSTAT_MOVE,Move aerostat,Ballon verplaatsen
+REQ_AEROSTAT,Recon aerostat,Verkenningsballon
+HINT_MOTION_SENSOR,"Open ground or on a wall. Spots walkers within 18 m, day and night. Needs 0.2 kW, makes no noise.","Open grond of op een muur. Ziet lopers binnen 18 m, dag en nacht. Heeft 0,2 kW nodig, maakt geen geluid."
+HINT_DRONE_STATION,Pad with one drone. It flies out to sensor alerts and mine blasts on its own. 2 kW while charging.,Platform met één drone. Vliegt zelf uit naar sensormeldingen en mijnontploffingen. 2 kW tijdens het laden.
+HINT_RADAR_TOWER,"Sweeps every 4 s and marks walker groups within 150 m. Shows groups, not walkers. 4 kW, max 2.","Draait elke 4 s rond en markeert groepen lopers binnen 150 m. Toont groepen, geen lopers. 4 kW, max. 2."
+HINT_MINES,Drag a field (max 12×12) on open ground. 4 materials a mine. Not within 6 m of walkers.,Sleep een veld (max. 12×12) op open grond. 4 materialen per mijn. Niet binnen 6 m van lopers.
+HINT_MINES_REARM,Drag over a field: spent mines are laid again for 4 materials each.,Sleep over een veld: ontplofte mijnen worden opnieuw gelegd voor 4 materialen per stuk.
+HINT_MINES_CLEAR,Drag over a field to lift the mines. Armed mines refund half.,Sleep over een veld om de mijnen te ruimen. Scherpe mijnen leveren de helft terug.
+HINT_DRONE_TARGET,"Click the map: the drone flies there, hovers 20 s and reports. Right-click or Esc cancels.","Klik op de kaart: de drone vliegt erheen, hangt 20 s stil en meldt wat hij ziet. Rechtsklik of Esc annuleert."
+HINT_AEROSTAT_MOVE,Click the map: the aerostat drifts there at 3 m/s and holds. Right-click or Esc cancels.,Klik op de kaart: de ballon drijft er met 3 m/s heen en blijft hangen. Rechtsklik of Esc annuleert.
+SEL_NOTE_MOTION_SENSOR,Lights up when walkers come within 18 m and sends an alert (once per 30 s). Survivors and soldiers do not set it off. Off without power.,Slaat aan als lopers binnen 18 m komen en geeft een melding (eens per 30 s). Overlevenden en soldaten laten hem niet afgaan. Uit zonder stroom.
+SEL_NOTE_DRONE_STATION,"The drone flies at 35 m, sees 35 m around it with infrared, and stays up 4 minutes. Its rotors are a little noisy.","De drone vliegt op 35 m, ziet met infrarood 35 m om zich heen en blijft 4 minuten in de lucht. De rotors maken wat lawaai."
+SEL_NOTE_RADAR_TOWER,"Radar sees groups, not walkers. Send a drone or the aerostat to take a look. Off without power.","Radar ziet groepen, geen lopers. Stuur een drone of de ballon om te kijken. Uit zonder stroom."
+SEL_DRONE,Drone,Drone
+SEL_DRONE_BATTERY,Battery,Accu
+SEL_DRONE_AUTO,Auto-investigate,Automatisch verkennen
+SEL_DRONE_AUTO_TIP,The drone flies to sensor alerts and mine blasts by itself when it is charged.,De drone vliegt zelf naar sensormeldingen en mijnontploffingen als hij geladen is.
+SEL_DRONE_NONE,No drone,Geen drone
+SEL_DRONE_SEND,Send drone,Drone sturen
+SEL_DRONE_RECALL,Recall,Terugroepen
+SEL_DRONE_HINT_AIM,Click the map where the drone should look.,Klik op de kaart waar de drone moet kijken.
+SEL_DRONE_NEEDS_CHARGE,Charging: needs 30% to fly (now {p}%).,Laadt op: heeft 30% nodig om te vliegen (nu {p}%).
+SEL_DRONE_FLYING,Target {m} m {dir} · {s} s of flight left.,Doel {m} m {dir} · nog {s} s vliegtijd.
+SEL_DRONE_FACTS,Sees {m} m · {s} s of flight per charge.,Ziet {m} m · {s} s vliegtijd per lading.
+SEL_DRONE_NO_CHARGE,No power: not charging,Geen stroom: laadt niet
+DRONE_DOCKED,"Docked, ready","Geland, klaar"
+DRONE_CHARGING,Charging,Laadt op
+DRONE_OUTBOUND,Flying out,Vliegt uit
+DRONE_ON_STATION,Looking,Kijkt rond
+DRONE_RETURNING,Returning,Keert terug
+SEL_RADAR_RANGE,Range,Bereik
+SEL_RADAR_CONTACTS,In range,Binnen bereik
+SEL_RADAR_SWEEP,Sweep,Rondgang
+SEL_METRES,{n} m,{n} m
+SEL_RADAR_RANGE_UP,{n} m (+50%),{n} m (+50%)
+SEL_RADAR_CONTACTS_VALUE,{n} groups · ~{w},{n} groepen · ~{w}
+SEL_RADAR_CONTACTS_NONE,Nothing,Niets
+SEL_RADAR_SWEEP_VALUE,Every {s} s,Elke {s} s
+SEL_OFF,Off,Uit
+SEL_UNPOWERED_OFF,No power: off,Geen stroom: uit
+SEL_SENSOR_STATUS,Status,Status
+SEL_SENSOR_RANGE,Range,Bereik
+SEL_SENSOR_MOTION,Motion: {n},Beweging: {n}
+SEL_SENSOR_TRIGGERED,Motion!,Beweging!
+SEL_SENSOR_WATCHING,Watching,Waakt
+SEL_SENSOR_ON_WALL,{n} m · on the wall,{n} m · op de muur
+TOAST_DRONE_AUTO_ON,Drone flies to alerts by itself,Drone vliegt zelf naar meldingen
+TOAST_DRONE_AUTO_OFF,Drone only flies when sent,Drone vliegt alleen op bevel
+TOAST_DRONE_RECALLED,Drone recalled,Drone teruggeroepen
+TOAST_DRONE_SENT,Drone on its way: {s} s,Drone onderweg: {s} s
+TOAST_AEROSTAT_MOVING,Aerostat drifting there: {s} s,Ballon drijft erheen: {s} s
+TOAST_MINES_LAID,{n} mines laid. {cost} materials,{n} mijnen gelegd. {cost} materialen
+TOAST_MINES_REARMED,{n} mines re-armed. {cost} materials,{n} mijnen herladen. {cost} materialen
+TOAST_MINES_CLEARED,{n} mine cells cleared. +{cost} materials back,{n} mijnvakken geruimd. +{cost} materialen terug
+HUD_MINE_CYCLE,Next mode,Volgende modus
+HUD_MINE_LINE_MINES,"{n} materials a mine · max {max}×{max} · {armed} armed, {spent} spent","{n} materialen per mijn · max. {max}×{max} · {armed} scherp, {spent} ontploft"
+HUD_MINE_LINE_MINES_REARM,Lays spent mines again: {n} materials each · {spent} spent,Legt ontplofte mijnen opnieuw: {n} materialen per stuk · {spent} ontploft
+HUD_MINE_LINE_MINES_CLEAR,Lifts mines · armed ones refund {half} each · {armed} armed,Ruimt mijnen · scherpe leveren {half} per stuk terug · {armed} scherp
+TIP_MINES_COUNT,{n} mines · {w}×{h},{n} mijnen · {w}×{h}
+TIP_MINES_COUNT_ONE,1 mine · {w}×{h},1 mijn · {w}×{h}
+TIP_REFUND,+{n} back,+{n} terug
+TIP_FLIGHT,{m} m · {s} s,{m} m · {s} s
+ERR_DEAD_NEARBY,Walkers within 6 m,Lopers binnen 6 m
+ERR_NO_SPENT_MINES,No spent mines here,Geen ontplofte mijnen hier
+ERR_NO_MINES,No mines here,Geen mijnen hier
+ERR_NO_DRONE,No drone at this station,Geen drone op dit station
+ERR_OUT_OF_RANGE,Too far for the battery,Te ver voor de accu
+ERR_NOT_CHARGED,Drone below 30% charge,Drone onder 30% lading
+ERR_NOT_CHARGED_P,Drone at {p}%: needs 30%,Drone op {p}%: heeft 30% nodig
+ERR_DRONE_REFUSED,The drone cannot fly there,De drone kan daar niet heen
+ERR_NO_AEROSTAT,No aerostat,Geen ballon
+ERR_AEROSTAT_INFLATING,Still inflating,Wordt nog gevuld
+ERR_AEROSTAT_REFUSED,The aerostat cannot go there,De ballon kan daar niet heen
+ERR_LIMIT_REACHED,Limit reached,Maximum bereikt
+CONTACTS_TITLE,Contacts,Contacten
+CONTACTS_TOGGLE_TIP,"Walker groups your sensors, mines, drones and radar picked up. Click to fold.","Groepen lopers die je sensoren, mijnen, drones en radar oppikten. Klik om in te klappen."
+CONTACTS_CLICK_HINT,Click a row to look,Klik een regel om te kijken
+CONTACTS_MORE,+{n} more,+{n} meer
+CONTACT_COUNT,~{n},~{n}
+CONTACT_COUNT_100,100+,100+
+CONTACT_WHERE,{m} m {dir},{m} m {dir}
+CONTACT_AGE_S,{s} s ago,{s} s geleden
+CONTACT_AGE_M,{m} min ago,{m} min geleden
+CONTACT_ROW_TIP,Click to move the camera there,Klik om de camera erheen te sturen
+CONTACT_SRC_RADAR,Radar,Radar
+CONTACT_SRC_SENSOR,Sensor,Sensor
+CONTACT_SRC_MINE,Mine,Mijn
+CONTACT_SRC_DRONE,Drone,Drone
+CONTACT_SRC_LAST_SEEN,Last seen,Laatst gezien
+DIRS_N,N,N
+DIRS_NE,NE,NO
+DIRS_E,E,O
+DIRS_SE,SE,ZO
+DIRS_S,S,Z
+DIRS_SW,SW,ZW
+DIRS_W,W,W
+DIRS_NW,NW,NW
+DIRW_N,north,noord
+DIRW_NE,northeast,noordoost
+DIRW_E,east,oost
+DIRW_SE,southeast,zuidoost
+DIRW_S,south,zuid
+DIRW_SW,southwest,zuidwest
+DIRW_W,west,west
+DIRW_NW,northwest,noordwest
+DIRFROM_N,north,ten noorden
+DIRFROM_NE,northeast,ten noordoosten
+DIRFROM_E,east,ten oosten
+DIRFROM_SE,southeast,ten zuidoosten
+DIRFROM_S,south,ten zuiden
+DIRFROM_SW,southwest,ten zuidwesten
+DIRFROM_W,west,ten westen
+DIRFROM_NW,northwest,ten noordwesten
+ALERT_SENSOR_TITLE,Motion at the {dirw} fence,Beweging bij de {dirw}rand
+ALERT_SENSOR_BODY,"{n} walkers at a sensor, {m} m {dir} of the base.","{n} lopers bij een sensor, {m} m {dir} van de basis."
+ALERT_SENSOR_BODY_ONE,"1 walker at a sensor, {m} m {dir} of the base.","1 loper bij een sensor, {m} m {dir} van de basis."
+ALERT_MINE_TITLE,Mine went off: {n} killed,Mijn ontploft: {n} gedood
+ALERT_MINE_TITLE_NONE,Mine went off,Mijn ontploft
+ALERT_MINE_BODY,{m} m {from} of the base. Loud! Re-arm the field when it is quiet.,{m} m {from} van de basis. Luid! Herlaad het veld als het rustig is.
+ALERT_KILLED,Killed,Gedood
+ALERT_DRONE_TITLE,Drone: ~{n} walkers {m} m {from},Drone: ~{n} lopers {m} m {from}
+ALERT_DRONE_BODY,Marked on the map. The drone heads back to recharge.,Gemarkeerd op de kaart. De drone keert terug om te laden.
+ALERT_DRONE_NOTHING_TITLE,Drone: nothing there,Drone: niets te zien
+ALERT_DRONE_NOTHING_BODY,Checked {m} m {from} of the base. All clear.,{m} m {from} van de basis bekeken. Alles rustig.
+ALERT_ROAMING_TITLE,A roaming horde is on the move,Een zwervende horde trekt rond
+ALERT_ROAMING_BODY,"Somewhere out there. Find it with sensors, drones or radar before dusk.","Ergens daarbuiten. Vind hem met sensoren, drones of radar voor de schemering."
+ALERT_ROAMING_SPOTTED_TITLE,Roaming horde spotted,Zwervende horde gezien
+ALERT_ROAMING_SPOTTED_BODY,"~{n} walkers, {m} m {from} of the base. Within 160 m at dusk, it joins the siege.","~{n} lopers, {m} m {from} van de basis. Binnen 160 m bij schemering doet hij mee aan de aanval."
+ALERT_AEROSTAT_TITLE,Recon aerostat aloft,Verkenningsballon in de lucht
+ALERT_AEROSTAT_BODY,"Sees 90 m by day, 60 m at night. Move it from the command panel.","Ziet 90 m overdag, 60 m 's nachts. Verplaats hem via het commandopaneel."
+ALERT_MOVE,Move,Verplaats
+CMD_AEROSTAT,Aerostat,Ballon
+CMD_AEROSTAT_FACTS,Max 1 · sees {day} m / {night} m,Max. 1 · ziet {day} m / {night} m
+CMD_REQUEST_AEROSTAT_TIP,Request the recon aerostat for {cost} CP. The troop helicopter brings it; it inflates and rises to 120 m.,Vraag de verkenningsballon aan voor {cost} CP. De troepenhelikopter brengt hem; hij wordt gevuld en stijgt naar 120 m.
+CMD_WHY_AEROSTAT_LIMIT,You have one already (max 1).,Je hebt er al een (max. 1).
+CMD_AEROSTAT_INFLATING,Inflating at the landing point,Wordt gevuld bij de landingsplek
+CMD_AEROSTAT_MOVING,Drifting · {m} m {dir} · {s} s to go,Drijft · {m} m {dir} · nog {s} s
+CMD_AEROSTAT_HOLDING,Holding · {m} m {dir},Blijft hangen · {m} m {dir}
+CMD_AEROSTAT_MOVE,Move,Verplaats
+CMD_AEROSTAT_HINT_AIM,Click the map: it drifts there at {v} m/s and holds.,Klik op de kaart: hij drijft er met {v} m/s heen en blijft hangen.
+CMD_AEROSTAT_VIEW,Thermal camera sees {m} m around it. The dead cannot reach it.,De warmtecamera ziet {m} m om zich heen. De doden kunnen er niet bij.
+MENU_FOG,Fog of war,Mist van de oorlog
+MENU_FOG_TIP,"On: you only see walkers your base, soldiers, sensors, drones or aerostat can see. Off: every walker is visible.","Aan: je ziet alleen lopers die je basis, soldaten, sensoren, drones of ballon kunnen zien. Uit: elke loper is zichtbaar."
+MENU_FOG_ON,Only what your base can see,Alleen wat je basis ziet
+MENU_FOG_OFF,Every walker visible,Elke loper zichtbaar
+NOISE_SRC_DRONES,Drones,Drones
+NOISE_SRC_MINES,Mines,Mijnen
+RESEARCH_MOTION_SENSORS,Motion sensors,Bewegingssensoren
+RESEARCH_MOTION_SENSORS_DESC,Cheap posts that spot walkers within 18 m and raise an alert. On open ground or on a wall.,Goedkope palen die lopers binnen 18 m zien en alarm slaan. Op open grond of op een muur.
+RESEARCH_MINEFIELDS,Minefields,Mijnenvelden
+RESEARCH_MINEFIELDS_DESC,"Lay fields of mines on open ground: 4 materials a mine. Kills within 3 m, very loud.","Leg mijnenvelden op open grond: 4 materialen per mijn. Doodt binnen 3 m, erg luid."
+RESEARCH_DRONES,Drones,Drones
+RESEARCH_DRONES_DESC,"Drone stations: an infrared drone flies to alerts, looks 35 m around and reports.","Dronestations: een infrarooddrone vliegt naar meldingen, kijkt 35 m rond en meldt wat hij ziet."
+RESEARCH_RADAR,Radar,Radar
+RESEARCH_RADAR_DESC,"Radar towers mark walker groups within 150 m every 4 s. Groups only, no models.","Radartorens markeren elke 4 s groepen lopers binnen 150 m. Alleen groepen, geen modellen."
+RESEARCH_RADAR_RANGE,Long-range radar,Langeafstandsradar
+RESEARCH_RADAR_RANGE_DESC,Radar range +50%: 225 m.,Radarbereik +50%: 225 m.
+RESEARCH_AEROSTAT,Recon aerostat,Verkenningsballon
+RESEARCH_AEROSTAT_DESC,"High Command can send a tethered blimp with a thermal camera: sees 90 m by day, 60 m at night.","Het opperbevel kan een ballon met warmtecamera sturen: ziet 90 m overdag, 60 m 's nachts."

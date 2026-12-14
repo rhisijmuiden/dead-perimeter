@@ -277,6 +277,7 @@ func _rebuild_if_needed() -> void:
 		var d := _depths(bn)
 		for id in d:
 			_max_rows = maxi(_max_rows, int(d[id]) + 1)
+	var cols := {}  # branch id -> its column (VBox), for stacked branches
 	for b in Catalog.BRANCHES:
 		var nodes: Array = []
 		for n in _tree:
@@ -284,7 +285,17 @@ func _rebuild_if_needed() -> void:
 				nodes.append(n)
 		if nodes.is_empty():
 			continue
-		_columns.add_child(_build_branch(b, nodes))
+		var col := _build_branch(b, nodes)
+		var host := str(Catalog.BRANCH_STACK.get(b[0], ""))
+		if cols.has(host):
+			# Step 3e: Intel goes under Economy (a fourth column does not fit 1920 px).
+			var hc: VBoxContainer = cols[host]
+			hc.add_child(UIKit.margin(col, 0, ROW_GAP - 10, 0, 0))
+		else:
+			var wrap := UIKit.vbox(0)
+			wrap.add_child(col)
+			_columns.add_child(wrap)
+			cols[b[0]] = wrap
 	# Nodes of an unknown branch (newer core): one extra column so nothing is hidden.
 	var rest: Array = []
 	var known := Catalog.BRANCHES.map(func(b: Array) -> String: return b[0])
@@ -336,8 +347,15 @@ func _build_branch(b: Array, nodes: Array) -> Control:
 					d = int(depth[r]) + 1
 					parent_lane = int(lane[r])
 		var l := parent_lane
-		while taken.has(Vector2i(l, d)):
-			l += 1
+		if taken.has(Vector2i(l, d)):
+			# Parent's lane taken: the nearest free lane the branch already has, else a new one
+			# (step 3e: keeps Intel at two lanes; the line elbows into the card).
+			l = -1
+			for k in lanes:
+				if not taken.has(Vector2i(k, d)) and (l < 0 or absi(k - parent_lane) < absi(l - parent_lane)):
+					l = k
+			if l < 0:
+				l = lanes
 		taken[Vector2i(l, d)] = true
 		depth[id] = d
 		lane[id] = l

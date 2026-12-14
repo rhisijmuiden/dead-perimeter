@@ -64,6 +64,9 @@ func _start(seed: int) -> void:
 	build.set_tool("")
 	build.select(Vector2i(-1, -1))
 	world.call("new_game", seed)
+	# Step 3e: the New-game "Fog of war" toggle (default on).
+	if world.has_method("set_fog_of_war"):
+		world.call("set_fog_of_war", Settings.fog_of_war)
 	_paused = false
 	_speed = 1.0
 	world.call("set_time_scale", 1.0)
@@ -103,8 +106,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			pause_menu.close()
 		elif hud.close_research_panel():
 			pass
-		elif build.tool in ["man_wall", "guard"] and build.cancel():
-			pass  # a squad order tool first, then the command panel it came from
+		elif build.tool in ["man_wall", "guard", "aerostat_move", "drone_target"] and build.cancel():
+			pass  # a squad order / click tool first, then the panel it came from
 		elif hud.close_command_panel():
 			pass
 		elif hud.close_base_panel():
