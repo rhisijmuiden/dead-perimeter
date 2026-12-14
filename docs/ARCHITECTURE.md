@@ -1878,7 +1878,17 @@ camera focus).
 - Hooks: MineBlast and StructureDestroyed events (explosion by kind, fire for timber/fuel kinds),
   every ShotEvent (hit = blood at the walker, miss = dirt at the end of range, delayed by tracer
   flight; casings; CIWS/rifle light pop), structures below 30 % HP burn (walls, gates, poles excluded).
-- Bench: `godot --headless --path game --script res://dev/fx_bench.gd`.
+- Bench: `godot --headless --path game --script res://dev/fx_bench.gd` (bursts, a 20-blast
+  "minefield" in one frame, a 5,000-walker night, the clock rebase check). For real RenderingServer
+  costs run it under `xvfb-run` with `--rendering-driver opengl3 --rendering-method gl_compatibility`.
+- Upload path (DevPiet): spawns write a CPU mirror of each pool; `flush()` sends the frame's new
+  instances once, at the end of `update_fx` (script entry points `fx_explosion`/`debug_fx` flush
+  themselves). Pools with nothing alive are hidden (no draw, no vertex work for dead instances).
+  The fx clock is rebased by 4096 s when it reaches 8192 s (power-of-two shift: live particle ages
+  stay bit-identical, `get_fx_stats()` `rebases` / `rebase_mismatch`). Soft puffs: High/Ultra use a
+  shader variant with the depth read; Low/Medium a variant compiled without the depth texture.
+  Damaged-structure fires check only the non-wall structures (index list cached per
+  `structures_version`). Dev kinds for `debug_fx`: `minefield`, `time_skip` (pos.x seconds).
 ## World look and graphics quality (DesignPiet, `src/godot/dp_look.*`)
 
 `DPLook` (owned by `DPWorld` as `look_`) is the presentation layer for the ground and nature. No
@@ -1938,12 +1948,16 @@ setting changes (pause menu and main menu: "Graphics" segmented control). Safe t
 | Sun shadows | 2 splits, 90 m, 2k atlas | 4 splits, 115 m, 4k | 4 splits, 135 m, 4k | 4 splits, 170 m, 8k |
 | Anti-aliasing / scaling | FXAA, FSR 1 at 77 % | FXAA | MSAA 2x | MSAA 4x |
 
-FSR, SSIL and the fog volume apply in Forward+ only. `set_graphics_quality` also carries the hook for the
+FSR, SSIL, FXAA and the fog volume apply in Forward+ only. Grass tufts are batched per 16x16 cells
+(32 m boxes, 4 per chunk) so frustum culling drops more off-screen vertex work; bushes, rocks and
+trees stay per 64 m chunk. `set_graphics_quality` also carries the hook for the
 FX layer's `set_quality(int)` (comment `// FX quality hook` in `dp_world.cpp`).
 Measured (seed 4242, 1080p, Compatibility renderer counts, start view): before this change 70 draw calls,
 1.67M visible + 6.6M shadow primitives (trees drawn and shadowed over the whole map); High now ~200-270 draw
 calls, 1.7-2.3M visible + 0.63-0.70M shadow primitives over zoom 75-170 m; Low 0.5-0.8M + 0.3M, Ultra
 3.3-4.4M + 0.7-0.8M. Build cost: grass/clutter for a new map ~60 ms (High), noise texture once ~120 ms,
-worn-ground refresh on a structure change ~1 ms.
-`debug_render_stats()` adds `grass_instances`, `tree_instances`, `graphics_quality`, `draw_calls`,
+worn-ground refresh on a structure change ~1 ms (DevPiet: now a dirty rectangle, only cells within
+two steps of a changed footprint are recomputed; same values as the full pass).
+`debug_render_stats()` also has `fx_usec`, `drain_usec` (last frame), `worn_usec`, `worn_updates`,
+`worn_rect_cells` (last worn-ground refresh). It adds `grass_instances`, `tree_instances`, `graphics_quality`, `draw_calls`,
 `primitives`, `objects`, `video_mem` and `fps`.

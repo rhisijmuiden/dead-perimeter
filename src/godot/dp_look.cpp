@@ -1439,8 +1439,9 @@ void DPLook::set_quality(int q, const dp::Game *g, Environment *env, Directional
 	}
 	if (vp) {
 		vp->set_msaa_3d(static_cast<Viewport::MSAA>(p.msaa));
-		vp->set_screen_space_aa(p.fxaa ? Viewport::SCREEN_SPACE_AA_FXAA : Viewport::SCREEN_SPACE_AA_DISABLED);
 		if (fwd) {
+			// Compatibility has no screen-space AA (Godot warns on every preset change there).
+			vp->set_screen_space_aa(p.fxaa ? Viewport::SCREEN_SPACE_AA_FXAA : Viewport::SCREEN_SPACE_AA_DISABLED);
 			vp->set_scaling_3d_mode(p.scale3d < 0.99f ? Viewport::SCALING_3D_MODE_FSR : Viewport::SCALING_3D_MODE_BILINEAR);
 			vp->set_scaling_3d_scale(p.scale3d);
 		}
