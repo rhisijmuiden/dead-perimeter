@@ -1379,6 +1379,10 @@ void Game::update_vehicles(float dt, float game_hours) {
 			const int32_t si = *c >= 0 && *c < static_cast<int>(struct_at.size()) ? struct_at[static_cast<size_t>(*c)] : -1;
 			if (!moving || si < 0 || !is_gate(structures[static_cast<size_t>(si)].kind)) {
 				*c = -1; // order done, gate gone
+			} else {
+				// SecPiet: keyed by the gate's anchor cell (a vehicle gate built over a normal gate covers
+				// the old gate's cell: the vehicles in its lane share the lane with those claiming the new one)
+				*c = cell_index(structures[static_cast<size_t>(si)].cell());
 			}
 		}
 		if (v.lane_wait_cell < 0) {
@@ -2108,7 +2112,7 @@ void Game::vehicle_drive(Vehicle &v, float dt, bool night) {
 			// the other one too once it has waited a moment, both always for a stationary one.
 			const bool head_on = veh_moving(*blk) && closing > 0.5f;
 			// Queued behind one waiting for the same gate lane: wait in line, no steering round it.
-			const bool queued = lane_ahead >= 0 && blk->lane_wait_cell == lane_ahead;
+			const bool queued = lane_ahead >= 0 && v.lane_cell < 0 && blk->lane_wait_cell == lane_ahead;
 			const bool may_steer = !queued && (pass || !veh_moving(*blk) || head_on || veh_priority(v) < veh_priority(*blk) || v.block_t > 0.6f);
 			if (may_steer) {
 				const float rx = -uy, ry = ux; // right of the travel direction
@@ -2274,7 +2278,7 @@ void Game::vehicle_drive(Vehicle &v, float dt, bool night) {
 	// one at once) re-plan around it, then back off / step aside and re-plan; after VEH_STUCK_TRIES rounds it
 	// holds (unreachable). Next to its goal, a stationary vehicle there just means "arrived".
 	// Waiting for a gate lane (at the holding line, or in line behind one there) is not being held up.
-	if (lane_hold || (blk && lane_ahead >= 0 && blk->lane_wait_cell == lane_ahead)) {
+	if (lane_hold || (blk && lane_ahead >= 0 && v.lane_cell < 0 && blk->lane_wait_cell == lane_ahead)) {
 		v.blocker = 0;
 		v.block_t = 0.0f;
 		v.block_stage = 0;
