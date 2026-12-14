@@ -45,8 +45,13 @@ enum class Kind : uint8_t {
 	// Step 3f vehicles (docs/ARCHITECTURE.md "Step 3f contract").
 	Garage,
 	HeavyHangar,
+	// Step 3f playtest: 3-cell vehicle gate in a straight wall line (wide vehicles: APC, tank).
+	VehicleGate,
 	Count
 };
+
+// Gates of either width: own units pass, the dead are stopped while shut, solid for line of sight.
+inline bool is_gate(Kind k) { return k == Kind::Gate || k == Kind::VehicleGate; }
 
 // Job categories (survivors fill job slots by category priority).
 enum class JobCat : uint8_t { None, Food, Water, Defence, Repair, Research };

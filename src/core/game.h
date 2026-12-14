@@ -358,6 +358,18 @@ constexpr float VEH_STUCK_S = 3.0f; // no progress along the route this long = s
 constexpr int VEH_STUCK_TRIES = 3; // stuck re-plans in a row before it gives up and holds (unreachable)
 constexpr int VEH_REPLANS_PER_STEP = 1; // route searches the vehicle update may start per substep (orders are not capped)
 constexpr float VEH_ASTAR_W = 1.2f; // A* heuristic weight (routes at most 20 % costlier than the best)
+// Step 3f playtest fixes (docs/ARCHITECTURE.md "Contract changes (3f, C++)", playtest).
+constexpr int VGATE_COST = 60; // vehicle gate: 3 cells in a straight wall line, research motor_pool
+constexpr float VGATE_HP_CELL = 600.0f; // per cell (one structure of 3 cells: 1800 HP)
+constexpr float GATE_CLEARANCE_M = 2.0f, VGATE_CLEARANCE_M = 6.0f; // clear width of a gate / vehicle gate
+constexpr float VEH_GAP = 0.3f; // hulls keep at least this much air between them
+constexpr float VEH_LOOK_S = 0.6f; // a vehicle brakes for another one closer than its hull + this many seconds of driving
+constexpr float VEH_BLOCK_REPLAN_S = 2.5f; // blocked by another vehicle this long: re-plan around it (its cells penalised)
+constexpr float VEH_BLOCK_BACK_S = 4.5f; // ... this long: the lower-priority one backs off / steps aside
+constexpr float VEH_BACK_TIME_S = 2.0f; // seconds a yielding vehicle backs off
+constexpr float VEH_AVOID_PENALTY = 6.0f; // extra A* cost per cell next to the blocking vehicle
+constexpr float VEH_SEPARATION_RATE = 3.0f; // m/s: overlapping hulls are pushed apart this fast
+constexpr float CONVOY_SPACING_M = 9.0f; // convoys queue along the road this far apart
 // Weapons: 0 .50 cal HMG, 1 30 mm autocannon, 2 120 mm gun, 3 coax MG. Ammo per shot from the global pool.
 constexpr float HMG_RANGE = 70.0f, HMG_INTERVAL = 0.12f, HMG_DAMAGE = 120.0f;
 constexpr float CANNON_RANGE = 90.0f, CANNON_INTERVAL = 0.4f, CANNON_SPLASH = 2.5f, CANNON_DAMAGE = 200.0f;
@@ -660,7 +672,10 @@ struct VehicleInfo {
 	float turret_rate; // radians per second
 	float turn_rate; // hull, radians per second
 	bool crushes; // tracked / heavy (mbt, apc)
+	float width; // metres, hull width: wider than GATE_CLEARANCE_M = needs a vehicle gate (APC, tank)
 };
+// A vehicle wider than a normal gate (APC, tank): routes only through vehicle gates.
+bool veh_wide(VehicleKind k);
 const VehicleInfo &vehicle_info(VehicleKind k);
 int vehicle_kind_from_id(const std::string &id); // -1 unknown
 enum class VehOrder : uint8_t { Return, Move, Patrol, Sortie, Guard, Load };
@@ -717,6 +732,16 @@ struct Vehicle {
 	bool done_sent = false;
 	float wreck_t = 0.0f; // destroyed: seconds as a wreck
 	int contacts = 0; // walkers touching it last substep
+	// Step 3f playtest: vehicle-vehicle avoidance. blocker: id of the vehicle in its way (0 none), block_t:
+	// seconds blocked, back_t: seconds left backing off / stepping aside (yielding), block_replans: re-plans
+	// around a blocker since the last progress.
+	int blocker = 0;
+	float block_t = 0.0f;
+	float back_t = 0.0f;
+	float back_x = 0.0f, back_y = 0.0f; // direction it backs off in
+	int block_replans = 0;
+	int block_stage = 0; // 0 waiting, 1 re-planned around the blocker this round
+	float vx = 0.0f, vy = 0.0f; // m/s actually driven last substep (others read it to yield / follow)
 	bool alive() const { return state != VehState::Destroyed; }
 };
 struct VehicleOrderCheck {
@@ -1043,6 +1068,8 @@ public:
 	int road_cells() const { return road_cells_; } // player-laid cells
 	// Vehicle buildings: road / path / gate cell within ROAD_ACCESS_RANGE in front of the door side.
 	bool road_access(Kind k, CellPos cell, int rotation) const;
+	// Step 3f playtest: top-left cell of a vehicle gate placed with its middle cell at `middle`.
+	static CellPos vehicle_gate_origin(CellPos middle, int rotation);
 	// Step 3f vehicles (game_vehicles.cpp).
 	const std::vector<Vehicle> &vehicles() const { return vehicles_; }
 	const Vehicle *vehicle(int id) const;
@@ -1057,21 +1084,33 @@ public:
 	// Bay point (metres) and parked yaw of bay `bay` of a garage / hangar; apron = outside the door.
 	Vec2 bay_point(const Structure &s, int bay, float *yaw = nullptr) const;
 	Vec2 apron_point(const Structure &s, int bay) const;
+	// Playtest: where a vehicle without a free bay parks: further out than the apron, so the bays can still
+	// be driven in and out of.
+	Vec2 apron_park_point(const Structure &s, int bay) const;
 	bool bay_fits(const Structure &s, VehicleKind k) const;
 	int bay_vehicle(int structure, int bay) const; // vehicle id parked in / assigned to the bay, 0 none
 	float bay_repair(int structure, int bay) const; // 0..1 HP of the vehicle in that bay, -1 none
+	std::vector<int> apron_vehicles(int structure) const; // playtest: ids parked on its apron (no free bay)
 	// Vehicle passability / A* cost of a map cell (< 0 = impassable). own = home building index.
-	float veh_cell_cost(int cell, int own) const;
+	// wide: an APC / tank (veh_wide): normal gates and the outer cells of a vehicle gate are closed to it.
+	float veh_cell_cost(int cell, int own, bool wide = false) const;
 	float veh_speed_factor(const Vehicle &v, int cell) const;
 	// Grid A* (8-neighbour) from a point to a goal cell; route = cells after the start. false: no route.
 	// Routes never pass through buildings: `own` only applies to the goal check (callers pass -1; bays are
 	// entered and left by a straight leg from the apron).
-	bool veh_route(float sx, float sy, int goal, int own, std::vector<int32_t> &route) const;
+	// wide: see veh_cell_cost. avoid: cells that cost VEH_AVOID_PENALTY extra (a blocking vehicle), or null.
+	bool veh_route(float sx, float sy, int goal, int own, std::vector<int32_t> &route, bool wide = false, const std::vector<int32_t> *avoid = nullptr) const;
+	// Step 3f playtest: the apron cell of a bay (2 cells out in front of its door, -1 off the map) and whether
+	// a vehicle can drive out: the cells 1 and 2 in front of every bay door are drivable and the apron
+	// connects to the post or the map edge. For placement (s need not exist yet).
+	int bay_apron_cell(const Structure &s, int bay) const;
+	bool vehicle_exit_ok(const Structure &s) const;
 	// Dev/test: a vehicle appears at (x, y) now, delivered (crew, no CP, no queue). Returns its id.
 	int debug_spawn_vehicle(VehicleKind k, float x, float y);
 	Vec2 convoy_entry() const; // map-edge point convoys start from
 	Vec2 post_parking_point() const; // where vehicles without a bay park (in front of the post)
-	bool veh_reachable(Vec2 from, Vec2 to) const; // a vehicle route exists (cached components, no search)
+	bool veh_reachable(Vec2 from, Vec2 to, bool wide = false) const; // a vehicle route exists (cached components, no search)
+	bool bay_reachable(Vec2 from, const Structure &s, int bay, bool wide) const; // its apron cell, from a point
 	bool vehicle_engine_on(const Vehicle &v) const; // noise and idle fuel (off in a bay, parked home, silent watch)
 	int attractor_count() const { return static_cast<int>(attractors_.size()); } // tests
 	uint32_t astar_runs() const { return astar_runs_; } // tests / bench: A* searches since new_game
@@ -1313,7 +1352,7 @@ private:
 	void vehicle_drive(Vehicle &v, float dt, bool night);
 	void vehicle_weapons(Vehicle &v, float dt);
 	void vehicle_contacts(Vehicle &v, float dt);
-	void vehicle_separation();
+	void vehicle_separation(float dt);
 	void vehicle_destroyed(Vehicle &v);
 	void vehicle_parked(Vehicle &v);
 	void vehicle_pick_bay(Vehicle &v);
@@ -1321,19 +1360,25 @@ private:
 	void vehicle_squads(float dt);
 	// planned: check_vehicle_order's result for this order (its first leg is reused instead of searched again).
 	// best_effort (convoys, returns): no route = drive to the reachable cell nearest the goal instead.
-	bool vehicle_set_goal(Vehicle &v, float x, float y, bool in_bay, const VehicleOrderCheck *planned = nullptr, bool best_effort = false);
+	// avoid: cells penalised in the search (playtest: around a blocking vehicle).
+	bool vehicle_set_goal(Vehicle &v, float x, float y, bool in_bay, const VehicleOrderCheck *planned = nullptr, bool best_effort = false,
+			const std::vector<int32_t> *avoid = nullptr);
 	void vehicle_hold(Vehicle &v); // order "move" on the spot (holds there)
 	// Soldiers of q who are aboard (or climbed in) get out beside v (its apron when in a bay; where they
 	// are when v is null); q leaves the vehicle. Returns the point they got out at.
 	Vec2 squad_off_vehicle(Squad &q, const Vehicle *v);
-	int32_t veh_comp_near(float x, float y) const; // routing component at / next to a point, -1 none
-	int veh_nearest_reachable(float sx, float sy, float x, float y) const; // drivable cell nearest (x, y) reachable from s
+	int32_t veh_comp_near(float x, float y, bool wide = false) const; // routing component at / next to a point, -1 none
+	int veh_nearest_reachable(float sx, float sy, float x, float y, bool wide = false) const; // drivable cell nearest (x, y) reachable from s
+	// Step 3f playtest: vehicle-vehicle avoidance (game_vehicles.cpp).
+	int veh_priority(const Vehicle &v) const; // higher drives on, lower yields
+	bool veh_moving(const Vehicle &v) const; // has somewhere to go (not parked / holding)
+	void stagger_convoys(Vehicle &fresh);
 	int vehicle_pick_target(const Vehicle &v, float range, float min_range) const;
 	void vehicle_splash(Vehicle &v, float x, float y, float radius, float dmg_centre, float dmg_edge);
 	void deliver_convoy(int req_kind);
 	void noise_parts_3f(float &vehicles, float &tank_gun) const;
 	float slope_tan(int cell) const;
-	int nearest_veh_cell(float x, float y, int own, int radius) const;
+	int nearest_veh_cell(float x, float y, int own, int radius, bool wide = false) const;
 	int heli_queue_index() const; // first requisition queue entry the troop helicopter carries, -1 none
 	// Step 3e detection (game_detect.cpp)
 	void reset_detect();
@@ -1654,8 +1699,11 @@ private:
 	mutable std::vector<float> veh_static_;
 	mutable bool veh_static_ok_ = false;
 	mutable uint32_t veh_static_roads_ = 0, veh_static_trees_ = 0;
-	mutable std::vector<float> veh_cost_;
-	mutable std::vector<int32_t> veh_comp_;
+	// [0] narrow vehicles, [1] wide ones (APC, tank: no normal gates, vehicle gates through the middle cell).
+	mutable std::vector<float> veh_cost_[2];
+	mutable std::vector<int32_t> veh_comp_[2];
+	mutable std::vector<uint32_t> astar_avoid_; // stamp per cell: penalised for this search
+	mutable uint32_t astar_avoid_gen_ = 0;
 	mutable bool veh_comp_ok_ = false;
 	mutable uint32_t veh_comp_struct_ = 0, veh_comp_mines_ = 0;
 	mutable std::vector<int32_t> veh_comp_queue_;

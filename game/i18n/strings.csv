@@ -875,6 +875,9 @@ ERR_DESTROYED,The vehicle is destroyed.,Het voertuig is vernietigd.
 ERR_UNKNOWN_VEHICLE,That vehicle no longer exists.,Dat voertuig bestaat niet meer.
 ERR_ABOARD,That squad is aboard an APC. Unload it first.,Die groep zit in een pantserwagen. Laat ze eerst uitstappen.
 ERR_NO_ROUTE,"No route for vehicles: walls, water, steep slopes or minefields are in the way.","Geen route voor voertuigen: muren, water, steile hellingen of mijnenvelden zitten in de weg."
+ERR_NO_EXIT,"Vehicles cannot drive out: keep two free cells in front of the doors, with a way to the post or the map edge.","Voertuigen kunnen er niet uit: houd twee vakken vrij voor de deuren, met een weg naar de post of de kaartrand."
+ERR_GATE_TOO_NARROW,The gate is too narrow for this vehicle. Build a vehicle gate (3 cells wide).,De poort is te smal voor dit voertuig. Bouw een voertuigpoort (3 vakken breed).
+ERR_STEEP,Too steep for a road: vehicles cannot drive here.,Te steil voor een weg: voertuigen kunnen hier niet rijden.
 _BLOCK_STEP_3F_UI,Step 3f UI strings (DesignPiet) start here,Stap 3f UI-teksten (DesignPiet) beginnen hier
 CAT_ROADS,Roads,Wegen
 TOOL_PATH,Gravel path,Grindpad
@@ -1041,7 +1044,8 @@ VEH_ENGINE_OFF,engine off,motor uit
 VEH_ENGINE_OFF_TIP,"Silent watch: the engine is off while it holds with no target. No engine noise and no idle fuel; it starts again on the next order or when walkers come in range.","Stille wacht: de motor staat uit zolang het voertuig zonder doel stilstaat. Geen motorgeluid en geen stationair brandstofverbruik; hij start weer bij het volgende bevel of als er lopers binnen bereik komen."
 SEL_BAY_OUT,Out on duty · the bay stays reserved.,Op pad · de plek blijft gereserveerd.
 STRUCT_VEHICLE_GATE,Vehicle gate,Voertuigpoort
-HINT_VEHICLE_GATE,"Click the middle of three wall cells in a straight line: they become a 6 m gate. APCs and tanks need it.","Klik het middelste van drie muurvakken op een rechte lijn: ze worden een poort van 6 m. Pantserwagens en tanks hebben hem nodig."
+HINT_VEHICLE_GATE,"Click the middle of three cells in a wall line (wall or open ground): they become a 6 m gate. APCs and tanks need it. R turns it.","Klik het middelste van drie vakken in een muurlijn (muur of open grond): ze worden een poort van 6 m. Pantserwagens en tanks hebben hem nodig. R draait hem."
 SEL_NOTE_VEHICLE_GATE,"6 m wide: every vehicle fits, the tank too. The motor opens it for your vehicles when powered. G works it by hand.","6 m breed: elk voertuig past erdoor, ook de tank. Met stroom opent de motor hem voor je voertuigen. Met G bedien je hem met de hand."
-VEH_ERR_GATE_TOO_NARROW,Too wide for a gate: APCs and tanks need a vehicle gate.,Te breed voor een poort: pantserwagens en tanks hebben een voertuigpoort nodig.
 VEH_BUILD_VEHICLE_GATE,Build vehicle gate,Bouw voertuigpoort
+VEH_GATE_ANY,any gate,elke poort
+VEH_GATE_WIDE,vehicle gate,voertuigpoort

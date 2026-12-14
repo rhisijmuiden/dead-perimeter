@@ -165,6 +165,11 @@ func _card(id: String) -> Control:
 	bay.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	bay.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	facts.add_child(bay)
+	# Playtest 3f: the narrowest gate it passes (requisitions().gate; APC / tank: vehicle gate).
+	var gate_icon := UIKit.icon("gate", 13)
+	facts.add_child(UIKit.margin(gate_icon, 5, 0, 0, 0))
+	var gate := UIKit.value_label("HudCaption")
+	facts.add_child(gate)
 	tv.add_child(facts)
 	h.add_child(tv)
 	var cost_v := UIKit.vbox(0)
@@ -197,7 +202,7 @@ func _card(id: String) -> Control:
 	why_row.add_child(link)
 	col.add_child(why_row)
 	p.add_child(col)
-	_cards[id] = {"panel": p, "sb": sb, "art": art, "name": name, "crew": crew, "bay": bay, "cost": cost,
+	_cards[id] = {"panel": p, "sb": sb, "art": art, "name": name, "crew": crew, "bay": bay, "gate": gate, "gate_icon": gate_icon, "cost": cost,
 			"unit": unit, "button": btn, "why_row": why_row, "why_icon": why_icon, "why": why, "link": link,
 			"link_action": ""}
 	link.pressed.connect(func() -> void: _on_link(id))
@@ -240,6 +245,9 @@ func _refresh_cards(cp: int, free: int, live: Dictionary) -> void:
 		var reason := str(r.get("reason", ""))
 		c.crew.text = tr("VEH_CREW_N").format({"n": crew})
 		c.bay.text = tr("VEH_BAY_M" if meta[4] == "M" else "VEH_BAY_L")
+		var gate_kind := str(r.get("gate", "vehicle_gate" if id in ["apc", "mbt"] else "gate"))
+		c.gate.text = tr("VEH_GATE_WIDE" if gate_kind == "vehicle_gate" else "VEH_GATE_ANY")
+		(c.gate_icon as TextureRect).texture = UIKit.icon_texture(gate_kind)
 		c.cost.text = Settings.fmt_int(cost)
 		c.cost.add_theme_color_override(&"font_color", T.DANGER if cost > cp else T.TEXT)
 		c.unit.text = tr("UNIT_CP")

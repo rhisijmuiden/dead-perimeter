@@ -3,9 +3,9 @@ extends VBoxContainer
 ## bay with its size class, the parked vehicle and its repair progress, plus the vehicles waiting
 ## on the apron when every bay is taken. Clicking a bay with a vehicle selects it for orders.
 ##
-## Reads get_cell_info().bays when the core sends it ([{vehicle: id (-1 empty), repair: 0..1}]);
-## otherwise it works the bays out from get_vehicles(): parked vehicles inside the footprint are
-## in a bay, parked ones within 8 m of it are on the apron.
+## Reads get_cell_info().bays ([{vehicle: id (-1 empty), vehicle_id, in_bay, repair: 0..1}]) and
+## get_cell_info().apron (ids) when the core sends them; older cores: worked out from
+## get_vehicles() (in_bay / on_apron flags, else parked inside / within 8 m of the footprint).
 
 const T := preload("res://ui/tokens.gd")
 const Catalog := preload("res://scripts/build_catalog.gd")
@@ -177,6 +177,12 @@ func refresh(kind: String, cell: Vector2i, info: Dictionary) -> bool:
 	# home = this building). Older cores without the flag: parked next to the building, not in a bay.
 	var apron := PackedStringArray()
 	var near := rect.grow(APRON_M)
+	if info.has("apron"):  # core 3f playtest: ids parked on this building's apron
+		for aid in info.apron:
+			var av: Dictionary = by_id.get(int(aid), {})
+			if not av.is_empty() and not in_bay.has(int(aid)):
+				apron.append(Catalog.vehicle_name(av))
+		list = []  # the core answered: no guessing below
 	for v in list:
 		var id := int(v.get("id", -1))
 		if in_bay.has(id) or bool(v.get("in_bay", false)):

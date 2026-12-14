@@ -3079,6 +3079,7 @@ func _cell_info_3f(cell: Vector2i, out: Dictionary, s: Dictionary) -> void:
 					e.repair = float(v.hp) / float(v.hp_max)
 			bays.append(e)
 		out.bays = bays
+		out.apron = []  # core 3f playtest: ids on this building's apron (the stub parks none there)
 
 
 func can_place_road(from: Vector2i, to: Vector2i, kind: String) -> Dictionary:
@@ -3221,7 +3222,7 @@ func _vehicle_requisitions() -> Array:
 		elif _cpts < float(r.cost):
 			reason = "ERR_NO_CP"
 		var e := {"id": id, "cost": r.cost, "soldiers": 0, "crew": r.crew, "beds": r.crew, "bay": r.bay,
-			"available": reason == "", "reason": reason}
+			"available": reason == "", "reason": reason, "gate": "vehicle_gate" if id in ["apc", "mbt"] else "gate"}
 		if reason == "ERR_NOT_RESEARCHED":
 			e.requires = r.requires
 		out.append(e)

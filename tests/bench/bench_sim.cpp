@@ -748,6 +748,7 @@ void bench_vehicles(float seconds, int n = 5000) {
 	put("pole", cp.x - 8, cp.y + 2);
 	g.place_road({ cp.x + 2, y0 + 1 }, { cp.x + 10, y0 + 1 }, "path");
 	put("garage", cp.x + 3, y0 + 3);
+	put("vehicle_gate", cp.x + 6, y0); // playtest: the APCs and tanks are too wide for the gate
 	int mines = 0;
 	mines += g.place_mines({ x0 - 12, y1 - 9 }, { x0 - 3, y1 + 2 });
 	mines += g.place_mines({ x1 + 3, y1 - 9 }, { x1 + 12, y1 + 2 });

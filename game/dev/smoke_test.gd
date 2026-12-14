@@ -705,7 +705,7 @@ func _vehicles(w: Node3D) -> void:
 	var g := _find_free(w, "garage", 0, r, 1)
 	_check(g.x >= 0 and w.place("garage", g, 0), "garage placed at %s" % g)
 	var far := _find_free(w, "garage", 0, cp, 30)
-	_check(far.x < 0 or w.can_place("garage", cp + Vector2i(40, 40), 0)["reason"] in ["ERR_NO_ROAD_ACCESS", "ERR_NOT_BUILDABLE", "ERR_OCCUPIED", "ERR_OFF_MAP"], "garage away from roads refused")
+	_check(far.x < 0 or w.can_place("garage", cp + Vector2i(40, 40), 0)["reason"] in ["ERR_NO_ROAD_ACCESS", "ERR_NO_EXIT", "ERR_NOT_BUILDABLE", "ERR_OCCUPIED", "ERR_OFF_MAP"], "garage away from roads refused")
 	w.debug_advance(1.0)
 	var ginfo: Dictionary = w.get_cell_info(g)
 	_check(ginfo.has("bays") and ginfo["bays"].size() == 2 and ginfo["bays"][0]["vehicle"] == -1, "garage bays %s" % [ginfo.get("bays")])
@@ -744,6 +744,18 @@ func _vehicles(w: Node3D) -> void:
 	_check(v2["in_bay"] and v2["state"] == "parked", "vehicle parked in its bay")
 	_check(w.get_cell_info(g)["bays"].any(func(b): return b["vehicle"] == id), "bay lists the vehicle")
 	_check(w.get_state()["vehicles"] == 1, "state vehicles 1")
+	# Playtest: a vehicle gate (3 cells, anchor = middle cell, rotation 0 along x / 2 along z).
+	var vg := _find_free(w, "vehicle_gate", 2, cp, 6)
+	_check(vg.x >= 0 and w.place("vehicle_gate", vg, 2), "vehicle gate placed at %s" % vg)
+	var vgi: Dictionary = w.get_cell_info(vg + Vector2i(0, 1))
+	_check(vgi.get("kind", "") == "vehicle_gate" and vgi.get("structure", "") == "vehicle_gate" and vgi.get("axis", "") == "z"
+			and vgi.get("anchor", Vector2i(-1, -1)) == vg and float(vgi.get("open", -1.0)) == 0.0, "vehicle gate cell info %s" % vgi)
+	_check(w.toggle_gate(vg + Vector2i(0, -1)), "vehicle gate opens")
+	w.debug_advance(2.0)
+	_check(float(w.get_cell_info(vg)["open"]) > 0.99, "vehicle gate open %s" % w.get_cell_info(vg).get("open"))
+	_check(w.get_vehicles()[0].has("wide") and not w.get_vehicles()[0]["wide"], "MRAP is not wide")
+	_check(w.get_cell_info(g).has("apron"), "garage cell info lists its apron")
+	_check(tr("ERR_NO_EXIT") != "ERR_NO_EXIT" and tr("ERR_GATE_TOO_NARROW") != "ERR_GATE_TOO_NARROW" and tr("ERR_STEEP") != "ERR_STEEP", "playtest reason strings")
 
 
 # ---------------------------------------------------------------- settings.cfg (SecPiet, 3e)

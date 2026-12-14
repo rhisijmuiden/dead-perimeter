@@ -147,27 +147,32 @@ std::vector<RequisitionView> Game::requisitions() const {
 	bool hangar = false, gate = false;
 	for (const Structure &s : structures) {
 		hangar = hangar || s.kind == Kind::HeavyHangar;
-		gate = gate || s.kind == Kind::Gate;
+		gate = gate || is_gate(s.kind);
 	}
 	bool walled = false;
 	if (!gate && !game_over) {
 		const_cast<Game *>(this)->ensure_soldier_field(); // lazily rebuilt cache (logically const)
 		walled = soldier_ok_ && !soldier_open_;
 	}
-	// Step 3f review: a convoy needs a drivable route from the map edge to a vehicle building's apron or the
-	// parking spot by the post (cached routing components: no search). Gates count as open.
-	bool convoy_route = false, convoy_route_heavy = false;
-	if (!walled && !game_over) {
-		const bool post_ok = veh_reachable(convoy_entry_, post_parking_point());
-		convoy_route = convoy_route_heavy = post_ok;
+	// Step 3f review: a convoy needs a drivable route from the map edge to the apron of a vehicle building
+	// it fits or the parking spot by the post (cached routing components: no search). Gates count as open.
+	// Playtest: wide vehicles (APC, tank) only through vehicle gates: ERR_GATE_TOO_NARROW when only the
+	// narrow way exists.
+	auto convoy_route = [&](bool wide, bool heavy) {
+		if (veh_reachable(convoy_entry_, post_parking_point(), wide)) {
+			return true;
+		}
 		for (const Structure &s : structures) {
-			if ((s.kind == Kind::Garage || s.kind == Kind::HeavyHangar) && !(convoy_route && convoy_route_heavy) &&
-					veh_reachable(convoy_entry_, apron_point(s, 0))) {
-				convoy_route = true;
-				convoy_route_heavy = convoy_route_heavy || s.kind == Kind::HeavyHangar;
+			if ((s.kind == Kind::HeavyHangar || (s.kind == Kind::Garage && !heavy))) {
+				for (int b = 0; b < VEH_BAYS; ++b) {
+					if (bay_reachable(convoy_entry_, s, b, wide)) {
+						return true;
+					}
+				}
 			}
 		}
-	}
+		return false;
+	};
 	const int veh_slots = static_cast<int>(vehicles_.size()); // alive, inbound and wrecks
 	for (int i = 0; i < REQ_COUNT; ++i) {
 		const ReqInfo &r = REQS[i];
@@ -183,8 +188,14 @@ std::vector<RequisitionView> Game::requisitions() const {
 			v.reason = "ERR_NO_BAY_TYPE"; // step 3f: the tank needs a heavy hangar
 		} else if (i >= REQ_VEHICLE_FIRST && walled) {
 			v.reason = "ERR_NO_GATE"; // walled base without a gate: a convoy cannot get in
-		} else if (i >= REQ_VEHICLE_FIRST && !(i == REQ_VEHICLE_FIRST + static_cast<int>(VehicleKind::Mbt) ? convoy_route_heavy : convoy_route)) {
-			v.reason = "ERR_NO_ROUTE"; // step 3f review: no drivable way from the map edge to the base
+		} else if (i >= REQ_VEHICLE_FIRST && !convoy_route(veh_wide(static_cast<VehicleKind>(i - REQ_VEHICLE_FIRST)),
+													 i == REQ_VEHICLE_FIRST + static_cast<int>(VehicleKind::Mbt))) {
+			// Step 3f review: no drivable way from the map edge to the base; playtest: or only through a
+			// normal gate, too narrow for an APC / tank.
+			v.reason = veh_wide(static_cast<VehicleKind>(i - REQ_VEHICLE_FIRST)) &&
+							convoy_route(false, i == REQ_VEHICLE_FIRST + static_cast<int>(VehicleKind::Mbt)) ?
+					"ERR_GATE_TOO_NARROW" :
+					"ERR_NO_ROUTE";
 		} else if (i >= REQ_VEHICLE_FIRST && veh_slots >= VEH_MAX) {
 			v.reason = "ERR_LIMIT_REACHED";
 		} else if (static_cast<int>(req_queue_.size()) >= REQ_QUEUE_MAX) {
@@ -412,7 +423,7 @@ bool Game::solid_cell(int cell) const {
 	}
 	const Structure &s = structures[static_cast<size_t>(si)];
 	const int t = std::max(0, std::min(WALL_TIERS, s.tier));
-	if (s.kind == Kind::Gate) {
+	if (is_gate(s.kind)) {
 		return true;
 	}
 	return (s.kind == Kind::Wall || is_wall_mount(s)) && WALL_TIER_SOLID[t];
@@ -426,7 +437,7 @@ const uint8_t *Game::los_grid() const {
 		los_grid_.assign(n, 0);
 		for (size_t si = 0; si < structures.size(); ++si) {
 			const Structure &s = structures[si];
-			if (!(s.kind == Kind::Wall || s.kind == Kind::Gate || is_wall_mount(s))) {
+			if (!(s.kind == Kind::Wall || is_gate(s.kind) || is_wall_mount(s))) {
 				continue; // only walls, gates and wall mounts can block or thin a ray
 			}
 			for (int oy = 0; oy < s.h; ++oy) {
@@ -1147,7 +1158,7 @@ void Game::soldiers_lost_with(int idx, bool destroyed) {
 				}
 			}
 			if (so.home == idx) {
-				lost = lost || (destroyed && so.inside);
+				lost = lost || (destroyed && so.inside && !so.aboard); // step 3f: riding in an APC, not in bed
 				so.home = -1;
 			}
 			if (lost) {
@@ -1314,7 +1325,7 @@ bool Game::turret_mode_allows(Structure &s, float range, float dt) {
 	} else {
 		bool low = false;
 		for (const Structure &w : structures) {
-			if (low || !(w.kind == Kind::Wall || w.kind == Kind::Gate || is_wall_mount(w))) {
+			if (low || !(w.kind == Kind::Wall || is_gate(w.kind) || is_wall_mount(w))) {
 				continue;
 			}
 			const Vec2 p = w.center();

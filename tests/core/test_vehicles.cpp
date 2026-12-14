@@ -358,6 +358,9 @@ TEST_CASE("vehicle requisitions: reasons ERR_NO_BAY_TYPE, ERR_NO_GATE, beds, CP,
 	CHECK(g.convoy_queue().size() == 1);
 	CHECK(g.requisition("rifle_squad"));
 	CHECK(g.requisition("mrap"));
+	// Playtest: the APC is too wide for a normal gate; a vehicle gate in the ring lets it in.
+	CHECK(std::string(req(g, "apc").reason) == "ERR_GATE_TOO_NARROW");
+	REQUIRE(g.place("vehicle_gate", { cp.x - 4, cp.y - r }, 0));
 	CHECK(g.requisition("apc"));
 	CHECK(g.requisition_queue().size() == 4);
 	CHECK(std::string(req(g, "patrol_4x4").reason) == "ERR_QUEUE_FULL");
@@ -1285,4 +1288,39 @@ TEST_CASE("new_game review: routing caches and the search counter start fresh") 
 		}
 	}
 	CHECK(checked > 0);
+}
+
+// SecPiet 3f: soldiers riding in an APC are flagged `inside` (hidden, protected), but they are not in
+// their bed building: losing that tent / barracks must not kill them (it only takes their bed).
+TEST_CASE("APC review (SecPiet): soldiers aboard survive the loss of their bed building") {
+	Game g;
+	const CellPos cp = setup(g);
+	add_beds(g, cp, 3);
+	const Vec2 p = centre(cp.x + 10, cp.y + 10);
+	const int apc = g.debug_spawn_vehicle(VehicleKind::Apc, p.x, p.y);
+	const int sq = g.debug_spawn_squad(SquadKind::Rifle, p.x - 6.0f, p.y);
+	REQUIRE(g.order_vehicle(apc, "load", p, Vec2{ static_cast<float>(sq), 0.0f }));
+	run(g, 10.0f, true);
+	REQUIRE(g.squad(sq));
+	REQUIRE(g.squad(sq)->aboard);
+	const size_t n = g.squad(sq)->soldiers.size();
+	REQUIRE(n > 0);
+	std::vector<int> homes;
+	for (const Soldier &so : g.squad(sq)->soldiers) {
+		REQUIRE(so.inside);
+		if (so.home >= 0 && std::find(homes.begin(), homes.end(), so.home) == homes.end()) {
+			homes.push_back(so.home);
+		}
+	}
+	REQUIRE_FALSE(homes.empty()); // they have beds in the tents
+	for (const int h : homes) {
+		g.damage_structure(h, 1e9f); // the dead flatten their tents while they ride outside
+	}
+	const Squad *q = g.squad(sq);
+	REQUIRE(q);
+	CHECK(q->soldiers.size() == n);
+	CHECK(q->aboard);
+	CHECK(g.vehicle(apc)->squad_aboard == sq);
+	REQUIRE(g.order_vehicle(apc, "unload", {}, {}));
+	CHECK(g.squad(sq)->soldiers.size() == n);
 }

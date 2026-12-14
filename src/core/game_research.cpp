@@ -109,6 +109,7 @@ int research_for_kind(Kind k) {
 		case Kind::RadarTower:
 			return static_cast<int>(Research::Radar);
 		case Kind::Garage:
+		case Kind::VehicleGate: // step 3f playtest
 			return static_cast<int>(Research::MotorPool);
 		case Kind::HeavyHangar:
 			return static_cast<int>(Research::HeavyArmour);
@@ -316,7 +317,7 @@ void Game::finish_research(int node) {
 	if (node == static_cast<int>(Research::ReinforcedGates)) {
 		// Existing gates too, HP scaled with the max.
 		for (Structure &s : structures) {
-			if (s.kind == Kind::Gate) {
+			if (is_gate(s.kind)) {
 				s.max_hp *= REINFORCED_GATE_MULT;
 				s.hp *= REINFORCED_GATE_MULT;
 			}
@@ -570,7 +571,7 @@ WallPreview Game::preview_upgrade_loop(CellPos cell, int tier) const {
 	std::vector<CellPos> run = std::move(loop_run_);
 	run.clear();
 	auto conducts = [&](const Structure *s) {
-		return s && (s->kind == Kind::Wall || s->kind == Kind::Gate || is_wall_mount(*s));
+		return s && (s->kind == Kind::Wall || is_gate(s->kind) || is_wall_mount(*s));
 	};
 	if (conducts(structure_at(cell))) {
 		// Depth first along the wall from `cell` (orthogonal neighbours tried first), so the order runs
