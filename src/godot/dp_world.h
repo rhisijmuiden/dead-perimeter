@@ -37,6 +37,22 @@ inline float wall_top_height(int tier) {
 	return TOP[tier < 1 ? 1 : (tier > 7 ? 7 : tier)];
 }
 
+// Walkway deck surface above the ground per wall tier (dp_walls.cpp: tier 4 boards at 2.3 m,
+// tier 6 scaffold boards 2.47 m, tier 7 slab 4.42 m); 0 for tiers without a walkway.
+// Shared by the soldier renderer and get_cell_info ("deck_height", for the order previews).
+inline float walkway_height(int tier) {
+	switch (tier) {
+		case 4:
+			return 2.3f;
+		case 6:
+			return 2.47f;
+		case 7:
+			return 4.42f;
+		default:
+			return 0.0f;
+	}
+}
+
 // MG tower geometry (shared by the renderer, tracers, arc preview and cable attach points).
 // A free-standing tower puts its deck at 3.4 m; a wall-mounted MG sits on a steel stand that
 // straddles the wall, 1.9 m on low walls and just above the wall top on taller tiers (tier 7:

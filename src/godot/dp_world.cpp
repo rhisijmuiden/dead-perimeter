@@ -459,6 +459,9 @@ Dictionary DPWorld::get_cell_info(const Vector2i &cell) const {
 			d["tier"] = t;
 			d["solid"] = dp::WALL_TIER_SOLID[t];
 			d["walkway"] = dp::WALL_TIER_WALKWAY[t];
+			// Where a soldier stands above the cell's ground (walkway boards, or an MG stand's
+			// deck), so order previews draw on the walkway rather than inside the wall.
+			d["deck_height"] = static_cast<double>(s->kind == dp::Kind::MgNest ? mg_deck_height(true, t) : walkway_height(t));
 		}
 		if (s->kind == dp::Kind::Wall) {
 			d["upgrading"] = s->upgrade_to > 0;

@@ -80,6 +80,7 @@ var _loop := {}             # {cells: Array[Vector2i], n, cost, full}
 var _command: PanelContainer
 var _points_hover := ""      # "rp" / "cp" half of the top-bar points cell under the mouse
 var _troop_alert: Control    # live "Lands in N s" requisition alert
+var _base_selecting := false  # true while the base panel's "show" selects a cell (keeps it open)
 var _troop_alert_s := -1
 
 
@@ -1280,7 +1281,9 @@ func _build_base_panel() -> void:
 	_base.closed.connect(close_base_panel)
 	_base.focus_cell.connect(func(cell: Vector2i) -> void:
 		_focus_cell(cell)
-		build.select(cell))
+		_base_selecting = true
+		build.select(cell)
+		_base_selecting = false)
 	add_child(_base)
 
 
@@ -1397,6 +1400,9 @@ func open_command_panel(keyboard := false) -> void:
 	close_base_panel()
 	if build.tool != "" and not (build.tool in Catalog.SQUAD_TOOLS):
 		build.set_tool("")
+	# The selection panel would hide under this one with its range ring still drawn: drop it.
+	if build.selected.x >= 0:
+		build.select(Vector2i(-1, -1))
 	_command.visible = true
 	_alerts.position.x = 24 + 440 + 16
 	_sel.panel.visible = false
@@ -2000,6 +2006,13 @@ func _on_action_result(r: Dictionary) -> void:
 func _on_selection_changed(cell: Vector2i, info: Dictionary) -> void:
 	_sel.cell = cell
 	_sel.info = info
+	# The command panel sits over the selection panel (both left), so selecting a structure
+	# while it is open would show the range ring with no panel: close it (playtest 3d).
+	# The base panel stays open when it did the selecting itself (its "show" buttons).
+	if cell.x >= 0:
+		close_command_panel()
+		if not _base_selecting:
+			close_base_panel()
 	_sel.panel.visible = cell.x >= 0 and not _base.visible and not _command.visible
 	_refresh_selection()
 
@@ -2639,12 +2652,25 @@ func _on_hq_completed() -> void:
 ## The body counts down from supply.eta_s on every poll (_refresh_supply_alert) and the alert goes
 ## once the helicopter is down (phase "landed"), so it never says "Lands in 17 s" after delivery.
 func _on_supply_inbound(eta_seconds: float) -> void:
-	_alerts.dismiss(_supply_alert)
+	_dismiss_live_alert(_supply_alert)
+	_supply_alert = null
 	_supply_alert_s = maxi(1, roundi(eta_seconds))
 	# Long ttl: the countdown dismisses it; the ttl only guards against a missed phase change.
 	_supply_alert = _alerts.push("intel", "helicopter", ["ALERT_SUPPLY_INBOUND_TITLE"],
 			["ALERT_SUPPLY_INBOUND_BODY", {"s": _supply_alert_s}],
 			[["ALERT_NOISE"], ["+{n}", {"n": 40}]], [], 300.0)
+
+
+## Dismisses a live (countdown) alert only if its plate still exists. The feed frees plates on
+## its own (ttl, pushed off the stack by newer alerts), and passing a freed plate to the typed
+## AlertFeed.dismiss() is a script error that aborts the caller before the new alert is pushed.
+## Untyped on purpose: a typed Control parameter rejects a freed instance at the call.
+func _dismiss_live_alert(plate: Variant) -> void:
+	if not is_instance_valid(plate):
+		return
+	if (plate as Control).is_queued_for_deletion():
+		return
+	_alerts.dismiss(plate)
 
 
 func _refresh_supply_alert(sup: Variant) -> void:
@@ -2656,7 +2682,7 @@ func _refresh_supply_alert(sup: Variant) -> void:
 	var phase := str(sup.get("phase", "")) if sup is Dictionary else ""
 	var waiting: bool = sup is Dictionary and bool(sup.get("inbound", false)) and (phase == "idle" or phase == "inbound")
 	if not waiting:
-		_alerts.dismiss(_supply_alert)
+		_dismiss_live_alert(_supply_alert)
 		_supply_alert = null
 		return
 	var n := maxi(1, ceili(float(sup.get("eta_s", 0.0))))
@@ -2692,7 +2718,8 @@ func _on_supply_delivered(food: float, ammo: int, fuel: float) -> void:
 ## the noise figure; the body counts down from troop_flight.eta_s and the alert goes at touchdown
 ## (squad_arrived takes over).
 func _on_requisition_inbound(id: String, eta_s: float) -> void:
-	_alerts.dismiss(_troop_alert)
+	_dismiss_live_alert(_troop_alert)
+	_troop_alert = null
 	_troop_alert_s = maxi(1, roundi(eta_s))
 	_troop_alert = _alerts.push("intel", "helicopter",
 			["ALERT_REQ_INBOUND_TITLE", {"name": [Catalog.REQUISITIONS.get(id, ["REQ_RIFLE_SQUAD"])[0]]}],
@@ -2708,7 +2735,7 @@ func _refresh_troop_alert(tf: Variant) -> void:
 		return
 	var phase := str(tf.get("phase", "")) if tf is Dictionary else ""
 	if phase != "inbound":
-		_alerts.dismiss(_troop_alert)
+		_dismiss_live_alert(_troop_alert)
 		_troop_alert = null
 		return
 	var n := maxi(1, ceili(float(tf.get("eta_s", 0.0))))
