@@ -1407,3 +1407,5 @@ Numbers live in `src/core/game.h` (step 3e block); everything else is in `src/co
   structures; all of `update_detect` ~0.02 ms a step. Step instructions -27 % (callgrind) from the attractor grid.
   The max (~4 ms) is the pre-existing full horde flow-field rebuild (3.3 ms, 256x256) when wall HP bands change,
   also seen in the plain 5000-walker scenario (0.79 ms mean, max ~4-5 ms); not detection.
+- `get_cell_info` also returns `bridge: bool` (DesignPiet, 3e): the minefield preview skips bridge cells, matching
+  `place_mines`.
