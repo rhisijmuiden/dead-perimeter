@@ -919,3 +919,101 @@ barracks/housing in `game_economy.cpp`, the research nodes and the whole-wall up
   the antenna mast on the ground at the bunker's north-west corner (5.4 m from the pad centre).
   The 3c placeholder models are replaced by the real ones (bunker, construction site, barracks, helicopter, bodies,
   blood decals) in the step 3c section of `dp_world_render.cpp`; barracks windows light only at night when powered.
+
+## Step 3d contract: defence on the walls (squads, CIWS, automatic turrets)
+
+Binding for slice 3d (GDD §5.1, §6, §7.2; unit ideas in the infantry and fortifications docs, PRs #3 and #5). Core
+mechanics first; muzzle smoke, brass and other extra effects come in 3g. Numbers in `src/core/game.h`, tunable.
+
+### Requisitions (Command Points)
+
+- `get_requisitions() -> Array` of `{id, cost, available: bool, reason}`; `requisition(id) -> bool` (pays CP).
+  3d items: `rifle_squad` (4 soldiers, 40 CP) and `sniper_team` (2 soldiers, 60 CP, needs research `sniper_training`).
+  Reasons: `ERR_NO_CP`, `ERR_NOT_RESEARCHED`, `ERR_NO_BEDS` (soldiers need free beds: each soldier takes one bed,
+  barracks first, then tents/HQ; survivors and soldiers share housing).
+- Delivery: a **troop helicopter** (same flight model as the supply heli, same landing rules, loud) is dispatched at
+  once: ETA 20 s at x1. Signals `requisition_inbound(id, eta_s)`, `squad_arrived(squad_id)`. Max 1 troop flight at a
+  time (more orders queue, max 4).
+
+### Squads and soldiers
+
+- A **squad** is the unit the player orders (no single-soldier control). `get_squads() -> Array` of
+  `{id, kind, name ("Rifle Squad 1"), soldiers: [{name, hp, state}], order, order_cells, experience 0..3, kills}`.
+  Soldiers have names (same name list as survivors) but no portraits in 3d.
+- Orders: `order_squad(id, order, from: Vector2i, to: Vector2i) -> bool`:
+  - `"man_wall"`: man the wall cells on the snapped line from→to (same snapping as wall drawing). Only cells with a
+    **walkway** (tier 4, 6, 7) or wall-mounted MG towers count; the squad spreads over them and **patrols** back and
+    forth along the section, pausing to fire. `ERR_NO_WALKWAY` when the line has no such cell.
+  - `"guard"`: hold position around `from` (radius 4 cells) on open ground.
+  - `"return"`: back to barracks (reserve, not fighting, sleeping at night).
+  Default after arrival: `return`.
+- **Line of sight** (fortifications §1.1): a soldier on the ground cannot fire through solid wall cells (tier 4, 6, 7
+  and gates); tiers 1, 2, 3, 5 do not block (5 gives −25 % hit chance). On a walkway or tower: always clear, +15 %
+  range, +10 points hit chance. Grid ray (DDA) over wall cells; cached per target where needed.
+- Weapons (per soldier): rifle range 35 m, 1 shot per 1.4 s, hit 40 %, damage 100 (one hit kills a walker),
+  1 round of ammo per shot, noise 4 per firing soldier (smoothed like MGs). Sniper: range 80 m, 1 shot per 3 s, hit
+  75 %, noise 1, prefers the nearest walker that is attacking a wall. Experience: +5 points hit per level
+  (Green → Regular after 25 kills or 2 nights, Veteran 75 / 4, Elite 150 / 7).
+- **Danger:** walkers attack soldiers only on the ground (5 HP/s each, soldier HP 100); a soldier at 0 HP is **lost**
+  (bitten soldiers are left behind, decided 2026-12-13): `soldier_lost(squad_id, name)`. A soldier standing on a wall
+  cell that is destroyed falls and is lost. A squad with 0 soldiers is removed.
+- Soldiers need no food in 3d beyond counting as housed people (they eat like survivors: rations scale with
+  `survivors + soldiers`).
+
+### Automatic turrets (MG nest upgrade)
+
+- Research `auto_turret` (defence, 40 RP, 4 h, requires `fast_traverse`). Then `upgrade_turret(cell) -> bool`
+  (60 materials) on an MG tower: it becomes **automatic**: no gunner job, needs **1 kW** power (unpowered = does not
+  fire), hit chance −5 points, and on first detecting a target it raises an alert and waits **2 s** before firing
+  (`turret_alert(cell)`; one alert per turret per 30 s). `get_cell_info` adds `automatic: bool`.
+
+### CIWS (rotary cannon)
+
+| kind | size | cost | HP | power | unlock |
+|---|---|---|---|---|---|
+| `ciws` | 1×1 | 250 | 400 | 8 kW | research `ciws` (defence, 90 RP, 6 h, requires `auto_turret` + `wall_t6`) |
+
+- Placement: on a **tier 6 or 7 wall cell** (like a wall-mounted MG, `on_wall`) or on open ground as its own tower.
+  On a wall cell below tier 6: `ERR_WALL_TOO_LOW`.
+- Fully automatic, 360° (tower) / 240° (wall, centred outward), range 60 m, spin-up 1 s, then 50 rounds/s, 30 damage
+  per hit, hit 30 %, targets the densest group (cell with most walkers within range). Overheats after 8 s of
+  continuous fire, 5 s cool-down. Noise 45 while firing (very loud). Huge ammo use. Unpowered: does not fire.
+- Modes `set_turret_mode(cell, mode)` for CIWS and automatic turrets: `"auto"` (default), `"horde_alert"` (only fires
+  when ≥ 15 walkers are within range), `"last_line"` (only when a wall cell within range is below 50 % HP),
+  `"hold"` (never). `get_cell_info` adds `mode`, `heat 0..1`, `spin 0..1`.
+
+### `get_state()` additions
+
+```
+soldiers: int, squads: int, requisition_queue: PackedStringArray, troop_flight: Dictionary (like supply)
+```
+`noise_sources` can contain `"rifles"` and `"ciws"`.
+
+### Research nodes added
+
+`sniper_training` (defence, 25 RP, 3 h, requires `mg_drill`), `auto_turret`, `ciws` (above).
+
+### Rendering (C++)
+
+- Soldiers: the humanoid mesh in olive with helmet and rifle (sniper: longer rifle, boonie hat), walking (patrol) /
+  standing aiming; muzzle flash + thin tracer per shot (batched, reuse the MG tracer system). Soldiers on walkways
+  stand at walkway height (tier 4: 2.3 m, tier 6: 2.45 m, tier 7: ~5 m deck), never inside the wall.
+- Automatic turret: the MG tower gets a small sensor box/camera on the gun and a blinking amber light while alerted;
+  no gunner figure.
+- CIWS: white-grey dome (radar) above a rotating 6-barrel cluster on a mount; barrels spin with `spin`, glow orange
+  with `heat`; dense tracer stream (one batched line per burst segment); tower variant on a short concrete pedestal.
+- Troop helicopter: reuse the supply helicopter model (maybe a different tail number / no pallet; soldiers walk off).
+
+### UI (DesignPiet)
+
+- **Command panel** (hotkey `C`, top-bar CP cell opens it): requisition cards (cost, availability reason, beds),
+  queue/ETA, and the **squad list** (name, soldiers with HP, order, experience chevrons, kills).
+- Squad orders: select a squad in the panel (or click a soldier in the world), then tools "Man wall" (drag along a
+  wall, preview highlights walkway cells, red where no walkway), "Guard here" (click), "Return". Selected squad's
+  section/area drawn in the world.
+- Turret selection panel: "Make automatic" button (locked → research), mode buttons (Auto / Horde alert / Last line /
+  Hold) for automatic turrets and CIWS, heat and spin bars for CIWS.
+- CIWS in the Defence build category (locked until research), wall placement preview shows the arc.
+- Alerts: squad arrived, soldier lost (name), turret alert (click to jump), requisition inbound.
+- Base panel: beds shared by survivors and soldiers.
+- All text EN + NL.
