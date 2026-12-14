@@ -29,6 +29,8 @@
 
 #include "core/game.h"
 #include <type_traits>
+#include "dp_fx.h"
+#include "dp_look.h"
 #include "dp_walls.h"
 
 namespace godot {
@@ -250,6 +252,19 @@ public:
 	// and render counters {sync_usec, wall_rebuilds, wall_color_updates, pole_lamps_lit}.
 	int debug_spawn_zombies(int count, double min_radius, double max_radius);
 	Dictionary debug_render_stats() const;
+	// FX (dp_fx.cpp): camera shake 0..1 for the camera rig, effect quality 0 Low .. 3 Ultra,
+	// an explosion anywhere (e.g. a tank shell), counters, and dev triggers for the effects
+	// (kind: explosion, explosion_small, explosion_big, fire, fire_big, impact_dirt / _concrete /
+	// _metal / _flesh / _wood, barrage, casing, scorch; pos: world point, y snapped to the ground).
+	double get_camera_shake() const;
+	void set_fx_quality(int q);
+	int get_fx_quality() const;
+	Dictionary get_fx_stats() const;
+	void fx_explosion(const Vector3 &pos, double size);
+	bool debug_fx(const String &kind, const Vector3 &pos);
+	// Graphics preset 0 Low, 1 Medium, 2 High (default), 3 Ultra (dp_look.cpp; docs/ARCHITECTURE.md).
+	void set_graphics_quality(int quality);
+	int get_graphics_quality() const;
 
 protected:
 	static void _bind_methods();
@@ -349,7 +364,7 @@ private:
 	WorldEnvironment *world_env_ = nullptr;
 	Ref<Environment> env_;
 	MMBatch zombies_;
-	MMBatch tree_crowns_, tree_trunks_;
+	DPLook look_; // ground, grass, trees, water, night fog, graphics presets (dp_look.cpp)
 	// Walls: per tier (index 1..7) one batch for orthogonal half-links, one for diagonal half-links
 	// and one for the post/column at each cell centre; plus the upgrade scaffolds (by height).
 	static constexpr int WALL_TIER_COUNT = 7;
@@ -404,10 +419,13 @@ private:
 	void rebuild_scaffolds();
 	// Dev counters (debug_render_stats).
 	uint64_t stat_sync_usec_ = 0;
+	uint64_t stat_fx_usec_ = 0, stat_drain_usec_ = 0; // last frame: update_fx, drain_events (sim events -> FX, tracers)
+	uint64_t stat_worn_usec_ = 0, stat_worn_updates_ = 0; // last / count of worn-ground refreshes
 	uint32_t stat_wall_rebuilds_ = 0, stat_wall_color_updates_ = 0, stat_pole_lamps_ = 0;
 	int64_t stat_wall_tris_ = 0, stat_wall_shadow_tris_ = 0; // per drawn copy, after the last rebuild
 
 	// Shared materials
+	float smoke_gain_ = -1.0f; // diesel smoke albedo gain last sent (update_lighting)
 	Ref<StandardMaterial3D> m_vcol_, m_olive_, m_dark_metal_, m_sandbag_, m_concrete_, m_smoke_, m_wire_, m_cable_, m_wood_, m_steel_;
 	Ref<ShaderMaterial> m_zombie_, m_flash_, m_tracer_, m_beam_, m_survivor_;
 	Ref<StandardMaterial3D> m_canvas_, m_soil_, m_tin_, m_white_, m_red_light_, m_lamp_glow_;
@@ -416,6 +434,17 @@ private:
 
 	void drain_events();
 	void sync_visuals(float real_dt);
+	// FX (dp_fx.cpp): pooled explosions, impacts, fires, casings; fed from events and shots.
+	DPFx fx_;
+	static void bind_fx_methods();
+	void init_fx();
+	void update_fx(float real_dt);
+	// Structures that can burn when damaged (not walls/gates/poles), rebuilt on structures_version.
+	std::vector<int> fx_burn_candidates_;
+	uint32_t fx_burn_version_ = 0xFFFFFFFFu;
+	size_t fx_burn_count_ = 0;
+	void fx_shot(const dp::ShotEvent &s);
+	void fx_event(const dp::GameEvent &e);
 	float ground(float x, float y) const;
 	Vector3 world_pos(float x, float y, float lift = 0.0f) const;
 	Vector3 attach_point(int structure_index) const;

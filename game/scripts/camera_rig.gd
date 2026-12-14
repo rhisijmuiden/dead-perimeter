@@ -23,6 +23,8 @@ var _yaw_target := deg_to_rad(45.0)
 var _dragging := false
 var _drag_anchor := Vector3.ZERO
 var _bounds := Rect2(0, 0, 512, 512)
+var _has_shake := false  # FX: world provides get_camera_shake()
+var _shake_t := 0.0
 
 
 func _ready() -> void:
@@ -43,6 +45,7 @@ func setup(p_world: Node) -> void:
 	world = p_world
 	var size: Vector2i = world.call("get_map_size")
 	_bounds = Rect2(0, 0, size.x * 2.0, size.y * 2.0)
+	_has_shake = world.has_method("get_camera_shake")
 
 
 func focus_on(pos: Vector3, instant := false) -> void:
@@ -108,6 +111,21 @@ func _process(delta: float) -> void:
 	_distance = lerpf(_distance, _distance_target, k)
 	_yaw = lerpf(_yaw, _yaw_target, k)
 	_apply()
+	_apply_shake(delta)
+
+
+## FX: explosions nudge the camera a little (DPWorld.get_camera_shake(), 0..1, decays by
+## itself; scaled with zoom). Off with Settings.reduce_motion. _apply() resets the offset.
+func _apply_shake(delta: float) -> void:
+	if not _has_shake or Settings.reduce_motion or camera == null:
+		return
+	var s: float = world.call("get_camera_shake")
+	if s <= 0.001:
+		return
+	_shake_t += delta
+	var k := s * s * _distance * 0.012
+	var n := Vector3(sin(_shake_t * 37.0) + 0.5 * sin(_shake_t * 61.0), cos(_shake_t * 43.0) + 0.5 * sin(_shake_t * 53.0), 0.0)
+	camera.position += camera.basis * n * k
 
 
 func _apply() -> void:

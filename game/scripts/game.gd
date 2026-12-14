@@ -18,6 +18,9 @@ var _speed := 1.0       # last non-zero speed, restored when unpausing
 var _paused := false
 var _menu_open := false
 var confirm: Control  # yes/no over the pause menu (quit, leave game)
+# FX dev helper (debug builds): F8 sets off the next test effect at the mouse.
+const _DEBUG_FX := ["explosion", "fire", "explosion_big", "barrage", "impact_metal", "explosion_small", "fire_big"]
+var _debug_fx_i := 0
 
 
 func _ready() -> void:
@@ -33,6 +36,7 @@ func _ready() -> void:
 	hud.speed_requested.connect(_set_speed)
 	if world.has_signal("game_over"):
 		world.connect("game_over", _on_game_over)
+	Settings.graphics_quality_changed.connect(func(_q: int) -> void: _apply_graphics())
 
 	pause_menu.resume_requested.connect(_close_pause_menu)
 	pause_menu.info_requested.connect(func() -> void: info_screen.open())
@@ -76,6 +80,7 @@ func _start(seed: int) -> void:
 	build.set_tool("")
 	build.select(Vector2i(-1, -1))
 	world.call("new_game", seed)
+	_apply_graphics()
 	# Step 3e: the New-game "Fog of war" toggle (default on).
 	if world.has_method("set_fog_of_war"):
 		world.call("set_fog_of_war", Settings.fog_of_war)
@@ -83,6 +88,12 @@ func _start(seed: int) -> void:
 	_speed = 1.0
 	world.call("set_time_scale", 1.0)
 	_focus_command_post()
+
+
+## Graphics preset from Settings (grass density, fog volume, SSAO/SSIL, shadows, AA).
+func _apply_graphics() -> void:
+	if world.has_method("set_graphics_quality"):
+		world.call("set_graphics_quality", Settings.graphics_quality)
 
 
 func _focus_command_post() -> void:
@@ -141,6 +152,21 @@ func _unhandled_input(event: InputEvent) -> void:
 		_set_speed(3.0)
 	elif event.is_action_pressed("skip_to_night"):
 		world.call("skip_to_night")
+	elif OS.is_debug_build() and event is InputEventKey and event.pressed and not event.echo \
+			and (event as InputEventKey).keycode == KEY_F8:
+		_debug_fx_at_mouse()  # FX: dev trigger
+
+
+## FX dev helper (debug builds): F8 cycles explosion, fire, big explosion, a barrage of
+## hits, metal sparks, a wall-sized blast and a big fire at the ground under the mouse.
+func _debug_fx_at_mouse() -> void:
+	if not world.has_method("debug_fx"):
+		return
+	var p = rig.ground_point(get_viewport().get_mouse_position())
+	if p == null:
+		return
+	world.call("debug_fx", _DEBUG_FX[_debug_fx_i % _DEBUG_FX.size()], p)
+	_debug_fx_i += 1
 
 
 func _set_speed(scale: float) -> void:

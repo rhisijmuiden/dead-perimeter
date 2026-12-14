@@ -1,8 +1,11 @@
 #include "dp_world.h"
 
+#include <godot_cpp/classes/engine.hpp>
+#include <godot_cpp/classes/rendering_server.hpp>
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/variant/packed_vector2_array.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
+#include <godot_cpp/classes/time.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -34,6 +37,8 @@ DPWorld::~DPWorld() {}
 
 void DPWorld::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("new_game", "seed"), &DPWorld::new_game);
+	ClassDB::bind_method(D_METHOD("set_graphics_quality", "quality"), &DPWorld::set_graphics_quality);
+	ClassDB::bind_method(D_METHOD("get_graphics_quality"), &DPWorld::get_graphics_quality);
 	ClassDB::bind_method(D_METHOD("world_to_cell", "pos"), &DPWorld::world_to_cell);
 	ClassDB::bind_method(D_METHOD("cell_to_world", "cell"), &DPWorld::cell_to_world);
 	ClassDB::bind_method(D_METHOD("get_map_size"), &DPWorld::get_map_size);
@@ -126,6 +131,7 @@ void DPWorld::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("debug_add_materials", "amount"), &DPWorld::debug_add_materials);
 	ClassDB::bind_method(D_METHOD("debug_damage", "cell", "hp_fraction_lost"), &DPWorld::debug_damage);
 #endif
+	bind_fx_methods(); // FX: dp_fx.cpp (camera shake, quality, explosion; debug_fx only in debug builds)
 	ClassDB::bind_static_method("DPWorld", D_METHOD("get_version"), &DPWorld::get_version);
 
 	ADD_SIGNAL(MethodInfo("day_started", PropertyInfo(Variant::INT, "day")));
@@ -183,7 +189,9 @@ void DPWorld::_process(double delta) {
 	if (time_scale_ > 0.0) {
 		game_.step(static_cast<float>(delta * time_scale_));
 	}
+	const uint64_t td = Time::get_singleton()->get_ticks_usec();
 	drain_events();
+	stat_drain_usec_ = Time::get_singleton()->get_ticks_usec() - td;
 	sync_visuals(time_scale_ > 0.0 ? real_dt : 0.0f);
 }
 
@@ -195,10 +203,13 @@ void DPWorld::debug_advance(double seconds) {
 	seconds = std::min(seconds, DEBUG_ADVANCE_MAX_S);
 	// Step in frame-sized chunks so events and visuals behave like normal play.
 	const double frame = 1.0 / 30.0;
+	stat_drain_usec_ = 0;
 	while (seconds > 0.0 && !game_.game_over) {
 		const double s = seconds < frame ? seconds : frame;
 		game_.step(static_cast<float>(s));
+		const uint64_t td = Time::get_singleton()->get_ticks_usec();
 		drain_events();
+		stat_drain_usec_ += Time::get_singleton()->get_ticks_usec() - td;
 		seconds -= s;
 	}
 	sync_visuals(static_cast<float>(frame));
@@ -244,13 +255,37 @@ int DPWorld::debug_spawn_zombies(int count, double min_radius, double max_radius
 Dictionary DPWorld::debug_render_stats() const {
 	Dictionary d;
 	d["sync_usec"] = static_cast<int64_t>(stat_sync_usec_);
+	d["fx_usec"] = static_cast<int64_t>(stat_fx_usec_);
+	d["drain_usec"] = static_cast<int64_t>(stat_drain_usec_);
+	d["worn_usec"] = static_cast<int64_t>(stat_worn_usec_);
+	d["worn_updates"] = static_cast<int64_t>(stat_worn_updates_);
+	d["worn_rect_cells"] = look_.worn_rect_cells();
 	d["wall_rebuilds"] = static_cast<int64_t>(stat_wall_rebuilds_);
 	d["wall_color_updates"] = static_cast<int64_t>(stat_wall_color_updates_);
 	d["pole_lamps_lit"] = static_cast<int64_t>(stat_pole_lamps_);
 	d["wall_tris"] = stat_wall_tris_;
 	d["wall_shadow_tris"] = stat_wall_shadow_tris_; // per shadow pass (x splits for the sun)
+	d["grass_instances"] = look_.grass_instances();
+	d["tree_instances"] = look_.tree_instances();
+	d["graphics_quality"] = look_.quality();
+	RenderingServer *rs = RenderingServer::get_singleton();
+	d["draw_calls"] = static_cast<int64_t>(rs->get_rendering_info(RenderingServer::RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME));
+	d["primitives"] = static_cast<int64_t>(rs->get_rendering_info(RenderingServer::RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME));
+	d["objects"] = static_cast<int64_t>(rs->get_rendering_info(RenderingServer::RENDERING_INFO_TOTAL_OBJECTS_IN_FRAME));
+	d["video_mem"] = static_cast<int64_t>(rs->get_rendering_info(RenderingServer::RENDERING_INFO_VIDEO_MEM_USED));
+	d["fps"] = Engine::get_singleton()->get_frames_per_second();
 	return d;
 }
+
+void DPWorld::set_graphics_quality(int quality) {
+	if (!sun_) {
+		setup_environment();
+	}
+	look_.set_quality(quality, started_ ? &game_ : nullptr, env_.ptr(), sun_, is_inside_tree() ? get_viewport() : nullptr);
+	fx_.set_quality(quality); // FX: particle counts, lights, fires (dp_fx.cpp)
+}
+
+int DPWorld::get_graphics_quality() const { return look_.quality(); }
 
 void DPWorld::new_game(int64_t seed) {
 	if (!sun_) {
@@ -270,6 +305,7 @@ void DPWorld::new_game(int64_t seed) {
 void DPWorld::drain_events() {
 	// Shots -> tracers (only every 3rd round carries a tracer; the core marks them).
 	for (const dp::ShotEvent &s : game_.shots) {
+		fx_shot(s); // FX: impact at the round's end, casing, light pop
 		if (!s.tracer) {
 			continue;
 		}
@@ -321,6 +357,7 @@ void DPWorld::drain_events() {
 	std::vector<dp::GameEvent> evs;
 	evs.swap(game_.events);
 	for (const dp::GameEvent &e : evs) {
+		fx_event(e); // FX: mine blasts, destroyed structures -> explosion (+ fire)
 		switch (e.type) {
 			case dp::GameEvent::DayStarted:
 				emit_signal("day_started", e.a);

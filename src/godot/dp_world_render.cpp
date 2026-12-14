@@ -693,7 +693,13 @@ void DPWorld::build_materials() {
 	m_smoke_->set_transparency(BaseMaterial3D::TRANSPARENCY_ALPHA);
 	m_smoke_->set_texture(BaseMaterial3D::TEXTURE_ALBEDO, make_puff_texture());
 	m_smoke_->set_depth_draw_mode(BaseMaterial3D::DEPTH_DRAW_DISABLED);
-	m_smoke_->set_shading_mode(BaseMaterial3D::SHADING_MODE_UNSHADED);
+	// Lit (wrapped diffuse, no specular, no received shadows): black soot by day, dark blue-grey under
+	// the moon and bright where a lamp or searchlight hits it (albedo gain per time of day in
+	// update_lighting), instead of an unshaded black hole at night.
+	m_smoke_->set_shading_mode(BaseMaterial3D::SHADING_MODE_PER_PIXEL);
+	m_smoke_->set_diffuse_mode(BaseMaterial3D::DIFFUSE_LAMBERT_WRAP);
+	m_smoke_->set_specular_mode(BaseMaterial3D::SPECULAR_DISABLED);
+	m_smoke_->set_flag(BaseMaterial3D::FLAG_DONT_RECEIVE_SHADOWS, true);
 	m_smoke_->set_flag(BaseMaterial3D::FLAG_ALBEDO_FROM_VERTEX_COLOR, true);
 	m_smoke_->set_flag(BaseMaterial3D::FLAG_DISABLE_FOG, true); // fog lit it up grey; diesel soot stays black
 	m_smoke_->set_billboard_mode(BaseMaterial3D::BILLBOARD_PARTICLES);
@@ -726,6 +732,10 @@ void DPWorld::build_materials() {
 	m_model_ = make_mat(Color(1, 1, 1), 0.92f);
 	m_model_->set_flag(BaseMaterial3D::FLAG_ALBEDO_FROM_VERTEX_COLOR, true);
 	m_model_->set_flag(BaseMaterial3D::FLAG_SRGB_VERTEX_COLOR, true);
+	// Weathering overlay on the house-style building materials (dp_look.cpp).
+	for (const Ref<StandardMaterial3D> &m : { m_concrete_, m_wood_, m_sandbag_, m_model_, m_canvas_, m_tin_ }) {
+		look_.weather(m);
+	}
 }
 
 void DPWorld::build_static_world() {
@@ -738,15 +748,14 @@ void DPWorld::build_static_world() {
 	add_child(content_);
 	visuals_.clear();
 
+	// World look (dp_look.cpp): biome maps, grass/clutter chunks, trees, fog volume, graphics preset.
+	look_.build(content_, game_);
+	look_.set_quality(look_.quality(), nullptr, env_.ptr(), sun_, is_inside_tree() ? get_viewport() : nullptr);
 	build_terrain_mesh();
 	build_water_mesh();
 	build_houses();
 
 	Ref<Material> vcol = m_vcol_;
-	Ref<CylinderMesh> crown = cylinder(0.0f, 1.3f, 3.6f, vcol, 7);
-	Ref<CylinderMesh> trunk = cylinder(0.11f, 0.16f, 1.4f, m_wood_, 5);
-	tree_crowns_.init(content_, crown, true);
-	tree_trunks_.init(content_, trunk, false);
 
 	if (wall_meshes_[1].node.is_null()) {
 		walls::build(wall_meshes_, scaffold_meshes_);
@@ -799,6 +808,7 @@ void DPWorld::build_static_world() {
 	build_troop_heli();
 	build_detect(); // step 3e models (end of file)
 	build_vehicles(); // step 3f models (end of file)
+	init_fx(); // FX: pooled effects (dp_fx.cpp)
 }
 
 void DPWorld::build_terrain_mesh() {
@@ -865,9 +875,7 @@ void DPWorld::build_terrain_mesh() {
 	Ref<ArrayMesh> mesh;
 	mesh.instantiate();
 	mesh->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES, arrays);
-	Ref<StandardMaterial3D> mat = m_vcol_->duplicate();
-	mat->set_cull_mode(BaseMaterial3D::CULL_DISABLED); // winding-agnostic
-	mesh->surface_set_material(0, mat);
+	mesh->surface_set_material(0, look_.terrain_material()); // procedural ground (dp_look.cpp)
 	MeshInstance3D *mi = memnew(MeshInstance3D);
 	mi->set_name("Terrain");
 	mi->set_mesh(mesh);
@@ -929,10 +937,7 @@ void DPWorld::build_water_mesh() {
 	Ref<ArrayMesh> mesh;
 	mesh.instantiate();
 	mesh->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES, arrays);
-	Ref<StandardMaterial3D> mat = make_mat(hex(0x23353A, 0.82f), 0.12f, 0.2f);
-	mat->set_transparency(BaseMaterial3D::TRANSPARENCY_ALPHA);
-	mat->set_cull_mode(BaseMaterial3D::CULL_DISABLED);
-	mesh->surface_set_material(0, mat);
+	mesh->surface_set_material(0, look_.water_material()); // animated water (dp_look.cpp)
 	MeshInstance3D *mi = memnew(MeshInstance3D);
 	mi->set_name("Water");
 	mi->set_mesh(mesh);
@@ -949,6 +954,12 @@ void DPWorld::build_houses() {
 	}
 	for (int i = 0; i < 3; ++i) {
 		rm[i] = make_mat(hex(ROOFS[i]), 0.85f);
+	}
+	for (int i = 0; i < 4; ++i) {
+		look_.weather(wm[i]); // grime at the base, rain streaks (dp_look.cpp)
+	}
+	for (int i = 0; i < 3; ++i) {
+		look_.weather(rm[i]);
 	}
 	Ref<StandardMaterial3D> window = make_mat(hex(0x15181A), 0.3f, 0.3f);
 	for (const dp::House &h : game_.terrain.houses) {
@@ -978,30 +989,7 @@ void DPWorld::build_houses() {
 // ---------------------------------------------------------------- dynamic rebuilds
 
 void DPWorld::rebuild_trees() {
-	const std::vector<dp::Tree> &trees = game_.terrain.trees;
-	int n = 0;
-	for (const dp::Tree &t : trees) {
-		n += t.alive ? 1 : 0;
-	}
-	float *cp = tree_crowns_.begin(n);
-	float *tp = tree_trunks_.begin(n);
-	int i = 0;
-	for (size_t k = 0; k < trees.size(); ++k) {
-		const dp::Tree &t = trees[k];
-		if (!t.alive) {
-			continue;
-		}
-		const float g = ground(t.x, t.y);
-		const float yaw = hash01(static_cast<uint32_t>(k) * 7919u) * 6.283f;
-		const float s = t.scale;
-		put_yaw(cp + i * 16, yaw, Vector3(s, s, s), Vector3(t.x, g + 1.0f * s + 1.8f * s, t.y));
-		const float shade = 0.75f + 0.5f * hash01(static_cast<uint32_t>(k) * 104729u);
-		put_color(cp + i * 16, Color(0.13f * shade, 0.20f * shade, 0.11f * shade, 1.0f));
-		put_yaw(tp + i * 12, yaw, Vector3(s, s, s), Vector3(t.x, g + 0.7f * s, t.y));
-		++i;
-	}
-	tree_crowns_.end();
-	tree_trunks_.end();
+	look_.rebuild_trees(game_); // chunked pine/broadleaf batches with shadow proxies (dp_look.cpp)
 }
 
 namespace {
@@ -1544,9 +1532,9 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 			ramp.instantiate();
 			ramp->set_color(0, Color(0.015f, 0.015f, 0.015f, 0.0f));
 			ramp->set_color(1, Color(0.05f, 0.05f, 0.05f, 0.0f));
-			ramp->add_point(0.06f, Color(0.012f, 0.012f, 0.012f, 0.96f));
-			ramp->add_point(0.4f, Color(0.025f, 0.025f, 0.025f, 0.82f));
-			ramp->add_point(0.75f, Color(0.04f, 0.04f, 0.04f, 0.45f));
+			ramp->add_point(0.06f, Color(0.012f, 0.012f, 0.012f, 0.88f));
+			ramp->add_point(0.4f, Color(0.025f, 0.025f, 0.025f, 0.62f));
+			ramp->add_point(0.75f, Color(0.04f, 0.04f, 0.04f, 0.3f));
 			smoke->set_color_ramp(ramp);
 			Ref<QuadMesh> quad;
 			quad.instantiate();
@@ -1940,6 +1928,10 @@ void DPWorld::sync_visuals(float real_dt) {
 	if (structs_changed) {
 		seen_structures_ = game_.structures_version;
 		rebuild_structure_visuals();
+		const uint64_t tw = Time::get_singleton()->get_ticks_usec();
+		look_.structures_changed(game_); // worn ground, grass folds away under structures
+		stat_worn_usec_ = Time::get_singleton()->get_ticks_usec() - tw;
+		++stat_worn_updates_;
 	}
 	// A finished upgrade only changes a wall's tier (same layout): rebuild the wall geometry, nothing else.
 	if (structs_changed || seen_wall_tiers_ != game_.walls_tier_version) {
@@ -1984,6 +1976,9 @@ void DPWorld::sync_visuals(float real_dt) {
 	update_troop_heli(real_dt);
 	update_detect_visuals(real_dt); // step 3e
 	update_bodies();
+	const uint64_t tfx = Time::get_singleton()->get_ticks_usec();
+	update_fx(real_dt); // FX: dp_fx.cpp
+	stat_fx_usec_ = Time::get_singleton()->get_ticks_usec() - tfx;
 	update_lighting();
 	stat_sync_usec_ = Time::get_singleton()->get_ticks_usec() - t0;
 }
@@ -2315,17 +2310,18 @@ void DPWorld::update_lighting() {
 	// structures and walkers read as silhouettes; warmth comes only from sodium lamps and fire.
 	// Day: warm sun against a cooler, lower ambient for contrast; dusk tints everything orange.
 	// Moon kept only slightly cool: a strongly blue key turned sand/road into purple-blue blotches.
-	const Color moon(0.70f, 0.77f, 0.92f);
+	const Color moon(0.67f, 0.76f, 0.95f);
 	const Color day(1.0f, 0.93f, 0.80f);
 	const Color orange(1.0f, 0.58f, 0.32f);
 	sun_->set_color(moon.lerp(day, f).lerp(orange, dusk * 0.7f));
-	sun_->set_param(Light3D::PARAM_ENERGY, 0.5f + (1.55f - 0.5f) * f);
+	// Moon lifted a touch (forest edges went to pure black outside the lamps), still clearly night.
+	sun_->set_param(Light3D::PARAM_ENERGY, 0.62f + (1.55f - 0.62f) * f);
 	// Night ambient: the brand night blue (#2A3A63) lifted and pulled towards neutral, so roofs and
 	// faces turned away from the moon read as dark grey-blue instead of near-black.
 	const Color amb_night = C_AMBIENT_NIGHT.lerp(Color(0.46f, 0.50f, 0.56f), 0.55f);
 	const Color amb_day(0.52f, 0.58f, 0.66f);
 	env_->set_ambient_light_color(amb_night.lerp(amb_day, f));
-	env_->set_ambient_light_energy(1.15f - 0.65f * f);
+	env_->set_ambient_light_energy(1.3f - 0.8f * f);
 	const Color sky = Color(0.025f, 0.04f, 0.075f).lerp(Color(0.56f, 0.62f, 0.66f), f).lerp(Color(0.60f, 0.40f, 0.30f), dusk * 0.5f);
 	env_->set_bg_color(sky);
 	env_->set_fog_density(0.0006f + 0.0016f * (1.0f - f)); // clear days, hazy nights
@@ -2342,6 +2338,15 @@ void DPWorld::update_lighting() {
 		m_soldier_->set_shader_parameter("night", 1.0f - f);
 	}
 	env_->set_fog_light_color(sky);
+	if (m_smoke_.is_valid()) {
+		// Soot scatters more than its day look: x5 albedo at night so the moon and lamps show it.
+		const float gain = 1.0f + 4.0f * (1.0f - f);
+		if (std::fabs(gain - smoke_gain_) > 0.02f) {
+			smoke_gain_ = gain;
+			m_smoke_->set_albedo(Color(gain, gain, gain).linear_to_srgb());
+		}
+	}
+	look_.update_lighting(game_, env_.ptr(), sun_, f, dusk);
 }
 
 // ---------------------------------------------------------------- step 3c models
@@ -5411,8 +5416,9 @@ void DPWorld::update_detect_visuals(float real_dt) {
 	int nb = 0, nact = 0;
 	float newest = 1e9f;
 	const dp::MineBlast *nb_blast = nullptr;
+	const bool fx_fireball = fx_.ready(); // FX: DPFx draws the fireball and flash light (dust stays here)
 	for (const dp::MineBlast &b : bl) {
-		nb += b.t < FLASH_LIFE ? 1 : 0;
+		nb += !fx_fireball && b.t < FLASH_LIFE ? 1 : 0;
 		nact += b.t < DUST_LIFE ? 1 : 0;
 		if (b.t < newest) {
 			newest = b.t;
@@ -5427,7 +5433,7 @@ void DPWorld::update_detect_visuals(float real_dt) {
 	const Basis bill = cam_basis.orthonormalized();
 	for (const dp::MineBlast &b : bl) {
 		const uint32_t h = mix32(static_cast<uint32_t>(b.x * 13.0f) * 73856093u ^ static_cast<uint32_t>(b.y * 13.0f) * 19349663u);
-		if (b.t < FLASH_LIFE) {
+		if (!fx_fireball && b.t < FLASH_LIFE) {
 			const float f = b.t / FLASH_LIFE;
 			float *q = pf + kf * blast_mm_.stride();
 			const float r = 0.9f + 3.2f * std::sqrt(f);
@@ -5456,7 +5462,7 @@ void DPWorld::update_detect_visuals(float real_dt) {
 	}
 	blast_mm_.end();
 	dust_mm_.end();
-	const bool lit = nb_blast && newest < 0.4f;
+	const bool lit = !fx_fireball && nb_blast && newest < 0.4f;
 	if (lit) {
 		blast_light_->set_position(world_pos(nb_blast->x, nb_blast->y, 1.5f));
 		blast_light_->set_param(Light3D::PARAM_ENERGY, 7.0f * (1.0f - newest / 0.4f));

@@ -1857,3 +1857,168 @@ re-keyed to the gate's anchor cell each substep (a vehicle gate built over a nor
   the retry) and spread further out.
 - Limits: 10 vehicles through one gate fill all targets in about 4 of 10 GPU rounds (lead: minor, left as is).
 - Performance: `core_bench 30 vehicles` mean 1.00 ms, p95 1.21 ms.
+## FX contract (hot effects, `src/godot/dp_fx.*`)
+
+`DPFx` (owned by DPWorld as `fx_`) draws pooled effects as stateless shader particles: each
+particle is one MultiMesh instance written once at spawn and animated in the vertex shader from one
+`fx_time` uniform (no per-frame CPU work per particle, no nodes per event, same in Forward+ and
+Compatibility). Fixed pools: 4096 puffs, 2048 sparks, 768 debris, 512 casings, 256 decals, 24
+looping fire slots, 12 OmniLights (cap by quality, newest/biggest blasts first, then fires near the
+camera focus).
+
+- C++: `fx_.explosion(pos, size)` (1 = mine, 0.45 wall, 2-3 generator / tank shell),
+  `fx_.impact(pos, normal, DPFx::SURF_*, delay)`, `fx_.fire(pos, size, duration)` -> handle,
+  `fx_.extinguish(handle)`, `fx_.keep_fire(key, pos, size)` (per frame), `fx_.casing(pos, side, kind)`,
+  `fx_.muzzle_light(pos, strength)`, `fx_.scorch(pos, radius)`, `fx_.set_quality(0..3)`.
+- Script: `get_camera_shake()` (0..1, read by camera_rig.gd, off with reduce motion),
+  `set_fx_quality(q)` / `get_fx_quality()` (0 Low .. 3 Ultra, default 2), `fx_explosion(pos, size)`,
+  `get_fx_stats()`, dev `debug_fx(kind, pos)` (explosion, explosion_small, explosion_big, fire,
+  fire_big, impact_dirt/_concrete/_metal/_flesh/_wood, barrage, casing, scorch). F8 in debug builds
+  cycles test effects at the mouse.
+- Hooks: MineBlast and StructureDestroyed events (explosion by kind, fire for timber/fuel kinds),
+  every ShotEvent (hit = blood at the walker, miss = dirt at the end of range, delayed by tracer
+  flight; casings; CIWS/rifle light pop), structures below 30 % HP burn (walls, gates, poles excluded).
+- Bench: `godot --headless --path game --script res://dev/fx_bench.gd` (bursts, a 20-blast
+  "minefield" in one frame, a 5,000-walker night, the clock rebase check). For real RenderingServer
+  costs run it under `xvfb-run` with `--rendering-driver opengl3 --rendering-method gl_compatibility`.
+- Upload path (DevPiet): spawns write a CPU mirror of each pool; `flush()` sends the frame's new
+  instances once, at the end of `update_fx` (script entry points `fx_explosion`/`debug_fx` flush
+  themselves). Pools with nothing alive are hidden (no draw, no vertex work for dead instances).
+  The fx clock is rebased by 4096 s when it reaches 8192 s (power-of-two shift: live particle ages
+  stay bit-identical, `get_fx_stats()` `rebases` / `rebase_mismatch`). Soft puffs: High/Ultra use a
+  shader variant with the depth read; Low/Medium a variant compiled without the depth texture.
+  Damaged-structure fires check only the non-wall structures (index list cached per
+  `structures_version`). Dev kinds for `debug_fx`: `minefield`, `time_skip` (pos.x seconds).
+- Lighting (polish round): the puff shader is lit (custom `light()`: wrapped diffuse plus forward
+  scattering, each light capped so a blast's own flash light cannot wash its soot out; no specular,
+  no received shadows), so smoke, dust and the fireball's soot take the
+  moon, lamps, searchlights and the pooled fx lights in both renderers; glowing parts (fireball,
+  flash, flames, blood mist, fire-smoke under-glow) go through `EMISSION`. ALBEDO/EMISSION are
+  written premultiplied (blend_premul_alpha). Uniform `night` (1 - daylight, from `update`) raises
+  the soot albedo up to x4.5 at night: black smoke by day, dark blue-grey under the moon. Smoke puffs
+  have a dense core with a soft ragged rim, thin from 100 % to 50 % peak opacity over their life and get a lumpy
+  sphere normal. Fireball temperature falls with age (`exp(-1.5 age)`): white core only for the
+  first ~0.1 s, yellow-orange to ~0.4 s, deep orange-red to ~1 s, then soot; emission energy falls
+  with temperature (`0.55 + 3 T^3`). Below white heat the ramp is held saturated (less green and blue:
+  AgX bleached the bright orange mid-blast to peach at night), the deep-red phase keeps a small glow
+  floor of its own, and the soot inside the hot ball is barely lit (lit grey soot over the glow read
+  muddy). The fireball is spawned after the ground dust and dirt so it draws on top of them.
+  The generators' diesel smoke (`m_smoke_`, CPUParticles3D) is lit the same way (lambert wrap, albedo
+  gain x5 at night in `DPWorld::update_lighting`).
+## World look and graphics quality (DesignPiet, `src/godot/dp_look.*`)
+
+`DPLook` (owned by `DPWorld` as `look_`) is the presentation layer for the ground and nature. No
+gameplay state; `dp_world_render.cpp` only calls into it (`build_static_world`, `build_terrain_mesh`,
+`build_water_mesh`, `rebuild_trees`, `sync_visuals` on structure changes, end of `update_lighting`).
+
+- **Terrain shader** (`ShaderMaterial` on the terrain mesh, world-space, no UVs): a 256x256 biome map
+  (`splat`: r forest, g road incl. bridges, b sand, a worn ground) plus a 512 px tiling noise texture
+  (r/g fbm, b/a detail normal), both generated at start. Grass lush/dry by macro noise, dark clumps,
+  forest litter, bare dirt patches, rock on slopes (> ~0.2 slope), sand and a dry shore band, wet band
+  and silt at the waterline, asphalt road with cracks and a gravel shoulder, slow cloud shadows by day,
+  detail normals from the noise texture (mipmapped, so no shimmer at full zoom-out). Biome edges are
+  noise-warped; the masks are blurred once on the CPU so cells never show as stairs.
+- **Worn ground**: `structures_changed()` rewrites only the alpha channel (structures and houses at
+  full value, a two-cell soft ring round them) and re-uploads the 256 KB texture. Grass, bushes and
+  rocks read the same mask in their vertex shader and shrink away, so placing or removing a structure
+  never rebuilds grass meshes.
+- **Grass and clutter**: per 32x32-cell chunk (64 m, 8x8 chunks) one `MultiMeshInstance3D` each for grass
+  tufts (8 blades, 24 tris), bushes and rocks, with a chunk `custom_aabb` (frustum culling per chunk)
+  and `visibility_range_end` (whole far chunks skipped). Transform-only instance data, no shadows,
+  generated once per game / quality change; no per-frame CPU work. Tufts take the exact ground colour
+  (`grass_tint()` is shared GLSL), sway with the game's wind (`wind`, `wind_dir`, gusts from noise)
+  and shrink to nothing between `fade_start` and `fade_end` camera distance.
+- **Trees**: three pine variants (6-7 tiers of drooping branches as star-shaped skirts: ridges arching
+  out to drooping tips, dark notches between them, ~330 tris) and three broadleaf variants (a dark core
+  plus ~20 small clumps on an ellipsoid shell, limbs, ~470 tris). One shared foliage palette with
+  baked vertex AO (lower tiers/clumps, notches and undersides darker, tips lighter); clumps differ more
+  in value from each other than within one (per-vertex jitter kept small, it read as facets); the
+  variant's hue rides on the instance colour. Wind sway in the vertex shader (`COLOR.a` = sway weight):
+  slow gusts, a small slow swing and a tiny flutter (fast per-vertex flutter made crown edges crawl).
+  Texturing uses the rest pose, so the leaf pattern rides on the swaying crown instead of swimming.
+  Leaf look (polish round 2): no procedural leaf cells any more (their regular borders read as reptile
+  scales and aliased into flicker). The fragment reads a generated, mipmapped **leaf-cluster texture**
+  (`leaf_tex`, 256 px: overlapping soft domes of two sizes combined by max, so neighbours meet in soft
+  valleys; r height, g per-dome tone blended by height, b/a normal) three ways at 1.7 m per tile, plus
+  the value noise at ~0.6 m for leaf masses. Albedo, AO and bumped normals come from both; the cluster
+  relief fades with the pixel footprint (`fwidth` of the world position), the texture's mips do the rest.
+  Broadleaf lobes carry their unit direction (UV, UV2) so the shader tears their outlines: towards a
+  lobe's projected rim the gaps between leaf clusters are discarded (ragged edges, small holes onto the
+  darker clumps and core behind) and the rim darkens. Everything averages to about 1, so the full
+  model and the far LOD (same shader) match in tone. `light()`: half-Lambert squared wrap (smooth,
+  no terminator), backlit translucency, and at night (`night`
+  uniform) a cold blue-grey moon sheen on canopy tops plus a moonlit lift, so forest edges read as
+  shapes while the inside stays dark.
+  Visible meshes cast no shadow; per-chunk shadow-only proxies (two stacked 7-sided cones, 28 tris; a
+  lumpy 20-tri ball plus stem) do. They are built for a reference tree and stretched per variant
+  (instance transform: crown radius sets the width, tree height the height) and stay at ~75-80 % of
+  the crown radius with the tip below the tree's tip: the old pine proxy reached 7.9 m over 6 m pines,
+  and a proxy surface at or outside the crown gave the dotted self-shadow on pine tops. Sun shadow on
+  foliage is held at >= 30 % (keeps the soft-shadow filter's grain off the crowns). Built from
+  `terrain.trees` (alive only) on `trees_version`.
+  Far LOD (same builders: 3 tiers x 6 branches ~70 tris; core + 10 larger clumps ~220 tris, same
+  palette and instance colour). Near and far meshes share the tree shader (two materials,
+  `lod_side` 0/1). The swap has no screen-door any more (the dither read as a dotted pattern): over
+  `TREE_FADE` (6 m) around the preset's tree LOD distance (75 / 95 / 120 / 170 m), offset per tree by
+  a hash over `TREE_SPREAD` (18 m), both are drawn opaque; the far LOD grows in from 80 % inside the
+  full crown, then the full crown sinks to 86 % into it and drops out. Swapped-out trees collapse in
+  the vertex shader. Chunk visibility ranges overlap by `TREE_BAND` + 46 m so every tree of a chunk is
+  covered during its swap.
+- **Bushes** use the clutter shader compiled with `#define FOLIAGE`: the same leaf-cluster texture and
+  noise (two planar reads), footprint fade and ragged outline; back faces seen through a gap are
+  shaded as inner leaves. Grass and rocks compile without it (no cost there).
+- **Shadow reach follows the zoom**: the sun's shadow max distance is `1.4 x focus distance + 10 m`,
+  clamped to [preset, 1.5 x preset] (135-200 m on High), set in `update_lighting` when it moves by
+  5 m. A fixed 135 m cut every shadow at once when zooming out past ~110 m.
+- **Water**: depth from a 257x257 corner-height texture (both renderers, no depth texture): murky
+  shallows to dark deep, scrolling detail normals (sun/moon glint), fresnel, fake sky reflection
+  (`sky_col` follows the background colour). Shore foam: depth warped by two noise scales (the 2 m
+  height grid no longer shows as straight segments), a soft 0.5 m gradient, ripples lapping in and
+  torn into lace by a coarser noise (1.7 m) with wide ramps (no small sharp curls close up); the
+  waterline fades in over the first centimetres.
+- **Night fog** (Forward+ only; the Compatibility renderer has no fog shaders): a `FogVolume` box over the
+  map (24 m tall, height falloff 0.12, density up to 0.04); env volumetric fog is enabled only after
+  dusk (`night > 0.35`) and its global density stays 0. The haze must scatter, not absorb: anisotropy
+  0.3 (a mild forward lobe: lamps and fires still halo, but the high camera also gets moonlight
+  scattered back up; at 0.45 almost none came back) and the moon's `light_volumetric_fog_energy` 0.9
+  (`MOON_FOG`, was 0.25), so it adds about as much light as it takes over moonlit ground (polish
+  round 2: at 0.045 / 0.45 / 0.25 the open grass came out ~20-30 % darker than without the fog).
+  Lamps, fires and searchlights (fog energy 1) light it clearly. Night moon 0.62 and ambient energy
+  1.3, slightly cold moon.
+- **Grading**: `adjustment_contrast/saturation` per time of day (less saturated, more contrast at night).
+- **Weathering**: `DPLook::weather(material)` sets a shared `blend_mul` overlay as `next_pass` on the
+  house-style building materials (concrete, wood, sandbags, canvas, tin, the vertex-coloured models,
+  village houses): grime splashed up from the ground (height above terrain from the height map), rain
+  streaks on walls, a triplanar mottle. Darkens only, palette unchanged. One extra draw per object
+  using those materials; walls (own shader) are not touched.
+
+### `set_graphics_quality(quality: int)` / `get_graphics_quality() -> int`
+
+0 Low, 1 Medium, 2 **High** (default, 1080p on an RTX 3060), 3 Ultra. Persisted by `Settings.graphics_quality`
+(`user://settings.cfg`, `[graphics] quality`), applied by `game.gd` after `new_game` and when the
+setting changes (pause menu and main menu: "Graphics" segmented control). Safe to call any time.
+
+| | Low | Medium | High | Ultra |
+|---|---|---|---|---|
+| Grass tufts / grass cell | 3 | 5 | 8 | 12 |
+| Grass fade (m from camera) | 50-70 | 80-105 | 110-145 | 160-210 |
+| Bush/rock fade (m) | 80-110 | 120-160 | 170-220 | 230-300 |
+| Tree far LOD from (m) | 75 | 95 | 120 | 170 |
+| Night fog volume (froxels) | off | 64 x 64 | 64 x 96 | 96 x 128 |
+| SSAO / SSIL | off / off | low, half size / off | medium / low, half | high / medium |
+| Sun shadows | 2 splits, 90 m, 2k atlas | 4 splits, 115 m, 4k | 4 splits, 135 m, 4k | 4 splits, 170 m, 8k |
+| Anti-aliasing / scaling | FXAA, FSR 1 at 77 % | FXAA | MSAA 2x | MSAA 4x |
+
+FSR, SSIL, FXAA and the fog volume apply in Forward+ only. Grass tufts are batched per 16x16 cells
+(32 m boxes, 4 per chunk) so frustum culling drops more off-screen vertex work; bushes, rocks and
+trees stay per 64 m chunk. `set_graphics_quality` also carries the hook for the
+FX layer's `set_quality(int)` (comment `// FX quality hook` in `dp_world.cpp`).
+Measured (seed 4242, 1080p, Compatibility renderer counts, start view): before this change 70 draw calls,
+1.67M visible + 6.6M shadow primitives (trees drawn and shadowed over the whole map); High now ~200-270 draw
+calls, 1.7-2.3M visible + 0.63-0.70M shadow primitives over zoom 75-170 m; Low 0.5-0.8M + 0.3M, Ultra
+3.3-4.4M + 0.7-0.8M. Build cost: grass/clutter for a new map ~60 ms (High), noise texture once ~120 ms,
+worn-ground refresh on a structure change ~1 ms (DevPiet: now a dirty rectangle, only cells within
+two steps of a changed footprint are recomputed; same values as the full pass).
+`debug_render_stats()` also has `fx_usec`, `drain_usec` (last frame), `worn_usec`, `worn_updates`,
+`worn_rect_cells` (last worn-ground refresh). It adds `grass_instances`, `tree_instances`, `graphics_quality`, `draw_calls`,
+`primitives`, `objects`, `video_mem` and `fps`.
