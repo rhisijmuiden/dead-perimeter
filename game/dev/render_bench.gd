@@ -63,4 +63,28 @@ func _run() -> void:
 	print("  wall full rebuilds=%d wall recolours=%d pole lamps lit (window start)=%d zombies=%d breached=%d game_over=%s" % [
 		int(st["wall_rebuilds"]) - int(st0["wall_rebuilds"]), int(st["wall_color_updates"]) - int(st0["wall_color_updates"]),
 		int(st0["pole_lamps_lit"]), s["zombies_alive"], s["walls_breached"], s["game_over"]])
+	_worn_bench()
 	quit(0)
+
+
+# Structure-change-heavy case: every placement rewrites the worn-ground channel of the biome map.
+func _worn_bench() -> void:
+	var w: Node3D = ClassDB.instantiate("DPWorld")
+	root.add_child(w)
+	w.new_game(4242)
+	var cp: Vector2i = w.get_command_post_cell()
+	var st0: Dictionary = w.debug_render_stats()
+	var n := 0
+	var worn := 0
+	var t0 := Time.get_ticks_usec()
+	for i in range(40):
+		var c := cp + Vector2i(-10 + (i % 10) * 2, 8 + (i / 10) * 2)
+		if w.place("pole", c, 0):
+			w.debug_advance(1.0 / 30.0)
+			worn += int(w.debug_render_stats()["worn_usec"])
+			n += 1
+	var dt := Time.get_ticks_usec() - t0
+	var st: Dictionary = w.debug_render_stats()
+	print("WORN BENCH placements=%d worn refreshes=%d worn mean=%.3f ms frame-with-change mean=%.3f ms" % [
+		n, int(st["worn_updates"]) - int(st0["worn_updates"]), worn / 1000.0 / maxi(n, 1), dt / 1000.0 / maxi(n, 1)])
+	w.queue_free()

@@ -419,6 +419,8 @@ private:
 	void rebuild_scaffolds();
 	// Dev counters (debug_render_stats).
 	uint64_t stat_sync_usec_ = 0;
+	uint64_t stat_fx_usec_ = 0, stat_drain_usec_ = 0; // last frame: update_fx, drain_events (sim events -> FX, tracers)
+	uint64_t stat_worn_usec_ = 0, stat_worn_updates_ = 0; // last / count of worn-ground refreshes
 	uint32_t stat_wall_rebuilds_ = 0, stat_wall_color_updates_ = 0, stat_pole_lamps_ = 0;
 	int64_t stat_wall_tris_ = 0, stat_wall_shadow_tris_ = 0; // per drawn copy, after the last rebuild
 

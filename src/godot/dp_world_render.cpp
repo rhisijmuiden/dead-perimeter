@@ -1922,7 +1922,10 @@ void DPWorld::sync_visuals(float real_dt) {
 	if (structs_changed) {
 		seen_structures_ = game_.structures_version;
 		rebuild_structure_visuals();
+		const uint64_t tw = Time::get_singleton()->get_ticks_usec();
 		look_.structures_changed(game_); // worn ground, grass folds away under structures
+		stat_worn_usec_ = Time::get_singleton()->get_ticks_usec() - tw;
+		++stat_worn_updates_;
 	}
 	// A finished upgrade only changes a wall's tier (same layout): rebuild the wall geometry, nothing else.
 	if (structs_changed || seen_wall_tiers_ != game_.walls_tier_version) {
@@ -1967,7 +1970,9 @@ void DPWorld::sync_visuals(float real_dt) {
 	update_troop_heli(real_dt);
 	update_detect_visuals(real_dt); // step 3e
 	update_bodies();
+	const uint64_t tfx = Time::get_singleton()->get_ticks_usec();
 	update_fx(real_dt); // FX: dp_fx.cpp
+	stat_fx_usec_ = Time::get_singleton()->get_ticks_usec() - tfx;
 	update_lighting();
 	stat_sync_usec_ = Time::get_singleton()->get_ticks_usec() - t0;
 }

@@ -5,6 +5,7 @@
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/variant/packed_vector2_array.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
+#include <godot_cpp/classes/time.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -188,7 +189,9 @@ void DPWorld::_process(double delta) {
 	if (time_scale_ > 0.0) {
 		game_.step(static_cast<float>(delta * time_scale_));
 	}
+	const uint64_t td = Time::get_singleton()->get_ticks_usec();
 	drain_events();
+	stat_drain_usec_ = Time::get_singleton()->get_ticks_usec() - td;
 	sync_visuals(time_scale_ > 0.0 ? real_dt : 0.0f);
 }
 
@@ -200,10 +203,13 @@ void DPWorld::debug_advance(double seconds) {
 	seconds = std::min(seconds, DEBUG_ADVANCE_MAX_S);
 	// Step in frame-sized chunks so events and visuals behave like normal play.
 	const double frame = 1.0 / 30.0;
+	stat_drain_usec_ = 0;
 	while (seconds > 0.0 && !game_.game_over) {
 		const double s = seconds < frame ? seconds : frame;
 		game_.step(static_cast<float>(s));
+		const uint64_t td = Time::get_singleton()->get_ticks_usec();
 		drain_events();
+		stat_drain_usec_ += Time::get_singleton()->get_ticks_usec() - td;
 		seconds -= s;
 	}
 	sync_visuals(static_cast<float>(frame));
@@ -249,6 +255,10 @@ int DPWorld::debug_spawn_zombies(int count, double min_radius, double max_radius
 Dictionary DPWorld::debug_render_stats() const {
 	Dictionary d;
 	d["sync_usec"] = static_cast<int64_t>(stat_sync_usec_);
+	d["fx_usec"] = static_cast<int64_t>(stat_fx_usec_);
+	d["drain_usec"] = static_cast<int64_t>(stat_drain_usec_);
+	d["worn_usec"] = static_cast<int64_t>(stat_worn_usec_);
+	d["worn_updates"] = static_cast<int64_t>(stat_worn_updates_);
 	d["wall_rebuilds"] = static_cast<int64_t>(stat_wall_rebuilds_);
 	d["wall_color_updates"] = static_cast<int64_t>(stat_wall_color_updates_);
 	d["pole_lamps_lit"] = static_cast<int64_t>(stat_pole_lamps_);
