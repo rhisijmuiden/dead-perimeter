@@ -100,7 +100,19 @@ void DPWorld::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("move_aerostat", "x", "y"), &DPWorld::move_aerostat);
 	ClassDB::bind_method(D_METHOD("get_visibility"), &DPWorld::get_visibility);
 	ClassDB::bind_method(D_METHOD("get_visibility_size"), &DPWorld::get_visibility_size);
+	// Step 3f vehicles and roads
+	ClassDB::bind_method(D_METHOD("can_place_road", "from", "to", "kind"), &DPWorld::can_place_road);
+	ClassDB::bind_method(D_METHOD("place_road", "from", "to", "kind"), &DPWorld::place_road);
+	ClassDB::bind_method(D_METHOD("can_remove_road", "from", "to"), &DPWorld::can_remove_road);
+	ClassDB::bind_method(D_METHOD("remove_road", "from", "to"), &DPWorld::remove_road);
+	ClassDB::bind_method(D_METHOD("get_roads"), &DPWorld::get_roads);
+	ClassDB::bind_method(D_METHOD("get_roads_version"), &DPWorld::get_roads_version);
+	ClassDB::bind_method(D_METHOD("get_vehicles"), &DPWorld::get_vehicles);
+	ClassDB::bind_method(D_METHOD("order_vehicle", "id", "order", "a", "b"), &DPWorld::order_vehicle, DEFVAL(Vector2()), DEFVAL(Vector2()));
+	ClassDB::bind_method(D_METHOD("check_vehicle_order", "id", "order", "a", "b"), &DPWorld::check_vehicle_order, DEFVAL(Vector2()), DEFVAL(Vector2()));
+	ClassDB::bind_method(D_METHOD("set_vehicle_lights", "id", "on"), &DPWorld::set_vehicle_lights);
 #ifdef DEBUG_ENABLED
+	ClassDB::bind_method(D_METHOD("debug_spawn_vehicle", "kind", "pos"), &DPWorld::debug_spawn_vehicle);
 	ClassDB::bind_method(D_METHOD("debug_spawn_roaming", "count"), &DPWorld::debug_spawn_roaming);
 	ClassDB::bind_method(D_METHOD("debug_spawn_aerostat", "pos"), &DPWorld::debug_spawn_aerostat);
 	ClassDB::bind_method(D_METHOD("debug_add_cp", "amount"), &DPWorld::debug_add_cp);
@@ -149,6 +161,10 @@ void DPWorld::_bind_methods() {
 			PropertyInfo(Variant::INT, "count")));
 	ADD_SIGNAL(MethodInfo("roaming_horde_spawned"));
 	ADD_SIGNAL(MethodInfo("aerostat_arrived"));
+	// Step 3f
+	ADD_SIGNAL(MethodInfo("vehicle_arrived", PropertyInfo(Variant::INT, "vehicle_id")));
+	ADD_SIGNAL(MethodInfo("vehicle_lost", PropertyInfo(Variant::INT, "vehicle_id"), PropertyInfo(Variant::STRING, "name")));
+	ADD_SIGNAL(MethodInfo("vehicle_order_done", PropertyInfo(Variant::INT, "vehicle_id"), PropertyInfo(Variant::STRING, "order")));
 }
 
 String DPWorld::get_version() { return String(DP_VERSION); }
@@ -265,6 +281,18 @@ void DPWorld::drain_events() {
 		if (s.source == dp::ShotEvent::Soldier) {
 			t.origin = Vector3(s.ox, ground(s.ox, s.oy) + soldier_muzzle_height(s.tier, s.on_mg), s.oy);
 			t.streak = 2.5f;
+		} else if (s.source == dp::ShotEvent::Vehicle) {
+			// Step 3f: from the turret (core: the hull centre), a little ahead along the barrel.
+			const dp::Vehicle *v = game_.vehicle(s.turret);
+			const float h = v ? vehicle_turret_height(v->kind) : 2.0f;
+			const float ahead = s.tier == 2 ? 5.5f : (s.tier == 1 ? 2.6f : 1.0f);
+			const dp::Vec2 dd = dp::yaw_dir(s.yaw);
+			t.origin = Vector3(s.ox + dd.x * ahead, ground(s.ox, s.oy) + h, s.oy + dd.y * ahead);
+			t.streak = s.tier == 2 ? 12.0f : (s.tier == 1 ? 5.0f : 6.0f);
+			t.kind = s.tier == 2 ? 3 : 0; // 3: thick shell tracer
+			t.veh = s.turret; // update_vehicle_visuals moves it onto the drawn muzzle (or coax)
+			t.coax = s.tier == 3;
+			t.snapped = v == nullptr;
 		} else {
 			if (s.turret < 0 || s.turret >= static_cast<int>(game_.structures.size())) {
 				continue;
@@ -378,6 +406,15 @@ void DPWorld::drain_events() {
 			case dp::GameEvent::AerostatArrived:
 				emit_signal("aerostat_arrived");
 				break;
+			case dp::GameEvent::VehicleArrived:
+				emit_signal("vehicle_arrived", e.a);
+				break;
+			case dp::GameEvent::VehicleLost:
+				emit_signal("vehicle_lost", e.a, String(e.name.c_str()));
+				break;
+			case dp::GameEvent::VehicleOrderDone:
+				emit_signal("vehicle_order_done", e.a, String(e.key.c_str()));
+				break;
 		}
 	}
 }
@@ -446,12 +483,26 @@ Dictionary DPWorld::get_cell_info(const Vector2i &cell) const {
 	d["terrain"] = String(dp::terrain_name(game_.terrain.at(c.x, c.y)));
 	d["buildable"] = game_.cell_buildable(c);
 	d["bridge"] = game_.terrain.bridge[static_cast<size_t>(game_.cell_index(c))] != 0; // step 3e: no mines on bridges
+	{
+		const int rk = game_.road_at(game_.cell_index(c)); // step 3f: player roads, map roads, bridges
+		d["road"] = String(rk == dp::ROAD_ROAD ? "road" : (rk == dp::ROAD_PATH ? "path" : ""));
+	}
 	const dp::Structure *s = game_.structure_at(c);
 	d["structure"] = s ? String(dp::kind_info(s->kind).name) : String();
 	d["hp"] = s ? static_cast<double>(s->hp) : 0.0;
 	d["max_hp"] = s ? static_cast<double>(s->max_hp) : 0.0;
 	d["powered"] = s ? s->powered || (s->kind == dp::Kind::Generator && s->running) : false;
 	d["open"] = s && s->kind == dp::Kind::Gate && s->gate_open; // commanded state (auto-close flips it)
+	if (s && s->kind == dp::Kind::VehicleGate) {
+		// Step 3f playtest: vehicle gate (3 cells). open: how far open 0..1 (animated); gate_open: the
+		// commanded state; axis: the wall line it sits in ("x" or "z"); anchor: its middle cell.
+		const bool along_x = s->w >= s->h;
+		d["kind"] = "vehicle_gate";
+		d["open"] = static_cast<double>(s->gate_t);
+		d["gate_open"] = s->gate_open;
+		d["axis"] = String(along_x ? "x" : "z");
+		d["anchor"] = Vector2i(s->x + (along_x ? 1 : 0), s->y + (along_x ? 0 : 1));
+	}
 	d["on_wall"] = s && dp::is_wall_mount(*s);
 	// Step 3e: a mine cell (no structure): kind "mine", armed or spent.
 	const uint8_t mine = game_.mine_at(game_.cell_index(c));
@@ -502,6 +553,34 @@ Dictionary DPWorld::get_cell_info(const Vector2i &cell) const {
 			d["heat"] = static_cast<double>(s->ciws.heat);
 			d["spin"] = static_cast<double>(s->ciws.spin);
 			d["overheated"] = s->ciws.overheated;
+		}
+		// Step 3f: vehicle bays. vehicle: id parked inside, -1 none; vehicle_id: id assigned to the
+		// bay (also while out), 0 free; repair: HP fraction of the vehicle inside (0 when empty).
+		if (s->kind == dp::Kind::Garage || s->kind == dp::Kind::HeavyHangar) {
+			const int si = game_.struct_at[static_cast<size_t>(game_.cell_index(c))];
+			Array bays;
+			for (int b = 0; b < dp::VEH_BAYS; ++b) {
+				Dictionary bd;
+				const int vid = game_.bay_vehicle(si, b);
+				const dp::Vehicle *v = vid ? game_.vehicle(vid) : nullptr;
+				bd["vehicle"] = v && v->in_bay ? vid : -1;
+				bd["vehicle_id"] = vid;
+				bd["size"] = String(s->kind == dp::Kind::HeavyHangar ? "L" : "M");
+				bd["vehicle_name"] = v ? String(v->name.c_str()) : String();
+				bd["vehicle_kind"] = v ? String(dp::vehicle_info(v->kind).id) : String();
+				bd["in_bay"] = v && v->in_bay;
+				bd["repair"] = static_cast<double>(std::max(0.0f, game_.bay_repair(si, b)));
+				bays.push_back(bd);
+			}
+			d["bays"] = bays;
+			d["bay_size"] = String(s->kind == dp::Kind::HeavyHangar ? "L" : "M");
+			// Playtest: vehicles parked on this building's apron (no free bay), from the core flags, so
+			// the panel need not guess from positions (a vehicle in the next building's bay is not here).
+			Array apron;
+			for (const int id : game_.apron_vehicles(si)) {
+				apron.push_back(id);
+			}
+			d["apron"] = apron;
 		}
 		// Step 3e: motion sensor, radar tower, drone station.
 		if (s->kind == dp::Kind::MotionSensor) {
@@ -1002,6 +1081,15 @@ Dictionary DPWorld::get_state() const {
 	ad["pos"] = as.present && started_ ? world_pos(as.x, as.y, as.z) : Vector3();
 	ad["vision_m"] = static_cast<double>(game_.clock.is_night() ? dp::AEROSTAT_VIS_NIGHT : dp::AEROSTAT_VIS_DAY);
 	d["aerostat"] = ad;
+	// Step 3f vehicles and roads
+	d["vehicles"] = game_.vehicle_count();
+	d["vehicles_out"] = started_ ? game_.vehicles_out() : 0;
+	PackedStringArray cq;
+	for (const std::string &id : game_.convoy_queue()) {
+		cq.push_back(String(id.c_str()));
+	}
+	d["convoy_queue"] = cq;
+	d["road_cells"] = game_.road_cells();
 	return d;
 }
 
@@ -1158,6 +1246,187 @@ void DPWorld::debug_spawn_aerostat(const Vector3 &pos) {
 	}
 }
 
+
+// ---------------------------------------------------------------- step 3f vehicles and roads
+
+namespace {
+
+Dictionary road_check_dict(const dp::RoadCheck &r) {
+	Dictionary d;
+	d["ok"] = r.ok;
+	d["count"] = r.count;
+	d["cost"] = r.cost;
+	d["reason"] = String(r.reason.c_str());
+	if (!r.required.empty()) {
+		d["requires"] = String(r.required.c_str());
+	}
+	PackedVector2Array cells;
+	for (const dp::CellPos &c : r.cells) {
+		cells.push_back(Vector2(static_cast<float>(c.x), static_cast<float>(c.y)));
+	}
+	d["cells"] = cells;
+	return d;
+}
+
+std::string short_order(const String &s) { return s.length() <= 16 ? std::string(s.utf8().get_data()) : std::string(); }
+
+} // namespace
+
+Dictionary DPWorld::can_place_road(const Vector2i &from, const Vector2i &to, const String &kind) const {
+	if (!started_) {
+		return road_check_dict(dp::RoadCheck());
+	}
+	return road_check_dict(game_.can_place_road(to_cell(from), to_cell(to), short_order(kind)));
+}
+
+int DPWorld::place_road(const Vector2i &from, const Vector2i &to, const String &kind) {
+	return started_ ? game_.place_road(to_cell(from), to_cell(to), short_order(kind)) : 0;
+}
+
+Dictionary DPWorld::can_remove_road(const Vector2i &from, const Vector2i &to) const {
+	if (!started_) {
+		return road_check_dict(dp::RoadCheck());
+	}
+	return road_check_dict(game_.can_remove_road(to_cell(from), to_cell(to)));
+}
+
+int DPWorld::remove_road(const Vector2i &from, const Vector2i &to) { return started_ ? game_.remove_road(to_cell(from), to_cell(to)) : 0; }
+
+PackedByteArray DPWorld::get_roads() const {
+	PackedByteArray out;
+	const std::vector<uint8_t> &r = game_.roads();
+	out.resize(static_cast<int64_t>(r.size()));
+	if (!r.empty()) {
+		std::copy(r.begin(), r.end(), out.ptrw());
+	}
+	return out;
+}
+
+int DPWorld::get_roads_version() const { return static_cast<int>(game_.roads_version()); }
+
+Array DPWorld::get_vehicles() const {
+	Array out;
+	if (!started_) {
+		return out;
+	}
+	const int per_shot_ok = game_.ammo;
+	for (const dp::Vehicle &v : game_.vehicles()) {
+		const dp::VehicleInfo &vi = dp::vehicle_info(v.kind);
+		Dictionary d;
+		d["id"] = v.id;
+		d["kind"] = String(vi.id);
+		d["name"] = String(v.name.c_str());
+		d["number"] = v.number;
+		d["class"] = String(vi.cls == 2 ? "heavy" : (vi.cls == 1 ? "medium" : "light"));
+		d["x"] = static_cast<double>(v.x);
+		d["y"] = static_cast<double>(v.y);
+		d["pos"] = world_pos(v.x, v.y);
+		d["yaw"] = static_cast<double>(v.yaw);
+		d["hp"] = static_cast<double>(v.hp);
+		d["hp_max"] = static_cast<double>(v.hp_max);
+		d["order"] = String(dp::veh_order_name(v.order));
+		Array pts; // ground metres, Vector2(world x, world z)
+		if (v.order != dp::VehOrder::Return && v.order != dp::VehOrder::Load) {
+			pts.push_back(Vector2(v.a.x, v.a.y));
+			if (v.order == dp::VehOrder::Patrol) {
+				pts.push_back(Vector2(v.b.x, v.b.y));
+			}
+		}
+		d["order_points"] = pts;
+		d["state"] = String(dp::veh_state_name(v.state));
+		d["speed"] = static_cast<double>(v.speed);
+		d["lights"] = v.lights;
+		PackedStringArray crew;
+		for (const std::string &n : v.crew) {
+			crew.push_back(String(n.c_str()));
+		}
+		d["crew"] = crew;
+		d["squad_aboard"] = v.squad_aboard != 0 ? v.squad_aboard : -1;
+		d["squad_loading"] = v.squad_loading != 0 ? v.squad_loading : -1;
+		d["turret_yaw"] = static_cast<double>(v.turret_yaw);
+		d["turret_pitch"] = static_cast<double>(v.turret_pitch);
+		d["firing"] = v.firing > 0.6f;
+		d["ammo_ok"] = per_shot_ok >= dp::AMMO_PER_SHOT[vi.weapon];
+		d["fuel_ok"] = game_.fuel > 0.0f;
+		d["inbound"] = v.inbound;
+		d["in_bay"] = v.in_bay;
+		d["on_apron"] = v.on_apron && !v.in_bay;
+		d["wide"] = dp::veh_wide(v.kind); // playtest: APC / tank, only through vehicle gates
+		d["blocked_by"] = v.blocker != 0 ? v.blocker : -1; // playtest: vehicle in its way (waiting / yielding), -1 none
+		const bool home_ok = v.home >= 0 && v.home < static_cast<int>(game_.structures.size()) && game_.structures[static_cast<size_t>(v.home)].alive();
+		d["home"] = home_ok ? to_v2i(game_.structures[static_cast<size_t>(v.home)].cell()) : Vector2i(-1, -1);
+		d["bay"] = home_ok ? v.bay : -1;
+		d["unreachable"] = v.unreachable;
+		d["engine"] = game_.vehicle_engine_on(v); // step 3f review: false in a bay, parked home or on silent watch
+		// Remaining route (metres) for the selected vehicle's dashed line.
+		Array route;
+		float route_len = 0.0f;
+		Vector2 prev(v.x, v.y);
+		for (size_t k = v.path_i; k < v.path.size(); ++k) {
+			const dp::Vec2 p = dp::cell_center(v.path[k] % game_.terrain.w, v.path[k] / game_.terrain.w);
+			route.push_back(Vector2(p.x, p.y));
+			route_len += prev.distance_to(Vector2(p.x, p.y));
+			prev = Vector2(p.x, p.y);
+		}
+		if (v.has_goal && !v.arrived) {
+			route.push_back(Vector2(v.gx, v.gy));
+			route_len += prev.distance_to(Vector2(v.gx, v.gy));
+		}
+		d["route"] = route;
+		if (v.inbound) {
+			// Convoy ETA: remaining route at ~80 % of the road speed (core deliver_convoy estimate).
+			d["eta_s"] = static_cast<double>(route_len / std::max(0.5f, vi.speed_road * 0.8f));
+		}
+		out.push_back(d);
+	}
+	return out;
+}
+
+namespace {
+// "load": the squad id goes in b.x (contract); the UI may also pass it as Vector2(squad_id, 0) in a.
+dp::Vec2 load_squad_arg(const std::string &o, const Vector2 &a, const Vector2 &b) {
+	if (o == "load" && b.x == 0.0f && a.x != 0.0f) {
+		return dp::Vec2{ a.x, 0.0f };
+	}
+	return dp::Vec2{ b.x, b.y };
+}
+} // namespace
+
+bool DPWorld::order_vehicle(int id, const String &order, const Vector2 &a, const Vector2 &b) {
+	const std::string o = short_order(order);
+	return started_ && game_.order_vehicle(id, o, dp::Vec2{ a.x, a.y }, load_squad_arg(o, a, b));
+}
+
+Dictionary DPWorld::check_vehicle_order(int id, const String &order, const Vector2 &a, const Vector2 &b) const {
+	Dictionary d;
+	if (!started_) {
+		d["ok"] = false;
+		d["reason"] = "ERR_GAME_OVER";
+		d["route"] = Array();
+		return d;
+	}
+	const std::string o = short_order(order);
+	const dp::VehicleOrderCheck r = game_.check_vehicle_order(id, o.empty() ? std::string("?") : o, dp::Vec2{ a.x, a.y }, load_squad_arg(o, a, b));
+	d["ok"] = r.ok;
+	d["reason"] = String(r.reason.c_str());
+	Array route;
+	for (const dp::Vec2 &p : r.route) {
+		route.push_back(Vector2(p.x, p.y));
+	}
+	d["route"] = route;
+	return d;
+}
+
+bool DPWorld::set_vehicle_lights(int id, bool on) { return started_ && game_.set_vehicle_lights(id, on); }
+
+int DPWorld::debug_spawn_vehicle(const String &kind, const Vector3 &pos) {
+	const int k = started_ ? dp::vehicle_kind_from_id(short_id(kind)) : -1;
+	if (k < 0 || !std::isfinite(pos.x) || !std::isfinite(pos.z)) {
+		return 0;
+	}
+	return game_.debug_spawn_vehicle(static_cast<dp::VehicleKind>(k), pos.x, pos.z);
+}
+
 // ---------------------------------------------------------------- step 3d defence on the walls
 
 Array DPWorld::get_requisitions() const {
@@ -1176,6 +1445,15 @@ Array DPWorld::get_requisitions() const {
 		d["beds"] = beds;
 		if (r.required[0] != '\0') {
 			d["requires"] = String(r.required);
+		}
+		const int vk = dp::vehicle_kind_from_id(r.id);
+		if (vk >= 0) {
+			// Step 3f: vehicle entries carry the crew (beds needed) and the bay size.
+			const dp::VehicleInfo &vi = dp::vehicle_info(static_cast<dp::VehicleKind>(vk));
+			d["crew"] = vi.crew;
+			d["beds"] = vi.crew;
+			d["bay"] = String(vi.cls == 2 ? "L" : "M");
+			d["gate"] = String(dp::veh_wide(static_cast<dp::VehicleKind>(vk)) ? "vehicle_gate" : "gate"); // playtest: narrowest gate it passes
 		}
 		out.push_back(d);
 	}

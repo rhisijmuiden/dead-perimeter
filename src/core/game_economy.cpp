@@ -118,7 +118,7 @@ int Game::add_survivor() {
 	const float cp_half_h = cp_idx_ >= 0 ? static_cast<float>(structures[static_cast<size_t>(cp_idx_)].h) * CELL * 0.5f : CELL;
 	Vec2 p = Vec2{ cpc.x, cpc.y + cp_half_h + 2.0f };
 	for (const Structure &s : structures) {
-		if (s.kind == Kind::Gate) {
+		if (is_gate(s.kind)) {
 			p = s.center();
 			break;
 		}
@@ -753,7 +753,7 @@ bool Game::survivor_walkable(int cell) const {
 		return true;
 	}
 	const Kind k = structures[static_cast<size_t>(si)].kind;
-	return k == Kind::Field || k == Kind::Gate; // own gates let survivors through, open or closed
+	return k == Kind::Field || is_gate(k); // own gates let survivors through, open or closed
 }
 
 int Game::friendly_local(int cell) const {
@@ -900,7 +900,7 @@ void Game::ensure_soldier_field() {
 			const size_t i = static_cast<size_t>(y * w + x);
 			const int cell = (y + friendly_y0_) * terrain.w + x + friendly_x0_;
 			const int32_t si = struct_at[static_cast<size_t>(cell)];
-			const bool ok = friendly_cost_[i] > 0.0f && !(si >= 0 && structures[static_cast<size_t>(si)].kind == Kind::Gate);
+			const bool ok = friendly_cost_[i] > 0.0f && !(si >= 0 && is_gate(structures[static_cast<size_t>(si)].kind));
 			soldier_cost_[i] = ok ? 1.0f : -1.0f;
 			soldier_diag_[i] = ok ? 0 : 1;
 		}

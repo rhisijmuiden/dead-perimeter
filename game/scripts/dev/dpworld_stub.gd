@@ -38,22 +38,29 @@ signal mine_blast(cell: Vector2i, kills: int)
 signal drone_report(station_cell: Vector2i, x: float, y: float, count: int)
 signal roaming_horde_spawned()
 signal aerostat_arrived()
+# Step 3f (vehicles outside the fort and roads).
+signal vehicle_arrived(id: int)
+signal vehicle_lost(id: int, name: String)
+signal vehicle_order_done(id: int, order: String)
 
 const MAP := Vector2i(256, 256)
 const CELL := 2.0
 const COSTS := {"wall": 5, "gate": 20, "mg_nest": 80, "generator": 60, "pole": 4,
 	"field": 15, "farmhouse": 60, "hand_pump": 20, "water_pump": 50, "warehouse": 80,
 	"water_tower": 60, "tent": 25, "windmill": 70, "battery": 60, "research_tent": 40, "barracks": 120, "ciws": 250,
-	"motion_sensor": 15, "drone_station": 80, "radar_tower": 120}
+	"motion_sensor": 15, "drone_station": 80, "radar_tower": 120,
+	"garage": 120, "heavy_hangar": 260, "vehicle_gate": 60}  # step 3f
 const MAX_HP := {"wall": 100.0, "gate": 150.0, "mg_nest": 200.0, "generator": 120.0, "pole": 40.0, "command_post": 1500.0,
 	"field": 60.0, "farmhouse": 200.0, "hand_pump": 80.0, "water_pump": 120.0, "warehouse": 300.0,
 	"water_tower": 200.0, "tent": 80.0, "windmill": 120.0, "battery": 100.0, "research_tent": 100.0, "barracks": 400.0, "ciws": 400.0,
-	"motion_sensor": 40.0, "drone_station": 150.0, "radar_tower": 200.0}
+	"motion_sensor": 40.0, "drone_station": 150.0, "radar_tower": 200.0,
+	"garage": 300.0, "heavy_hangar": 600.0, "vehicle_gate": 450.0}  # step 3f
 ## Step 3a footprints (unrotated w x h). Rotation quarter = rotation / 2; odd quarters swap w and h.
 ## The anchor cell passed to place/can_place is the top-left of the rotated footprint.
 const SIZES := {"field": Vector2i(3, 3), "farmhouse": Vector2i(2, 2), "warehouse": Vector2i(3, 2),
 	"water_tower": Vector2i(2, 2), "tent": Vector2i(2, 2), "research_tent": Vector2i(2, 2),
-	"barracks": Vector2i(3, 2), "drone_station": Vector2i(2, 2), "radar_tower": Vector2i(2, 2)}
+	"barracks": Vector2i(3, 2), "drone_station": Vector2i(2, 2), "radar_tower": Vector2i(2, 2),
+	"garage": Vector2i(3, 4), "heavy_hangar": Vector2i(4, 5)}  # step 3f
 const JOBS := {"field": 1, "farmhouse": 2, "hand_pump": 1, "water_pump": 1, "mg_nest": 1, "research_tent": 3}
 const JOB_CATEGORY := {"field": "food", "farmhouse": "food", "hand_pump": "water", "water_pump": "water", "mg_nest": "defence",
 	"research_tent": "research", "command_post": "research"}
@@ -90,6 +97,10 @@ const TREE := [
 	["radar", "intel", 50, 4, ["motion_sensors"], ["radar_tower"]],
 	["radar_range", "intel", 40, 3, ["radar"], []],
 	["aerostat", "intel", 60, 5, ["radar"], ["aerostat"]],
+	# Step 3f: the stub files them under "vehicles" (the contract allows it; the UI picks the column).
+	["motor_pool", "vehicles", 30, 3, [], ["garage", "vehicle_gate", "patrol_4x4", "mrap", "apc"]],
+	["paved_roads", "vehicles", 20, 2, ["motor_pool"], ["road"]],
+	["heavy_armour", "vehicles", 80, 5, ["motor_pool", "wall_t4"], ["heavy_hangar", "mbt"]],
 ]
 const SKILL_SPEED := [1.0, 1.5, 2.0]
 ## Stub-only box colours per wall tier (the real renderer draws a model per tier).
@@ -245,6 +256,7 @@ func new_game(seed: int) -> void:
 	_flight_delivered = false
 	_reset_3d()
 	_reset_3e()
+	_reset_3f()
 	_food = 40.0
 	_water = 40.0
 	_morale = 70.0
@@ -284,6 +296,7 @@ func get_cell_info(cell: Vector2i) -> Dictionary:
 	var anchor: Vector2i = _occ.get(cell, cell)
 	var s: Dictionary = _structures.get(anchor, {})
 	var out := _cell_info_base(cell, terrain, s)
+	_cell_info_3f(cell, out, s)  # step 3f: road kind, garage bays
 	if _in_cp(cell):
 		out.cell = cell
 		out = _cp_info(out)
@@ -293,6 +306,13 @@ func get_cell_info(cell: Vector2i) -> Dictionary:
 	if kind != "":
 		out.origin = anchor
 		out.size = get_footprint(kind, int(s.get("rot", 0)))
+	if kind == "vehicle_gate":  # mirrors the core: anchor = middle cell, open 0..1, axis x / z
+		var ax := str(s.get("axis", "x"))
+		out.origin = anchor - (Vector2i(1, 0) if ax == "x" else Vector2i(0, 1))
+		out.size = Vector2i(3, 1) if ax == "x" else Vector2i(1, 3)
+		out.anchor = anchor
+		out.axis = ax
+		out.open = 1.0 if bool(s.get("open", false)) else 0.0
 	if JOBS.has(kind):
 		out.jobs = int(JOBS[kind])
 		out.jobs_filled = _workers_at(anchor)
@@ -443,6 +463,8 @@ func can_place(kind: String, cell: Vector2i, rotation: int) -> Dictionary:
 	var req := _required_node(kind)
 	if req != "":
 		return {"valid": false, "cost": cost, "reason": "ERR_NOT_RESEARCHED", "requires": req}
+	if kind == "vehicle_gate":
+		return _can_place_vgate(cell, rotation)
 	if SIZES.has(kind):
 		var cells := footprint(kind, cell, rotation)
 		var packed := PackedVector2Array()
@@ -451,6 +473,8 @@ func can_place(kind: String, cell: Vector2i, rotation: int) -> Dictionary:
 			var ci := get_cell_info(c)
 			if reason == "" and (not ci.buildable or ci.structure != ""):
 				reason = "ERR_FOOTPRINT_BLOCKED"
+		if reason == "":
+			reason = _place_reason_3f(kind, cells, rotation)  # step 3f: ERR_ROAD / ERR_NO_ROAD_ACCESS
 		if reason == "" and cost > _materials:
 			reason = "ERR_NO_MATERIALS"
 		return {"valid": reason == "", "cost": cost, "reason": reason, "cells": packed}
@@ -468,6 +492,8 @@ func can_place(kind: String, cell: Vector2i, rotation: int) -> Dictionary:
 		reason = "ERR_OCCUPIED"
 	elif info.structure != "" and not (kind in ["mg_nest", "motion_sensor"] and info.structure == "wall"):
 		reason = "ERR_OCCUPIED"  # an MG tower may go on a wall cell
+	if reason == "" and not (kind in ["gate", "wall"]) and _roads.has(cell):
+		reason = "ERR_ROAD"  # step 3f
 	if reason == "" and cost > _materials:
 		reason = "ERR_NO_MATERIALS"
 	return {"valid": reason == "", "cost": cost, "reason": reason}
@@ -477,6 +503,11 @@ func place(kind: String, cell: Vector2i, rotation: int) -> bool:
 	var r := can_place(kind, cell, rotation)
 	if not r.valid:
 		return false
+	if kind == "vehicle_gate":
+		_place_vgate(cell, str(r.axis))
+		_materials -= int(r.cost)
+		_recompute_power()
+		return true
 	var under := get_cell_info(cell)
 	var on_wall: bool = kind in ["mg_nest", "ciws", "motion_sensor"] and under.structure == "wall"
 	var wall_tier := int(under.get("tier", 1))
@@ -513,12 +544,54 @@ func demolish(cell: Vector2i) -> bool:
 
 
 func toggle_gate(cell: Vector2i) -> bool:
+	cell = _occ.get(cell, cell)
+	if _structures.get(cell, {}).get("kind", "") == "vehicle_gate":
+		_structures[cell].open = not _structures[cell].open
+		return _structures[cell].open
 	if not _structures.has(cell) or _structures[cell].kind != "gate":
 		return false
 	_structures[cell].open = not _structures[cell].open
 	var n: Node3D = _structures[cell].node
 	n.position.y = 1.6 if _structures[cell].open else 0.6
 	return _structures[cell].open
+
+
+## Step 3f playtest: the wide vehicle gate replaces three wall cells in a straight line; the
+## anchor is the middle cell. The axis follows the wall there, else the rotation (0/4 = along x).
+func _can_place_vgate(cell: Vector2i, rotation: int) -> Dictionary:
+	var cost: int = COSTS["vehicle_gate"]
+	var axis := "x" if (posmod(rotation, 8) / 2) % 2 == 0 else "z"
+	var wx := 0
+	var wz := 0
+	for d in [Vector2i(1, 0), Vector2i(-1, 0)]:
+		wx += 1 if str(get_cell_info(cell + d).structure) == "wall" else 0
+	for d in [Vector2i(0, 1), Vector2i(0, -1)]:
+		wz += 1 if str(get_cell_info(cell + d).structure) == "wall" else 0
+	if wx != wz:
+		axis = "x" if wx > wz else "z"
+	var step := Vector2i(1, 0) if axis == "x" else Vector2i(0, 1)
+	var packed := PackedVector2Array()
+	var reason := ""
+	for i in [-1, 0, 1]:
+		var c: Vector2i = cell + step * i
+		packed.append(Vector2(c))
+		if reason == "" and str(get_cell_info(c).structure) != "wall":
+			reason = "ERR_GATE_NEEDS_WALL"
+	if reason == "" and cost > _materials:
+		reason = "ERR_NO_MATERIALS"
+	return {"valid": reason == "", "cost": cost, "reason": reason, "cells": packed, "axis": axis}
+
+
+func _place_vgate(cell: Vector2i, axis: String) -> void:
+	var step := Vector2i(1, 0) if axis == "x" else Vector2i(0, 1)
+	for i in [-1, 0, 1]:
+		_remove_structure(cell + step * i)
+	_add_structure("vehicle_gate", cell, 0 if axis == "x" else 2)
+	_structures[cell].axis = axis
+	for i in [-1, 0, 1]:
+		_occ[cell + step * i] = cell
+	var n: Node3D = _structures[cell].node
+	(n as MeshInstance3D).mesh.size = Vector3(5.8, 1.2, 0.5) if axis == "x" else Vector3(0.5, 1.2, 5.8)
 
 
 func rotate_structure(cell: Vector2i, rotation: int) -> bool:
@@ -701,6 +774,11 @@ func get_state() -> Dictionary:
 		"mines_armed": _mine_count(true),
 		"mines_spent": _mine_count(false),
 		"radar_towers": _cells_of("radar_tower").size(),
+		# Step 3f.
+		"vehicles": _vehicles_alive(),
+		"vehicles_out": _vehicles_out(),
+		"convoy_queue": _convoy_queue(),
+		"road_cells": _roads.size(),
 	}
 
 
@@ -758,6 +836,7 @@ func _process(delta: float) -> void:
 	_tick_supply(prev, m, dt)
 	_tick_3d(dt)
 	_tick_3e(dt)
+	_tick_3f(dt)
 	if not _cells_of("generator").is_empty() and _fuel > 0.0:
 		_fuel = maxf(0.0, _fuel - 4.0 * hours)
 		if _fuel == 0.0 and not _fuel_warned:
@@ -1124,7 +1203,7 @@ func _recompute_power() -> void:
 	var on := not _cells_of("generator").is_empty() and _fuel > 0.0
 	for c in _structures:
 		_structures[c].powered = on and _structures[c].kind in ["mg_nest", "gate", "pole", "generator", "barracks", "ciws",
-				"motion_sensor", "drone_station", "radar_tower"]
+				"motion_sensor", "drone_station", "radar_tower", "garage", "heavy_hangar", "vehicle_gate"]  # 3f: vehicle buildings
 
 
 func _cells_of(kind: String) -> Array[Vector2i]:
@@ -1755,6 +1834,11 @@ func debug_emit(sig: String, a: Variant = null, b: Variant = null, c: Variant = 
 		"drone_report": drone_report.emit(Vector2i(a), float(b[0]), float(b[1]), int(c))
 		"roaming_horde_spawned": roaming_horde_spawned.emit()
 		"aerostat_arrived": aerostat_arrived.emit()
+		# Step 3f.
+		"vehicle_arrived": vehicle_arrived.emit(int(a))
+		"vehicle_lost": vehicle_lost.emit(int(a), str(b))
+		"vehicle_order_done": vehicle_order_done.emit(int(a), str(b))
+		"requisition_inbound_vehicle": requisition_inbound.emit(str(a), float(b))
 
 
 func debug_set_skill(index: int, skill: int, hours := 0.0) -> void:
@@ -1987,7 +2071,7 @@ func _free_beds() -> int:
 	var queued := 0
 	for id in _req_queue:
 		queued += int(REQUISITIONS[id].soldiers)
-	return _housing() - _survivors.size() - _soldier_count() - queued
+	return _housing() - _survivors.size() - _soldier_count() - queued - _crew_3f()  # step 3f: vehicle crews
 
 
 func get_requisitions() -> Array:
@@ -2012,10 +2096,13 @@ func get_requisitions() -> Array:
 		if reason == "ERR_NOT_RESEARCHED":
 			e.requires = r.requires
 		out.append(e)
+	out.append_array(_vehicle_requisitions())  # step 3f
 	return out
 
 
 func requisition(id: String) -> bool:
+	if VEHICLES_3F.has(id):
+		return _requisition_vehicle(id)  # step 3f
 	for r in get_requisitions():
 		if r.id == id:
 			if not r.available:
@@ -2918,3 +3005,569 @@ func debug_roaming_horde(x: float, y: float, count := 60) -> void:
 func debug_sensor_count(cell: Vector2i, n: int) -> void:
 	if _structures.has(cell):
 		_structures[cell].sensor_count = n
+
+
+# =============================================================================
+# --- Step 3f: vehicles outside the fort and roads (fake) — DesignPiet UI stub ---
+# Everything below mirrors docs/ARCHITECTURE.md "Step 3f contract" closely enough to drive the
+# UI: roads (place / can_place / remove), garage + heavy hangar bays, vehicle requisitions
+# delivered by road convoy, orders (move / patrol / sortie / guard / return / load / unload),
+# lights, fuel / ammo flags and the three signals. Movement is straight-line, no A*.
+# Stub extras beyond the contract (the UI reads them only when present): get_vehicles().eta_s
+# for inbound vehicles, check_vehicle_order().route, get_cell_info().bays on vehicle buildings.
+# =============================================================================
+
+## id -> {cost, crew, bay ("M"/"L"), requires, hp, speed (off-road m/s), name}
+const VEHICLES_3F := {
+	"patrol_4x4": {"cost": 90, "crew": 2, "bay": "M", "requires": "motor_pool", "hp": 400.0, "speed": 7.0, "name": "Patrol"},
+	"mrap": {"cost": 160, "crew": 3, "bay": "M", "requires": "motor_pool", "hp": 900.0, "speed": 5.0, "name": "MRAP"},
+	"apc": {"cost": 220, "crew": 3, "bay": "M", "requires": "motor_pool", "hp": 1300.0, "speed": 5.0, "name": "APC"},
+	"mbt": {"cost": 400, "crew": 4, "bay": "L", "requires": "heavy_armour", "hp": 4000.0, "speed": 4.0, "name": "Tank"},
+}
+const ROAD_COST_3F := {"path": 1, "road": 3}
+const ROAD_SPEED_3F := {"path": 1.3, "road": 1.7}
+
+var _roads := {}            # cell -> "path" / "road" (player-laid)
+var _road_nodes := {}       # cell -> MeshInstance3D
+var _road_root: Node3D
+var _vehicles: Array = []   # see _new_vehicle()
+var _next_vehicle_id := 1
+var _vehicle_numbers := {}
+var _convoy: Array = []     # vehicle ids still driving in
+var _vehicle_root: Node3D
+
+
+func _reset_3f() -> void:
+	_roads.clear()
+	_vehicles.clear()
+	_next_vehicle_id = 1
+	_vehicle_numbers.clear()
+	_convoy.clear()
+	for root_name in ["_road_root", "_vehicle_root"]:
+		var r: Node3D = get(root_name)
+		if r == null:
+			r = Node3D.new()
+			r.name = "Roads" if root_name == "_road_root" else "Vehicles"
+			add_child(r)
+			set(root_name, r)
+		for c in r.get_children():
+			c.queue_free()
+	_road_nodes.clear()
+
+
+# Roads ------------------------------------------------------------------------------------
+
+func _road_kind(cell: Vector2i) -> String:
+	if _roads.has(cell):
+		return str(_roads[cell])
+	if _terrain(cell) == "road":
+		return "road"  # existing map roads count as "road"
+	return ""
+
+
+func _cell_info_3f(cell: Vector2i, out: Dictionary, s: Dictionary) -> void:
+	out.road = _road_kind(cell)
+	var kind := str(s.get("kind", ""))
+	if kind in ["garage", "heavy_hangar"]:
+		var anchor: Vector2i = _occ.get(cell, cell)
+		var bays := []
+		for i in 2:
+			var e := {"size": "M" if kind == "garage" else "L", "vehicle": -1, "repair": 0.0}
+			for v in _vehicles:
+				if v.bay == anchor and int(v.bay_i) == i and str(v.state) == "parked":
+					e.vehicle = int(v.id)
+					e.repair = float(v.hp) / float(v.hp_max)
+			bays.append(e)
+		out.bays = bays
+		out.apron = []  # core 3f playtest: ids on this building's apron (the stub parks none there)
+
+
+func can_place_road(from: Vector2i, to: Vector2i, kind: String) -> Dictionary:
+	var out := {"ok": false, "count": 0, "cost": 0, "reason": ""}
+	if not ROAD_COST_3F.has(kind):
+		out.reason = "ERR_UNKNOWN_KIND"
+		return out
+	if kind == "road" and not _done.has("paved_roads"):
+		out.reason = "ERR_NOT_RESEARCHED"
+		out.requires = "paved_roads"
+		return out
+	var cells := PackedVector2Array()
+	for c in _line(from, to):
+		var have := _road_kind(c)
+		var info := _cell_info_base(c, _terrain(c), _structures.get(_occ.get(c, c), {}))
+		if str(info.structure) == "gate" or have == kind or have == "road":
+			continue
+		if _terrain(c) == "water" or str(info.structure) != "" or _in_cp(c):
+			out.reason = "ERR_NOT_BUILDABLE"
+			continue
+		cells.append(Vector2(c))
+		out.cost += ROAD_COST_3F[kind] - (ROAD_COST_3F.path if have == "path" else 0)
+	out.count = cells.size()
+	out.cells = cells
+	if out.reason == "" and out.count == 0:
+		out.reason = "ERR_NOT_BUILDABLE"
+	if out.reason == "" and out.cost > _materials:
+		out.reason = "ERR_NO_MATERIALS"
+	out.ok = out.reason == ""
+	return out
+
+
+func place_road(from: Vector2i, to: Vector2i, kind: String) -> int:
+	var r := can_place_road(from, to, kind)
+	if not r.ok:
+		return 0
+	for v in r.cells:
+		_set_road(Vector2i(v), kind)
+	_materials -= int(r.cost)
+	return int(r.count)
+
+
+func remove_road(from: Vector2i, to: Vector2i) -> int:
+	var n := 0
+	for c in _line(from, to):
+		if _roads.has(c):
+			_roads.erase(c)
+			if is_instance_valid(_road_nodes.get(c)):
+				_road_nodes[c].queue_free()
+			_road_nodes.erase(c)
+			n += 1
+	return n
+
+
+func _set_road(c: Vector2i, kind: String) -> void:
+	_roads[c] = kind
+	if is_instance_valid(_road_nodes.get(c)):
+		_road_nodes[c].queue_free()
+	var n := _box_node(Vector3(2.0, 0.04, 2.0), Color("#8f8470") if kind == "path" else Color("#3f4447"))
+	n.position = cell_to_world(c) + Vector3(0, 0.03, 0)
+	_road_root.add_child(n)
+	_road_nodes[c] = n
+
+
+func _place_reason_3f(kind: String, cells: Array, rotation: int) -> String:
+	for c in cells:
+		if _roads.has(c):
+			return "ERR_ROAD"
+	if not (kind in ["garage", "heavy_hangar"]):
+		return ""
+	# Loose access check: any road / path / gate within 2 cells of the footprint.
+	var mn := Vector2i(1 << 20, 1 << 20)
+	var mx := Vector2i(-1, -1)
+	for c in cells:
+		mn = Vector2i(mini(mn.x, c.x), mini(mn.y, c.y))
+		mx = Vector2i(maxi(mx.x, c.x), maxi(mx.y, c.y))
+	for y in range(mn.y - 2, mx.y + 3):
+		for x in range(mn.x - 2, mx.x + 3):
+			var c := Vector2i(x, y)
+			if _road_kind(c) != "" or str(_structures.get(c, {}).get("kind", "")) == "gate":
+				return ""
+	return "ERR_NO_ROAD_ACCESS"
+
+
+func debug_road(from: Vector2i, to: Vector2i, kind := "path") -> void:
+	for c in _line(from, to):
+		_set_road(c, kind)
+
+
+# Requisitions and convoys -------------------------------------------------------------------
+
+func _crew_3f() -> int:
+	var n := 0
+	for v in _vehicles:
+		if str(v.state) != "destroyed":
+			n += int(VEHICLES_3F[v.kind].crew)
+	return n
+
+
+func _vehicles_alive() -> int:
+	return _vehicles.filter(func(v: Dictionary) -> bool: return str(v.state) not in ["destroyed", "inbound"]).size()
+
+
+func _vehicles_out() -> int:
+	var n := 0
+	for v in _vehicles:
+		if str(v.state) in ["driving", "engaging"] and Vector2(v.pos.x, v.pos.z).distance_to(Vector2(cell_to_world(_cp).x, cell_to_world(_cp).z)) > 22.0:
+			n += 1
+	return n
+
+
+func _convoy_queue() -> PackedStringArray:
+	var out := PackedStringArray()
+	for id in _convoy:
+		var v := _vehicle(int(id))
+		if not v.is_empty():
+			out.append(str(v.kind))
+	return out
+
+
+func _vehicle_requisitions() -> Array:
+	var out := []
+	var has_gate := not _cells_of("gate").is_empty()
+	var hangar := not _cells_of("heavy_hangar").is_empty()
+	for id in VEHICLES_3F:
+		var r: Dictionary = VEHICLES_3F[id]
+		var reason := ""
+		if _game_over:
+			reason = "ERR_GAME_OVER"
+		elif not _done.has(r.requires):
+			reason = "ERR_NOT_RESEARCHED"
+		elif _req_queue.size() + _convoy.size() >= REQ_QUEUE_MAX:
+			reason = "ERR_QUEUE_FULL"
+		elif not has_gate:
+			reason = "ERR_NO_GATE"
+		elif id == "mbt" and not hangar:
+			reason = "ERR_NO_BAY_TYPE"
+		elif _free_beds() < int(r.crew):
+			reason = "ERR_NO_BEDS"
+		elif _cpts < float(r.cost):
+			reason = "ERR_NO_CP"
+		var e := {"id": id, "cost": r.cost, "soldiers": 0, "crew": r.crew, "beds": r.crew, "bay": r.bay,
+			"available": reason == "", "reason": reason, "gate": "vehicle_gate" if id in ["apc", "mbt"] else "gate"}
+		if reason == "ERR_NOT_RESEARCHED":
+			e.requires = r.requires
+		out.append(e)
+	return out
+
+
+func _requisition_vehicle(id: String) -> bool:
+	for r in _vehicle_requisitions():
+		if r.id == id and r.available:
+			_cpts -= float(r.cost)
+			var v := _new_vehicle(id)
+			v.state = "inbound"
+			v.pos = cell_to_world(Vector2i(MAP.x - 1, 150))
+			var gate := _gate_cell()
+			v.waypoints = [cell_to_world(gate + Vector2i(0, 4)), cell_to_world(gate), cell_to_world(gate + Vector2i(0, -3))]
+			_convoy.append(v.id)
+			requisition_inbound.emit(id, _eta(v))
+			return true
+	return false
+
+
+func _gate_cell() -> Vector2i:
+	var g := _cells_of("gate")
+	return g[0] if not g.is_empty() else _cp + Vector2i(3, 10)
+
+
+func _eta(v: Dictionary) -> float:
+	var d := 0.0
+	var p: Vector3 = v.pos
+	for w in v.waypoints:
+		d += Vector2(w.x - p.x, w.z - p.z).length()
+		p = w
+	return d / (float(VEHICLES_3F[v.kind].speed) * 1.4)
+
+
+func _new_vehicle(kind: String) -> Dictionary:
+	var n := int(_vehicle_numbers.get(kind, 0)) + 1
+	_vehicle_numbers[kind] = n
+	var r: Dictionary = VEHICLES_3F[kind]
+	var crew := []
+	for i in int(r.crew):
+		crew.append("%s %s" % [FIRST[_rng.randi() % FIRST.size()], LAST[_rng.randi() % LAST.size()]])
+	var v := {"id": _next_vehicle_id, "kind": kind, "name": "%s %d" % [r.name, n], "pos": cell_to_world(_cp), "yaw": 0.0,
+		"hp": float(r.hp), "hp_max": float(r.hp), "order": "return", "order_points": [], "state": "parked",
+		"speed": 0.0, "lights": false, "crew": crew, "squad_aboard": -1, "waypoints": [], "bay": Vector2i(-1, -1),
+		"bay_i": -1, "t": 0.0, "fuel_override": -1, "ammo_override": -1, "firing": false, "node": null}
+	_next_vehicle_id += 1
+	_vehicles.append(v)
+	v.node = _vehicle_node(kind)
+	_vehicle_root.add_child(v.node)
+	return v
+
+
+func _vehicle_node(kind: String) -> Node3D:
+	var dims := {"patrol_4x4": Vector3(2.2, 1.6, 4.6), "mrap": Vector3(2.6, 2.6, 6.0),
+		"apc": Vector3(2.8, 2.2, 7.8), "mbt": Vector3(3.6, 2.0, 7.6)}
+	var d: Vector3 = dims[kind]
+	var root := Node3D.new()
+	var body := _box_node(d, Color("#4f5634"))
+	body.position.y = d.y * 0.5
+	root.add_child(body)
+	var tur := _box_node(Vector3(d.x * 0.55, 0.7, d.x * 0.7), Color("#434a2c"))
+	tur.position = Vector3(0, d.y + 0.35, -0.3)
+	root.add_child(tur)
+	var gun := _box_node(Vector3(0.2, 0.2, 4.5 if kind == "mbt" else 1.6), Color("#23261d"))
+	gun.position = Vector3(0, d.y + 0.4, -(2.2 if kind == "mbt" else 1.1))
+	root.add_child(gun)
+	var lamp := SpotLight3D.new()
+	lamp.name = "Lamp"
+	lamp.light_color = Color("#FFF1C9")
+	lamp.light_energy = 3.0
+	lamp.spot_range = 30.0
+	lamp.position = Vector3(0, 1.2, -d.z * 0.5)
+	lamp.visible = false
+	root.add_child(lamp)
+	return root
+
+
+func _vehicle(id: int) -> Dictionary:
+	for v in _vehicles:
+		if int(v.id) == id:
+			return v
+	return {}
+
+
+## A free bay of a fitting building: [anchor, index], or [] (apron).
+func _free_bay(kind: String) -> Array:
+	var kinds := ["heavy_hangar"] if VEHICLES_3F[kind].bay == "L" else ["garage", "heavy_hangar"]
+	for k in kinds:
+		for a in _cells_of(k):
+			for i in 2:
+				var taken := false
+				for v in _vehicles:
+					if v.bay == a and int(v.bay_i) == i and str(v.state) != "destroyed":
+						taken = true
+				if not taken:
+					return [a, i]
+	return []
+
+
+func _bay_point(anchor: Vector2i, i: int) -> Vector3:
+	var s: Dictionary = _structures.get(anchor, {})
+	var sz := get_footprint(str(s.get("kind", "garage")), int(s.get("rot", 0)))
+	var a := cell_to_world(anchor)
+	var b := cell_to_world(anchor + sz - Vector2i.ONE)
+	var mid := (a + b) * 0.5
+	var along := Vector3((b.x - a.x) * 0.25, 0, 0) if sz.x >= sz.y else Vector3(0, 0, (b.z - a.z) * 0.25)
+	return mid + (along if i == 1 else -along)
+
+
+func _home_point(v: Dictionary) -> Vector3:
+	var bay := _free_bay(str(v.kind)) if v.bay.x < 0 else [v.bay, v.bay_i]
+	if bay.is_empty():
+		return cell_to_world(_gate_cell() + Vector2i(0, -3 - int(v.id)))  # apron by the gate
+	v.bay = bay[0]
+	v.bay_i = bay[1]
+	return _bay_point(bay[0], bay[1])
+
+
+# Vehicle API -------------------------------------------------------------------------------
+
+func get_vehicles() -> Array:
+	var out := []
+	for v in _vehicles:
+		var pts := []
+		for q in v.order_points:
+			pts.append(q)
+		var fuel_ok: bool = _fuel > 0.0 if int(v.fuel_override) < 0 else int(v.fuel_override) == 1
+		var ammo_ok: bool = _ammo > 0 if int(v.ammo_override) < 0 else int(v.ammo_override) == 1
+		var e := {"id": v.id, "kind": v.kind, "name": v.name, "x": v.pos.x, "y": v.pos.z, "pos": v.pos, "yaw": v.yaw,
+			"hp": v.hp, "hp_max": v.hp_max, "order": v.order, "order_points": pts, "state": v.state, "speed": v.speed,
+			"lights": v.lights, "crew": PackedStringArray(v.crew), "squad_aboard": v.squad_aboard, "turret_yaw": v.yaw,
+			"turret_pitch": 0.0, "firing": v.firing, "ammo_ok": ammo_ok, "fuel_ok": fuel_ok,
+			# Core 3f review: engine off in a bay, parked home or on silent watch (holding, no target).
+			"engine": str(v.state) in ["driving", "engaging", "loading", "inbound"]}
+		if str(v.state) == "inbound":
+			e.eta_s = _eta(v)
+		out.append(e)
+	return out
+
+
+func check_vehicle_order(id: int, order: String, a: Vector2, b: Vector2) -> Dictionary:
+	var v := _vehicle(id)
+	var out := {"ok": false, "reason": ""}
+	if v.is_empty() or str(v.state) == "destroyed":
+		out.reason = "ERR_UNKNOWN_VEHICLE"
+	elif not (order in ["move", "patrol", "sortie", "guard", "return", "load", "unload"]):
+		out.reason = "ERR_UNKNOWN_ORDER"
+	elif order != "return" and _fuel <= 0.0:
+		out.reason = "ERR_NO_FUEL"
+	elif order in ["load", "unload"] and str(v.kind) != "apc":
+		out.reason = "ERR_NOT_APC"
+	elif order == "load":
+		var sq := _squad(int(b.x))
+		if int(v.squad_aboard) >= 0:
+			out.reason = "ERR_FULL"
+		elif sq.is_empty():
+			out.reason = "ERR_UNKNOWN_SQUAD"
+		else:
+			var sum := Vector3.ZERO
+			for so in sq.soldiers:
+				sum += so.pos
+			sum /= maxf(1, (sq.soldiers as Array).size())
+			if Vector2(sum.x - v.pos.x, sum.z - v.pos.z).length() > 60.0:
+				out.reason = "ERR_SQUAD_FAR"
+	elif order in ["move", "patrol", "sortie", "guard"]:
+		for p in ([a, b] if order == "patrol" else [a]):
+			var c := world_to_cell(Vector3(p.x, 0, p.y))
+			if c.x < 0 or str(_structures.get(_occ.get(c, c), {}).get("kind", "")) not in ["", "gate"]:
+				out.reason = "ERR_UNREACHABLE"
+			elif _terrain(c) == "water":
+				out.reason = "ERR_NO_ROUTE" # core 3f review: no drivable route (water, walls, slopes, mines)
+		var route := PackedVector2Array([Vector2(v.pos.x, v.pos.z), a])
+		if order == "patrol":
+			route.append(b)
+		out.route = route
+	out.ok = out.reason == ""
+	return out
+
+
+func order_vehicle(id: int, order: String, a: Vector2, b: Vector2) -> bool:
+	var v := _vehicle(id)
+	if not check_vehicle_order(id, order, a, b).ok:
+		return false
+	v.order = order
+	v.t = 0.0
+	match order:
+		"move", "sortie", "guard":
+			v.order_points = [a]
+			v.waypoints = [Vector3(a.x, 0, a.y)]
+		"patrol":
+			v.order_points = [a, b]
+			v.waypoints = [Vector3(a.x, 0, a.y)]
+		"return":
+			v.order_points = []
+			v.waypoints = [_home_point(v)]
+		"load":
+			v.squad_aboard = int(b.x)
+			v.state = "loading"
+			v.waypoints = []
+			v.t = 0.0
+			return true
+		"unload":
+			v.squad_aboard = -1
+			v.order = "move"
+			v.order_points = [Vector2(v.pos.x, v.pos.z)]
+			v.waypoints = []
+			return true
+	if order != "return":
+		v.bay = Vector2i(-1, -1)
+		v.bay_i = -1
+	v.state = "driving"
+	return true
+
+
+func set_vehicle_lights(id: int, on: bool) -> void:
+	var v := _vehicle(id)
+	if not v.is_empty():
+		v.lights = on
+
+
+func _tick_3f(dt: float) -> void:
+	for v in _vehicles.duplicate():
+		if str(v.state) == "destroyed":
+			v.t += dt
+			if v.t > 60.0:
+				if is_instance_valid(v.node):
+					v.node.queue_free()
+				_vehicles.erase(v)
+			continue
+		var r: Dictionary = VEHICLES_3F[v.kind]
+		var fuel_ok: bool = _fuel > 0.0 if int(v.fuel_override) < 0 else int(v.fuel_override) == 1
+		match str(v.state):
+			"loading":
+				v.t += dt
+				if v.t > 4.0:
+					v.state = "parked"
+			"engaging":
+				v.t += dt
+				v.firing = fmod(v.t, 1.0) < 0.5
+				if v.t > 12.0 and str(v.order) == "sortie":
+					v.firing = false
+					v.order = "return"
+					v.order_points = []
+					v.waypoints = [_home_point(v)]
+					v.state = "driving"
+					vehicle_order_done.emit(int(v.id), "sortie")
+			"driving", "inbound":
+				if not fuel_ok and str(v.order) != "return" and str(v.state) != "inbound":
+					v.speed = 0.0
+				elif v.waypoints.is_empty():
+					_arrive(v)
+				else:
+					var w: Vector3 = v.waypoints[0]
+					var to := Vector3(w.x - v.pos.x, 0, w.z - v.pos.z)
+					var c := world_to_cell(v.pos)
+					var sp: float = float(r.speed) * float(ROAD_SPEED_3F.get(_road_kind(c), 1.0))
+					if not fuel_ok:
+						sp *= 0.3
+					v.speed = sp
+					var step := sp * dt
+					if to.length() <= step:
+						v.pos = Vector3(w.x, 0, w.z)
+						v.waypoints.remove_at(0)
+					else:
+						v.pos += to.normalized() * step
+						v.yaw = atan2(-to.x, -to.z)
+					if str(v.state) != "inbound":
+						_fuel = maxf(0.0, _fuel - dt * 0.02)
+			"parked":
+				v.speed = 0.0
+				if v.bay.x >= 0 and v.hp < v.hp_max:
+					v.hp = minf(v.hp_max, v.hp + v.hp_max * 0.02 * dt * MINUTES_PER_SECOND)
+		if is_instance_valid(v.node):
+			(v.node as Node3D).position = v.pos
+			(v.node as Node3D).rotation.y = v.yaw
+			(v.node.get_node("Lamp") as Light3D).visible = bool(v.lights)
+
+
+func _arrive(v: Dictionary) -> void:
+	match str(v.state):
+		"inbound":
+			_convoy.erase(v.id)
+			v.order = "return"
+			v.waypoints = [_home_point(v)]
+			v.state = "driving"
+			vehicle_arrived.emit(int(v.id))
+			return
+	match str(v.order):
+		"patrol":
+			var pts: Array = v.order_points
+			var at := Vector2(v.pos.x, v.pos.z)
+			var nxt: Vector2 = pts[1] if at.distance_to(pts[0]) < 1.0 else pts[0]
+			v.waypoints = [Vector3(nxt.x, 0, nxt.y)]
+		"sortie":
+			v.state = "engaging"
+			v.t = 0.0
+		"move":
+			v.state = "parked"
+			vehicle_order_done.emit(int(v.id), "move")
+		_:
+			v.state = "parked"
+
+
+# Debug helpers (dev only) -------------------------------------------------------------------
+
+## Adds a vehicle at once: parked in a free bay (or by the gate), or at `cell`.
+func debug_add_vehicle(kind: String, cell := Vector2i(-1, -1)) -> int:
+	var v := _new_vehicle(kind)
+	if cell.x >= 0:
+		v.pos = cell_to_world(cell)
+	else:
+		v.pos = _home_point(v)
+	(v.node as Node3D).position = v.pos
+	return int(v.id)
+
+
+## Sets condition (0..1), fuel / ammo flags (1 ok, 0 empty, -1 follow the stores), lights, order.
+func debug_vehicle(id: int, hp_frac := 1.0, fuel := -1, ammo := -1, lights := false) -> void:
+	var v := _vehicle(id)
+	if v.is_empty():
+		return
+	v.hp = v.hp_max * clampf(hp_frac, 0.0, 1.0)
+	v.fuel_override = fuel
+	v.ammo_override = ammo
+	v.lights = lights
+
+
+## Starts a convoy for `kind` without CP / research checks.
+func debug_convoy(kind: String) -> int:
+	var v := _new_vehicle(kind)
+	v.state = "inbound"
+	v.pos = cell_to_world(Vector2i(MAP.x - 1, 150))
+	var gate := _gate_cell()
+	v.waypoints = [cell_to_world(gate + Vector2i(0, 4)), cell_to_world(gate), cell_to_world(gate + Vector2i(0, -3))]
+	_convoy.append(v.id)
+	requisition_inbound.emit(kind, _eta(v))
+	return int(v.id)
+
+
+func debug_destroy_vehicle(id: int) -> void:
+	var v := _vehicle(id)
+	if v.is_empty():
+		return
+	v.state = "destroyed"
+	v.hp = 0.0
+	v.t = 0.0
+	vehicle_lost.emit(int(v.id), str(v.name))

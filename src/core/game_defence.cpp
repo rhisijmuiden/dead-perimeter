@@ -20,12 +20,18 @@ struct ReqInfo {
 	int soldiers;
 	int research; // -1 = none
 };
-constexpr int REQ_COUNT = 3;
+constexpr int REQ_COUNT = 7;
 constexpr int REQ_AEROSTAT = 2; // step 3e: not a squad (no soldiers, max 1)
+constexpr int REQ_VEHICLE_FIRST = 3; // step 3f: 3..6 = vehicles (VehicleKind + 3), delivered by road convoy
+// Vehicles: `soldiers` = crew (they need beds and rations like soldiers).
 const ReqInfo REQS[REQ_COUNT] = {
 	{ "rifle_squad", REQ_RIFLE_COST, REQ_RIFLE_SIZE, -1 },
 	{ "sniper_team", REQ_SNIPER_COST, REQ_SNIPER_SIZE, static_cast<int>(Research::SniperTraining) },
 	{ "aerostat", REQ_AEROSTAT_COST, 0, static_cast<int>(Research::Aerostat) },
+	{ "patrol_4x4", 90, 2, static_cast<int>(Research::MotorPool) },
+	{ "mrap", 160, 3, static_cast<int>(Research::MotorPool) },
+	{ "apc", 220, 3, static_cast<int>(Research::MotorPool) },
+	{ "mbt", 400, 4, static_cast<int>(Research::HeavyArmour) },
 };
 
 int req_from_id(const std::string &id) {
@@ -118,7 +124,7 @@ void Game::add_kills(int n) {
 // ---------------------------------------------------------------- requisitions
 
 int Game::soldier_count() const {
-	int n = 0;
+	int n = vehicle_crew(); // step 3f: vehicle crews are soldiers (beds, rations)
 	for (const Squad &q : squads_) {
 		n += static_cast<int>(q.soldiers.size());
 	}
@@ -137,6 +143,37 @@ std::vector<RequisitionView> Game::requisitions() const {
 	std::vector<RequisitionView> out;
 	const int beds = free_beds();
 	const bool aerostat_taken = aerostat_.present || std::find(req_queue_.begin(), req_queue_.end(), REQ_AEROSTAT) != req_queue_.end();
+	// Step 3f: vehicles need a heavy hangar for the tank, and a way in when the base is walled.
+	bool hangar = false, gate = false;
+	for (const Structure &s : structures) {
+		hangar = hangar || s.kind == Kind::HeavyHangar;
+		gate = gate || is_gate(s.kind);
+	}
+	bool walled = false;
+	if (!gate && !game_over) {
+		const_cast<Game *>(this)->ensure_soldier_field(); // lazily rebuilt cache (logically const)
+		walled = soldier_ok_ && !soldier_open_;
+	}
+	// Step 3f review: a convoy needs a drivable route from the map edge to the apron of a vehicle building
+	// it fits or the parking spot by the post (cached routing components: no search). Gates count as open.
+	// Playtest: wide vehicles (APC, tank) only through vehicle gates: ERR_GATE_TOO_NARROW when only the
+	// narrow way exists.
+	auto convoy_route = [&](bool wide, bool heavy) {
+		if (veh_reachable(convoy_entry_, post_parking_point(), wide)) {
+			return true;
+		}
+		for (const Structure &s : structures) {
+			if ((s.kind == Kind::HeavyHangar || (s.kind == Kind::Garage && !heavy))) {
+				for (int b = 0; b < VEH_BAYS; ++b) {
+					if (bay_reachable(convoy_entry_, s, b, wide)) {
+						return true;
+					}
+				}
+			}
+		}
+		return false;
+	};
+	const int veh_slots = static_cast<int>(vehicles_.size()); // alive, inbound and wrecks
 	for (int i = 0; i < REQ_COUNT; ++i) {
 		const ReqInfo &r = REQS[i];
 		RequisitionView v{ r.id, r.cost, r.soldiers, false, "", "" };
@@ -147,6 +184,20 @@ std::vector<RequisitionView> Game::requisitions() const {
 			v.required = research_info(r.research).id;
 		} else if (i == REQ_AEROSTAT && aerostat_taken) {
 			v.reason = "ERR_LIMIT_REACHED"; // step 3e: max 1 aerostat (present or on order)
+		} else if (i == REQ_VEHICLE_FIRST + static_cast<int>(VehicleKind::Mbt) && !hangar) {
+			v.reason = "ERR_NO_BAY_TYPE"; // step 3f: the tank needs a heavy hangar
+		} else if (i >= REQ_VEHICLE_FIRST && walled) {
+			v.reason = "ERR_NO_GATE"; // walled base without a gate: a convoy cannot get in
+		} else if (i >= REQ_VEHICLE_FIRST && !convoy_route(veh_wide(static_cast<VehicleKind>(i - REQ_VEHICLE_FIRST)),
+													 i == REQ_VEHICLE_FIRST + static_cast<int>(VehicleKind::Mbt))) {
+			// Step 3f review: no drivable way from the map edge to the base; playtest: or only through a
+			// normal gate, too narrow for an APC / tank.
+			v.reason = veh_wide(static_cast<VehicleKind>(i - REQ_VEHICLE_FIRST)) &&
+							convoy_route(false, i == REQ_VEHICLE_FIRST + static_cast<int>(VehicleKind::Mbt)) ?
+					"ERR_GATE_TOO_NARROW" :
+					"ERR_NO_ROUTE";
+		} else if (i >= REQ_VEHICLE_FIRST && veh_slots >= VEH_MAX) {
+			v.reason = "ERR_LIMIT_REACHED";
 		} else if (static_cast<int>(req_queue_.size()) >= REQ_QUEUE_MAX) {
 			v.reason = "ERR_QUEUE_FULL";
 		} else if (r.soldiers > 0 && beds < r.soldiers) { // step 3e: the aerostat needs no beds
@@ -168,14 +219,28 @@ bool Game::requisition(const std::string &id) {
 	}
 	cp -= static_cast<float>(REQS[k].cost);
 	req_queue_.push_back(k);
+	if (k >= REQ_VEHICLE_FIRST) {
+		deliver_convoy(k); // step 3f: the convoy sets off at once (parallel to the helicopter)
+		return true;
+	}
 	if (troop_.phase == 0) {
 		start_troop_flight(); // dispatched at once
 	}
 	return true;
 }
 
+int Game::heli_queue_index() const {
+	for (size_t i = 0; i < req_queue_.size(); ++i) {
+		if (req_queue_[i] < REQ_VEHICLE_FIRST) {
+			return static_cast<int>(i);
+		}
+	}
+	return -1;
+}
+
 void Game::start_troop_flight() {
-	if (req_queue_.empty() || troop_.phase != 0) {
+	const int qi = heli_queue_index(); // step 3f: convoys share the queue but not the helicopter
+	if (qi < 0 || troop_.phase != 0) {
 		return;
 	}
 	SupplyFlight f;
@@ -190,7 +255,7 @@ void Game::start_troop_flight() {
 		f.landing_yaw = f.yaw; // no landing zone on the base side: hovers by the post door, the squad fast-ropes down
 	}
 	troop_ = f;
-	troop_kind_ = req_queue_.front();
+	troop_kind_ = req_queue_[static_cast<size_t>(qi)];
 	GameEvent e;
 	e.type = GameEvent::RequisitionInbound;
 	e.key = REQS[troop_kind_].id;
@@ -247,16 +312,16 @@ void Game::update_troops(float dt) {
 }
 
 void Game::deliver_squad() {
-	if (req_queue_.empty()) {
+	const int qi = heli_queue_index();
+	if (qi < 0) {
 		return;
 	}
-	const int k = req_queue_.front();
+	const int k = req_queue_[static_cast<size_t>(qi)];
+	req_queue_.erase(req_queue_.begin() + qi);
 	if (k == REQ_AEROSTAT) {
-		req_queue_.erase(req_queue_.begin());
 		deliver_aerostat(); // step 3e (game_detect.cpp)
 		return;
 	}
-	req_queue_.erase(req_queue_.begin());
 	Squad q;
 	q.id = next_squad_id_++;
 	q.kind = k == 1 ? SquadKind::Sniper : SquadKind::Rifle;
@@ -358,7 +423,7 @@ bool Game::solid_cell(int cell) const {
 	}
 	const Structure &s = structures[static_cast<size_t>(si)];
 	const int t = std::max(0, std::min(WALL_TIERS, s.tier));
-	if (s.kind == Kind::Gate) {
+	if (is_gate(s.kind)) {
 		return true;
 	}
 	return (s.kind == Kind::Wall || is_wall_mount(s)) && WALL_TIER_SOLID[t];
@@ -372,7 +437,7 @@ const uint8_t *Game::los_grid() const {
 		los_grid_.assign(n, 0);
 		for (size_t si = 0; si < structures.size(); ++si) {
 			const Structure &s = structures[si];
-			if (!(s.kind == Kind::Wall || s.kind == Kind::Gate || is_wall_mount(s))) {
+			if (!(s.kind == Kind::Wall || is_gate(s.kind) || is_wall_mount(s))) {
 				continue; // only walls, gates and wall mounts can block or thin a ray
 			}
 			for (int oy = 0; oy < s.h; ++oy) {
@@ -451,6 +516,10 @@ OrderCheck Game::check_order(int squad_id, const std::string &order, CellPos fro
 	}
 	if (!squad(squad_id)) {
 		r.reason = "ERR_UNKNOWN_SQUAD";
+		return r;
+	}
+	if (squad(squad_id)->aboard) {
+		r.reason = "ERR_ABOARD"; // step 3f: unload the APC first
 		return r;
 	}
 	if (order == "return") {
@@ -541,6 +610,16 @@ bool Game::order_squad(int squad_id, const std::string &order, CellPos from, Cel
 		if (s.id == squad_id) {
 			q = &s;
 		}
+	}
+	if (q->vehicle != 0) { // step 3f: a new order calls off boarding an APC; whoever climbed in gets out
+		Vehicle *v = vehicle_mut(q->vehicle);
+		if (v && v->squad_loading == q->id) {
+			v->squad_loading = 0;
+			if (v->order == VehOrder::Load) {
+				vehicle_hold(*v);
+			}
+		}
+		squad_off_vehicle(*q, v);
 	}
 	for (Soldier &so : q->soldiers) {
 		so.target = -1;
@@ -1043,6 +1122,9 @@ void Game::update_soldiers(float dt) {
 		if (q.order == SquadOrder::ManWall && (q.layout_ver != structures_version || q.layout_tier_ver != walls_tier_version)) {
 			layout_squad(q);
 		}
+		if (q.vehicle != 0) {
+			continue; // step 3f: boarding / riding an APC (vehicle_squads, game_vehicles.cpp)
+		}
 		for (size_t k = 0; k < q.soldiers.size(); ++k) {
 			update_soldier(q, q.soldiers[k], k, dt, night);
 		}
@@ -1076,7 +1158,7 @@ void Game::soldiers_lost_with(int idx, bool destroyed) {
 				}
 			}
 			if (so.home == idx) {
-				lost = lost || (destroyed && so.inside);
+				lost = lost || (destroyed && so.inside && !so.aboard); // step 3f: riding in an APC, not in bed
 				so.home = -1;
 			}
 			if (lost) {
@@ -1243,7 +1325,7 @@ bool Game::turret_mode_allows(Structure &s, float range, float dt) {
 	} else {
 		bool low = false;
 		for (const Structure &w : structures) {
-			if (low || !(w.kind == Kind::Wall || w.kind == Kind::Gate || is_wall_mount(w))) {
+			if (low || !(w.kind == Kind::Wall || is_gate(w.kind) || is_wall_mount(w))) {
 				continue;
 			}
 			const Vec2 p = w.center();

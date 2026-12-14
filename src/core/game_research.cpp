@@ -38,6 +38,10 @@ const ResearchInfo NODES[RESEARCH_COUNT] = {
 	{ "radar", "intel", 50, 4.0f, R(Research::MotionSensors), "radar_tower" },
 	{ "radar_range", "intel", 40, 3.0f, R(Research::Radar), "" },
 	{ "aerostat", "intel", 60, 5.0f, R(Research::Radar), "aerostat" },
+	// Step 3f vehicles
+	{ "motor_pool", "construction", 30, 3.0f, -1, "garage,patrol_4x4,mrap,apc" },
+	{ "paved_roads", "construction", 20, 2.0f, R(Research::MotorPool), "road" },
+	{ "heavy_armour", "defence", 80, 5.0f, R(Research::MotorPool), "heavy_hangar,mbt", R(Research::WallT4) },
 };
 const ResearchInfo NO_NODE = { "", "", 0, 0.0f, -1, "" };
 
@@ -104,6 +108,11 @@ int research_for_kind(Kind k) {
 			return static_cast<int>(Research::Drones);
 		case Kind::RadarTower:
 			return static_cast<int>(Research::Radar);
+		case Kind::Garage:
+		case Kind::VehicleGate: // step 3f playtest
+			return static_cast<int>(Research::MotorPool);
+		case Kind::HeavyHangar:
+			return static_cast<int>(Research::HeavyArmour);
 		default:
 			return -1;
 	}
@@ -308,7 +317,7 @@ void Game::finish_research(int node) {
 	if (node == static_cast<int>(Research::ReinforcedGates)) {
 		// Existing gates too, HP scaled with the max.
 		for (Structure &s : structures) {
-			if (s.kind == Kind::Gate) {
+			if (is_gate(s.kind)) {
 				s.max_hp *= REINFORCED_GATE_MULT;
 				s.hp *= REINFORCED_GATE_MULT;
 			}
@@ -562,7 +571,7 @@ WallPreview Game::preview_upgrade_loop(CellPos cell, int tier) const {
 	std::vector<CellPos> run = std::move(loop_run_);
 	run.clear();
 	auto conducts = [&](const Structure *s) {
-		return s && (s->kind == Kind::Wall || s->kind == Kind::Gate || is_wall_mount(*s));
+		return s && (s->kind == Kind::Wall || is_gate(s->kind) || is_wall_mount(*s));
 	};
 	if (conducts(structure_at(cell))) {
 		// Depth first along the wall from `cell` (orthogonal neighbours tried first), so the order runs

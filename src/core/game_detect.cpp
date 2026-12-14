@@ -242,6 +242,12 @@ void Game::rebuild_visibility() {
 			stamp(b.x, b.y, MINE_LIGHT_R);
 		}
 	}
+	// Step 3f: vehicles (inbound convoys too; not parked in a bay: the building stamps its own disc).
+	for (const Vehicle &v : vehicles_) {
+		if (v.alive() && !v.in_bay) {
+			stamp(v.x, v.y, night ? (v.lights ? VEH_VIS_LIGHTS : VEH_VIS_NIGHT) : VEH_VIS_DAY);
+		}
+	}
 	int seen = 0;
 	for (size_t i = 0; i < horde.capacity(); ++i) {
 		seen += horde.alive[i] && walker_seen(i) ? 1 : 0;
@@ -1187,7 +1193,8 @@ MineCheck Game::can_place_mines(CellPos from, CellPos to) const {
 	for (int y = y0; y <= y1; ++y) {
 		for (int x = x0; x <= x1; ++x) {
 			const int i = y * terrain.w + x;
-			r.count += cell_buildable({ x, y }) && !terrain.bridge[static_cast<size_t>(i)] ? 1 : 0;
+			// Hull fix round: not on the cells in front of a garage / hangar door (vehicles avoid own mines).
+			r.count += cell_buildable({ x, y }) && !terrain.bridge[static_cast<size_t>(i)] && !bay_exit_cell(i) ? 1 : 0;
 		}
 	}
 	r.cost = r.count * MINE_COST;
@@ -1219,7 +1226,7 @@ int Game::place_mines(CellPos from, CellPos to) {
 	for (int y = y0; y <= y1; ++y) {
 		for (int x = x0; x <= x1; ++x) {
 			const size_t i = static_cast<size_t>(y * terrain.w + x);
-			if (cell_buildable({ x, y }) && !terrain.bridge[i]) {
+			if (cell_buildable({ x, y }) && !terrain.bridge[i] && !bay_exit_cell(static_cast<int>(i))) {
 				mines_[i] = 1;
 				++laid;
 			}

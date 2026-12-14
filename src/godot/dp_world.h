@@ -28,9 +28,24 @@
 #include <vector>
 
 #include "core/game.h"
+#include <type_traits>
 #include "dp_walls.h"
 
 namespace godot {
+
+// Step 3f vehicle gate (wide gate, 3 cells in a wall line). The render side builds against cores
+// with and without the kind: dp::Kind::VehicleGate once the core has it, else Kind::Count, which no
+// built structure ever has.
+template <typename K, typename = void>
+struct VehicleGateKind {
+	static constexpr K value = K::Count;
+};
+template <typename K>
+struct VehicleGateKind<K, std::void_t<decltype(K::VehicleGate)>> {
+	static constexpr K value = K::VehicleGate;
+};
+inline constexpr dp::Kind KIND_VEHICLE_GATE = VehicleGateKind<dp::Kind>::value;
+inline bool is_vehicle_gate(const dp::Structure *s) { return s && KIND_VEHICLE_GATE != dp::Kind::Count && s->kind == KIND_VEHICLE_GATE; }
 
 // Visual top of a wall of each tier above the ground (dp_walls.cpp builds the meshes to these).
 // 1 crowd barriers, 2 stakes, 3 chain-link + coil, 4 palisade, 5 steel, 6 T-walls, 7 poured wall.
@@ -78,6 +93,13 @@ inline float mg_deck_height(bool on_wall, int tier = 1) {
 inline float mg_leg_offset(bool on_wall, int tier = 1) { return on_wall ? (tier >= 7 ? 0.3f : 0.55f) : 0.78f; }
 inline float mg_leg_base(bool on_wall, int tier = 1) { return on_wall && tier >= 7 ? 4.4f : 0.0f; }
 inline float mg_gun_pitch(bool on_wall) { return on_wall ? 0.06f : 0.12f; } // radians, nose down
+// Step 3f: height of a vehicle's gun axis (turret pivot) above the ground; the vehicle models are
+// built to these (tracers then start at the drawn muzzle, see update_vehicle_visuals).
+inline float vehicle_turret_height(dp::VehicleKind k) {
+	static constexpr float H[4] = { 2.3f, 2.95f, 2.4f, 2.0f }; // 4x4, MRAP, APC, tank
+	const int i = static_cast<int>(k);
+	return H[i < 0 ? 0 : (i > 3 ? 3 : i)];
+}
 // Step 3d CIWS: barrel cluster height above the cell's ground (tower on a short pedestal, or on the
 // wall top for a wall mount).
 inline float ciws_barrel_height(bool on_wall, int tier = 1) { return on_wall ? wall_top_height(tier) + 0.9f : 2.6f; }
@@ -195,6 +217,19 @@ public:
 	bool move_aerostat(double x, double y);
 	PackedByteArray get_visibility() const; // vis_w x vis_h bytes, 1 = lit (4 m cells)
 	Vector2i get_visibility_size() const;
+	// Step 3f vehicles and roads
+	Dictionary can_place_road(const Vector2i &from, const Vector2i &to, const String &kind) const;
+	int place_road(const Vector2i &from, const Vector2i &to, const String &kind);
+	Dictionary can_remove_road(const Vector2i &from, const Vector2i &to) const;
+	int remove_road(const Vector2i &from, const Vector2i &to);
+	PackedByteArray get_roads() const; // player-laid road kind per cell (0 none, 1 path, 2 road), row-major
+	int get_roads_version() const;
+	Array get_vehicles() const;
+	bool order_vehicle(int id, const String &order, const Vector2 &a, const Vector2 &b);
+	Dictionary check_vehicle_order(int id, const String &order, const Vector2 &a, const Vector2 &b) const;
+	bool set_vehicle_lights(int id, bool on);
+	// Dev helper (debug builds): a delivered vehicle of `kind` at a world point now; returns its id (0 on failure).
+	int debug_spawn_vehicle(const String &kind, const Vector3 &pos);
 	// Dev helpers (debug builds): a roaming horde of `count` now; an aerostat at a world point now.
 	int debug_spawn_roaming(int count);
 	void debug_spawn_aerostat(const Vector3 &pos);
@@ -274,6 +309,18 @@ private:
 		int heat_state = -1;
 		// Step 3e: radar ground sweep wedge (turns with the dish, hidden when unpowered).
 		Node3D *sweep = nullptr;
+		// Step 3f: garage / heavy hangar roller doors (one per bay), 0 shut .. 1 open.
+		Node3D *bay_door[2] = { nullptr, nullptr };
+		float bay_door_t[2] = { 0.0f, 0.0f };
+		SpotLight3D *flood = nullptr; // apron floodlight: on at night while a bay's vehicle moves
+		MeshInstance3D *flood_lamp = nullptr;
+		// Step 3f vehicle gate: two sliding leaves (local +/-X along the wall), amber motor lamp,
+		// tier of the walls it was built between (posts follow it), last open fraction written.
+		Node3D *vg_leaf[2] = { nullptr, nullptr };
+		MeshInstance3D *vg_lamp = nullptr;
+		int vg_tier = -1;
+		float vg_open = -1.0f;
+		float vg_in = 1.0f; // +1: the command post is on local +Z (leaves swing to -Z)
 	};
 
 	struct Tracer {
@@ -286,6 +333,8 @@ private:
 		// kind 0 MG, 1 CIWS, 2 rifle (thickness).
 		bool snapped = false;
 		uint8_t kind = 0;
+		int veh = 0; // step 3f: vehicle id (snapped onto its drawn muzzle), 0 none
+		bool coax = false; // step 3f: fired by the tank's coax MG
 	};
 
 	// Simulation
@@ -465,6 +514,50 @@ private:
 	void update_sensor_visual(StructVisual &v, const dp::Structure &s);
 	void update_radar_visual(StructVisual &v, const dp::Structure &s, bool night);
 	void update_drone_station_visual(StructVisual &v, const dp::Structure &s);
+
+	// Step 3f models (end of dp_world_render.cpp): player roads, vehicle bays, vehicles.
+	// Vehicles are batched per kind (hull, turret, gun) plus shared batches for wheels, tank
+	// tracks, crew figures, muzzle flashes, headlight lamps / cones, dust and impact flashes.
+	// VehVisual only keeps per-vehicle animation state (no nodes).
+	struct VehVisual {
+		int id = 0;
+		float dist = 0.0f; // metres driven (wheel spin, track scroll)
+		float pitch = 0.0f, roll = 0.0f; // smoothed hull tilt
+		float last_flash = 0.0f, last_gun_flash = 0.0f;
+		float flash_rot = 0.0f, flash_scale = 1.0f;
+		float ring_t = 1e9f, ring_x = 0.0f, ring_y = 0.0f; // tank gun dust ring (seconds since)
+		Vector3 muzzle, coax; // drawn muzzle positions this frame (vehicle tracers start there)
+		bool has_muzzle = false;
+		bool seen = false;
+	};
+	static constexpr int VEH_KINDS = 4;
+	static constexpr int VEH_SPOTS = 6; // headlight spot lights (+ 2 flash lights = 8 vehicle lights)
+	std::vector<VehVisual> veh_vis_;
+	MMBatch veh_body_mm_[VEH_KINDS], veh_turret_mm_[VEH_KINDS], veh_gun_mm_[VEH_KINDS];
+	MMBatch veh_wheel_mm_, veh_track_mm_, veh_crew_mm_, veh_flash_mm_, veh_lamp_mm_, veh_beam_mm_;
+	MMBatch veh_dust_mm_, veh_impact_mm_;
+	SpotLight3D *veh_spot_[VEH_SPOTS] = {};
+	OmniLight3D *veh_flash_light_ = nullptr, *veh_impact_light_ = nullptr;
+	Ref<ArrayMesh> veh_body_mesh_[VEH_KINDS], veh_turret_mesh_[VEH_KINDS], veh_gun_mesh_[VEH_KINDS];
+	Ref<ArrayMesh> veh_wheel_mesh_, veh_track_mesh_, veh_crew_mesh_, veh_lamp_mesh_;
+	Ref<CylinderMesh> veh_beam_mesh_;
+	Ref<ShaderMaterial> m_track_, m_headbeam_;
+	Ref<StandardMaterial3D> m_veh_lamp_, m_road_;
+	// Roads: one vertex-coloured mesh per ROAD_CHUNK x ROAD_CHUNK cells, rebuilt where the road grid changed.
+	static constexpr int ROAD_CHUNK = 32;
+	std::vector<MeshInstance3D *> road_chunks_;
+	std::vector<uint8_t> roads_prev_;
+	uint32_t seen_roads_ = 0xFFFFFFFFu;
+	void build_vehicles();
+	void rebuild_roads();
+	void build_road_chunk(int cx, int cy);
+	void update_vehicle_visuals(float real_dt);
+	void make_vehicle_bay_visual(StructVisual &v, Node3D *root, const dp::Structure &s);
+	void update_vehicle_bay_visual(StructVisual &v, const dp::Structure &s, int index, float real_dt);
+	// Step 3f vehicle gate (kind vehicle_gate, 3 cells in a wall line; tolerant of a core without it).
+	void make_vehicle_gate_visual(StructVisual &v, Node3D *root, int index);
+	void update_vehicle_gate_visual(StructVisual &v, const dp::Structure &s, float real_dt);
+	int vehicle_gate_wall_tier(int index) const;
 };
 
 } // namespace godot

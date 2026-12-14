@@ -211,6 +211,12 @@ func _build_detail() -> Control:
 func refresh(s: Dictionary) -> void:
 	_state = s
 	var tree: Array = world.call("get_research_tree") if world and world.has_method("get_research_tree") else []
+	# Step 3f: vehicle nodes filed under a "vehicles" branch go to the column the UI picked.
+	for n in tree:
+		var id := str(n.get("id", ""))
+		var known := Catalog.BRANCHES.any(func(b: Array) -> bool: return b[0] == str(n.get("branch", "")))
+		if Catalog.RESEARCH_BRANCH.has(id) and not known:
+			n["branch"] = Catalog.RESEARCH_BRANCH[id]
 	_tree = tree
 	_by_id.clear()
 	for n in tree:
@@ -919,6 +925,8 @@ func _refresh_detail() -> void:
 			unl.append(tr(Catalog.name_key(us)))
 		elif Catalog.REQUISITIONS.has(us):
 			unl.append(tr(Catalog.REQUISITIONS[us][0]))  # a requisition (sniper_team), not a build kind
+		elif Catalog.VEHICLES.has(us):
+			unl.append(tr(Catalog.VEHICLES[us][0]))  # step 3f: a vehicle requisition
 	if id == "hq_bunker" and unl.is_empty():
 		unl.append(tr("RESEARCH_UNLOCKS_HQ"))  # not a build kind: the command post upgrade
 	var f2 := PackedStringArray()

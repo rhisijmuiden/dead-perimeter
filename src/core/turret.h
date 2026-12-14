@@ -23,7 +23,8 @@ constexpr float MG_MUZZLE_OFFSET = 1.2f; // metres from pivot to barrel tip
 struct ShotEvent {
 	// Step 3d: who fired. 0 MG tower (turret = structure index), 1 CIWS (structure index), 2 soldier
 	// (turret = squad id, tier = wall tier of the cell the soldier stands on, 0 on the ground).
-	enum Source : uint8_t { Mg = 0, Ciws = 1, Soldier = 2 };
+	// Step 3f: 3 vehicle (turret = vehicle id, tier = weapon: 0 .50 cal, 1 30 mm, 2 120 mm, 3 coax).
+	enum Source : uint8_t { Mg = 0, Ciws = 1, Soldier = 2, Vehicle = 3 };
 	uint8_t source = Mg;
 	int tier = 0;
 	bool on_mg = false; // soldier on a wall-mounted MG deck (render: deck height)

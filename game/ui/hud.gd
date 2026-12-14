@@ -18,6 +18,8 @@ const ResearchPanel := preload("res://ui/research_panel.gd")
 const CommandPanel := preload("res://ui/command_panel.gd")
 const IntelSelection := preload("res://ui/intel_selection.gd")
 const ContactsList := preload("res://ui/contacts_list.gd")
+const VehicleSelection := preload("res://ui/vehicle_selection.gd")
+const VehicleSection := preload("res://ui/vehicle_section.gd")
 const Catalog := preload("res://scripts/build_catalog.gd")
 
 ## Power draw of consumer kinds, for the tile caption (contract values).
@@ -25,7 +27,7 @@ const POWER_USE := {"water_pump": 3, "barracks": 2, "ciws": 8, "motion_sensor": 
 const LOW_FUEL := 60.0
 const LOW_AMMO := 400
 const TILE_W := 124
-const TILE_SLOTS := 5
+const TILE_SLOTS := 6  # Roads has six tools since the vehicle gate (playtest 3f)
 
 var world: Node
 var build: Node     # build_controller.gd
@@ -97,6 +99,9 @@ var _blast_pos := Vector3.ZERO
 var _blast_t := -100.0
 var _blast_n := 0
 var _blast_kills := 0
+# Step 3f: vehicles.
+var _veh_sel: VBoxContainer       # vehicle_selection.gd (garage / hangar bays) in the selection panel
+var _veh_seen := {}               # vehicle id -> {name, kind, pos, fuel_ok} from the last poll
 
 
 func _ready() -> void:
@@ -131,7 +136,8 @@ func setup(p_world: Node, p_build: Node, p_rig: Node3D) -> void:
 			"research_started", "research_completed", "points_earned", "researcher_promoted",
 			"hq_completed", "supply_inbound", "supply_delivered",
 			"requisition_inbound", "squad_arrived", "soldier_lost", "turret_alert", "squad_promoted",
-			"sensor_alert", "mine_blast", "drone_report", "roaming_horde_spawned", "aerostat_arrived"]:
+			"sensor_alert", "mine_blast", "drone_report", "roaming_horde_spawned", "aerostat_arrived",
+			"vehicle_arrived", "vehicle_lost", "vehicle_order_done"]:
 		if world.has_signal(sig):
 			world.connect(sig, Callable(self, "_on_" + sig))
 	build.tool_changed.connect(_on_tool_changed)
@@ -141,6 +147,10 @@ func setup(p_world: Node, p_build: Node, p_rig: Node3D) -> void:
 	build.category_changed.connect(_on_category_changed)
 	build.tier_changed.connect(func(_t: int) -> void: _refresh_tier_row())
 	build.squad_selected.connect(_on_squad_selected)
+	build.vehicle_selected.connect(_on_vehicle_selected)
+	_veh_sel.world = world
+	_veh_sel.build = build
+	_veh_sel.hud = self
 	_base.world = world
 	_research.world = world
 	_command.world = world
@@ -168,6 +178,7 @@ func reset() -> void:
 	close_command_panel()
 	_troop_alert = null
 	_roaming_watch = false
+	_veh_seen.clear()
 
 
 # =============================================================================
@@ -909,6 +920,11 @@ func _build_selection_panel() -> void:
 	_intel_sel.visible = false
 	v.add_child(_intel_sel)
 
+	# Vehicle buildings (step 3f): garage / heavy hangar bays.
+	_veh_sel = VehicleSelection.new()
+	_veh_sel.visible = false
+	v.add_child(_veh_sel)
+
 	var note := UIKit.value_label("BodyMuted")
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	v.add_child(note)
@@ -1025,7 +1041,7 @@ func _build_build_bar() -> void:
 	v.add_child(tabs)
 
 	_tile_row = UIKit.hbox(8)
-	# Fixed width (5 slots + demolish) so the bar does not jump when the category changes.
+	# Fixed width (TILE_SLOTS + demolish) so the bar does not jump when the category changes.
 	_tile_row.custom_minimum_size = Vector2((TILE_SLOTS + 1) * TILE_W + (TILE_SLOTS + 1) * 8 + 1, 100)
 	v.add_child(_tile_row)
 
@@ -1234,6 +1250,8 @@ func _make_tile(tool: String, hotkey: String) -> Button:
 		if Catalog.is_multi(tool):
 			var sz := Catalog.size_of(tool, 0)
 			extra = "%d×%d" % [sz.x, sz.y]
+		elif tool == "vehicle_gate":
+			extra = "%d×1" % Catalog.VEHICLE_GATE_CELLS
 		elif POWER_USE.has(tool):
 			var kw: float = float(POWER_USE[tool])
 			extra = "%s %s" % [Settings.fmt_float(kw, 0 if is_equal_approx(kw, roundf(kw)) else 1), tr("UNIT_KW")]
@@ -1416,6 +1434,10 @@ func _build_command_panel() -> void:
 		if rig:
 			rig.focus_on(pos))
 	add_child(_command)
+	# Step 3f: a vehicle card's "Build gate" / "Build hangar" link starts that build tool.
+	_command.vehicle_section().build_tool.connect(func(kind: String) -> void:
+		close_command_panel()
+		build.set_tool(kind))
 
 
 func toggle_command_panel(keyboard := false) -> void:
@@ -1431,7 +1453,8 @@ func open_command_panel(keyboard := false) -> void:
 		return
 	close_research_panel()
 	close_base_panel()
-	if build.tool != "" and not (build.tool in Catalog.SQUAD_TOOLS) and build.tool != "aerostat_move":
+	if build.tool != "" and not (build.tool in Catalog.SQUAD_TOOLS) and build.tool != "aerostat_move" \
+			and not (build.tool in Catalog.VEHICLE_TOOLS):
 		build.set_tool("")
 	# The selection panel would hide under this one with its range ring still drawn: drop it.
 	if build.selected.x >= 0:
@@ -1458,16 +1481,32 @@ func close_command_panel() -> bool:
 	_sel.panel.visible = _sel.cell.x >= 0
 	if build and build.selected_squad >= 0:
 		build.select_squad(-1)
+	if build and build.selected_vehicle >= 0:
+		build.select_vehicle(-1)
 	_layout_points_hl()
 	return true
 
 
 ## Clicking a soldier in the world selects its squad: open the panel on it.
 func _on_squad_selected(id: int) -> void:
+	if id >= 0:
+		_command.show_tab("troops")
 	if id >= 0 and not _command.visible:
 		open_command_panel()
 	elif _command.visible:
 		_command.refresh(state)
+
+
+## Step 3f: clicking a vehicle (world, list, garage bay) opens the panel on the Vehicles tab.
+func _on_vehicle_selected(id: int) -> void:
+	if id >= 0:
+		_command.show_tab("vehicles")
+	if id >= 0 and not _command.visible:
+		open_command_panel()
+	elif _command.visible:
+		_command.refresh(state)
+	if id >= 0 and _command.visible:
+		_command.vehicle_section().reveal_selected()
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -1610,6 +1649,7 @@ func _on_poll() -> void:
 	_refresh_troop_alert(state.get("troop_flight", null))
 	_refresh_tier_row()
 	_refresh_contacts()
+	_watch_vehicles()
 
 
 ## Research tree cache (step 3b): which build kinds are still locked and by which node.
@@ -1829,6 +1869,8 @@ func _noise_icon(kind: String) -> String:
 		"ciws": return "ciws"
 		"drones": return "drone"
 		"mines": return "mines"
+		"vehicles": return "apc"
+		"tank_gun": return "mbt"
 	return "noise"
 
 
@@ -1880,6 +1922,14 @@ func _refresh_affordability() -> void:
 			lbl.text = tr("HUD_UPGRADE_TO").format({"n": maxi(2, tier)})
 			lbl.add_theme_color_override(&"font_color", T.TEXT_MUTED)
 			continue
+		if tool in Catalog.ROAD_TOOLS:
+			# Step 3f: roads cost per cell; removing is free.
+			var per := Catalog.cost(tool)
+			lbl.text = tr("HUD_PER_CELL").format({"n": Settings.fmt_int(per)}) if per > 0 else tr("HUD_ROAD_FREE")
+			lbl.add_theme_color_override(&"font_color", T.DANGER if per > mats else T.TEXT_MUTED)
+			if tile.mat:
+				(tile.mat as CanvasItem).visible = per > 0
+			continue
 		var cost: int = Catalog.tier_cost(tier) if tool == "wall" else Catalog.cost(tool)
 		lbl.text = Settings.fmt_int(cost) if tool != "wall" else tr("HUD_PER_CELL_TIER").format(
 				{"n": Settings.fmt_int(cost), "tier": tier})
@@ -1925,6 +1975,12 @@ func _on_preview_changed(info: Dictionary) -> void:
 	if tool in Catalog.POINT_TOOLS:
 		_point_tip(tool, info)
 		return
+	if tool in Catalog.ROAD_TOOLS:
+		_road_tip(tool, info)
+		return
+	if tool in Catalog.VEHICLE_TOOLS:
+		_vehicle_tip(tool, info)
+		return
 	var name_key: String = "TOOL_DEMOLISH" if tool == "demolish" else Catalog.name_key(tool)
 	var tier: int = info.get("tier", 0)
 	_tip_labels.tier_row.visible = tool in Catalog.LINE_TOOLS and tier > 0
@@ -1944,6 +2000,9 @@ func _on_preview_changed(info: Dictionary) -> void:
 	if info.has("size"):
 		var sz: Vector2i = info.size
 		_tip_labels.count.text = tr("TIP_SIZE").format({"w": sz.x, "h": sz.y})
+		if info.has("access"):
+			# Step 3f: garage / hangar need a road, path or gate in front of the door.
+			_tip_labels.count.text += "  ·  " + tr("TIP_ROAD_ACCESS_OK" if int(info.access) > 0 else "TIP_ROAD_ACCESS_NONE")
 	var cost: int = info.get("cost", 0)
 	_tip_labels.cost_row.visible = tool != "demolish" and not (tool == "upgrade" and count == 0)
 	_tip_labels.cost.text = Settings.fmt_int(cost)
@@ -2048,6 +2107,14 @@ func _on_action_result(r: Dictionary) -> void:
 					"cost": Settings.fmt_int(int(r.get("cost", 0)))}), T.OK)
 		elif key in ["TOAST_DRONE_SENT", "TOAST_AEROSTAT_MOVING", "TOAST_AEROSTAT_LATER"]:
 			show_toast(tr(key).format({"s": Settings.fmt_int(maxi(1, roundi(float(r.get("eta", 0.0)))))}), T.OK)
+		elif key in ["TOAST_ROAD_LAID", "TOAST_PATH_LAID", "TOAST_ROAD_REMOVED"]:
+			show_toast(tr(key).format({"n": Settings.fmt_int(int(r.get("n", 0))),
+					"cost": Settings.fmt_int(int(r.get("cost", 0)))}), T.OK)
+		elif key.begins_with("TOAST_VORDER_"):
+			show_toast(tr(key).format({"name": Catalog.vehicle_name(r.get("vehicle", {})),
+					"squad": Catalog.squad_name(r.get("squad", {}))}), T.OK)
+		elif key == "TOAST_PATROL_FIRST":
+			show_toast(tr(key), T.ACCENT)
 		elif key in ["TOAST_ORDER_MAN_WALL", "TOAST_ORDER_GUARD"]:
 			show_toast(tr(key).format({"name": Catalog.squad_name(r.get("squad", {})), "n": int(r.get("n", 0))}), T.OK)
 		elif key == "TOAST_UPGRADE_ORDERED":
@@ -2058,6 +2125,11 @@ func _on_action_result(r: Dictionary) -> void:
 			show_toast(tr(key), T.TEXT)
 	else:
 		var short := int(r.get("cost", 0)) - int(state.get("materials", 0))
+		if build and (build.selected_vehicle >= 0 or key.begins_with("VEH_")):
+			# Step 3f: vehicle orders word some shared reasons for vehicles (ERR_UNREACHABLE).
+			show_toast(VehicleSection._reason(key), T.DANGER)
+			_on_poll()
+			return
 		show_toast(_reason_text(key, str(r.get("requires", "")) if key == "ERR_NOT_RESEARCHED" else "", short), T.DANGER)
 	_on_poll()
 
@@ -2094,9 +2166,9 @@ func _refresh_selection() -> void:
 	_sel.name.text = tr(Catalog.name_key(kind))
 	_sel.grid.text = tr("SEL_GRID").format({"x": cell.x, "y": cell.y})
 	var powered: bool = info.get("powered", false)
-	var needs_power := kind in ["mg_nest", "gate", "pole", "water_pump", "barracks", "ciws", "motion_sensor",
-			"drone_station", "radar_tower"]
-	if kind == "gate":
+	var needs_power := kind in ["mg_nest", "gate", "vehicle_gate", "pole", "water_pump", "barracks", "ciws", "motion_sensor",
+			"drone_station", "radar_tower", "garage", "heavy_hangar"]
+	if Catalog.is_gate(kind):
 		var open: bool = build.is_gate_open(cell, info)
 		_sel.status.text = tr("SEL_OPEN" if open else "SEL_CLOSED")
 		_sel.status.add_theme_color_override(&"font_color", T.ACCENT if open else T.OK)
@@ -2124,14 +2196,15 @@ func _refresh_selection() -> void:
 	var unmanned := _refresh_jobs(kind, info)
 	_refresh_turret_selection(kind, info)
 	_intel_sel.refresh(kind, cell, info, state, _sel.status)
+	_veh_sel.refresh(kind, cell, info)
 	if unmanned and kind == "mg_nest" and not bool(info.get("automatic", false)):
 		_sel.status.text = tr("SEL_NO_GUNNER")
 		_sel.status.add_theme_color_override(&"font_color", T.DANGER)
 		_sel.note.text = tr("SEL_NO_GUNNER_NOTE")
 	_sel.note.visible = _sel.note.text != ""
-	_sel.auto.visible = kind == "gate"
-	_sel.gate.visible = kind == "gate"
-	if kind == "gate":
+	_sel.auto.visible = Catalog.is_gate(kind)
+	_sel.gate.visible = Catalog.is_gate(kind) and world.has_method("toggle_gate")
+	if Catalog.is_gate(kind):
 		var open: bool = build.is_gate_open(cell, info)
 		_sel.gate.text = tr("SEL_CLOSE_GATE" if open else "SEL_OPEN_GATE") + "   G"
 	_sel.rotate.visible = kind == "mg_nest" and world.has_method("rotate_structure")
@@ -2784,6 +2857,9 @@ func _on_supply_delivered(food: float, ammo: int, fuel: float) -> void:
 ## the noise figure; the body counts down from troop_flight.eta_s and the alert goes at touchdown
 ## (squad_arrived takes over).
 func _on_requisition_inbound(id: String, eta_s: float) -> void:
+	if Catalog.is_vehicle(id):
+		_on_convoy_inbound(id, eta_s)
+		return
 	_dismiss_live_alert(_troop_alert)
 	_troop_alert = null
 	_troop_alert_s = maxi(1, roundi(eta_s))
@@ -3196,6 +3272,154 @@ func _point_tip(tool: String, info: Dictionary) -> void:
 		_tip_labels.reason.text = tr("ERR_NOT_CHARGED_P").format({"p": roundi(float(info.get("battery", 0.0)) * 100.0)})
 	else:
 		_tip_labels.reason.text = tr(reason)
+	_tip.visible = true
+	_tip.reset_size()
+	_place_tip()
+
+
+# =============================================================================
+# Step 3f: vehicles (convoy, arrived, lost, sortie finished, out of fuel) and road tips
+# =============================================================================
+
+func _on_convoy_inbound(id: String, eta_s: float) -> void:
+	_command.vehicle_section().note_convoy(id, eta_s)
+	_alerts.push("intel", Catalog.vehicle_icon(id),
+			["ALERT_CONVOY_TITLE", {"name": [Catalog.VEHICLES[id][0]]}],
+			["ALERT_CONVOY_BODY", {"s": maxi(1, roundi(eta_s))}], [],
+			[["ALERT_ORDERS"], func() -> void:
+				_command.show_tab("vehicles")
+				open_command_panel()], 10.0)
+
+
+func _vehicle_by_id(id: int) -> Dictionary:
+	if world == null or not world.has_method("get_vehicles"):
+		return {}
+	for v in world.call("get_vehicles"):
+		if int(v.get("id", -1)) == id:
+			return v
+	return {}
+
+
+## Select a vehicle, open the panel on it and bring the camera there (alert buttons).
+func _show_vehicle(id: int) -> void:
+	var v := _vehicle_by_id(id)
+	if v.is_empty():
+		return
+	close_base_panel()
+	build.select_vehicle(id)
+	if rig:
+		rig.focus_on(build.vehicle_pos(v))
+
+
+func _on_vehicle_arrived(vehicle_id: int) -> void:
+	var v := _vehicle_by_id(vehicle_id)
+	_alerts.push("info", Catalog.vehicle_icon(str(v.get("kind", ""))),
+			["ALERT_VEH_ARRIVED_TITLE", {"name": Catalog.vehicle_name_spec(v)}],
+			["ALERT_VEH_ARRIVED_BODY", {"n": (v.get("crew", []) as Array).size()}], [],
+			[["ALERT_ORDERS"], func() -> void: _show_vehicle(vehicle_id)], 10.0)
+	if _command.visible:
+		_command.refresh(world.call("get_state"))
+
+
+func _on_vehicle_lost(vehicle_id: int, p_name: String) -> void:
+	var seen: Dictionary = _veh_seen.get(vehicle_id, {})
+	var kind := str(seen.get("kind", ""))
+	var name: Variant = Catalog.vehicle_name_spec({"kind": kind, "name": p_name, "id": vehicle_id,
+			"number": int(seen.get("number", 0))})
+	if kind == "":
+		kind = str(Catalog.VEHICLE_CORE_WORDS.get(p_name.split(" ")[0], ""))
+	var crew := int(seen.get("crew", Catalog.VEHICLES.get(kind, ["", "", 0, 0])[3]))
+	var action: Array = []
+	if seen.has("pos"):
+		var at: Vector3 = seen.pos
+		action = [["ALERT_SHOW"], func() -> void: _focus_point(at)]
+	_alerts.push("danger", Catalog.vehicle_icon(kind) if kind != "" else "patrol_4x4",
+			["ALERT_VEH_LOST_TITLE", {"name": name}],
+			["ALERT_VEH_LOST_BODY", {"n": crew}] if crew > 0 else ["ALERT_VEH_LOST_BODY_NOCREW"], [], action, 12.0)
+	_veh_seen.erase(vehicle_id)
+
+
+func _on_vehicle_order_done(vehicle_id: int, order: String) -> void:
+	var v := _vehicle_by_id(vehicle_id)
+	match order:
+		"sortie":
+			_alerts.push("info", "sortie", ["ALERT_SORTIE_DONE_TITLE", {"name": Catalog.vehicle_name_spec(v)}],
+					["ALERT_SORTIE_DONE_BODY"], [],
+					[["ALERT_SHOW"], func() -> void: _show_vehicle(vehicle_id)], 9.0)
+		"move":
+			show_toast(tr("TOAST_VEH_IN_POSITION").format({"name": Catalog.vehicle_name(v)}), T.OK)
+
+
+## Polls the vehicle list for what has no signal of its own: a vehicle that runs dry outside
+## (fuel_ok turns false) gets an alert with its position. Also keeps name / kind / position so
+## vehicle_lost can still say where it happened.
+func _watch_vehicles() -> void:
+	if world == null or not world.has_method("get_vehicles"):
+		return
+	for v in world.call("get_vehicles"):
+		var id := int(v.get("id", -1))
+		if str(v.get("state", "")) == "destroyed":
+			continue
+		var fuel := bool(v.get("fuel_ok", true))
+		var prev: Dictionary = _veh_seen.get(id, {})
+		var pos: Vector3 = build.vehicle_pos(v)
+		if not prev.is_empty() and bool(prev.get("fuel_ok", true)) and not fuel and str(v.get("state", "")) != "parked":
+			var at := pos
+			_alerts.push("danger", "fuel", ["ALERT_VEH_NO_FUEL_TITLE", {"name": Catalog.vehicle_name_spec(v)}],
+					["ALERT_VEH_NO_FUEL_BODY", _where_args(pos)], [],
+					[["ALERT_SHOW"], func() -> void:
+						if _vehicle_by_id(id).is_empty():
+							_focus_point(at)
+						else:
+							_show_vehicle(id)], 12.0)
+		_veh_seen[id] = {"kind": str(v.get("kind", "")), "pos": pos, "fuel_ok": fuel,
+			"crew": (v.get("crew", []) as Array).size(), "number": int(v.get("number", 0))}
+
+
+## Cursor tip for the road tools: kind, cells (and how many are skipped), cost, why not.
+func _road_tip(tool: String, info: Dictionary) -> void:
+	_tip_labels.tier_row.visible = false
+	_tip_labels.keys.visible = false
+	_tip_labels.name.text = tr(Catalog.name_key(tool))
+	var n: int = info.get("count", 0)
+	var skip: int = info.get("skip", 0)
+	_tip_labels.count.text = tr("TIP_CELLS").format({"n": n}) if skip == 0 \
+			else tr("TIP_ROAD_CELLS_SKIP").format({"n": n, "skip": skip})
+	_tip_labels.count.add_theme_color_override(&"font_color", T.TEXT_MUTED)
+	var mats: int = state.get("materials", 0)
+	var cost: int = info.get("cost", 0)
+	_tip_labels.cost_row.visible = tool != "road_remove" and n > 0
+	_tip_labels.cost.text = Settings.fmt_int(cost)
+	_tip_labels.cost.add_theme_color_override(&"font_color", T.DANGER if cost > mats else T.TEXT)
+	var reason := str(info.get("reason", ""))
+	_tip_labels.reason.visible = not info.get("valid", false) and reason != ""
+	if _tip_labels.reason.visible:
+		_tip_labels.reason.text = _reason_text(reason, str(info.get("requires", "")), cost - mats)
+		if reason == "ERR_NOT_RESEARCHED":
+			_tip_labels.cost_row.visible = false
+	_tip.visible = true
+	_tip.reset_size()
+	_place_tip()
+
+
+## Cursor tip for the vehicle order tools: order and vehicle, route length and rough drive time,
+## or why not (check_vehicle_order).
+func _vehicle_tip(tool: String, info: Dictionary) -> void:
+	_tip_labels.tier_row.visible = false
+	_tip_labels.cost_row.visible = false
+	_tip_labels.keys.visible = false
+	var v: Dictionary = info.get("vehicle", {})
+	var key := "TIP_" + tool.to_upper()
+	if tool == "veh_patrol":
+		key = "TIP_VEH_PATROL_2" if bool(info.get("second", false)) else "TIP_VEH_PATROL_1"
+	_tip_labels.name.text = tr(key).format({"name": Catalog.vehicle_name(v)})
+	var valid: bool = info.get("valid", false)
+	_tip_labels.count.text = tr("TIP_DRIVE").format({"m": Settings.fmt_int(roundi(float(info.get("distance", 0.0)))),
+			"s": Settings.fmt_int(maxi(1, roundi(float(info.get("eta", 0.0)))))})
+	_tip_labels.count.add_theme_color_override(&"font_color", T.ACCENT if valid else T.TEXT_MUTED)
+	var reason := str(info.get("reason", ""))
+	_tip_labels.reason.visible = not valid and reason != ""
+	_tip_labels.reason.text = VehicleSection._reason(reason)
 	_tip.visible = true
 	_tip.reset_size()
 	_place_tip()

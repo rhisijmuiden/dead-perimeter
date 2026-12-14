@@ -21,6 +21,9 @@
 //   - detection (step 3e): the 6-MG base with fog of war, 6 motion sensors (4 on the wall), 2 drone
 //     stations (auto-investigate), 2 radar towers, 300 mines outside the ring and an aerostat, vs
 //     5,000 walkers topped up every step (`core_bench 60 detect` runs only this one).
+//   - vehicles (step 3f): the detection base plus a garage on a path, 8 vehicles (2 of each kind)
+//     sortieing round the ring again and again, vs 5,000 walkers (`core_bench 60 vehicles`); then the
+//     routing worst cases: a long route, a walled pocket, and a wall cutting all 8 routes at once.
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -716,6 +719,175 @@ void bench_detect(float seconds, int n = 5000) {
 }
 // BENCH_DETECT_END
 
+// BENCH_VEHICLES_BEGIN (step 3f)
+void bench_vehicles(float seconds, int n = 5000) {
+	Game g;
+	g.new_game(42);
+	const CellPos cp = g.command_post_cell();
+	grass(g, cp.x - 60, cp.y - 60, cp.x + 60, cp.y + 60);
+	g.rebuild_flow();
+	build_base(g);
+	g.complete_research_now("drones");
+	g.complete_research_now("minefields");
+	g.complete_research_now("radar_range");
+	g.complete_research_now("heavy_armour");
+	g.set_auto_repair(false);
+	const int r = 12;
+	const int x0 = cp.x - r, x1 = cp.x + r + 1, y0 = cp.y - r, y1 = cp.y + r + 1;
+	int placed = 0, wanted = 0;
+	auto put = [&](const char *kind, int x, int y) {
+		++wanted;
+		placed += g.place(kind, { x, y }, 0) ? 1 : 0;
+	};
+	put("motion_sensor", x0, cp.y + 4);
+	put("motion_sensor", x1, cp.y - 4);
+	put("motion_sensor", cp.x - 20, cp.y - 20);
+	put("drone_station", cp.x - 7, cp.y + 7);
+	put("radar_tower", cp.x - 9, cp.y - 9);
+	put("pole", cp.x + 8, cp.y + 2);
+	put("pole", cp.x - 8, cp.y + 2);
+	g.place_road({ cp.x + 2, y0 + 1 }, { cp.x + 10, y0 + 1 }, "path");
+	put("garage", cp.x + 3, y0 + 3);
+	put("vehicle_gate", cp.x + 6, y0); // playtest: the APCs and tanks are too wide for the gate
+	int mines = 0;
+	mines += g.place_mines({ x0 - 12, y1 - 9 }, { x0 - 3, y1 + 2 });
+	mines += g.place_mines({ x1 + 3, y1 - 9 }, { x1 + 12, y1 + 2 });
+	g.set_fog_of_war(true);
+	g.ammo = 100000000;
+	g.fuel = 100000.0f;
+	// 8 vehicles outside the gate, 2 of each kind; sorties to points round the ring (NOVEH=1 in the
+	// environment: none, for the baseline of the same layout).
+	std::vector<int> ids;
+	for (int i = 0; i < (std::getenv("NOVEH") ? 0 : 8); ++i) {
+		const Vec2 p = cell_center(cp.x - 8 + i * 2, y0 - 6);
+		ids.push_back(g.debug_spawn_vehicle(static_cast<VehicleKind>(i % 4), p.x, p.y));
+	}
+	const Vec2 c = cell_center(cp.x, cp.y);
+	int orders = 0, accepted = 0;
+	double order_ms = 0.0;
+	auto sortie = [&](int k) {
+		const float a = static_cast<float>(k) * 2.0f * PI / 8.0f + 0.3f * static_cast<float>(orders % 3);
+		const Vec2 t{ c.x + std::cos(a) * 55.0f, c.y + std::sin(a) * 55.0f };
+		const Clock::time_point t0 = Clock::now();
+		accepted += g.order_vehicle(ids[static_cast<size_t>(k)], "sortie", t, {}) ? 1 : 0;
+		order_ms += ms_since(t0);
+		++orders;
+	};
+	for (int k = 0; k < static_cast<int>(ids.size()); ++k) {
+		sortie(k);
+	}
+	g.events.clear();
+	Rng rng(6006u);
+	spawn_ring(g, rng, std::max(0, n - g.horde.alive_count));
+	const int steps = static_cast<int>(seconds * 30.0f);
+	std::vector<double> times;
+	times.reserve(static_cast<size_t>(steps));
+	int lost = 0, shots = 0;
+	for (int s = 0; s < steps && !g.game_over; ++s) {
+		const Clock::time_point t0 = Clock::now();
+		const uint32_t runs0 = g.astar_runs();
+		g.step(1.0f / 30.0f);
+		times.push_back(ms_since(t0));
+		if (std::getenv("VEHDBG") && (times.back() > 3.0 || g.astar_runs() != runs0)) {
+			std::printf("  step %d: %.3f ms, A* %u\n", s, times.back(), g.astar_runs() - runs0);
+		}
+		for (const GameEvent &e : g.events) {
+			lost += e.type == GameEvent::VehicleLost ? 1 : 0;
+		}
+		for (const ShotEvent &sh : g.shots) {
+			shots += sh.source == ShotEvent::Vehicle ? 1 : 0;
+		}
+		g.events.clear();
+		g.shots.clear();
+		spawn_ring(g, rng, n - g.horde.alive_count);
+		repair(g);
+		for (size_t k = 0; k < ids.size(); ++k) {
+			Vehicle *v = g.vehicle_mut(ids[k]);
+			if (!v) {
+				continue;
+			}
+			if (v->alive() && v->hp < 0.5f * v->hp_max) {
+				v->hp = v->hp_max; // keep all 8 in the fight
+			}
+			if (v->alive() && v->order == VehOrder::Return && s % 90 == static_cast<int>(k)) {
+				sortie(static_cast<int>(k)); // back out again
+			}
+		}
+	}
+	double sum = 0.0;
+	for (double t : times) {
+		sum += t;
+	}
+	int alive = 0;
+	for (const Vehicle &v : g.vehicles()) {
+		alive += v.alive() ? 1 : 0;
+	}
+	std::printf("vehicles fog+defences+%d mines+8 vehicles sortieing %d : mean %7.3f  p95 %7.3f  max %7.3f ms | vehicle shots %d, lost %d, "
+				"alive %d, kills %d, placed %d/%d\n",
+			mines, n, sum / static_cast<double>(std::max<size_t>(1, times.size())), percentile(times, 0.95), percentile(times, 1.0), shots, lost, alive,
+			g.zombies_killed, placed, wanted);
+	std::printf("  order_vehicle (A*)            : %8.4f ms (avg of %d orders, %d accepted)\n", order_ms / std::max(1, orders), orders, accepted);
+	if (ids.empty() || g.game_over) {
+		return;
+	}
+	// Routing worst cases: a long route across the map, and a goal that cannot be reached (a walled
+	// pocket: the search used to flood every reachable cell), then a re-plan storm: all 8 vehicles on
+	// long move orders and a wall line laid across their routes in one step.
+	std::vector<int32_t> route;
+	const int W = g.terrain.w, H = g.terrain.h;
+	const int pocket_x = 12, pocket_y = 12;
+	for (int y = pocket_y - 2; y <= pocket_y + 2; ++y) {
+		for (int x = pocket_x - 2; x <= pocket_x + 2; ++x) {
+			if (std::abs(x - pocket_x) == 2 || std::abs(y - pocket_y) == 2) {
+				g.place("wall", { x, y }, 0);
+			}
+		}
+	}
+	g.veh_route(c.x, c.y, (H - 7) * W + (W - 7), -1, route); // warm the grid caches (they follow structure changes)
+	Clock::time_point t0 = Clock::now();
+	const bool far_ok = g.veh_route(c.x, c.y, (H - 6) * W + (W - 6), -1, route);
+	const double far_ms = ms_since(t0);
+	t0 = Clock::now();
+	const bool pocket_ok = g.veh_route(c.x, c.y, pocket_y * W + pocket_x, -1, route);
+	const double pocket_ms = ms_since(t0);
+	std::printf("  A* long route / walled pocket : %8.4f ms (%s) / %8.4f ms (%s)\n", far_ms, far_ok ? "found" : "none", pocket_ms,
+			pocket_ok ? "found" : "none");
+	g.horde.clear();
+	for (size_t k = 0; k < ids.size(); ++k) {
+		const Vec2 t = cell_center(W - 20 - static_cast<int>(k) * 3, H - 20);
+		g.order_vehicle(ids[k], "move", t, {});
+	}
+	for (int s = 0; s < 60; ++s) {
+		g.step(1.0f / 30.0f);
+	}
+	double storm_max = 0.0;
+	uint32_t storm_runs = 0, storm_peak = 0;
+	const CellPos wall_at{ cp.x + 30, cp.y };
+	for (int y = cp.y - 40; y <= std::min(H - 2, cp.y + 100); ++y) {
+		g.place("wall", { wall_at.x + (y - cp.y) / 2, y }, 0);
+	}
+	{
+		// The grid caches rebuild on the first search after a structure change: time that part alone.
+		const int sc = cp.y * W + cp.x + 40;
+		t0 = Clock::now();
+		g.veh_route(cell_center(cp.x + 40, cp.y).x, cell_center(cp.x + 40, cp.y).y, sc + 2, -1, route);
+		std::printf("  grid rebuild + short search   : %8.4f ms\n", ms_since(t0));
+	}
+	for (int s = 0; s < 30; ++s) {
+		const uint32_t r0 = g.astar_runs();
+		t0 = Clock::now();
+		g.step(1.0f / 30.0f);
+		storm_max = std::max(storm_max, ms_since(t0));
+		if (std::getenv("VEHDBG")) {
+			std::printf("  storm step %d: %.3f ms, A* %u\n", s, ms_since(t0), g.astar_runs() - r0);
+		}
+		storm_runs += g.astar_runs() - r0;
+		storm_peak = std::max(storm_peak, g.astar_runs() - r0);
+	}
+	std::printf("  re-plan storm (8 vehicles)    : max step %7.3f ms, %u searches, at most %u in one step\n", storm_max, storm_runs, storm_peak);
+}
+// BENCH_VEHICLES_END
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -728,6 +900,10 @@ int main(int argc, char **argv) {
 	}
 	if (argc > 2 && std::string(argv[2]) == "detect") { // only the step 3e scenario
 		bench_detect(seconds);
+		return 0;
+	}
+	if (argc > 2 && std::string(argv[2]) == "vehicles") { // only the step 3f scenario
+		bench_vehicles(seconds);
 		return 0;
 	}
 	bench_flow();
@@ -746,5 +922,6 @@ int main(int argc, char **argv) {
 	bench_defence(seconds);
 	bench_defence(seconds, 5000, 8, 6);
 	bench_detect(seconds);
+	bench_vehicles(seconds);
 	return 0;
 }

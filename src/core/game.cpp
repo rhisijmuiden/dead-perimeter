@@ -57,6 +57,13 @@ KindInfo kind_info(Kind k) {
 			return { 80, 150.0f, "drone_station", 2, 2 };
 		case Kind::RadarTower:
 			return { 120, 200.0f, "radar_tower", 2, 2 };
+		// Step 3f
+		case Kind::Garage:
+			return { GARAGE_COST, GARAGE_HP, "garage", 3, 4 };
+		case Kind::HeavyHangar:
+			return { HANGAR_COST, HANGAR_HP, "heavy_hangar", 4, 5 };
+		case Kind::VehicleGate: // step 3f playtest: 3 cells along x at rotation 0 (z at 2 / 6)
+			return { VGATE_COST, VGATE_HP_CELL * 3.0f, "vehicle_gate", 3, 1 };
 		default:
 			return { 0, 0.0f, "" };
 	}
@@ -149,6 +156,7 @@ bool blocks_movement(Kind k, const Structure &s) {
 		case Kind::CommandPost:
 			return true;
 		case Kind::Gate:
+		case Kind::VehicleGate:
 			return !(s.gate_open && s.gate_t > 0.9f);
 		// Economy buildings block like walls (attacked when in the way); fields are walked over (trampled).
 		case Kind::Farmhouse:
@@ -163,6 +171,8 @@ bool blocks_movement(Kind k, const Structure &s) {
 		case Kind::Barracks:
 		case Kind::DroneStation: // step 3e
 		case Kind::RadarTower:
+		case Kind::Garage: // step 3f
+		case Kind::HeavyHangar:
 			return true;
 		case Kind::MotionSensor: // a post on open ground is walked past; on a wall it is the wall
 			return s.on_wall;
@@ -176,6 +186,7 @@ bool has_hp_cost(Kind k) {
 	switch (k) {
 		case Kind::Wall:
 		case Kind::Gate:
+		case Kind::VehicleGate:
 		case Kind::MgNest:
 		case Kind::Ciws:
 		case Kind::Farmhouse:
@@ -191,6 +202,8 @@ bool has_hp_cost(Kind k) {
 		case Kind::DroneStation:
 		case Kind::RadarTower:
 		case Kind::MotionSensor:
+		case Kind::Garage:
+		case Kind::HeavyHangar:
 			return true;
 		default:
 			return false;
@@ -260,6 +273,7 @@ void Game::new_game(uint64_t p_seed) {
 	reset_detect(); // step 3e (own RNG stream: nothing above or below shifts)
 	place_command_post();
 	find_supply_entry();
+	reset_vehicles(); // step 3f (own RNG stream); needs the terrain and the post
 	reset_economy();
 	// A few wanderers for the rest of day 1.
 	const int n = rng_.range_i(2, 6);
@@ -368,7 +382,7 @@ int Game::add_structure(Kind k, CellPos c, int rotation) {
 	if (k == Kind::Wall) {
 		s.tier = 1; // build_wall_line sets the tier it builds at
 		s.max_hp = WALL_TIER_HP[1];
-	} else if (k == Kind::Gate && research_done(Research::ReinforcedGates)) {
+	} else if (is_gate(k) && research_done(Research::ReinforcedGates)) {
 		s.max_hp *= REINFORCED_GATE_MULT;
 	}
 	s.hp = s.max_hp;
@@ -401,8 +415,9 @@ int Game::add_structure(Kind k, CellPos c, int rotation) {
 		for (int ox = 0; ox < s.w; ++ox) {
 			const CellPos fc{ c.x + ox, c.y + oy };
 			struct_at[static_cast<size_t>(cell_index(fc))] = idx;
-			if (terrain.clear_trees(fc.x, fc.y)) {
-				++trees_version;
+			const bool was_forest = terrain.at(fc.x, fc.y) == Terrain::Forest;
+			if (terrain.clear_trees(fc.x, fc.y) || was_forest) {
+				++trees_version; // step 3f: the vehicle cost grid keys on this too (forest -> grass)
 			}
 			rubble.erase(std::remove(rubble.begin(), rubble.end(), fc), rubble.end());
 		}
@@ -423,6 +438,7 @@ void Game::remove_structure(int idx, bool destroyed) {
 		}
 	}
 	const CellPos c = s.cell();
+	const int sw = s.w, sh = s.h;
 	if (s.upgrade_to > 0) {
 		upgrade_removed(idx); // drops out of the upgrade queue, refunds the cost difference
 	}
@@ -431,6 +447,7 @@ void Game::remove_structure(int idx, bool destroyed) {
 	}
 	structure_lost_crew(idx, destroyed);
 	soldiers_lost_with(idx, destroyed); // step 3d: soldiers on a destroyed wall cell fall; bed buildings
+	vehicles_building_lost(idx); // step 3f: vehicles in its bays drive out / lose their bay
 	const bool mount = wall_mount(s);
 	s.kind = Kind::None;
 	s.jobs_filled = 0;
@@ -442,8 +459,12 @@ void Game::remove_structure(int idx, bool destroyed) {
 		clamp_to_caps(); // excess is lost
 	}
 	if (destroyed) {
-		if (k == Kind::Wall || k == Kind::Gate || mount) {
-			rubble.push_back(c);
+		if (k == Kind::Wall || is_gate(k) || mount) {
+			for (int oy = 0; oy < sh; ++oy) { // a vehicle gate leaves 3 cells of rubble
+				for (int ox = 0; ox < sw; ++ox) {
+					rubble.push_back(CellPos{ c.x + ox, c.y + oy });
+				}
+			}
 			++walls_breached;
 			GameEvent e;
 			e.type = GameEvent::WallBreached;
@@ -544,7 +565,7 @@ WallPreview Game::preview_wall_line(CellPos from, CellPos to, int tier) const {
 			break;
 		}
 		const Structure *s = structure_at(c);
-		if (s && (s->kind == Kind::Wall || s->kind == Kind::Gate || wall_mount(*s))) {
+		if (s && (s->kind == Kind::Wall || is_gate(s->kind) || wall_mount(*s))) {
 			continue; // already walled: free
 		}
 		p.cells.push_back(c);
@@ -552,6 +573,11 @@ WallPreview Game::preview_wall_line(CellPos from, CellPos to, int tier) const {
 			p.valid = false;
 			if (p.reason.empty()) {
 				p.reason = s ? "ERR_OCCUPIED" : "ERR_NOT_BUILDABLE";
+			}
+		} else if (bay_exit_cell(cell_index(c))) {
+			p.valid = false; // hull fix round: in front of a garage / hangar door
+			if (p.reason.empty()) {
+				p.reason = "ERR_BLOCKS_EXIT";
 			}
 		}
 		p.cost += WALL_TIER_COST[p.tier];
@@ -617,6 +643,32 @@ PlaceCheck Game::can_place(const std::string &kind_name, CellPos cell, int rotat
 			r.reason = "ERR_GATE_NEEDS_WALL";
 			return r;
 		}
+	} else if (k == Kind::VehicleGate) {
+		// Step 3f playtest: `cell` is the middle cell; 3 cells in a straight line (along x at rotation 0 / 4,
+		// along z at 2 / 6), each a wall cell (replaced) or a free buildable cell (roads may stay under it).
+		// Hull fix round: a normal gate cell may be under it too (replaced, refunded like a demolish).
+		const CellPos o = vehicle_gate_origin(cell, rotation);
+		const int ax = (normalize_rotation(rotation) / 2) % 2 == 0 ? 1 : 0;
+		for (int i = 0; i < 3; ++i) {
+			const CellPos c{ o.x + i * ax, o.y + i * (1 - ax) };
+			if (!in_bounds(c)) {
+				r.reason = "ERR_OFF_MAP";
+				return r;
+			}
+			const Structure *s = structure_at(c);
+			if (s) {
+				if (s->kind != Kind::Wall && s->kind != Kind::Gate) {
+					r.reason = "ERR_OCCUPIED";
+					return r;
+				}
+				continue;
+			}
+			const Terrain t = terrain.at(c.x, c.y);
+			if (t == Terrain::Water || t == Terrain::House || mine_at(cell_index(c)) != 0) {
+				r.reason = "ERR_NOT_BUILDABLE";
+				return r;
+			}
+		}
 	} else {
 		int fw = 1, fh = 1;
 		footprint(k, rotation, fw, fh);
@@ -627,6 +679,10 @@ PlaceCheck Game::can_place(const std::string &kind_name, CellPos cell, int rotat
 				for (int ox = 0; ox < fw; ++ox) {
 					if (!cell_buildable({ cell.x + ox, cell.y + oy })) {
 						r.reason = "ERR_FOOTPRINT_BLOCKED";
+						return r;
+					}
+					if (!roads_.empty() && roads_[static_cast<size_t>(cell_index({ cell.x + ox, cell.y + oy }))] != 0) {
+						r.reason = "ERR_ROAD"; // step 3f: nothing but walls and gates on a player road
 						return r;
 					}
 				}
@@ -652,6 +708,51 @@ PlaceCheck Game::can_place(const std::string &kind_name, CellPos cell, int rotat
 				r.reason = "ERR_WALL_TOO_LOW";
 				return r;
 			}
+			if (!s && !roads_.empty() && roads_[static_cast<size_t>(cell_index(cell))] != 0) {
+				r.reason = "ERR_ROAD"; // step 3f: walls (wall line) and gates (on a wall) only
+				return r;
+			}
+		}
+	}
+	{
+		// Hull fix round: the two cells straight in front of an existing garage / hangar bay door stay clear
+		// (only roads go there).
+		int x0 = cell.x, y0 = cell.y, fw = 1, fh = 1;
+		if (k == Kind::VehicleGate) {
+			const CellPos o = vehicle_gate_origin(cell, rotation);
+			const bool along_x = (normalize_rotation(rotation) / 2) % 2 == 0;
+			x0 = o.x;
+			y0 = o.y;
+			fw = along_x ? 3 : 1;
+			fh = along_x ? 1 : 3;
+		} else if (k != Kind::Gate) {
+			footprint(k, rotation, fw, fh);
+		}
+		for (int oy = 0; oy < fh; ++oy) {
+			for (int ox = 0; ox < fw; ++ox) {
+				if (bay_exit_cell(cell_index({ x0 + ox, y0 + oy }))) {
+					r.reason = "ERR_BLOCKS_EXIT";
+					return r;
+				}
+			}
+		}
+	}
+	if ((k == Kind::Garage || k == Kind::HeavyHangar) && !road_access(k, cell, rotation)) {
+		r.reason = "ERR_NO_ROAD_ACCESS"; // step 3f: a road / path / gate in front of the doors
+		return r;
+	}
+	if (k == Kind::Garage || k == Kind::HeavyHangar) {
+		// Step 3f playtest: the doors must really lead out: two drivable cells straight in front of each bay
+		// door, connected to the post or the map edge (a wall one cell away is no exit).
+		Structure tmp;
+		tmp.kind = k;
+		tmp.x = cell.x;
+		tmp.y = cell.y;
+		tmp.rotation = normalize_rotation(rotation);
+		footprint(k, tmp.rotation, tmp.w, tmp.h);
+		if (!vehicle_exit_ok(tmp)) {
+			r.reason = "ERR_NO_EXIT";
+			return r;
 		}
 	}
 	if (k == Kind::RadarTower && radar_towers() >= RADAR_MAX) {
@@ -690,6 +791,30 @@ bool Game::place(const std::string &kind_name, CellPos cell, int rotation) {
 			remove_structure(wi, false);
 		}
 	}
+	if (k == Kind::VehicleGate) {
+		// Step 3f playtest: replaces the wall cells under it (queued upgrades refunded by remove_structure).
+		// A normal gate under it is replaced too and refunded like a demolish (half its cost).
+		const CellPos o = vehicle_gate_origin(cell, rotation);
+		const int ax = (normalize_rotation(rotation) / 2) % 2 == 0 ? 1 : 0;
+		int refund = 0;
+		for (int i = 0; i < 3; ++i) {
+			const int32_t wi = struct_at[static_cast<size_t>(cell_index({ o.x + i * ax, o.y + i * (1 - ax) }))];
+			if (wi >= 0) {
+				if (structures[static_cast<size_t>(wi)].kind == Kind::Gate) {
+					refund += kind_info(Kind::Gate).cost / 2;
+				}
+				remove_structure(wi, false);
+			}
+		}
+		add_materials_capped(refund);
+		Structure &vg = structures[static_cast<size_t>(add_structure(k, o, rotation))];
+		vg.gate_yaw = ax ? yaw_of(1.0f, 0.0f) : yaw_of(0.0f, 1.0f); // the wall line runs along the gate
+		if (!clock.is_night()) {
+			construction_ = 1.0f;
+		}
+		ensure_jobs();
+		return true;
+	}
 	const int idx = add_structure(k, cell, rotation);
 	Structure &s = structures[static_cast<size_t>(idx)];
 	if ((k == Kind::MgNest || k == Kind::Ciws || k == Kind::MotionSensor) && wall_hp >= 0.0f) {
@@ -706,7 +831,7 @@ bool Game::place(const std::string &kind_name, CellPos cell, int rotation) {
 		// Gate runs along the wall: look at neighbouring wall cells.
 		auto wall = [&](int ox, int oy) {
 			const Structure *n = structure_at({ cell.x + ox, cell.y + oy });
-			return n && (n->kind == Kind::Wall || n->kind == Kind::Gate || wall_mount(*n));
+			return n && (n->kind == Kind::Wall || is_gate(n->kind) || wall_mount(*n));
 		};
 		if (wall(-1, 0) || wall(1, 0)) {
 			s.gate_yaw = yaw_of(1.0f, 0.0f);
@@ -725,6 +850,10 @@ bool Game::place(const std::string &kind_name, CellPos cell, int rotation) {
 	}
 	ensure_jobs();
 	return true;
+}
+
+CellPos Game::vehicle_gate_origin(CellPos middle, int rotation) {
+	return (normalize_rotation(rotation) / 2) % 2 == 0 ? CellPos{ middle.x - 1, middle.y } : CellPos{ middle.x, middle.y - 1 };
 }
 
 bool Game::demolish(CellPos cell) {
@@ -756,7 +885,7 @@ bool Game::toggle_gate(CellPos cell) {
 		return false;
 	}
 	const int32_t i = struct_at[static_cast<size_t>(cell_index(cell))];
-	if (i < 0 || structures[static_cast<size_t>(i)].kind != Kind::Gate) {
+	if (i < 0 || !is_gate(structures[static_cast<size_t>(i)].kind)) {
 		return false;
 	}
 	Structure &s = structures[static_cast<size_t>(i)];
@@ -801,6 +930,7 @@ bool Game::is_blocked(int cell) const {
 }
 
 void Game::rebuild_flow() {
+	invalidate_vehicle_grid(); // step 3f: callers (tests, dev tools) may have edited the terrain
 	const size_t n = static_cast<size_t>(terrain.w * terrain.h);
 	flow_cost_.resize(n);
 	flow_diag_.resize(n);
@@ -827,6 +957,7 @@ void Game::rebuild_flow() {
 					d = 1;
 					break;
 				case Kind::Gate:
+				case Kind::VehicleGate:
 					if (blocks_movement(s.kind, s)) {
 						c = wall_cost(s);
 						d = 1;
@@ -884,8 +1015,9 @@ void Game::rebuild_power_nodes() {
 			n.source_active = true;
 		} else if (s.kind == Kind::Pole) {
 			n.role = PowerRole::Pole;
-		} else if (s.kind == Kind::MgNest || s.kind == Kind::Gate || s.kind == Kind::WaterPump || s.kind == Kind::Barracks || s.kind == Kind::Ciws ||
-				s.kind == Kind::MotionSensor || s.kind == Kind::DroneStation || s.kind == Kind::RadarTower) {
+		} else if (s.kind == Kind::MgNest || is_gate(s.kind) || s.kind == Kind::WaterPump || s.kind == Kind::Barracks || s.kind == Kind::Ciws ||
+				s.kind == Kind::MotionSensor || s.kind == Kind::DroneStation || s.kind == Kind::RadarTower || s.kind == Kind::Garage ||
+				s.kind == Kind::HeavyHangar) {
 			n.role = PowerRole::Consumer;
 		} else {
 			continue;
@@ -939,6 +1071,7 @@ void Game::update_power(float game_hours) {
 			case Kind::Ciws:
 				return s.mode != TurretMode::Hold ? CIWS_KW : 0.0f;
 			case Kind::Gate:
+			case Kind::VehicleGate:
 				return GATE_MOTOR_KW;
 			case Kind::WaterPump:
 				return s.jobs_filled > 0 ? WATER_PUMP_KW : 0.0f; // only draws while staffed
@@ -951,6 +1084,10 @@ void Game::update_power(float game_hours) {
 				return (s.drone.state == DroneMode::Charging || (s.drone.state == DroneMode::Docked && s.drone.battery < 1.0f)) ? DRONE_STATION_KW : 0.0f;
 			case Kind::RadarTower:
 				return RADAR_KW;
+			case Kind::Garage: // step 3f
+				return GARAGE_KW;
+			case Kind::HeavyHangar:
+				return HANGAR_KW;
 			default:
 				return 0.0f;
 		}
@@ -995,8 +1132,9 @@ void Game::update_power(float game_hours) {
 	// Serve consumers.
 	float unmet = 0.0f;
 	for (Structure &s : structures) {
-		if (s.kind != Kind::MgNest && s.kind != Kind::Gate && s.kind != Kind::WaterPump && s.kind != Kind::Barracks && s.kind != Kind::Ciws &&
-				s.kind != Kind::MotionSensor && s.kind != Kind::DroneStation && s.kind != Kind::RadarTower) {
+		if (s.kind != Kind::MgNest && !is_gate(s.kind) && s.kind != Kind::WaterPump && s.kind != Kind::Barracks && s.kind != Kind::Ciws &&
+				s.kind != Kind::MotionSensor && s.kind != Kind::DroneStation && s.kind != Kind::RadarTower && s.kind != Kind::Garage &&
+				s.kind != Kind::HeavyHangar) {
 			continue;
 		}
 		const float need = need_of(s);
@@ -1367,6 +1505,12 @@ void Game::update_horde(float dt) {
 	if (supply_.phase > 0) {
 		attractors_.push_back(Vec2{ supply_.x, supply_.y });
 	}
+	// Step 3f: vehicles with their headlights on at night, and vehicles firing.
+	for (const Vehicle &v : vehicles_) {
+		if (v.alive() && !v.in_bay && ((night && v.lights) || v.firing > 0.05f)) {
+			attractors_.push_back(Vec2{ v.x, v.y });
+		}
+	}
 	// Step 3e: a mine blast draws walkers for a few seconds.
 	for (const MineBlast &b : blasts_) {
 		if (b.t < MINE_LURE_S) {
@@ -1500,15 +1644,27 @@ void Game::update_gates(float dt) {
 		gate_scan_timer_ = 0.5f;
 	}
 	for (Structure &s : structures) {
-		if (s.kind != Kind::Gate) {
+		if (!is_gate(s.kind)) {
 			continue;
 		}
-		if (scan && gate_auto_ && s.powered && s.gate_open) {
-			const Vec2 p = cell_center(s.x, s.y);
+		if (s.veh_hold > 0.0f) {
+			// Step 3f: a vehicle passes: held open (no auto-close); closed again after it if it was shut.
+			s.veh_hold -= dt;
+			s.gate_open = true;
+			if (s.veh_hold <= 0.0f) {
+				s.veh_hold = 0.0f;
+				if (s.veh_opened) {
+					s.gate_open = false;
+					s.veh_opened = false;
+				}
+			}
+		} else if (scan && gate_auto_ && s.powered && s.gate_open) {
+			const Vec2 p = s.center();
+			const float rad = GATE_AUTO_RADIUS + (s.kind == Kind::VehicleGate ? CELL : 0.0f); // 3 cells wide
 			bool near = false;
-			horde.query(p.x, p.y, GATE_AUTO_RADIUS, [&](int j) {
+			horde.query(p.x, p.y, rad, [&](int j) {
 				const float dx = horde.x[static_cast<size_t>(j)] - p.x, dy = horde.y[static_cast<size_t>(j)] - p.y;
-				if (dx * dx + dy * dy < GATE_AUTO_RADIUS * GATE_AUTO_RADIUS) {
+				if (dx * dx + dy * dy < rad * rad) {
 					near = true;
 				}
 			});
@@ -1691,7 +1847,7 @@ void Game::on_dusk() {
 	last_breaches_ = 0;
 	if (gate_auto_) {
 		for (Structure &s : structures) {
-			if (s.kind == Kind::Gate && s.powered && s.gate_open) {
+			if (is_gate(s.kind) && s.powered && s.gate_open) {
 				s.gate_open = false;
 				flow_dirty_ = true;
 			}
@@ -1736,7 +1892,9 @@ void Game::step(float dt) {
 	// day/night cycle): for a huge dt, `dt -= s` stops changing dt in float and would never end.
 	const float max_dt = 1.0f / 30.0f;
 	for (int k = 0; k < MAX_STEP_SUBSTEPS && dt > 0.0f && !game_over; ++k) {
-		const float s = std::min(dt, max_dt);
+		// Step 3f playtest: a remainder under 1 % of a substep joins this one. dt = 0.2 used to end in a
+		// ~1e-8 s substep (float rounding), which vehicles read as standing still.
+		const float s = dt < max_dt * 1.01f ? dt : max_dt;
 		substep(s);
 		dt -= s;
 	}
@@ -1872,6 +2030,10 @@ void Game::substep(float dt) {
 		add_kills(r.kills);
 	}
 	update_soldiers(dt); // step 3d: squads fire and walkers bite soldiers on the ground
+	update_vehicles(dt, game_hours); // step 3f: vehicles drive, fire, get bitten, crush, burn fuel
+	if (game_over) {
+		return;
+	}
 	update_detect(dt); // step 3e: fog of war, sensors, drones, radar, mines, aerostat, roaming horde
 	if (game_over) {
 		return;
@@ -1889,12 +2051,13 @@ void Game::substep(float dt) {
 	// Noise.
 	construction_ = std::max(0.0f, construction_ - dt / 15.0f);
 	// Same sum, in the same order, as over noise_sources(), without building the list every substep.
-	float gen, mg, wind, heli, build, rifles, ciws, drones, mines;
+	float gen, mg, wind, heli, build, rifles, ciws, drones, mines, vehs, tank_gun;
 	noise_parts(gen, mg, wind, heli, build);
 	noise_parts_3d(rifles, ciws);
 	noise_parts_3e(drones, mines);
+	noise_parts_3f(vehs, tank_gun);
 	float target = 0.0f;
-	for (const float a : { gen, mg, wind, heli, build, rifles, ciws, drones, mines }) {
+	for (const float a : { gen, mg, wind, heli, build, rifles, ciws, drones, mines, vehs, tank_gun }) {
 		if (a > 0.0f) {
 			target += a;
 		}
@@ -1951,6 +2114,14 @@ std::vector<NoiseSourceInfo> Game::noise_sources() const {
 	}
 	if (mines > 0.0f) {
 		out.push_back({ "mines", mines });
+	}
+	float vehs, tank_gun;
+	noise_parts_3f(vehs, tank_gun);
+	if (vehs > 0.0f) {
+		out.push_back({ "vehicles", vehs });
+	}
+	if (tank_gun > 0.0f) {
+		out.push_back({ "tank_gun", tank_gun });
 	}
 	return out;
 }

@@ -860,3 +860,192 @@ CONFIRM_STAY,Keep playing,Verder spelen
 CONFIRM_CANCEL,Cancel,Annuleren
 DRONE_RECALLED,recalled,teruggeroepen
 SEL_DRONE_RECALLED_NOTE,Recalled: waits on the pad for a full charge and a new alert. Send it to fly now.,Teruggeroepen: wacht op het platform tot de accu vol is en er een nieuw alarm komt. Stuur hem uit om nu te vliegen.
+_BLOCK_STEP_3F_CORE,Step 3f core reason codes (JuniorPiet) start here,Stap 3f core-redencodes (JuniorPiet) beginnen hier
+ERR_ROAD,There is a road here. Remove the road first or build somewhere else.,Hier ligt een weg. Haal eerst de weg weg of bouw ergens anders.
+ERR_NO_ROAD_ACCESS,"The doors need a road, path or gate within 2 cells.","De deuren hebben een weg, pad of poort binnen 2 vakken nodig."
+ERR_NO_GATE,Vehicles need a gate in the wall to drive in.,Voertuigen hebben een poort in de muur nodig om binnen te rijden.
+ERR_NO_BAY_TYPE,A tank needs a heavy hangar.,Een tank heeft een zware hangar nodig.
+ERR_NO_FUEL,No fuel left for the vehicles.,Geen brandstof meer voor de voertuigen.
+ERR_NOT_APC,Only an APC can carry a squad.,Alleen een pantserwagen kan een groep meenemen.
+ERR_SQUAD_FAR,That squad is too far from the APC.,Die groep is te ver van de pantserwagen.
+ERR_FULL,The APC already carries a squad.,De pantserwagen heeft al een groep aan boord.
+ERR_EMPTY,There is no squad aboard.,Er is geen groep aan boord.
+ERR_INBOUND,The vehicle is still on its way in.,Het voertuig is nog onderweg.
+ERR_DESTROYED,The vehicle is destroyed.,Het voertuig is vernietigd.
+ERR_UNKNOWN_VEHICLE,That vehicle no longer exists.,Dat voertuig bestaat niet meer.
+ERR_ABOARD,That squad is aboard an APC. Unload it first.,Die groep zit in een pantserwagen. Laat ze eerst uitstappen.
+ERR_NO_ROUTE,"No route for vehicles: walls, water, steep slopes or minefields are in the way.","Geen route voor voertuigen: muren, water, steile hellingen of mijnenvelden zitten in de weg."
+ERR_NO_EXIT,"Vehicles cannot drive out: keep two free cells in front of the doors, with a way to the post or the map edge.","Voertuigen kunnen er niet uit: houd twee vakken vrij voor de deuren, met een weg naar de post of de kaartrand."
+ERR_GATE_TOO_NARROW,The gate is too narrow for this vehicle. Build a vehicle gate (3 cells wide).,De poort is te smal voor dit voertuig. Bouw een voertuigpoort (3 vakken breed).
+ERR_STEEP,Too steep for a road: vehicles cannot drive here.,Te steil voor een weg: voertuigen kunnen hier niet rijden.
+ERR_BLOCKS_EXIT,"This would block a garage or hangar door: keep the two cells in front of the doors clear (roads are fine).","Dit blokkeert de deur van een garage of hangar: houd de twee vakken voor de deuren vrij (wegen mogen wel)."
+_BLOCK_STEP_3F_UI,Step 3f UI strings (DesignPiet) start here,Stap 3f UI-teksten (DesignPiet) beginnen hier
+CAT_ROADS,Roads,Wegen
+TOOL_PATH,Gravel path,Grindpad
+TOOL_ROAD,Road,Weg
+TOOL_ROAD_REMOVE,Remove road,Weg weghalen
+STRUCT_GARAGE,Garage,Garage
+STRUCT_HEAVY_HANGAR,Heavy hangar,Zware hangar
+HINT_PATH,Drag a line. 1 material a cell. Vehicles drive 1.3× faster on it.,Sleep een lijn. 1 materiaal per vak. Voertuigen rijden er 1.3× sneller.
+HINT_ROAD,Drag a line. 3 materials a cell (a path costs the difference). Vehicles drive 1.7× faster.,Sleep een lijn. 3 materialen per vak (een pad kost het verschil). Voertuigen rijden 1.7× sneller.
+HINT_ROAD_REMOVE,Drag over roads and paths to take them up. Gates stay.,Sleep over wegen en paden om ze weg te halen. Poorten blijven.
+HINT_GARAGE,"3×4. Two bays for light and medium vehicles; repairs them. Needs a road, path or gate at the door. 1 kW.","3×4. Twee plekken voor lichte en middelzware voertuigen; repareert ze. Heeft een weg, pad of poort bij de deur nodig. 1 kW."
+HINT_HEAVY_HANGAR,"4×5. Two large bays, fits the tank. Needs a road, path or gate at the door. 2 kW.","4×5. Twee grote plekken, past een tank in. Heeft een weg, pad of poort bij de deur nodig. 2 kW."
+SEL_NOTE_GARAGE,Vehicles in a bay are repaired (2 % a minute) and burn no fuel. 1 material per 5 %.,Voertuigen in een plek worden gerepareerd (2 % per minuut) en verbruiken geen brandstof. 1 materiaal per 5 %.
+SEL_NOTE_HEAVY_HANGAR,Vehicles in a bay are repaired (2 % a minute) and burn no fuel. 1 material per 5 %.,Voertuigen in een plek worden gerepareerd (2 % per minuut) en verbruiken geen brandstof. 1 materiaal per 5 %.
+HUD_ROAD_FREE,Free,Gratis
+TIP_ROAD_CELLS_SKIP,"{n} cells, {skip} skipped","{n} vakken, {skip} overgeslagen"
+TIP_ROAD_ACCESS_OK,road at the door,weg bij de deur
+TIP_ROAD_ACCESS_NONE,no road at the door,geen weg bij de deur
+ROAD_ERR_NOTHING,No road or path here.,Hier ligt geen weg of pad.
+TOAST_ROAD_LAID,Road laid: {n} cells for {cost} materials.,Weg aangelegd: {n} vakken voor {cost} materialen.
+TOAST_PATH_LAID,Path laid: {n} cells for {cost} materials.,Pad aangelegd: {n} vakken voor {cost} materialen.
+TOAST_ROAD_REMOVED,{n} road cells taken up.,{n} wegvakken weggehaald.
+RESEARCH_MOTOR_POOL,Motor pool,Wagenpark
+RESEARCH_MOTOR_POOL_DESC,"Mechanics and a garage. High Command can then send a patrol 4×4, an MRAP and an APC by road.","Monteurs en een garage. Het opperbevel kan dan een patrouille-4×4, een MRAP en een pantserwagen over de weg sturen."
+RESEARCH_PAVED_ROADS,Paved roads,Verharde wegen
+RESEARCH_PAVED_ROADS_DESC,Asphalt instead of gravel: vehicles drive 1.7× faster on it.,Asfalt in plaats van grind: voertuigen rijden er 1.7× sneller.
+RESEARCH_HEAVY_ARMOUR,Heavy armour,Zwaar pantser
+RESEARCH_HEAVY_ARMOUR_DESC,A heavy hangar and a main battle tank. The tank crushes walkers and its gun clears crowds.,Een zware hangar en een gevechtstank. De tank verplettert lopers en zijn kanon ruimt groepen op.
+CMD_TAB_TROOPS,Troops,Troepen
+CMD_TAB_VEHICLES,Vehicles,Voertuigen
+CMD_TAB_TROOPS_N,Troops ({n}),Troepen ({n})
+CMD_TAB_VEHICLES_N,Vehicles ({n}),Voertuigen ({n})
+VEH_PATROL_4X4,Patrol 4×4,Patrouille-4×4
+VEH_MRAP,MRAP,MRAP
+VEH_APC,Wheeled APC,Pantserwagen
+VEH_MBT,Main battle tank,Gevechtstank
+VEH_NAME_PATROL_4X4,Patrol {n},Patrouille {n}
+VEH_NAME_MRAP,MRAP {n},MRAP {n}
+VEH_NAME_APC,APC {n},Pantserwagen {n}
+VEH_NAME_MBT,Tank {n},Tank {n}
+VEH_WEAPON_HMG,.50 cal machine gun,.50-mitrailleur
+VEH_WEAPON_RWS,remote .50 cal,op afstand bediende .50
+VEH_WEAPON_30MM,30 mm autocannon,30mm-snelvuurkanon
+VEH_WEAPON_120MM,120 mm gun and coax MG,120mm-kanon en coax-mitrailleur
+VEH_REQUISITIONS,Vehicles,Voertuigen
+VEH_REQUISITIONS_SUB,By road convoy,Per konvooi over de weg
+VEH_BAY_M,Garage bay,Garageplek
+VEH_BAY_L,Hangar bay,Hangarplek
+VEH_CARD_TIP,"Armour {armour} %, {weapon}. Crew of {crew} sleep in your beds.","Pantser {armour} %, {weapon}. {crew} bemanningsleden slapen in je bedden."
+VEH_REQUEST_TIP,Request a {name} for {cost} CP. Crew of {n}. It drives in from the map edge.,Vraag een {name} aan voor {cost} CP. {n} bemanningsleden. Rijdt binnen vanaf de kaartrand.
+VEH_WHY_BEDS,"Crew of {n} needs beds, {free} free. Build barracks or tents.","{n} bemanningsleden hebben bedden nodig, {free} vrij. Bouw barakken of tenten."
+VEH_BUILD_GATE,Build gate,Bouw poort
+VEH_BUILD_HANGAR,Build hangar,Bouw hangar
+TOAST_VEH_REQUISITIONED,{name} requested. {n} CP paid. The convoy is on its way.,{name} aangevraagd. {n} CP betaald. Het konvooi is onderweg.
+VEH_CONVOY,Convoy on the road,Konvooi onderweg
+VEH_CONVOY_QUEUE,{n}/{max} in the queue,{n}/{max} in de wachtrij
+VEH_ETA,~{s} s,~{s} s
+VEH_ETA_SOON,arriving,komt aan
+VEH_ETA_WAITING,waiting,wacht
+VEH_CONVOY_NOTE,Shares the queue with the helicopter but drives at the same time. Keep a gate open.,Deelt de wachtrij met de helikopter maar rijdt tegelijk. Houd een poort open.
+VEH_SHOW_CONVOY_TIP,Show on the map,Toon op de kaart
+VEH_LIST,Vehicles,Voertuigen
+VEH_RIGHT_CLICK,Right-click ground: move,Rechtsklik grond: rijden
+VEH_NONE,"No vehicles yet. Research the motor pool, then request one above.","Nog geen voertuigen. Onderzoek het wagenpark en vraag er dan hierboven een aan."
+VEH_NO_FUEL,No fuel,Geen brandstof
+VEH_NO_AMMO,No ammo,Geen munitie
+VEH_LIGHTS_ON,Lights on,Lichten aan
+VEH_LIGHTS_OFF,Lights off,Lichten uit
+VEH_LIGHTS_ON_TIP,"Headlights on: full speed and 45 m sight at night, but the dead see the light.","Koplampen aan: volle snelheid en 45 m zicht 's nachts, maar de doden zien het licht."
+VEH_LIGHTS_OFF_TIP,Blackout drive: dark and quiet. Slower off-road at night (×0.7).,Rijden zonder licht: donker en stil. 's Nachts langzamer in het terrein (×0.7).
+VEH_ROW_TIP,Crew: {crew},Bemanning: {crew}
+VEH_ABOARD,Aboard: {name},Aan boord: {name}
+VEH_ABOARD_NONE,No squad aboard (room for 1),Geen groep aan boord (plek voor 1)
+VEH_SQUAD_N,Squad {n},Groep {n}
+VSTATE_PARKED,Parked,Geparkeerd
+VSTATE_DRIVING,Driving,Rijdt
+VSTATE_ENGAGING,Engaging,In gevecht
+VSTATE_LOADING,Loading,Laadt
+VSTATE_DESTROYED,Destroyed,Vernietigd
+VSTATE_INBOUND,On the road,Onderweg
+VORDER_MOVE,Move,Rijden
+VORDER_PATROL,Patrol,Patrouille
+VORDER_SORTIE,Sortie,Uitval
+VORDER_GUARD,Guard,Bewaken
+VORDER_RETURN,Return,Terug
+VORDER_LOAD,Load squad,Inladen
+VORDER_UNLOAD,Unload,Uitladen
+VORDER_TEXT_MOVE,"Driving to {m} m {dir}","Rijdt naar {m} m {dir}"
+VORDER_TEXT_MOVE_DONE,"Holding {m} m {dir}","Houdt stand {m} m {dir}"
+VORDER_TEXT_PATROL,Patrolling between two points,Patrouilleert tussen twee punten
+VORDER_TEXT_SORTIE,"Sortie {m} m {dir}","Uitval {m} m {dir}"
+VORDER_TEXT_GUARD,"Guarding {m} m {dir}","Bewaakt {m} m {dir}"
+VORDER_TEXT_LOAD,Taking a squad aboard,Neemt een groep aan boord
+VORDER_TEXT_UNLOAD,Unloading the squad,Laadt de groep uit
+VORDER_TEXT_INBOUND,Driving in with the convoy,Rijdt binnen met het konvooi
+VORDER_TEXT_PARKED,Parked,Geparkeerd
+VORDER_TEXT_RETURN,Returning to its bay,Rijdt terug naar zijn plek
+TOOL_VEH_MOVE,Move,Rijden
+TOOL_VEH_PATROL,Patrol,Patrouille
+TOOL_VEH_SORTIE,Sortie,Uitval
+TOOL_VEH_GUARD,Guard,Bewaken
+HINT_VEH_MOVE,Click the ground to drive there and hold. Right-click cancels.,Klik op de grond om erheen te rijden en te blijven. Rechtsklik annuleert.
+HINT_VEH_PATROL,Click two points: the vehicle drives between them.,Klik twee punten: het voertuig rijdt ertussen heen en weer.
+HINT_VEH_SORTIE,"Click a spot: it drives there, fights until it is quiet for 20 s, then comes back.","Klik een plek: het rijdt erheen, vecht tot het 20 s stil is en komt dan terug."
+HINT_VEH_GUARD,Click a spot to hold within 15 m and face threats.,Klik een plek om binnen 15 m stand te houden en naar dreiging te draaien.
+VEH_HINT_PICK,Pick an order. Right-click the ground to move there.,Kies een bevel. Rechtsklik op de grond om erheen te rijden.
+VEH_HINT_MOVE,Click the ground to drive there.,Klik op de grond om erheen te rijden.
+VEH_HINT_PATROL_1,Click the first patrol point.,Klik het eerste patrouillepunt.
+VEH_HINT_PATROL_2,Click the second patrol point.,Klik het tweede patrouillepunt.
+VEH_HINT_SORTIE,"Click where to fight. It comes back by itself when it is quiet, or low on fuel or ammo.","Klik waar het moet vechten. Het komt vanzelf terug als het stil is, of bij weinig brandstof of munitie."
+VEH_HINT_GUARD,Click the spot to guard (15 m).,Klik de plek om te bewaken (15 m).
+VEH_HINT_INBOUND,Still with the convoy. Orders once it has arrived.,Nog bij het konvooi. Bevelen zodra het er is.
+VEH_HINT_LOAD,Pick a squad within 60 m. It walks to the APC and boards.,Kies een groep binnen 60 m. Die loopt naar de pantserwagen en stapt in.
+VEH_HINT_NO_FUEL,Out of fuel: it can only limp back to its bay (30 % speed).,Brandstof op: het kan alleen terugsukkelen naar zijn plek (30 % snelheid).
+VEH_HINT_BLACKOUT,"Driving blacked out: quiet, but slower off-road at night.","Rijdt zonder licht: stil, maar 's nachts langzamer in het terrein."
+VEH_PICK_ROW,{name} · {m} m,{name} · {m} m
+VEH_PICK_NO_SQUADS,No squads. Request one on the Troops tab.,Geen groepen. Vraag er een aan op het tabblad Troepen.
+VEH_ERR_NONE,No vehicle selected.,Geen voertuig gekozen.
+VEH_ERR_INBOUND,Still with the convoy.,Nog bij het konvooi.
+VEH_ERR_UNREACHABLE,No way to drive there.,Daar kan het niet heen rijden.
+TOAST_PATROL_FIRST,First point set. Click the second.,Eerste punt gezet. Klik het tweede.
+TOAST_VORDER_MOVE,{name} is on its way.,{name} is onderweg.
+TOAST_VORDER_PATROL,{name} starts its patrol.,{name} begint aan de patrouille.
+TOAST_VORDER_SORTIE,{name} sorties.,{name} doet een uitval.
+TOAST_VORDER_GUARD,{name} guards that spot.,{name} bewaakt die plek.
+TOAST_VORDER_RETURN,{name} returns to its bay.,{name} keert terug naar zijn plek.
+TOAST_VORDER_LOAD,{squad} boards {name}.,{squad} stapt in {name}.
+TOAST_VORDER_UNLOAD,{name} unloads its squad.,{name} laadt de groep uit.
+TOAST_LIGHTS_ON,{name}: lights on.,{name}: lichten aan.
+TOAST_LIGHTS_OFF,{name}: lights off.,{name}: lichten uit.
+TOAST_VEH_IN_POSITION,{name} is in position.,{name} is op positie.
+TIP_VEH_MOVE,Drive {name} here,{name} hierheen rijden
+TIP_VEH_PATROL_1,{name}: first patrol point,{name}: eerste patrouillepunt
+TIP_VEH_PATROL_2,{name}: second patrol point,{name}: tweede patrouillepunt
+TIP_VEH_SORTIE,{name}: sortie here,{name}: uitval hierheen
+TIP_VEH_GUARD,{name}: guard here,{name}: hier bewaken
+TIP_DRIVE,{m} m · ~{s} s,{m} m · ~{s} s
+SEL_BAYS,Bays,Plekken
+SEL_BAY_N,Bay {n} · {size},Plek {n} · {size}
+SEL_BAY_EMPTY,Empty,Leeg
+SEL_BAY_FITS_M,Fits light and medium vehicles.,Past lichte en middelzware voertuigen.
+SEL_BAY_FITS_L,"Fits every vehicle, the tank too.","Past elk voertuig, ook de tank."
+SEL_BAY_READY,Repaired and ready.,Gerepareerd en klaar.
+SEL_BAY_REPAIRING,Repairing · ready in ~{m} min,Wordt gerepareerd · klaar over ~{m} min
+SEL_BAY_NO_POWER,No power: repairs stopped.,Geen stroom: reparatie ligt stil.
+SEL_BAY_SELECT_TIP,Select this vehicle,Kies dit voertuig
+SEL_APRON,"On the apron (no free bay, slowly wears): {list}","Op het platform (geen vrije plek, slijt langzaam): {list}"
+SEL_BAY_NOTE,Vehicles park here when they return.,Voertuigen parkeren hier als ze terugkeren.
+ALERT_CONVOY_TITLE,{name} on the road,{name} onderweg
+ALERT_CONVOY_BODY,The convoy arrives in about {s} s. Keep a gate open.,Het konvooi komt over ongeveer {s} s aan. Houd een poort open.
+ALERT_VEH_ARRIVED_TITLE,{name} has arrived,{name} is aangekomen
+ALERT_VEH_ARRIVED_BODY,Crew of {n} reporting. Give it an order.,{n} bemanningsleden melden zich. Geef een bevel.
+ALERT_VEH_LOST_TITLE,{name} destroyed,{name} vernietigd
+ALERT_VEH_LOST_BODY,The crew of {n} did not make it.,De {n} bemanningsleden hebben het niet overleefd.
+ALERT_VEH_LOST_BODY_NOCREW,The wreck burns for a minute.,Het wrak brandt nog een minuut.
+ALERT_SORTIE_DONE_TITLE,{name}: sortie finished,{name}: uitval klaar
+ALERT_SORTIE_DONE_BODY,All quiet. Back in its bay and ready.,Alles stil. Weer terug op zijn plek en klaar.
+ALERT_VEH_NO_FUEL_TITLE,{name} is out of fuel,{name} heeft geen brandstof
+ALERT_VEH_NO_FUEL_BODY,"Stalled {m} m {dir} of the base. Get fuel, or order it back (30 % speed).","Staat stil {m} m {dir} van de basis. Haal brandstof of stuur het terug (30 % snelheid)."
+NOISE_SRC_VEHICLES,Vehicles,Voertuigen
+NOISE_SRC_TANK_GUN,Tank gun,Tankkanon
+VEH_ENGINE_OFF,engine off,motor uit
+VEH_ENGINE_OFF_TIP,"Silent watch: the engine is off while it holds with no target. No engine noise and no idle fuel; it starts again on the next order or when walkers come in range.","Stille wacht: de motor staat uit zolang het voertuig zonder doel stilstaat. Geen motorgeluid en geen stationair brandstofverbruik; hij start weer bij het volgende bevel of als er lopers binnen bereik komen."
+SEL_BAY_OUT,Out on duty · the bay stays reserved.,Op pad · de plek blijft gereserveerd.
+STRUCT_VEHICLE_GATE,Vehicle gate,Voertuigpoort
+HINT_VEHICLE_GATE,"Click the middle of three cells in a wall line (wall or open ground): they become a 6 m gate. APCs and tanks need it. R turns it.","Klik het middelste van drie vakken in een muurlijn (muur of open grond): ze worden een poort van 6 m. Pantserwagens en tanks hebben hem nodig. R draait hem."
+SEL_NOTE_VEHICLE_GATE,"6 m wide: every vehicle fits, the tank too. The motor opens it for your vehicles when powered. G works it by hand.","6 m breed: elk voertuig past erdoor, ook de tank. Met stroom opent de motor hem voor je voertuigen. Met G bedien je hem met de hand."
+VEH_BUILD_VEHICLE_GATE,Build vehicle gate,Bouw voertuigpoort
+VEH_GATE_ANY_TIP,Fits through any gate.,Past door elke poort.
+VEH_GATE_WIDE_TIP,Too wide for a gate: needs a vehicle gate (6 m).,Te breed voor een poort: heeft een voertuigpoort (6 m) nodig.
