@@ -54,6 +54,7 @@ func _run() -> void:
 	_research(w)
 	_hq(w)
 	_defence(w)
+	_detection(w)
 	_signals.clear()
 	_destroyed.clear()
 	w.new_game(1234)
@@ -336,7 +337,7 @@ func _research(w: Node3D) -> void:
 	_check(st["rp"] == 20.0 and st["cp"] == 20.0 and st["best_wall_tier"] == 1, "3b start state %s" % st)
 	_check(st["job_priority"] == PackedStringArray(["defence", "water", "food", "research", "repair"]), "default priority %s" % st["job_priority"])
 	var tree: Array = w.get_research_tree()
-	_check(tree.size() == 20 and tree[0]["id"] == "wall_t2" and tree[1]["requires"] == PackedStringArray(["wall_t2"]), "research tree %s" % [tree.slice(0, 2)])
+	_check(tree.size() == 26 and tree[0]["id"] == "wall_t2" and tree[1]["requires"] == PackedStringArray(["wall_t2"]), "research tree %s" % [tree.slice(0, 2)])
 	_check(w.get_wall_tiers().size() == 7, "wall tiers")
 	var t2: Dictionary = w.preview_wall_line(cp + Vector2i(-6, 8), cp + Vector2i(6, 8), 2)
 	_check(not t2["valid"] and t2["reason"] == "ERR_NOT_RESEARCHED", "tier 2 locked %s" % t2)
@@ -497,7 +498,7 @@ func _defence(w: Node3D) -> void:
 	for k in STATE_KEYS_3D:
 		_check(st.has(k), "get_state() has %s" % k)
 	var reqs: Array = w.get_requisitions()
-	_check(reqs.size() == 2 and reqs[0]["id"] == "rifle_squad" and reqs[0]["reason"] == "ERR_NO_BEDS", "requisitions at start %s" % [reqs])
+	_check(reqs.size() == 3 and reqs[2]["id"] == "aerostat" and reqs[0]["id"] == "rifle_squad" and reqs[0]["reason"] == "ERR_NO_BEDS", "requisitions at start %s" % [reqs])
 	_check(reqs[1]["reason"] == "ERR_NOT_RESEARCHED" and reqs[1].get("requires", "") == "sniper_training", "sniper team locked %s" % [reqs[1]])
 	w.debug_add_materials(20000)
 	w.debug_complete_research("barracks")
@@ -573,6 +574,94 @@ func _defence(w: Node3D) -> void:
 	_check(spun > 0.0, "ciws spun up")
 	_check(st["ammo"] < ammo0, "rounds fired (ciws / rifles)")
 	print("defence signals: ", ds)
+
+
+# ---------------------------------------------------------------- part 5: detection (step 3e)
+
+const STATE_KEYS_3E := ["fog_of_war", "seen_walkers", "contacts", "drones", "aerostat", "mines_armed", "mines_spent", "radar_towers"]
+
+
+func _detection(w: Node3D) -> void:
+	var de := {}
+	w.connect("sensor_alert", func(cell, n): de["sensor"] = [cell, n])
+	w.connect("mine_blast", func(cell, kills): de["blast"] = [cell, kills])
+	w.connect("drone_report", func(cell, x, y, n): de["report"] = [cell, n])
+	w.connect("roaming_horde_spawned", func(): de["roaming"] = true)
+	w.connect("aerostat_arrived", func(): de["aerostat"] = true)
+	w.new_game(4343)
+	var cp: Vector2i = w.get_command_post_cell()
+	var st: Dictionary = w.get_state()
+	for k in STATE_KEYS_3E:
+		_check(st.has(k), "get_state() has %s" % k)
+	_check(st["fog_of_war"] == true, "fog of war on by default")
+	w.debug_add_materials(20000)
+	for id in ["aerostat", "drones", "minefields", "radar_range"]:
+		w.debug_complete_research(id)
+	var tree: Array = w.get_research_tree()
+	_check(tree.filter(func(n): return n["branch"] == "intel").size() == 6, "intel branch has 6 nodes")
+	# Sensor, drone station, radar tower, a generator and poles.
+	var gen := _find_free(w, "generator", 0, cp, 4)
+	_check(gen.x >= 0 and w.place("generator", gen, 0), "generator placed")
+	var ds := _find_free(w, "drone_station", 0, gen, 2)
+	_check(ds.x >= 0 and w.place("drone_station", ds, 0), "drone station placed")
+	var rt := _find_free(w, "radar_tower", 0, gen, 2)
+	_check(rt.x >= 0 and w.place("radar_tower", rt, 0), "radar tower placed")
+	var sn := _find_free(w, "motion_sensor", 0, gen, 2)
+	_check(sn.x >= 0 and w.place("motion_sensor", sn, 0), "motion sensor placed")
+	w.debug_advance(1.0)
+	var info: Dictionary = w.get_cell_info(sn)
+	_check(info.has("sensor_active") and info.has("sensor_count"), "sensor cell info %s" % info)
+	info = w.get_cell_info(rt)
+	_check(info.get("radar_range_m", 0.0) == 225.0 and info.has("dish_angle"), "radar cell info %s" % info)
+	var drones: Array = w.get_drones()
+	_check(drones.size() == 1 and drones[0]["state"] in ["docked", "charging"], "drones %s" % [drones])
+	# Fog: walkers far out are not seen; fog off sees all.
+	w.debug_spawn_zombies(40, 120.0, 140.0)
+	w.debug_advance(0.5)
+	st = w.get_state()
+	_check(st["seen_walkers"] < st["zombies_alive"], "fog hides far walkers (%d of %d seen)" % [st["seen_walkers"], st["zombies_alive"]])
+	w.set_fog_of_war(false)
+	st = w.get_state()
+	_check(st["seen_walkers"] == st["zombies_alive"], "fog off: all seen")
+	w.set_fog_of_war(true)
+	var vis: PackedByteArray = w.get_visibility()
+	_check(vis.size() == 128 * 128 and w.get_visibility_size() == Vector2i(128, 128), "visibility grid")
+	# Radar picks the walkers up as contacts within a sweep.
+	w.debug_advance(4.5)
+	var contacts: Array = w.get_contacts()
+	_check(contacts.any(func(c): return c["source"] == "radar"), "radar contacts %s" % [contacts.slice(0, 3)])
+	if not contacts.is_empty():
+		var c0: Dictionary = contacts[0]
+		_check(c0.has("id") and c0.has("count_est") and c0.has("age_s") and c0.has("x") and c0.has("y"), "contact keys %s" % c0)
+	# Drone: manual order and recall.
+	var dpos: Vector3 = w.get_drones()[0]["pos"]
+	_check(w.can_drone_investigate(ds, dpos.x + 60.0, dpos.z)["ok"], "drone can investigate")
+	_check(w.drone_investigate(ds, dpos.x + 60.0, dpos.z), "drone_investigate")
+	w.debug_advance(2.0)
+	_check(w.get_drones()[0]["state"] == "outbound", "drone outbound %s" % w.get_drones()[0])
+	_check(w.drone_recall(ds), "drone_recall")
+	_check(not w.drone_investigate(cp, 10.0, 10.0), "no drone at the post")
+	# Minefield preview + lay + clear.
+	var mf := _find_row(w, cp + Vector2i(0, 10), 5)
+	var chk: Dictionary = w.can_place_mines(mf, mf + Vector2i(4, 0))
+	print("mines preview: ", chk)
+	if chk["ok"]:
+		_check(w.place_mines(mf, mf + Vector2i(4, 0)) == chk["count"], "mines laid")
+		_check(w.get_mines().size() == chk["count"] and w.get_cell_info(mf + Vector2i(1, 0)).get("kind", "") == "mine", "mines listed")
+		_check(w.clear_mines(mf, mf + Vector2i(4, 0)) == chk["count"], "mines cleared")
+	else:
+		_check(chk["reason"] in ["ERR_DEAD_NEARBY", "ERR_NOT_BUILDABLE"], "mines preview reason %s" % chk)
+	# Aerostat requisition card, debug aerostat + move; roaming horde.
+	var reqs: Array = w.get_requisitions()
+	_check(reqs[2]["id"] == "aerostat" and reqs[2]["cost"] == 120, "aerostat requisition %s" % reqs[2])
+	w.debug_spawn_aerostat(w.cell_to_world(cp + Vector2i(3, 3)))
+	w.debug_advance(0.5)
+	_check(de.has("aerostat") and w.get_state()["aerostat"]["present"], "aerostat arrived %s" % w.get_state()["aerostat"])
+	_check(w.move_aerostat(w.cell_to_world(cp).x + 40.0, w.cell_to_world(cp).z), "move_aerostat")
+	_check(w.debug_spawn_roaming(30) == 30, "roaming horde spawned")
+	w.debug_advance(1.0)
+	st = w.get_state()
+	print("detection: seen %d of %d, contacts %d, drones %d, aerostat %s, signals %s" % [st["seen_walkers"], st["zombies_alive"], st["contacts"], st["drones"], st["aerostat"]["state"], de])
 
 
 # `n` free cells in a row (x direction), near the command post.

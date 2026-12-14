@@ -32,20 +32,28 @@ signal squad_arrived(squad_id: int)
 signal soldier_lost(squad_id: int, name: String)
 signal turret_alert(cell: Vector2i)
 signal squad_promoted(squad_id: int, experience: int)
+# Step 3e.
+signal sensor_alert(cell: Vector2i, count: int)
+signal mine_blast(cell: Vector2i, kills: int)
+signal drone_report(station_cell: Vector2i, x: float, y: float, count: int)
+signal roaming_horde_spawned()
+signal aerostat_arrived()
 
 const MAP := Vector2i(256, 256)
 const CELL := 2.0
 const COSTS := {"wall": 5, "gate": 20, "mg_nest": 80, "generator": 60, "pole": 4,
 	"field": 15, "farmhouse": 60, "hand_pump": 20, "water_pump": 50, "warehouse": 80,
-	"water_tower": 60, "tent": 25, "windmill": 70, "battery": 60, "research_tent": 40, "barracks": 120, "ciws": 250}
+	"water_tower": 60, "tent": 25, "windmill": 70, "battery": 60, "research_tent": 40, "barracks": 120, "ciws": 250,
+	"motion_sensor": 15, "drone_station": 80, "radar_tower": 120}
 const MAX_HP := {"wall": 100.0, "gate": 150.0, "mg_nest": 200.0, "generator": 120.0, "pole": 40.0, "command_post": 1500.0,
 	"field": 60.0, "farmhouse": 200.0, "hand_pump": 80.0, "water_pump": 120.0, "warehouse": 300.0,
-	"water_tower": 200.0, "tent": 80.0, "windmill": 120.0, "battery": 100.0, "research_tent": 100.0, "barracks": 400.0, "ciws": 400.0}
+	"water_tower": 200.0, "tent": 80.0, "windmill": 120.0, "battery": 100.0, "research_tent": 100.0, "barracks": 400.0, "ciws": 400.0,
+	"motion_sensor": 40.0, "drone_station": 150.0, "radar_tower": 200.0}
 ## Step 3a footprints (unrotated w x h). Rotation quarter = rotation / 2; odd quarters swap w and h.
 ## The anchor cell passed to place/can_place is the top-left of the rotated footprint.
 const SIZES := {"field": Vector2i(3, 3), "farmhouse": Vector2i(2, 2), "warehouse": Vector2i(3, 2),
 	"water_tower": Vector2i(2, 2), "tent": Vector2i(2, 2), "research_tent": Vector2i(2, 2),
-	"barracks": Vector2i(3, 2)}
+	"barracks": Vector2i(3, 2), "drone_station": Vector2i(2, 2), "radar_tower": Vector2i(2, 2)}
 const JOBS := {"field": 1, "farmhouse": 2, "hand_pump": 1, "water_pump": 1, "mg_nest": 1, "research_tent": 3}
 const JOB_CATEGORY := {"field": "food", "farmhouse": "food", "hand_pump": "water", "water_pump": "water", "mg_nest": "defence",
 	"research_tent": "research", "command_post": "research"}
@@ -76,6 +84,12 @@ const TREE := [
 	["self_sufficiency", "economy", 30, 4, [], ["field", "farmhouse"]],
 	["irrigation", "economy", 25, 3, ["groundwater_pumps", "self_sufficiency"], []],
 	["large_storage", "economy", 30, 4, [], []],
+	["motion_sensors", "intel", 20, 2, [], ["motion_sensor"]],
+	["minefields", "intel", 30, 3, [], ["minefield"]],
+	["drones", "intel", 35, 3, ["motion_sensors"], ["drone_station"]],
+	["radar", "intel", 50, 4, ["motion_sensors"], ["radar_tower"]],
+	["radar_range", "intel", 40, 3, ["radar"], []],
+	["aerostat", "intel", 60, 5, ["radar"], ["aerostat"]],
 ]
 const SKILL_SPEED := [1.0, 1.5, 2.0]
 ## Stub-only box colours per wall tier (the real renderer draws a model per tier).
@@ -153,7 +167,8 @@ var _flight := -1.0                    # real seconds into the 3 x 20 s show fli
 var _flight_delivered := false
 # Step 3d state.
 const REQUISITIONS := {"rifle_squad": {"cost": 40, "soldiers": 4, "requires": ""},
-		"sniper_team": {"cost": 60, "soldiers": 2, "requires": "sniper_training"}}
+		"sniper_team": {"cost": 60, "soldiers": 2, "requires": "sniper_training"},
+		"aerostat": {"cost": 120, "soldiers": 0, "requires": "aerostat"}}
 const TROOP_LEG_S := 20.0        # inbound / on the ground / outbound, like the supply flight
 const REQ_QUEUE_MAX := 4
 const TURRET_UPGRADE_COST := 60
@@ -229,6 +244,7 @@ func new_game(seed: int) -> void:
 	_flight = -1.0
 	_flight_delivered = false
 	_reset_3d()
+	_reset_3e()
 	_food = 40.0
 	_water = 40.0
 	_morale = 70.0
@@ -268,6 +284,10 @@ func get_cell_info(cell: Vector2i) -> Dictionary:
 	var anchor: Vector2i = _occ.get(cell, cell)
 	var s: Dictionary = _structures.get(anchor, {})
 	var out := _cell_info_base(cell, terrain, s)
+	if _mines.has(cell) and s.is_empty():
+		out.kind = "mine"
+		out.armed = int(_mines[cell]) == 1
+		return out
 	if _in_cp(cell):
 		out.cell = cell
 		out = _cp_info(out)
@@ -327,13 +347,15 @@ func get_cell_info(cell: Vector2i) -> Dictionary:
 			out.upgrading = not up.is_empty()
 			out.upgrade_progress = float(up.get("progress", 0.0))
 			out.upgrade_to = int(up.get("to", 0))
+		"motion_sensor", "drone_station", "radar_tower":
+			_cell_info_3e(out, anchor, s)
 	return out
 
 
 func _cell_info_base(cell: Vector2i, terrain: String, s: Dictionary) -> Dictionary:
 	return {
 		"terrain": terrain,
-		"buildable": terrain in ["grass", "road"] and not _in_cp(cell),
+		"buildable": terrain in ["grass", "road"] and not _in_cp(cell) and not _mines.has(cell),
 		"structure": "command_post" if _in_cp(cell) else str(s.get("kind", "")),
 		"hp": float(s.get("hp", 0.0)),
 		"max_hp": float(s.get("max_hp", 0.0)),
@@ -418,6 +440,8 @@ func can_place(kind: String, cell: Vector2i, rotation: int) -> Dictionary:
 		return {"valid": false, "cost": cost, "reason": "ERR_NOT_RESEARCHED", "requires": req}
 	if SIZES.has(kind):
 		var cells := footprint(kind, cell, rotation)
+		if kind == "radar_tower" and _cells_of("radar_tower").size() >= 2:
+			reason = "ERR_LIMIT_REACHED"
 		var packed := PackedVector2Array()
 		for c in cells:
 			packed.append(Vector2(c))
@@ -433,6 +457,8 @@ func can_place(kind: String, cell: Vector2i, rotation: int) -> Dictionary:
 	elif kind == "ciws" and info.structure == "wall":
 		if int(info.get("tier", 1)) < 6:
 			reason = "ERR_WALL_TOO_LOW"  # a CIWS goes on tier 6/7 walls or on open ground
+	elif kind == "motion_sensor" and info.structure == "wall":
+		pass  # Step 3e: a motion sensor may go on a wall cell
 	elif not info.buildable:
 		reason = "ERR_NOT_BUILDABLE"
 	elif info.structure != "" and not (kind == "mg_nest" and info.structure == "wall"):
@@ -447,7 +473,7 @@ func place(kind: String, cell: Vector2i, rotation: int) -> bool:
 	if not r.valid:
 		return false
 	var under := get_cell_info(cell)
-	var on_wall: bool = kind in ["mg_nest", "ciws"] and under.structure == "wall"
+	var on_wall: bool = kind in ["mg_nest", "ciws", "motion_sensor"] and under.structure == "wall"
 	var wall_tier := int(under.get("tier", 1))
 	if kind == "gate" or on_wall:
 		_remove_structure(cell)
@@ -594,7 +620,11 @@ func get_state() -> Dictionary:
 	var demand := _demand()
 	var night := _day
 	var horde := maxi(8, roundi((10.0 + 1.2 * _noise) * (1.0 + 0.35 * (night - 1))))
-	return {
+	if _drones_flying() > 0:
+		sources.append({"kind": "drones", "amount": 2.0 * _drones_flying()})
+	if _blast_noise > 0.1:
+		sources.append({"kind": "mines", "amount": _blast_noise})
+	var st := {
 		"day": _day,
 		"clock": "%02d:%02d" % [int(_minutes / 60.0) % 24, int(_minutes) % 60],
 		"is_night": _is_night,
@@ -662,6 +692,8 @@ func get_state() -> Dictionary:
 		"requisition_queue": PackedStringArray(_req_queue),
 		"troop_flight": _troop_state(),
 	}
+	st.merge(_state_3e())
+	return st
 
 
 ## Dev helper (not in the contract): trigger the game-over flow from the debugger.
@@ -717,6 +749,7 @@ func _process(delta: float) -> void:
 	_tick_hq(hours)
 	_tick_supply(prev, m, dt)
 	_tick_3d(dt)
+	_tick_3e(dt)
 	if not _cells_of("generator").is_empty() and _fuel > 0.0:
 		_fuel = maxf(0.0, _fuel - 4.0 * hours)
 		if _fuel == 0.0 and not _fuel_warned:
@@ -763,10 +796,16 @@ func _update_zombies(dt: float) -> void:
 				_remove_structure(c)
 				_walls_breached += 1
 				wall_breached.emit(c)
-	_zombie_mm.visible_instance_count = mini(_zombies.size(), _zombie_mm.instance_count)
-	for i in _zombie_mm.visible_instance_count:
-		var t := Transform3D(Basis(), _zombies[i] + Vector3(0, 0.9, 0))
-		_zombie_mm.set_instance_transform(i, t)
+	# Step 3e: only walkers inside vision are drawn.
+	var shown := 0
+	for z in _zombies:
+		if shown >= _zombie_mm.instance_count:
+			break
+		if not _stub_seen(z):
+			continue
+		_zombie_mm.set_instance_transform(shown, Transform3D(Basis(), z + Vector3(0, 0.9, 0)))
+		shown += 1
+	_zombie_mm.visible_instance_count = shown
 
 
 func _spawn_horde(count: int) -> void:
@@ -997,6 +1036,18 @@ func _add_structure(kind: String, cell: Vector2i, rot: int, tier := 1) -> void:
 			size = Vector3(1.6, 1.6, 1.6)
 			col = Color("#c9ccc8")
 			y = 0.8
+		"motion_sensor":
+			size = Vector3(0.3, 1.4, 0.3)
+			col = Color("#3d4a3a")
+			y = 0.7
+		"drone_station":
+			size = Vector3(1, 0.5, 1)
+			col = Color("#55605a")
+			y = 0.25
+		"radar_tower":
+			size = Vector3(1, 6.0, 1)
+			col = Color("#8c9294")
+			y = 3.0
 	var n := _box_node(size, col)
 	n.position = cell_to_world(cell) + Vector3(0, y, 0)
 	_structure_root.add_child(n)
@@ -1052,7 +1103,8 @@ func _remove_structure(cell: Vector2i) -> void:
 func _recompute_power() -> void:
 	var on := not _cells_of("generator").is_empty() and _fuel > 0.0
 	for c in _structures:
-		_structures[c].powered = on and _structures[c].kind in ["mg_nest", "gate", "pole", "generator", "barracks", "ciws"]
+		_structures[c].powered = on and _structures[c].kind in ["mg_nest", "gate", "pole", "generator", "barracks", "ciws",
+				"motion_sensor", "drone_station", "radar_tower"]
 
 
 func _cells_of(kind: String) -> Array[Vector2i]:
@@ -1258,6 +1310,10 @@ func _demand() -> float:
 		d += 2.0 * _cells_of("barracks").size()
 	d += 1.0 * _cells_of("gate").size()
 	d += 3.0 * _cells_of("water_pump").size()
+	d += 0.2 * _cells_of("motion_sensor").size() + 4.0 * _cells_of("radar_tower").size()
+	for d3 in _drones3e:
+		if float(d3.battery) < 1.0 and str(d3.state) == "docked":
+			d += 2.0
 	return d
 
 
@@ -1922,6 +1978,8 @@ func get_requisitions() -> Array:
 			reason = "ERR_GAME_OVER"
 		elif r.requires != "" and not _done.has(r.requires):
 			reason = "ERR_NOT_RESEARCHED"
+		elif id == "aerostat" and (_aerostat_present or "aerostat" in _req_queue):
+			reason = "ERR_LIMIT_REACHED"
 		elif _req_queue.size() >= REQ_QUEUE_MAX:
 			reason = "ERR_QUEUE_FULL"
 		elif _free_beds() < int(r.soldiers):
@@ -2114,9 +2172,13 @@ func _tick_3d(dt: float) -> void:
 		_troop_t += dt
 		if not _troop_landed and _troop_t >= TROOP_LEG_S:
 			_troop_landed = true
-			var sq := _add_squad(_req_queue[0])
-			_req_queue.remove_at(0)
-			squad_arrived.emit(int(sq.id))
+			if _req_queue[0] == "aerostat":
+				_req_queue.remove_at(0)
+				_deliver_aerostat()
+			else:
+				var sq := _add_squad(_req_queue[0])
+				_req_queue.remove_at(0)
+				squad_arrived.emit(int(sq.id))
 		if _troop_t >= 3.0 * TROOP_LEG_S:
 			_troop_t = -1.0
 			_start_troop_flight()
@@ -2249,3 +2311,516 @@ func debug_automatic(cell: Vector2i) -> bool:
 func debug_wall_tier_line(from: Vector2i, to: Vector2i, tier: int) -> void:
 	for c in _line(from, to):
 		debug_set_wall_tier(c, tier)
+
+
+
+# --- Step 3e: detection (fake) ----------------------------------------------
+# Same names and keys as DPWorld; the behaviour is a cheap imitation so the UI runs without the
+# extension. Core metres (x, y) map to world X, Z; the stub ground is flat (y = 0).
+
+const MINE_COST := 4
+const MINE_RECT_MAX := 12
+const AEROSTAT_ALT := 120.0
+var _fog := true                 # persists across new_game, like the core
+var _mines := {}                 # Vector2i -> 1 armed / 2 spent
+var _mines_version := 0
+var _drones3e: Array = []        # [{station, state, x, y, z, yaw, battery, tx, ty, auto, auto_radar, t}]
+var _contacts3e: Array = []      # [{id, x, y, count_est, source, age_s, roaming}]
+var _next_contact := 1
+var _blast_noise := 0.0
+var _aerostat_present := false
+var _aero := {}
+var _roam: Array[Vector3] = []
+var _roam_day := 0
+var _sensor_cd := {}             # cell -> seconds
+var _radar_t := 0.0
+
+
+func _reset_3e() -> void:
+	_mines.clear()
+	_mines_version += 1
+	_drones3e.clear()
+	_contacts3e.clear()
+	_next_contact = 1
+	_blast_noise = 0.0
+	_aerostat_present = false
+	_aero = {}
+	_roam.clear()
+	_roam_day = 0
+	_sensor_cd.clear()
+	_radar_t = 0.0
+
+
+func set_fog_of_war(enabled: bool) -> void:
+	_fog = enabled
+
+
+func _vision_sources() -> Array:
+	var out := []  # [Vector3 centre, radius]
+	var night := _is_night
+	out.append([cell_to_world(_cp), 30.0 if night else 45.0])
+	for c in _structures:
+		var k := str(_structures[c].kind)
+		var r := 12.0 if night else 20.0
+		if k in ["mg_nest", "ciws"]:
+			r = 30.0 if night else 45.0
+		elif k == "motion_sensor" and bool(_structures[c].powered):
+			r = 18.0
+		out.append([cell_to_world(c), r])
+	for d in _drones3e:
+		if str(d.state) in ["outbound", "on_station", "returning"]:
+			out.append([Vector3(d.x, 0, d.y), 35.0])
+	if _aerostat_present:
+		out.append([Vector3(_aero.x, 0, _aero.y), (60.0 if night else 90.0) * clampf(float(_aero.z) / AEROSTAT_ALT, 0.2, 1.0)])
+	return out
+
+
+func _stub_seen(p: Vector3) -> bool:
+	if not _fog:
+		return true
+	for v in _vision_sources():
+		var c: Vector3 = v[0]
+		if Vector2(p.x - c.x, p.z - c.z).length() <= float(v[1]):
+			return true
+	return false
+
+
+func get_visibility_size() -> Vector2i:
+	return Vector2i(int(MAP.x * CELL / 4.0), int(MAP.y * CELL / 4.0))
+
+
+## One byte per 4 m cell, row-major: 1 seen, 0 unseen (all 1 with fog off).
+func get_visibility() -> PackedByteArray:
+	var sz := get_visibility_size()
+	var out := PackedByteArray()
+	out.resize(sz.x * sz.y)
+	out.fill(0 if _fog else 1)
+	if not _fog:
+		return out
+	for v in _vision_sources():
+		var c: Vector3 = v[0]
+		var r := float(v[1])
+		var x0 := maxi(0, floori((c.x - r) / 4.0))
+		var x1 := mini(sz.x - 1, floori((c.x + r) / 4.0))
+		var y0 := maxi(0, floori((c.z - r) / 4.0))
+		var y1 := mini(sz.y - 1, floori((c.z + r) / 4.0))
+		for y in range(y0, y1 + 1):
+			for x in range(x0, x1 + 1):
+				if Vector2(x * 4.0 + 2.0 - c.x, y * 4.0 + 2.0 - c.z).length() <= r:
+					out[y * sz.x + x] = 1
+	return out
+
+
+func _count_est(n: int) -> int:
+	for b in [5, 10, 25, 50]:
+		if n <= b:
+			return b
+	return 100
+
+
+func _add_contact(x: float, y: float, n: int, source: String, roaming := false) -> void:
+	for c in _contacts3e:
+		if c.source == source and Vector2(c.x - x, c.y - y).length() < 15.0:
+			c.x = x
+			c.y = y
+			c.count_est = _count_est(n)
+			c.age_s = 0.0
+			return
+	if _contacts3e.size() >= 64:
+		_contacts3e.remove_at(0)
+	_contacts3e.append({"id": _next_contact, "x": x, "y": y, "count_est": _count_est(n), "source": source,
+		"age_s": 0.0, "roaming": roaming})
+	_next_contact += 1
+
+
+func get_contacts() -> Array:
+	var out := []
+	for c in _contacts3e:
+		var e: Dictionary = c.duplicate()
+		e.pos = Vector3(c.x, 0.0, c.y)
+		out.append(e)
+	return out
+
+
+func _drone_for(station: Vector2i) -> Dictionary:
+	station = _occ.get(station, station)
+	if str(_structures.get(station, {}).get("kind", "")) != "drone_station":
+		return {}
+	for d in _drones3e:
+		if d.station == station:
+			return d
+	var w := cell_to_world(station) + Vector3(1, 0, 1)
+	var d := {"station": station, "state": "docked", "x": w.x, "y": w.z, "z": 0.0, "yaw": 0.0, "battery": 1.0,
+		"tx": w.x, "ty": w.z, "auto": true, "auto_radar": false, "t": 0.0}
+	_drones3e.append(d)
+	return d
+
+
+func get_drones() -> Array:
+	var out := []
+	for c in _cells_of("drone_station"):
+		var d := _drone_for(c)
+		out.append({"station": c, "state": d.state, "x": d.x, "y": d.y, "z": d.z,
+			"pos": Vector3(d.x, d.z, d.y), "yaw": d.yaw, "battery": d.battery, "target": Vector2(d.tx, d.ty),
+			"auto": d.auto, "auto_radar": d.auto_radar, "powered": bool(_structures[c].powered)})
+	return out
+
+
+func _drones_flying() -> int:
+	var n := 0
+	for d in _drones3e:
+		if str(d.state) in ["outbound", "on_station", "returning"]:
+			n += 1
+	return n
+
+
+func can_drone_investigate(station_cell: Vector2i, x: float, y: float) -> Dictionary:
+	var d := _drone_for(station_cell)
+	var reason := ""
+	if _game_over:
+		reason = "ERR_GAME_OVER"
+	elif d.is_empty():
+		reason = "ERR_NO_DRONE"
+	elif str(d.state) in ["docked", "charging"] and float(d.battery) < 0.3:
+		reason = "ERR_NOT_CHARGED"
+	elif x < 0.0 or y < 0.0 or x > MAP.x * CELL or y > MAP.y * CELL:
+		reason = "ERR_OUT_OF_RANGE"
+	elif Vector2(x - d.x, y - d.y).length() / 18.0 + 3.0 > float(d.battery) * 240.0:
+		reason = "ERR_OUT_OF_RANGE"
+	return {"ok": reason == "", "reason": reason}
+
+
+func drone_investigate(station_cell: Vector2i, x: float, y: float) -> bool:
+	if not can_drone_investigate(station_cell, x, y).ok:
+		return false
+	var d := _drone_for(station_cell)
+	d.state = "outbound"
+	d.tx = x
+	d.ty = y
+	d.t = 0.0
+	return true
+
+
+func drone_recall(station_cell: Vector2i) -> bool:
+	var d := _drone_for(station_cell)
+	if d.is_empty() or not (str(d.state) in ["outbound", "on_station"]):
+		return false
+	d.state = "returning"
+	return true
+
+
+func set_drone_auto(station_cell: Vector2i, enabled: bool) -> bool:
+	var d := _drone_for(station_cell)
+	if d.is_empty():
+		return false
+	d.auto = enabled
+	return true
+
+
+func set_drone_auto_radar(station_cell: Vector2i, enabled: bool) -> bool:
+	var d := _drone_for(station_cell)
+	if d.is_empty():
+		return false
+	d.auto_radar = enabled
+	return true
+
+
+func _mine_rect(from: Vector2i, to: Vector2i) -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	var a := Vector2i(mini(from.x, to.x), mini(from.y, to.y))
+	var b := Vector2i(maxi(from.x, to.x), maxi(from.y, to.y))
+	for y in range(a.y, b.y + 1):
+		for x in range(a.x, b.x + 1):
+			out.append(Vector2i(x, y))
+	return out
+
+
+func _mine_check(from: Vector2i, to: Vector2i, rearm: bool) -> Dictionary:
+	var out := {"ok": false, "count": 0, "cost": 0, "reason": ""}
+	var n := 0
+	if _game_over:
+		out.reason = "ERR_GAME_OVER"
+	elif not _done.has("minefields"):
+		out.reason = "ERR_NOT_RESEARCHED"
+		out.requires = "minefields"
+	elif absi(to.x - from.x) >= MINE_RECT_MAX or absi(to.y - from.y) >= MINE_RECT_MAX:
+		out.reason = "ERR_TOO_LARGE"
+	else:
+		for c in _mine_rect(from, to):
+			if rearm:
+				n += 1 if int(_mines.get(c, 0)) == 2 else 0
+			elif _in_map(c) and not _mines.has(c):
+				var ci := get_cell_info(c)
+				n += 1 if ci.buildable and ci.structure == "" else 0
+		if n == 0:
+			out.reason = "ERR_NO_SPENT_MINES" if rearm else "ERR_NOT_BUILDABLE"
+		elif n * MINE_COST > _materials:
+			out.reason = "ERR_NO_MATERIALS"
+	out.count = n
+	out.cost = n * MINE_COST
+	out.ok = out.reason == ""
+	return out
+
+
+func can_place_mines(from: Vector2i, to: Vector2i) -> Dictionary:
+	return _mine_check(from, to, false)
+
+
+func place_mines(from: Vector2i, to: Vector2i) -> int:
+	var r := _mine_check(from, to, false)
+	if not r.ok:
+		return 0
+	var n := 0
+	for c in _mine_rect(from, to):
+		if _in_map(c) and not _mines.has(c):
+			var ci := get_cell_info(c)
+			if ci.buildable and ci.structure == "":
+				_mines[c] = 1
+				n += 1
+	_materials -= n * MINE_COST
+	_mines_version += 1
+	return n
+
+
+func can_rearm_mines(from: Vector2i, to: Vector2i) -> Dictionary:
+	return _mine_check(from, to, true)
+
+
+func rearm_mines(from: Vector2i, to: Vector2i) -> int:
+	var r := _mine_check(from, to, true)
+	if not r.ok:
+		return 0
+	for c in _mine_rect(from, to):
+		if int(_mines.get(c, 0)) == 2:
+			_mines[c] = 1
+	_materials -= int(r.cost)
+	_mines_version += 1
+	return int(r.count)
+
+
+func clear_mines(from: Vector2i, to: Vector2i) -> int:
+	if absi(to.x - from.x) >= MINE_RECT_MAX or absi(to.y - from.y) >= MINE_RECT_MAX:
+		return 0
+	var n := 0
+	for c in _mine_rect(from, to):
+		if _mines.has(c):
+			if int(_mines[c]) == 1:
+				_materials += 2
+			_mines.erase(c)
+			n += 1
+	if n > 0:
+		_mines_version += 1
+	return n
+
+
+## cell_index * 4 + state (1 armed, 2 spent), cell_index = y * map_width + x.
+func get_mines() -> PackedInt32Array:
+	var out := PackedInt32Array()
+	for c in _mines:
+		out.append((c.y * MAP.x + c.x) * 4 + int(_mines[c]))
+	return out
+
+
+func get_mines_version() -> int:
+	return _mines_version
+
+
+func _deliver_aerostat() -> void:
+	var w := cell_to_world(_cp + Vector2i(6, -2))
+	_aerostat_present = true
+	_aero = {"state": "inflating", "x": w.x, "y": w.z, "z": 0.0, "yaw": 0.0, "tx": w.x, "ty": w.z, "inflate": 0.0}
+	aerostat_arrived.emit()
+
+
+func move_aerostat(x: float, y: float) -> bool:
+	if not _aerostat_present or _game_over or x < 0.0 or y < 0.0 or x > MAP.x * CELL or y > MAP.y * CELL:
+		return false
+	_aero.tx = x
+	_aero.ty = y
+	if str(_aero.state) != "inflating":
+		_aero.state = "moving"
+	return true
+
+
+func debug_spawn_aerostat(pos: Vector3) -> void:
+	_deliver_aerostat()
+	_aero.x = pos.x
+	_aero.y = pos.z
+	_aero.tx = pos.x
+	_aero.ty = pos.z
+
+
+func debug_spawn_roaming(count: int) -> int:
+	var centre := cell_to_world(_cp)
+	var a := _rng.randf() * TAU
+	var start := centre + Vector3(cos(a), 0, sin(a)) * 200.0
+	for i in clampi(count, 0, 200):
+		_roam.append(start + Vector3(_rng.randf_range(-8, 8), 0, _rng.randf_range(-8, 8)))
+	roaming_horde_spawned.emit()
+	return clampi(count, 0, 200)
+
+
+func _cell_info_3e(out: Dictionary, anchor: Vector2i, s: Dictionary) -> void:
+	match str(s.kind):
+		"motion_sensor":
+			out.sensor_active = bool(s.powered)
+			out.sensor_count = int(s.get("sensor_count", 0))
+			out.range_m = 18.0
+			out.alerted = float(_sensor_cd.get(anchor, 0.0)) > 27.0
+			if out.on_wall:
+				_wall_keys(out, int(s.get("tier", 1)))
+		"radar_tower":
+			out.radar_range_m = 150.0 * (1.5 if _done.has("radar_range") else 1.0)
+			out.dish_angle = fmod(_radar_t * TAU / 4.0, TAU)
+			var n := 0
+			for c in _contacts3e:
+				n += 1 if c.source == "radar" else 0
+			out.contacts_in_range = n
+		"drone_station":
+			var d := _drone_for(anchor)
+			out.drone_state = d.state
+			out.battery = d.battery
+			out.auto = d.auto
+			out.auto_radar = d.auto_radar
+
+
+func _state_3e() -> Dictionary:
+	var seen := 0
+	for z in _zombies:
+		seen += 1 if _stub_seen(z) else 0
+	var armed := 0
+	for c in _mines:
+		armed += 1 if int(_mines[c]) == 1 else 0
+	var a := {"present": _aerostat_present, "state": str(_aero.get("state", "")), "x": float(_aero.get("x", 0.0)),
+		"y": float(_aero.get("y", 0.0)), "z": float(_aero.get("z", 0.0)), "yaw": float(_aero.get("yaw", 0.0)),
+		"target": Vector2(float(_aero.get("tx", 0.0)), float(_aero.get("ty", 0.0))),
+		"inflate": float(_aero.get("inflate", 0.0)),
+		"pos": Vector3(float(_aero.get("x", 0.0)), float(_aero.get("z", 0.0)), float(_aero.get("y", 0.0))) if _aerostat_present else Vector3(),
+		"vision_m": 60.0 if _is_night else 90.0}
+	return {"fog_of_war": _fog, "seen_walkers": seen, "contacts": _contacts3e.size(),
+		"drones": _cells_of("drone_station").size(), "drones_flying": _drones_flying(),
+		"mines_armed": armed, "mines_spent": _mines.size() - armed,
+		"radar_towers": _cells_of("radar_tower").size(), "roaming_walkers": _roam.size(), "aerostat": a}
+
+
+func _tick_3e(dt: float) -> void:
+	_blast_noise = maxf(0.0, _blast_noise - dt * 35.0 / 3.0)
+	for c in _contacts3e:
+		c.age_s += dt
+	_contacts3e = _contacts3e.filter(func(c): return float(c.age_s) < (60.0 if c.source == "radar" else 30.0))
+	# Motion sensors: zombies within 18 m raise an alert (30 s cooldown per sensor).
+	for c in _sensor_cd.keys():
+		_sensor_cd[c] = maxf(0.0, float(_sensor_cd[c]) - dt)
+	for c in _cells_of("motion_sensor"):
+		var s: Dictionary = _structures[c]
+		if not bool(s.powered):
+			continue
+		var w := cell_to_world(c)
+		var n := 0
+		for z in _zombies:
+			n += 1 if Vector2(z.x - w.x, z.z - w.z).length() <= 18.0 else 0
+		s.sensor_count = n
+		if n > 0 and float(_sensor_cd.get(c, 0.0)) <= 0.0:
+			_sensor_cd[c] = 30.0
+			_add_contact(w.x, w.z, n, "sensor")
+			sensor_alert.emit(c, _count_est(n))
+	# Radar: every 4 s a sweep turns the dead in range into contacts (one per tower, fake grouping).
+	_radar_t += dt
+	if fmod(_radar_t, 4.0) < dt and not _zombies.is_empty():
+		for c in _cells_of("radar_tower"):
+			if bool(_structures[c].powered):
+				var z: Vector3 = _zombies[_rng.randi() % _zombies.size()]
+				_add_contact(z.x, z.z, mini(_zombies.size(), 25), "radar")
+	# Drones: fly at 18 m/s, hover 20 s, come home and recharge.
+	for d in _drones3e:
+		var home := cell_to_world(d.station) + Vector3(1, 0, 1)
+		match str(d.state):
+			"outbound", "returning":
+				var tgt := Vector2(d.tx, d.ty) if d.state == "outbound" else Vector2(home.x, home.z)
+				var to := tgt - Vector2(d.x, d.y)
+				var step := 18.0 * dt
+				d.z = minf(35.0, float(d.z) + 8.0 * dt) if d.state == "outbound" else maxf(0.0, float(d.z) - 8.0 * dt * float(to.length() < 30.0))
+				if to.length() <= step:
+					d.x = tgt.x
+					d.y = tgt.y
+					if d.state == "outbound":
+						d.state = "on_station"
+						d.t = 0.0
+						var n := 0
+						for z in _zombies:
+							n += 1 if Vector2(z.x - d.x, z.z - d.y).length() <= 35.0 else 0
+						if n > 0:
+							_add_contact(d.x, d.y, n, "drone")
+						drone_report.emit(d.station, d.x, d.y, _count_est(n) if n > 0 else 0)
+					else:
+						d.z = 0.0
+						d.state = "charging"
+				else:
+					d.x += to.x / to.length() * step
+					d.y += to.y / to.length() * step
+					d.yaw = atan2(to.x, -to.y)
+				d.battery = maxf(0.0, float(d.battery) - dt / 240.0)
+			"on_station":
+				d.t += dt
+				d.battery = maxf(0.0, float(d.battery) - dt / 240.0)
+				if float(d.t) >= 20.0 or float(d.battery) < 0.15:
+					d.state = "returning"
+			"charging", "docked":
+				if bool(_structures.get(d.station, {}).get("powered", false)):
+					d.battery = minf(1.0, float(d.battery) + dt / 60.0)
+				d.state = "docked" if float(d.battery) >= 1.0 else "charging"
+	# Mines: a zombie on an armed mine cell sets it off.
+	if not _mines.is_empty():
+		var i := 0
+		while i < _zombies.size():
+			var c := world_to_cell(_zombies[i])
+			if int(_mines.get(c, 0)) == 1:
+				_mines[c] = 2
+				_mines_version += 1
+				var w := cell_to_world(c)
+				var kills := 0
+				var j := _zombies.size() - 1
+				while j >= 0:
+					if Vector2(_zombies[j].x - w.x, _zombies[j].z - w.z).length() <= 3.0:
+						_zombies.remove_at(j)
+						kills += 1
+					j -= 1
+				_killed += kills
+				_blast_noise = 35.0
+				_add_contact(w.x, w.z, kills, "mine")
+				mine_blast.emit(c, kills)
+				i = 0
+				continue
+			i += 1
+	# Aerostat: inflate 10 s, climb 4 m/s to 120 m, cruise 3 m/s.
+	if _aerostat_present:
+		if str(_aero.state) == "inflating":
+			_aero.inflate = minf(1.0, float(_aero.inflate) + dt / 10.0)
+			if float(_aero.inflate) >= 1.0:
+				_aero.state = "moving"
+		else:
+			_aero.z = minf(AEROSTAT_ALT, float(_aero.z) + 4.0 * dt)
+			var to := Vector2(_aero.tx - _aero.x, _aero.ty - _aero.y)
+			if to.length() <= 3.0 * dt:
+				_aero.x = _aero.tx
+				_aero.y = _aero.ty
+				if float(_aero.z) >= AEROSTAT_ALT:
+					_aero.state = "holding"
+			else:
+				_aero.x += to.x / to.length() * 3.0 * dt
+				_aero.y += to.y / to.length() * 3.0 * dt
+				_aero.yaw = atan2(to.x, -to.y)
+	# Roaming horde: from day 2, 09:00 once a day; joins the night horde at dusk.
+	if _day >= 2 and _roam_day != _day and not _is_night and _minutes >= 9 * 60 and _minutes < 15 * 60:
+		_roam_day = _day
+		debug_spawn_roaming(mini(200, 30 + 15 * _day))
+	if not _roam.is_empty():
+		if _is_night:
+			_zombies.append_array(_roam)
+			_roam.clear()
+		else:
+			var centre := cell_to_world(_cp)
+			for i in _roam.size():
+				var p := _roam[i]
+				var tangent := Vector3(-(p.z - centre.z), 0, p.x - centre.x).normalized()
+				_roam[i] = p + tangent * 0.5 * dt

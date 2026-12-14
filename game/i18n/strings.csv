@@ -669,3 +669,13 @@ BASE_BEDS_LEG_FREE,{n} free,{n} vrij
 TIP_SURVIVORS_SOLDIERS,{n} survivors and {s} soldiers share {cap} beds. {idle} without work. Open the base panel with B.,{n} overlevenden en {s} soldaten delen {cap} bedden. {idle} zonder werk. Open het basispaneel met B.
 NOISE_SRC_RIFLES,Rifles,Geweren
 NOISE_SRC_CIWS,CIWS,CIWS
+ERR_LIMIT_REACHED,You already have the most of these allowed.,Je hebt er al het maximale aantal van.
+ERR_TOO_LARGE,Too large. A minefield is at most 12 by 12 cells.,Te groot. Een mijnenveld is hoogstens 12 bij 12 vakken.
+ERR_DEAD_NEARBY,The dead are too close. Mines can't be laid within 6 m of a walker.,De doden zijn te dichtbij. Binnen 6 m van een loper kun je geen mijnen leggen.
+ERR_NO_SPENT_MINES,No spent mines here to re-arm.,Hier liggen geen afgegane mijnen om opnieuw te leggen.
+ERR_NO_DRONE,No drone station here.,Hier staat geen dronestation.
+ERR_OUT_OF_RANGE,Too far. The drone can't get there and back on its battery.,Te ver. De drone haalt het niet heen en terug op zijn accu.
+ERR_NOT_CHARGED,The drone is still charging (needs 30 %).,De drone laadt nog op (heeft 30 % nodig).
+DEATH_MINE,Killed by one of our own mines.,Omgekomen door een van onze eigen mijnen.
+NOISE_SRC_DRONES,Drones,Drones
+NOISE_SRC_MINES,Mine blasts,Mijnexplosies
