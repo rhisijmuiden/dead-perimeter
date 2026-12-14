@@ -975,8 +975,11 @@ void Game::vehicle_goal(Vehicle &v, float dt) {
 		case VehOrder::Sortie: {
 			const bool low = static_cast<float>(ammo) < SORTIE_LOW * static_cast<float>(ammo_cap()) || fuel < SORTIE_LOW * fuel_cap();
 			if (v.arrived) {
+				// Checked every 0.5 s (staggered by id): any walker within SORTIE_QUIET_R resets the timer.
+				const float before = v.quiet_t;
 				v.quiet_t += dt;
-				if (zombie_near(v.x, v.y, SORTIE_QUIET_R)) {
+				const float ph = 0.05f * static_cast<float>(v.id % 10);
+				if (std::floor((before + ph) * 2.0f) != std::floor((v.quiet_t + ph) * 2.0f) && zombie_near(v.x, v.y, SORTIE_QUIET_R)) {
 					v.quiet_t = 0.0f;
 				}
 			}
@@ -1386,15 +1389,13 @@ int Game::vehicle_pick_target(const Vehicle &v, float range, float min_range) co
 			consider(static_cast<int>(i));
 		}
 	}
-	std::sort(cands.begin(), cands.end());
-	int rays = 0;
-	for (const auto &c : cands) {
-		const size_t i = static_cast<size_t>(c.second);
+	// Best first: only the nearest 12 are sorted (at most 12 rays).
+	const size_t m = std::min<size_t>(12, cands.size());
+	std::partial_sort(cands.begin(), cands.begin() + static_cast<std::ptrdiff_t>(m), cands.end());
+	for (size_t k = 0; k < m; ++k) {
+		const size_t i = static_cast<size_t>(cands[k].second);
 		if (line_of_sight(v.x, v.y, horde.x[i], horde.y[i])) {
-			return c.second;
-		}
-		if (++rays >= 12) {
-			break;
+			return cands[k].second;
 		}
 	}
 	return -1;
