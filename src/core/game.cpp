@@ -903,7 +903,11 @@ void Game::update_power(float game_hours) {
 		switch (s.kind) {
 			case Kind::MgNest:
 				// Step 3d: an automatic turret draws 1 kW for its sensors (not in hold mode).
-				return (night ? SEARCHLIGHT_KW : 0.0f) + (s.automatic && s.mode != TurretMode::Hold ? AUTO_TURRET_KW : 0.0f);
+				// Hold = quiet and dark: an automatic tower in hold draws nothing, searchlight off too.
+				if (s.automatic && s.mode == TurretMode::Hold) {
+					return 0.0f;
+				}
+				return (night ? SEARCHLIGHT_KW : 0.0f) + (s.automatic ? AUTO_TURRET_KW : 0.0f);
 			case Kind::Ciws:
 				return s.mode != TurretMode::Hold ? CIWS_KW : 0.0f;
 			case Kind::Gate:
@@ -1262,7 +1266,7 @@ void Game::update_horde(float dt) {
 	const bool night = clock.is_night();
 	for (const Structure &s : structures) {
 		if ((s.kind == Kind::Generator && s.running) ||
-				(s.kind == Kind::MgNest && (s.mg.firing > 0.05f || (night && s.powered && (s.jobs_filled > 0 || s.automatic)))) ||
+				(s.kind == Kind::MgNest && (s.mg.firing > 0.05f || (night && s.powered && (s.jobs_filled > 0 || (s.automatic && s.mode != TurretMode::Hold))))) ||
 				(s.kind == Kind::Ciws && s.ciws.firing > 0.05f)) {
 			attractors_.push_back(cell_center(s.x, s.y));
 		}
@@ -1700,7 +1704,7 @@ void Game::substep(float dt) {
 			am.hit_bonus -= AUTO_TURRET_HIT_MALUS;
 			if (s.auto_state < 2) {
 				int no_ammo = 0; // tracks, never fires
-				s.mg.update(dt, horde, night && s.powered, no_ammo, rng_, nullptr, static_cast<int>(i), am);
+				s.mg.update(dt, horde, night && s.powered && !(s.automatic && s.mode == TurretMode::Hold), no_ammo, rng_, nullptr, static_cast<int>(i), am);
 				if (s.mg.target >= 0 && s.auto_state == 0) {
 					s.auto_state = 1;
 					s.auto_t = AUTO_ALERT_DELAY;
@@ -1720,7 +1724,7 @@ void Game::substep(float dt) {
 				}
 				continue;
 			}
-			const MgTurret::Result r = s.mg.update(dt, horde, night && s.powered, ammo, rng_, &shots, static_cast<int>(i), am);
+			const MgTurret::Result r = s.mg.update(dt, horde, night && s.powered && !(s.automatic && s.mode == TurretMode::Hold), ammo, rng_, &shots, static_cast<int>(i), am);
 			add_kills(r.kills);
 			s.auto_t = s.mg.target >= 0 ? 0.0f : s.auto_t + dt;
 			if (s.auto_t >= AUTO_DISENGAGE_S) {
@@ -1728,7 +1732,7 @@ void Game::substep(float dt) {
 			}
 			continue;
 		}
-		const MgTurret::Result r = s.mg.update(dt, horde, night && s.powered, ammo, rng_, &shots, static_cast<int>(i), mods);
+		const MgTurret::Result r = s.mg.update(dt, horde, night && s.powered && !(s.automatic && s.mode == TurretMode::Hold), ammo, rng_, &shots, static_cast<int>(i), mods);
 		add_kills(r.kills);
 	}
 	update_soldiers(dt); // step 3d: squads fire and walkers bite soldiers on the ground

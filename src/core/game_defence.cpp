@@ -1378,7 +1378,7 @@ void Game::update_ciws(Structure &s, int idx, float dt) {
 				c.fire_acc -= 1.0f;
 				--ammo;
 				++c.round_counter;
-				const bool hit = rng_.chance(CIWS_HIT);
+				const bool hit = defence_rng_.chance(CIWS_HIT); // own stream: CIWS fire must not shift horde spawns
 				if (hit) {
 					horde.hp[t] -= CIWS_DAMAGE;
 					if (horde.hp[t] <= 0.0f) {

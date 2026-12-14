@@ -1143,3 +1143,5 @@ Numbers live in `src/core/game.h` (step 3d block); requisitions, squads, automat
   inside the ring, line of sight through tier 7) + 6 CIWS vs 5,000 walkers: 1.80 → 1.18 ms mean, p95 2.3 → 1.75 ms**
   (plain 5,000 siege on the same machine: 1.03 ms). The gain is the idle-search throttle (ground guards behind a wall
   and CIWS with nothing in arc searched every substep), best-first line-of-sight candidates and the LOS grid.
+- **Hold = quiet and dark (lead):** an automatic MG tower in `hold` draws no power, its searchlight is off and it
+  is no light attractor. CIWS hit rolls use the defence RNG stream, so CIWS fire does not shift horde spawns.
