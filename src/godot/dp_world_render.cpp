@@ -738,15 +738,14 @@ void DPWorld::build_static_world() {
 	add_child(content_);
 	visuals_.clear();
 
+	// World look (dp_look.cpp): biome maps, grass/clutter chunks, trees, fog volume, graphics preset.
+	look_.build(content_, game_);
+	look_.set_quality(look_.quality(), nullptr, env_.ptr(), sun_, is_inside_tree() ? get_viewport() : nullptr);
 	build_terrain_mesh();
 	build_water_mesh();
 	build_houses();
 
 	Ref<Material> vcol = m_vcol_;
-	Ref<CylinderMesh> crown = cylinder(0.0f, 1.3f, 3.6f, vcol, 7);
-	Ref<CylinderMesh> trunk = cylinder(0.11f, 0.16f, 1.4f, m_wood_, 5);
-	tree_crowns_.init(content_, crown, true);
-	tree_trunks_.init(content_, trunk, false);
 
 	if (wall_meshes_[1].node.is_null()) {
 		walls::build(wall_meshes_, scaffold_meshes_);
@@ -864,9 +863,7 @@ void DPWorld::build_terrain_mesh() {
 	Ref<ArrayMesh> mesh;
 	mesh.instantiate();
 	mesh->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES, arrays);
-	Ref<StandardMaterial3D> mat = m_vcol_->duplicate();
-	mat->set_cull_mode(BaseMaterial3D::CULL_DISABLED); // winding-agnostic
-	mesh->surface_set_material(0, mat);
+	mesh->surface_set_material(0, look_.terrain_material()); // procedural ground (dp_look.cpp)
 	MeshInstance3D *mi = memnew(MeshInstance3D);
 	mi->set_name("Terrain");
 	mi->set_mesh(mesh);
@@ -928,10 +925,7 @@ void DPWorld::build_water_mesh() {
 	Ref<ArrayMesh> mesh;
 	mesh.instantiate();
 	mesh->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES, arrays);
-	Ref<StandardMaterial3D> mat = make_mat(hex(0x23353A, 0.82f), 0.12f, 0.2f);
-	mat->set_transparency(BaseMaterial3D::TRANSPARENCY_ALPHA);
-	mat->set_cull_mode(BaseMaterial3D::CULL_DISABLED);
-	mesh->surface_set_material(0, mat);
+	mesh->surface_set_material(0, look_.water_material()); // animated water (dp_look.cpp)
 	MeshInstance3D *mi = memnew(MeshInstance3D);
 	mi->set_name("Water");
 	mi->set_mesh(mesh);
@@ -977,30 +971,7 @@ void DPWorld::build_houses() {
 // ---------------------------------------------------------------- dynamic rebuilds
 
 void DPWorld::rebuild_trees() {
-	const std::vector<dp::Tree> &trees = game_.terrain.trees;
-	int n = 0;
-	for (const dp::Tree &t : trees) {
-		n += t.alive ? 1 : 0;
-	}
-	float *cp = tree_crowns_.begin(n);
-	float *tp = tree_trunks_.begin(n);
-	int i = 0;
-	for (size_t k = 0; k < trees.size(); ++k) {
-		const dp::Tree &t = trees[k];
-		if (!t.alive) {
-			continue;
-		}
-		const float g = ground(t.x, t.y);
-		const float yaw = hash01(static_cast<uint32_t>(k) * 7919u) * 6.283f;
-		const float s = t.scale;
-		put_yaw(cp + i * 16, yaw, Vector3(s, s, s), Vector3(t.x, g + 1.0f * s + 1.8f * s, t.y));
-		const float shade = 0.75f + 0.5f * hash01(static_cast<uint32_t>(k) * 104729u);
-		put_color(cp + i * 16, Color(0.13f * shade, 0.20f * shade, 0.11f * shade, 1.0f));
-		put_yaw(tp + i * 12, yaw, Vector3(s, s, s), Vector3(t.x, g + 0.7f * s, t.y));
-		++i;
-	}
-	tree_crowns_.end();
-	tree_trunks_.end();
+	look_.rebuild_trees(game_); // chunked pine/broadleaf batches with shadow proxies (dp_look.cpp)
 }
 
 namespace {
@@ -1931,6 +1902,7 @@ void DPWorld::sync_visuals(float real_dt) {
 	if (structs_changed) {
 		seen_structures_ = game_.structures_version;
 		rebuild_structure_visuals();
+		look_.structures_changed(game_); // worn ground, grass folds away under structures
 	}
 	// A finished upgrade only changes a wall's tier (same layout): rebuild the wall geometry, nothing else.
 	if (structs_changed || seen_wall_tiers_ != game_.walls_tier_version) {
@@ -2316,6 +2288,7 @@ void DPWorld::update_lighting() {
 		m_soldier_->set_shader_parameter("night", 1.0f - f);
 	}
 	env_->set_fog_light_color(sky);
+	look_.update_lighting(game_, env_.ptr(), sun_, f, dusk);
 }
 
 // ---------------------------------------------------------------- step 3c models

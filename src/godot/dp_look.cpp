@@ -1,0 +1,1261 @@
+// DPLook: procedural ground, grass and clutter, trees, water, night fog and the graphics presets.
+// See dp_look.h. No external assets: textures (noise, biome and height maps) and meshes are made here.
+#include "dp_look.h"
+
+#include <godot_cpp/classes/multi_mesh.hpp>
+#include <godot_cpp/classes/rendering_server.hpp>
+#include <godot_cpp/classes/shader.hpp>
+#include <godot_cpp/classes/standard_material3d.hpp>
+#include <godot_cpp/variant/packed_color_array.hpp>
+#include <godot_cpp/variant/packed_int32_array.hpp>
+#include <godot_cpp/variant/packed_vector2_array.hpp>
+#include <godot_cpp/variant/packed_vector3_array.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <map>
+
+namespace godot {
+
+namespace {
+
+// ---------------------------------------------------------------- shaders
+
+// Shared by the terrain and the grass/clutter shaders, so tufts take exactly the colour of the
+// ground they stand on and fold away where the ground shows dirt, road, shore or worn earth.
+// noise_tex (512 px, tiling): r, g = fbm value noise (8 lattice cells per tile, 5 octaves);
+// b, a = detail normal x/z of a finer fbm height. splat (one texel per 2 m cell): r forest,
+// g road, b sand, a worn ground (structures and a soft ring round them).
+const char *GROUND_COMMON = R"(
+uniform sampler2D noise_tex : filter_linear_mipmap, repeat_enable;
+uniform sampler2D splat : filter_linear, repeat_disable;
+uniform float map_size = 512.0;
+uniform float water_level = -0.25;
+uniform float day = 1.0;
+// The scene's light levels were tuned on bright, unconverted vertex colours: lift the
+// linear palette to match (keeps night ambient and shadow fill readable).
+uniform float albedo_gain = 1.45;
+
+vec3 lin3(vec3 c) { return c * c * (c * 0.305306 + 0.682171) + c * 0.012523; }
+
+vec2 ground_warp(vec2 xz) { return (textureLod(noise_tex, xz / 14.0, 0.0).rg - 0.5) * 2.4; }
+
+// x: bare dirt patch, y: worn ground (structures), z: road, w: shore.
+vec4 ground_masks(vec2 xz, float h) {
+	vec2 w = ground_warp(xz);
+	vec4 sp = textureLod(splat, (xz + w) / map_size, 0.0);
+	float road = textureLod(splat, (xz + w * 0.3) / map_size, 0.0).g;
+	float meso = textureLod(noise_tex, xz / 48.0, 0.0).g;
+	float patch = textureLod(noise_tex, xz / 150.0 + vec2(0.37, 0.61), 0.0).g;
+	float dirt = smoothstep(0.71, 0.79, patch + (meso - 0.5) * 0.3);
+	float worn = smoothstep(0.22, 0.5, sp.a + (meso - 0.5) * 0.35);
+	float shore = 1.0 - smoothstep(water_level + 0.1, water_level + 0.5 + meso * 0.45, h);
+	return vec4(dirt, worn, smoothstep(0.1, 0.32, road), max(shore, smoothstep(0.25, 0.6, sp.b)));
+}
+
+float forest_at(vec2 xz) { return textureLod(splat, (xz + ground_warp(xz)) / map_size, 0.0).r; }
+
+// Meadow colour: lush / dry by a 30 m macro noise, darker clumps at 6 m, mossy in forest.
+vec3 grass_tint(vec2 xz, float forest) {
+	float macro = textureLod(noise_tex, xz / 260.0, 0.0).r;
+	float meso = textureLod(noise_tex, xz / 48.0, 0.0).g;
+	float dry = smoothstep(0.48, 0.76, macro * 0.75 + meso * 0.35);
+	vec3 c = mix(lin3(vec3(0.32, 0.37, 0.20)), lin3(vec3(0.50, 0.46, 0.30)), dry);
+	c = mix(c, lin3(vec3(0.24, 0.28, 0.16)), smoothstep(0.42, 0.2, meso) * 0.5);
+	return mix(c, lin3(vec3(0.24, 0.28, 0.15)), forest * 0.65);
+}
+
+// Slow cloud shadows drifting over the map by day (1 = sunlit).
+float cloud_shade(vec2 xz, float t) {
+	float c = textureLod(noise_tex, xz / 560.0 + t * vec2(0.0018, 0.0008), 0.0).r;
+	return 1.0 - smoothstep(0.6, 0.76, c) * 0.2 * day;
+}
+)";
+
+const char *TERRAIN_SHADER_HEAD = R"(
+shader_type spatial;
+render_mode cull_disabled;
+)";
+
+const char *TERRAIN_SHADER_BODY = R"(
+varying vec3 v_wpos;
+varying vec3 v_wnrm;
+
+void vertex() {
+	v_wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	v_wnrm = (MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz;
+}
+
+void fragment() {
+	vec2 xz = v_wpos.xz;
+	float h = v_wpos.y;
+	vec2 w = ground_warp(xz);
+	vec4 sp = texture(splat, (xz + w) / map_size);
+	vec4 m = ground_masks(xz, h);
+	float fine = texture(noise_tex, xz / 6.1).r;
+	float fine2 = texture(noise_tex, xz / 2.3 + vec2(0.5, 0.2)).g;
+	float meso = textureLod(noise_tex, xz / 48.0, 0.0).g;
+	float slope = 1.0 - clamp(normalize(v_wnrm).y, 0.0, 1.0);
+
+	vec3 col = grass_tint(xz, sp.r) * (0.8 + 0.4 * fine) * (0.9 + 0.2 * fine2);
+	float rough = 0.93;
+	float bump = 1.0;
+	// Forest floor: needle and leaf litter between mossy patches.
+	vec3 litter = lin3(vec3(0.29, 0.24, 0.17)) * (0.75 + 0.5 * fine2);
+	col = mix(col, litter, sp.r * smoothstep(0.3, 0.7, meso + (fine - 0.5) * 0.5) * 0.85);
+	// Bare dirt patches in the meadows and trampled earth round structures and walls.
+	vec3 dirt = lin3(vec3(0.35, 0.30, 0.24)) * (0.78 + 0.44 * fine2);
+	col = mix(col, dirt, max(m.x * 0.85, m.y * 0.95));
+	// Rock on steep slopes.
+	float rock = smoothstep(0.2, 0.34, slope + (meso - 0.5) * 0.16);
+	vec3 rockc = mix(lin3(vec3(0.30, 0.30, 0.28)), lin3(vec3(0.48, 0.47, 0.44)), fine);
+	col = mix(col, rockc, rock);
+	bump += rock * 1.5;
+	// Sand cells and the dry shore band.
+	vec3 sandc = lin3(vec3(0.55, 0.50, 0.39)) * (0.86 + 0.26 * fine2);
+	col = mix(col, sandc, m.w * 0.85);
+	// Wet band at the waterline, silt and mud below it.
+	float wet = 1.0 - smoothstep(water_level - 0.02, water_level + 0.28 + fine * 0.14, h);
+	col = mix(col, col * 0.5, wet);
+	rough = mix(rough, 0.32, wet);
+	float under = 1.0 - smoothstep(water_level - 0.7, water_level - 0.05, h);
+	col = mix(col, lin3(vec3(0.19, 0.17, 0.13)) * (0.8 + 0.4 * fine), under);
+	// Road: worn asphalt with lighter wheel tracks, cracks and a gravel shoulder.
+	float rw = texture(splat, (xz + w * 0.3) / map_size).g;
+	float shoulder = smoothstep(0.1, 0.3, rw);
+	float tarmac = smoothstep(0.36, 0.54, rw);
+	vec3 gravel = lin3(vec3(0.43, 0.40, 0.34)) * (0.75 + 0.5 * fine2);
+	float cn = textureLod(noise_tex, xz / 9.0 + vec2(0.13, 0.71), 0.0).r;
+	float cw = fwidth(cn);
+	float crack = (1.0 - smoothstep(0.0, cw * 1.5 + 0.006, abs(cn - 0.5))) * (1.0 - smoothstep(0.01, 0.05, cw));
+	vec3 asphalt = lin3(vec3(0.26, 0.255, 0.245)) * (0.82 + 0.3 * fine) * (1.0 - crack * 0.6);
+	asphalt *= 1.0 + 0.12 * smoothstep(0.55, 0.8, texture(noise_tex, xz / 31.0 + vec2(0.7, 0.2)).g);
+	col = mix(col, gravel, shoulder * (1.0 - tarmac));
+	col = mix(col, asphalt, tarmac);
+	rough = mix(rough, 0.82, tarmac);
+	bump = mix(bump, 0.35, tarmac);
+
+	col *= cloud_shade(xz, TIME);
+	ALBEDO = col * albedo_gain;
+	ROUGHNESS = rough;
+	SPECULAR = 0.3;
+	vec2 dn = (texture(noise_tex, xz / 3.3).ba - 0.5) * 0.8 + (texture(noise_tex, xz / 11.0 + vec2(0.3, 0.8)).ba - 0.5) * 0.6;
+	vec3 nw = normalize(normalize(v_wnrm) + vec3(dn.x, 0.0, dn.y) * bump);
+	NORMAL = normalize((VIEW_MATRIX * vec4(nw, 0.0)).xyz);
+}
+)";
+
+// Grass tufts, bushes and rocks (MultiMesh per 64 m chunk). Tufts take the ground colour; all
+// three shrink away with camera distance and where the ground mask says dirt/road/worn/shore.
+// UV.y: height fraction (sway and the dark-root gradient), UV.x: per-blade random.
+const char *CLUTTER_SHADER_HEAD = R"(
+shader_type spatial;
+render_mode cull_disabled, world_vertex_coords;
+)";
+
+const char *CLUTTER_SHADER_BODY = R"(
+uniform float fade_start = 110.0;
+uniform float fade_end = 150.0;
+uniform vec2 wind_dir = vec2(1.0, 0.0);
+uniform float wind = 0.5;
+uniform float sway = 1.0;
+uniform float ground_tint = 1.0;
+uniform float kill_soft = 1.0; // also fold away on dirt patches and shore (grass)
+uniform float normal_up = 0.75;
+varying vec3 v_col;
+varying vec3 v_nrm;
+
+void vertex() {
+	vec3 o = MODEL_MATRIX[3].xyz;
+	vec3 cam = INV_VIEW_MATRIX[3].xyz;
+	float fade = 1.0 - smoothstep(fade_start, fade_end, distance(o, cam));
+	vec4 m = ground_masks(o.xz, o.y);
+	float kill = max(max(m.y, m.z), max(m.x, m.w) * kill_soft);
+	float s = fade * (1.0 - smoothstep(0.35, 0.75, kill));
+	vec3 local = (VERTEX - o) * s;
+	float h01 = UV.y;
+	float gust = textureLod(noise_tex, o.xz / 90.0 - wind_dir * TIME * 0.045, 0.0).r;
+	float wave = sin(TIME * (1.4 + wind * 1.6) + dot(o.xz, vec2(0.21, 0.17)) + UV.x * 2.5);
+	float bend = (wind * (0.15 + gust * 0.85) + wave * 0.1 * (0.35 + wind)) * sway * h01 * h01;
+	local.xz += wind_dir * bend * max(local.y, 0.0);
+	local.y -= abs(bend) * bend * 0.25 * max(local.y, 0.0);
+	VERTEX = o + local;
+	vec3 base = ground_tint > 0.5 ? grass_tint(o.xz, forest_at(o.xz)) : COLOR.rgb;
+	if (ground_tint > 0.5) {
+		base *= mix(0.85, 1.2, h01) * (0.9 + 0.2 * UV.x);
+		base = mix(base, base * vec3(1.15, 1.08, 0.8), h01 * h01 * 0.6); // sun-bleached tips
+	}
+	v_col = base * cloud_shade(o.xz, TIME);
+	v_nrm = normalize(mix(NORMAL, vec3(0.0, 1.0, 0.0), normal_up));
+	NORMAL = v_nrm;
+}
+
+void fragment() {
+	// Same normal on both faces of a blade (cull is off; Godot would flip it on the back face
+	// and blades seen from behind would go black).
+	NORMAL = normalize((VIEW_MATRIX * vec4(v_nrm, 0.0)).xyz);
+	ALBEDO = v_col * albedo_gain;
+	ROUGHNESS = 0.88;
+	SPECULAR = 0.25;
+}
+)";
+
+// Trees: vertex colours (linear) times the instance tint; COLOR.a = sway weight (0 at the root).
+const char *TREE_SHADER = R"(
+shader_type spatial;
+render_mode world_vertex_coords;
+uniform sampler2D noise_tex : filter_linear_mipmap, repeat_enable;
+uniform vec2 wind_dir = vec2(1.0, 0.0);
+uniform float wind = 0.5;
+uniform float albedo_gain = 1.7;
+varying vec3 v_col;
+
+void vertex() {
+	vec3 o = MODEL_MATRIX[3].xyz;
+	float w = COLOR.a;
+	float gust = textureLod(noise_tex, o.xz / 120.0 - wind_dir * TIME * 0.03, 0.0).r;
+	float ph = TIME * (0.8 + wind * 0.9) + dot(o.xz, vec2(0.13, 0.09));
+	float bend = (wind * (0.1 + gust * 0.5) + sin(ph) * 0.05 * (0.4 + wind)) * w;
+	float flutter = sin(TIME * 3.1 + dot(VERTEX, vec3(1.7, 2.3, 1.3))) * 0.035 * w * (0.3 + wind);
+	VERTEX.xz += wind_dir * bend + vec2(flutter, -flutter * 0.7);
+	v_col = COLOR.rgb;
+}
+
+void fragment() {
+	ALBEDO = v_col * albedo_gain;
+	ROUGHNESS = 0.86;
+	SPECULAR = 0.28;
+}
+)";
+
+// Water: depth from the terrain height map (no depth texture, so both renderers agree), murky
+// green-brown shallows to dark deep water, two scrolling detail-normal layers for the sun/moon
+// glint, and a broken foam line that breathes along the shore.
+const char *WATER_SHADER = R"(
+shader_type spatial;
+render_mode blend_mix, cull_disabled, depth_draw_opaque;
+uniform sampler2D noise_tex : filter_linear_mipmap, repeat_enable;
+uniform sampler2D heights : filter_linear, repeat_disable;
+uniform float water_level = -0.25;
+uniform float corners = 257.0;
+uniform float cell = 2.0;
+uniform float day = 1.0;
+uniform vec3 sky_col = vec3(0.3, 0.34, 0.37);
+varying vec3 v_wpos;
+
+vec3 lin3(vec3 c) { return c * c * (c * 0.305306 + 0.682171) + c * 0.012523; }
+
+void vertex() {
+	v_wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+}
+
+void fragment() {
+	vec2 xz = v_wpos.xz;
+	float ground = texture(heights, (xz / cell + 0.5) / corners).r;
+	float depth = max(water_level - ground, 0.0);
+	vec2 flow = vec2(0.018, 0.011);
+	vec2 n1 = texture(noise_tex, xz / 7.0 + TIME * flow).ba - 0.5;
+	vec2 n2 = texture(noise_tex, xz / 2.9 - TIME * flow * 1.7 + vec2(0.4, 0.1)).ba - 0.5;
+	vec2 dn = (n1 * 0.6 + n2 * 0.4) * 0.5;
+	vec3 nw = normalize(vec3(dn.x, 1.0, dn.y));
+	NORMAL = normalize((VIEW_MATRIX * vec4(nw, 0.0)).xyz);
+	float dk = smoothstep(0.0, 1.4, depth);
+	vec3 col = mix(lin3(vec3(0.25, 0.29, 0.23)), lin3(vec3(0.10, 0.17, 0.19)), dk);
+	float a = mix(0.42, 0.9, dk);
+	float fn = texture(noise_tex, xz / 2.2 + TIME * vec2(0.012, -0.016)).r;
+	float band = 1.0 - smoothstep(0.0, 0.2, depth + (fn - 0.5) * 0.12);
+	float pulse = 0.6 + 0.4 * sin(TIME * 1.3 - depth * 30.0 + fn * 6.0);
+	float foam = band * smoothstep(0.3, 0.6, fn * pulse + band * 0.35);
+	col = mix(col, lin3(vec3(0.70, 0.69, 0.64)), foam * 0.75);
+	float fres = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 4.0);
+	// Cheap sky reflection (the background is a flat colour, so there is little to reflect).
+	EMISSION = sky_col * (0.08 + 0.5 * fres) * (1.0 - foam);
+	ALBEDO = col;
+	ALPHA = clamp(max(a, foam * 0.85) + fres * 0.25, 0.0, 1.0);
+	ROUGHNESS = mix(0.05, 0.6, foam);
+	SPECULAR = 0.6;
+}
+)";
+
+Ref<ShaderMaterial> make_shader(const String &code) {
+	Ref<Shader> sh;
+	sh.instantiate();
+	sh->set_code(code);
+	Ref<ShaderMaterial> m;
+	m.instantiate();
+	m->set_shader(sh);
+	return m;
+}
+
+// ---------------------------------------------------------------- noise
+
+uint32_t mix32(uint32_t h) {
+	h ^= h >> 16;
+	h *= 0x7feb352du;
+	h ^= h >> 15;
+	h *= 0x846ca68bu;
+	h ^= h >> 16;
+	return h;
+}
+
+float hash01(uint32_t h) { return static_cast<float>(mix32(h) & 0xFFFFFFu) / 16777215.0f; }
+
+float lattice(int x, int y, int period, uint32_t seed) {
+	x = ((x % period) + period) % period;
+	y = ((y % period) + period) % period;
+	return hash01(static_cast<uint32_t>(x) * 73856093u ^ static_cast<uint32_t>(y) * 19349663u ^ seed * 83492791u);
+}
+
+// Tiling value noise on [0,1)^2 with `period` lattice cells per tile.
+float vnoise(float u, float v, int period, uint32_t seed) {
+	const float x = u * static_cast<float>(period), y = v * static_cast<float>(period);
+	const int xi = static_cast<int>(std::floor(x)), yi = static_cast<int>(std::floor(y));
+	const float fx = x - static_cast<float>(xi), fy = y - static_cast<float>(yi);
+	const float sx = fx * fx * (3.0f - 2.0f * fx), sy = fy * fy * (3.0f - 2.0f * fy);
+	const float a = lattice(xi, yi, period, seed), b = lattice(xi + 1, yi, period, seed);
+	const float c = lattice(xi, yi + 1, period, seed), d = lattice(xi + 1, yi + 1, period, seed);
+	return (a + (b - a) * sx) + ((c + (d - c) * sx) - (a + (b - a) * sx)) * sy;
+}
+
+float fbm(float u, float v, int period, int octaves, uint32_t seed) {
+	float s = 0.0f, amp = 0.5f, norm = 0.0f;
+	for (int i = 0; i < octaves; ++i) {
+		s += amp * vnoise(u, v, period << i, seed + static_cast<uint32_t>(i) * 101u);
+		norm += amp;
+		amp *= 0.5f;
+	}
+	return s / norm;
+}
+
+Ref<ImageTexture> make_noise_texture() {
+	const int N = 512;
+	std::vector<float> r(N * N), g(N * N), hgt(N * N);
+	for (int y = 0; y < N; ++y) {
+		for (int x = 0; x < N; ++x) {
+			const float u = static_cast<float>(x) / N, v = static_cast<float>(y) / N;
+			const int i = y * N + x;
+			// fbm clusters round 0.5: stretch so thresholds in the shaders have range.
+			r[i] = std::clamp((fbm(u, v, 8, 5, 11u) - 0.5f) * 1.9f + 0.5f, 0.0f, 1.0f);
+			g[i] = std::clamp((fbm(u, v, 8, 5, 23u) - 0.5f) * 1.9f + 0.5f, 0.0f, 1.0f);
+			hgt[i] = fbm(u, v, 16, 4, 37u);
+		}
+	}
+	PackedByteArray bytes;
+	bytes.resize(N * N * 4);
+	uint8_t *p = bytes.ptrw();
+	const float k = 9.0f; // detail normal strength
+	for (int y = 0; y < N; ++y) {
+		for (int x = 0; x < N; ++x) {
+			const int i = y * N + x;
+			const float dx = hgt[y * N + (x + 1) % N] - hgt[y * N + (x + N - 1) % N];
+			const float dy = hgt[((y + 1) % N) * N + x] - hgt[((y + N - 1) % N) * N + x];
+			Vector3 n(-dx * k * N / 64.0f, 1.0f, -dy * k * N / 64.0f);
+			n = n.normalized();
+			p[i * 4 + 0] = static_cast<uint8_t>(r[i] * 255.0f + 0.5f);
+			p[i * 4 + 1] = static_cast<uint8_t>(g[i] * 255.0f + 0.5f);
+			p[i * 4 + 2] = static_cast<uint8_t>(std::clamp(n.x * 0.5f + 0.5f, 0.0f, 1.0f) * 255.0f + 0.5f);
+			p[i * 4 + 3] = static_cast<uint8_t>(std::clamp(n.z * 0.5f + 0.5f, 0.0f, 1.0f) * 255.0f + 0.5f);
+		}
+	}
+	Ref<Image> img = Image::create_from_data(N, N, false, Image::FORMAT_RGBA8, bytes);
+	img->generate_mipmaps();
+	return ImageTexture::create_from_image(img);
+}
+
+// ---------------------------------------------------------------- meshes
+
+Color lin(uint32_t rgb, float a = 1.0f) {
+	return Color(static_cast<float>((rgb >> 16) & 0xFF) / 255.0f, static_cast<float>((rgb >> 8) & 0xFF) / 255.0f,
+			static_cast<float>(rgb & 0xFF) / 255.0f, a)
+			.srgb_to_linear();
+}
+
+Color scale_rgb(const Color &c, float k) { return Color(c.r * k, c.g * k, c.b * k, c.a); }
+
+// Indexed mesh builder with smooth normals. tri() fixes the winding from the intended outward
+// direction (Godot: clockwise front faces).
+struct MB {
+	PackedVector3Array v, n;
+	PackedColorArray c;
+	PackedVector2Array uv;
+	PackedInt32Array idx;
+	int add(const Vector3 &p, const Vector3 &nn, const Color &col, const Vector2 &u = Vector2()) {
+		v.push_back(p);
+		n.push_back(nn.normalized());
+		c.push_back(col);
+		uv.push_back(u);
+		return static_cast<int>(v.size()) - 1;
+	}
+	void tri(int a, int b, int d, const Vector3 &out) {
+		const Vector3 cr = (v[b] - v[a]).cross(v[d] - v[a]);
+		if (cr.dot(out) > 0.0f) {
+			std::swap(b, d);
+		}
+		idx.push_back(a);
+		idx.push_back(b);
+		idx.push_back(d);
+	}
+	void tri_n(int a, int b, int d) { tri(a, b, d, n[a] + n[b] + n[d]); }
+	Ref<ArrayMesh> build(const Ref<Material> &mat) const {
+		Array arrays;
+		arrays.resize(Mesh::ARRAY_MAX);
+		arrays[Mesh::ARRAY_VERTEX] = v;
+		arrays[Mesh::ARRAY_NORMAL] = n;
+		arrays[Mesh::ARRAY_COLOR] = c;
+		arrays[Mesh::ARRAY_TEX_UV] = uv;
+		arrays[Mesh::ARRAY_INDEX] = idx;
+		Ref<ArrayMesh> m;
+		m.instantiate();
+		m->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES, arrays);
+		if (mat.is_valid()) {
+			m->surface_set_material(0, mat);
+		}
+		return m;
+	}
+};
+
+// Unit icosphere (subdivided `sub` times): positions on the sphere and triangles.
+void icosphere(int sub, std::vector<Vector3> &pts, std::vector<int> &tris) {
+	const float t = (1.0f + std::sqrt(5.0f)) * 0.5f;
+	pts = { { -1, t, 0 }, { 1, t, 0 }, { -1, -t, 0 }, { 1, -t, 0 }, { 0, -1, t }, { 0, 1, t }, { 0, -1, -t }, { 0, 1, -t },
+		{ t, 0, -1 }, { t, 0, 1 }, { -t, 0, -1 }, { -t, 0, 1 } };
+	for (Vector3 &p : pts) {
+		p = p.normalized();
+	}
+	tris = { 0, 11, 5, 0, 5, 1, 0, 1, 7, 0, 7, 10, 0, 10, 11, 1, 5, 9, 5, 11, 4, 11, 10, 2, 10, 7, 6, 7, 1, 8, 3, 9, 4, 3, 4, 2,
+		3, 2, 6, 3, 6, 8, 3, 8, 9, 4, 9, 5, 2, 4, 11, 6, 2, 10, 8, 6, 7, 9, 8, 1 };
+	for (int s = 0; s < sub; ++s) {
+		std::map<uint64_t, int> mid;
+		auto midpoint = [&](int a, int b) {
+			const uint64_t key = (static_cast<uint64_t>(std::min(a, b)) << 32) | static_cast<uint64_t>(std::max(a, b));
+			auto it = mid.find(key);
+			if (it != mid.end()) {
+				return it->second;
+			}
+			pts.push_back(((pts[a] + pts[b]) * 0.5f).normalized());
+			const int i = static_cast<int>(pts.size()) - 1;
+			mid[key] = i;
+			return i;
+		};
+		std::vector<int> out;
+		for (size_t i = 0; i < tris.size(); i += 3) {
+			const int a = tris[i], b = tris[i + 1], c = tris[i + 2];
+			const int ab = midpoint(a, b), bc = midpoint(b, c), ca = midpoint(c, a);
+			const int nt[12] = { a, ab, ca, b, bc, ab, c, ca, bc, ab, bc, ca };
+			out.insert(out.end(), nt, nt + 12);
+		}
+		tris.swap(out);
+	}
+}
+
+// Lumpy blob: icosphere jittered by `lump`, scaled by `r` (x, y, z radii) at `c`. Colour from
+// `col_fn(local unit position)`; normals blend the blob normal with the direction from `crown`
+// (one soft volume instead of separate balls). alpha = sway weight from `sway_fn(y)`.
+template <typename ColFn, typename SwayFn>
+void blob(MB &mb, const Vector3 &c, const Vector3 &r, float lump, uint32_t seed, int sub, const Vector3 &crown, ColFn col_fn, SwayFn sway_fn) {
+	std::vector<Vector3> pts;
+	std::vector<int> tris;
+	icosphere(sub, pts, tris);
+	const int base = static_cast<int>(mb.v.size());
+	for (size_t i = 0; i < pts.size(); ++i) {
+		const Vector3 &u = pts[i];
+		const float j = 1.0f + lump * (hash01(seed * 977u + static_cast<uint32_t>(i) * 131u) - 0.5f);
+		const Vector3 p = c + Vector3(u.x * r.x, u.y * r.y, u.z * r.z) * j;
+		Vector3 to_crown = p - crown;
+		if (to_crown.length_squared() < 1e-6f) {
+			to_crown = u;
+		}
+		const Vector3 nn = (u.normalized() * 0.4f + to_crown.normalized() * 0.6f + Vector3(0, 0.2f, 0)).normalized();
+		Color col = scale_rgb(col_fn(u), 0.86f + 0.28f * hash01(seed * 389u + static_cast<uint32_t>(i) * 7u));
+		col.a = sway_fn(p.y);
+		mb.add(p, nn, col);
+	}
+	for (size_t i = 0; i < tris.size(); i += 3) {
+		const int a = base + tris[i], b = base + tris[i + 1], d = base + tris[i + 2];
+		const Vector3 centre = (mb.v[a] + mb.v[b] + mb.v[d]) / 3.0f;
+		mb.tri(a, b, d, centre - c);
+	}
+}
+
+// Tapered trunk: n-sided, radius r0 at y0 to r1 at y1. Colour darker at the root.
+void trunk(MB &mb, float y0, float y1, float r0, float r1, int n, const Color &col, float h_total) {
+	const int base = static_cast<int>(mb.v.size());
+	for (int ring = 0; ring < 2; ++ring) {
+		const float y = ring ? y1 : y0, r = ring ? r1 : r0;
+		for (int i = 0; i < n; ++i) {
+			const float a = static_cast<float>(i) / n * 6.2831853f;
+			const Vector3 d(std::cos(a), 0, std::sin(a));
+			Color cc = scale_rgb(col, ring ? 1.0f : 0.7f);
+			cc.a = std::clamp(y / h_total, 0.0f, 1.0f) * 0.4f;
+			mb.add(Vector3(d.x * r, y, d.z * r), d, cc);
+		}
+	}
+	for (int i = 0; i < n; ++i) {
+		const int j = (i + 1) % n;
+		const Vector3 out = mb.n[base + i] + mb.n[base + j];
+		mb.tri(base + i, base + j, base + n + j, out);
+		mb.tri(base + i, base + n + j, base + n + i, out);
+	}
+}
+
+// Pine: trunk and 4-5 stacked drooping cones, each dark at its rim (self-shadow) and lighter
+// towards its tip, with a darker underside. Height `h` (metres at instance scale 1).
+Ref<ArrayMesh> make_pine(int variant, const Ref<Material> &mat) {
+	MB mb;
+	const uint32_t seed = 1000u + static_cast<uint32_t>(variant) * 7919u;
+	const float h = 6.0f + 0.8f * static_cast<float>(variant);
+	const float R = 1.75f + 0.2f * static_cast<float>(variant % 2);
+	trunk(mb, -0.3f, h * 0.7f, 0.17f, 0.06f, 6, lin(0x4A3B2C), h);
+	const int layers = 4 + (variant == 1 ? 1 : 0);
+	const Color dark = lin(0x22301F), mid = lin(0x35492B), tip = lin(0x5A7142);
+	const int n = 9;
+	for (int l = 0; l < layers; ++l) {
+		const float t = static_cast<float>(l) / static_cast<float>(layers - 1);
+		const float y0 = h * (0.17f + 0.6f * t);
+		const float lh = h * (0.36f - 0.13f * t);
+		const float r = R * (1.0f - 0.7f * t) * (0.92f + 0.16f * hash01(seed + static_cast<uint32_t>(l)));
+		const float yaw0 = hash01(seed * 3u + static_cast<uint32_t>(l)) * 6.2831853f;
+		const int ring = static_cast<int>(mb.v.size());
+		for (int i = 0; i < n; ++i) {
+			const float a = yaw0 + static_cast<float>(i) / n * 6.2831853f;
+			const float j = 0.82f + 0.36f * hash01(seed * 17u + static_cast<uint32_t>(l * 31 + i));
+			const Vector3 d(std::cos(a), 0, std::sin(a));
+			const float droop = r * (0.16f + 0.12f * hash01(seed * 5u + static_cast<uint32_t>(l * 13 + i)));
+			const Vector3 p = d * (r * j) + Vector3(0, y0 - droop, 0);
+			const Vector3 nn = (d * lh + Vector3(0, r * 1.6f, 0)).normalized();
+			Color col = dark.lerp(mid, 0.25f * t);
+			col.a = std::pow(std::clamp(p.y / h, 0.0f, 1.0f), 1.5f);
+			mb.add(p, nn, col);
+		}
+		Color ctip = mid.lerp(tip, 0.4f + 0.6f * t);
+		ctip.a = std::pow(std::clamp((y0 + lh) / h, 0.0f, 1.0f), 1.5f);
+		const Vector3 apex_p(0.0f, y0 + lh, 0.0f);
+		// Mid ring at 45% height: lets the cone bulge and carries the rim-to-tip gradient.
+		const int midr = static_cast<int>(mb.v.size());
+		for (int i = 0; i < n; ++i) {
+			const Vector3 rp = mb.v[ring + i];
+			Vector3 p = rp.lerp(apex_p, 0.45f);
+			p += Vector3(rp.x, 0, rp.z).normalized() * (r * 0.08f);
+			Color col = dark.lerp(mid, 0.9f).lerp(ctip, 0.25f);
+			col.a = std::pow(std::clamp(p.y / h, 0.0f, 1.0f), 1.5f);
+			mb.add(p, mb.n[ring + i] + Vector3(0, 0.4f, 0), col);
+		}
+		const int apex = mb.add(apex_p, Vector3(0, 1, 0), ctip);
+		for (int i = 0; i < n; ++i) {
+			const int k = (i + 1) % n;
+			const Vector3 out = Vector3(mb.v[ring + i].x + mb.v[ring + k].x, 0.4f, mb.v[ring + i].z + mb.v[ring + k].z);
+			mb.tri(ring + i, ring + k, midr + k, out);
+			mb.tri(ring + i, midr + k, midr + i, out);
+			mb.tri(midr + i, midr + k, apex, out);
+		}
+		// Underside: rim to a point on the trunk a little higher, dark.
+		Color cu = scale_rgb(dark, 0.6f);
+		cu.a = std::pow(std::clamp(y0 / h, 0.0f, 1.0f), 1.5f);
+		const int under = mb.add(Vector3(0, y0 + lh * 0.12f, 0), Vector3(0, -1, 0), cu);
+		for (int i = 0; i < n; ++i) {
+			mb.tri(ring + i, ring + (i + 1) % n, under, Vector3(0, -1, 0));
+		}
+	}
+	return mb.build(mat);
+}
+
+// Broadleaf: trunk, two limbs and a crown of 5-6 lumpy blobs, dark below and sunlit on top.
+Ref<ArrayMesh> make_broadleaf(int variant, const Ref<Material> &mat) {
+	MB mb;
+	const uint32_t seed = 5000u + static_cast<uint32_t>(variant) * 104729u;
+	const float h = 6.2f + 0.7f * static_cast<float>(variant);
+	const float R = 2.0f + 0.25f * static_cast<float>(variant);
+	const Color bark = lin(0x4D4235);
+	trunk(mb, -0.3f, h * 0.62f, 0.22f, 0.1f, 7, bark, h);
+	static const uint32_t TOP[3] = { 0x42592F, 0x4A5F33, 0x555A36 };
+	static const uint32_t LOW[3] = { 0x27361F, 0x2C3A20, 0x33381F };
+	const Color top = lin(TOP[variant % 3]), low = lin(LOW[variant % 3]);
+	const Vector3 crown(0.0f, h * 0.66f, 0.0f);
+	const int blobs = 7 + variant % 2;
+	auto sway = [h](float y) { return std::pow(std::clamp(y / h, 0.0f, 1.0f), 1.5f); };
+	for (int b = 0; b < blobs; ++b) {
+		Vector3 c = crown;
+		float rr = R * 0.62f;
+		if (b > 0) {
+			const float a = static_cast<float>(b) / static_cast<float>(blobs - 1) * 6.2831853f + hash01(seed + static_cast<uint32_t>(b)) * 0.9f;
+			c += Vector3(std::cos(a) * R * 0.6f, (hash01(seed * 7u + static_cast<uint32_t>(b)) - 0.4f) * R * 0.6f, std::sin(a) * R * 0.6f);
+			rr = R * (0.34f + 0.14f * hash01(seed * 11u + static_cast<uint32_t>(b)));
+		}
+		const float shade = 0.85f + 0.3f * hash01(seed * 13u + static_cast<uint32_t>(b));
+		auto col = [&](const Vector3 &u) {
+			const float k = std::clamp(u.y * 0.5f + 0.5f, 0.0f, 1.0f);
+			return scale_rgb(low.lerp(top, k * k), shade);
+		};
+		blob(mb, c, Vector3(rr, rr * 0.82f, rr), 0.5f, seed + static_cast<uint32_t>(b) * 31u, 1, crown, col, sway);
+		if (b > 0 && b <= 2) {
+			// Limb from the trunk towards this blob.
+			const Vector3 a0(0, h * 0.45f, 0), a1 = c.lerp(crown, 0.35f);
+			const Vector3 d = (a1 - a0).normalized();
+			Vector3 s = d.cross(Vector3(0, 1, 0));
+			if (s.length_squared() < 1e-4f) {
+				s = Vector3(1, 0, 0);
+			}
+			s = s.normalized() * 0.07f;
+			const Vector3 up = s.cross(d).normalized() * 0.07f;
+			Color cb = bark;
+			cb.a = 0.3f;
+			const int i0 = mb.add(a0 - s - up, -s - up, cb), i1 = mb.add(a0 + s - up, s - up, cb), i2 = mb.add(a0 + up, up, cb);
+			const int j0 = mb.add(a1 - s * 0.5f - up * 0.5f, -s - up, cb), j1 = mb.add(a1 + s * 0.5f - up * 0.5f, s - up, cb),
+					  j2 = mb.add(a1 + up * 0.5f, up, cb);
+			const int ia[3] = { i0, i1, i2 }, ja[3] = { j0, j1, j2 };
+			for (int k = 0; k < 3; ++k) {
+				const int m = (k + 1) % 3;
+				const Vector3 out = mb.n[ia[k]] + mb.n[ia[m]];
+				mb.tri(ia[k], ia[m], ja[m], out);
+				mb.tri(ia[k], ja[m], ja[k], out);
+			}
+		}
+	}
+	return mb.build(mat);
+}
+
+// Shadow proxies (cast only): one cone for pines, one squashed ball for broadleaves.
+Ref<ArrayMesh> make_pine_proxy() {
+	MB mb;
+	const int n = 7;
+	const float h = 8.1f, R = 1.5f;
+	const int apex = mb.add(Vector3(0, h, 0), Vector3(0, 1, 0), Color(1, 1, 1));
+	for (int i = 0; i < n; ++i) {
+		const float a = static_cast<float>(i) / n * 6.2831853f;
+		mb.add(Vector3(std::cos(a) * R, h * 0.15f, std::sin(a) * R), Vector3(std::cos(a), 0.5f, std::sin(a)), Color(1, 1, 1));
+	}
+	const int c = mb.add(Vector3(0, h * 0.15f, 0), Vector3(0, -1, 0), Color(1, 1, 1));
+	for (int i = 0; i < n; ++i) {
+		const int a = 1 + i, b = 1 + (i + 1) % n;
+		mb.tri(a, b, apex, mb.n[a] + mb.n[b]);
+		mb.tri(a, b, c, Vector3(0, -1, 0));
+	}
+	return mb.build(Ref<Material>());
+}
+
+Ref<ArrayMesh> make_broad_proxy() {
+	MB mb;
+	auto col = [](const Vector3 &) { return Color(1, 1, 1); };
+	auto sway = [](float) { return 0.0f; };
+	blob(mb, Vector3(0, 4.4f, 0), Vector3(2.0f, 1.7f, 2.0f), 0.0f, 1u, 0, Vector3(0, 4.4f, 0), col, sway);
+	// Thin trunk box (2 quads, crossing) so the shadow has a stem.
+	const Color w(1, 1, 1);
+	for (int k = 0; k < 2; ++k) {
+		const Vector3 s = k ? Vector3(0.12f, 0, 0) : Vector3(0, 0, 0.12f);
+		const Vector3 nrm = k ? Vector3(0, 0, 1) : Vector3(1, 0, 0);
+		const int a = mb.add(-s, nrm, w), b = mb.add(s, nrm, w), c = mb.add(s + Vector3(0, 3.6f, 0), nrm, w), d = mb.add(-s + Vector3(0, 3.6f, 0), nrm, w);
+		mb.tri(a, b, c, nrm);
+		mb.tri(a, c, d, nrm);
+	}
+	return mb.build(Ref<Material>());
+}
+
+// Grass tuft: `blades` curved blades leaning outwards, ~0.45 m tall at scale 1. Normals up (the
+// shader blends them further up so tufts light like the ground under them).
+Ref<ArrayMesh> make_tuft(const Ref<Material> &mat) {
+	MB mb;
+	const int blades = 8;
+	for (int b = 0; b < blades; ++b) {
+		const float rnd = hash01(4242u + static_cast<uint32_t>(b) * 97u);
+		const float a = static_cast<float>(b) / blades * 6.2831853f + rnd * 0.9f;
+		const Vector3 d(std::cos(a), 0, std::sin(a));
+		const Vector3 side(-d.z, 0, d.x);
+		const float r0 = 0.04f + 0.12f * hash01(4242u + static_cast<uint32_t>(b) * 131u);
+		const float hh = 0.32f + 0.22f * hash01(4242u + static_cast<uint32_t>(b) * 173u);
+		const float lean = 0.25f + 0.35f * rnd;
+		const float wdt = 0.05f;
+		const Vector3 root = d * r0;
+		const Vector3 mid = root + d * (hh * lean * 0.35f) + Vector3(0, hh * 0.55f, 0);
+		const Vector3 tip = root + d * (hh * lean) + Vector3(0, hh, 0);
+		const Vector3 up(0, 1, 0);
+		const Color c(1, 1, 1);
+		const int i0 = mb.add(root - side * wdt, up, c, Vector2(rnd, 0.0f));
+		const int i1 = mb.add(root + side * wdt, up, c, Vector2(rnd, 0.0f));
+		const int i2 = mb.add(mid - side * wdt * 0.7f, up, c, Vector2(rnd, 0.55f));
+		const int i3 = mb.add(mid + side * wdt * 0.7f, up, c, Vector2(rnd, 0.55f));
+		const int i4 = mb.add(tip, up, c, Vector2(rnd, 1.0f));
+		const Vector3 face = -d; // cull is off; any consistent winding
+		mb.tri(i0, i1, i3, face);
+		mb.tri(i0, i3, i2, face);
+		mb.tri(i2, i3, i4, face);
+	}
+	return mb.build(mat);
+}
+
+Ref<ArrayMesh> make_bush(const Ref<Material> &mat) {
+	MB mb;
+	const Color top = lin(0x56653A), low = lin(0x24301B);
+	auto sway = [](float y) { return std::clamp(y / 1.1f, 0.0f, 1.0f); };
+	const Vector3 centre(0, 0.45f, 0);
+	const Vector3 cs[3] = { Vector3(0, 0.45f, 0), Vector3(0.42f, 0.32f, 0.15f), Vector3(-0.3f, 0.3f, -0.32f) };
+	const float rs[3] = { 0.55f, 0.4f, 0.42f };
+	for (int b = 0; b < 3; ++b) {
+		auto col = [&](const Vector3 &u) {
+			const float k = std::clamp(u.y * 0.5f + 0.5f, 0.0f, 1.0f);
+			return low.lerp(top, k);
+		};
+		blob(mb, cs[b], Vector3(rs[b], rs[b] * 0.8f, rs[b]), 0.4f, 77u + static_cast<uint32_t>(b) * 13u, 1, centre, col, sway);
+	}
+	// UV.y carries the sway weight for the clutter shader.
+	for (int64_t i = 0; i < mb.v.size(); ++i) {
+		mb.uv.set(i, Vector2(0.5f, mb.c[i].a));
+	}
+	return mb.build(mat);
+}
+
+Ref<ArrayMesh> make_rock(const Ref<Material> &mat) {
+	MB mb;
+	const Color a = lin(0x6A6862), b = lin(0x4A4945);
+	auto col = [&](const Vector3 &u) { return b.lerp(a, std::clamp(u.y * 0.5f + 0.6f, 0.0f, 1.0f)); };
+	auto sway = [](float) { return 0.0f; };
+	blob(mb, Vector3(0, 0.12f, 0), Vector3(0.5f, 0.32f, 0.42f), 0.55f, 9u, 1, Vector3(0, 0.12f, 0), col, sway);
+	return mb.build(mat);
+}
+
+// Writes a 3x4 transform (rotation about Y, uniform scale s, per-axis stretch) into p.
+void put_xf(float *p, float yaw, float s, float sy, const Vector3 &o) {
+	const float c = std::cos(yaw), sn = std::sin(yaw);
+	p[0] = c * s;
+	p[1] = 0.0f;
+	p[2] = sn * s;
+	p[3] = o.x;
+	p[4] = 0.0f;
+	p[5] = s * sy;
+	p[6] = 0.0f;
+	p[7] = o.y;
+	p[8] = -sn * s;
+	p[9] = 0.0f;
+	p[10] = c * s;
+	p[11] = o.z;
+}
+
+struct Preset {
+	float grass_per_cell;
+	float grass_fade0, grass_fade1;
+	float clutter_fade0, clutter_fade1;
+	bool vol_fog;
+	int vol_size, vol_depth;
+	bool ssao;
+	int ssao_quality; // RenderingServer::EnvironmentSSAOQuality
+	bool ssil;
+	float shadow_dist;
+	bool four_splits;
+	int shadow_atlas;
+	int soft_quality; // RenderingServer::ShadowQuality (1 soft very low .. 3 soft medium)
+	int msaa; // Viewport::MSAA
+	bool fxaa;
+	float scale3d;
+};
+
+const Preset PRESETS[4] = {
+	// Low: sparse short-range grass, no volumetrics/SSAO, 2 shadow splits, FSR at 77 %.
+	{ 3.0f, 50.0f, 70.0f, 80.0f, 110.0f, false, 64, 64, false, 0, false, 90.0f, false, 2048, 1, 0, true, 0.77f },
+	// Medium: half-density grass, lighter fog volume, half-size SSAO, FXAA.
+	{ 5.0f, 80.0f, 105.0f, 120.0f, 160.0f, true, 64, 64, true, 1, false, 115.0f, true, 4096, 2, 0, true, 1.0f },
+	// High (default, 1080p / RTX 3060): full grass, fog volume, SSAO + SSIL, MSAA 2x.
+	{ 8.0f, 110.0f, 145.0f, 170.0f, 220.0f, true, 64, 96, true, 2, true, 135.0f, true, 4096, 2, 1, false, 1.0f },
+	// Ultra: dense long-range grass, finer fog, high SSAO/SSIL, 8k shadow atlas, MSAA 4x.
+	{ 12.0f, 160.0f, 210.0f, 230.0f, 300.0f, true, 96, 128, true, 3, true, 170.0f, true, 8192, 3, 2, false, 1.0f },
+};
+
+bool forward_plus() {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	return rs && rs->get_current_rendering_method() != String("gl_compatibility");
+}
+
+} // namespace
+
+// ---------------------------------------------------------------- setup
+
+void DPLook::init() {
+	if (inited_) {
+		return;
+	}
+	inited_ = true;
+	noise_tex_ = make_noise_texture();
+	m_terrain_ = make_shader(String(TERRAIN_SHADER_HEAD) + GROUND_COMMON + TERRAIN_SHADER_BODY);
+	m_terrain_->set_shader_parameter("noise_tex", noise_tex_);
+	m_water_ = make_shader(WATER_SHADER);
+	m_water_->set_shader_parameter("noise_tex", noise_tex_);
+	m_water_->set_render_priority(1);
+	const String clutter = String(CLUTTER_SHADER_HEAD) + GROUND_COMMON + CLUTTER_SHADER_BODY;
+	m_grass_ = make_shader(clutter);
+	m_bush_ = make_shader(clutter);
+	m_bush_->set_shader_parameter("sway", 0.25f);
+	m_bush_->set_shader_parameter("ground_tint", 0.0f);
+	m_bush_->set_shader_parameter("kill_soft", 0.0f);
+	m_bush_->set_shader_parameter("normal_up", 0.2f);
+	m_rock_ = make_shader(clutter);
+	m_rock_->set_shader_parameter("sway", 0.0f);
+	m_rock_->set_shader_parameter("ground_tint", 0.0f);
+	m_rock_->set_shader_parameter("kill_soft", 0.0f);
+	m_rock_->set_shader_parameter("normal_up", 0.0f);
+	for (const Ref<ShaderMaterial> &m : { m_grass_, m_bush_, m_rock_ }) {
+		m->set_shader_parameter("noise_tex", noise_tex_);
+	}
+	m_tree_ = make_shader(TREE_SHADER);
+	m_tree_->set_shader_parameter("noise_tex", noise_tex_);
+
+	grass_mesh_ = make_tuft(m_grass_);
+	bush_mesh_ = make_bush(m_bush_);
+	rock_mesh_ = make_rock(m_rock_);
+	for (int v = 0; v < PINE_VARIANTS; ++v) {
+		tree_mesh_[v] = make_pine(v, m_tree_);
+	}
+	for (int v = 0; v < BROAD_VARIANTS; ++v) {
+		tree_mesh_[PINE_VARIANTS + v] = make_broadleaf(v, m_tree_);
+	}
+	tree_proxy_[0] = make_pine_proxy();
+	tree_proxy_[1] = make_broad_proxy();
+}
+
+void DPLook::build(Node3D *parent, const dp::Game &g) {
+	init();
+	parent_ = parent;
+	seed_ = g.seed;
+	const dp::TerrainMap &t = g.terrain;
+	chunks_x_ = (t.w + CHUNK - 1) / CHUNK;
+	chunks_y_ = (t.h + CHUNK - 1) / CHUNK;
+	chunks_.assign(static_cast<size_t>(chunks_x_ * chunks_y_), Chunk());
+
+	// Biome map (one texel per cell) and corner heights for the water depth.
+	fill_splat(g, false);
+	{
+		const int cw = t.w + 1, chh = t.h + 1;
+		Ref<Image> img = Image::create_empty(cw, chh, false, Image::FORMAT_RH);
+		for (int y = 0; y < chh; ++y) {
+			for (int x = 0; x < cw; ++x) {
+				img->set_pixel(x, y, Color(t.corner(x, y), 0, 0, 1));
+			}
+		}
+		height_tex_ = ImageTexture::create_from_image(img);
+	}
+	const float map_m = static_cast<float>(t.w) * dp::CELL;
+	for (const Ref<ShaderMaterial> &m : { m_terrain_, m_grass_, m_bush_, m_rock_ }) {
+		m->set_shader_parameter("splat", splat_tex_);
+		m->set_shader_parameter("map_size", map_m);
+		m->set_shader_parameter("water_level", t.water_level);
+	}
+	m_water_->set_shader_parameter("heights", height_tex_);
+	m_water_->set_shader_parameter("water_level", t.water_level);
+	m_water_->set_shader_parameter("corners", static_cast<float>(t.w + 1));
+	m_water_->set_shader_parameter("cell", dp::CELL);
+
+	build_grass(g);
+	rebuild_trees(g);
+
+	// Night ground fog: a box over the map whose density falls off with height, so searchlight
+	// beams and lamps catch the air near the ground without veiling the high camera's view.
+	fog_ = nullptr;
+	fog_mat_.unref();
+	if (forward_plus()) { // fog shaders do not exist in the Compatibility renderer
+		fog_mat_.instantiate();
+		fog_mat_->set_density(0.0f);
+		fog_mat_->set_albedo(Color(0.62f, 0.68f, 0.78f));
+		fog_mat_->set_height_falloff(0.18f);
+		fog_mat_->set_edge_fade(0.05f);
+		fog_ = memnew(FogVolume);
+		fog_->set_name("NightFog");
+		fog_->set_shape(RenderingServer::FOG_VOLUME_SHAPE_BOX);
+		fog_->set_size(Vector3(map_m + 200.0f, 18.0f, map_m + 200.0f));
+		fog_->set_position(Vector3(map_m * 0.5f, 4.0f, map_m * 0.5f));
+		fog_->set_material(fog_mat_);
+		parent->add_child(fog_);
+	}
+	sent_fog_ = -1.0f;
+	sent_day_ = -1.0f;
+	sent_wind_ = -1.0f;
+	sent_wind_dir_ = 1e9f;
+	vol_fog_on_ = -1;
+}
+
+void DPLook::fill_splat(const dp::Game &g, bool worn_only) {
+	const dp::TerrainMap &t = g.terrain;
+	const int W = t.w, H = t.h;
+	const size_t n = static_cast<size_t>(W) * static_cast<size_t>(H);
+	if (splat_bytes_.size() != static_cast<int64_t>(n * 4)) {
+		splat_bytes_.resize(static_cast<int64_t>(n * 4));
+		worn_only = false;
+	}
+	uint8_t *p = splat_bytes_.ptrw();
+	if (!worn_only) {
+		// Biome masks, softened by a [1 2 1] blur so bilinear filtering gives round contours
+		// instead of cell staircases (the shader's noise warp breaks them up further).
+		std::vector<float> ch[3];
+		for (std::vector<float> &c : ch) {
+			c.assign(n, 0.0f);
+		}
+		for (size_t i = 0; i < n; ++i) {
+			const dp::Terrain tt = t.cells[i];
+			ch[0][i] = tt == dp::Terrain::Forest ? 1.0f : 0.0f;
+			ch[1][i] = (tt == dp::Terrain::Road || (i < t.bridge.size() && t.bridge[i])) ? 1.0f : 0.0f;
+			ch[2][i] = tt == dp::Terrain::Sand ? 1.0f : 0.0f;
+		}
+		for (int k = 0; k < 3; ++k) {
+			std::vector<float> tmp(n);
+			for (int y = 0; y < H; ++y) {
+				for (int x = 0; x < W; ++x) {
+					const float l = ch[k][static_cast<size_t>(y * W + std::max(x - 1, 0))], r = ch[k][static_cast<size_t>(y * W + std::min(x + 1, W - 1))];
+					tmp[static_cast<size_t>(y * W + x)] = (l + 2.0f * ch[k][static_cast<size_t>(y * W + x)] + r) * 0.25f;
+				}
+			}
+			for (int y = 0; y < H; ++y) {
+				for (int x = 0; x < W; ++x) {
+					const float u = tmp[static_cast<size_t>(std::max(y - 1, 0) * W + x)], d = tmp[static_cast<size_t>(std::min(y + 1, H - 1) * W + x)];
+					p[static_cast<size_t>(y * W + x) * 4 + static_cast<size_t>(k)] =
+							static_cast<uint8_t>(std::clamp((u + 2.0f * tmp[static_cast<size_t>(y * W + x)] + d) * 0.25f, 0.0f, 1.0f) * 255.0f + 0.5f);
+				}
+			}
+		}
+	}
+	// Worn ground: structures and houses, then a soft ring of trampled earth round them.
+	std::vector<int> a(n, 0);
+	for (size_t i = 0; i < n; ++i) {
+		if (t.cells[i] == dp::Terrain::House) {
+			a[i] = 230;
+		}
+		if (i < g.struct_at.size() && g.struct_at[i] >= 0) {
+			a[i] = 255;
+		}
+	}
+	for (int pass = 0; pass < 2; ++pass) {
+		std::vector<int> b = a;
+		for (int y = 0; y < H; ++y) {
+			for (int x = 0; x < W; ++x) {
+				int m = a[static_cast<size_t>(y * W + x)];
+				if (x > 0) m = std::max(m, a[static_cast<size_t>(y * W + x - 1)] - 95);
+				if (x < W - 1) m = std::max(m, a[static_cast<size_t>(y * W + x + 1)] - 95);
+				if (y > 0) m = std::max(m, a[static_cast<size_t>((y - 1) * W + x)] - 95);
+				if (y < H - 1) m = std::max(m, a[static_cast<size_t>((y + 1) * W + x)] - 95);
+				b[static_cast<size_t>(y * W + x)] = m;
+			}
+		}
+		a.swap(b);
+	}
+	for (size_t i = 0; i < n; ++i) {
+		p[i * 4 + 3] = static_cast<uint8_t>(std::clamp(a[i], 0, 255));
+	}
+	if (splat_img_.is_null() || splat_img_->get_width() != W || splat_img_->get_height() != H) {
+		splat_img_ = Image::create_from_data(W, H, false, Image::FORMAT_RGBA8, splat_bytes_);
+		splat_tex_ = ImageTexture::create_from_image(splat_img_);
+	} else {
+		splat_img_->set_data(W, H, false, Image::FORMAT_RGBA8, splat_bytes_);
+		splat_tex_->update(splat_img_);
+	}
+}
+
+void DPLook::structures_changed(const dp::Game &g) {
+	if (!parent_ || splat_tex_.is_null()) {
+		return;
+	}
+	fill_splat(g, true);
+}
+
+MultiMeshInstance3D *DPLook::make_batch(Node3D *parent, const Ref<Mesh> &mesh, const PackedFloat32Array &buf, int count,
+		bool colors, int cx, int cy, bool shadow_only, bool cast_shadow, MultiMeshInstance3D *reuse) {
+	if (count <= 0) {
+		if (reuse) {
+			reuse->queue_free();
+		}
+		return nullptr;
+	}
+	Ref<MultiMesh> mm;
+	mm.instantiate();
+	mm->set_transform_format(MultiMesh::TRANSFORM_3D);
+	mm->set_use_colors(colors);
+	mm->set_mesh(mesh);
+	mm->set_instance_count(count);
+	mm->set_buffer(buf);
+	MultiMeshInstance3D *inst = reuse;
+	if (!inst) {
+		inst = memnew(MultiMeshInstance3D);
+		parent->add_child(inst);
+	}
+	inst->set_multimesh(mm);
+	// Chunk bounds (instances never leave their 64 m chunk; trees reach 14 m up and sway < 1 m).
+	const float s = static_cast<float>(CHUNK) * dp::CELL;
+	inst->set_custom_aabb(AABB(Vector3(static_cast<float>(cx) * s - 4.0f, -30.0f, static_cast<float>(cy) * s - 4.0f), Vector3(s + 8.0f, 80.0f, s + 8.0f)));
+	inst->set_cast_shadows_setting(shadow_only ? GeometryInstance3D::SHADOW_CASTING_SETTING_SHADOWS_ONLY
+											   : (cast_shadow ? GeometryInstance3D::SHADOW_CASTING_SETTING_ON : GeometryInstance3D::SHADOW_CASTING_SETTING_OFF));
+	return inst;
+}
+
+void DPLook::build_grass(const dp::Game &g) {
+	if (!parent_) {
+		return;
+	}
+	const dp::TerrainMap &t = g.terrain;
+	const Preset &q = PRESETS[quality_];
+	grass_instances_ = 0;
+	const float wl = t.water_level;
+	for (int cy = 0; cy < chunks_y_; ++cy) {
+		for (int cx = 0; cx < chunks_x_; ++cx) {
+			Chunk &ch = chunks_[static_cast<size_t>(cy * chunks_x_ + cx)];
+			std::vector<float> grass, bush, rock;
+			for (int y = cy * CHUNK; y < std::min(t.h, (cy + 1) * CHUNK); ++y) {
+				for (int x = cx * CHUNK; x < std::min(t.w, (cx + 1) * CHUNK); ++x) {
+					const dp::Terrain tt = t.at(x, y);
+					if (tt == dp::Terrain::Water || tt == dp::Terrain::Road || tt == dp::Terrain::House) {
+						continue;
+					}
+					const float c00 = t.corner(x, y), c10 = t.corner(x + 1, y), c01 = t.corner(x, y + 1), c11 = t.corner(x + 1, y + 1);
+					const float lo = std::min(std::min(c00, c10), std::min(c01, c11));
+					if (lo < wl + 0.05f) {
+						continue;
+					}
+					const float slope = std::max(std::fabs(c10 - c00 + c11 - c01), std::fabs(c01 - c00 + c11 - c10)) * 0.5f / dp::CELL;
+					const uint32_t cell_seed = static_cast<uint32_t>(y * t.w + x) * 2654435761u ^ static_cast<uint32_t>(seed_ * 40503u);
+					float dens = q.grass_per_cell;
+					if (tt == dp::Terrain::Forest) {
+						dens *= 0.35f;
+					} else if (tt == dp::Terrain::Sand) {
+						dens *= 0.15f;
+					}
+					if (slope > 0.3f) {
+						dens *= 0.2f; // rock
+					}
+					const int nt = static_cast<int>(dens) + (hash01(cell_seed) < dens - std::floor(dens) ? 1 : 0);
+					for (int i = 0; i < nt; ++i) {
+						const uint32_t h = cell_seed + static_cast<uint32_t>(i) * 0x9E3779B9u;
+						const float px = (static_cast<float>(x) + hash01(h * 3u + 1u)) * dp::CELL;
+						const float pz = (static_cast<float>(y) + hash01(h * 5u + 2u)) * dp::CELL;
+						const float s = 0.75f + 0.6f * hash01(h * 7u + 3u);
+						float xf[12];
+						put_xf(xf, hash01(h * 11u + 4u) * 6.2831853f, s, 0.8f + 0.5f * hash01(h * 13u + 5u), Vector3(px, t.height_at(px, pz) - 0.03f, pz));
+						grass.insert(grass.end(), xf, xf + 12);
+					}
+					// Bushes at forest edges and scattered in meadows; rocks on slopes and in forest.
+					const float pb = tt == dp::Terrain::Forest ? 0.1f : 0.012f;
+					if (hash01(cell_seed * 17u + 9u) < pb) {
+						const float px = (static_cast<float>(x) + 0.2f + 0.6f * hash01(cell_seed * 19u)) * dp::CELL;
+						const float pz = (static_cast<float>(y) + 0.2f + 0.6f * hash01(cell_seed * 23u)) * dp::CELL;
+						float xf[16];
+						put_xf(xf, hash01(cell_seed * 29u) * 6.2831853f, 0.7f + 0.7f * hash01(cell_seed * 31u), 1.0f, Vector3(px, t.height_at(px, pz) - 0.05f, pz));
+						bush.insert(bush.end(), xf, xf + 12);
+					}
+					const float pr = (slope > 0.22f ? 0.25f : 0.0f) + (tt == dp::Terrain::Forest ? 0.04f : 0.006f) + (lo < wl + 0.6f ? 0.08f : 0.0f);
+					if (hash01(cell_seed * 37u + 11u) < pr) {
+						const float px = (static_cast<float>(x) + hash01(cell_seed * 41u)) * dp::CELL;
+						const float pz = (static_cast<float>(y) + hash01(cell_seed * 43u)) * dp::CELL;
+						float xf[12];
+						put_xf(xf, hash01(cell_seed * 47u) * 6.2831853f, 0.4f + 1.1f * hash01(cell_seed * 53u), 0.8f + 0.6f * hash01(cell_seed * 59u),
+								Vector3(px, t.height_at(px, pz) - 0.08f, pz));
+						rock.insert(rock.end(), xf, xf + 12);
+					}
+				}
+			}
+			auto upload = [&](std::vector<float> &v, const Ref<ArrayMesh> &mesh, MultiMeshInstance3D *old) {
+				PackedFloat32Array buf;
+				buf.resize(static_cast<int64_t>(v.size()));
+				if (!v.empty()) {
+					std::copy(v.begin(), v.end(), buf.ptrw());
+				}
+				return make_batch(parent_, mesh, buf, static_cast<int>(v.size() / 12), false, cx, cy, false, false, old);
+			};
+			ch.grass = upload(grass, grass_mesh_, ch.grass);
+			ch.bush = upload(bush, bush_mesh_, ch.bush);
+			ch.rock = upload(rock, rock_mesh_, ch.rock);
+			grass_instances_ += static_cast<int>(grass.size() / 12);
+			// Whole far chunks drop out before the vertex shader runs (fade_end + half a chunk diagonal).
+			if (ch.grass) {
+				ch.grass->set_visibility_range_end(q.grass_fade1 + 48.0f);
+			}
+			for (MultiMeshInstance3D *mi : { ch.bush, ch.rock }) {
+				if (mi) {
+					mi->set_visibility_range_end(q.clutter_fade1 + 48.0f);
+				}
+			}
+		}
+	}
+	apply_grass_uniforms();
+}
+
+void DPLook::apply_grass_uniforms() {
+	const Preset &q = PRESETS[quality_];
+	m_grass_->set_shader_parameter("fade_start", q.grass_fade0);
+	m_grass_->set_shader_parameter("fade_end", q.grass_fade1);
+	for (const Ref<ShaderMaterial> &m : { m_bush_, m_rock_ }) {
+		m->set_shader_parameter("fade_start", q.clutter_fade0);
+		m->set_shader_parameter("fade_end", q.clutter_fade1);
+	}
+}
+
+void DPLook::rebuild_trees(const dp::Game &g) {
+	if (!parent_) {
+		return;
+	}
+	const std::vector<dp::Tree> &trees = g.terrain.trees;
+	const size_t nch = chunks_.size();
+	std::vector<std::vector<float>> per(nch * TREE_VARIANTS), shadow(nch * 2);
+	tree_instances_ = 0;
+	for (size_t k = 0; k < trees.size(); ++k) {
+		const dp::Tree &tr = trees[k];
+		if (!tr.alive) {
+			continue;
+		}
+		const int cx = std::clamp(static_cast<int>(tr.x / dp::CELL) / CHUNK, 0, chunks_x_ - 1);
+		const int cy = std::clamp(static_cast<int>(tr.y / dp::CELL) / CHUNK, 0, chunks_y_ - 1);
+		const size_t ci = static_cast<size_t>(cy * chunks_x_ + cx);
+		const uint32_t h = static_cast<uint32_t>(k) * 2654435761u + 77u;
+		// Mostly pines; broadleaves cluster where a slow noise says so (stands, not salt and pepper).
+		const float stand = std::sin(tr.x * 0.021f + 1.3f) * std::cos(tr.y * 0.017f - 0.4f);
+		const bool broad = hash01(h) < 0.22f + 0.45f * std::max(stand, 0.0f);
+		const int variant = broad ? PINE_VARIANTS + static_cast<int>(hash01(h * 3u) * BROAD_VARIANTS) % BROAD_VARIANTS
+								  : static_cast<int>(hash01(h * 5u) * PINE_VARIANTS) % PINE_VARIANTS;
+		const float yaw = hash01(h * 7u) * 6.2831853f;
+		const float s = tr.scale;
+		const Vector3 o(tr.x, g.terrain.height_at(tr.x, tr.y), tr.y);
+		float xf[16];
+		put_xf(xf, yaw, s, 1.0f, o);
+		const float b = 0.82f + 0.32f * hash01(h * 11u);
+		const float warm = (hash01(h * 13u) - 0.5f) * 0.12f;
+		xf[12] = b * (1.0f + warm);
+		xf[13] = b;
+		xf[14] = b * (1.0f - warm);
+		xf[15] = 1.0f;
+		std::vector<float> &dst = per[ci * TREE_VARIANTS + static_cast<size_t>(variant)];
+		dst.insert(dst.end(), xf, xf + 16);
+		std::vector<float> &sd = shadow[ci * 2 + (broad ? 1 : 0)];
+		sd.insert(sd.end(), xf, xf + 12);
+		++tree_instances_;
+	}
+	for (int cy = 0; cy < chunks_y_; ++cy) {
+		for (int cx = 0; cx < chunks_x_; ++cx) {
+			const size_t ci = static_cast<size_t>(cy * chunks_x_ + cx);
+			Chunk &ch = chunks_[ci];
+			for (int v = 0; v < TREE_VARIANTS; ++v) {
+				std::vector<float> &src = per[ci * TREE_VARIANTS + static_cast<size_t>(v)];
+				PackedFloat32Array buf;
+				buf.resize(static_cast<int64_t>(src.size()));
+				if (!src.empty()) {
+					std::copy(src.begin(), src.end(), buf.ptrw());
+				}
+				ch.tree[v] = make_batch(parent_, tree_mesh_[v], buf, static_cast<int>(src.size() / 16), true, cx, cy, false, false, ch.tree[v]);
+			}
+			for (int k = 0; k < 2; ++k) {
+				std::vector<float> &src = shadow[ci * 2 + static_cast<size_t>(k)];
+				PackedFloat32Array buf;
+				buf.resize(static_cast<int64_t>(src.size()));
+				if (!src.empty()) {
+					std::copy(src.begin(), src.end(), buf.ptrw());
+				}
+				ch.tree_shadow[k] = make_batch(parent_, tree_proxy_[k], buf, static_cast<int>(src.size() / 12), false, cx, cy, true, true, ch.tree_shadow[k]);
+			}
+		}
+	}
+}
+
+// ---------------------------------------------------------------- per frame
+
+void DPLook::update_lighting(const dp::Game &g, Environment *env, DirectionalLight3D *sun, float daylight, float dusk) {
+	if (!parent_) {
+		return;
+	}
+	if (std::fabs(daylight - sent_day_) > 0.005f) {
+		sent_day_ = daylight;
+		m_terrain_->set_shader_parameter("day", daylight);
+		// Night: drop the albedo lift a little so the moonlit ground sits darker than by day.
+		const float gain = 1.2f + 0.25f * daylight;
+		m_terrain_->set_shader_parameter("albedo_gain", gain);
+		m_grass_->set_shader_parameter("albedo_gain", gain);
+		m_grass_->set_shader_parameter("day", daylight);
+		m_bush_->set_shader_parameter("day", daylight);
+		m_rock_->set_shader_parameter("day", daylight);
+		m_water_->set_shader_parameter("day", daylight);
+		if (env) {
+			const Color bg = env->get_bg_color().srgb_to_linear();
+			m_water_->set_shader_parameter("sky_col", Vector3(bg.r, bg.g, bg.b));
+		}
+	}
+	const float wind = g.wind();
+	const float wdir = g.wind_dir();
+	if (std::fabs(wind - sent_wind_) > 0.01f || std::fabs(dp::wrap_angle(wdir - sent_wind_dir_)) > 0.02f) {
+		sent_wind_ = wind;
+		sent_wind_dir_ = wdir;
+		const dp::Vec2 d = dp::yaw_dir(wdir);
+		const Vector2 wd(d.x, d.y);
+		for (const Ref<ShaderMaterial> &m : { m_grass_, m_bush_, m_tree_ }) {
+			m->set_shader_parameter("wind_dir", wd);
+			m->set_shader_parameter("wind", wind);
+		}
+	}
+	if (!env) {
+		return;
+	}
+	const float night = 1.0f - daylight;
+	// Grading: a touch more contrast and less saturation at night (cold, grim), warm and full by day.
+	env->set_adjustment_contrast(1.06f + 0.06f * night);
+	env->set_adjustment_saturation(1.0f - 0.2f * night + 0.08f * dusk);
+	// Night fog volume: on only after dusk (saves its cost by day), denser in the small hours.
+	const Preset &q = PRESETS[quality_];
+	const bool want = q.vol_fog && forward_plus() && night > 0.35f;
+	if (static_cast<int>(want) != vol_fog_on_) {
+		vol_fog_on_ = want ? 1 : 0;
+		env->set_volumetric_fog_enabled(want);
+		if (fog_) {
+			fog_->set_visible(want);
+		}
+	}
+	const float fog = want ? 0.035f * std::clamp((night - 0.35f) / 0.4f, 0.0f, 1.0f) : 0.0f;
+	if (std::fabs(fog - sent_fog_) > 0.0005f && fog_mat_.is_valid()) {
+		sent_fog_ = fog;
+		fog_mat_->set_density(fog);
+	}
+	if (sun) {
+		// The moon lights the fog only faintly; lamps and searchlights do the work.
+		sun->set_param(Light3D::PARAM_VOLUMETRIC_FOG_ENERGY, 0.25f);
+	}
+}
+
+void DPLook::set_quality(int q, const dp::Game *g, Environment *env, DirectionalLight3D *sun, Viewport *vp) {
+	q = std::clamp(q, 0, 3);
+	const bool changed = q != quality_;
+	quality_ = q;
+	const Preset &p = PRESETS[q];
+	const bool fwd = forward_plus();
+	RenderingServer *rs = RenderingServer::get_singleton();
+	if (env) {
+		env->set_ssao_enabled(p.ssao);
+		env->set_ssil_enabled(p.ssil && fwd);
+		env->set_ssil_intensity(0.8f);
+		env->set_ssil_radius(4.0f);
+		// Global volumetric density stays 0: only the ground fog volume has density.
+		env->set_volumetric_fog_density(0.0f);
+		env->set_volumetric_fog_albedo(Color(0.62f, 0.68f, 0.78f));
+		env->set_volumetric_fog_length(280.0f);
+		env->set_volumetric_fog_detail_spread(1.6f);
+		env->set_volumetric_fog_anisotropy(0.45f);
+		env->set_volumetric_fog_ambient_inject(0.15f);
+		env->set_volumetric_fog_sky_affect(0.0f);
+		env->set_volumetric_fog_temporal_reprojection_enabled(true);
+		vol_fog_on_ = -1; // update_lighting re-decides
+		if (rs) {
+			rs->environment_set_volumetric_fog_volume_size(p.vol_size, p.vol_depth);
+			rs->environment_set_ssao_quality(static_cast<RenderingServer::EnvironmentSSAOQuality>(p.ssao_quality), q <= 1, 0.5f, 2, 50.0f, 300.0f);
+			rs->environment_set_ssil_quality(static_cast<RenderingServer::EnvironmentSSILQuality>(std::max(p.ssao_quality - 1, 0)), q <= 2, 0.5f, 4, 50.0f, 300.0f);
+		}
+	}
+	if (rs) {
+		rs->directional_shadow_atlas_set_size(p.shadow_atlas, true);
+		rs->directional_soft_shadow_filter_set_quality(static_cast<RenderingServer::ShadowQuality>(p.soft_quality));
+		rs->positional_soft_shadow_filter_set_quality(static_cast<RenderingServer::ShadowQuality>(p.soft_quality));
+	}
+	if (sun) {
+		sun->set_param(Light3D::PARAM_SHADOW_MAX_DISTANCE, p.shadow_dist);
+		sun->set_shadow_mode(p.four_splits ? DirectionalLight3D::SHADOW_PARALLEL_4_SPLITS : DirectionalLight3D::SHADOW_PARALLEL_2_SPLITS);
+	}
+	if (vp) {
+		vp->set_msaa_3d(static_cast<Viewport::MSAA>(p.msaa));
+		vp->set_screen_space_aa(p.fxaa ? Viewport::SCREEN_SPACE_AA_FXAA : Viewport::SCREEN_SPACE_AA_DISABLED);
+		if (fwd) {
+			vp->set_scaling_3d_mode(p.scale3d < 0.99f ? Viewport::SCALING_3D_MODE_FSR : Viewport::SCALING_3D_MODE_BILINEAR);
+			vp->set_scaling_3d_scale(p.scale3d);
+		}
+	}
+	if (changed && parent_ && g) {
+		build_grass(*g); // density per cell changed
+	}
+	apply_grass_uniforms();
+}
+
+} // namespace godot
