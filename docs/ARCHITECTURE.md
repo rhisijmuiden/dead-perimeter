@@ -1330,8 +1330,8 @@ Numbers live in `src/core/game.h` (step 3e block); everything else is in `src/co
   their altitude). `drone_investigate` / `can_drone_investigate` / `move_aerostat` take metres too.
 - **Fog of war:** `set_fog_of_war(bool)` **persists across `new_game`** (it is a setting, not game state).
   Survivors stamp vision only while **outside** (working a field, pump, walking); inside a building they do not.
-  The cap lamp / searchlight rule: MG tower and CIWS use the day radius at night only while their searchlight is lit
-  (an MG tower with a crew at night). Mine blasts light 6 m for 3 s. `get_visibility() -> PackedByteArray` (one
+  Searchlight rule: at night an MG tower keeps the 45 m radius while its light is lit (powered and crewed, or
+  automatic and not on hold); otherwise MG towers and the CIWS use 30 m. Mine blasts light 6 m for 3 s. `get_visibility() -> PackedByteArray` (one
   byte per 4 m cell, row-major, 0/1) and `get_visibility_size() -> Vector2i` (128×128) for overlays; the version
   bumps on every rebuild. The walker MultiMesh draws only seen walkers. `get_state.seen_walkers` counts them.
 - **Contacts:** grouping = walkers binned on a 12 m grid; repeatedly take the densest bin plus its 8 neighbours (a
@@ -1369,8 +1369,9 @@ Numbers live in `src/core/game.h` (step 3e block); everything else is in `src/co
   - `can_rearm_mines(from, to)` (new) is the rearm preview; `ERR_NO_SPENT_MINES` (new key) when there is nothing to
     re-arm. `clear_mines(from, to) -> int` returns cells cleared and refunds 2 materials per armed mine.
   - One `mine_blast` signal per blast (chain reactions are separate blasts); the UI merges alerts within 10 s / 15 m.
-    Soldiers within 6 m take damage (lost when HP runs out: `soldier_lost`); survivors within 3 m die
-    (`survivor_died(name, "DEATH_MINE")`, new key), 3–6 m are injured. Spent cells reopen to survivors and soldiers
+    Soldiers within 6 m take damage (lost when HP runs out: `soldier_lost`); soldiers within 3 m are lost; survivors
+    outside within 3 m die (`survivor_died(name, "DEATH_MINE")`, new key); survivors have no HP, so 3–6 m does
+    nothing to them. People inside buildings or on a wall are safe. Spent cells reopen to survivors and soldiers
     when the friendly route is next rebuilt (it is rebuilt on place / rearm / clear, not on every blast).
   - `get_mines() -> PackedInt32Array`: one int per mine cell, `cell_index * 4 + state` (1 armed, 2 spent;
     `cell_index = y * map_width + x`); `get_mines_version() -> int` bumps on every change (redraw only then).
