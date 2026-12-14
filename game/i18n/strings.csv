@@ -875,6 +875,9 @@ ERR_DESTROYED,The vehicle is destroyed.,Het voertuig is vernietigd.
 ERR_UNKNOWN_VEHICLE,That vehicle no longer exists.,Dat voertuig bestaat niet meer.
 ERR_ABOARD,That squad is aboard an APC. Unload it first.,Die groep zit in een pantserwagen. Laat ze eerst uitstappen.
 ERR_NO_ROUTE,"No route for vehicles: walls, water, steep slopes or minefields are in the way.","Geen route voor voertuigen: muren, water, steile hellingen of mijnenvelden zitten in de weg."
+ERR_NO_EXIT,"Vehicles cannot drive out: keep two free cells in front of the doors, with a way to the post or the map edge.","Voertuigen kunnen er niet uit: houd twee vakken vrij voor de deuren, met een weg naar de post of de kaartrand."
+ERR_GATE_TOO_NARROW,The gate is too narrow for this vehicle. Build a vehicle gate (3 cells wide).,De poort is te smal voor dit voertuig. Bouw een voertuigpoort (3 vakken breed).
+ERR_STEEP,Too steep for a road: vehicles cannot drive here.,Te steil voor een weg: voertuigen kunnen hier niet rijden.
 _BLOCK_STEP_3F_UI,Step 3f UI strings (DesignPiet) start here,Stap 3f UI-teksten (DesignPiet) beginnen hier
 CAT_ROADS,Roads,Wegen
 TOOL_PATH,Gravel path,Grindpad

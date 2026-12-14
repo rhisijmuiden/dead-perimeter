@@ -493,6 +493,16 @@ Dictionary DPWorld::get_cell_info(const Vector2i &cell) const {
 	d["max_hp"] = s ? static_cast<double>(s->max_hp) : 0.0;
 	d["powered"] = s ? s->powered || (s->kind == dp::Kind::Generator && s->running) : false;
 	d["open"] = s && s->kind == dp::Kind::Gate && s->gate_open; // commanded state (auto-close flips it)
+	if (s && s->kind == dp::Kind::VehicleGate) {
+		// Step 3f playtest: vehicle gate (3 cells). open: how far open 0..1 (animated); gate_open: the
+		// commanded state; axis: the wall line it sits in ("x" or "z"); anchor: its middle cell.
+		const bool along_x = s->w >= s->h;
+		d["kind"] = "vehicle_gate";
+		d["open"] = static_cast<double>(s->gate_t);
+		d["gate_open"] = s->gate_open;
+		d["axis"] = String(along_x ? "x" : "z");
+		d["anchor"] = Vector2i(s->x + (along_x ? 1 : 0), s->y + (along_x ? 0 : 1));
+	}
 	d["on_wall"] = s && dp::is_wall_mount(*s);
 	// Step 3e: a mine cell (no structure): kind "mine", armed or spent.
 	const uint8_t mine = game_.mine_at(game_.cell_index(c));
@@ -564,6 +574,13 @@ Dictionary DPWorld::get_cell_info(const Vector2i &cell) const {
 			}
 			d["bays"] = bays;
 			d["bay_size"] = String(s->kind == dp::Kind::HeavyHangar ? "L" : "M");
+			// Playtest: vehicles parked on this building's apron (no free bay), from the core flags, so
+			// the panel need not guess from positions (a vehicle in the next building's bay is not here).
+			Array apron;
+			for (const int id : game_.apron_vehicles(si)) {
+				apron.push_back(id);
+			}
+			d["apron"] = apron;
 		}
 		// Step 3e: motion sensor, radar tower, drone station.
 		if (s->kind == dp::Kind::MotionSensor) {
@@ -1333,7 +1350,9 @@ Array DPWorld::get_vehicles() const {
 		d["fuel_ok"] = game_.fuel > 0.0f;
 		d["inbound"] = v.inbound;
 		d["in_bay"] = v.in_bay;
-		d["on_apron"] = v.on_apron;
+		d["on_apron"] = v.on_apron && !v.in_bay;
+		d["wide"] = dp::veh_wide(v.kind); // playtest: APC / tank, only through vehicle gates
+		d["blocked_by"] = v.blocker != 0 ? v.blocker : -1; // playtest: vehicle in its way (waiting / yielding), -1 none
 		const bool home_ok = v.home >= 0 && v.home < static_cast<int>(game_.structures.size()) && game_.structures[static_cast<size_t>(v.home)].alive();
 		d["home"] = home_ok ? to_v2i(game_.structures[static_cast<size_t>(v.home)].cell()) : Vector2i(-1, -1);
 		d["bay"] = home_ok ? v.bay : -1;
@@ -1434,6 +1453,7 @@ Array DPWorld::get_requisitions() const {
 			d["crew"] = vi.crew;
 			d["beds"] = vi.crew;
 			d["bay"] = String(vi.cls == 2 ? "L" : "M");
+			d["gate"] = String(dp::veh_wide(static_cast<dp::VehicleKind>(vk)) ? "vehicle_gate" : "gate"); // playtest: narrowest gate it passes
 		}
 		out.push_back(d);
 	}

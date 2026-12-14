@@ -3,6 +3,7 @@
 #include "game.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace dp {
 
@@ -39,6 +40,7 @@ RoadCheck Game::can_place_road(CellPos from, CellPos to, const std::string &kind
 	std::vector<CellPos> line;
 	line_cells(from, to, line);
 	bool ok = true;
+	static const float max_tan = std::tan(VEH_MAX_SLOPE_DEG * DEG);
 	for (const CellPos &c : line) {
 		if (!in_bounds(c)) {
 			ok = false;
@@ -52,7 +54,7 @@ RoadCheck Game::can_place_road(CellPos from, CellPos to, const std::string &kind
 		}
 		const int ci = cell_index(c);
 		const Structure *s = structure_at(c);
-		if (s && s->kind == Kind::Gate) {
+		if (s && is_gate(s->kind)) {
 			continue; // a gate counts as road
 		}
 		const int cur = road_at(ci);
@@ -71,6 +73,20 @@ RoadCheck Game::can_place_road(CellPos from, CellPos to, const std::string &kind
 			ok = false;
 			if (r.reason.empty()) {
 				r.reason = "ERR_OCCUPIED";
+			}
+			continue;
+		}
+		if (mine_at(ci) != 0) {
+			ok = false; // step 3f playtest: clear the minefield first (armed or spent), like buildings
+			if (r.reason.empty()) {
+				r.reason = "ERR_NOT_BUILDABLE";
+			}
+			continue;
+		}
+		if (slope_tan(ci) > max_tan) {
+			ok = false; // step 3f playtest: too steep to drive (the routing limit, VEH_MAX_SLOPE_DEG)
+			if (r.reason.empty()) {
+				r.reason = "ERR_STEEP";
 			}
 			continue;
 		}
@@ -176,7 +192,7 @@ bool Game::road_access(Kind k, CellPos cell, int rotation) const {
 			return true;
 		}
 		const int32_t si = struct_at[static_cast<size_t>(ci)];
-		return si >= 0 && structures[static_cast<size_t>(si)].kind == Kind::Gate;
+		return si >= 0 && is_gate(structures[static_cast<size_t>(si)].kind);
 	};
 	for (int d = 1; d <= R; ++d) {
 		for (int t = -R; t < (q % 2 == 0 ? w : h) + R; ++t) {

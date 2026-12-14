@@ -1671,3 +1671,67 @@ max is periodic (about every 3 s) and also there with `NOVEH=1`: not vehicle wor
 A* order ~0.25 ms (was ~0.34 ms, two searches); long route across the map ~2.5 ms (was 5 ms); walled pocket < 0.01 ms
 (was 10 ms); re-plan storm: 1 search per substep (was 8 in one). The bench prints these routing cases after the main
 run (`VEHDBG=1` lists slow substeps and their searches).
+
+**GPU playtest fixes (3f, C++)** (tests `tests/core/test_vehicles_playtest.cpp`; numbers in `game.h`, "Step 3f playtest
+fixes")
+- **Exits (`ERR_NO_EXIT`).** Besides road access, a garage / hangar is refused unless the two cells straight in front of
+  each bay door (the bay's column, 1 and 2 cells out) are drivable and the second one (the bay's **apron cell**,
+  `bay_apron_cell(s, bay)`) lies in the routing component of the post's parking spot or of the convoy entry. A door one
+  cell from a wall (accepted before; convoys stayed "inbound" forever and kept their queue places) is refused.
+  `apron_point()` is clamped onto the map (an APC unloading by the south / east edge gave its squad an off-map cell).
+- **Bays at runtime.** A vehicle only picks bays whose apron cell it can reach (same component, with its gate width);
+  routes to a bay end on that apron cell (before: any drivable cell within 3 of the apron point, which could be on the
+  far side of a wall), then the straight leg in. No reachable fitting bay: the apron of a reachable building, else the
+  parking spot by the post; it parks there and **counts as arrived** (`vehicle_arrived`, queue place freed). A vehicle
+  without a bay parks 6 m beyond the apron (`apron_park_point`) so the bays can still be driven in and out of.
+  Stuck bug: a stuck re-plan reset the try counter on its first sample, so "3 re-plans then hold" never ended; a new
+  route now takes its first sample as the reference and keeps the tries.
+- **Bay preference.** Light / medium: garage (M) bays first; hangar (L) bays only when no M bay is free and there are more
+  free L bays than heavy vehicles still without one. No displacement of vehicles already in an L bay.
+- **Vehicle-vehicle avoidance** (replaces "simple separation"): hard non-overlap (a step may not bring two hulls closer
+  once they touch: radius + radius); a vehicle brakes for the nearest vehicle in its way (ahead, laterally within the hulls
+  + `VEH_GAP` 0.3 m, look-ahead `VEH_LOOK_S` 0.6 s of driving); one driving away along the same way is followed at a
+  distance (convoys, same-direction patrols); otherwise it steers past (on the side away from it, on the right when
+  head-on, the other side if that is not drivable). Priority `class * 100000 - id` (heavier first, then older): the
+  lower-priority vehicle steers / yields at once, the higher one only after waiting 0.6 s, both always for a stationary
+  one. Blocked: after `VEH_BLOCK_REPLAN_S` 2.5 s it re-plans with the cells around the blocker costing
+  `VEH_AVOID_PENALTY` +6 (the higher-priority one after twice as long); after `VEH_BLOCK_BACK_S` 4.5 s it backs off for
+  `VEH_BACK_TIME_S` 2 s (away and a little to the right, else straight back, else sideways) and re-plans; after
+  `VEH_STUCK_TRIES` such rounds it holds (`unreachable`). A stationary vehicle on its goal = arrived when within two
+  hull lengths; a waypoint under a stationary vehicle is skipped. Overlap left over (spawns, the dead pushing) is pushed
+  apart at `VEH_SEPARATION_RATE` 3 m/s (was per substep). `get_vehicles()` adds `wide` and `blocked_by` (vehicle id in
+  its way, -1 none).
+- **Vehicle gate.** Kind `vehicle_gate`: 3 cells in a straight line, one structure (`Kind::VehicleGate`, footprint 3×1 at
+  rotation 0 / 4 = along x, 1×3 at 2 / 6 = along z). `can_place("vehicle_gate", cell, rotation)` / `place(...)`: **`cell`
+  is the middle cell** (anchor; `Game::vehicle_gate_origin` gives the top-left); each of the 3 cells is a wall cell
+  (replaced, any tier) or a free buildable cell (roads may stay under it); reasons `ERR_NOT_RESEARCHED` (requires
+  `motor_pool`), `ERR_OFF_MAP`, `ERR_OCCUPIED`, `ERR_NOT_BUILDABLE`, `ERR_NO_MATERIALS`. Cost 60, HP 600 per cell (1800
+  for the structure; reinforced gates ×2 too), 1 kW gate motor like a gate. Behaves like a gate in every rule
+  (`is_gate()`): `toggle_gate` on any of its cells, `gate_auto` (closes at dusk / when the dead come within the auto
+  radius + 2 m of its centre), blocks the dead while not open, own people walk through, solid for line of sight, counts
+  as wall for wall loops, a counted breach with 3 rubble cells when destroyed. `get_cell_info` on each of its cells:
+  `structure` / `kind` `"vehicle_gate"`, `open` (float 0..1, the animated opening), `gate_open` (commanded), `axis`
+  (`"x"` | `"z"`), `anchor` (`Vector2i`, middle cell), plus the usual `origin` / `size`.
+- **Gate clearance.** Vehicles have a hull width (`VehicleInfo::width`: patrol 1.9 m, MRAP 2.0, APC 2.9, tank 3.7); a gate
+  is 2 m clear, a vehicle gate 6 m. Wider than 2 m (`veh_wide()`: APC, tank) = only through vehicle gates, and only
+  through their middle cell (lined up with the opening); patrol / MRAP use any gate cell. Routing keeps two cost grids
+  and component sets (narrow / wide). Requisitions: `ERR_GATE_TOO_NARROW` when the convoy has a way in only through
+  normal gates (before `ERR_NO_ROUTE`; `ERR_NO_GATE` unchanged for a walled base without any gate); orders: the same
+  reason when the only route needs a normal gate. `get_requisitions()` vehicle entries add `gate`
+  (`"gate"` | `"vehicle_gate"`, the narrowest it can pass).
+- **Roads** are refused on cells steeper than the routing limit (`VEH_MAX_SLOPE_DEG` 25°): `ERR_STEEP`; and on mine cells
+  (armed or spent): `ERR_NOT_BUILDABLE`, like buildings.
+- **Convoys** requisitioned in a row queue along their road: the newest starts at the map edge, those still near it move
+  ahead along their own routes to `CONVOY_SPACING_M` 9 m apart, and they follow one another in.
+- **Fixed time steps.** At dt 0.2 s the last substep was ~1e-8 s (float remainder of 6 × 1/30); the vehicle read its
+  speed back as moved / dt, i.e. 0, and started from standstill every frame (dt 0.067 / 0.1 hit the same on other
+  positions). `Game::step` now folds a remainder under 1 % of a substep into the last one, and the vehicle keeps its speed
+  unless a step was actually blocked. Separation is per second. Test steps at 1/60, 0.067, 0.1 and 0.2 s.
+- **Bay reports.** The core flags agreed (`in_bay` ⇒ not `on_apron`, `bays[].in_bay` = `get_vehicles().in_bay`); the
+  "On the apron: Patrol 1" line came from the panel's position test, which also caught a vehicle in the neighbouring
+  building's bay. `get_cell_info` on a garage / hangar adds `apron: [vehicle ids]` (parked on this building's apron,
+  from the core flags; `Game::apron_vehicles`).
+- New reasons (EN + NL, `_BLOCK_STEP_3F_CORE`): `ERR_NO_EXIT`, `ERR_GATE_TOO_NARROW`, `ERR_STEEP`.
+- Performance (`core_bench 30 vehicles`, the bench now also places a vehicle gate): within the noise of the shared CPU
+  next to the previous build run alternately in the same session (see the commit message); grid rebuild with both
+  component sets ~1.6 ms (was ~1.3).

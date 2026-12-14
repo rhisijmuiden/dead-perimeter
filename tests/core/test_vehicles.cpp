@@ -358,6 +358,9 @@ TEST_CASE("vehicle requisitions: reasons ERR_NO_BAY_TYPE, ERR_NO_GATE, beds, CP,
 	CHECK(g.convoy_queue().size() == 1);
 	CHECK(g.requisition("rifle_squad"));
 	CHECK(g.requisition("mrap"));
+	// Playtest: the APC is too wide for a normal gate; a vehicle gate in the ring lets it in.
+	CHECK(std::string(req(g, "apc").reason) == "ERR_GATE_TOO_NARROW");
+	REQUIRE(g.place("vehicle_gate", { cp.x - 4, cp.y - r }, 0));
 	CHECK(g.requisition("apc"));
 	CHECK(g.requisition_queue().size() == 4);
 	CHECK(std::string(req(g, "patrol_4x4").reason) == "ERR_QUEUE_FULL");
