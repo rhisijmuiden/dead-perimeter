@@ -16,10 +16,12 @@ const BasePanel := preload("res://ui/base_panel.gd")
 const PowerPanel := preload("res://ui/power_panel.gd")
 const ResearchPanel := preload("res://ui/research_panel.gd")
 const CommandPanel := preload("res://ui/command_panel.gd")
+const IntelSelection := preload("res://ui/intel_selection.gd")
+const ContactsList := preload("res://ui/contacts_list.gd")
 const Catalog := preload("res://scripts/build_catalog.gd")
 
 ## Power draw of consumer kinds, for the tile caption (contract values).
-const POWER_USE := {"water_pump": 3, "barracks": 2, "ciws": 8}
+const POWER_USE := {"water_pump": 3, "barracks": 2, "ciws": 8, "motion_sensor": 0.2}
 const LOW_FUEL := 60.0
 const LOW_AMMO := 400
 const TILE_W := 124
@@ -82,6 +84,13 @@ var _points_hover := ""      # "rp" / "cp" half of the top-bar points cell under
 var _troop_alert: Control    # live "Lands in N s" requisition alert
 var _base_selecting := false  # true while the base panel's "show" selects a cell (keeps it open)
 var _troop_alert_s := -1
+# Step 3e.
+var _intel_sel: VBoxContainer     # intel_selection.gd inside the selection panel
+var _contacts: PanelContainer     # contacts_list.gd under the alerts
+var _mine_row: VBoxContainer      # lay / re-arm / clear switch over the build tiles
+var _mine_btns := {}
+var _mine_detail: Label
+var _roaming_watch := false       # a roaming horde spawned and has not been spotted yet
 
 
 func _ready() -> void:
@@ -90,6 +99,7 @@ func _ready() -> void:
 	_build_top_bar()
 	_build_noise_panel()
 	_build_alerts()
+	_build_contacts()
 	_build_selection_panel()
 	_build_build_bar()
 	_build_speed()
@@ -114,7 +124,8 @@ func setup(p_world: Node, p_build: Node, p_rig: Node3D) -> void:
 			"survivor_arrived", "survivor_left", "survivor_died", "shortage",
 			"research_started", "research_completed", "points_earned", "researcher_promoted",
 			"hq_completed", "supply_inbound", "supply_delivered",
-			"requisition_inbound", "squad_arrived", "soldier_lost", "turret_alert", "squad_promoted"]:
+			"requisition_inbound", "squad_arrived", "soldier_lost", "turret_alert", "squad_promoted",
+			"sensor_alert", "mine_blast", "drone_report", "roaming_horde_spawned", "aerostat_arrived"]:
 		if world.has_signal(sig):
 			world.connect(sig, Callable(self, "_on_" + sig))
 	build.tool_changed.connect(_on_tool_changed)
@@ -130,6 +141,9 @@ func setup(p_world: Node, p_build: Node, p_rig: Node3D) -> void:
 	_command.build = build
 	_power.world = world
 	_power.rig = rig
+	_intel_sel.world = world
+	_intel_sel.build = build
+	_intel_sel.hud = self
 	_on_category_changed(build.category)
 	_poll.start()
 	_on_poll()
@@ -147,6 +161,7 @@ func reset() -> void:
 	close_research_panel()
 	close_command_panel()
 	_troop_alert = null
+	_roaming_watch = false
 
 
 # =============================================================================
@@ -883,6 +898,11 @@ func _build_selection_panel() -> void:
 	turret.add_child(gauges)
 	v.add_child(turret)
 
+	# Detection structures (step 3e): drone station, radar tower, motion sensor.
+	_intel_sel = IntelSelection.new()
+	_intel_sel.visible = false
+	v.add_child(_intel_sel)
+
 	var note := UIKit.value_label("BodyMuted")
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	v.add_child(note)
@@ -979,6 +999,7 @@ func _build_build_bar() -> void:
 	v.add_child(head)
 	v.add_child(_hint_label)
 	_build_tier_row(v)
+	_build_mine_row(v)
 
 	# Category tabs (Tab / Shift+Tab cycle), mockup style: flat with a Sodium underline.
 	var tabs := UIKit.hbox(2)
@@ -1162,7 +1183,12 @@ func _make_tile(tool: String, hotkey: String) -> Button:
 	b.focus_mode = Control.FOCUS_NONE
 	b.custom_minimum_size = Vector2(TILE_W, 100)
 	b.tooltip_text = "HINT_" + tool.to_upper()
-	b.pressed.connect(func() -> void: build.set_tool(tool))
+	b.pressed.connect(func() -> void:
+		# The minefield tile stands for all three mine tools: pressing it again drops whichever is on.
+		if tool == "mines" and build.tool in Catalog.MINE_TOOLS:
+			build.set_tool("")
+		else:
+			build.set_tool(tool))
 
 	var m := UIKit.margin(UIKit.vbox(0), 10, 8, 10, 9)
 	m.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -1203,7 +1229,8 @@ func _make_tile(tool: String, hotkey: String) -> Button:
 			var sz := Catalog.size_of(tool, 0)
 			extra = "%d×%d" % [sz.x, sz.y]
 		elif POWER_USE.has(tool):
-			extra = "%d %s" % [POWER_USE[tool], tr("UNIT_KW")]
+			var kw: float = float(POWER_USE[tool])
+			extra = "%s %s" % [Settings.fmt_float(kw, 0 if is_equal_approx(kw, roundf(kw)) else 1), tr("UNIT_KW")]
 		if extra != "":
 			var ex := UIKit.value_label("HudCaption")
 			ex.text = extra
@@ -1398,7 +1425,7 @@ func open_command_panel(keyboard := false) -> void:
 		return
 	close_research_panel()
 	close_base_panel()
-	if build.tool != "" and not (build.tool in Catalog.SQUAD_TOOLS):
+	if build.tool != "" and not (build.tool in Catalog.SQUAD_TOOLS) and build.tool != "aerostat_move":
 		build.set_tool("")
 	# The selection panel would hide under this one with its range ring still drawn: drop it.
 	if build.selected.x >= 0:
@@ -1571,8 +1598,12 @@ func _on_poll() -> void:
 		_research.refresh(state)
 	if _command.visible:
 		_command.refresh(state)
+		# The panel grows with its content (aerostat row, longer NL text): keep the alert
+		# column (and the contacts list under it) clear of its right edge.
+		_alerts.position.x = maxf(24 + 440 + 16, _command.position.x + _command.size.x + 16)
 	_refresh_troop_alert(state.get("troop_flight", null))
 	_refresh_tier_row()
+	_refresh_contacts()
 
 
 ## Research tree cache (step 3b): which build kinds are still locked and by which node.
@@ -1585,6 +1616,11 @@ func _refresh_research_cache() -> void:
 		for u in n.get("unlocks", []):
 			if Catalog.KINDS.has(str(u)) and not _locked.has(str(u)):
 				_locked[str(u)] = str(n.get("id", ""))
+	# Step 3e: tools whose node does not name them in `unlocks` (the minefield tool).
+	for t in Catalog.TOOL_RESEARCH:
+		var node := _node(str(Catalog.TOOL_RESEARCH[t]))
+		if not node.is_empty() and str(node.get("state", "")) != "done" and not _locked.has(t):
+			_locked[t] = str(node.get("id", ""))
 
 
 func _node(id: String) -> Dictionary:
@@ -1785,6 +1821,8 @@ func _noise_icon(kind: String) -> String:
 		"helicopter": return "helicopter"
 		"rifles": return "squad"
 		"ciws": return "ciws"
+		"drones": return "drone"
+		"mines": return "mines"
 	return "noise"
 
 
@@ -1839,6 +1877,8 @@ func _refresh_affordability() -> void:
 		var cost: int = Catalog.tier_cost(tier) if tool == "wall" else Catalog.cost(tool)
 		lbl.text = Settings.fmt_int(cost) if tool != "wall" else tr("HUD_PER_CELL_TIER").format(
 				{"n": Settings.fmt_int(cost), "tier": tier})
+		if tool == "mines":
+			lbl.text = tr("HUD_PER_CELL").format({"n": Settings.fmt_int(cost)})
 		lbl.add_theme_color_override(&"font_color", T.DANGER if cost > mats else T.TEXT_MUTED)
 
 
@@ -1849,14 +1889,20 @@ func _refresh_affordability() -> void:
 func _on_tool_changed(tool: String) -> void:
 	for t in _tiles:
 		var b: Button = _tiles[t].button
-		b.set_pressed_no_signal(t == tool)
-		_tiles[t].art.modulate = T.ACCENT if t == tool else T.TEXT
+		var on: bool = t == tool or (t == "mines" and tool in Catalog.MINE_TOOLS)
+		b.set_pressed_no_signal(on)
+		_tiles[t].art.modulate = T.ACCENT if on else T.TEXT
 	var n_tools: int = Catalog.CATEGORIES[build.category][3].size() if build else 5
 	_hint_label.text = tr("HINT_" + tool.to_upper()) if tool != "" else tr("HUD_BUILD_IDLE_CAT").format({"n": n_tools})
 	_overlay_btn.set_pressed_no_signal(_overlay_shown())
 	_tip.visible = false
 	_refresh_tier_row()
+	_refresh_mine_row()
 	_refresh_affordability()
+	if _command and _command.visible:
+		_command.refresh(state)
+	if _sel.cell.x >= 0:
+		_refresh_selection()
 
 
 func _on_preview_changed(info: Dictionary) -> void:
@@ -1866,6 +1912,12 @@ func _on_preview_changed(info: Dictionary) -> void:
 	var tool := str(info.get("tool", ""))
 	if tool in Catalog.SQUAD_TOOLS:
 		_squad_tip(tool, info)
+		return
+	if tool in Catalog.MINE_TOOLS:
+		_mine_tip(tool, info)
+		return
+	if tool in Catalog.POINT_TOOLS:
+		_point_tip(tool, info)
 		return
 	var name_key: String = "TOOL_DEMOLISH" if tool == "demolish" else Catalog.name_key(tool)
 	var tier: int = info.get("tier", 0)
@@ -1985,6 +2037,11 @@ func _on_action_result(r: Dictionary) -> void:
 	if r.get("ok", false):
 		if key == "TOAST_BUILT" or key == "TOAST_HQ_ORDERED":
 			show_toast(tr(key).format({"n": Settings.fmt_int(int(r.get("cost", 0)))}), T.OK)
+		elif key in ["TOAST_MINES_LAID", "TOAST_MINES_REARMED", "TOAST_MINES_CLEARED"]:
+			show_toast(tr(key).format({"n": Settings.fmt_int(int(r.get("n", 0))),
+					"cost": Settings.fmt_int(int(r.get("cost", 0)))}), T.OK)
+		elif key in ["TOAST_DRONE_SENT", "TOAST_AEROSTAT_MOVING"]:
+			show_toast(tr(key).format({"s": Settings.fmt_int(maxi(1, roundi(float(r.get("eta", 0.0)))))}), T.OK)
 		elif key in ["TOAST_ORDER_MAN_WALL", "TOAST_ORDER_GUARD"]:
 			show_toast(tr(key).format({"name": Catalog.squad_name(r.get("squad", {})), "n": int(r.get("n", 0))}), T.OK)
 		elif key == "TOAST_UPGRADE_ORDERED":
@@ -2031,7 +2088,8 @@ func _refresh_selection() -> void:
 	_sel.name.text = tr(Catalog.name_key(kind))
 	_sel.grid.text = tr("SEL_GRID").format({"x": cell.x, "y": cell.y})
 	var powered: bool = info.get("powered", false)
-	var needs_power := kind in ["mg_nest", "gate", "pole", "water_pump", "barracks", "ciws"]
+	var needs_power := kind in ["mg_nest", "gate", "pole", "water_pump", "barracks", "ciws", "motion_sensor",
+			"drone_station", "radar_tower"]
 	if kind == "gate":
 		var open: bool = build.is_gate_open(cell, info)
 		_sel.status.text = tr("SEL_OPEN" if open else "SEL_CLOSED")
@@ -2059,6 +2117,7 @@ func _refresh_selection() -> void:
 		_sel.beds.text = tr("SEL_BEDS_VALUE").format({"n": Settings.fmt_int(int(info.housing))})
 	var unmanned := _refresh_jobs(kind, info)
 	_refresh_turret_selection(kind, info)
+	_intel_sel.refresh(kind, cell, info, state, _sel.status)
 	if unmanned and kind == "mg_nest" and not bool(info.get("automatic", false)):
 		_sel.status.text = tr("SEL_NO_GUNNER")
 		_sel.status.add_theme_color_override(&"font_color", T.DANGER)
@@ -2539,6 +2598,7 @@ func _on_day_started(day: int) -> void:
 
 func _on_night_started(night: int, horde_size: int) -> void:
 	tonight_horde = horde_size
+	_roaming_watch = false  # unspotted by dusk: it joins the siege (or wanders on) unseen
 	_alerts.push("danger", "horde",
 			["ALERT_NIGHT_TITLE", {"n": horde_size}],
 			["ALERT_NIGHT_BODY", {"night": night}],
@@ -2882,3 +2942,239 @@ func _on_locale_changed() -> void:
 	_on_poll()
 	if _ptoast.visible:
 		_ptoast.visible = false  # its lines were built in the old language
+	_refresh_mine_row()
+
+
+# =============================================================================
+# Step 3e: detection (contacts list, mine tools, intel alerts)
+# =============================================================================
+
+func _build_contacts() -> void:
+	_contacts = ContactsList.new()
+	_contacts.visible = false
+	_contacts.jump.connect(func(pos: Vector3) -> void:
+		if rig:
+			rig.focus_on(pos))
+	_contacts.hover.connect(func(pos: Vector3, radius: float) -> void:
+		if build:
+			build.highlight_point = [] if radius < 0.0 else [pos, radius])
+	add_child(_contacts)
+
+
+## Under the alert stack, in the same column (it moves with the alerts when a side panel opens).
+## Shows as many rows as fit above the selection panel / build bar; hidden with no contacts.
+func _refresh_contacts() -> void:
+	if world == null or not world.has_method("get_contacts"):
+		_contacts.visible = false
+		return
+	var list: Array = world.call("get_contacts")
+	_check_roaming(list)
+	_contacts.visible = not list.is_empty() and not _research.visible
+	if not _contacts.visible:
+		if build and not build.highlight_point.is_empty():
+			build.highlight_point = []
+		return
+	var y := _alerts.position.y
+	if _alerts.get_child_count() > 0:
+		y += _alerts.get_combined_minimum_size().y + 12.0
+	_contacts.position = Vector2(_alerts.position.x, y)
+	var bottom := get_viewport_rect().size.y - 24.0
+	var cx := Vector2(_contacts.position.x, _contacts.position.x + 440.0)
+	for c in [_sel.panel, _build_plate]:
+		var ctl := c as Control
+		if ctl == null or not ctl.visible:
+			continue
+		var r := ctl.get_global_rect()
+		if r.position.x < cx.y and r.end.x > cx.x and r.position.y > y:
+			bottom = minf(bottom, r.position.y - 12.0)
+	var room := floori((bottom - y - 46.0) / float(ContactsList.ROW_H))
+	var cp: Vector3 = world.call("cell_to_world", world.call("get_command_post_cell")) if world.has_method("get_command_post_cell") \
+			else Vector3.ZERO
+	_contacts.refresh(list, cp, room)
+
+
+## "Roaming horde spotted": the first time a roaming horde shows up as a contact after
+## roaming_horde_spawned. A contact the core marks `roaming` counts; otherwise (the contract has
+## no marker) the first daytime live contact of 25+ walkers.
+func _check_roaming(list: Array) -> void:
+	if not _roaming_watch:
+		return
+	if bool(state.get("is_night", false)):
+		_roaming_watch = false
+		return
+	for c in list:
+		var marked := bool(c.get("roaming", false))
+		var big := str(c.get("source", "")) != "last_seen" and int(c.get("count_est", 0)) >= 25
+		if marked or (big and not c.has("roaming")):
+			_roaming_watch = false
+			var p := Catalog.point_to_world(float(c.get("x", 0.0)), float(c.get("y", 0.0)))
+			_alerts.push("danger", "horde", ["ALERT_ROAMING_SPOTTED_TITLE"],
+					["ALERT_ROAMING_SPOTTED_BODY", _where_args(p).merged({"n": int(c.get("count_est", 0))})],
+					[["ALERT_WALKERS"], ["~{n}", {"n": int(c.get("count_est", 0))}]],
+					[["ALERT_SHOW"], func() -> void: _focus_point(p)], 14.0)
+			return
+
+
+func _focus_point(p: Vector3) -> void:
+	if rig:
+		rig.focus_on(p)
+
+
+## {m, dir, dirw, from}: distance from the command post and the compass sector as a short label
+## (N), a word for "the north fence" and a "north of" form (NL "ten noorden").
+func _where_args(p: Vector3) -> Dictionary:
+	var cp: Vector3 = world.call("cell_to_world", world.call("get_command_post_cell")) if world.has_method("get_command_post_cell") \
+			else Vector3.ZERO
+	var k: String = Catalog.COMPASS[Catalog.compass(cp, p)]
+	return {"m": roundi(Vector2(p.x - cp.x, p.z - cp.z).length()), "dir": ["DIRS_" + k], "dirw": ["DIRW_" + k],
+		"from": ["DIRFROM_" + k]}
+
+
+func _on_sensor_alert(cell: Vector2i, count: int) -> void:
+	var p: Vector3 = world.call("cell_to_world", cell)
+	var where := _where_args(p)
+	_alerts.push("intel", "motion_sensor", ["ALERT_SENSOR_TITLE", {"dirw": where.dirw}],
+			["ALERT_SENSOR_BODY", where.merged({"n": count})],
+			[["ALERT_WALKERS"], ["{n}", {"n": count}]],
+			[["ALERT_SHOW"], func() -> void:
+				close_command_panel()
+				close_base_panel()
+				_focus_cell(cell)], 9.0)
+
+
+func _on_mine_blast(cell: Vector2i, kills: int) -> void:
+	var p: Vector3 = world.call("cell_to_world", cell)
+	_alerts.push("intel", "mines", ["ALERT_MINE_TITLE", {"n": kills}] if kills > 0 else ["ALERT_MINE_TITLE_NONE"],
+			["ALERT_MINE_BODY", _where_args(p)],
+			[["ALERT_KILLED"], ["{n}", {"n": kills}]],
+			[["ALERT_SHOW"], func() -> void: _focus_cell(cell)], 9.0)
+
+
+func _on_drone_report(_station: Vector2i, x: float, y: float, count: int) -> void:
+	var p := Catalog.point_to_world(x, y)
+	var where := _where_args(p)
+	if count <= 0:
+		_alerts.push("info", "drone", ["ALERT_DRONE_NOTHING_TITLE"], ["ALERT_DRONE_NOTHING_BODY", where], [],
+				[["ALERT_SHOW"], func() -> void: _focus_point(p)], 7.0)
+		return
+	_alerts.push("intel", "drone", ["ALERT_DRONE_TITLE", where.merged({"n": count})],
+			["ALERT_DRONE_BODY", where], [["ALERT_WALKERS"], ["~{n}", {"n": count}]],
+			[["ALERT_SHOW"], func() -> void: _focus_point(p)], 10.0)
+
+
+func _on_roaming_horde_spawned() -> void:
+	_roaming_watch = true
+	_alerts.push("intel", "horde", ["ALERT_ROAMING_TITLE"], ["ALERT_ROAMING_BODY"], [], [], 12.0)
+
+
+func _on_aerostat_arrived() -> void:
+	_alerts.push("info", "aerostat", ["ALERT_AEROSTAT_TITLE"], ["ALERT_AEROSTAT_BODY"], [],
+			[["ALERT_MOVE"], func() -> void:
+				open_command_panel()
+				build.set_tool("aerostat_move")], 12.0)
+	if _command.visible:
+		_command.refresh(world.call("get_state"))
+
+
+# Minefield sub-tools -----------------------------------------------------------------------
+
+## Lay / Re-arm / Clear switch, shown over the tiles while a mine tool is on (like the wall tier
+## chips). The line under it says what the picked mode does and costs; R cycles the modes.
+func _build_mine_row(v: VBoxContainer) -> void:
+	_mine_row = UIKit.vbox(6)
+	_mine_row.visible = false
+	var row := UIKit.hbox(6)
+	var group := ButtonGroup.new()
+	group.allow_unpress = false
+	for t in Catalog.MINE_TOOLS:
+		var b := UIKit.button("", "ButtonSeg", {"mines": "mines", "mines_rearm": "repair", "mines_clear": "demolish"}[t])
+		b.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+		b.toggle_mode = true
+		b.button_group = group
+		b.focus_mode = Control.FOCUS_NONE
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.custom_minimum_size = Vector2(0, 38)
+		b.alignment = HORIZONTAL_ALIGNMENT_CENTER
+		b.pressed.connect(func() -> void: build.set_tool(t))
+		row.add_child(b)
+		_mine_btns[t] = b
+	_mine_row.add_child(row)
+	var foot := UIKit.hbox(8)
+	_mine_detail = UIKit.value_label("HudLabel")
+	_mine_detail.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_mine_detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	foot.add_child(_mine_detail)
+	foot.add_child(UIKit.key_chip("R"))
+	foot.add_child(UIKit.label("HUD_MINE_CYCLE", "HudCaption"))
+	_mine_row.add_child(foot)
+	v.add_child(_mine_row)
+
+
+func _refresh_mine_row() -> void:
+	if _mine_row == null or build == null:
+		return
+	var show: bool = build.tool in Catalog.MINE_TOOLS
+	_mine_row.visible = show
+	if not show:
+		return
+	for t in _mine_btns:
+		var b: Button = _mine_btns[t]
+		b.text = tr(Catalog.name_key(t))
+		b.tooltip_text = tr("HINT_" + t.to_upper())
+		b.set_pressed_no_signal(t == build.tool)
+	_mine_detail.text = tr("HUD_MINE_LINE_" + str(build.tool).to_upper()).format({
+			"n": Catalog.MINE_COST, "half": Catalog.MINE_COST / 2, "max": Catalog.MINE_MAX,
+			"armed": Settings.fmt_int(int(state.get("mines_armed", 0))),
+			"spent": Settings.fmt_int(int(state.get("mines_spent", 0)))})
+
+
+## Cursor tip for the mine tools: mode, mines and field size, cost (or refund), why not.
+func _mine_tip(tool: String, info: Dictionary) -> void:
+	_tip_labels.tier_row.visible = false
+	_tip_labels.name.text = tr(Catalog.name_key(tool))
+	var n: int = info.get("count", 0)
+	var sz: Vector2i = info.get("size", Vector2i.ONE)
+	_tip_labels.count.text = tr("TIP_MINES_COUNT_ONE" if n == 1 else "TIP_MINES_COUNT").format({"n": Settings.fmt_int(n), "w": sz.x, "h": sz.y})
+	_tip_labels.count.add_theme_color_override(&"font_color", T.TEXT_MUTED)
+	var mats: int = state.get("materials", 0)
+	var cost: int = info.get("cost", 0)
+	var refund: int = info.get("refund", 0)
+	_tip_labels.cost_row.visible = (tool != "mines_clear" and n > 0) or (tool == "mines_clear" and refund > 0)
+	if tool == "mines_clear":
+		_tip_labels.cost.text = tr("TIP_REFUND").format({"n": Settings.fmt_int(refund)})
+		_tip_labels.cost.add_theme_color_override(&"font_color", T.OK)
+	else:
+		_tip_labels.cost.text = Settings.fmt_int(cost)
+		_tip_labels.cost.add_theme_color_override(&"font_color", T.DANGER if cost > mats else T.TEXT)
+	var reason := str(info.get("reason", ""))
+	_tip_labels.reason.visible = not info.get("valid", false) and reason != ""
+	if _tip_labels.reason.visible:
+		_tip_labels.reason.text = _reason_text(reason, str(info.get("requires", "")), cost - mats)
+		if reason == "ERR_NOT_RESEARCHED":
+			_tip_labels.cost_row.visible = false
+	_tip_labels.keys.visible = true
+	_tip_labels.key_lbl.text = tr("HUD_MINE_CYCLE")
+	_tip.visible = true
+	_tip.reset_size()
+	_place_tip()
+
+
+## Cursor tip for "Send drone" and "Move aerostat": distance and flight time, or why not.
+func _point_tip(tool: String, info: Dictionary) -> void:
+	_tip_labels.tier_row.visible = false
+	_tip_labels.cost_row.visible = false
+	_tip_labels.keys.visible = false
+	_tip_labels.name.text = tr(Catalog.name_key(tool))
+	var valid: bool = info.get("valid", false)
+	_tip_labels.count.text = tr("TIP_FLIGHT").format({"m": Settings.fmt_int(roundi(float(info.get("distance", 0.0)))),
+			"s": Settings.fmt_int(maxi(1, roundi(float(info.get("eta", 0.0)))))})
+	_tip_labels.count.add_theme_color_override(&"font_color", T.ACCENT if valid else T.TEXT_MUTED)
+	var reason := str(info.get("reason", ""))
+	_tip_labels.reason.visible = not valid and reason != ""
+	if reason == "ERR_NOT_CHARGED":
+		_tip_labels.reason.text = tr("ERR_NOT_CHARGED_P").format({"p": roundi(float(info.get("battery", 0.0)) * 100.0)})
+	else:
+		_tip_labels.reason.text = tr(reason)
+	_tip.visible = true
+	_tip.reset_size()
+	_place_tip()

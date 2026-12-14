@@ -10,6 +10,8 @@ const CATEGORIES := [
 	["power", "CAT_POWER", "power", ["generator", "pole", "windmill", "battery"]],
 	["food", "CAT_FOOD_WATER", "food", ["field", "farmhouse", "hand_pump", "water_pump", "water_tower"]],
 	["base", "CAT_BASE", "house", ["tent", "warehouse", "research_tent", "barracks"]],
+	# Step 3e: detection. The minefield tile opens the mine tools (lay / re-arm / clear).
+	["intel", "CAT_INTEL", "radar", ["motion_sensor", "drone_station", "radar_tower", "mines"]],
 ]
 
 ## kind -> [name key, icon, fallback cost]
@@ -39,6 +41,17 @@ const KINDS := {
 	# Not build-bar kinds: squad order tools (step 3d), started from the command panel.
 	"man_wall": ["TOOL_MAN_WALL", "man_wall", 0],
 	"guard": ["TOOL_GUARD", "guard", 0],
+	# Step 3e: detection.
+	"motion_sensor": ["STRUCT_MOTION_SENSOR", "motion_sensor", 15],
+	"drone_station": ["STRUCT_DRONE_STATION", "drone", 80],
+	"radar_tower": ["STRUCT_RADAR_TOWER", "radar", 120],
+	# Not structures: the minefield rectangle tools (cost per mine cell).
+	"mines": ["TOOL_MINES", "mines", 4],
+	"mines_rearm": ["TOOL_MINES_REARM", "mines", 4],
+	"mines_clear": ["TOOL_MINES_CLEAR", "mines", 0],
+	# Not build-bar kinds: click tools started from a selection or the command panel.
+	"drone_target": ["TOOL_DRONE_TARGET", "drone", 0],
+	"aerostat_move": ["TOOL_AEROSTAT_MOVE", "aerostat", 0],
 }
 
 ## Step 3c HQ bunker (command post upgrade): footprint, cost and build time (contract values;
@@ -56,13 +69,17 @@ const LOOP_DISCOUNT := 0.10
 const SIZES := {
 	"field": Vector2i(3, 3), "farmhouse": Vector2i(2, 2), "warehouse": Vector2i(3, 2),
 	"water_tower": Vector2i(2, 2), "tent": Vector2i(2, 2), "research_tent": Vector2i(2, 2),
-	"barracks": Vector2i(3, 2),
+	"barracks": Vector2i(3, 2), "drone_station": Vector2i(2, 2), "radar_tower": Vector2i(2, 2),
 }
 
 ## Tools that drag a line over the grid instead of placing one structure.
 const LINE_TOOLS := ["wall", "upgrade"]
 ## Squad order tools (step 3d): not build tools, they order the selected squad.
 const SQUAD_TOOLS := ["man_wall", "guard"]
+## Step 3e minefield tools: drag a rectangle (max MINE_MAX × MINE_MAX cells), in sub-tool order.
+const MINE_TOOLS := ["mines", "mines_rearm", "mines_clear"]
+## Step 3e click tools that pick a point on the map (not build tools; keep the selection).
+const POINT_TOOLS := ["drone_target", "aerostat_move"]
 
 ## Wall tiers (step 3b contract), index = tier: [name key, max HP, cost per cell, preview colour].
 ## The colours are the main body tones of the 3D tier meshes (src/godot/dp_walls.cpp: grey
@@ -86,7 +103,11 @@ const BRANCHES := [
 	["construction", "BRANCH_CONSTRUCTION", "walls"],
 	["defence", "BRANCH_DEFENCE", "mg_nest"],
 	["economy", "BRANCH_ECONOMY", "food"],
+	["intel", "BRANCH_INTEL", "radar"],
 ]
+## Branches drawn under another branch's column instead of in a column of their own (step 3e:
+## a fourth column of cards does not fit 1920 px; Economy is short, Intel goes below it).
+const BRANCH_STACK := {"intel": "economy"}
 
 ## Icon per research node (the tree itself comes from DPWorld.get_research_tree()).
 const RESEARCH_ICONS := {
@@ -96,13 +117,21 @@ const RESEARCH_ICONS := {
 	"irrigation": "field", "large_storage": "warehouse",
 	"hq_bunker": "bunker", "barracks": "barracks", "self_sufficiency": "farmhouse",
 	"sniper_training": "sniper", "auto_turret": "auto_turret", "ciws": "ciws",
+	"motion_sensors": "motion_sensor", "minefields": "mines", "drones": "drone", "radar": "radar",
+	"radar_range": "radar", "aerostat": "aerostat",
 }
+## Step 3e: research node that unlocks a build-bar tool, for tools whose node does not list the
+## kind in `unlocks` (the minefield tool is not a structure kind).
+const TOOL_RESEARCH := {"mines": "minefields", "mines_rearm": "minefields", "mines_clear": "minefields",
+	"motion_sensor": "motion_sensors", "drone_station": "drones", "radar_tower": "radar"}
 
 ## Step 3d requisitions (High Command, paid in CP): id -> [name key, icon, CP cost, soldiers,
 ## research node]. Live cost and availability come from DPWorld.get_requisitions().
 const REQUISITIONS := {
 	"rifle_squad": ["REQ_RIFLE_SQUAD", "squad", 40, 4, ""],
 	"sniper_team": ["REQ_SNIPER_TEAM", "sniper", 60, 2, "sniper_training"],
+	# Step 3e: no soldiers, max 1; delivered by the troop helicopter.
+	"aerostat": ["REQ_AEROSTAT", "aerostat", 120, 0, "aerostat"],
 }
 ## Troop helicopter flight time at x1 (contract: ETA 20 s).
 const TROOP_ETA_S := 20
@@ -124,6 +153,35 @@ const GUARD_RADIUS := 4
 ## CIWS facts for the tile and selection (contract values).
 const CIWS_RANGE_M := 60.0
 const CIWS_POWER_KW := 8
+
+## Step 3e detection facts (contract values; the live answers come from DPWorld).
+const SENSOR_RADIUS_M := 18.0
+const DRONE_VISION_M := 35.0
+const DRONE_SPEED_MS := 18.0
+const DRONE_ENDURANCE_S := 240.0
+const DRONE_MIN_BATTERY := 0.3
+const RADAR_RANGE_M := 150.0
+const RADAR_RANGE_RESEARCHED_M := 225.0
+const RADAR_MAX := 2
+const RADAR_SWEEP_S := 4
+const AEROSTAT_VISION_DAY_M := 90.0
+const AEROSTAT_VISION_NIGHT_M := 60.0
+const AEROSTAT_SPEED_MS := 3.0
+const MINE_COST := 4
+const MINE_MAX := 12
+## Power draw (kW) of the detection kinds, for tiles and selection.
+const INTEL_POWER := {"motion_sensor": 0.2, "drone_station": 2.0, "radar_tower": 4.0}
+## Contact source -> [label key, icon].
+const CONTACT_SOURCES := {
+	"radar": ["CONTACT_SRC_RADAR", "radar"],
+	"sensor": ["CONTACT_SRC_SENSOR", "motion_sensor"],
+	"mine": ["CONTACT_SRC_MINE", "mines"],
+	"drone": ["CONTACT_SRC_DRONE", "drone"],
+	"last_seen": ["CONTACT_SRC_LAST_SEEN", "clock"],
+}
+## Drone states (get_drones().state) -> label key.
+const DRONE_STATES := {"docked": "DRONE_DOCKED", "charging": "DRONE_CHARGING", "outbound": "DRONE_OUTBOUND",
+	"on_station": "DRONE_ON_STATION", "returning": "DRONE_RETURNING"}
 
 ## Researcher skill levels (get_survivors().skill): name key per level.
 const SKILLS := ["SKILL_NOVICE", "SKILL_SPECIALIST", "SKILL_EXPERT"]
@@ -158,6 +216,8 @@ static func cost(kind: String) -> int:
 
 
 static func category_of(kind: String) -> int:
+	if kind in MINE_TOOLS:
+		kind = "mines"
 	for i in CATEGORIES.size():
 		if kind in CATEGORIES[i][3]:
 			return i
@@ -228,3 +288,21 @@ static func squad_name(sq: Dictionary) -> String:
 	if TranslationServer.translate(key) == key:
 		return raw
 	return String(TranslationServer.translate(key)).format({"n": num if num != "" else str(sq.get("id", ""))})
+
+
+## Compass sector (0 = north, clockwise, 8 sectors) of a world point seen from `origin`.
+## North is -Z (placement rotation 0, docs/ARCHITECTURE.md "Contract changes").
+static func compass(origin: Vector3, p: Vector3) -> int:
+	var d := p - origin
+	if Vector2(d.x, d.z).length() < 0.5:
+		return 0
+	var a := atan2(d.x, -d.z)  # 0 = north, +90° = east
+	return posmod(roundi(a / (PI / 4.0)), 8)
+
+
+const COMPASS := ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
+
+
+## Contact / drone points are metres on the ground plane: x = world x, y = world z.
+static func point_to_world(x: float, y: float) -> Vector3:
+	return Vector3(x, 0.0, y)
