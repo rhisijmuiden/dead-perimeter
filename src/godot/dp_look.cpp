@@ -1105,6 +1105,9 @@ const Preset PRESETS[4] = {
 // the chunk visibility ranges must add on each side to cover them.
 constexpr float TREE_FADE = 6.0f, TREE_SPREAD = 18.0f, TREE_BAND = (TREE_FADE + TREE_SPREAD) * 0.5f;
 
+// Moon light share in the night fog volume (lamps and searchlights: 1).
+constexpr float MOON_FOG = 0.9f;
+
 bool forward_plus() {
 	RenderingServer *rs = RenderingServer::get_singleton();
 	return rs && rs->get_current_rendering_method() != String("gl_compatibility");
@@ -1664,9 +1667,10 @@ void DPLook::update_lighting(const dp::Game &g, Environment *env, DirectionalLig
 			fog_->set_visible(want);
 		}
 	}
-	// Dense enough that searchlight cones and fire light visibly catch the air (0.035 was invisible),
-	// thin enough that the ground stays readable from the camera height.
-	const float fog = want ? 0.045f * std::clamp((night - 0.35f) / 0.4f, 0.0f, 1.0f) : 0.0f;
+	// Thin: the haze must scatter (glow in the moonlight, clearly in the beams and round fires), not
+	// absorb. At 0.045 with forward-only scattering it took ~30 % off the moonlit ground seen from
+	// the high camera.
+	const float fog = want ? 0.04f * std::clamp((night - 0.35f) / 0.4f, 0.0f, 1.0f) : 0.0f;
 	if (std::fabs(fog - sent_fog_) > 0.0005f && fog_mat_.is_valid()) {
 		sent_fog_ = fog;
 		fog_mat_->set_density(fog);
@@ -1692,9 +1696,10 @@ void DPLook::update_lighting(const dp::Game &g, Environment *env, DirectionalLig
 			sun->set_param(Light3D::PARAM_SHADOW_MAX_DISTANCE, reach);
 		}
 	}
-	if (sun && sun->get_param(Light3D::PARAM_VOLUMETRIC_FOG_ENERGY) != 0.25f) {
-		// The moon lights the fog only faintly; lamps and searchlights do the work.
-		sun->set_param(Light3D::PARAM_VOLUMETRIC_FOG_ENERGY, 0.25f);
+	if (sun && sun->get_param(Light3D::PARAM_VOLUMETRIC_FOG_ENERGY) != MOON_FOG) {
+		// The moon lights the haze enough that it adds as much light as it takes (a faint cold glow
+		// over the ground, no darkening); lamps and searchlights stay far brighter in it.
+		sun->set_param(Light3D::PARAM_VOLUMETRIC_FOG_ENERGY, MOON_FOG);
 	}
 }
 
@@ -1716,7 +1721,9 @@ void DPLook::set_quality(int q, const dp::Game *g, Environment *env, Directional
 		env->set_volumetric_fog_albedo(Color(0.62f, 0.68f, 0.78f));
 		env->set_volumetric_fog_length(280.0f);
 		env->set_volumetric_fog_detail_spread(1.6f);
-		env->set_volumetric_fog_anisotropy(0.45f);
+		// A mild forward lobe: lamps and fires still halo, but the high camera also gets the moonlight
+		// scattered back up (at 0.45 almost none came back, so the fog only darkened the ground).
+		env->set_volumetric_fog_anisotropy(0.3f);
 		// Ambient lights the haze (cool blue), so the denser fog adds air instead of darkening the ground.
 		env->set_volumetric_fog_ambient_inject(0.8f);
 		env->set_volumetric_fog_sky_affect(0.0f);
