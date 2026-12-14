@@ -537,7 +537,7 @@ func _draw_preview() -> void:
 			var p := man_wall_preview(from, to)
 			# Walkway cells in Sodium (where the squad will stand), the rest of the line in Flare.
 			_cells_fill(p.bad, Color(T.DANGER, 0.45))
-			_cells_fill(p.ok, Color(T.ACCENT, 0.55))
+			_cells_fill(p.ok, Color(T.ACCENT, 0.55), true, true)
 			_walkway_ticks(p.ok)
 			var valid: bool = p.reason == ""
 			info.merge({"valid": valid, "cost": 0, "count": p.ok.size(), "bad": p.bad.size(),
@@ -666,7 +666,7 @@ func _draw_squad(sq: Dictionary) -> void:
 	for v in sq.get("order_cells", []):
 		cells.append(Vector2i(v))
 	if order == "man_wall" and not cells.is_empty():
-		_cells_fill(cells, Color(T.ACCENT, 0.30))
+		_cells_fill(cells, Color(T.ACCENT, 0.30), true, true)
 		_walkway_ticks(cells)
 	elif order == "guard" and not cells.is_empty():
 		var w: Vector3 = world.call("cell_to_world", cells[0])
@@ -693,7 +693,7 @@ func _walkway_ticks(cells: Array) -> void:
 	_mesh.surface_set_color(Color(T.ON_ACCENT, 0.85))
 	for c in cells:
 		var w: Vector3 = world.call("cell_to_world", c)
-		w.y += 0.2
+		w.y += _deck_height(c) + 0.2
 		for v in [w + Vector3(0, 0, -0.32), w + Vector3(0.28, 0, 0.16), w + Vector3(-0.28, 0, 0.16)]:
 			_mesh.surface_add_vertex(v)
 	_mesh.surface_end()
@@ -832,14 +832,20 @@ func _y(cell: Vector2i) -> float:
 	return (world.call("cell_to_world", cell) as Vector3).y + 0.12
 
 
-func _cells_fill(cells: Array, col: Color, outline := true) -> void:
+## Height of the walkway (or wall-mounted MG deck) above a wall cell's ground; 0 elsewhere.
+func _deck_height(c: Vector2i) -> float:
+	return float(world.call("get_cell_info", c).get("deck_height", 0.0))
+
+
+## on_deck: draw on the walkway of wall cells (man-wall orders), not on the ground inside the wall.
+func _cells_fill(cells: Array, col: Color, outline := true, on_deck := false) -> void:
 	if cells.is_empty():
 		return
 	_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
 	_mesh.surface_set_color(col)
 	for c in cells:
 		var w: Vector3 = world.call("cell_to_world", c)
-		var y := w.y + 0.12
+		var y := w.y + 0.12 + (_deck_height(c) if on_deck else 0.0)
 		var h := CELL_M * 0.46
 		var a := Vector3(w.x - h, y, w.z - h)
 		var b := Vector3(w.x + h, y, w.z - h)
@@ -849,15 +855,15 @@ func _cells_fill(cells: Array, col: Color, outline := true) -> void:
 			_mesh.surface_add_vertex(v)
 	_mesh.surface_end()
 	if outline:
-		_cells_outline(cells, Color(col, 0.95))
+		_cells_outline(cells, Color(col, 0.95), on_deck)
 
 
-func _cells_outline(cells: Array, col: Color) -> void:
+func _cells_outline(cells: Array, col: Color, on_deck := false) -> void:
 	_mesh.surface_begin(Mesh.PRIMITIVE_LINES)
 	_mesh.surface_set_color(col)
 	for c in cells:
 		var w: Vector3 = world.call("cell_to_world", c)
-		var y := w.y + 0.14
+		var y := w.y + 0.14 + (_deck_height(c) if on_deck else 0.0)
 		var h := CELL_M * 0.5
 		var pts := [Vector3(w.x - h, y, w.z - h), Vector3(w.x + h, y, w.z - h),
 				Vector3(w.x + h, y, w.z + h), Vector3(w.x - h, y, w.z + h)]

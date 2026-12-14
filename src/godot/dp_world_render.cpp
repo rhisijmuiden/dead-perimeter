@@ -3724,21 +3724,8 @@ const Vector3 RIFLE_MUZZLE(0.13f, 1.45f, -0.88f);
 const Vector3 SNIPER_MUZZLE(0.13f, 1.45f, -1.2f);
 constexpr float CIWS_TIP = 1.6f; // barrel tip ahead of the elevation pivot (tracers start there)
 
-// Walkway deck surface above the ground per wall tier (dp_walls.cpp: tier 4 boards at 2.3 m,
-// tier 6 scaffold boards 2.47 m, tier 7 slab 4.42 m) and how far inside the wall's centre line
-// soldiers stand on it (middle of the boards; on tier 7 close to the parapet).
-float walkway_height(int tier) {
-	switch (tier) {
-		case 4:
-			return 2.3f;
-		case 6:
-			return 2.47f;
-		case 7:
-			return 4.42f;
-		default:
-			return 0.0f;
-	}
-}
+// How far inside the wall's centre line soldiers stand on the walkway (walkway_height() in
+// dp_world.h; middle of the boards; on tier 7 close to the parapet).
 float walkway_inset(int tier) {
 	switch (tier) {
 		case 4:
@@ -4031,8 +4018,40 @@ void DPWorld::snap_new_tracers() {
 		if (s && s->kind == dp::Kind::Ciws) {
 			t.kind = 1;
 			t.streak = 5.0f;
-			t.origin += t.dir * CIWS_TIP;
-			t.length = std::max(0.5f, t.length - CIWS_TIP);
+			const size_t si = static_cast<size_t>(s - game_.structures.data());
+			const StructVisual *cv = si < visuals_.size() ? &visuals_[si] : nullptr;
+			if (cv && cv->ciws_elev && cv->ciws_elev->is_inside_tree()) {
+				// Playtest 3d: leave the drawn barrel tip along the barrel's drawn aim (yaw and
+				// pitch), not along the core line. A miss has the full 60 m range and so flew
+				// almost level over the horde while the barrels pointed down at it; now every
+				// round follows the barrels: a hit ends at the target, a miss where the line meets
+				// the ground behind it.
+				const Transform3D xf = content_->get_global_transform().affine_inverse() * cv->ciws_elev->get_global_transform();
+				const Vector3 tip = xf.xform(Vector3(0, 0, -CIWS_TIP));
+				const Vector3 dir = (-xf.basis.get_column(2)).normalized();
+				const float range = std::max(0.5f, t.length - CIWS_TIP);
+				float len = range;
+				const Vector3 plan = end - t.origin;
+				if (std::sqrt(plan.x * plan.x + plan.z * plan.z) < dp::CIWS_RANGE - 0.05f) {
+					// A hit (the core ends it at the target, short of the full range): stop where
+					// the line passes the target.
+					len = std::clamp((end - tip).dot(dir), 0.5f, range);
+				}
+				// Ground along the line (terrain and the walls' bases, not walls themselves).
+				for (float d = 1.0f; d < len; d += 0.5f) {
+					const Vector3 q = tip + dir * d;
+					if (q.y <= ground(q.x, q.z)) {
+						len = std::max(0.5f, d);
+						break;
+					}
+				}
+				t.origin = tip;
+				t.dir = dir;
+				t.length = len;
+			} else {
+				t.origin += t.dir * CIWS_TIP;
+				t.length = std::max(0.5f, t.length - CIWS_TIP);
+			}
 		}
 		tracers_[i] = t;
 		if (t.kind == 1) {
@@ -4177,9 +4196,11 @@ void DPWorld::update_ciws_visual(StructVisual &v, const dp::Structure &s, float 
 	const bool flash = c.flash > 0.0f;
 	if (flash) {
 		const uint32_t h = static_cast<uint32_t>(s.x * 7919 + s.y) ^ static_cast<uint32_t>(anim_time_ * 1000.0f);
-		const float sc = 0.8f + 0.5f * hash01(h);
+		// Kept compact: the tip already reaches into the next cell, and a full-size flash
+		// clipped through a soldier standing on the adjacent walkway (playtest 3d).
+		const float sc = 0.55f + 0.25f * hash01(h);
 		v.flash_mesh->set_rotation(Vector3(0, 0, hash01(h + 1u) * dp::PI));
-		v.flash_mesh->set_scale(Vector3(sc, sc, 0.9f + 0.6f * hash01(h + 2u)));
+		v.flash_mesh->set_scale(Vector3(sc, sc, 0.5f + 0.3f * hash01(h + 2u)));
 	}
 	if (v.flash_mesh->is_visible() != flash) {
 		v.flash_mesh->set_visible(flash);
