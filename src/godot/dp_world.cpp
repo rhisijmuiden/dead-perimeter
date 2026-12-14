@@ -70,7 +70,19 @@ void DPWorld::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("upgrade_hq", "anchor"), &DPWorld::upgrade_hq);
 	ClassDB::bind_method(D_METHOD("preview_upgrade_loop", "cell", "tier"), &DPWorld::preview_upgrade_loop, DEFVAL(-1));
 	ClassDB::bind_method(D_METHOD("upgrade_loop", "cell", "tier"), &DPWorld::upgrade_loop, DEFVAL(-1));
+	// Step 3d defence on the walls
+	ClassDB::bind_method(D_METHOD("get_requisitions"), &DPWorld::get_requisitions);
+	ClassDB::bind_method(D_METHOD("requisition", "id"), &DPWorld::requisition);
+	ClassDB::bind_method(D_METHOD("get_squads"), &DPWorld::get_squads);
+	ClassDB::bind_method(D_METHOD("order_squad", "squad_id", "order", "from", "to"), &DPWorld::order_squad, DEFVAL(Vector2i()), DEFVAL(Vector2i()));
+	ClassDB::bind_method(D_METHOD("preview_squad_order", "squad_id", "order", "from", "to"), &DPWorld::preview_squad_order, DEFVAL(Vector2i()),
+			DEFVAL(Vector2i()));
+	ClassDB::bind_method(D_METHOD("can_upgrade_turret", "cell"), &DPWorld::can_upgrade_turret);
+	ClassDB::bind_method(D_METHOD("upgrade_turret", "cell"), &DPWorld::upgrade_turret);
+	ClassDB::bind_method(D_METHOD("set_turret_mode", "cell", "mode"), &DPWorld::set_turret_mode);
+	ClassDB::bind_method(D_METHOD("get_ciws_arc_preview", "cell"), &DPWorld::get_ciws_arc_preview);
 #ifdef DEBUG_ENABLED
+	ClassDB::bind_method(D_METHOD("debug_add_cp", "amount"), &DPWorld::debug_add_cp);
 	ClassDB::bind_method(D_METHOD("debug_supply_now"), &DPWorld::debug_supply_now);
 	// Dev helpers: only in debug builds (editor, template_debug, smoke test); a release export has no
 	// way to fast-forward the sim or spawn zombies from script.
@@ -103,6 +115,12 @@ void DPWorld::_bind_methods() {
 	ADD_SIGNAL(MethodInfo("supply_inbound", PropertyInfo(Variant::FLOAT, "eta_seconds")));
 	ADD_SIGNAL(MethodInfo("supply_delivered", PropertyInfo(Variant::FLOAT, "food"), PropertyInfo(Variant::INT, "ammo"),
 			PropertyInfo(Variant::FLOAT, "fuel")));
+	// Step 3d
+	ADD_SIGNAL(MethodInfo("requisition_inbound", PropertyInfo(Variant::STRING, "id"), PropertyInfo(Variant::FLOAT, "eta_s")));
+	ADD_SIGNAL(MethodInfo("squad_arrived", PropertyInfo(Variant::INT, "squad_id")));
+	ADD_SIGNAL(MethodInfo("soldier_lost", PropertyInfo(Variant::INT, "squad_id"), PropertyInfo(Variant::STRING, "name")));
+	ADD_SIGNAL(MethodInfo("turret_alert", PropertyInfo(Variant::VECTOR2I, "cell")));
+	ADD_SIGNAL(MethodInfo("squad_promoted", PropertyInfo(Variant::INT, "squad_id"), PropertyInfo(Variant::INT, "experience")));
 }
 
 String DPWorld::get_version() { return String(DP_VERSION); }
@@ -214,9 +232,20 @@ void DPWorld::drain_events() {
 		Tracer t;
 		// Starts at the barrel tip of the tower (core gives the muzzle in plan) and runs down to
 		// walker chest height where the round ends, so it visibly crosses over the wall.
-		const dp::Structure &st = game_.structures[static_cast<size_t>(s.turret)];
-		const dp::Vec2 c = dp::cell_center(st.x, st.y);
-		t.origin = Vector3(s.ox, ground(c.x, c.y) + mg_muzzle_height(st.on_wall, st.tier), s.oy);
+		// Step 3d: soldiers fire from chest height on the ground or their walkway, the CIWS from its
+		// barrel cluster.
+		if (s.source == dp::ShotEvent::Soldier) {
+			t.origin = Vector3(s.ox, ground(s.ox, s.oy) + soldier_muzzle_height(s.tier, s.on_mg), s.oy);
+			t.streak = 2.5f;
+		} else {
+			if (s.turret < 0 || s.turret >= static_cast<int>(game_.structures.size())) {
+				continue;
+			}
+			const dp::Structure &st = game_.structures[static_cast<size_t>(s.turret)];
+			const dp::Vec2 c = dp::cell_center(st.x, st.y);
+			const float h = s.source == dp::ShotEvent::Ciws ? ciws_barrel_height(st.on_wall, st.tier) : mg_muzzle_height(st.on_wall, st.tier);
+			t.origin = Vector3(s.ox, ground(c.x, c.y) + h, s.oy);
+		}
 		const dp::Vec2 d = dp::yaw_dir(s.yaw);
 		const float ex = s.ox + d.x * s.length, ey = s.oy + d.y * s.length;
 		const Vector3 end(ex, ground(ex, ey) + 1.1f, ey);
@@ -291,6 +320,21 @@ void DPWorld::drain_events() {
 			case dp::GameEvent::SupplyDelivered:
 				emit_signal("supply_delivered", static_cast<double>(e.f), e.a, static_cast<double>(e.g));
 				break;
+			case dp::GameEvent::RequisitionInbound:
+				emit_signal("requisition_inbound", String(e.key.c_str()), static_cast<double>(e.f));
+				break;
+			case dp::GameEvent::SquadArrived:
+				emit_signal("squad_arrived", e.a);
+				break;
+			case dp::GameEvent::SoldierLost:
+				emit_signal("soldier_lost", e.a, String::utf8(e.name.c_str()));
+				break;
+			case dp::GameEvent::TurretAlert:
+				emit_signal("turret_alert", to_v2i(e.cell));
+				break;
+			case dp::GameEvent::SquadPromoted:
+				emit_signal("squad_promoted", e.a, e.b);
+				break;
 		}
 	}
 }
@@ -364,7 +408,7 @@ Dictionary DPWorld::get_cell_info(const Vector2i &cell) const {
 	d["max_hp"] = s ? static_cast<double>(s->max_hp) : 0.0;
 	d["powered"] = s ? s->powered || (s->kind == dp::Kind::Generator && s->running) : false;
 	d["open"] = s && s->kind == dp::Kind::Gate && s->gate_open; // commanded state (auto-close flips it)
-	d["on_wall"] = s && s->kind == dp::Kind::MgNest && s->on_wall;
+	d["on_wall"] = s && (s->kind == dp::Kind::MgNest || s->kind == dp::Kind::Ciws) && s->on_wall;
 	if (s) {
 		// Step 3a: job slots; `production` (per in-game hour, windmill/generator: kW) and `stored` only
 		// for the kinds where they mean something.
@@ -395,7 +439,21 @@ Dictionary DPWorld::get_cell_info(const Vector2i &cell) const {
 		}
 		d["origin"] = to_v2i(s->cell());
 		d["size"] = Vector2i(s->w, s->h);
-		if (s->kind == dp::Kind::Wall || (s->kind == dp::Kind::MgNest && s->on_wall)) {
+		// Step 3d: automatic MG towers and the CIWS (mode, heat, spin).
+		if (s->kind == dp::Kind::MgNest) {
+			d["automatic"] = s->automatic;
+			if (s->automatic) {
+				d["mode"] = String(dp::turret_mode_name(s->mode));
+				d["alerted"] = s->auto_state == 1;
+			}
+		} else if (s->kind == dp::Kind::Ciws) {
+			d["automatic"] = true;
+			d["mode"] = String(dp::turret_mode_name(s->mode));
+			d["heat"] = static_cast<double>(s->ciws.heat);
+			d["spin"] = static_cast<double>(s->ciws.spin);
+			d["overheated"] = s->ciws.overheated;
+		}
+		if (s->kind == dp::Kind::Wall || ((s->kind == dp::Kind::MgNest || s->kind == dp::Kind::Ciws) && s->on_wall)) {
 			// Step 3b wall tiers (an MG tower on a wall reports the wall's tier).
 			const int t = std::max(1, std::min(dp::WALL_TIERS, s->tier));
 			d["tier"] = t;
@@ -598,6 +656,9 @@ Vector3 DPWorld::attach_point(int structure_index) const {
 		case dp::Kind::WaterPump:
 			lift = 1.55f;
 			break;
+		case dp::Kind::Ciws:
+			lift = s.on_wall ? wall_top_height(s.tier) : 1.4f;
+			break;
 		default:
 			break;
 	}
@@ -631,10 +692,41 @@ Dictionary DPWorld::arc_dict(int cx, int cy, int rotation) const {
 
 Dictionary DPWorld::get_mg_arc(const Vector2i &cell) const {
 	const dp::Structure *s = started_ ? game_.structure_at(to_cell(cell)) : nullptr;
+	if (s && s->kind == dp::Kind::Ciws) {
+		// Step 3d: the CIWS arc (360 degrees as a tower, 240 centred outward on a wall).
+		Dictionary d;
+		Vector3 origin = cell_to_world(Vector2i(s->x, s->y));
+		origin.y += ciws_barrel_height(s->on_wall, s->tier);
+		d["origin"] = origin;
+		d["yaw_center"] = static_cast<double>(s->ciws.yaw_center);
+		d["half_arc"] = static_cast<double>(s->ciws.half_arc);
+		d["range"] = static_cast<double>(dp::CIWS_RANGE);
+		return d;
+	}
 	if (!s || s->kind != dp::Kind::MgNest) {
 		return Dictionary();
 	}
 	return arc_dict(s->x, s->y, s->rotation);
+}
+
+Dictionary DPWorld::get_ciws_arc_preview(const Vector2i &cell) const {
+	Dictionary d;
+	if (!started_ || !game_.in_bounds(to_cell(cell))) {
+		return d;
+	}
+	const dp::Structure *s = game_.structure_at(to_cell(cell));
+	const bool on_wall = s && s->kind == dp::Kind::Wall;
+	Vector3 origin = cell_to_world(cell);
+	origin.y += ciws_barrel_height(on_wall, on_wall ? s->tier : 1);
+	const dp::Vec2 p = dp::cell_center(cell.x, cell.y);
+	const dp::CellPos cpc = game_.command_post_cell();
+	const dp::Structure *cps = game_.structure_at(cpc);
+	const dp::Vec2 cp = cps ? cps->center() : dp::cell_center(cpc.x, cpc.y);
+	d["origin"] = origin;
+	d["yaw_center"] = static_cast<double>(on_wall && (p.x != cp.x || p.y != cp.y) ? dp::yaw_of(p.x - cp.x, p.y - cp.y) : 0.0f);
+	d["half_arc"] = static_cast<double>(on_wall ? dp::CIWS_WALL_HALF_ARC : dp::PI);
+	d["range"] = static_cast<double>(dp::CIWS_RANGE);
+	return d;
 }
 
 Dictionary DPWorld::get_mg_arc_preview(const Vector2i &cell, int rotation) const {
@@ -789,7 +881,144 @@ Dictionary DPWorld::get_state() const {
 	housing["tents"] = hp.tents;
 	housing["barracks"] = hp.barracks;
 	d["housing"] = housing;
+	// Step 3d defence
+	d["soldiers"] = game_.soldier_count();
+	d["squads"] = static_cast<int>(game_.squads().size());
+	d["free_beds"] = started_ ? game_.free_beds() : 0;
+	PackedStringArray rq;
+	for (const int k : game_.requisition_queue()) {
+		rq.push_back(String(dp::squad_kind_id(k == 1 ? dp::SquadKind::Sniper : dp::SquadKind::Rifle)));
+	}
+	d["requisition_queue"] = rq;
+	Dictionary tf;
+	const dp::SupplyFlight &tr = game_.troop_flight();
+	tf["inbound"] = tr.phase > 0;
+	tf["phase"] = String(tr.phase == 1 ? "inbound" : (tr.phase == 2 ? "landed" : (tr.phase == 3 ? "outbound" : "idle")));
+	tf["id"] = tr.phase > 0 && game_.troop_flight_squad_kind() >= 0
+			? String(dp::squad_kind_id(game_.troop_flight_squad_kind() == 1 ? dp::SquadKind::Sniper : dp::SquadKind::Rifle))
+			: String();
+	// Game seconds to touchdown (inbound), else 0; the queue waits for the helicopter to leave.
+	tf["eta_s"] = static_cast<double>(tr.phase == 1 ? std::max(0.0f, dp::TROOP_LEG_S - tr.t) : 0.0f);
+	tf["landing"] = tr.phase > 0 ? world_pos(tr.landing.x, tr.landing.y) : (started_ ? world_pos(land.x, land.y) : Vector3());
+	tf["landing_yaw"] = static_cast<double>(tr.phase > 0 ? tr.landing_yaw : land_yaw);
+	d["troop_flight"] = tf;
 	return d;
+}
+
+// ---------------------------------------------------------------- step 3d defence on the walls
+
+Array DPWorld::get_requisitions() const {
+	Array out;
+	if (!started_) {
+		return out;
+	}
+	const int beds = game_.free_beds();
+	for (const dp::RequisitionView &r : game_.requisitions()) {
+		Dictionary d;
+		d["id"] = String(r.id);
+		d["cost"] = r.cost;
+		d["soldiers"] = r.soldiers;
+		d["available"] = r.available;
+		d["reason"] = String(r.reason);
+		d["beds"] = beds;
+		if (r.required[0] != '\0') {
+			d["requires"] = String(r.required);
+		}
+		out.push_back(d);
+	}
+	return out;
+}
+
+bool DPWorld::requisition(const String &id) { return started_ && game_.requisition(short_id(id)); }
+
+Array DPWorld::get_squads() const {
+	Array out;
+	for (const dp::Squad &q : game_.squads()) {
+		Dictionary d;
+		d["id"] = q.id;
+		d["kind"] = String(dp::squad_kind_id(q.kind));
+		d["name"] = String(q.name.c_str());
+		d["number"] = q.number;
+		Array soldiers;
+		for (const dp::Soldier &so : q.soldiers) {
+			Dictionary sd;
+			sd["name"] = String::utf8(so.name.c_str());
+			sd["hp"] = static_cast<double>(so.hp);
+			sd["state"] = String(dp::soldier_state_name(so.state));
+			sd["on_wall"] = so.on_cell >= 0;
+			sd["pos"] = world_pos(so.x, so.y);
+			soldiers.push_back(sd);
+		}
+		d["soldiers"] = soldiers;
+		d["order"] = String(dp::squad_order_name(q.order));
+		PackedVector2Array cells;
+		for (const dp::CellPos &c : q.order_cells) {
+			cells.push_back(Vector2(static_cast<real_t>(c.x), static_cast<real_t>(c.y)));
+		}
+		d["order_cells"] = cells;
+		d["experience"] = q.experience;
+		d["kills"] = q.kills;
+		out.push_back(d);
+	}
+	return out;
+}
+
+bool DPWorld::order_squad(int squad_id, const String &order, const Vector2i &from, const Vector2i &to) {
+	return started_ && order.length() <= 16 && game_.order_squad(squad_id, std::string(order.utf8().get_data()), to_cell(from), to_cell(to));
+}
+
+Dictionary DPWorld::preview_squad_order(int squad_id, const String &order, const Vector2i &from, const Vector2i &to) const {
+	Dictionary d;
+	dp::OrderCheck c;
+	if (!started_) {
+		c.reason = "ERR_GAME_OVER";
+	} else if (order.length() > 16) {
+		c.reason = "ERR_UNKNOWN_ORDER";
+	} else {
+		c = game_.check_order(squad_id, std::string(order.utf8().get_data()), to_cell(from), to_cell(to));
+	}
+	auto packed = [](const std::vector<dp::CellPos> &v) {
+		PackedVector2Array a;
+		for (const dp::CellPos &p : v) {
+			a.push_back(Vector2(static_cast<real_t>(p.x), static_cast<real_t>(p.y)));
+		}
+		return a;
+	};
+	d["valid"] = c.valid;
+	d["reason"] = String(c.reason.c_str());
+	d["cells"] = packed(c.cells);
+	d["walkway"] = packed(c.walkway);
+	return d;
+}
+
+Dictionary DPWorld::can_upgrade_turret(const Vector2i &cell) const {
+	Dictionary d;
+	dp::PlaceCheck r;
+	if (started_) {
+		r = game_.can_upgrade_turret(to_cell(cell));
+	} else {
+		r.reason = "ERR_GAME_OVER";
+		r.cost = dp::AUTO_TURRET_COST;
+	}
+	d["valid"] = r.valid;
+	d["cost"] = r.cost;
+	d["reason"] = String(r.reason.c_str());
+	if (!r.required.empty()) {
+		d["requires"] = String(r.required.c_str());
+	}
+	return d;
+}
+
+bool DPWorld::upgrade_turret(const Vector2i &cell) { return started_ && game_.upgrade_turret(to_cell(cell)); }
+
+bool DPWorld::set_turret_mode(const Vector2i &cell, const String &mode) {
+	return started_ && mode.length() <= 16 && game_.set_turret_mode(to_cell(cell), std::string(mode.utf8().get_data()));
+}
+
+void DPWorld::debug_add_cp(double amount) {
+	if (started_) {
+		game_.debug_add_cp(static_cast<float>(std::min(amount, 1e6))); // NaN/negative ignored by the core
+	}
 }
 
 Array DPWorld::get_survivors() const {

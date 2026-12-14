@@ -60,6 +60,9 @@ inline float mg_deck_height(bool on_wall, int tier = 1) {
 inline float mg_leg_offset(bool on_wall, int tier = 1) { return on_wall ? (tier >= 7 ? 0.3f : 0.55f) : 0.78f; }
 inline float mg_leg_base(bool on_wall, int tier = 1) { return on_wall && tier >= 7 ? 4.4f : 0.0f; }
 inline float mg_gun_pitch(bool on_wall) { return on_wall ? 0.06f : 0.12f; } // radians, nose down
+// Step 3d CIWS: barrel cluster height above the cell's ground (tower on a short pedestal, or on the
+// wall top for a wall mount).
+inline float ciws_barrel_height(bool on_wall, int tier = 1) { return on_wall ? wall_top_height(tier) + 0.9f : 2.6f; }
 // Barrel axis height at the pivot above the cell's ground.
 inline float mg_barrel_height(bool on_wall, int tier = 1) { return mg_deck_height(on_wall, tier) + MG_PIVOT_ABOVE_DECK + MG_BARREL_ABOVE_PIVOT; }
 // Height of the barrel tip (core MG_MUZZLE_OFFSET ahead of the pivot), where tracers start.
@@ -145,6 +148,18 @@ public:
 	bool upgrade_hq(const Vector2i &anchor);
 	Dictionary preview_upgrade_loop(const Vector2i &cell, int tier = -1) const;
 	int upgrade_loop(const Vector2i &cell, int tier = -1);
+	// Step 3d defence on the walls
+	Array get_requisitions() const;
+	bool requisition(const String &id);
+	Array get_squads() const;
+	bool order_squad(int squad_id, const String &order, const Vector2i &from, const Vector2i &to);
+	Dictionary preview_squad_order(int squad_id, const String &order, const Vector2i &from, const Vector2i &to) const;
+	Dictionary can_upgrade_turret(const Vector2i &cell) const;
+	bool upgrade_turret(const Vector2i &cell);
+	bool set_turret_mode(const Vector2i &cell, const String &mode);
+	Dictionary get_ciws_arc_preview(const Vector2i &cell) const;
+	// Dev helper (debug builds): add command points.
+	void debug_add_cp(double amount);
 	// Dev helper (debug builds): a supply delivery now (goods at once, plus a flight for show).
 	void debug_supply_now();
 	// Dev helper (debug builds): completes a research node and its prerequisites now, free.
@@ -207,6 +222,14 @@ private:
 		// head (slewing unit) and spin (phase); bunker mast light uses beacon_mesh.
 		Node3D *damage[3] = { nullptr, nullptr, nullptr };
 		int damage_state = -1;
+		// Step 3d: automatic MG marker (sensor box + amber alert light), CIWS barrel cluster.
+		Node3D *auto_marker = nullptr;
+		OmniLight3D *alert_light = nullptr;
+		MeshInstance3D *alert_lamp = nullptr;
+		Node3D *ciws_barrels = nullptr;
+		Ref<StandardMaterial3D> heat_mat;
+		float barrel_spin = 0.0f;
+		int heat_state = -1;
 	};
 
 	struct Tracer {
@@ -214,6 +237,7 @@ private:
 		Vector3 dir;
 		float length = 0.0f;
 		float travelled = 0.0f;
+		float streak = 7.0f; // step 3d: rifle tracers are shorter
 	};
 
 	// Simulation
@@ -337,6 +361,20 @@ private:
 	void update_hq_visual(StructVisual &v, const dp::Structure &s, float real_dt, bool night);
 	void add_damage_overlays(StructVisual &v, Node3D *root, float hx, float hz, float h, uint32_t seed, const Color &debris);
 	void update_damage(StructVisual &v, const dp::Structure &s);
+	// Step 3d placeholders (dp_world_render.cpp, section "step 3d placeholders" at the end; DesignPiet
+	// replaces these).
+	MMBatch soldiers_mm_;
+	Node3D *troop_heli_ = nullptr;
+	Node3D *troop_rotor_ = nullptr, *troop_tail_rotor_ = nullptr;
+	float troop_spin_ = 0.0f;
+	void build_soldiers();
+	void update_soldiers(float real_dt);
+	float soldier_muzzle_height(int tier, bool on_mg) const; // above the cell's ground
+	void make_ciws_visual(StructVisual &v, Node3D *root, const dp::Structure &s);
+	void update_ciws_visual(StructVisual &v, const dp::Structure &s, float real_dt);
+	void update_auto_marker(StructVisual &v, const dp::Structure &s);
+	void build_troop_heli();
+	void update_troop_heli(float real_dt);
 };
 
 } // namespace godot

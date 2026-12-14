@@ -376,7 +376,8 @@ void Game::start_supply_flight() {
 }
 
 void Game::deliver_supply() {
-	const float food_add = std::max(0.0f, std::min(SUPPLY_FOOD_PER_SURVIVOR * static_cast<float>(survivors.size()), food_cap() - food));
+	// Step 3d: rations scale with survivors + soldiers.
+	const float food_add = std::max(0.0f, std::min(SUPPLY_FOOD_PER_SURVIVOR * static_cast<float>(people()), food_cap() - food));
 	const int ammo_add = std::max(0, std::min(SUPPLY_AMMO, ammo_cap() - ammo));
 	const float fuel_add = std::max(0.0f, std::min(SUPPLY_FUEL, fuel_cap() - fuel));
 	food += food_add;
@@ -456,32 +457,37 @@ void Game::update_supply(float dt) {
 		}
 	}
 	supply_signalled_ = false;
-	// Pose: glide in and descend, sit (or hover for a crate drop), climb out the way it came.
-	const float u = clampf(supply_.t / SUPPLY_LEG_S, 0.0f, 1.0f);
-	const Vec2 a = supply_.from, b = supply_.landing;
-	const float hover = supply_.crate ? 8.0f : 0.0f;
-	if (supply_.phase == 1) {
+	flight_pose(supply_);
+}
+
+// Pose from phase and t: glide in and descend, sit (or hover for a crate drop), climb out the way it
+// came. Shared by the supply and the troop helicopter (step 3d); legs are SUPPLY_LEG_S long.
+void Game::flight_pose(SupplyFlight &f) {
+	const float u = clampf(f.t / SUPPLY_LEG_S, 0.0f, 1.0f);
+	const Vec2 a = f.from, b = f.landing;
+	const float hover = f.crate ? 8.0f : 0.0f;
+	if (f.phase == 1) {
 		const float k = 1.0f - (1.0f - u) * (1.0f - u); // ease out: slows down over the landing
-		supply_.x = a.x + (b.x - a.x) * k;
-		supply_.y = a.y + (b.y - a.y) * k;
-		supply_.alt = hover + (SUPPLY_CRUISE_ALT - hover) * (1.0f - smooth((u - 0.45f) / 0.55f));
+		f.x = a.x + (b.x - a.x) * k;
+		f.y = a.y + (b.y - a.y) * k;
+		f.alt = hover + (SUPPLY_CRUISE_ALT - hover) * (1.0f - smooth((u - 0.45f) / 0.55f));
 		// Pedal turn onto the landing heading during the descent, done well before touchdown, so
 		// the tail swings round high and sits down over the open side.
 		const float in_yaw = yaw_of(b.x - a.x, b.y - a.y);
-		supply_.yaw = wrap_angle(in_yaw + wrap_angle(supply_.landing_yaw - in_yaw) * smooth((u - 0.5f) / 0.38f));
-	} else if (supply_.phase == 2) {
-		supply_.x = b.x;
-		supply_.y = b.y;
-		supply_.alt = hover;
-		supply_.yaw = supply_.landing_yaw;
+		f.yaw = wrap_angle(in_yaw + wrap_angle(f.landing_yaw - in_yaw) * smooth((u - 0.5f) / 0.38f));
+	} else if (f.phase == 2) {
+		f.x = b.x;
+		f.y = b.y;
+		f.alt = hover;
+		f.yaw = f.landing_yaw;
 	} else {
 		const float k = u * u; // ease in
-		supply_.x = b.x + (a.x - b.x) * k;
-		supply_.y = b.y + (a.y - b.y) * k;
-		supply_.alt = hover + (SUPPLY_CRUISE_ALT - hover) * smooth(u / 0.5f);
+		f.x = b.x + (a.x - b.x) * k;
+		f.y = b.y + (a.y - b.y) * k;
+		f.alt = hover + (SUPPLY_CRUISE_ALT - hover) * smooth(u / 0.5f);
 		// Lifts off on the landing heading, turns out once clear of the ground.
 		const float out_yaw = yaw_of(a.x - b.x, a.y - b.y);
-		supply_.yaw = wrap_angle(supply_.landing_yaw + wrap_angle(out_yaw - supply_.landing_yaw) * smooth((u - 0.08f) / 0.3f));
+		f.yaw = wrap_angle(f.landing_yaw + wrap_angle(out_yaw - f.landing_yaw) * smooth((u - 0.08f) / 0.3f));
 	}
 }
 

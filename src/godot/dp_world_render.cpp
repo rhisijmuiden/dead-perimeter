@@ -793,6 +793,8 @@ void DPWorld::build_static_world() {
 	tracers_mm_.double_buffer = true;
 	build_bodies(); // step 3c models (end of file)
 	build_supply_heli();
+	build_soldiers(); // step 3d placeholders (end of file)
+	build_troop_heli();
 }
 
 void DPWorld::build_terrain_mesh() {
@@ -1869,6 +1871,9 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 		case dp::Kind::Barracks:
 			make_barracks_visual(v, root, s);
 			break;
+		case dp::Kind::Ciws:
+			make_ciws_visual(v, root, s); // step 3d placeholder
+			break;
 		default:
 			break;
 	}
@@ -1944,6 +1949,8 @@ void DPWorld::sync_visuals(float real_dt) {
 	update_survivors(real_dt);
 	update_tracers(real_dt);
 	update_supply_heli(real_dt);
+	update_soldiers(real_dt); // step 3d placeholders
+	update_troop_heli(real_dt);
 	update_bodies();
 	update_lighting();
 	stat_sync_usec_ = Time::get_singleton()->get_ticks_usec() - t0;
@@ -1983,7 +1990,9 @@ void DPWorld::update_structures(float real_dt) {
 					v.flash_light->set_visible(flash);
 				}
 				// Only a manned tower lights up: an empty one looked crewed while it never fires.
-				const bool lit = night && s.powered && s.jobs_filled > 0;
+				// Step 3d: an automatic one has no crew but lights up when powered.
+				const bool lit = night && s.powered && (s.jobs_filled > 0 || s.automatic);
+				update_auto_marker(v, s);
 				if (v.searchlight->is_visible() != lit) {
 					v.searchlight->set_visible(lit);
 					v.beam->set_visible(lit);
@@ -2076,6 +2085,9 @@ void DPWorld::update_structures(float real_dt) {
 			}
 			case dp::Kind::CommandPost:
 				update_hq_visual(v, s, real_dt, night);
+				break;
+			case dp::Kind::Ciws:
+				update_ciws_visual(v, s, real_dt);
 				break;
 			case dp::Kind::Barracks: {
 				// Windows lit at night when the barracks has power (it draws 2 kW for its lights).
@@ -2190,7 +2202,6 @@ void DPWorld::update_tracers(float real_dt) {
 	// Visual speed only (the hit is already resolved in the core): slow enough that a 7 m streak
 	// is seen over several frames at 60 fps.
 	const float speed = 170.0f; // m/s
-	const float streak = 7.0f;
 	const float sim_dt = real_dt * static_cast<float>(time_scale_);
 	if (tracers_.size() > 256) {
 		tracers_.erase(tracers_.begin(), tracers_.begin() + static_cast<long>(tracers_.size() - 256));
@@ -2200,14 +2211,14 @@ void DPWorld::update_tracers(float real_dt) {
 	for (size_t i = 0; i < tracers_.size(); ++i) {
 		const Tracer &t = tracers_[i];
 		const float head = std::clamp(t.travelled + 0.9f, 0.0f, t.length);
-		const float tail = std::clamp(t.travelled + 0.9f - streak, 0.0f, head - 0.05f);
+		const float tail = std::clamp(t.travelled + 0.9f - t.streak, 0.0f, head - 0.05f);
 		const Vector3 centre = t.origin + t.dir * ((head + tail) * 0.5f);
 		put_dir(p + i * 12, t.dir, Vector3(1, 1, std::max(0.05f, head - tail)), centre);
 	}
 	tracers_mm_.end();
 	for (size_t i = 0; i < tracers_.size();) {
 		tracers_[i].travelled += speed * sim_dt;
-		if (tracers_[i].travelled + 0.9f - streak >= tracers_[i].length) {
+		if (tracers_[i].travelled + 0.9f - tracers_[i].streak >= tracers_[i].length) {
 			tracers_[i] = tracers_.back();
 			tracers_.pop_back();
 		} else {
@@ -3619,6 +3630,237 @@ void DPWorld::update_bodies() {
 	}
 	decals_mm_.count = k;
 	decals_mm_.end();
+}
+
+// ---------------------------------------------------------------- step 3d placeholders
+// Soldiers, CIWS, automatic-turret marker and the troop helicopter: simple readable stand-ins
+// (DesignPiet replaces these functions; nothing else depends on their insides).
+
+namespace {
+
+const Color C_OLIVE_SOLDIER = hex(0x55623A);
+const Color C_SNIPER = hex(0x6B6A45);
+const Color C_AMBER = hex(0xFFA51F);
+
+// Walkway deck above the ground per wall tier (contract: tier 4 2.3 m, tier 6 2.45 m, tier 7 ~5 m).
+float walkway_height(int tier) {
+	switch (tier) {
+		case 4:
+			return 2.3f;
+		case 6:
+			return 2.45f;
+		case 7:
+			return 5.0f;
+		default:
+			return 0.0f;
+	}
+}
+
+} // namespace
+
+float DPWorld::soldier_muzzle_height(int tier, bool on_mg) const {
+	const float deck = on_mg ? mg_deck_height(true, tier) : walkway_height(tier);
+	return deck + 1.35f;
+}
+
+void DPWorld::build_soldiers() {
+	// Same humanoid mesh and upright shader as the survivors (olive clothes, aiming pose).
+	soldiers_mm_.init(content_, walker_mesh_, true, true, 64, true, true);
+	soldiers_mm_.inst->set_material_override(m_survivor_);
+}
+
+void DPWorld::update_soldiers(float real_dt) {
+	(void)real_dt;
+	int n = 0;
+	for (const dp::Squad &q : game_.squads()) {
+		n += static_cast<int>(q.soldiers.size());
+	}
+	float *p = soldiers_mm_.begin(n);
+	const int st = soldiers_mm_.stride();
+	int k = 0;
+	const dp::CellPos cpc = game_.command_post_cell();
+	const dp::Structure *cps = game_.structure_at(cpc);
+	const dp::Vec2 cp = cps ? cps->center() : dp::cell_center(cpc.x, cpc.y);
+	for (const dp::Squad &q : game_.squads()) {
+		const bool sniper = q.kind == dp::SquadKind::Sniper;
+		for (size_t i = 0; i < q.soldiers.size(); ++i) {
+			const dp::Soldier &so = q.soldiers[i];
+			if (so.inside) {
+				continue;
+			}
+			float x = so.x, y = so.y, lift = 0.0f;
+			if (so.on_cell >= 0) {
+				// On the walkway: deck height, a little towards the base (walkways are on the inside),
+				// spread sideways by index so soldiers sharing a cell do not overlap.
+				const dp::Structure *ws = game_.structure_at({ so.on_cell % game_.terrain.w, so.on_cell / game_.terrain.w });
+				const bool on_mg = ws && ws->kind == dp::Kind::MgNest;
+				const int tier = ws ? ws->tier : 0;
+				lift = on_mg ? mg_deck_height(true, tier) : walkway_height(tier);
+				const float dx = cp.x - x, dy = cp.y - y, d = std::sqrt(dx * dx + dy * dy);
+				if (d > 1e-3f && !on_mg) {
+					x += dx / d * 0.6f;
+					y += dy / d * 0.6f;
+				}
+				const float side = (static_cast<float>(i % 3) - 1.0f) * 0.35f;
+				if (d > 1e-3f) {
+					x += -dy / d * side;
+					y += dx / d * side;
+				}
+				lift += ground(so.x, so.y) - ground(x, y);
+			}
+			const bool aiming = so.state == 2;
+			float *qd = p + k * st;
+			put_yaw(qd, so.heading, Vector3(0.97f, 0.97f, 0.97f), Vector3(x, ground(x, y) + lift, y));
+			const Color c = sniper ? C_SNIPER : C_OLIVE_SOLDIER;
+			const float shade = 0.9f + 0.2f * hash01(static_cast<uint32_t>(q.id * 31 + static_cast<int>(i)));
+			put_color(qd, Color(c.r * shade, c.g * shade, c.b * shade, 1.0f));
+			qd[16] = aiming ? 0.0f : so.anim;
+			qd[17] = aiming ? -1.35f / 0.97f : 0.0f; // shader: arms up to (height, distance) = rifle shouldered
+			qd[18] = hash01(static_cast<uint32_t>(q.id * 7919 + static_cast<int>(i)));
+			qd[19] = aiming ? 0.45f / 0.97f : 0.0f;
+			++k;
+		}
+	}
+	soldiers_mm_.count = k;
+	soldiers_mm_.end();
+}
+
+void DPWorld::make_ciws_visual(StructVisual &v, Node3D *root, const dp::Structure &s) {
+	// Placeholder: concrete pedestal (tower) or a plinth on the wall top, a mount box, a turret
+	// with a white-grey radar dome and a 6-barrel cluster that spins and glows with heat.
+	const float barrel = ciws_barrel_height(s.on_wall, s.tier);
+	const float base = s.on_wall ? wall_top_height(s.tier) : 0.0f;
+	if (!s.on_wall) {
+		add_mesh(root, box(Vector3(1.6f, 1.6f, 1.6f), m_concrete_), Vector3(0, 0.8f, 0));
+	} else {
+		add_mesh(root, box(Vector3(1.3f, 0.2f, 1.3f), m_steel_), Vector3(0, base + 0.1f, 0));
+	}
+	add_mesh(root, box(Vector3(1.0f, barrel - base - 0.75f, 1.0f), m_dark_metal_), Vector3(0, (barrel + base - 0.35f) * 0.5f, 0));
+	Node3D *turret = memnew(Node3D);
+	turret->set_position(Vector3(0, barrel, 0));
+	turret->set_rotation(Vector3(0, s.ciws.yaw, 0));
+	root->add_child(turret);
+	v.turret = turret;
+	add_mesh(turret, box(Vector3(0.9f, 0.7f, 1.0f), m_white_), Vector3(0, 0.05f, 0.15f)); // mount housing
+	Ref<SphereMesh> dome;
+	dome.instantiate();
+	dome->set_radius(0.55f);
+	dome->set_height(0.9f);
+	dome->set_radial_segments(16);
+	dome->set_rings(8);
+	dome->set_material(m_white_);
+	add_mesh(turret, dome, Vector3(0, 0.8f, 0.15f));
+	v.heat_mat = make_mat(hex(0x2A2C2C), 0.5f, 0.7f);
+	v.heat_mat->set_feature(BaseMaterial3D::FEATURE_EMISSION, true);
+	v.heat_mat->set_emission(hex(0xFF6A1A));
+	v.heat_mat->set_emission_energy_multiplier(0.0f);
+	Node3D *cluster = memnew(Node3D);
+	cluster->set_position(Vector3(0, -0.05f, -0.35f));
+	turret->add_child(cluster);
+	v.ciws_barrels = cluster;
+	for (int i = 0; i < 6; ++i) {
+		const float a = static_cast<float>(i) * dp::PI / 3.0f;
+		add_mesh(cluster, cylinder(0.035f, 0.035f, 1.4f, v.heat_mat, 6), Vector3(std::cos(a) * 0.1f, std::sin(a) * 0.1f, -0.7f), Vector3(dp::PI * 0.5f, 0, 0));
+	}
+	v.flash_mesh = add_mesh(cluster, flash_mesh_, Vector3(0, 0, -1.45f));
+	v.flash_mesh->set_visible(false);
+	v.flash_mesh->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+}
+
+void DPWorld::update_ciws_visual(StructVisual &v, const dp::Structure &s, float real_dt) {
+	if (!v.turret) {
+		return;
+	}
+	v.turret->set_rotation(Vector3(0, s.ciws.yaw, 0));
+	const float sim = real_dt * static_cast<float>(time_scale_);
+	if (s.ciws.spin > 0.0f && sim > 0.0f) {
+		v.barrel_spin = std::fmod(v.barrel_spin + sim * s.ciws.spin * 40.0f, 2.0f * dp::PI);
+		v.ciws_barrels->set_rotation(Vector3(0, 0, v.barrel_spin));
+	}
+	const int hs = static_cast<int>(s.ciws.heat * 16.0f);
+	if (hs != v.heat_state) {
+		v.heat_state = hs;
+		v.heat_mat->set_emission_energy_multiplier(s.ciws.heat * s.ciws.heat * 3.0f);
+	}
+	const bool flash = s.ciws.flash > 0.0f;
+	if (v.flash_mesh->is_visible() != flash) {
+		v.flash_mesh->set_visible(flash);
+	}
+}
+
+void DPWorld::update_auto_marker(StructVisual &v, const dp::Structure &s) {
+	if (!s.automatic || !v.turret) {
+		return;
+	}
+	if (!v.auto_marker) {
+		// Sensor box with a lens on the gun mount, and an amber lamp that blinks while alerted.
+		v.auto_marker = memnew(Node3D);
+		v.auto_marker->set_position(Vector3(-0.3f, 0.32f, -0.15f));
+		v.turret->add_child(v.auto_marker);
+		add_mesh(v.auto_marker, box(Vector3(0.22f, 0.16f, 0.26f), m_dark_metal_), Vector3());
+		add_mesh(v.auto_marker, cylinder(0.05f, 0.05f, 0.04f, m_white_, 8), Vector3(0, 0, -0.14f), Vector3(dp::PI * 0.5f, 0, 0));
+		Ref<StandardMaterial3D> amber = make_mat(C_AMBER, 0.4f);
+		amber->set_feature(BaseMaterial3D::FEATURE_EMISSION, true);
+		amber->set_emission(C_AMBER);
+		amber->set_emission_energy_multiplier(3.0f);
+		v.alert_lamp = add_mesh(v.auto_marker, box(Vector3(0.09f, 0.09f, 0.09f), amber), Vector3(0, 0.13f, 0.05f));
+		v.alert_lamp->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+		v.alert_light = memnew(OmniLight3D);
+		v.alert_light->set_color(C_AMBER);
+		v.alert_light->set_param(Light3D::PARAM_RANGE, 5.0f);
+		v.alert_light->set_param(Light3D::PARAM_ENERGY, 2.5f);
+		v.alert_light->set_shadow(false);
+		v.alert_light->set_position(Vector3(0, 0.25f, 0.05f));
+		v.auto_marker->add_child(v.alert_light);
+	}
+	const bool on = s.auto_state == 1 && std::fmod(anim_time_, 0.5f) < 0.25f;
+	if (v.alert_light->is_visible() != on) {
+		v.alert_light->set_visible(on);
+		v.alert_lamp->set_visible(on);
+	}
+}
+
+void DPWorld::build_troop_heli() {
+	// The supply helicopter's airframe again (no pallet, no dust rings in the placeholder).
+	troop_heli_ = memnew(Node3D);
+	troop_heli_->set_name("TroopHelicopter");
+	content_->add_child(troop_heli_);
+	MeshBuilder body, lights, rotor, tail;
+	build_heli_body(body, lights);
+	build_heli_rotor(rotor);
+	build_heli_tail_rotor(tail);
+	add_built(troop_heli_, body, m_model_);
+	troop_rotor_ = memnew(Node3D);
+	troop_rotor_->set_position(Vector3(0, HELI_ROTOR_Y, 0));
+	troop_heli_->add_child(troop_rotor_);
+	add_built(troop_rotor_, rotor, m_model_);
+	troop_tail_rotor_ = memnew(Node3D);
+	troop_tail_rotor_->set_position(Vector3(-0.15f, 3.25f, 8.25f));
+	troop_heli_->add_child(troop_tail_rotor_);
+	add_built(troop_tail_rotor_, tail, m_model_);
+	troop_heli_->set_visible(false);
+	troop_spin_ = 0.0f;
+}
+
+void DPWorld::update_troop_heli(float real_dt) {
+	if (!troop_heli_) {
+		return;
+	}
+	const dp::SupplyFlight &f = game_.troop_flight();
+	const bool show = f.phase > 0;
+	if (troop_heli_->is_visible() != show) {
+		troop_heli_->set_visible(show);
+	}
+	if (!show) {
+		return;
+	}
+	const float base = ground(f.landing.x, f.landing.y) + (f.on_helipad ? BUNKER_HEIGHT : 0.0f);
+	const float pitch = f.phase == 2 ? 0.0f : std::clamp(f.alt / dp::SUPPLY_CRUISE_ALT, 0.0f, 1.0f) * 0.12f;
+	troop_heli_->set_position(Vector3(f.x, base + f.alt, f.y));
+	troop_heli_->set_rotation(Vector3(-pitch, f.yaw, 0));
+	troop_spin_ = std::fmod(troop_spin_ + real_dt * static_cast<float>(time_scale_) * 24.0f, 2.0f * dp::PI);
+	troop_rotor_->set_rotation(Vector3(0, troop_spin_, 0));
+	troop_tail_rotor_->set_rotation(Vector3(troop_spin_ * 1.7f, 0, 0));
 }
 
 } // namespace godot

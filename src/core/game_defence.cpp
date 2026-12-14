@@ -1,0 +1,1300 @@
+// Step 3d defence on the walls: requisitions (Command Points) and the troop helicopter, squads of
+// soldiers (man_wall / guard / return, walkway patrols, line of sight, rifles and snipers,
+// experience, losses), automatic MG turrets and the CIWS. Contract: docs/ARCHITECTURE.md "Step 3d
+// contract: defence on the walls".
+#include "game.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+
+namespace dp {
+
+static_assert(TROOP_LEG_S == SUPPLY_LEG_S, "the troop helicopter uses the supply flight model (flight_pose)");
+
+namespace {
+
+struct ReqInfo {
+	const char *id;
+	int cost;
+	int soldiers;
+	int research; // -1 = none
+};
+const ReqInfo REQS[2] = {
+	{ "rifle_squad", REQ_RIFLE_COST, REQ_RIFLE_SIZE, -1 },
+	{ "sniper_team", REQ_SNIPER_COST, REQ_SNIPER_SIZE, static_cast<int>(Research::SniperTraining) },
+};
+
+int req_from_id(const std::string &id) {
+	if (id.size() > static_cast<size_t>(REQ_ID_MAX_LEN)) {
+		return -1;
+	}
+	for (int i = 0; i < 2; ++i) {
+		if (id == REQS[i].id) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+int experience_for(int kills, int nights) {
+	int lvl = 0;
+	for (int i = 0; i < 3; ++i) {
+		if (kills >= EXP_KILLS[i] || nights >= EXP_NIGHTS[i]) {
+			lvl = i + 1;
+		}
+	}
+	return lvl;
+}
+
+bool adjacent(int a, int b, int w) {
+	return std::abs(a % w - b % w) <= 1 && std::abs(a / w - b / w) <= 1;
+}
+
+} // namespace
+
+const char *squad_kind_id(SquadKind k) { return REQS[k == SquadKind::Sniper ? 1 : 0].id; }
+
+const char *squad_order_name(SquadOrder o) {
+	switch (o) {
+		case SquadOrder::ManWall:
+			return "man_wall";
+		case SquadOrder::Guard:
+			return "guard";
+		default:
+			return "return";
+	}
+}
+
+const char *turret_mode_name(TurretMode m) {
+	switch (m) {
+		case TurretMode::HordeAlert:
+			return "horde_alert";
+		case TurretMode::LastLine:
+			return "last_line";
+		case TurretMode::Hold:
+			return "hold";
+		default:
+			return "auto";
+	}
+}
+
+const char *soldier_state_name(int state) {
+	static const char *const NAMES[5] = { "moving", "patrol", "firing", "guard", "reserve" };
+	return state >= 0 && state < 5 ? NAMES[state] : "moving";
+}
+
+// ---------------------------------------------------------------- setup
+
+void Game::reset_defence() {
+	defence_rng_ = Rng(seed * 0xD1B54A32D192ED03ull + 303u);
+	req_queue_.clear();
+	troop_ = SupplyFlight();
+	troop_kind_ = -1;
+	squads_.clear();
+	next_squad_id_ = 1;
+	squad_numbers_[0] = squad_numbers_[1] = 0;
+	zombie_hold_.clear();
+}
+
+void Game::debug_add_cp(float amount) {
+	if (amount > 0.0f && std::isfinite(amount)) {
+		cp = std::min(cp + std::min(amount, 1e6f), 1e6f);
+	}
+}
+
+void Game::add_kills(int n) {
+	if (n > 0) {
+		zombies_killed += n;
+		add_points(POINTS_PER_KILL * static_cast<float>(n));
+	}
+}
+
+// ---------------------------------------------------------------- requisitions
+
+int Game::soldier_count() const {
+	int n = 0;
+	for (const Squad &q : squads_) {
+		n += static_cast<int>(q.soldiers.size());
+	}
+	return n;
+}
+
+int Game::free_beds() const {
+	int pending = 0;
+	for (const int k : req_queue_) {
+		pending += REQS[k].soldiers;
+	}
+	return housing() - static_cast<int>(survivors.size()) - soldier_count() - pending;
+}
+
+std::vector<RequisitionView> Game::requisitions() const {
+	std::vector<RequisitionView> out;
+	const int beds = free_beds();
+	for (int i = 0; i < 2; ++i) {
+		const ReqInfo &r = REQS[i];
+		RequisitionView v{ r.id, r.cost, r.soldiers, false, "", "" };
+		if (game_over) {
+			v.reason = "ERR_GAME_OVER";
+		} else if (!research_done(r.research)) {
+			v.reason = "ERR_NOT_RESEARCHED";
+			v.required = research_info(r.research).id;
+		} else if (static_cast<int>(req_queue_.size()) >= REQ_QUEUE_MAX) {
+			v.reason = "ERR_QUEUE_FULL";
+		} else if (beds < r.soldiers) {
+			v.reason = "ERR_NO_BEDS";
+		} else if (!(cp >= static_cast<float>(r.cost))) { // NaN never affords
+			v.reason = "ERR_NO_CP";
+		} else {
+			v.available = true;
+		}
+		out.push_back(v);
+	}
+	return out;
+}
+
+bool Game::requisition(const std::string &id) {
+	const int k = req_from_id(id);
+	if (k < 0 || !requisitions()[static_cast<size_t>(k)].available) {
+		return false;
+	}
+	cp -= static_cast<float>(REQS[k].cost);
+	req_queue_.push_back(k);
+	if (troop_.phase == 0) {
+		start_troop_flight(); // dispatched at once
+	}
+	return true;
+}
+
+void Game::start_troop_flight() {
+	if (req_queue_.empty() || troop_.phase != 0) {
+		return;
+	}
+	SupplyFlight f;
+	f.phase = 1;
+	f.from = supply_entry_;
+	f.landing = supply_landing(&f.on_helipad, &f.crate, &f.landing_yaw);
+	f.x = f.from.x;
+	f.y = f.from.y;
+	f.alt = SUPPLY_CRUISE_ALT;
+	f.yaw = yaw_of(f.landing.x - f.from.x, f.landing.y - f.from.y);
+	if (f.crate) {
+		f.landing_yaw = f.yaw; // no landing zone: hovers over the post and the squad fast-ropes down
+	}
+	troop_ = f;
+	troop_kind_ = req_queue_.front();
+	GameEvent e;
+	e.type = GameEvent::RequisitionInbound;
+	e.key = REQS[troop_kind_].id;
+	e.f = TROOP_LEG_S;
+	events.push_back(e);
+}
+
+void Game::update_troops(float dt) {
+	if (troop_.phase == 0) {
+		start_troop_flight();
+		return;
+	}
+	troop_.t += dt;
+	while (troop_.phase > 0 && troop_.t >= TROOP_LEG_S) {
+		troop_.t -= TROOP_LEG_S;
+		if (troop_.phase == 1 && !troop_.delivered) {
+			troop_.delivered = true;
+			deliver_squad();
+		}
+		if (++troop_.phase > 3) {
+			troop_ = SupplyFlight();
+			troop_kind_ = -1;
+			start_troop_flight(); // the next order, if any (one flight at a time)
+			return;
+		}
+	}
+	flight_pose(troop_);
+}
+
+void Game::deliver_squad() {
+	if (req_queue_.empty()) {
+		return;
+	}
+	const int k = req_queue_.front();
+	req_queue_.erase(req_queue_.begin());
+	Squad q;
+	q.id = next_squad_id_++;
+	q.kind = k == 1 ? SquadKind::Sniper : SquadKind::Rifle;
+	q.number = ++squad_numbers_[k];
+	q.name = std::string(k == 1 ? "Sniper Team " : "Rifle Squad ") + std::to_string(q.number);
+	q.order = SquadOrder::Return; // default after arrival
+	const Vec2 at = troop_.landing;
+	const float side = troop_.on_helipad ? 0.0f : 3.0f; // beside the door (right side of the airframe)
+	const float bx = at.x + std::cos(troop_.yaw) * side, by = at.y - std::sin(troop_.yaw) * side;
+	for (int i = 0; i < REQS[k].soldiers; ++i) {
+		Soldier so;
+		so.name = person_name(defence_rng_);
+		const float a = static_cast<float>(i) * 2.0f * PI / static_cast<float>(REQS[k].soldiers);
+		so.x = so.tx = clampf(bx + std::cos(a) * 0.8f, 0.5f, static_cast<float>(terrain.w) * CELL - 0.5f);
+		so.y = so.ty = clampf(by + std::sin(a) * 0.8f, 0.5f, static_cast<float>(terrain.h) * CELL - 0.5f);
+		so.path_tx = so.path_ty = -1.0f;
+		so.heading = troop_.yaw;
+		q.soldiers.push_back(so);
+	}
+	squads_.push_back(q);
+	jobs_dirty_ = true; // beds
+	friendly_version_ = ~0u; // the landing point may lie outside the friendly field's window
+	GameEvent e;
+	e.type = GameEvent::SquadArrived;
+	e.a = q.id;
+	events.push_back(e);
+}
+
+// Beds: barracks first, then tents, then the command post / bunker (survivors get what is left).
+void Game::assign_soldier_beds(std::vector<int> &room) {
+	for (Squad &q : squads_) {
+		for (Soldier &so : q.soldiers) {
+			so.home = -1;
+			for (int pass = 0; pass < 2 && so.home < 0; ++pass) {
+				const Kind want = pass == 0 ? Kind::Barracks : Kind::Tent;
+				for (size_t i = 0; i < structures.size(); ++i) {
+					if (structures[i].kind == want && room[i] > 0) {
+						--room[i];
+						so.home = static_cast<int>(i);
+						break;
+					}
+				}
+			}
+		}
+	}
+}
+
+int Game::debug_spawn_squad(SquadKind kind, float x, float y) {
+	const int k = kind == SquadKind::Sniper ? 1 : 0;
+	const SupplyFlight keep = troop_;
+	troop_ = SupplyFlight();
+	troop_.landing = Vec2{ clampf(x, 0.5f, static_cast<float>(terrain.w) * CELL - 0.5f), clampf(y, 0.5f, static_cast<float>(terrain.h) * CELL - 0.5f) };
+	troop_.on_helipad = true; // no door offset
+	req_queue_.insert(req_queue_.begin(), k);
+	deliver_squad();
+	troop_ = keep;
+	return squads_.back().id;
+}
+
+Squad *Game::squad_mut(int id) {
+	for (Squad &q : squads_) {
+		if (q.id == id) {
+			return &q;
+		}
+	}
+	return nullptr;
+}
+
+const Squad *Game::squad(int id) const {
+	for (const Squad &q : squads_) {
+		if (q.id == id) {
+			return &q;
+		}
+	}
+	return nullptr;
+}
+
+// ---------------------------------------------------------------- walls, line of sight
+
+bool Game::walkway_cell(int cell) const {
+	if (cell < 0 || cell >= terrain.w * terrain.h) {
+		return false;
+	}
+	const int32_t si = struct_at[static_cast<size_t>(cell)];
+	if (si < 0) {
+		return false;
+	}
+	const Structure &s = structures[static_cast<size_t>(si)];
+	const int t = std::max(0, std::min(WALL_TIERS, s.tier));
+	return (s.kind == Kind::Wall && WALL_TIER_WALKWAY[t]) || (s.kind == Kind::MgNest && s.on_wall);
+}
+
+bool Game::solid_cell(int cell) const {
+	const int32_t si = struct_at[static_cast<size_t>(cell)];
+	if (si < 0) {
+		return false;
+	}
+	const Structure &s = structures[static_cast<size_t>(si)];
+	const int t = std::max(0, std::min(WALL_TIERS, s.tier));
+	if (s.kind == Kind::Gate) {
+		return true;
+	}
+	return (s.kind == Kind::Wall || ((s.kind == Kind::MgNest || s.kind == Kind::Ciws) && s.on_wall)) && WALL_TIER_SOLID[t];
+}
+
+bool Game::line_of_sight(float ax, float ay, float bx, float by, bool *see_through) const {
+	if (see_through) {
+		*see_through = false;
+	}
+	if (!(std::isfinite(ax) && std::isfinite(ay) && std::isfinite(bx) && std::isfinite(by))) {
+		return false;
+	}
+	const float mw = static_cast<float>(terrain.w) * CELL - 0.001f, mh = static_cast<float>(terrain.h) * CELL - 0.001f;
+	ax = clampf(ax, 0.0f, mw);
+	ay = clampf(ay, 0.0f, mh);
+	bx = clampf(bx, 0.0f, mw);
+	by = clampf(by, 0.0f, mh);
+	int cx = static_cast<int>(ax / CELL), cy = static_cast<int>(ay / CELL);
+	const int ex = static_cast<int>(bx / CELL), ey = static_cast<int>(by / CELL);
+	const float dx = bx - ax, dy = by - ay;
+	const int sx = dx > 0.0f ? 1 : -1, sy = dy > 0.0f ? 1 : -1;
+	const float inf = 1e30f;
+	const float tdx = dx != 0.0f ? CELL / std::fabs(dx) : inf, tdy = dy != 0.0f ? CELL / std::fabs(dy) : inf;
+	float tmx = dx != 0.0f ? ((sx > 0 ? static_cast<float>(cx + 1) * CELL - ax : ax - static_cast<float>(cx) * CELL) / std::fabs(dx)) : inf;
+	float tmy = dy != 0.0f ? ((sy > 0 ? static_cast<float>(cy + 1) * CELL - ay : ay - static_cast<float>(cy) * CELL) / std::fabs(dy)) : inf;
+	const int max_steps = std::abs(ex - cx) + std::abs(ey - cy) + 2;
+	for (int i = 0; i < max_steps && !(cx == ex && cy == ey); ++i) {
+		if (tmx < tmy) {
+			tmx += tdx;
+			cx += sx;
+		} else {
+			tmy += tdy;
+			cy += sy;
+		}
+		if (cx == ex && cy == ey) {
+			break;
+		}
+		if (!terrain.in_bounds(cx, cy)) {
+			break;
+		}
+		const int c = cy * terrain.w + cx;
+		if (solid_cell(c)) {
+			return false;
+		}
+		if (see_through) {
+			const int32_t si = struct_at[static_cast<size_t>(c)];
+			if (si >= 0 && structures[static_cast<size_t>(si)].kind == Kind::Wall && structures[static_cast<size_t>(si)].tier == 5) {
+				*see_through = true;
+			}
+		}
+	}
+	return true;
+}
+
+// ---------------------------------------------------------------- orders
+
+OrderCheck Game::check_order(int squad_id, const std::string &order, CellPos from, CellPos to) const {
+	OrderCheck r;
+	if (game_over) {
+		r.reason = "ERR_GAME_OVER";
+		return r;
+	}
+	if (!squad(squad_id)) {
+		r.reason = "ERR_UNKNOWN_SQUAD";
+		return r;
+	}
+	if (order == "return") {
+		r.valid = true;
+		return r;
+	}
+	if (order == "man_wall") {
+		if (!in_bounds(from)) {
+			r.reason = "ERR_OFF_MAP";
+			return r;
+		}
+		std::vector<CellPos> line;
+		line_cells(from, to, line);
+		for (const CellPos &c : line) {
+			if (!in_bounds(c)) {
+				break; // the line simply stops at the map edge
+			}
+			r.cells.push_back(c);
+			if (walkway_cell(cell_index(c))) {
+				r.walkway.push_back(c);
+			}
+		}
+		if (r.walkway.empty()) {
+			r.reason = "ERR_NO_WALKWAY";
+			return r;
+		}
+		r.valid = true;
+		return r;
+	}
+	if (order == "guard") {
+		if (!in_bounds(from)) {
+			r.reason = "ERR_OFF_MAP";
+			return r;
+		}
+		for (int oy = -GUARD_RADIUS; oy <= GUARD_RADIUS && !r.valid; ++oy) {
+			for (int ox = -GUARD_RADIUS; ox <= GUARD_RADIUS && !r.valid; ++ox) {
+				const CellPos c{ from.x + ox, from.y + oy };
+				r.valid = in_bounds(c) && ox * ox + oy * oy <= GUARD_RADIUS * GUARD_RADIUS && survivor_walkable(cell_index(c));
+			}
+		}
+		if (!r.valid) {
+			r.reason = "ERR_NO_GROUND";
+		}
+		r.cells.push_back(from);
+		return r;
+	}
+	r.reason = "ERR_UNKNOWN_ORDER";
+	return r;
+}
+
+bool Game::order_squad(int squad_id, const std::string &order, CellPos from, CellPos to) {
+	if (order.size() > 16) {
+		return false;
+	}
+	const OrderCheck chk = check_order(squad_id, order, from, to);
+	if (!chk.valid) {
+		return false;
+	}
+	Squad *q = nullptr;
+	for (Squad &s : squads_) {
+		if (s.id == squad_id) {
+			q = &s;
+		}
+	}
+	for (Soldier &so : q->soldiers) {
+		so.target = -1;
+		so.climbing = false;
+		so.at_post = false;
+		so.pause = 0.0f;
+	}
+	q->order_cells.clear();
+	q->walk_cells.clear();
+	q->walk_run.clear();
+	if (order == "man_wall") {
+		q->order = SquadOrder::ManWall;
+		q->order_cells = chk.cells;
+		layout_squad(*q);
+	} else if (order == "guard") {
+		q->order = SquadOrder::Guard;
+		q->order_cells.push_back(from);
+		// Spots spread round the guard point (about 2 cells out), each on the nearest walkable cell
+		// within GUARD_RADIUS.
+		const size_t n = q->soldiers.size();
+		for (size_t k = 0; k < n; ++k) {
+			Soldier &so = q->soldiers[k];
+			const float a = static_cast<float>(k) * 2.0f * PI / static_cast<float>(n) + 0.4f;
+			const int wx = from.x + static_cast<int>(std::lround(std::cos(a) * (n > 1 ? 2.0f : 0.0f)));
+			const int wy = from.y + static_cast<int>(std::lround(std::sin(a) * (n > 1 ? 2.0f : 0.0f)));
+			CellPos best = from;
+			int best_d = -1;
+			for (int oy = -GUARD_RADIUS; oy <= GUARD_RADIUS; ++oy) {
+				for (int ox = -GUARD_RADIUS; ox <= GUARD_RADIUS; ++ox) {
+					const CellPos c{ from.x + ox, from.y + oy };
+					if (!in_bounds(c) || ox * ox + oy * oy > GUARD_RADIUS * GUARD_RADIUS || !survivor_walkable(cell_index(c))) {
+						continue;
+					}
+					const int d = (c.x - wx) * (c.x - wx) + (c.y - wy) * (c.y - wy);
+					if (best_d < 0 || d < best_d) {
+						best_d = d;
+						best = c;
+					}
+				}
+			}
+			const Vec2 p = cell_center(best.x, best.y);
+			so.gx = p.x;
+			so.gy = p.y;
+		}
+	} else {
+		q->order = SquadOrder::Return;
+	}
+	friendly_version_ = ~0u; // targets may lie outside the friendly window (it widens to them)
+	return true;
+}
+
+// Walkway cells of a man_wall line as they stand now, split into runs of adjacent cells; each
+// soldier gets a stretch of one run to patrol. No walkway left: the squad returns.
+void Game::layout_squad(Squad &q) {
+	q.layout_ver = structures_version;
+	q.walk_cells.clear();
+	q.walk_run.clear();
+	int run = -1, prev = -1;
+	for (const CellPos &c : q.order_cells) {
+		const int idx = cell_index(c);
+		if (!walkway_cell(idx)) {
+			prev = -1;
+			continue;
+		}
+		if (prev < 0 || !adjacent(prev, idx, terrain.w)) {
+			++run;
+		}
+		q.walk_cells.push_back(idx);
+		q.walk_run.push_back(run);
+		prev = idx;
+	}
+	if (q.walk_cells.empty()) {
+		q.order = SquadOrder::Return;
+		q.order_cells.clear();
+		for (Soldier &so : q.soldiers) {
+			so.on_cell = -1;
+			so.climbing = false;
+			so.at_post = false;
+		}
+		return;
+	}
+	const int m = static_cast<int>(q.walk_cells.size()), n = std::max(1, static_cast<int>(q.soldiers.size()));
+	for (int k = 0; k < static_cast<int>(q.soldiers.size()); ++k) {
+		Soldier &so = q.soldiers[static_cast<size_t>(k)];
+		int lo = k * m / n, hi = (k + 1) * m / n - 1;
+		if (hi < lo) {
+			hi = lo = std::min(m - 1, lo);
+		}
+		const int r = q.walk_run[static_cast<size_t>(lo)];
+		while (hi > lo && q.walk_run[static_cast<size_t>(hi)] != r) {
+			--hi;
+		}
+		so.lo = lo;
+		so.hi = hi;
+		so.dir = 1;
+		if (so.on_cell >= 0) {
+			// Still on the wall: walk along the run to its stretch if it stands on the same run.
+			int j = -1;
+			for (int i = 0; i < m; ++i) {
+				if (q.walk_cells[static_cast<size_t>(i)] == so.on_cell) {
+					j = i;
+					break;
+				}
+			}
+			if (j >= 0 && q.walk_run[static_cast<size_t>(j)] == r) {
+				so.pi = j;
+			} else {
+				so.on_cell = -1; // steps down and walks round
+				so.climbing = false;
+			}
+		}
+		if (so.on_cell < 0) {
+			so.pi = lo;
+			so.climbing = false;
+		}
+	}
+}
+
+// ---------------------------------------------------------------- soldiers
+
+void Game::soldier_target(Soldier &so, const Squad &q, float range, bool elevated) {
+	const bool sniper = q.kind == SquadKind::Sniper;
+	int best = -1;
+	float best_d2 = range * range;
+	bool best_attacking = false;
+	const float r2 = range * range;
+	auto consider = [&](int j) {
+		const size_t i = static_cast<size_t>(j);
+		if (!horde.alive[i]) {
+			return;
+		}
+		const float dx = horde.x[i] - so.x, dy = horde.y[i] - so.y;
+		const float d2 = dx * dx + dy * dy;
+		if (d2 > r2) {
+			return;
+		}
+		const bool att = sniper && horde.attacking[i];
+		// Snipers prefer walkers attacking a wall, then the nearest; rifles the nearest. Equal
+		// distances go to the lowest slot (hash and linear scan agree).
+		bool better;
+		if (best < 0) {
+			better = true;
+		} else if (att != best_attacking) {
+			better = att;
+		} else {
+			better = d2 < best_d2 || (d2 == best_d2 && j < best);
+		}
+		if (!better) {
+			return;
+		}
+		if (!elevated && !line_of_sight(so.x, so.y, horde.x[i], horde.y[i])) {
+			return;
+		}
+		best = j;
+		best_d2 = d2;
+		best_attacking = att;
+	};
+	if (horde.hash_valid() && horde.alive_count > Horde::QUERY_MIN_ALIVE) {
+		horde.query(so.x, so.y, range, consider);
+	} else {
+		for (size_t i = 0; i < horde.capacity(); ++i) {
+			consider(static_cast<int>(i));
+		}
+	}
+	so.target = best;
+}
+
+void Game::update_soldier(Squad &q, Soldier &so, size_t k, float dt, bool night) {
+	so.firing = std::max(0.0f, so.firing - dt * 0.5f);
+	so.flash = std::max(0.0f, so.flash - dt);
+	so.cooldown = std::max(0.0f, so.cooldown - dt);
+	so.retarget -= dt;
+	bool can_fire = false;
+	auto go_to = [&](float tx, float ty) {
+		if (so.tx != tx || so.ty != ty) {
+			so.tx = tx;
+			so.ty = ty;
+		}
+		if (so.tx != so.path_tx || so.ty != so.path_ty || so.path_ver != friendly_seq_) {
+			plan_survivor_path(so);
+		}
+		float d = 0.0f;
+		walk_agent(so, SOLDIER_WALK, dt, d);
+		return !so.stuck && so.path_i >= so.path.size() && d <= 0.3f;
+	};
+	so.inside = false;
+	switch (q.order) {
+		case SquadOrder::Return: {
+			so.on_cell = -1;
+			so.climbing = false;
+			so.target = -1;
+			const Structure *home = so.home >= 0 && so.home < static_cast<int>(structures.size()) && structures[static_cast<size_t>(so.home)].alive()
+					? &structures[static_cast<size_t>(so.home)]
+					: nullptr;
+			const Vec2 c = home ? home->center() : cp_center();
+			const float half_h = home ? static_cast<float>(home->h) * CELL * 0.5f
+									 : (cp_idx_ >= 0 ? static_cast<float>(structures[static_cast<size_t>(cp_idx_)].h) * CELL * 0.5f : CELL);
+			// By day they wait in front of their bed building (south side), at night they sleep in it.
+			const float tx = night ? c.x : c.x + (static_cast<float>(k % 4) - 1.5f) * 0.8f;
+			const float ty = night ? c.y : c.y + half_h + 0.9f + static_cast<float>(k / 4) * 0.8f;
+			so.at_post = go_to(tx, ty);
+			so.inside = night && so.at_post;
+			so.state = so.at_post ? 4 : 0;
+			return;
+		}
+		case SquadOrder::Guard: {
+			so.on_cell = -1;
+			so.climbing = false;
+			so.at_post = go_to(so.gx, so.gy);
+			can_fire = so.at_post;
+			so.state = so.at_post ? 3 : 0;
+			break;
+		}
+		case SquadOrder::ManWall: {
+			if (q.walk_cells.empty()) {
+				return;
+			}
+			const int m = static_cast<int>(q.walk_cells.size());
+			so.lo = std::max(0, std::min(m - 1, so.lo));
+			so.hi = std::max(so.lo, std::min(m - 1, so.hi));
+			so.pi = std::max(0, std::min(m - 1, so.pi));
+			if (so.on_cell < 0 && !so.climbing) {
+				const int c = q.walk_cells[static_cast<size_t>(so.lo)];
+				const Vec2 p = cell_center(c % terrain.w, c / terrain.w);
+				so.state = 0;
+				if (go_to(p.x, p.y)) {
+					so.climbing = true; // at the foot of the wall: up the ladder
+					so.pi = so.lo;
+				}
+				break;
+			}
+			if (so.climbing) {
+				const int c = q.walk_cells[static_cast<size_t>(so.pi)];
+				const Vec2 p = cell_center(c % terrain.w, c / terrain.w);
+				const float dx = p.x - so.x, dy = p.y - so.y, d = std::sqrt(dx * dx + dy * dy);
+				const float step = SOLDIER_WALK * dt;
+				if (d <= step + 0.05f) {
+					so.x = p.x;
+					so.y = p.y;
+					so.on_cell = c;
+					so.climbing = false;
+					so.path.clear();
+					so.path_i = 0;
+				} else {
+					so.x += dx / d * step;
+					so.y += dy / d * step;
+					so.heading = yaw_of(dx, dy);
+					so.anim += step * 2.6f;
+				}
+				so.state = 0;
+				break;
+			}
+			// On the wall: patrol the stretch, pausing at its ends and to fire.
+			so.at_post = true;
+			can_fire = true;
+			so.state = 1;
+			const bool engaged = so.target >= 0 && static_cast<size_t>(so.target) < horde.capacity() && horde.alive[static_cast<size_t>(so.target)];
+			if (engaged) {
+				break;
+			}
+			if (so.pause > 0.0f) {
+				so.pause -= dt;
+				break;
+			}
+			const int c = q.walk_cells[static_cast<size_t>(so.pi)];
+			const Vec2 p = cell_center(c % terrain.w, c / terrain.w);
+			const float dx = p.x - so.x, dy = p.y - so.y, d = std::sqrt(dx * dx + dy * dy);
+			const float step = SOLDIER_WALK * 0.6f * dt; // patrol pace
+			if (d > step + 0.02f) {
+				so.x += dx / d * step;
+				so.y += dy / d * step;
+				so.heading = yaw_of(dx, dy);
+				so.anim += step * 2.6f;
+				if (d - step < CELL * 0.5f) {
+					so.on_cell = c; // past half way: standing on the next cell
+				}
+				break;
+			}
+			so.x = p.x;
+			so.y = p.y;
+			so.on_cell = c;
+			if (so.pi < so.lo) {
+				++so.pi;
+				so.dir = 1;
+			} else if (so.pi > so.hi) {
+				--so.pi;
+				so.dir = -1;
+			} else if (so.lo == so.hi) {
+				so.pause = PATROL_PAUSE_S;
+			} else {
+				if ((so.dir > 0 && so.pi >= so.hi) || (so.dir < 0 && so.pi <= so.lo)) {
+					so.dir = -so.dir;
+					so.pause = PATROL_PAUSE_S;
+				}
+				so.pi += so.dir;
+			}
+			break;
+		}
+	}
+	if (!can_fire) {
+		so.target = -1;
+		return;
+	}
+	// Fire: rifle / sniper, walkway or tower bonus, line of sight from the ground.
+	const bool elevated = so.on_cell >= 0;
+	const bool sniper = q.kind == SquadKind::Sniper;
+	const float range = (sniper ? SNIPER_RANGE : RIFLE_RANGE) * (elevated ? WALKWAY_RANGE_MULT : 1.0f);
+	bool ok = so.target >= 0 && static_cast<size_t>(so.target) < horde.capacity() && horde.alive[static_cast<size_t>(so.target)];
+	if (ok) {
+		const size_t t = static_cast<size_t>(so.target);
+		const float dx = horde.x[t] - so.x, dy = horde.y[t] - so.y;
+		ok = dx * dx + dy * dy <= range * range;
+	}
+	if (!ok || so.retarget <= 0.0f) {
+		// Staggered per soldier so a squad does not search in the same substep.
+		so.retarget = SOLDIER_RETARGET_S + 0.05f * static_cast<float>(k % 4);
+		soldier_target(so, q, range, elevated);
+	}
+	if (so.target < 0) {
+		return;
+	}
+	const size_t t = static_cast<size_t>(so.target);
+	const float dx = horde.x[t] - so.x, dy = horde.y[t] - so.y;
+	const float dist = std::sqrt(dx * dx + dy * dy);
+	so.aim_yaw = yaw_of(dx, dy);
+	so.heading = so.aim_yaw;
+	so.state = 2;
+	if (so.cooldown > 0.0f || ammo <= 0) {
+		return;
+	}
+	bool see_through = false;
+	if (!elevated && !line_of_sight(so.x, so.y, horde.x[t], horde.y[t], &see_through)) {
+		so.target = -1; // the walker moved behind a solid wall
+		return;
+	}
+	so.cooldown = sniper ? SNIPER_INTERVAL : RIFLE_INTERVAL;
+	--ammo;
+	so.firing = 1.0f;
+	so.flash = 0.08f;
+	float chance = (sniper ? SNIPER_HIT : RIFLE_HIT) + EXP_HIT_PER_LEVEL * static_cast<float>(q.experience) + (elevated ? WALKWAY_HIT_BONUS : 0.0f);
+	if (see_through) {
+		chance *= SEE_THROUGH_HIT_MULT;
+	}
+	const bool hit = defence_rng_.chance(chance);
+	if (hit) {
+		horde.hp[t] -= sniper ? SNIPER_DAMAGE : RIFLE_DAMAGE;
+		if (horde.hp[t] <= 0.0f) {
+			horde.kill(so.target);
+			add_kills(1);
+			++q.kills;
+			so.target = -1;
+			const int lvl = experience_for(q.kills, q.nights);
+			if (lvl > q.experience) {
+				q.experience = lvl;
+				GameEvent pe;
+				pe.type = GameEvent::SquadPromoted;
+				pe.a = q.id;
+				pe.b = lvl;
+				events.push_back(pe);
+			}
+		}
+	}
+	ShotEvent e;
+	e.source = ShotEvent::Soldier;
+	e.turret = q.id;
+	const int32_t on = elevated ? struct_at[static_cast<size_t>(so.on_cell)] : -1;
+	e.tier = on >= 0 ? structures[static_cast<size_t>(on)].tier : 0;
+	e.on_mg = on >= 0 && structures[static_cast<size_t>(on)].kind == Kind::MgNest; // on a wall-mounted MG deck
+	e.ox = so.x;
+	e.oy = so.y;
+	e.yaw = so.aim_yaw;
+	e.length = hit ? dist : range;
+	e.tracer = true;
+	e.hit = hit;
+	shots.push_back(e);
+}
+
+void Game::soldier_bites(float dt) {
+	const size_t cap = horde.capacity();
+	zombie_hold_.assign(cap, 0);
+	const float r2 = SOLDIER_BITE_RANGE * SOLDIER_BITE_RANGE;
+	for (Squad &q : squads_) {
+		for (Soldier &so : q.soldiers) {
+			if (so.on_cell >= 0 || so.inside) {
+				continue; // on a wall or in bed: out of reach
+			}
+			auto bite = [&](int j) {
+				const size_t i = static_cast<size_t>(j);
+				if (!horde.alive[i]) {
+					return;
+				}
+				const float dx = so.x - horde.x[i], dy = so.y - horde.y[i];
+				if (dx * dx + dy * dy > r2) {
+					return;
+				}
+				zombie_hold_[i] = 1;
+				horde.attacking[i] = 1;
+				horde.heading[i] = yaw_of(dx, dy);
+				so.hp -= SOLDIER_BITE_DPS * dt;
+			};
+			if (horde.hash_valid()) {
+				horde.query(so.x, so.y, SOLDIER_BITE_RANGE, bite);
+			} else {
+				for (size_t i = 0; i < cap; ++i) {
+					bite(static_cast<int>(i));
+				}
+			}
+		}
+	}
+	for (Squad &q : squads_) {
+		for (size_t k = 0; k < q.soldiers.size();) {
+			if (q.soldiers[k].hp <= 0.0f) {
+				lose_soldier(q, k);
+			} else {
+				++k;
+			}
+		}
+	}
+}
+
+void Game::lose_soldier(Squad &q, size_t k) {
+	GameEvent e;
+	e.type = GameEvent::SoldierLost;
+	e.a = q.id;
+	e.name = q.soldiers[k].name;
+	events.push_back(e);
+	q.soldiers.erase(q.soldiers.begin() + static_cast<std::ptrdiff_t>(k));
+	jobs_dirty_ = true; // a bed is free again
+	if (q.order == SquadOrder::ManWall) {
+		q.layout_ver = ~0u; // re-spread the rest over the section
+	}
+}
+
+void Game::update_soldiers(float dt) {
+	if (squads_.empty()) {
+		if (!zombie_hold_.empty()) {
+			zombie_hold_.clear();
+		}
+		return;
+	}
+	ensure_friendly();
+	const bool night = clock.is_night();
+	for (Squad &q : squads_) {
+		if (q.order == SquadOrder::ManWall && q.layout_ver != structures_version) {
+			layout_squad(q);
+		}
+		for (size_t k = 0; k < q.soldiers.size(); ++k) {
+			update_soldier(q, q.soldiers[k], k, dt, night);
+		}
+	}
+	soldier_bites(dt);
+	squads_.erase(std::remove_if(squads_.begin(), squads_.end(), [](const Squad &q) { return q.soldiers.empty(); }), squads_.end());
+}
+
+// A structure is being removed (struct_at already cleared): soldiers on a destroyed wall cell fall
+// and are lost, on a demolished one they step down; soldiers asleep in a destroyed bed building are
+// lost with it.
+void Game::soldiers_lost_with(int idx, bool destroyed) {
+	if (squads_.empty()) {
+		return;
+	}
+	const Structure &s = structures[static_cast<size_t>(idx)];
+	for (Squad &q : squads_) {
+		for (size_t k = 0; k < q.soldiers.size();) {
+			Soldier &so = q.soldiers[k];
+			bool lost = false;
+			if (so.on_cell >= 0) {
+				const int cx = so.on_cell % terrain.w, cy = so.on_cell / terrain.w;
+				if (cx >= s.x && cy >= s.y && cx < s.x + s.w && cy < s.y + s.h) {
+					if (destroyed) {
+						lost = true;
+					} else {
+						so.on_cell = -1;
+						so.climbing = false;
+						so.at_post = false;
+					}
+				}
+			}
+			if (so.home == idx) {
+				lost = lost || (destroyed && so.inside);
+				so.home = -1;
+			}
+			if (lost) {
+				lose_soldier(q, k);
+			} else {
+				++k;
+			}
+		}
+	}
+	squads_.erase(std::remove_if(squads_.begin(), squads_.end(), [](const Squad &q) { return q.soldiers.empty(); }), squads_.end());
+}
+
+void Game::defence_dawn() {
+	for (Squad &q : squads_) {
+		++q.nights;
+		const int lvl = experience_for(q.kills, q.nights);
+		if (lvl > q.experience) {
+			q.experience = lvl;
+			GameEvent e;
+			e.type = GameEvent::SquadPromoted;
+			e.a = q.id;
+			e.b = lvl;
+			events.push_back(e);
+		}
+	}
+}
+
+// ---------------------------------------------------------------- automatic turrets and CIWS
+
+PlaceCheck Game::can_upgrade_turret(CellPos cell) const {
+	PlaceCheck r;
+	r.cost = AUTO_TURRET_COST;
+	if (game_over) {
+		r.reason = "ERR_GAME_OVER";
+		return r;
+	}
+	const Structure *s = structure_at(cell);
+	if (!in_bounds(cell)) {
+		r.reason = "ERR_OFF_MAP";
+		return r;
+	}
+	if (!s || s->kind != Kind::MgNest) {
+		r.reason = "ERR_NOT_TURRET";
+		return r;
+	}
+	if (s->automatic) {
+		r.reason = "ERR_ALREADY_AUTOMATIC";
+		return r;
+	}
+	if (!research_done(Research::AutoTurret)) {
+		r.reason = "ERR_NOT_RESEARCHED";
+		r.required = research_info(static_cast<int>(Research::AutoTurret)).id;
+		return r;
+	}
+	if (materials < AUTO_TURRET_COST) {
+		r.reason = "ERR_NO_MATERIALS";
+		return r;
+	}
+	r.valid = true;
+	return r;
+}
+
+bool Game::upgrade_turret(CellPos cell) {
+	if (!can_upgrade_turret(cell).valid) {
+		return false;
+	}
+	materials -= AUTO_TURRET_COST;
+	Structure &s = structures[static_cast<size_t>(struct_at[static_cast<size_t>(cell_index(cell))])];
+	s.automatic = true;
+	s.auto_state = 0;
+	s.auto_t = 0.0f;
+	s.mode = TurretMode::Auto;
+	s.mode_ok = true;
+	jobs_dirty_ = true; // the gunner slot goes (the gunner is reassigned, not hurt)
+	ensure_jobs();
+	return true;
+}
+
+bool Game::set_turret_mode(CellPos cell, const std::string &mode) {
+	if (game_over || mode.size() > 16) {
+		return false;
+	}
+	const Structure *cs = structure_at(cell);
+	if (!cs || !(cs->kind == Kind::Ciws || (cs->kind == Kind::MgNest && cs->automatic))) {
+		return false;
+	}
+	TurretMode m;
+	if (mode == "auto") {
+		m = TurretMode::Auto;
+	} else if (mode == "horde_alert") {
+		m = TurretMode::HordeAlert;
+	} else if (mode == "last_line") {
+		m = TurretMode::LastLine;
+	} else if (mode == "hold") {
+		m = TurretMode::Hold;
+	} else {
+		return false;
+	}
+	Structure &s = structures[static_cast<size_t>(struct_at[static_cast<size_t>(cell_index(cell))])];
+	s.mode = m;
+	s.mode_timer = 0.0f;
+	s.mode_ok = m == TurretMode::Auto;
+	return true;
+}
+
+bool Game::turret_mode_allows(Structure &s, float range, float dt) {
+	switch (s.mode) {
+		case TurretMode::Auto:
+			return true;
+		case TurretMode::Hold:
+			return false;
+		default:
+			break;
+	}
+	s.mode_timer -= dt;
+	if (s.mode_timer > 0.0f) {
+		return s.mode_ok;
+	}
+	s.mode_timer = MODE_CHECK_S;
+	const Vec2 c = s.center();
+	const float r2 = range * range;
+	if (s.mode == TurretMode::HordeAlert) {
+		int n = 0;
+		auto count = [&](int j) {
+			const size_t i = static_cast<size_t>(j);
+			if (horde.alive[i]) {
+				const float dx = horde.x[i] - c.x, dy = horde.y[i] - c.y;
+				n += dx * dx + dy * dy <= r2 ? 1 : 0;
+			}
+		};
+		if (horde.hash_valid() && horde.alive_count > Horde::QUERY_MIN_ALIVE) {
+			horde.query(c.x, c.y, range, count);
+		} else {
+			for (size_t i = 0; i < horde.capacity() && n < HORDE_ALERT_COUNT; ++i) {
+				count(static_cast<int>(i));
+			}
+		}
+		s.mode_ok = n >= HORDE_ALERT_COUNT;
+	} else {
+		bool low = false;
+		for (const Structure &w : structures) {
+			if (low || !(w.kind == Kind::Wall || w.kind == Kind::Gate || ((w.kind == Kind::MgNest || w.kind == Kind::Ciws) && w.on_wall))) {
+				continue;
+			}
+			const Vec2 p = w.center();
+			const float dx = p.x - c.x, dy = p.y - c.y;
+			low = dx * dx + dy * dy <= r2 && w.hp < LAST_LINE_HP * w.max_hp;
+		}
+		s.mode_ok = low;
+	}
+	return s.mode_ok;
+}
+
+void Game::ciws_setup(Structure &s) {
+	CiwsState &c = s.ciws;
+	const Vec2 p = cell_center(s.x, s.y);
+	c = CiwsState();
+	c.x = p.x;
+	c.y = p.y;
+	if (s.on_wall) {
+		// 240 degrees centred outward: away from the command post.
+		const Vec2 cp = cp_center();
+		c.yaw_center = (p.x == cp.x && p.y == cp.y) ? rotation_to_yaw(s.rotation) : yaw_of(p.x - cp.x, p.y - cp.y);
+		c.half_arc = CIWS_WALL_HALF_ARC;
+	} else {
+		c.yaw_center = rotation_to_yaw(s.rotation);
+		c.half_arc = PI; // tower: all round
+	}
+	c.yaw = c.yaw_center;
+}
+
+void Game::update_ciws(Structure &s, int idx, float dt) {
+	CiwsState &c = s.ciws;
+	c.firing = std::max(0.0f, c.firing - dt * 0.5f);
+	c.flash = std::max(0.0f, c.flash - dt);
+	if (c.overheated) {
+		c.heat -= dt / CIWS_COOL_S;
+		if (c.heat <= 0.0f) {
+			c.heat = 0.0f;
+			c.overheated = false;
+		}
+	}
+	const bool allowed = s.powered && !c.overheated && turret_mode_allows(s, CIWS_RANGE, dt);
+	const float r2 = CIWS_RANGE * CIWS_RANGE;
+	auto in_arc = [&](float px, float py) {
+		const float dx = px - c.x, dy = py - c.y;
+		const float d2 = dx * dx + dy * dy;
+		return d2 <= r2 && d2 > 0.01f && (c.half_arc >= PI || std::fabs(wrap_angle(yaw_of(dx, dy) - c.yaw_center)) <= c.half_arc);
+	};
+	auto valid = [&](int t) {
+		return t >= 0 && static_cast<size_t>(t) < horde.capacity() && horde.alive[static_cast<size_t>(t)] && in_arc(horde.x[static_cast<size_t>(t)], horde.y[static_cast<size_t>(t)]);
+	};
+	// Densest group: the grid cell with the most walkers in range and arc (ties: nearest); the
+	// target is the nearest walker in that cell.
+	auto pick = [&]() {
+		int best_target = -1, best_n = 0;
+		float best_d2 = 0.0f;
+		const int w = terrain.w;
+		if (horde.hash_valid() && horde.hash_w == terrain.w && horde.hash_cell == CELL) {
+			const float rad = CIWS_RANGE + horde.hash_slack();
+			const int x0 = std::max(0, static_cast<int>((c.x - rad) / CELL)), x1 = std::min(horde.hash_w - 1, static_cast<int>((c.x + rad) / CELL));
+			const int y0 = std::max(0, static_cast<int>((c.y - rad) / CELL)), y1 = std::min(horde.hash_h - 1, static_cast<int>((c.y + rad) / CELL));
+			for (int by = y0; by <= y1; ++by) {
+				for (int bx = x0; bx <= x1; ++bx) {
+					const size_t b = static_cast<size_t>(by * horde.hash_w + bx);
+					const int k0 = horde.bucket_start[b], k1 = horde.bucket_start[b + 1];
+					if (k1 - k0 < std::max(1, best_n)) {
+						continue; // cannot beat the best
+					}
+					int n = 0, near = -1;
+					float near_d2 = 0.0f;
+					for (int k = k0; k < k1; ++k) {
+						const int j = horde.bucket_items[static_cast<size_t>(k)];
+						const size_t i = static_cast<size_t>(j);
+						if (!horde.alive[i] || !in_arc(horde.x[i], horde.y[i])) {
+							continue;
+						}
+						++n;
+						const float dx = horde.x[i] - c.x, dy = horde.y[i] - c.y, d2 = dx * dx + dy * dy;
+						if (near < 0 || d2 < near_d2) {
+							near = j;
+							near_d2 = d2;
+						}
+					}
+					if (n > best_n || (n == best_n && n > 0 && near_d2 < best_d2)) {
+						best_n = n;
+						best_d2 = near_d2;
+						best_target = near;
+					}
+				}
+			}
+			return best_target;
+		}
+		// No hash (few walkers): count per grid cell over the walkers in range.
+		std::vector<int32_t> &sc = query_scratch_;
+		sc.clear();
+		for (size_t i = 0; i < horde.capacity(); ++i) {
+			if (horde.alive[i] && in_arc(horde.x[i], horde.y[i])) {
+				sc.push_back(static_cast<int32_t>(i));
+			}
+		}
+		auto cell_of = [&](int32_t j) { return static_cast<int>(horde.y[static_cast<size_t>(j)] / CELL) * w + static_cast<int>(horde.x[static_cast<size_t>(j)] / CELL); };
+		std::sort(sc.begin(), sc.end(), [&](int32_t a, int32_t b) {
+			const int ca = cell_of(a), cb = cell_of(b);
+			return ca != cb ? ca < cb : a < b;
+		});
+		for (size_t a = 0; a < sc.size();) {
+			size_t b = a;
+			int near = -1;
+			float near_d2 = 0.0f;
+			while (b < sc.size() && cell_of(sc[b]) == cell_of(sc[a])) {
+				const size_t i = static_cast<size_t>(sc[b]);
+				const float dx = horde.x[i] - c.x, dy = horde.y[i] - c.y, d2 = dx * dx + dy * dy;
+				if (near < 0 || d2 < near_d2) {
+					near = sc[b];
+					near_d2 = d2;
+				}
+				++b;
+			}
+			const int n = static_cast<int>(b - a);
+			if (n > best_n || (n == best_n && near_d2 < best_d2)) {
+				best_n = n;
+				best_d2 = near_d2;
+				best_target = near;
+			}
+			a = b;
+		}
+		return best_target;
+	};
+	c.retarget -= dt;
+	if (!allowed) {
+		c.target = -1;
+	} else if (!valid(c.target) || c.retarget <= 0.0f) {
+		c.target = pick();
+		c.retarget = 0.5f;
+	}
+	const bool engaged = allowed && c.target >= 0;
+	c.spin = clampf(c.spin + (engaged ? dt / CIWS_SPIN_UP_S : -dt / CIWS_SPIN_DOWN_S), 0.0f, 1.0f);
+	bool fired = false;
+	if (engaged) {
+		size_t t = static_cast<size_t>(c.target);
+		const float want = yaw_of(horde.x[t] - c.x, horde.y[t] - c.y);
+		const float diff = wrap_angle(want - c.yaw), step = CIWS_YAW_RATE * dt;
+		c.yaw = std::fabs(diff) <= step ? want : wrap_angle(c.yaw + (diff > 0.0f ? step : -step));
+		if (c.spin >= 1.0f && std::fabs(wrap_angle(want - c.yaw)) <= CIWS_ALIGN_TOL && ammo > 0) {
+			fired = true;
+			c.fire_acc += dt * CIWS_ROUNDS_PER_S;
+			int kills = 0;
+			while (c.fire_acc >= 1.0f && ammo > 0) {
+				if (!horde.alive[t]) {
+					// Next walker in the same group: nearest to the old target, if still in reach.
+					const float ox = horde.x[t], oy = horde.y[t];
+					int nb = -1;
+					float nd2 = 9.0f;
+					auto near = [&](int j) {
+						const size_t i = static_cast<size_t>(j);
+						if (horde.alive[i] && in_arc(horde.x[i], horde.y[i])) {
+							const float dx = horde.x[i] - ox, dy = horde.y[i] - oy, d2 = dx * dx + dy * dy;
+							if (d2 < nd2) {
+								nd2 = d2;
+								nb = j;
+							}
+						}
+					};
+					if (horde.hash_valid()) {
+						horde.query(ox, oy, 3.0f, near);
+					}
+					if (nb < 0) {
+						c.target = -1;
+						break;
+					}
+					c.target = nb;
+					t = static_cast<size_t>(nb);
+				}
+				c.fire_acc -= 1.0f;
+				--ammo;
+				++c.round_counter;
+				const bool hit = rng_.chance(CIWS_HIT);
+				if (hit) {
+					horde.hp[t] -= CIWS_DAMAGE;
+					if (horde.hp[t] <= 0.0f) {
+						horde.kill(static_cast<int>(t));
+						++kills;
+					}
+				}
+				if (c.round_counter % CIWS_TRACER_EVERY == 0) {
+					const float dx = horde.x[t] - c.x, dy = horde.y[t] - c.y;
+					ShotEvent e;
+					e.source = ShotEvent::Ciws;
+					e.turret = idx;
+					e.ox = c.x;
+					e.oy = c.y;
+					e.yaw = c.yaw;
+					e.tracer = true;
+					e.hit = hit;
+					e.length = hit ? std::sqrt(dx * dx + dy * dy) : CIWS_RANGE;
+					shots.push_back(e);
+				}
+			}
+			add_kills(kills);
+			c.firing = 1.0f;
+			c.flash = 0.06f;
+			c.heat += dt / CIWS_OVERHEAT_S;
+			if (c.heat >= 1.0f) {
+				c.heat = 1.0f;
+				c.overheated = true; // CIWS_COOL_S to cool down, no fire meanwhile
+			}
+		}
+	}
+	if (!fired) {
+		c.fire_acc = 0.0f;
+		if (!c.overheated) {
+			c.heat = std::max(0.0f, c.heat - dt / CIWS_COOL_S);
+		}
+	}
+}
+
+void Game::noise_parts_3d(float &rifles, float &ciws) const {
+	rifles = ciws = 0.0f;
+	for (const Squad &q : squads_) {
+		const float per = q.kind == SquadKind::Sniper ? NOISE_SNIPER : NOISE_RIFLE;
+		for (const Soldier &so : q.soldiers) {
+			rifles += per * so.firing;
+		}
+	}
+	for (const Structure &s : structures) {
+		if (s.kind == Kind::Ciws) {
+			ciws += NOISE_CIWS * s.ciws.firing;
+		}
+	}
+}
+
+} // namespace dp
