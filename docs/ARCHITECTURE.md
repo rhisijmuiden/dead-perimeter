@@ -1564,3 +1564,73 @@ vehicles: int, vehicles_out: int (outside the walls), convoy_queue: PackedString
 - Garage/hangar selection panel: bays with the parked vehicle and its repair progress.
 - Alerts: vehicle arrived, vehicle lost, sortie finished, vehicle out of fuel.
 - All text EN + NL.
+
+## Contract changes (3f, C++)
+
+What the 3f C++ slice does differently from or on top of the contract above. Numbers live in `src/core/game.h`
+(step 3f block); tests in `tests/core/test_vehicles.cpp`, bench `core_bench 60 vehicles`.
+
+**Coordinates and bindings**
+- All vehicle order points (`order_vehicle`, `check_vehicle_order`, `get_vehicles().order_points`, `route`) are
+  **ground metres** `Vector2(world.x, world.z)`, like drones and the aerostat. `order_points`, `route` and
+  `check_vehicle_order().route` are `Array`s of `Vector2`.
+- `"load"`: the squad id goes in `b.x` (contract); `order_vehicle(id, "load", Vector2(squad_id, 0))` (id in `a.x`,
+  `b` left at zero) is accepted too.
+- `get_vehicles()` extra keys: `number`, `class` ("light"|"medium"|"heavy"), `squad_loading`, `inbound`, `in_bay`,
+  `on_apron`, `home` (garage/hangar anchor cell, `(-1,-1)` none), `bay` (-1 none), `unreachable`, `route` (remaining
+  route, metres), `eta_s` (only while inbound: remaining route at 80 % of road speed). `squad_aboard` /
+  `squad_loading` are squad ids, **-1 = none**. A vehicle holding after `move` / `guard` reports state `"parked"`
+  when it stands still. `ammo_ok` = the store holds at least one shot for its main weapon; `fuel_ok` = fuel > 0.
+- `get_cell_info` on a garage / hangar adds `bays: [{vehicle (id parked inside, -1 none), vehicle_id (id assigned to
+  the bay, also while it is out; 0 free), vehicle_name, vehicle_kind, in_bay, size ("M"|"L"), repair (HP fraction of
+  the vehicle inside, 0..1, 0 when empty)}]` and `bay_size`.
+- `can_place_road` / `can_remove_road` return `{ok, count, cost, reason, cells: PackedVector2Array (cells),
+  requires?}` (`requires: "paved_roads"` when the road kind is locked). Extra methods: `can_remove_road(from, to)`,
+  `get_roads() -> PackedByteArray` (player roads per cell, 0 none / 1 path / 2 road, `y * w + x`),
+  `get_roads_version()`, debug `debug_spawn_vehicle(kind, pos: Vector3) -> id` (debug builds; spawns a crewed vehicle
+  that holds where it stands).
+- `get_requisitions()` vehicle entries carry `crew`, `beds` (= crew, beds needed) and `bay` ("M"|"L"); `soldiers` is
+  the crew count too.
+- Tracers: `ShotEvent::Vehicle` (source 3, `turret` = vehicle id, `tier` = weapon 0 .50 cal, 1 30 mm, 2 120 mm,
+  3 coax). Tank shells draw as a thick tracer (kind 3).
+
+**Roads**
+- `ERR_ROAD` only for **player-laid** road cells; map roads stay buildable (they are the old terrain). Walls, gates and
+  wall-mounted MGs may be built over player roads (road kept under them). Roads through structures are refused
+  (`ERR_OCCUPIED`), not skipped.
+- Placement is all-or-nothing along the line; gate cells and cells that already have an equal or better road are
+  skipped (not charged). Water / houses: `ERR_NOT_BUILDABLE`. Removing gives no refund.
+- Road access for garage/hangar: a strip 1..2 cells outside the door side (door side = rotation quarter), widened by
+  2 cells either side.
+
+**Vehicles**
+- Vehicles open gates as they pass regardless of `gate_auto` (held open while one is within 4 cells of the gate,
+  closed again afterwards if it was closed); they wait at a gate that cannot open.
+- Ammo per shot from the global store: .50 cal 1, 30 mm 3, 120 mm 20, coax 1.
+- Splash (30 mm, 120 mm) hurts only the dead (not own units / structures).
+- Bay repair runs whether or not the building is powered (power only counts in the demand).
+- Crew count as soldiers: included in `get_state().soldiers` and housing; extra reason `ERR_LIMIT_REACHED` at 12
+  vehicles (`VEH_MAX`).
+- The requisition queue entry is removed when the convoy arrives (not at departure), so convoys hold queue places.
+- Extra order reasons: `ERR_DESTROYED`, `ERR_INBOUND`, `ERR_EMPTY` (unload with nobody aboard), `ERR_UNKNOWN_VEHICLE`,
+  `ERR_UNKNOWN_SQUAD`, `ERR_UNKNOWN_ORDER`, `ERR_OFF_MAP`, `ERR_GAME_OVER`; squad orders get `ERR_ABOARD` while the
+  squad is in an APC. `ERR_UNREACHABLE` keeps its 3d text key (the UI may show its own vehicle text).
+- Headlights are a light attractor only at night; they lure walkers within 25 m towards the vehicle. Vision is a disc
+  (40 m day, 25 m night, 45 m with lights), not offset ahead.
+- `vehicle_order_done` keys: `"move"`, `"sortie"` (sent when it is parked back home), `"return"`, `"load"`, `"unload"`.
+- A `return` with no reachable bay parks where it stops; an unreachable `patrol` leg turns into a hold.
+- Separate RNG stream for vehicles (seeded from the game seed), so 3f does not shift earlier random sequences.
+
+**Rendering (placeholders)**
+- Roads: one flat tile per player road cell tilted to the terrain (path light brown-grey, road dark grey), one
+  MultiMesh rebuilt on `roads_version`. No edge softening or centre dashes yet.
+- Garage (tin) / heavy hangar (concrete): open-front shell with roof, slab + apron with lane marks, one roller door per
+  bay that rolls up while its vehicle is near and not parked inside. No floodlight.
+- Vehicles: one small node tree each (hull, turret yaw node, gun pitch node), placeholder hulls per kind, body
+  pitch/roll from the terrain, muzzle flash + light (tank: big flash and a 20 m flash light), one headlight cone when
+  `lights` at night (max 8), soot wreck with drooped gun while destroyed. No wheel spin / track scroll, dust ring,
+  separate impact flash or crew figures yet. Turret pivot heights: `vehicle_turret_height()` in `dp_world.h`.
+- The selected vehicle's route / patrol / guard markers are drawn by the UI, not the C++ renderer.
+
+**Performance** (`core_bench 30`, this container): detect scenario mean 0.92 ms (unchanged); vehicles scenario with
+8 vehicles fighting mean 0.98 ms, p95 1.20 ms (0.88 ms with `NOVEH=1`); an A* order costs ~0.34 ms.

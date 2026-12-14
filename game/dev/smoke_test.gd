@@ -8,6 +8,8 @@
 # locked kinds and an upgrade in place worked by the repair crew.
 # Part 1c (step 3c, own game): HQ bunker upgrade (research via the dev helper, construction to
 # completion), a supply delivery (debug_supply_now), barracks and a whole-wall upgrade.
+# Part 6 (step 3f, own game): research, a path, a garage with road access, a debug vehicle with a
+# move and a return order, vehicle requisition entries and the 3f state keys.
 # Part 2: builds a small walled base via the public API, skips to night, simulates it and
 # exits non-zero if the night did not behave (no horde, no kills, no noise, no wall damage).
 # Balance (docs/ARCHITECTURE.md "Contract changes"): the south-west of the ring is not covered by
@@ -55,6 +57,7 @@ func _run() -> void:
 	_hq(w)
 	_defence(w)
 	_detection(w)
+	_vehicles(w)
 	_settings_file()
 	_signals.clear()
 	_destroyed.clear()
@@ -338,7 +341,7 @@ func _research(w: Node3D) -> void:
 	_check(st["rp"] == 20.0 and st["cp"] == 20.0 and st["best_wall_tier"] == 1, "3b start state %s" % st)
 	_check(st["job_priority"] == PackedStringArray(["defence", "water", "food", "research", "repair"]), "default priority %s" % st["job_priority"])
 	var tree: Array = w.get_research_tree()
-	_check(tree.size() == 26 and tree[0]["id"] == "wall_t2" and tree[1]["requires"] == PackedStringArray(["wall_t2"]), "research tree %s" % [tree.slice(0, 2)])
+	_check(tree.size() == 29 and tree[0]["id"] == "wall_t2" and tree[1]["requires"] == PackedStringArray(["wall_t2"]), "research tree %s" % [tree.slice(0, 2)])
 	_check(w.get_wall_tiers().size() == 7, "wall tiers")
 	var t2: Dictionary = w.preview_wall_line(cp + Vector2i(-6, 8), cp + Vector2i(6, 8), 2)
 	_check(not t2["valid"] and t2["reason"] == "ERR_NOT_RESEARCHED", "tier 2 locked %s" % t2)
@@ -499,7 +502,7 @@ func _defence(w: Node3D) -> void:
 	for k in STATE_KEYS_3D:
 		_check(st.has(k), "get_state() has %s" % k)
 	var reqs: Array = w.get_requisitions()
-	_check(reqs.size() == 3 and reqs[2]["id"] == "aerostat" and reqs[0]["id"] == "rifle_squad" and reqs[0]["reason"] == "ERR_NO_BEDS", "requisitions at start %s" % [reqs])
+	_check(reqs.size() == 7 and reqs[2]["id"] == "aerostat" and reqs[0]["id"] == "rifle_squad" and reqs[0]["reason"] == "ERR_NO_BEDS", "requisitions at start %s" % [reqs])
 	_check(reqs[1]["reason"] == "ERR_NOT_RESEARCHED" and reqs[1].get("requires", "") == "sniper_training", "sniper team locked %s" % [reqs[1]])
 	w.debug_add_materials(20000)
 	w.debug_complete_research("barracks")
@@ -666,6 +669,83 @@ func _detection(w: Node3D) -> void:
 
 
 # `n` free cells in a row (x direction), near the command post.
+# ---------------------------------------------------------------- part 6: vehicles and roads (step 3f)
+
+const STATE_KEYS_3F := ["vehicles", "vehicles_out", "convoy_queue", "road_cells"]
+const VEHICLE_KEYS_3F := ["id", "kind", "name", "x", "y", "pos", "yaw", "hp", "hp_max", "order", "order_points", "state",
+	"speed", "lights", "crew", "squad_aboard", "turret_yaw", "turret_pitch", "firing", "ammo_ok", "fuel_ok"]
+
+
+func _vehicles(w: Node3D) -> void:
+	var ve := {}
+	w.connect("vehicle_arrived", func(id): ve["arrived"] = id)
+	w.connect("vehicle_lost", func(id, _name): ve["lost"] = id)
+	w.connect("vehicle_order_done", func(id, order): ve["done"] = [id, order])
+	w.new_game(5151)
+	var cp: Vector2i = w.get_command_post_cell()
+	var st: Dictionary = w.get_state()
+	for k in STATE_KEYS_3F:
+		_check(st.has(k), "get_state() has %s" % k)
+	w.debug_add_materials(20000)
+	var locked: Dictionary = w.can_place_road(cp + Vector2i(0, 8), cp + Vector2i(4, 8), "road")
+	_check(locked["reason"] == "ERR_NOT_RESEARCHED" and locked.get("requires", "") == "paved_roads", "road locked %s" % locked)
+	for id in ["motor_pool", "paved_roads"]:
+		w.debug_complete_research(id)
+	# A 6-cell path strip, then a garage next to it (can_place checks the road access).
+	var r := _find_row(w, cp + Vector2i(0, 8), 6)
+	_check(r.x >= 0, "free strip for a path")
+	var chk: Dictionary = w.can_place_road(r, r + Vector2i(5, 0), "path")
+	_check(chk["ok"] and chk["count"] == 6 and chk["cells"].size() == 6, "path preview %s" % chk)
+	var v0: int = w.get_roads_version()
+	_check(w.place_road(r, r + Vector2i(5, 0), "path") == 6, "path laid")
+	_check(w.get_roads_version() != v0 and w.get_roads()[r.y * 256 + r.x] == 1, "roads grid updated")
+	_check(w.get_cell_info(r)["road"] == "path", "cell info road %s" % w.get_cell_info(r).get("road"))
+	_check(w.get_state()["road_cells"] == 6, "road_cells 6")
+	_check(not w.can_place("pole", r, 0)["valid"] and w.can_place("pole", r, 0)["reason"] == "ERR_ROAD", "ERR_ROAD on a path")
+	var g := _find_free(w, "garage", 0, r, 1)
+	_check(g.x >= 0 and w.place("garage", g, 0), "garage placed at %s" % g)
+	var far := _find_free(w, "garage", 0, cp, 30)
+	_check(far.x < 0 or w.can_place("garage", cp + Vector2i(40, 40), 0)["reason"] in ["ERR_NO_ROAD_ACCESS", "ERR_NOT_BUILDABLE", "ERR_OCCUPIED", "ERR_OFF_MAP"], "garage away from roads refused")
+	w.debug_advance(1.0)
+	var ginfo: Dictionary = w.get_cell_info(g)
+	_check(ginfo.has("bays") and ginfo["bays"].size() == 2 and ginfo["bays"][0]["vehicle"] == -1, "garage bays %s" % [ginfo.get("bays")])
+	# Requisition entries for the four vehicles.
+	var reqs: Array = w.get_requisitions()
+	var mrap_req: Array = reqs.filter(func(q): return q["id"] == "mrap")
+	_check(reqs.size() == 7 and mrap_req.size() == 1 and mrap_req[0]["crew"] == 3 and mrap_req[0]["bay"] == "M", "vehicle requisitions %s" % [mrap_req])
+	# A debug MRAP on the path: move order, then return to its garage bay.
+	var at: Vector3 = w.cell_to_world(r + Vector2i(2, 0))
+	var id: int = w.debug_spawn_vehicle("mrap", at)
+	_check(id > 0, "debug vehicle spawned")
+	var vs: Array = w.get_vehicles()
+	_check(vs.size() == 1, "get_vehicles %s" % [vs])
+	if vs.is_empty():
+		return
+	for k in VEHICLE_KEYS_3F:
+		_check(vs[0].has(k), "vehicle has %s" % k)
+	var target := Vector2(at.x + 16.0, at.z)
+	var oc: Dictionary = w.check_vehicle_order(id, "move", target)
+	print("vehicle move check: ", oc["reason"], " route ", oc["route"].size())
+	if oc["ok"]:
+		_check(w.order_vehicle(id, "move", target), "order_vehicle move")
+		w.debug_advance(6.0)
+		var v1: Dictionary = w.get_vehicles()[0]
+		_check(Vector2(v1["x"], v1["y"]).distance_to(Vector2(at.x, at.z)) > 3.0, "vehicle drove %s" % v1["pos"])
+	_check(w.check_vehicle_order(id, "load", Vector2(99, 0))["reason"] == "ERR_NOT_APC", "load needs an APC")
+	_check(w.check_vehicle_order(999, "move", target)["reason"] == "ERR_UNKNOWN_VEHICLE", "unknown vehicle")
+	_check(w.set_vehicle_lights(id, true) and w.get_vehicles()[0]["lights"], "headlights on")
+	_check(w.order_vehicle(id, "return"), "order_vehicle return")
+	for i in 30:
+		w.debug_advance(1.0)
+		if w.get_vehicles()[0]["in_bay"]:
+			break
+	var v2: Dictionary = w.get_vehicles()[0]
+	print("vehicles: %s order %s state %s in_bay %s bay %d signals %s" % [v2["name"], v2["order"], v2["state"], v2["in_bay"], v2["bay"], ve])
+	_check(v2["in_bay"] and v2["state"] == "parked", "vehicle parked in its bay")
+	_check(w.get_cell_info(g)["bays"].any(func(b): return b["vehicle"] == id), "bay lists the vehicle")
+	_check(w.get_state()["vehicles"] == 1, "state vehicles 1")
+
+
 # ---------------------------------------------------------------- settings.cfg (SecPiet, 3e)
 
 ## settings.cfg is parsed from text: constructor calls (ConfigFile would build Objects / load

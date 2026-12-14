@@ -860,3 +860,17 @@ CONFIRM_STAY,Keep playing,Verder spelen
 CONFIRM_CANCEL,Cancel,Annuleren
 DRONE_RECALLED,recalled,teruggeroepen
 SEL_DRONE_RECALLED_NOTE,Recalled: waits on the pad for a full charge and a new alert. Send it to fly now.,Teruggeroepen: wacht op het platform tot de accu vol is en er een nieuw alarm komt. Stuur hem uit om nu te vliegen.
+_BLOCK_STEP_3F_CORE,Step 3f core reason codes (JuniorPiet) start here,Stap 3f core-redencodes (JuniorPiet) beginnen hier
+ERR_ROAD,There is a road here. Remove the road first or build somewhere else.,Hier ligt een weg. Haal eerst de weg weg of bouw ergens anders.
+ERR_NO_ROAD_ACCESS,"The doors need a road, path or gate within 2 cells.","De deuren hebben een weg, pad of poort binnen 2 vakken nodig."
+ERR_NO_GATE,Vehicles need a gate in the wall to drive in.,Voertuigen hebben een poort in de muur nodig om binnen te rijden.
+ERR_NO_BAY_TYPE,A tank needs a heavy hangar.,Een tank heeft een zware hangar nodig.
+ERR_NO_FUEL,No fuel left for the vehicles.,Geen brandstof meer voor de voertuigen.
+ERR_NOT_APC,Only an APC can carry a squad.,Alleen een pantserwagen kan een groep meenemen.
+ERR_SQUAD_FAR,That squad is too far from the APC.,Die groep is te ver van de pantserwagen.
+ERR_FULL,The APC already carries a squad.,De pantserwagen heeft al een groep aan boord.
+ERR_EMPTY,There is no squad aboard.,Er is geen groep aan boord.
+ERR_INBOUND,The vehicle is still on its way in.,Het voertuig is nog onderweg.
+ERR_DESTROYED,The vehicle is destroyed.,Het voertuig is vernietigd.
+ERR_UNKNOWN_VEHICLE,That vehicle no longer exists.,Dat voertuig bestaat niet meer.
+ERR_ABOARD,That squad is aboard an APC. Unload it first.,Die groep zit in een pantserwagen. Laat ze eerst uitstappen.

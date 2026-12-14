@@ -38,6 +38,10 @@ signal mine_blast(cell: Vector2i, kills: int)
 signal drone_report(station_cell: Vector2i, x: float, y: float, count: int)
 signal roaming_horde_spawned()
 signal aerostat_arrived()
+# Step 3f (JuniorPiet C++ slice; minimal, see the block at the end of the file).
+signal vehicle_arrived(vehicle_id: int)
+signal vehicle_lost(vehicle_id: int, name: String)
+signal vehicle_order_done(vehicle_id: int, order: String)
 
 const MAP := Vector2i(256, 256)
 const CELL := 2.0
@@ -701,6 +705,11 @@ func get_state() -> Dictionary:
 		"mines_armed": _mine_count(true),
 		"mines_spent": _mine_count(false),
 		"radar_towers": _cells_of("radar_tower").size(),
+		# Step 3f (minimal stub: no vehicles, no player roads).
+		"vehicles": 0,
+		"vehicles_out": 0,
+		"convoy_queue": PackedStringArray(),
+		"road_cells": 0,
 	}
 
 
@@ -2918,3 +2927,53 @@ func debug_roaming_horde(x: float, y: float, count := 60) -> void:
 func debug_sensor_count(cell: Vector2i, n: int) -> void:
 	if _structures.has(cell):
 		_structures[cell].sensor_count = n
+
+
+# =============================================================================
+# --- Step 3f (C++ slice, minimal): roads and vehicles API with empty results ---
+# Only here so the UI and the smoke test can call the 3f methods against the stub. DesignPiet's
+# full 3f stub (fake roads, convoys, orders) replaces this block when the branches merge.
+# =============================================================================
+
+func can_place_road(_from: Vector2i, _to: Vector2i, _kind: String) -> Dictionary:
+	return {"ok": false, "count": 0, "cost": 0, "reason": "ERR_NOT_BUILDABLE", "cells": PackedVector2Array()}
+
+
+func place_road(_from: Vector2i, _to: Vector2i, _kind: String) -> int:
+	return 0
+
+
+func can_remove_road(_from: Vector2i, _to: Vector2i) -> Dictionary:
+	return {"ok": false, "count": 0, "cost": 0, "reason": "", "cells": PackedVector2Array()}
+
+
+func remove_road(_from: Vector2i, _to: Vector2i) -> int:
+	return 0
+
+
+func get_roads() -> PackedByteArray:
+	return PackedByteArray()
+
+
+func get_roads_version() -> int:
+	return 0
+
+
+func get_vehicles() -> Array:
+	return []
+
+
+func check_vehicle_order(_id: int, _order: String, _a := Vector2(), _b := Vector2()) -> Dictionary:
+	return {"ok": false, "reason": "ERR_UNKNOWN_VEHICLE", "route": []}
+
+
+func order_vehicle(_id: int, _order: String, _a := Vector2(), _b := Vector2()) -> bool:
+	return false
+
+
+func set_vehicle_lights(_id: int, _on: bool) -> bool:
+	return false
+
+
+func debug_spawn_vehicle(_kind: String, _pos: Vector3) -> int:
+	return 0

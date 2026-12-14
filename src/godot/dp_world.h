@@ -78,6 +78,13 @@ inline float mg_deck_height(bool on_wall, int tier = 1) {
 inline float mg_leg_offset(bool on_wall, int tier = 1) { return on_wall ? (tier >= 7 ? 0.3f : 0.55f) : 0.78f; }
 inline float mg_leg_base(bool on_wall, int tier = 1) { return on_wall && tier >= 7 ? 4.4f : 0.0f; }
 inline float mg_gun_pitch(bool on_wall) { return on_wall ? 0.06f : 0.12f; } // radians, nose down
+// Step 3f: height of a vehicle's gun axis (turret pivot) above the ground; the placeholder models
+// are built to these and vehicle tracers start there.
+inline float vehicle_turret_height(dp::VehicleKind k) {
+	static constexpr float H[4] = { 2.25f, 2.9f, 2.55f, 2.35f }; // 4x4, MRAP, APC, tank
+	const int i = static_cast<int>(k);
+	return H[i < 0 ? 0 : (i > 3 ? 3 : i)];
+}
 // Step 3d CIWS: barrel cluster height above the cell's ground (tower on a short pedestal, or on the
 // wall top for a wall mount).
 inline float ciws_barrel_height(bool on_wall, int tier = 1) { return on_wall ? wall_top_height(tier) + 0.9f : 2.6f; }
@@ -195,6 +202,19 @@ public:
 	bool move_aerostat(double x, double y);
 	PackedByteArray get_visibility() const; // vis_w x vis_h bytes, 1 = lit (4 m cells)
 	Vector2i get_visibility_size() const;
+	// Step 3f vehicles and roads
+	Dictionary can_place_road(const Vector2i &from, const Vector2i &to, const String &kind) const;
+	int place_road(const Vector2i &from, const Vector2i &to, const String &kind);
+	Dictionary can_remove_road(const Vector2i &from, const Vector2i &to) const;
+	int remove_road(const Vector2i &from, const Vector2i &to);
+	PackedByteArray get_roads() const; // player-laid road kind per cell (0 none, 1 path, 2 road), row-major
+	int get_roads_version() const;
+	Array get_vehicles() const;
+	bool order_vehicle(int id, const String &order, const Vector2 &a, const Vector2 &b);
+	Dictionary check_vehicle_order(int id, const String &order, const Vector2 &a, const Vector2 &b) const;
+	bool set_vehicle_lights(int id, bool on);
+	// Dev helper (debug builds): a delivered vehicle of `kind` at a world point now; returns its id (0 on failure).
+	int debug_spawn_vehicle(const String &kind, const Vector3 &pos);
 	// Dev helpers (debug builds): a roaming horde of `count` now; an aerostat at a world point now.
 	int debug_spawn_roaming(int count);
 	void debug_spawn_aerostat(const Vector3 &pos);
@@ -274,6 +294,9 @@ private:
 		int heat_state = -1;
 		// Step 3e: radar ground sweep wedge (turns with the dish, hidden when unpowered).
 		Node3D *sweep = nullptr;
+		// Step 3f: garage / heavy hangar roller doors (one per bay), 0 shut .. 1 open.
+		Node3D *bay_door[2] = { nullptr, nullptr };
+		float bay_door_t[2] = { 0.0f, 0.0f };
 	};
 
 	struct Tracer {
@@ -465,6 +488,32 @@ private:
 	void update_sensor_visual(StructVisual &v, const dp::Structure &s);
 	void update_radar_visual(StructVisual &v, const dp::Structure &s, bool night);
 	void update_drone_station_visual(StructVisual &v, const dp::Structure &s);
+
+	// Step 3f models (end of dp_world_render.cpp): player roads, vehicle bays, vehicles.
+	struct VehVisual {
+		int id = 0;
+		dp::VehicleKind kind = dp::VehicleKind::Patrol4x4;
+		Node3D *root = nullptr;
+		Node3D *turret = nullptr; // yaw relative to the hull
+		Node3D *gun = nullptr; // pitch
+		MeshInstance3D *body = nullptr, *turret_mesh = nullptr, *gun_mesh = nullptr;
+		MeshInstance3D *flash_mesh = nullptr;
+		OmniLight3D *flash_light = nullptr;
+		SpotLight3D *headlight = nullptr;
+		float last_flash = 0.0f;
+		bool wreck = false;
+		bool seen = false;
+	};
+	std::vector<VehVisual> veh_vis_;
+	MMBatch roads_mm_;
+	uint32_t seen_roads_ = 0xFFFFFFFFu;
+	Ref<ArrayMesh> veh_body_mesh_[4], veh_turret_mesh_[4], veh_gun_mesh_[4];
+	Ref<StandardMaterial3D> m_wreck_;
+	void build_vehicles();
+	void rebuild_roads();
+	void update_vehicle_visuals(float real_dt);
+	void make_vehicle_bay_visual(StructVisual &v, Node3D *root, const dp::Structure &s);
+	void update_vehicle_bay_visual(StructVisual &v, const dp::Structure &s, int index, float real_dt);
 };
 
 } // namespace godot
