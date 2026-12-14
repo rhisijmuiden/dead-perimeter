@@ -1135,6 +1135,17 @@ void DPWorld::fx_shot(const dp::ShotEvent &s) {
 	} else {
 		fx_.impact(Vector3(ex, ground(ex, ey) + 0.05f, ey), Vector3(0, 1, 0), DPFx::SURF_DIRT, delay);
 	}
+	// Step 3f vehicle guns: 120 mm HE bursts as a real explosion where the shell lands, 30 mm as
+	// a small one; .50 cal / coax only get the impacts above. A light pop at the muzzle.
+	if (s.source == dp::ShotEvent::Vehicle) {
+		if (s.tier == 2) {
+			fx_.explosion(Vector3(ex, ground(ex, ey), ey), 1.6f);
+		} else if (s.tier == 1) {
+			fx_.explosion(Vector3(ex, ground(ex, ey), ey), 0.35f);
+		}
+		fx_.muzzle_light(Vector3(s.ox, ground(s.ox, s.oy) + 2.2f, s.oy) + fwd * 0.5f, s.tier == 2 ? 2.5f : 0.8f);
+		return;
+	}
 	// Casings and a light pop at the gun (MG towers have their own flash light).
 	if (s.source == dp::ShotEvent::Soldier) {
 		const Vector3 m(s.ox, ground(s.ox, s.oy) + soldier_muzzle_height(s.tier, s.on_mg), s.oy);
@@ -1166,6 +1177,15 @@ void DPWorld::fx_event(const dp::GameEvent &e) {
 	if (e.type == dp::GameEvent::MineBlast) {
 		const dp::Vec2 c = dp::cell_center(e.cell.x, e.cell.y);
 		fx_.explosion(Vector3(c.x, ground(c.x, c.y), c.y), 1.0f + 0.03f * static_cast<float>(std::min(e.a, 10)));
+		return;
+	}
+	if (e.type == dp::GameEvent::VehicleLost) { // step 3f: the wreck blows up and burns ~60 s
+		if (const dp::Vehicle *v = game_.vehicle(e.a)) {
+			const bool heavy = v->kind == dp::VehicleKind::Mbt || v->kind == dp::VehicleKind::Apc;
+			const Vector3 p(v->x, ground(v->x, v->y), v->y);
+			fx_.explosion(p, heavy ? 2.2f : 1.5f);
+			fx_.fire(p + Vector3(0, 0.8f, 0), heavy ? 1.4f : 1.0f, 60.0f);
+		}
 		return;
 	}
 	if (e.type != dp::GameEvent::StructureDestroyed) {
