@@ -156,7 +156,7 @@ void fragment() {
 		float cool = smoothstep(0.04, 0.5, f);
 		float heat = clamp((1.0 - cool) * (1.25 - r + (n2 - 0.5) * 0.9), 0.0, 1.0);
 		float sm = m * mix(0.35, 0.9, cool) * (1.0 - smoothstep(0.55, 1.0, f));
-		vec3 smoke = mix(vec3(0.035, 0.03, 0.028), vec3(0.11, 0.095, 0.08), n) * ambient;
+		vec3 smoke = mix(vec3(0.008, 0.007, 0.006), vec3(0.03, 0.025, 0.02), n) * ambient;
 		col = smoke * sm + hot(heat) * heat * m * 5.0 * tint;
 		a = sm * (1.0 - heat * 0.6);
 	} else if (ty == 1 || ty == 7) {
@@ -189,12 +189,13 @@ void fragment() {
 		float y = 1.0 - UV.y;
 		float fn = texture(noise_tex, vec2(p.x * 0.35 + seed * 5.0, y * 0.5 - age * 1.4)).r;
 		float fn2 = texture(noise_tex, vec2(p.x * 0.8 + seed * 9.0, y * 1.1 - age * 2.3)).g;
-		float w = mix(0.95, 0.12, pow(y, 0.8));
-		float d = abs(p.x + (fn - 0.5) * 0.7 * y) / w;
-		float h = (1.0 - d) * (1.15 - y) * 1.5 + (fn2 - 0.5) * 0.7 - f * 0.6;
-		h = clamp(h, 0.0, 1.0) * smoothstep(0.0, 0.12, y + 0.05);
-		col = hot(h) * h * 3.2 * tint;
-		a = h * 0.12;
+		float w = mix(1.0, 0.22, pow(y, 1.1));
+		float d = abs(p.x + (fn - 0.5) * 0.6 * y) / w;
+		float h = (1.0 - d * d) * (1.1 - y) * 1.3 + (fn2 - 0.5) * 0.6 - f * 0.5;
+		h = clamp(h, 0.0, 1.0) * smoothstep(0.0, 0.15, y + 0.05);
+		// Mostly orange body, yellow-white only in the hottest core (many flames overlap additively).
+		col = hot(h * 0.72) * h * 0.75 * tint;
+		a = h * 0.18;
 	}
 	if (soft > 0.5) {
 		// Soft edge where the sprite cuts into the ground or a wall.
@@ -655,7 +656,9 @@ void DPFx::emit(Ring &r, const Vector3 &o, const Vector3 &vel, float t0, float l
 	}
 	const int i = r.take();
 	r.mm->set_instance_transform(i, Transform3D(Basis(vel, Vector3(t0, life, size), Vector3(type, seed, z)), o));
-	r.mm->set_instance_color(i, col);
+	// Tints are authored in sRGB (like the palette); the shaders work in linear.
+	const Color lin = col.srgb_to_linear();
+	r.mm->set_instance_color(i, Color(lin.r, lin.g, lin.b, col.a));
 }
 
 void DPFx::explosion(const Vector3 &pos, float size) {
@@ -685,7 +688,7 @@ void DPFx::explosion(const Vector3 &pos, float size) {
 	for (int i = 0, n = count(4.0f + 6.0f * s); i < n; ++i) {
 		const Vector3 vel(rnd(-0.8f, 0.8f) * s, rnd(1.5f, 3.0f) * rs, rnd(-0.8f, 0.8f) * s);
 		const Vector3 o = base + up * (0.8f * s) + Vector3(rnd(-0.5f, 0.5f), 0.0f, rnd(-0.5f, 0.5f)) * s;
-		const float sh = rnd(0.05f, 0.09f);
+		const float sh = rnd(0.1f, 0.17f);
 		emit(puffs_, o, vel, t + rnd(0.15f, 0.7f), rnd(6.0f, 10.0f) * std::pow(s, 0.3f), rnd(1.6f, 2.4f) * s, P_SMOKE, rnd(), 0.0f,
 				Color(sh, sh * 0.93f, sh * 0.86f, 0.92f * (0.5f + 0.5f * fire_k)));
 	}
@@ -807,7 +810,8 @@ void DPFx::write_fire(int slot) {
 	const Vector3 up(0, 1, 0);
 	auto put = [&](Ring &ring, int i, const Vector3 &o, const Vector3 &vel, float period, float sz, float type, float seed, const Color &c) {
 		ring.mm->set_instance_transform(i, Transform3D(Basis(vel, Vector3(f.t0, period, sz), Vector3(type, seed, f.end)), o));
-		ring.mm->set_instance_color(i, c);
+		const Color lin = c.srgb_to_linear();
+		ring.mm->set_instance_color(i, Color(lin.r, lin.g, lin.b, c.a));
 	};
 	const int p0 = slot * FIRE_PUFFS;
 	for (int i = 0; i < FIRE_FLAMES; ++i) {
@@ -820,7 +824,7 @@ void DPFx::write_fire(int slot) {
 	for (int i = 0; i < FIRE_SMOKE; ++i) {
 		const Vector3 o = f.pos + up * (0.9f * s) + Vector3(r(-0.4f, 0.4f), 0.0f, r(-0.4f, 0.4f)) * s;
 		const Vector3 vel(r(-0.3f, 0.3f), r(1.5f, 2.3f) * std::sqrt(s), r(-0.3f, 0.3f));
-		const float sh = r(0.04f, 0.075f);
+		const float sh = r(0.09f, 0.15f);
 		put(fire_puffs_, p0 + FIRE_FLAMES + i, o, vel, r(6.0f, 9.0f), r(1.4f, 2.0f) * s, P_FIRE_SMOKE, (i + r(0.0f, 0.9f)) / FIRE_SMOKE,
 				Color(sh, sh * 0.92f, sh * 0.85f, 0.92f));
 	}

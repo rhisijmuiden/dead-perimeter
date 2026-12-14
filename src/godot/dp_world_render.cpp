@@ -5349,8 +5349,9 @@ void DPWorld::update_detect_visuals(float real_dt) {
 	int nb = 0, nact = 0;
 	float newest = 1e9f;
 	const dp::MineBlast *nb_blast = nullptr;
+	const bool fx_fireball = fx_.ready(); // FX: DPFx draws the fireball and flash light (dust stays here)
 	for (const dp::MineBlast &b : bl) {
-		nb += b.t < FLASH_LIFE ? 1 : 0;
+		nb += !fx_fireball && b.t < FLASH_LIFE ? 1 : 0;
 		nact += b.t < DUST_LIFE ? 1 : 0;
 		if (b.t < newest) {
 			newest = b.t;
@@ -5365,7 +5366,7 @@ void DPWorld::update_detect_visuals(float real_dt) {
 	const Basis bill = cam_basis.orthonormalized();
 	for (const dp::MineBlast &b : bl) {
 		const uint32_t h = mix32(static_cast<uint32_t>(b.x * 13.0f) * 73856093u ^ static_cast<uint32_t>(b.y * 13.0f) * 19349663u);
-		if (b.t < FLASH_LIFE) {
+		if (!fx_fireball && b.t < FLASH_LIFE) {
 			const float f = b.t / FLASH_LIFE;
 			float *q = pf + kf * blast_mm_.stride();
 			const float r = 0.9f + 3.2f * std::sqrt(f);
@@ -5394,7 +5395,7 @@ void DPWorld::update_detect_visuals(float real_dt) {
 	}
 	blast_mm_.end();
 	dust_mm_.end();
-	const bool lit = nb_blast && newest < 0.4f;
+	const bool lit = !fx_fireball && nb_blast && newest < 0.4f;
 	if (lit) {
 		blast_light_->set_position(world_pos(nb_blast->x, nb_blast->y, 1.5f));
 		blast_light_->set_param(Light3D::PARAM_ENERGY, 7.0f * (1.0f - newest / 0.4f));
