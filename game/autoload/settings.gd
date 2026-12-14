@@ -25,16 +25,45 @@ var _cfg := ConfigFile.new()
 
 
 func _ready() -> void:
-	if _cfg.load(PATH) == OK:
-		locale = str(_cfg.get_value("general", "locale", _system_locale()))
-		reduce_motion = bool(_cfg.get_value("accessibility", "reduce_motion", false))
-		edge_scroll = bool(_cfg.get_value("controls", "edge_scroll", true))
-		fog_of_war = bool(_cfg.get_value("game", "fog_of_war", true))
-	else:
+	var text := FileAccess.get_file_as_string(PATH) if FileAccess.file_exists(PATH) else ""
+	if not load_text(text):
 		locale = _system_locale()
 	if locale not in LOCALES:
 		locale = "en"
 	TranslationServer.set_locale(locale)
+
+
+## Reads settings from the text of a settings.cfg. Returns false (and changes nothing) for an
+## empty, unparsable or unsafe file. Unsafe = any constructor call (`Name(`): ConfigFile would build
+## the Objects / load the Resources a file names, so a hand-edited or shared settings.cfg could run
+## a script (`Object(RefCounted, "script": Resource(...))`). Ours only ever holds plain bools and
+## strings. Values of the wrong type fall back to the default instead of stopping _ready().
+func load_text(text: String) -> bool:
+	if text.strip_edges().is_empty():
+		return false
+	var ctor := RegEx.create_from_string("[A-Za-z_][A-Za-z0-9_]*\\s*\\(")
+	if ctor.search(text) != null:
+		push_warning("settings.cfg ignored: it contains a constructor call")
+		return false
+	var cfg := ConfigFile.new()
+	if cfg.parse(text) != OK:
+		return false
+	_cfg = cfg
+	var loc: Variant = cfg.get_value("general", "locale", "")
+	locale = loc if loc is String and loc in LOCALES else _system_locale()
+	reduce_motion = _cfg_bool(cfg, "accessibility", "reduce_motion", false)
+	edge_scroll = _cfg_bool(cfg, "controls", "edge_scroll", true)
+	fog_of_war = _cfg_bool(cfg, "game", "fog_of_war", true)
+	return true
+
+
+static func _cfg_bool(cfg: ConfigFile, section: String, key: String, default: bool) -> bool:
+	var v: Variant = cfg.get_value(section, key, default)
+	if v is bool:
+		return v
+	if v is int:
+		return v != 0
+	return default
 
 
 func set_locale(value: String) -> void:

@@ -55,6 +55,7 @@ func _run() -> void:
 	_hq(w)
 	_defence(w)
 	_detection(w)
+	_settings_file()
 	_signals.clear()
 	_destroyed.clear()
 	w.new_game(1234)
@@ -665,6 +666,26 @@ func _detection(w: Node3D) -> void:
 
 
 # `n` free cells in a row (x direction), near the command post.
+# ---------------------------------------------------------------- settings.cfg (SecPiet, 3e)
+
+## settings.cfg is parsed from text: constructor calls (ConfigFile would build Objects / load
+## Resources, i.e. run a script named in the file) are refused, wrong types fall back to defaults.
+func _settings_file() -> void:
+	var S = load("res://autoload/settings.gd").new()  # not in the tree: _ready() / user:// untouched
+	_check(not S.load_text(""), "settings: empty file ignored")
+	_check(S.load_text('[general]\nlocale="nl"\n[game]\nfog_of_war=false\n'), "settings: plain file loads")
+	_check(S.locale == "nl" and S.fog_of_war == false, "settings: plain values read")
+	S.fog_of_war = true
+	var evil := '[game]\nfog_of_war=Object(RefCounted,"script":Resource("user://x.gd"))\n'
+	_check(not S.load_text(evil), "settings: Object(...) refused")
+	_check(not S.load_text('[game]\nfog_of_war=Resource ("res://icon.svg")\n'), "settings: Resource (...) refused")
+	_check(S.fog_of_war == true and S.locale == "nl", "settings: refused file changes nothing")
+	_check(S.load_text('[general]\nlocale=["x"]\n[game]\nfog_of_war="abc"\n[controls]\nedge_scroll=0\n'),
+			"settings: wrong types still load")
+	_check(S.fog_of_war == true and S.edge_scroll == false and S.locale in ["en", "nl"], "settings: wrong types fall back")
+	S.free()
+
+
 func _find_row(w: Node3D, from: Vector2i, n: int) -> Vector2i:
 	for r in range(5, 40):
 		for dy in range(-r, r + 1):
