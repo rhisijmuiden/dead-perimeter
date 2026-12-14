@@ -197,6 +197,8 @@ void fragment() {
 		col = hot(h * 0.72) * h * 0.75 * tint;
 		a = h * 0.18;
 	}
+	// TODO(DevPiet): depth read per smoke/fire pixel (overdraw!); measure on the RTX 3060 in a full
+	// night, keep it for quality 3 only if it costs.
 	if (soft > 0.5) {
 		// Soft edge where the sprite cuts into the ground or a wall.
 		float d = texture(depth_tex, SCREEN_UV).r;
@@ -656,6 +658,8 @@ void DPFx::emit(Ring &r, const Vector3 &o, const Vector3 &vel, float t0, float l
 		return;
 	}
 	const int i = r.take();
+	// TODO(DevPiet): two RenderingServer calls per particle (~200 per big blast); if a burst shows up
+	// in profiles, batch into a CPU mirror and upload dirty ranges with multimesh_set_buffer.
 	r.mm->set_instance_transform(i, Transform3D(Basis(vel, Vector3(t0, life, size), Vector3(type, seed, z)), o));
 	// Tints are authored in sRGB (like the palette); the shaders work in linear.
 	const Color lin = col.srgb_to_linear();
@@ -1003,6 +1007,8 @@ void DPFx::update(float dt, const Vector3 &cam, const Vector3 &focus, float dayl
 	if (!ready()) {
 		return;
 	}
+	// TODO(DevPiet): fx_time is a float uniform; after many hours of play its precision drops
+	// (~4 ms at 9 h). Rebase (shift every live start time) if very long sessions matter.
 	time_ += std::max(0.0f, dt);
 	cam_ = cam;
 	focus_ = focus;
@@ -1084,6 +1090,8 @@ void DPWorld::update_fx(float real_dt) {
 	}
 	// Damaged structures (below 30 % HP) burn: a small persistent fire, keyed by cell. Walls and
 	// gates are left out (hundreds of cells; their damage shows in the wall shader).
+	// TODO(DevPiet): walks every structure (walls included) each frame; cheap now, could use a
+	// damaged-structures list from the core or run on walls_hp_version / structures_version changes.
 	for (const dp::Structure &s : game_.structures) {
 		if (!s.alive() || s.kind == dp::Kind::Wall || s.kind == dp::Kind::Gate || s.kind == dp::Kind::Pole || s.max_hp <= 0.0f ||
 				s.hp >= 0.3f * s.max_hp) {
