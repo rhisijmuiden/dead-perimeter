@@ -148,6 +148,42 @@ constexpr bool WALL_TIER_WALKWAY[WALL_TIERS + 1] = { false, false, false, false,
 constexpr float UPGRADE_MIN_PER_TIER = 10.0f; // in-game minutes per crew member for a cell to tier t: 10 x t
 constexpr int UPGRADE_SECTION_MAX = 256; // cells per upgrade_section()
 
+// ---------------------------------------------------------------- step 3c HQ and logistics
+// Numbers from docs/ARCHITECTURE.md "Step 3c contract: HQ and logistics" (first pass, tunable).
+// HQ bunker: the 2x2 command post is upgraded in place to a 4x4 bunker whose footprint covers it.
+constexpr int HQ_SIZE = 4;
+constexpr int HQ_COST = 300; // materials, paid at order
+constexpr float HQ_BUILD_HOURS = 6.0f; // in-game hours, no crew needed
+constexpr float HQ_SITE_HP = 400.0f; // the construction site adds this to the post's HP pool
+constexpr float HQ_BUNKER_HP = 4000.0f;
+constexpr int HQ_BUNKER_HOUSING = 8;
+constexpr int HQ_RESEARCH_SLOTS = 4; // researchers in the bunker (category research)
+// Barracks (houses 8; lights draw 2 kW at night).
+constexpr int BARRACKS_HOUSING = 8;
+constexpr float BARRACKS_KW = 2.0f;
+// Supply deliveries from High Command: touchdown each day at 10:00.
+constexpr float SUPPLY_TOUCHDOWN_MIN = 10.0f * 60.0f; // clock minutes
+constexpr float SUPPLY_SIGNAL_MIN = 9.5f * 60.0f; // supply_inbound at 09:30
+constexpr float SUPPLY_LEG_S = 20.0f; // inbound, on the ground, outbound: game seconds each (x1 = real)
+constexpr float SUPPLY_FOOD_PER_SURVIVOR = 1.5f;
+constexpr int SUPPLY_AMMO = 600;
+constexpr float SUPPLY_FUEL = 40.0f;
+constexpr float NOISE_HELICOPTER = 40.0f;
+constexpr int SUPPLY_ZONE_RANGE = 20; // landing zone: nearest free 3x3 within this many cells of the post
+constexpr int SUPPLY_ZONE_CLEAR = 3; // no structure within this many cells of the landing centre (rotor disc, nose)
+constexpr int SUPPLY_ZONE_TAIL = 5; // and none within this many cells along the tail (boom + tail rotor reach ~9 m back)
+constexpr int SUPPLY_ZONE_OPEN = 2; // open ground (no trees, water, houses) within this many cells
+constexpr float SUPPLY_CRUISE_ALT = 45.0f; // metres above the landing point at the map edge (renderer)
+// Whole-wall upgrade.
+constexpr int UPGRADE_LOOP_MAX = 4096; // cells per upgrade_loop()
+constexpr int UPGRADE_LOOP_DISCOUNT_PCT = 10; // cost = ceil(0.9 x sum of the cell differences)
+// Bodies and blood decals (ring buffers; lifetimes in game seconds = real seconds at x1).
+constexpr int BODY_MAX = 600;
+constexpr float BODY_LIFE_MIN = 30.0f, BODY_LIFE_MAX = 60.0f;
+constexpr float BODY_SINK_S = 5.0f; // sinks into the ground over its last 5 s
+constexpr int DECAL_MAX = 400;
+constexpr float DECAL_LIFE = 120.0f;
+
 // Research nodes in tree order (docs/ARCHITECTURE.md "Research nodes").
 enum class Research : uint8_t {
 	WallT2,
@@ -157,11 +193,14 @@ enum class Research : uint8_t {
 	WallT6,
 	WallT7,
 	ReinforcedGates,
+	HqBunker, // step 3c
 	MgDrill,
 	SearchlightOptics,
 	FastTraverse,
+	Barracks, // step 3c
 	GroundwaterPumps,
 	BatteryBanks,
+	SelfSufficiency, // step 3c: unlocks field + farmhouse
 	Irrigation,
 	LargeStorage,
 	Count
@@ -173,7 +212,8 @@ struct ResearchInfo {
 	int cost; // RP, paid when it starts
 	float hours; // research-hours
 	int prereq; // node index, -1 = none
-	const char *unlocks; // kind or "wall_tN", "" = none
+	const char *unlocks; // kinds or "wall_tN", comma separated ("field,farmhouse"), "" = none
+	int prereq2 = -1; // second prerequisite (step 3c: irrigation), -1 = none; always an earlier node
 };
 const ResearchInfo &research_info(int node);
 int research_from_id(const std::string &id); // -1 when unknown
@@ -229,6 +269,39 @@ struct Survivor {
 	float research_speed() const { return RESEARCH_SPEED[skill < 0 ? 0 : (skill > SKILL_EXPERT ? SKILL_EXPERT : skill)]; }
 };
 
+// Step 3c: a killed walker's body (ring buffer, see Game::bodies()). t = age, life = when it is gone
+// (it sinks over the last BODY_SINK_S); both in game seconds.
+struct Body {
+	float x = 0.0f, y = 0.0f, yaw = 0.0f;
+	uint32_t look = 0; // the walker's look seed (clothes match)
+	float t = 0.0f, life = 0.0f;
+	bool active = false;
+	// 0 lying on the ground .. 1 sunk (the last BODY_SINK_S of its life).
+	float sink() const { return clampf((t - (life - BODY_SINK_S)) / BODY_SINK_S, 0.0f, 1.0f); }
+};
+// Blood stain where a body fell; fades over DECAL_LIFE.
+struct Decal {
+	float x = 0.0f, y = 0.0f, yaw = 0.0f, size = 1.0f;
+	float t = 0.0f;
+	bool active = false;
+	float alpha() const { return clampf(1.0f - t / DECAL_LIFE, 0.0f, 1.0f); }
+};
+// Supply helicopter flight (one at a time). phase: 0 none, 1 inbound, 2 on the ground, 3 outbound;
+// t = game seconds into the phase.
+struct SupplyFlight {
+	int phase = 0;
+	float t = 0.0f;
+	Vec2 from; // map-edge entry point (metres)
+	Vec2 landing; // touchdown point (metres)
+	float landing_yaw = 0.0f; // heading on the ground: tail toward the most open side (pad: away from the mast)
+	bool on_helipad = false; // landing on the bunker roof
+	bool crate = false; // no landing zone: hovers over the post and drops a crate
+	bool delivered = false;
+	bool scheduled = false; // the daily 10:00 flight (inbound leg timed on the clock), not a debug show flight
+	// Current position (metres), height above the landing point's ground (metres) and yaw.
+	float x = 0.0f, y = 0.0f, alt = 0.0f, yaw = 0.0f;
+};
+
 struct MoraleReason {
 	const char *key;
 	float amount;
@@ -261,6 +334,8 @@ struct Structure {
 	int grid = -1; // power grid id (carriers and consumers), -1 = none
 	// Step 3b: wall tier (walls and wall-mounted MG towers: the tier of the wall under it; 0 others).
 	int tier = 0;
+	// Step 3c: command post stage (0 command post, 1 building the HQ bunker, 2 bunker).
+	int stage = 0;
 	// Upgrade in place (walls): target tier (0 = not queued), in-game minutes worked, materials paid.
 	int upgrade_to = 0;
 	float upgrade_min = 0.0f;
@@ -292,7 +367,10 @@ struct GameEvent {
 		ResearchStarted, // key = node id
 		ResearchCompleted, // key = node id
 		PointsEarned, // f = rp, g = cp, key = reason
-		ResearcherPromoted // name, a = skill
+		ResearcherPromoted, // name, a = skill
+		HqCompleted, // step 3c
+		SupplyInbound, // f = eta in game seconds (real seconds at x1) to touchdown
+		SupplyDelivered // f = food, a = ammo, g = fuel (what was actually added)
 	};
 	Type type = DayStarted;
 	int a = 0, b = 0;
@@ -354,6 +432,54 @@ public:
 	int upgrade_walls(CellPos from, CellPos to, int tier = -1);
 	WallPreview preview_upgrade_section(CellPos cell, int tier = -1) const;
 	int upgrade_section(CellPos cell, int tier = -1);
+	// Step 3c whole-wall upgrade: every wall cell connected to `cell` (8-neighbour through walls,
+	// gates and wall-mounted MGs) with a lower tier, max UPGRADE_LOOP_MAX, ordered along the wall from
+	// `cell`. Cost ceil(0.9 x the section cost).
+	WallPreview preview_upgrade_loop(CellPos cell, int tier = -1) const;
+	int upgrade_loop(CellPos cell, int tier = -1);
+	// Step 3c HQ bunker (game_hq.cpp). anchor = top-left of the 4x4 footprint; it must cover the post.
+	struct HqPreview {
+		bool valid = false;
+		int cost = HQ_COST;
+		std::vector<CellPos> cells; // the 16 footprint cells (empty when the anchor is far off the map)
+		std::string reason;
+		std::string required; // research id for ERR_NOT_RESEARCHED
+	};
+	HqPreview preview_hq(CellPos anchor) const;
+	bool upgrade_hq(CellPos anchor);
+	int hq_stage() const { return cp_idx_ >= 0 ? structures[static_cast<size_t>(cp_idx_)].stage : 0; }
+	float hq_progress() const { return hq_stage() >= 2 ? 1.0f : clampf(hq_hours_ / HQ_BUILD_HOURS, 0.0f, 1.0f); }
+	CellPos hq_anchor() const { return hq_anchor_; } // (-1,-1) before upgrade_hq
+	CellPos hq_post_cell() const { return hq_post_cell_; } // top-left of the original 2x2 post
+	// True for the 12 construction-site cells while the bunker is being built.
+	bool hq_site_cell(CellPos c) const;
+	int helipads() const { return hq_stage() >= 2 ? 1 : 0; }
+	// Housing parts: post or bunker, tents, barracks (sum = housing()).
+	int housing_post() const { return hq_stage() >= 2 ? HQ_BUNKER_HOUSING : COMMAND_POST_HOUSING; }
+	// Job slots of a structure (the bunker has research slots, kind_info() does not know the stage).
+	int jobs_of(const Structure &s) const;
+	// Structures researchers work in: research tents and the bunker.
+	static bool is_research_site(const Structure &s) { return s.kind == Kind::ResearchTent || (s.kind == Kind::CommandPost && s.stage >= 2); }
+	// Supplies (game_hq.cpp).
+	const SupplyFlight &supply_flight() const { return supply_; }
+	// Where the next helicopter lands (metres): bunker roof, landing zone or over the post (crate).
+	Vec2 supply_landing(bool *on_helipad = nullptr, bool *crate = nullptr, float *yaw = nullptr) const;
+	// In-game hours until the next touchdown (10:00).
+	float supply_eta_hours() const;
+	bool supply_inbound() const { return supply_.phase > 0 || supply_signalled_; }
+	// get_state.supply.phase: "idle", "inbound", "landed", "outbound" (the flight under way, debug
+	// show flights included).
+	const char *supply_phase_name() const;
+	// The 10:00 delivery of the current day has been handed in (debug_supply_now does not count).
+	bool supply_delivered_today() const { return supply_delivered_day_ == clock.day; }
+	// Dev/test: deliver now (goods at once, plus a flight if none is under way).
+	void debug_supply_now();
+	Vec2 supply_entry() const { return supply_entry_; }
+	// Bodies and decals (ring buffers; inactive slots have active == false).
+	const std::vector<Body> &bodies() const { return bodies_; }
+	const std::vector<Decal> &decals() const { return decals_; }
+	int body_count() const { return bodies_active_; } // visible bodies (kept count, O(1))
+	int decal_count() const { return decals_active_; }
 	// Research API (step 3b).
 	bool queue_research(const std::string &id); // also queues missing prerequisites first
 	bool dequeue_research(const std::string &id); // refunds a started node; queued dependents go too
@@ -409,7 +535,11 @@ public:
 	float wind_generated_kw() const { return power_wind_kw_; } // output of all connected windmills (generated)
 	float generator_kw() const { return generator_kw_; } // generator power drawn
 	float battery_kw() const { return battery_kw_; } // + discharging, - charging
-	int housing() const;
+	int housing() const; // post/bunker + 4 per tent + 8 per barracks
+	struct HousingParts {
+		int post = 0, tents = 0, barracks = 0; // beds per part (get_state.housing)
+	};
+	HousingParts housing_parts() const; // one pass over the structures; sum = housing()
 	int idle() const;
 	float food_cap() const;
 	float water_cap() const;
@@ -521,6 +651,19 @@ private:
 	void pick_survivor_target(Survivor &sv, bool night);
 	void remove_structure(int idx, bool destroyed);
 	void place_command_post();
+	// Step 3c (game_hq.cpp)
+	void reset_hq();
+	void update_hq(float game_hours);
+	void update_supply(float dt);
+	void deliver_supply();
+	void start_supply_flight();
+	void update_bodies(float dt);
+	void drain_kills(); // horde.killed -> bodies
+	void add_body(float x, float y, float yaw, uint32_t look);
+	void find_supply_entry();
+	Vec2 cp_center() const; // centre of the post / bunker footprint (metres)
+	// Noise per source kind (0 = silent); noise_sources() lists the non-zero ones.
+	void noise_parts(float &gen, float &mg, float &wind, float &heli, float &build) const;
 	void ensure_friendly();
 	void rebuild_friendly();
 	int friendly_entry(int cell, int radius) const;
@@ -540,8 +683,8 @@ private:
 	void add_points(float amount);
 	int resolve_tier(int tier) const;
 	void line_cells(CellPos from, CellPos to, std::vector<CellPos> &out) const;
-	WallPreview upgrade_preview(const std::vector<CellPos> &cand, int tier) const;
-	int order_upgrades(const WallPreview &p);
+	WallPreview upgrade_preview(const std::vector<CellPos> &cand, int tier, bool loop_discount = false) const;
+	int order_upgrades(const WallPreview &p, bool loop_discount = false);
 	void upgrade_removed(int idx);
 	float mg_yaw_rate() const;
 	bool zombie_near(float px, float py, float radius) const;
@@ -558,6 +701,25 @@ private:
 
 	Rng rng_;
 	CellPos cp_cell_;
+	int cp_idx_ = -1; // command post structure index
+	// Step 3c
+	CellPos hq_anchor_{ -1, -1 }, hq_post_cell_{ -1, -1 };
+	float hq_hours_ = 0.0f;
+	SupplyFlight supply_;
+	int supply_day_ = 0; // day of the last 10:00 flight started
+	int supply_signal_day_ = 0; // day supply_inbound was sent
+	int supply_delivered_day_ = 0; // day the 10:00 delivery was handed in
+	bool supply_signalled_ = false; // between 09:30 and the flight start
+	Vec2 supply_entry_;
+	mutable uint32_t landing_version_ = ~0u; // structures_version the cached landing was found for
+	mutable Vec2 landing_cache_;
+	mutable bool landing_pad_ = false, landing_crate_ = false;
+	mutable float landing_yaw_ = 0.0f;
+	std::vector<Body> bodies_;
+	std::vector<Decal> decals_;
+	size_t body_head_ = 0, decal_head_ = 0;
+	uint32_t body_seq_ = 0;
+	int bodies_active_ = 0, decals_active_ = 0; // slots with active == true
 	bool flow_dirty_ = true;
 	bool flow_hp_dirty_ = false;
 	float flow_hp_timer_ = 0.0f;
@@ -569,6 +731,7 @@ private:
 	std::vector<CellPos> repair_targets_; // picked every REPAIR_SCAN_INTERVAL s
 	std::vector<std::pair<float, CellPos>> repair_cands_; // scratch for the repair scan (reused)
 	mutable std::vector<uint8_t> section_seen_; // scratch for preview_upgrade_section (all 0 between calls)
+	mutable std::vector<CellPos> loop_stack_, loop_visited_, loop_run_; // scratch for preview_upgrade_loop
 	float construction_ = 0.0f; // activity 0..1
 	float power_produced_ = 0.0f;
 	float power_demand_ = 0.0f;

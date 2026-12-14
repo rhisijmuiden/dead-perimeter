@@ -30,6 +30,9 @@ var _scroll: ScrollContainer
 var _empty: Label
 var _roster_sig := ""
 var _workers := {}  # job category -> people at work
+# Step 3c housing breakdown (get_state.housing).
+var _housing := {}  # "post"/"tent"/"barracks" -> row widgets
+var _housing_box: VBoxContainer
 
 
 ## A job priority row that can be dragged onto another row.
@@ -86,6 +89,25 @@ func _ready() -> void:
 		stats.add_child(col)
 		_stats[s[0]] = val
 	v.add_child(stats)
+
+	# Where the beds are (step 3c): post or bunker, tents, barracks.
+	var hv := UIKit.vbox(4)
+	for h in [["post", "flag", "BASE_BEDS_POST"], ["tent", "tent", "BASE_BEDS_TENTS"], ["barracks", "barracks", "BASE_BEDS_BARRACKS"]]:
+		var row := UIKit.hbox(8)
+		var ic := UIKit.icon(h[1], 16, T.TEXT_MUTED)
+		row.add_child(ic)
+		var name := UIKit.value_label("HudLabel")
+		row.add_child(name)
+		var count := UIKit.value_label("HudLabel", T.TEXT_MUTED)
+		row.add_child(count)
+		row.add_child(UIKit.spacer())
+		var beds := UIKit.value_label("HudStrong")
+		beds.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		row.add_child(beds)
+		hv.add_child(row)
+		_housing[h[0]] = {"row": row, "icon": ic, "name": name, "count": count, "beds": beds, "key": h[2]}
+	_housing_box = hv
+	v.add_child(hv)
 
 	v.add_child(HSeparator.new())
 
@@ -300,6 +322,7 @@ func refresh(s: Dictionary) -> void:
 	_stats.idle.add_theme_color_override(&"font_color", T.ACCENT if idle > 0 else T.TEXT)
 	var housed: bool = int(s.get("survivors_max_housing", 0)) >= int(s.get("survivors", 0))
 	_stats.beds.add_theme_color_override(&"font_color", T.TEXT if housed else T.DANGER)
+	_refresh_housing(s)
 
 	var m: float = s.get("morale", 0.0)
 	var col := morale_color(m)
@@ -321,6 +344,31 @@ func refresh(s: Dictionary) -> void:
 			_build_priority_rows()
 
 	_refresh_roster()
+
+
+## Beds per source (step 3c): get_state.housing = {post, tents, barracks}, beds per part. Hidden on
+## a core without it.
+func _refresh_housing(s: Dictionary) -> void:
+	var hs = s.get("housing", null)
+	_housing_box.visible = hs is Dictionary
+	if not _housing_box.visible:
+		return
+	var bunker := int(s.get("hq", {}).get("stage", 0)) == 2
+	var post: Dictionary = _housing.post
+	post.icon.texture = UIKit.icon_texture("bunker" if bunker else "flag")
+	post.name.text = tr("BASE_BEDS_BUNKER" if bunker else "BASE_BEDS_POST")
+	post.count.text = ""
+	post.beds.text = tr("BASE_BEDS_N").format({"n": Settings.fmt_int(int(hs.get("post", 0)))})
+	for k in ["tent", "barracks"]:
+		var h: Dictionary = _housing[k]
+		var beds := int(hs.get(k + "s" if k == "tent" else k, 0))
+		var n: int = beds / maxi(1, int(Catalog.HOUSING[k]))
+		h.name.text = tr(h.key)
+		h.count.text = "×" + Settings.fmt_int(n)
+		h.beds.text = tr("BASE_BEDS_N").format({"n": Settings.fmt_int(beds)})
+		var col := T.TEXT if n > 0 else T.TEXT_MUTED
+		h.name.add_theme_color_override(&"font_color", col)
+		h.beds.add_theme_color_override(&"font_color", col)
 
 
 func _refresh_reasons(reasons: Array) -> void:
@@ -395,7 +443,7 @@ func _job_category(kind: String) -> String:
 		"field", "farmhouse": return "food"
 		"hand_pump", "water_pump": return "water"
 		"mg_nest": return "defence"
-		"research_tent": return "research"
+		"research_tent", "command_post": return "research"
 	return kind
 
 
@@ -441,10 +489,11 @@ func _person_row(sv: Dictionary) -> Button:
 	# Researcher skill (step 3b): a badge next to the job for researchers, and for anyone
 	# who already has a skill (an arriving specialist).
 	var skill: int = sv.get("skill", 0)
-	if sv.has("skill") and (kind == "research_tent" or skill > 0):
+	var researching := kind in ["research_tent", "command_post"]
+	if sv.has("skill") and (researching or skill > 0):
 		var jrow := UIKit.hbox(8)
 		jrow.add_child(jl)
-		jrow.add_child(_skill_badge(skill, float(sv.get("skill_progress", 0.0)), kind == "research_tent"))
+		jrow.add_child(_skill_badge(skill, float(sv.get("skill_progress", 0.0)), researching))
 		tv.add_child(jrow)
 	else:
 		tv.add_child(jl)

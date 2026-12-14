@@ -16,6 +16,7 @@ void Horde::clear() {
 	attacking.clear();
 	look.clear();
 	free_slots.clear();
+	killed.clear();
 	bucket_start.clear();
 	bucket_items.clear();
 	alive_count = 0;
@@ -64,6 +65,9 @@ void Horde::kill(int i) {
 	hp[s] = 0.0f;
 	--alive_count;
 	free_slots.push_back(i);
+	if (killed.size() < 65536) { // bounded if nobody drains it
+		killed.push_back(i);
+	}
 }
 
 void Horde::build_hash(int grid_w, int grid_h, float cell_size) {

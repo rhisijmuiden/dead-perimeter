@@ -6,6 +6,8 @@
 # fires while manned.
 # Part 1b (step 3b, own game): research tent, research queue with prerequisites, points, wall tiers,
 # locked kinds and an upgrade in place worked by the repair crew.
+# Part 1c (step 3c, own game): HQ bunker upgrade (research via the dev helper, construction to
+# completion), a supply delivery (debug_supply_now), barracks and a whole-wall upgrade.
 # Part 2: builds a small walled base via the public API, skips to night, simulates it and
 # exits non-zero if the night did not behave (no horde, no kills, no noise, no wall damage).
 # Balance (docs/ARCHITECTURE.md "Contract changes"): the south-west of the ring is not covered by
@@ -50,6 +52,7 @@ func _run() -> void:
 	print("Dead Perimeter ", w.get_version())
 	_economy(w)
 	_research(w)
+	_hq(w)
 	_signals.clear()
 	_destroyed.clear()
 	w.new_game(1234)
@@ -192,6 +195,9 @@ func _economy(w: Node3D) -> void:
 	_check(locked["reason"] == "ERR_NOT_RESEARCHED" and locked.get("requires", "") == "battery_banks", "battery locked %s" % locked)
 	w.debug_complete_research("groundwater_pumps")
 	w.debug_complete_research("battery_banks")
+	# Step 3c: fields and farmhouses are locked behind self_sufficiency.
+	_check(w.can_place("field", cp + Vector2i(8, 8), 0).get("requires", "") == "self_sufficiency", "field locked")
+	w.debug_complete_research("self_sufficiency")
 
 	# Power strip: windmill, battery, water pump, generator, MG tower side by side (one grid).
 	var strip := Vector2i(-1, -1)
@@ -329,7 +335,7 @@ func _research(w: Node3D) -> void:
 	_check(st["rp"] == 20.0 and st["cp"] == 20.0 and st["best_wall_tier"] == 1, "3b start state %s" % st)
 	_check(st["job_priority"] == PackedStringArray(["defence", "water", "food", "research", "repair"]), "default priority %s" % st["job_priority"])
 	var tree: Array = w.get_research_tree()
-	_check(tree.size() == 14 and tree[0]["id"] == "wall_t2" and tree[1]["requires"] == PackedStringArray(["wall_t2"]), "research tree %s" % [tree.slice(0, 2)])
+	_check(tree.size() == 17 and tree[0]["id"] == "wall_t2" and tree[1]["requires"] == PackedStringArray(["wall_t2"]), "research tree %s" % [tree.slice(0, 2)])
 	_check(w.get_wall_tiers().size() == 7, "wall tiers")
 	var t2: Dictionary = w.preview_wall_line(cp + Vector2i(-6, 8), cp + Vector2i(6, 8), 2)
 	_check(not t2["valid"] and t2["reason"] == "ERR_NOT_RESEARCHED", "tier 2 locked %s" % t2)
@@ -372,6 +378,105 @@ func _research(w: Node3D) -> void:
 	w.debug_add_materials(2147483647)
 	var mats: int = w.get_state()["materials"]
 	_check(mats > 0 and mats <= 1000000, "debug_add_materials saturates (%d)" % mats)
+
+
+# ---------------------------------------------------------------- part 1c: HQ and logistics
+
+const STATE_KEYS_3C := ["hq", "helipads", "supply", "bodies", "housing"]
+
+
+func _hq(w: Node3D) -> void:
+	var hs := {}
+	w.connect("hq_completed", func(): hs["hq_completed"] = true)
+	w.connect("supply_inbound", func(eta): hs["inbound"] = eta)
+	w.connect("supply_delivered", func(f, a, fu): hs["delivered"] = [f, a, fu])
+	w.new_game(31337)
+	var cp: Vector2i = w.get_command_post_cell()
+	var st: Dictionary = w.get_state()
+	for k in STATE_KEYS_3C:
+		_check(st.has(k), "get_state() has %s" % k)
+	_check(st["hq"]["stage"] == 0 and st["helipads"] == 0, "hq start state %s" % st["hq"])
+	_check(st["supply"]["next"] == "10:00" and absf(st["supply"]["eta_hours"] - 2.0) < 0.01, "supply state %s" % st["supply"])
+	var locked: Dictionary = w.preview_hq(cp + Vector2i(-1, -1))
+	_check(not locked["valid"] and locked["reason"] == "ERR_NOT_RESEARCHED" and locked.get("requires", "") == "hq_bunker", "hq locked %s" % locked)
+	w.debug_complete_research("hq_bunker")
+	var anchor := Vector2i(-1, -1)
+	for dy in range(-2, 1):
+		for dx in range(-2, 1):
+			if anchor.x < 0 and w.preview_hq(cp + Vector2i(dx, dy))["valid"]:
+				anchor = cp + Vector2i(dx, dy)
+	_check(anchor.x >= 0, "a valid HQ anchor around the post")
+	_check(w.preview_hq(cp + Vector2i(3, 3))["reason"] == "ERR_HQ_MUST_COVER_POST", "hq must cover the post")
+	_check(w.preview_hq(anchor)["cells"].size() == 16, "hq preview lists 16 cells")
+	_check(w.upgrade_hq(anchor), "upgrade_hq")
+	st = w.get_state()
+	_check(st["hq"]["stage"] == 1 and st["hq"]["anchor"] == anchor, "hq building %s" % st["hq"])
+	var site := Vector2i(-1, -1)
+	for dy in 4:
+		for dx in 4:
+			var info: Dictionary = w.get_cell_info(anchor + Vector2i(dx, dy))
+			_check(info["structure"] == "command_post" and info["stage"] == 1, "hq footprint cell %s" % info)
+			if info["construction_site"] and site.x < 0:
+				site = anchor + Vector2i(dx, dy)
+	_check(site.x >= 0, "construction site cells")
+	# Supplies: a delivery right now, then the 10:00 one during construction.
+	w.debug_supply_now()
+	w.debug_advance(1.0)
+	_check(hs.has("delivered"), "debug_supply_now delivered %s" % hs)
+	for i in 8:
+		w.debug_advance(30.0)
+	st = w.get_state()
+	print("hq: %s supply %s helipads %d housing %s noise %s" % [st["hq"], st["supply"], st["helipads"], st["housing"], st["noise_sources"]])
+	_check(hs.has("inbound"), "supply_inbound at 09:30")
+	_check(st["hq"]["stage"] == 2 and hs.has("hq_completed"), "hq bunker completed %s" % st["hq"])
+	_check(st["helipads"] == 1 and st["survivors_max_housing"] == 8 and st["housing"]["post"] == 8, "bunker houses 8, helipad")
+	var bunker: Dictionary = w.get_cell_info(anchor)
+	_check(bunker["max_hp"] == 4000.0 and bunker["jobs"] == 4 and bunker["housing"] == 8, "bunker cell info %s" % bunker)
+	_check(w.get_command_post_cell() == anchor, "command post cell = bunker anchor")
+	_check(str(st["supply"]["landing"]) != "", "supply landing")
+	# Barracks.
+	w.debug_complete_research("barracks")
+	var bk := _find_free(w, "barracks", 0, anchor, 5)
+	_check(bk.x >= 0 and w.place("barracks", bk, 0), "place barracks at %s" % bk)
+	_check(w.get_state()["survivors_max_housing"] == 16 and w.get_cell_info(bk)["housing"] == 8, "barracks houses 8")
+	# Whole-wall upgrade: a ring with a gate, upgraded in one order, 10 % cheaper than per section.
+	w.debug_complete_research("wall_t3")
+	w.debug_add_materials(5000)
+	var x0 := anchor.x - 8
+	var y0 := anchor.y - 8
+	var x1 := anchor.x + 11
+	var y1 := anchor.y + 11
+	var built := 0
+	built += w.build_wall_line(Vector2i(x0, y0), Vector2i(x1, y0), 1)
+	built += w.build_wall_line(Vector2i(x1, y0), Vector2i(x1, y1), 1)
+	built += w.build_wall_line(Vector2i(x1, y1), Vector2i(x0, y1), 1)
+	built += w.build_wall_line(Vector2i(x0, y1), Vector2i(x0, y0), 1)
+	_check(built > 0, "ring for the loop upgrade (%d)" % built)
+	var start := Vector2i(x0 + 3, y0)
+	if w.get_cell_info(start)["structure"] == "wall":
+		# Two gates split the ring into two sections; the loop runs through both.
+		w.place("gate", Vector2i(x0 + 6, y0), 0)
+		w.place("gate", Vector2i(x1, y0 + 6), 0)
+		var loop: Dictionary = w.preview_upgrade_loop(start, 2)
+		var sec: Dictionary = w.preview_upgrade_section(start, 2)
+		print("loop upgrade: %d cells, cost %d (section: %d cells)" % [loop["cells"].size(), loop["cost"], sec["cells"].size()])
+		_check(loop["valid"] and loop["cells"].size() > sec["cells"].size(), "loop goes through the gate %s" % [loop["cells"].size()])
+		_check(loop["cost"] == ceili(loop["cells"].size() * 3 * 0.9), "loop 10 %% cheaper (%d)" % loop["cost"])
+		var m0: int = w.get_state()["materials"]
+		_check(w.upgrade_loop(start, 2) == loop["cells"].size(), "upgrade_loop ordered")
+		_check(w.get_state()["materials"] == m0 - loop["cost"] and w.get_state()["upgrading"] == loop["cells"].size(), "loop paid and queued")
+	# Bodies: an MG tower and walkers.
+	var mg := _find_free(w, "mg_nest", 0, anchor, 4)
+	if mg.x >= 0:
+		w.place("mg_nest", mg, 0)
+	w.debug_spawn_zombies(40, 25.0, 35.0)
+	for i in 30:
+		w.debug_advance(1.0)
+		if w.get_state()["bodies"] > 0:
+			break
+	st = w.get_state()
+	print("bodies: %d (killed %d)" % [st["bodies"], st["zombies_killed"]])
+	_check(st["zombies_killed"] == 0 or st["bodies"] > 0, "kills leave bodies")
 
 
 # First anchor (spiral out from `from`, at least `min_r` cells away) where `kind` can be placed.

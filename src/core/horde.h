@@ -21,6 +21,9 @@ struct Horde {
 	std::vector<uint32_t> look; // colour seed for rendering
 	std::vector<int32_t> free_slots;
 	int alive_count = 0;
+	// Slots killed since the owner last cleared this (Game turns them into bodies each substep; the
+	// slot keeps its position, heading and look until it is reused by a later spawn).
+	std::vector<int32_t> killed;
 
 	// Spatial hash (cell size = one grid cell), rebuilt each step with a counting sort.
 	int hash_w = 0, hash_h = 0;

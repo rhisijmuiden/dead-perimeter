@@ -44,6 +44,9 @@ KindInfo kind_info(Kind k) {
 		// Step 3b
 		case Kind::ResearchTent:
 			return { 40, 100.0f, "research_tent", 2, 2, 3, JobCat::Research };
+		// Step 3c
+		case Kind::Barracks:
+			return { 120, 400.0f, "barracks", 3, 2 };
 		default:
 			return { 0, 0.0f, "" };
 	}
@@ -146,6 +149,7 @@ bool blocks_movement(Kind k, const Structure &s) {
 		case Kind::Windmill:
 		case Kind::Battery:
 		case Kind::ResearchTent:
+		case Kind::Barracks:
 			return true;
 		default:
 			return false;
@@ -167,6 +171,7 @@ bool has_hp_cost(Kind k) {
 		case Kind::Windmill:
 		case Kind::Battery:
 		case Kind::ResearchTent:
+		case Kind::Barracks:
 			return true;
 		default:
 			return false;
@@ -228,7 +233,9 @@ void Game::new_game(uint64_t p_seed) {
 	wanderer_times_.clear();
 	horde_groups_.clear();
 	reset_research();
+	reset_hq();
 	place_command_post();
+	find_supply_entry();
 	reset_economy();
 	// A few wanderers for the rest of day 1.
 	const int n = rng_.range_i(2, 6);
@@ -290,7 +297,9 @@ void Game::place_command_post() {
 		}
 	}
 	cp_cell_ = best;
+	hq_post_cell_ = best;
 	const int idx = add_structure(Kind::CommandPost, best, 0);
+	cp_idx_ = idx;
 	Structure &s = structures[static_cast<size_t>(idx)];
 	s.w = 2;
 	s.h = 2;
@@ -819,7 +828,7 @@ void Game::rebuild_power_nodes() {
 			n.source_active = true;
 		} else if (s.kind == Kind::Pole) {
 			n.role = PowerRole::Pole;
-		} else if (s.kind == Kind::MgNest || s.kind == Kind::Gate || s.kind == Kind::WaterPump) {
+		} else if (s.kind == Kind::MgNest || s.kind == Kind::Gate || s.kind == Kind::WaterPump || s.kind == Kind::Barracks) {
 			n.role = PowerRole::Consumer;
 		} else {
 			continue;
@@ -869,6 +878,8 @@ void Game::update_power(float game_hours) {
 				return GATE_MOTOR_KW;
 			case Kind::WaterPump:
 				return s.jobs_filled > 0 ? WATER_PUMP_KW : 0.0f; // only draws while staffed
+			case Kind::Barracks:
+				return night ? BARRACKS_KW : 0.0f; // lights
 			default:
 				return 0.0f;
 		}
@@ -913,7 +924,7 @@ void Game::update_power(float game_hours) {
 	// Serve consumers.
 	float unmet = 0.0f;
 	for (Structure &s : structures) {
-		if (s.kind != Kind::MgNest && s.kind != Kind::Gate && s.kind != Kind::WaterPump) {
+		if (s.kind != Kind::MgNest && s.kind != Kind::Gate && s.kind != Kind::WaterPump && s.kind != Kind::Barracks) {
 			continue;
 		}
 		const float need = need_of(s);
@@ -1221,6 +1232,10 @@ void Game::update_horde(float dt) {
 		if ((s.kind == Kind::Generator && s.running) || (s.kind == Kind::MgNest && (s.mg.firing > 0.05f || (night && s.powered && s.jobs_filled > 0)))) {
 			attractors_.push_back(cell_center(s.x, s.y));
 		}
+	}
+	// Step 3c: the supply helicopter is loud; walkers near it jog towards it.
+	if (supply_.phase > 0) {
+		attractors_.push_back(Vec2{ supply_.x, supply_.y });
 	}
 
 	const size_t cap = horde.capacity();
@@ -1545,6 +1560,10 @@ void Game::step(float dt) {
 }
 
 void Game::substep(float dt) {
+	// Walkers killed since the last substep (turrets, tests) leave bodies; done before anything can
+	// spawn into their freed slots.
+	drain_kills();
+	update_bodies(dt);
 	const DayClock::Tick tick = clock.advance(dt);
 	const float game_hours = tick.game_minutes / 60.0f;
 	if (tick.dusk) {
@@ -1573,6 +1592,8 @@ void Game::substep(float dt) {
 	update_power(game_hours);
 	update_economy(dt, game_hours);
 	update_research(game_hours);
+	update_hq(game_hours);
+	update_supply(dt);
 
 	if (flow_hp_dirty_) {
 		flow_hp_timer_ += dt;
@@ -1632,18 +1653,26 @@ void Game::substep(float dt) {
 	} else if (ammo > 0) {
 		out_of_ammo_sent_ = false;
 	}
+	drain_kills(); // before anything outside the step can spawn into the freed slots
 
 	// Noise.
 	construction_ = std::max(0.0f, construction_ - dt / 15.0f);
+	// Same sum, in the same order, as over noise_sources(), without building the list every substep.
+	float gen, mg, wind, heli, build;
+	noise_parts(gen, mg, wind, heli, build);
 	float target = 0.0f;
-	for (const NoiseSourceInfo &n : noise_sources()) {
-		target += n.amount;
+	for (const float a : { gen, mg, wind, heli, build }) {
+		if (a > 0.0f) {
+			target += a;
+		}
 	}
 	noise.update(target, dt, game_hours);
 }
 
-std::vector<NoiseSourceInfo> Game::noise_sources() const {
-	float gen = 0.0f, mg = 0.0f, wind = 0.0f;
+void Game::noise_parts(float &gen, float &mg, float &wind, float &heli, float &build) const {
+	gen = mg = wind = 0.0f;
+	heli = supply_.phase > 0 ? NOISE_HELICOPTER : 0.0f;
+	build = construction_ > 0.0f && !clock.is_night() ? NOISE_CONSTRUCTION * construction_ : 0.0f;
 	for (const Structure &s : structures) {
 		if (s.kind == Kind::Generator && s.running) {
 			gen += NOISE_GENERATOR;
@@ -1653,6 +1682,11 @@ std::vector<NoiseSourceInfo> Game::noise_sources() const {
 			wind += NOISE_WINDMILL;
 		}
 	}
+}
+
+std::vector<NoiseSourceInfo> Game::noise_sources() const {
+	float gen, mg, wind, heli, build;
+	noise_parts(gen, mg, wind, heli, build);
 	std::vector<NoiseSourceInfo> out;
 	if (gen > 0.0f) {
 		out.push_back({ "generator", gen });
@@ -1663,8 +1697,11 @@ std::vector<NoiseSourceInfo> Game::noise_sources() const {
 	if (wind > 0.0f) {
 		out.push_back({ "windmill", wind });
 	}
-	if (construction_ > 0.0f && !clock.is_night()) {
-		out.push_back({ "construction", NOISE_CONSTRUCTION * construction_ });
+	if (heli > 0.0f) {
+		out.push_back({ "helicopter", heli });
+	}
+	if (build > 0.0f) {
+		out.push_back({ "construction", build });
 	}
 	return out;
 }

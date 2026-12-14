@@ -410,6 +410,7 @@ TEST_CASE("research: irrigation adds 25 % to fields, MG drill and fast traverse 
 	Game g;
 	g.new_game(42);
 	g.set_auto_repair(false);
+	g.complete_research_now("self_sufficiency"); // 3c: fields are locked at start
 	const CellPos f = free_spot(g, 3, 3, 6);
 	REQUIRE(g.place("field", f, 0));
 	run(g, 2.0f);

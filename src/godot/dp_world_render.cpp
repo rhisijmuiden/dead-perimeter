@@ -27,6 +27,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
 #include <utility>
 
 namespace godot {
@@ -719,6 +720,10 @@ void DPWorld::build_materials() {
 	m_lamp_glow_->set_feature(BaseMaterial3D::FEATURE_EMISSION, true);
 	m_lamp_glow_->set_emission(C_SODIUM);
 	m_lamp_glow_->set_emission_energy_multiplier(2.6f);
+	// Step 3c models: merged meshes with sRGB vertex colours (same palette as the flat materials).
+	m_model_ = make_mat(Color(1, 1, 1), 0.92f);
+	m_model_->set_flag(BaseMaterial3D::FLAG_ALBEDO_FROM_VERTEX_COLOR, true);
+	m_model_->set_flag(BaseMaterial3D::FLAG_SRGB_VERTEX_COLOR, true);
 }
 
 void DPWorld::build_static_world() {
@@ -786,6 +791,8 @@ void DPWorld::build_static_world() {
 	walk_prev_.clear();
 	walk_rate_.clear();
 	tracers_mm_.double_buffer = true;
+	build_bodies(); // step 3c models (end of file)
+	build_supply_heli();
 }
 
 void DPWorld::build_terrain_mesh() {
@@ -1357,6 +1364,7 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 	v.on_wall = s.on_wall;
 	v.rot = s.rotation;
 	v.tier = s.on_wall ? s.tier : 0;
+	v.stage = s.stage;
 	if (s.kind == dp::Kind::Wall || s.kind == dp::Kind::None) {
 		return v; // walls are batched
 	}
@@ -1855,26 +1863,12 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 			add_mesh(root, box(Vector3(0.12f, 0.08f, 0.04f), v.led_mat), Vector3(0.4f, 1.0f, 0.47f));
 			break;
 		}
-		case dp::Kind::CommandPost: {
-			add_mesh(root, box(Vector3(3.4f, 0.3f, 3.4f), m_concrete_), Vector3(0, 0.15f, 0));
-			add_mesh(root, box(Vector3(3.0f, 2.4f, 2.6f), m_olive_), Vector3(0, 1.5f, 0));
-			add_mesh(root, box(Vector3(3.3f, 0.15f, 2.9f), m_dark_metal_), Vector3(0, 2.78f, 0));
-			add_mesh(root, box(Vector3(0.9f, 1.8f, 0.06f), m_dark_metal_), Vector3(0.6f, 1.2f, 1.31f)); // door
-			add_mesh(root, cylinder(0.03f, 0.05f, 6.0f, m_dark_metal_, 6), Vector3(-1.2f, 5.8f, -1.0f)); // antenna
-			// Sandbags at the corners.
-			for (int i = 0; i < 4; ++i) {
-				const float sx = (i & 1) ? 1.55f : -1.55f, sz = (i & 2) ? 1.55f : -1.55f;
-				add_mesh(root, box(Vector3(0.8f, 0.5f, 0.4f), m_sandbag_), Vector3(sx, 0.55f, sz), Vector3(0, (i & 1) ? 0.7f : -0.7f, 0));
-			}
-			v.lamp = memnew(OmniLight3D);
-			v.lamp->set_color(C_SODIUM);
-			v.lamp->set_param(Light3D::PARAM_RANGE, 26.0f);
-			v.lamp->set_param(Light3D::PARAM_ENERGY, 2.6f);
-			v.lamp->set_position(Vector3(0, 3.6f, 1.6f));
-			v.lamp->set_visible(false);
-			root->add_child(v.lamp);
+		case dp::Kind::CommandPost:
+			make_command_post_visual(v, root, s); // stage-aware (3c), end of file
 			break;
-		}
+		case dp::Kind::Barracks:
+			make_barracks_visual(v, root, s);
+			break;
 		default:
 			break;
 	}
@@ -1892,7 +1886,8 @@ void DPWorld::rebuild_structure_visuals() {
 	for (size_t i = 0; i < n; ++i) {
 		const dp::Structure &s = game_.structures[i];
 		StructVisual &v = visuals_[i];
-		if (v.kind == s.kind && v.x == s.x && v.y == s.y && v.on_wall == s.on_wall && v.rot == s.rotation && v.tier == (s.on_wall ? s.tier : 0)) {
+		if (v.kind == s.kind && v.x == s.x && v.y == s.y && v.on_wall == s.on_wall && v.rot == s.rotation && v.tier == (s.on_wall ? s.tier : 0) &&
+				v.stage == s.stage) {
 			continue;
 		}
 		if (v.root) {
@@ -1948,12 +1943,13 @@ void DPWorld::sync_visuals(float real_dt) {
 	update_zombies(real_dt);
 	update_survivors(real_dt);
 	update_tracers(real_dt);
+	update_supply_heli(real_dt);
+	update_bodies();
 	update_lighting();
 	stat_sync_usec_ = Time::get_singleton()->get_ticks_usec() - t0;
 }
 
 void DPWorld::update_structures(float real_dt) {
-	(void)real_dt;
 	const bool night = game_.clock.is_night();
 	bool any_running = false;
 	for (const dp::Structure &s : game_.structures) {
@@ -2079,10 +2075,17 @@ void DPWorld::update_structures(float real_dt) {
 				break;
 			}
 			case dp::Kind::CommandPost:
-				if (v.lamp->is_visible() != night) {
-					v.lamp->set_visible(night);
-				}
+				update_hq_visual(v, s, real_dt, night);
 				break;
+			case dp::Kind::Barracks: {
+				// Windows lit at night when the barracks has power (it draws 2 kW for its lights).
+				const bool lit = night && s.powered;
+				if (v.glow && v.glow->is_visible() != lit) {
+					v.glow->set_visible(lit);
+				}
+				update_damage(v, s);
+				break;
+			}
 			default:
 				break;
 		}
@@ -2260,7 +2263,1362 @@ void DPWorld::update_lighting() {
 	if (m_survivor_.is_valid()) {
 		m_survivor_->set_shader_parameter("night", 1.0f - f);
 	}
+	if (m_body_.is_valid()) {
+		m_body_->set_shader_parameter("night", 1.0f - f);
+	}
 	env_->set_fog_light_color(sky);
+}
+
+// ---------------------------------------------------------------- step 3c models
+// HQ bunker (and its construction site), barracks, supply helicopter, bodies and blood decals.
+// Buildings are merged vertex-coloured meshes (one draw call for the body, one for the night glow),
+// bodies and decals are two MultiMeshes with their own small shaders.
+
+namespace {
+
+// Lying walker: the walker mesh posed flat in the vertex shader. Same colour data as the walker
+// (instance colour = clothes, skin from the seed), so a body matches the walker it was.
+// INSTANCE_CUSTOM = (pose 0..1, sink 0..1, seed 0..1, unused): only 0..1 values (half floats
+// in the Compatibility renderer). The pose hash spreads arms and legs and turns the head.
+const char *BODY_SHADER = R"(
+shader_type spatial;
+render_mode cull_back, specular_schlick_ggx;
+uniform float night = 0.0;
+uniform vec3 night_tint : source_color = vec3(0.56, 0.63, 0.72);
+varying vec3 v_col;
+
+mat3 rot_x(float a) { float c = cos(a), s = sin(a); return mat3(vec3(1.0, 0.0, 0.0), vec3(0.0, c, s), vec3(0.0, -s, c)); }
+mat3 rot_y(float a) { float c = cos(a), s = sin(a); return mat3(vec3(c, 0.0, -s), vec3(0.0, 1.0, 0.0), vec3(s, 0.0, c)); }
+mat3 rot_z(float a) { float c = cos(a), s = sin(a); return mat3(vec3(c, s, 0.0), vec3(-s, c, 0.0), vec3(0.0, 0.0, 1.0)); }
+
+void vertex() {
+	float pose = INSTANCE_CUSTOM.x;
+	float sink = INSTANCE_CUSTOM.y;
+	float seed = INSTANCE_CUSTOM.z;
+	float h1 = fract(pose * 7.31 + 0.13), h2 = fract(pose * 13.7 + 0.71);
+	float h3 = fract(pose * 29.3 + 0.37), h4 = fract(pose * 51.9 + 0.53);
+	float part = UV.x;
+	vec3 v = VERTEX;
+	vec3 n = NORMAL;
+	if (part > 0.5 && part < 2.5) {
+		// Legs splayed sideways about the hip, a little scissored.
+		float side = part < 1.5 ? -1.0 : 1.0;
+		mat3 r = rot_z(side * mix(0.04, 0.42, side < 0.0 ? h1 : h2)) * rot_x(side * (h3 - 0.5) * 0.18);
+		vec3 hip = vec3(side * 0.11, 0.9, 0.0);
+		v = hip + r * (v - hip);
+		n = r * n;
+	} else if (part > 2.5) {
+		// Arms flat in the body plane: first down along the side, then swung out (0.15 .. 2.9 rad,
+		// i.e. from along the body to above the head).
+		float side = part < 3.5 ? -1.0 : 1.0;
+		float t = side < 0.0 ? h2 : h4;
+		mat3 r = rot_z(side * mix(0.15, 2.9, t)) * rot_x(-1.33);
+		vec3 sh = vec3(side * 0.25, 1.42, -0.08);
+		v = sh + r * (v - sh);
+		n = r * n;
+	} else if (UV.y > 0.5) {
+		// Head turned to one side.
+		mat3 r = rot_y((h1 - 0.5) * 2.4);
+		vec3 nk = vec3(0.0, 1.5, -0.2);
+		v = nk + r * (v - nk);
+		n = r * n;
+	}
+	if (part < 0.5 || part > 2.5) {
+		// Straighten the walker's hunch so the upper body lies flat.
+		mat3 r = rot_x(0.30 + (h3 - 0.5) * 0.25);
+		vec3 hp = vec3(0.0, 0.95, 0.0);
+		v = hp + r * (v - hp);
+		n = r * n;
+	}
+	VERTEX = v;
+	NORMAL = n;
+	vec3 skin = mix(vec3(0.42, 0.46, 0.36), vec3(0.58, 0.57, 0.52), fract(seed * 7.13));
+	vec3 col = mix(COLOR.rgb, skin, UV.y);
+	// Some shirts soaked dark at the chest; everything darkens as it sinks.
+	float stain = step(0.5, h4) * step(part, 0.5) * (1.0 - UV.y) * step(1.08, VERTEX.y + 0.0) * 0.55;
+	col = mix(col, vec3(0.22, 0.05, 0.04), stain);
+	v_col = col * (0.82 - 0.3 * sink);
+}
+
+void fragment() {
+	ALBEDO = v_col;
+	ROUGHNESS = 0.9;
+	RIM = 0.4;
+	RIM_TINT = 0.3;
+	EMISSION = night_tint * night * 0.07;
+}
+)";
+
+// Blood decal: a procedural splat on a flat quad (irregular lobed edge, a few droplets), wet red
+// drying to brown as it fades. COLOR = (shape seed, unused, unused, life 1..0). The quad follows
+// the terrain normal (update_bodies) and is pulled a little towards the camera in clip space,
+// so it never z-fights with the ground on slopes.
+const char *BLOOD_SHADER = R"(
+shader_type spatial;
+render_mode blend_mix, depth_draw_never, cull_disabled, specular_schlick_ggx;
+varying float v_seed;
+varying float v_life;
+
+void vertex() {
+	v_seed = COLOR.r;
+	v_life = COLOR.a;
+	vec4 vp = MODELVIEW_MATRIX * vec4(VERTEX, 1.0);
+	vp.z += 0.08;
+	POSITION = PROJECTION_MATRIX * vp;
+}
+
+void fragment() {
+	vec2 p = UV * 2.0 - 1.0;
+	float r = length(p);
+	float a = atan(p.y, p.x);
+	float s = v_seed * 40.0;
+	float edge = 0.6 + 0.11 * sin(a * 3.0 + s) + 0.07 * sin(a * 5.0 + s * 1.7) + 0.05 * sin(a * 9.0 + s * 2.3);
+	float m = 1.0 - smoothstep(edge - 0.05, edge, r);
+	for (int i = 0; i < 4; i++) {
+		float fi = float(i);
+		vec2 c = vec2(cos(s + fi * 2.1), sin(s * 1.3 + fi * 2.1)) * (0.7 + 0.2 * fract(s * 0.37 + fi * 0.61));
+		float rr = 0.05 + 0.07 * fract(s * 0.71 + fi * 0.29);
+		m = max(m, 1.0 - smoothstep(rr - 0.03, rr, length(p - c)));
+	}
+	float age = 1.0 - v_life;
+	float core = 1.0 - smoothstep(0.0, edge, r);
+	vec3 wet = vec3(0.26, 0.025, 0.02);
+	vec3 dry = vec3(0.13, 0.045, 0.03);
+	ALBEDO = mix(mix(wet, dry, clamp(age * 1.8, 0.0, 1.0)), vec3(0.09, 0.01, 0.01), core * 0.6);
+	ROUGHNESS = mix(0.3, 0.95, clamp(age * 2.5, 0.0, 1.0));
+	ALPHA = m * min(1.0, v_life * 1.4) * 0.92;
+}
+)";
+
+// Row-major 3x4 transform from a basis and an origin (MultiMesh buffer layout).
+void put_basis(float *p, const Basis &b, const Vector3 &o) {
+	for (int r = 0; r < 3; ++r) {
+		p[r * 4 + 0] = b.rows[r][0];
+		p[r * 4 + 1] = b.rows[r][1];
+		p[r * 4 + 2] = b.rows[r][2];
+		p[r * 4 + 3] = o[r];
+	}
+}
+
+// Walker clothes colour from its look seed (same as update_zombies, so a body matches its walker).
+Color walker_clothes(uint32_t look) {
+	static const uint32_t CLOTHES[6] = { 0x4E4A3E, 0x3C4148, 0x5A4636, 0x46503C, 0x5E5A52, 0x3A3030 };
+	const float shade = 0.75f + 0.45f * hash01(look);
+	const Color c = hex(CLOTHES[look % 6]);
+	return Color(c.r * shade, c.g * shade, c.b * shade, 1.0f);
+}
+
+constexpr float BUNKER_HEIGHT = 4.0f; // helipad surface above the bunker's ground (core: "~4 m")
+constexpr float BUNKER_HALF = 3.45f; // concrete block half size (berm runs out to the footprint edge)
+constexpr float BUNKER_WALL_TOP = 3.7f;
+
+// Palette (house style: muted military, concrete greys, sodium accents).
+const Color K_CONCRETE = hex(0x7C7A72);
+const Color K_CONCRETE_LT = hex(0x8E8C84);
+const Color K_CONCRETE_DK = hex(0x5E5C56);
+const Color K_SLIT = hex(0x111416);
+const Color K_STEEL = hex(0x343835);
+const Color K_DARK = hex(0x232523);
+const Color K_BERM = hex(0x5E5538); // packed earth, browner than the grass
+const Color K_BAG[3] = { hex(0x7A6E52), hex(0x86795A), hex(0x6B6148) };
+const Color K_PAD = hex(0x3C3F40);
+const Color K_MARK = hex(0xD9D5C8);
+const Color K_OLIVE = hex(0x4E5536);
+const Color K_OLIVE_DK = hex(0x3D4329);
+const Color K_TIN = hex(0x66706F);
+const Color K_TIMBER = hex(0x4A3A2A);
+const Color K_PLY = hex(0x9A7A4E);
+const Color K_TUBE = hex(0x949891);
+const Color K_CRANE = hex(0xE0A62E);
+const Color K_SOIL = hex(0x4A3C2A);
+const Color K_GLASS = hex(0x26323A);
+const Color K_HELI = hex(0x515A3A);
+const Color K_HELI_DK = hex(0x3C4330);
+const Color K_SOOT = hex(0x1C1B19);
+
+Color vary(const Color &c, uint32_t h, float amt) {
+	const float k = 1.0f + (hash01(h) - 0.5f) * 2.0f * amt;
+	return Color(c.r * k, c.g * k, c.b * k, c.a);
+}
+
+// Axis-aligned box from its min / max corners.
+void abox(MeshBuilder &mb, const Vector3 &lo, const Vector3 &hi, const Color &c, bool bottom = false) {
+	const Vector3 h = (hi - lo) * 0.5f;
+	mb.block(Vector3(lo.x + h.x, lo.y, lo.z + h.z), Vector2(h.x, h.z), Vector2(h.x, h.z), hi.y - lo.y, Vector3(), c, Vector2(), !bottom);
+}
+
+// Box turned about Y around its bottom centre, optionally tapered (top half sizes).
+void ybox(MeshBuilder &mb, const Vector3 &b, const Vector2 &lo, const Vector2 &hi, float h, float yaw, const Color &col) {
+	const float cs = std::cos(yaw), sn = std::sin(yaw);
+	auto P = [&](float x, float y, float z) { return b + Vector3(x * cs + z * sn, y, -x * sn + z * cs); };
+	const Vector3 k[8] = { P(-lo.x, 0, -lo.y), P(lo.x, 0, -lo.y), P(lo.x, 0, lo.y), P(-lo.x, 0, lo.y),
+		P(-hi.x, h, -hi.y), P(hi.x, h, -hi.y), P(hi.x, h, hi.y), P(-hi.x, h, hi.y) };
+	mb.hex(k, col, Vector2(), true);
+}
+
+void tube(MeshBuilder &mb, const Vector3 &a, const Vector3 &b, float r, const Color &c) { mb.limb(a, b, r, r, c, Vector2()); }
+
+// Flat polygon facing `up` (triangle fan around c).
+void disc(MeshBuilder &mb, const Vector3 &c, float r, int n, const Color &col, float rot = 0.0f) {
+	for (int i = 0; i < n; ++i) {
+		const float a0 = rot + 2.0f * dp::PI * i / n, a1 = rot + 2.0f * dp::PI * (i + 1) / n;
+		mb.tri(c, c + Vector3(std::cos(a0) * r, 0, std::sin(a0) * r), c + Vector3(std::cos(a1) * r, 0, std::sin(a1) * r), c - Vector3(0, 1, 0), col, Vector2());
+	}
+}
+
+// Flat annulus facing up.
+void ring(MeshBuilder &mb, const Vector3 &c, float r0, float r1, int n, const Color &col) {
+	for (int i = 0; i < n; ++i) {
+		const float a0 = 2.0f * dp::PI * i / n, a1 = 2.0f * dp::PI * (i + 1) / n;
+		const Vector3 d0(std::cos(a0), 0, std::sin(a0)), d1(std::cos(a1), 0, std::sin(a1));
+		mb.quad(c + d0 * r0, c + d0 * r1, c + d1 * r1, c + d1 * r0, c - Vector3(0, 1, 0), col, Vector2());
+	}
+}
+
+// Short vertical prism (pad): top disc plus sides.
+void prism(MeshBuilder &mb, const Vector3 &b, float r, float h, int n, const Color &top, const Color &side) {
+	disc(mb, b + Vector3(0, h, 0), r, n, top);
+	for (int i = 0; i < n; ++i) {
+		const float a0 = 2.0f * dp::PI * i / n, a1 = 2.0f * dp::PI * (i + 1) / n;
+		const Vector3 d0(std::cos(a0) * r, 0, std::sin(a0) * r), d1(std::cos(a1) * r, 0, std::sin(a1) * r);
+		mb.quad(b + d0, b + d1, b + d1 + Vector3(0, h, 0), b + d0 + Vector3(0, h, 0), b + Vector3(0, h * 0.5f, 0), side, Vector2());
+	}
+}
+
+// Irregular flat patch on a vertical wall face (soot, breach): centre c on the face, outward
+// normal nrm (horizontal), radius r.
+void wall_patch(MeshBuilder &mb, const Vector3 &c, const Vector3 &nrm, float rx, float ry, uint32_t seed, const Color &col) {
+	const Vector3 side = Vector3(0, 1, 0).cross(nrm).normalized();
+	const int n = 9;
+	for (int i = 0; i < n; ++i) {
+		const float a0 = 2.0f * dp::PI * i / n, a1 = 2.0f * dp::PI * (i + 1) / n;
+		const float k0 = 0.7f + 0.5f * hash01(seed + static_cast<uint32_t>(i)), k1 = 0.7f + 0.5f * hash01(seed + static_cast<uint32_t>((i + 1) % n));
+		const Vector3 p0 = c + side * (std::cos(a0) * rx * k0) + Vector3(0, std::sin(a0) * ry * k0, 0);
+		const Vector3 p1 = c + side * (std::cos(a1) * rx * k1) + Vector3(0, std::sin(a1) * ry * k1, 0);
+		mb.tri(c, p0, p1, c - nrm, col, Vector2());
+	}
+}
+
+// One sandbag: a pillow (tapered box) turned by yaw.
+void sandbag(MeshBuilder &mb, const Vector3 &b, float yaw, uint32_t h) {
+	ybox(mb, b, Vector2(0.29f, 0.17f), Vector2(0.25f, 0.13f), 0.17f, yaw, vary(K_BAG[h % 3], h * 7u + 1u, 0.06f));
+}
+
+// A sandbag wall from a to b (ground level), `rows` high, bricked (alternate rows offset).
+void sandbag_wall(MeshBuilder &mb, const Vector3 &a, const Vector3 &b, int rows, uint32_t seed) {
+	const Vector3 d = b - a;
+	const float len = d.length();
+	const float yaw = std::atan2(-d.z, d.x);
+	const int n = std::max(1, static_cast<int>(std::round(len / 0.56f)));
+	for (int r = 0; r < rows; ++r) {
+		const float off = (r & 1) ? 0.5f : 0.0f;
+		for (int i = 0; i < n; ++i) {
+			const float t = (static_cast<float>(i) + 0.5f + off * ((i == n - 1) ? 0.0f : 1.0f) - (r & 1 ? 0.25f : 0.0f)) / n;
+			const Vector3 p = a + d * std::clamp(t, 0.03f, 0.97f) + Vector3(0, r * 0.165f, 0);
+			sandbag(mb, p, yaw + (hash01(seed + static_cast<uint32_t>(r * 31 + i)) - 0.5f) * 0.12f, seed + static_cast<uint32_t>(r * 17 + i));
+		}
+	}
+}
+
+// Rubble chunks scattered in a band around a rectangle (hx, hz) at ground level.
+void rubble_ring(MeshBuilder &mb, float hx, float hz, int count, float size, uint32_t seed, const Color &col) {
+	for (int i = 0; i < count; ++i) {
+		const uint32_t h = seed + static_cast<uint32_t>(i) * 977u;
+		const int side = static_cast<int>(hash01(h) * 4.0f) & 3;
+		const float t = hash01(h + 1u) * 2.0f - 1.0f;
+		const float out = 0.15f + 0.6f * hash01(h + 2u);
+		Vector3 p = side == 0 ? Vector3(t * hx, 0, hz + out) : side == 1 ? Vector3(t * hx, 0, -hz - out) : side == 2 ? Vector3(hx + out, 0, t * hz) : Vector3(-hx - out, 0, t * hz);
+		const float s = size * (0.5f + hash01(h + 3u));
+		ybox(mb, p + Vector3(0, -0.05f, 0), Vector2(s, s * 0.8f), Vector2(s * 0.6f, s * 0.5f), s * 0.9f, hash01(h + 4u) * 3.0f, vary(col, h + 5u, 0.12f));
+	}
+}
+
+// Lattice between two parallel rails a0->a1 and b0->b1: zigzag diagonals, `n` bays.
+void lattice(MeshBuilder &mb, const Vector3 &a0, const Vector3 &a1, const Vector3 &b0, const Vector3 &b1, int n, float r, const Color &c) {
+	for (int i = 0; i < n; ++i) {
+		const float t0 = static_cast<float>(i) / n, t1 = static_cast<float>(i + 1) / n;
+		const Vector3 p = a0.lerp(a1, t0), q = b0.lerp(b1, t1);
+		const Vector3 p2 = b0.lerp(b1, t0), q2 = a0.lerp(a1, t1);
+		tube(mb, (i & 1) ? p2 : p, (i & 1) ? q2 : q, r, c);
+	}
+}
+
+// The 2x2 command post body (step 2 look), centred on `parent`.
+void post_body(Node3D *parent, const Ref<Material> &concrete, const Ref<Material> &olive, const Ref<Material> &metal, const Ref<Material> &bags) {
+	add_mesh(parent, box(Vector3(3.4f, 0.3f, 3.4f), concrete), Vector3(0, 0.15f, 0));
+	add_mesh(parent, box(Vector3(3.0f, 2.4f, 2.6f), olive), Vector3(0, 1.5f, 0));
+	add_mesh(parent, box(Vector3(3.3f, 0.15f, 2.9f), metal), Vector3(0, 2.78f, 0));
+	add_mesh(parent, box(Vector3(0.9f, 1.8f, 0.06f), metal), Vector3(0.6f, 1.2f, 1.31f)); // door
+	add_mesh(parent, cylinder(0.03f, 0.05f, 6.0f, metal, 6), Vector3(-1.2f, 5.8f, -1.0f)); // antenna
+	for (int i = 0; i < 4; ++i) { // sandbags at the corners
+		const float sx = (i & 1) ? 1.55f : -1.55f, sz = (i & 2) ? 1.55f : -1.55f;
+		add_mesh(parent, box(Vector3(0.8f, 0.5f, 0.4f), bags), Vector3(sx, 0.55f, sz), Vector3(0, (i & 1) ? 0.7f : -0.7f, 0));
+	}
+}
+
+// ---- HQ bunker (stage 2), centred on the 4x4 footprint, ground at y = 0.
+void build_bunker(MeshBuilder &mb, MeshBuilder &glow, MeshBuilder &red) {
+	const float H = BUNKER_HALF, T = BUNKER_WALL_TOP;
+	// Block (down into the ground for slopes), lighter roof cap with a drip edge, low parapet.
+	abox(mb, Vector3(-H, -0.8f, -H), Vector3(H, T, H), K_CONCRETE);
+	abox(mb, Vector3(-H - 0.08f, T, -H - 0.08f), Vector3(H + 0.08f, T + 0.15f, H + 0.08f), K_CONCRETE_LT);
+	const float pt = T + 0.15f, ph = 0.32f, pw = 0.22f;
+	abox(mb, Vector3(-H - 0.08f, pt, -H - 0.08f), Vector3(H + 0.08f, pt + ph, -H - 0.08f + pw), K_CONCRETE_LT);
+	abox(mb, Vector3(-H - 0.08f, pt, H + 0.08f - pw), Vector3(H + 0.08f, pt + ph, H + 0.08f), K_CONCRETE_LT);
+	abox(mb, Vector3(-H - 0.08f, pt, -H - 0.08f + pw), Vector3(-H - 0.08f + pw, pt + ph, H + 0.08f - pw), K_CONCRETE_LT);
+	abox(mb, Vector3(H + 0.08f - pw, pt, -H - 0.08f + pw), Vector3(H + 0.08f, pt + ph, H + 0.08f - pw), K_CONCRETE_LT);
+	// Formwork joints: two slightly darker bands around the block.
+	for (float y : { 1.55f, 2.85f }) {
+		abox(mb, Vector3(-H - 0.01f, y, -H - 0.01f), Vector3(H + 0.01f, y + 0.05f, H + 0.01f), K_CONCRETE_DK);
+	}
+	// Earth berm on all four sides up to ~1.1 m (split for the entrance on the south side).
+	const float bo = 4.05f, bt = 1.1f, bb = -0.4f;
+	auto berm = [&](const Vector3 &o0, const Vector3 &o1, const Vector3 &i0, const Vector3 &i1) {
+		// Sloped top face plus the outer lip; the inner side is hidden in the wall.
+		mb.quad(o0, o1, i1, i0, Vector3((o0.x + i1.x) * 0.5f, -5.0f, (o0.z + i1.z) * 0.5f), K_BERM, Vector2());
+	};
+	const float y0 = bb;
+	berm(Vector3(-bo, y0, -bo), Vector3(bo, y0, -bo), Vector3(-H, bt, -H), Vector3(H, bt, -H)); // north
+	berm(Vector3(bo, y0, -bo), Vector3(bo, y0, bo), Vector3(H, bt, -H), Vector3(H, bt, H)); // east
+	berm(Vector3(-bo, y0, bo), Vector3(-bo, y0, -bo), Vector3(-H, bt, H), Vector3(-H, bt, -H)); // west
+	const float ex = 1.35f; // portal half width
+	berm(Vector3(bo, y0, bo), Vector3(ex, y0, bo), Vector3(H, bt, H), Vector3(ex, bt, H)); // south, east part
+	berm(Vector3(-ex, y0, bo), Vector3(-bo, y0, bo), Vector3(-ex, bt, H), Vector3(-H, bt, H)); // south, west part
+	// Entrance portal on the south side: concrete frame, recessed steel door, lintel, lamp.
+	abox(mb, Vector3(-ex, -0.3f, H - 0.2f), Vector3(ex, 2.85f, 4.0f), K_CONCRETE);
+	abox(mb, Vector3(-ex - 0.15f, 2.7f, H), Vector3(ex + 0.15f, 2.95f, 4.3f), K_CONCRETE_LT); // visor
+	abox(mb, Vector3(-0.65f, 0.0f, 4.0f), Vector3(0.65f, 2.15f, 4.03f), K_STEEL);
+	abox(mb, Vector3(-0.66f, 2.15f, 4.0f), Vector3(0.66f, 2.25f, 4.05f), K_DARK);
+	abox(mb, Vector3(0.38f, 1.0f, 4.03f), Vector3(0.48f, 1.12f, 4.08f), K_DARK); // handle
+	abox(mb, Vector3(-0.18f, 2.45f, 4.0f), Vector3(0.18f, 2.62f, 4.22f), K_DARK); // lamp housing
+	abox(glow, Vector3(-0.14f, 2.42f, 4.05f), Vector3(0.14f, 2.45f, 4.2f), Color(1, 1, 1));
+	// Sandbagged entrance: two L-shaped walls in front of the door (a chicane), three rows.
+	sandbag_wall(mb, Vector3(-2.8f, 0.0f, 4.35f), Vector3(-1.05f, 0.0f, 4.35f), 3, 101u);
+	sandbag_wall(mb, Vector3(1.05f, 0.0f, 4.35f), Vector3(2.8f, 0.0f, 4.35f), 3, 211u);
+	sandbag_wall(mb, Vector3(-2.95f, 0.0f, 4.35f), Vector3(-2.95f, 0.0f, 3.95f), 3, 307u);
+	sandbag_wall(mb, Vector3(2.95f, 0.0f, 4.35f), Vector3(2.95f, 0.0f, 3.95f), 3, 401u);
+	// Slit windows with concrete visors: dark slit by day, warm glow at night.
+	struct Slit {
+		Vector3 c, n;
+	};
+	std::vector<Slit> slits;
+	for (float t : { -1.7f, 1.7f }) {
+		slits.push_back({ Vector3(t, 2.45f, -H), Vector3(0, 0, -1) });
+		slits.push_back({ Vector3(H, 2.45f, t), Vector3(1, 0, 0) });
+		slits.push_back({ Vector3(-H, 2.45f, t), Vector3(-1, 0, 0) });
+	}
+	for (float t : { -2.4f, 2.4f }) {
+		slits.push_back({ Vector3(t, 2.45f, H), Vector3(0, 0, 1) });
+	}
+	for (const Slit &s : slits) {
+		const Vector3 side = Vector3(0, 1, 0).cross(s.n).normalized();
+		auto span_box = [&](MeshBuilder &m, const Vector3 &c, float half_w, float h0, float h1, float d0, float d1, const Color &col) {
+			const Vector3 a = c - side * half_w + s.n * d0 + Vector3(0, h0, 0);
+			const Vector3 b = c + side * half_w + s.n * d1 + Vector3(0, h1, 0);
+			abox(m, Vector3(std::min(a.x, b.x), a.y, std::min(a.z, b.z)), Vector3(std::max(a.x, b.x), b.y, std::max(a.z, b.z)), col);
+		};
+		// Flush frame (no overhanging visor: from the camera's pitch it hid the slit).
+		span_box(mb, s.c, 0.72f, -0.2f, 0.2f, -0.02f, 0.04f, K_CONCRETE_LT);
+		span_box(mb, s.c, 0.6f, -0.12f, 0.12f, -0.02f, 0.05f, K_SLIT);
+		span_box(glow, s.c, 0.55f, -0.08f, 0.08f, 0.0f, 0.056f, Color(1, 1, 1));
+	}
+	// Roof helipad: raised dark pad, white ring and H, eight edge lights.
+	const float rt = T + 0.15f;
+	prism(mb, Vector3(0, rt, 0), 3.05f, BUNKER_HEIGHT - rt, 24, K_PAD, K_CONCRETE_DK);
+	const Vector3 top(0, BUNKER_HEIGHT + 0.004f, 0);
+	ring(mb, top, 2.55f, 2.78f, 32, K_MARK);
+	abox(mb, top + Vector3(-0.85f, 0, -1.05f), top + Vector3(-0.5f, 0.006f, 1.05f), K_MARK);
+	abox(mb, top + Vector3(0.5f, 0, -1.05f), top + Vector3(0.85f, 0.006f, 1.05f), K_MARK);
+	abox(mb, top + Vector3(-0.5f, 0, -0.17f), top + Vector3(0.5f, 0.006f, 0.17f), K_MARK);
+	for (int i = 0; i < 8; ++i) {
+		const float a = dp::PI * 0.125f + i * dp::PI * 0.25f;
+		const Vector3 p(std::cos(a) * 2.92f, BUNKER_HEIGHT, std::sin(a) * 2.92f);
+		abox(mb, p + Vector3(-0.11f, 0, -0.11f), p + Vector3(0.11f, 0.07f, 0.11f), K_DARK);
+		abox(glow, p + Vector3(-0.09f, 0.07f, -0.09f), p + Vector3(0.09f, 0.12f, 0.09f), Color(1, 1, 1));
+	}
+	// Roof hatch (south-west corner), vents (south-east), dish (north-east).
+	abox(mb, Vector3(-3.05f, rt, 2.2f), Vector3(-2.2f, rt + 0.45f, 3.05f), K_CONCRETE_DK);
+	abox(mb, Vector3(-2.98f, rt + 0.45f, 2.27f), Vector3(-2.27f, rt + 0.5f, 2.98f), K_STEEL);
+	// Louvred vent box (south-east corner).
+	abox(mb, Vector3(2.35f, rt, 2.45f), Vector3(3.1f, rt + 0.38f, 3.05f), K_CONCRETE_DK);
+	abox(mb, Vector3(2.4f, rt + 0.38f, 2.5f), Vector3(3.05f, rt + 0.44f, 3.0f), K_STEEL);
+	for (int i = 0; i < 3; ++i) {
+		abox(mb, Vector3(2.45f + i * 0.2f, rt + 0.1f, 2.43f), Vector3(2.57f + i * 0.2f, rt + 0.3f, 2.45f), K_DARK);
+	}
+	{
+		const Vector3 b(2.65f, rt, -2.65f);
+		abox(mb, b + Vector3(-0.35f, 0, -0.35f), b + Vector3(0.35f, 0.25f, 0.35f), K_CONCRETE_DK);
+		tube(mb, b + Vector3(0, 0.25f, 0), b + Vector3(0, 0.95f, 0), 0.07f, K_STEEL);
+		// Dish aimed up and to the south-west.
+		const Vector3 c = b + Vector3(0, 1.15f, 0);
+		const Vector3 ax = Vector3(-0.55f, 0.75f, 0.45f).normalized();
+		const Vector3 u = ax.cross(Vector3(0, 1, 0)).normalized(), w = ax.cross(u).normalized();
+		const int n = 12;
+		const float r = 0.62f;
+		const Vector3 front = c - ax * 0.12f, back = c - ax * 0.3f;
+		for (int i = 0; i < n; ++i) {
+			const float a0 = 2.0f * dp::PI * i / n, a1 = 2.0f * dp::PI * (i + 1) / n;
+			const Vector3 p0 = c + (u * std::cos(a0) + w * std::sin(a0)) * r, p1 = c + (u * std::cos(a1) + w * std::sin(a1)) * r;
+			mb.tri(front, p0, p1, c - ax * 2.0f, K_MARK, Vector2()); // concave face, light
+			mb.tri(back, p0, p1, c + ax * 2.0f, K_CONCRETE_DK, Vector2()); // back shell
+		}
+		tube(mb, front, c + ax * 0.55f, 0.025f, K_DARK);
+		abox(mb, c + ax * 0.55f - Vector3(0.06f, 0.06f, 0.06f), c + ax * 0.55f + Vector3(0.06f, 0.06f, 0.06f), K_DARK);
+	}
+	// Antenna mast on the ground at the north-west corner, braced to the wall: a triangular
+	// lattice (well outside the rotor disc over the pad) with a whip on top and a red light.
+	// The helicopter sits down with its 9 m tail pointing south-east, away from it (core
+	// Game::supply_landing, SupplyFlight::landing_yaw): keep the two in step if the mast moves.
+	{
+		const Vector3 b(-3.85f, -0.3f, -3.85f);
+		abox(mb, b + Vector3(-0.35f, 0, -0.35f), b + Vector3(0.35f, 0.6f, 0.35f), K_CONCRETE_DK);
+		const float mh = 9.5f, mr = 0.2f;
+		Vector3 leg[3];
+		for (int i = 0; i < 3; ++i) {
+			const float a = 2.0f * dp::PI * i / 3.0f + 0.4f;
+			leg[i] = Vector3(std::cos(a) * mr, 0, std::sin(a) * mr);
+			tube(mb, b + leg[i] + Vector3(0, 0.6f, 0), b + leg[i] * 0.6f + Vector3(0, mh, 0), 0.028f, K_TUBE);
+		}
+		for (int i = 0; i < 3; ++i) {
+			const int j = (i + 1) % 3;
+			lattice(mb, b + leg[i] + Vector3(0, 0.6f, 0), b + leg[i] * 0.6f + Vector3(0, mh, 0), b + leg[j] + Vector3(0, 0.6f, 0), b + leg[j] * 0.6f + Vector3(0, mh, 0), 9, 0.014f, K_TUBE);
+		}
+		for (float y : { 2.2f, 3.4f }) {
+			tube(mb, b + Vector3(0, y + 0.3f, 0), Vector3(-H, y, -H + 0.3f), 0.03f, K_STEEL);
+			tube(mb, b + Vector3(0, y + 0.3f, 0), Vector3(-H + 0.3f, y, -H), 0.03f, K_STEEL);
+		}
+		tube(mb, b + Vector3(0, mh, 0), b + Vector3(0, mh + 2.4f, 0), 0.025f, K_DARK);
+		for (int i = 0; i < 3; ++i) { // little dipoles
+			const float y = mh - 0.6f - i * 1.2f;
+			tube(mb, b + Vector3(-0.5f, y, 0.0f), b + Vector3(0.5f, y, 0.0f), 0.015f, K_DARK);
+		}
+		abox(red, b + Vector3(-0.08f, mh + 2.4f, -0.08f), b + Vector3(0.08f, mh + 2.58f, 0.08f), Color(1, 1, 1));
+		// Cable from the mast into the wall.
+		tube(mb, b + Vector3(0.1f, 0.9f, 0.1f), Vector3(-H, 0.9f, -H + 0.6f), 0.025f, K_DARK);
+	}
+}
+
+// ---- Construction site pieces (stage 1). Walls are built to full height and scaled by progress.
+constexpr float SITE_SLAB = 0.26f;
+constexpr float SITE_WALL_H = BUNKER_WALL_TOP - SITE_SLAB;
+constexpr float SITE_WALL_T = 0.45f;
+constexpr float SITE_DOOR = 0.95f; // half width of the door gap in the south wall
+constexpr float SCAF_IN = 3.62f, SCAF_OUT = 4.3f;
+constexpr float SCAF_LEVEL[3] = { 1.45f, 2.65f, 3.85f };
+
+// Calls f(x0, x1, z, normal_sign, along_x) for each wall run (south split by the door gap).
+template <typename F>
+void site_wall_runs(F f) {
+	const float o = BUNKER_HALF, i = BUNKER_HALF - SITE_WALL_T;
+	f(Vector3(-o, 0, -o), Vector3(o, 0, -i)); // north
+	f(Vector3(-o, 0, i), Vector3(-SITE_DOOR, 0, o)); // south west of the door
+	f(Vector3(SITE_DOOR, 0, i), Vector3(o, 0, o)); // south east
+	f(Vector3(-o, 0, -i), Vector3(-i, 0, i)); // west
+	f(Vector3(i, 0, -i), Vector3(o, 0, i)); // east
+}
+
+void build_site_walls(MeshBuilder &mb) {
+	uint32_t k = 0;
+	site_wall_runs([&](const Vector3 &lo, const Vector3 &hi) {
+		abox(mb, lo, hi + Vector3(0, SITE_WALL_H, 0), vary(K_CONCRETE, 77u + k++, 0.03f));
+	});
+}
+
+// Formwork riding on top of the wall (y = 0 at the current wall top): plywood shutters on both
+// faces, walers, and rebar sticking up.
+void build_site_band(MeshBuilder &mb) {
+	uint32_t k = 0;
+	site_wall_runs([&](const Vector3 &lo, const Vector3 &hi) {
+		const bool along_x = (hi.x - lo.x) > (hi.z - lo.z);
+		const float y0 = -0.95f, y1 = 0.22f, e = 0.05f;
+		if (along_x) {
+			abox(mb, Vector3(lo.x, y0, lo.z - e - 0.02f), Vector3(hi.x, y1, lo.z - 0.02f), vary(K_PLY, 11u + k, 0.08f));
+			abox(mb, Vector3(lo.x, y0, hi.z + 0.02f), Vector3(hi.x, y1, hi.z + e + 0.02f), vary(K_PLY, 13u + k, 0.08f));
+			for (float y : { -0.65f, -0.1f }) {
+				abox(mb, Vector3(lo.x, y, lo.z - e - 0.1f), Vector3(hi.x, y + 0.09f, lo.z - e - 0.02f), K_TIMBER);
+				abox(mb, Vector3(lo.x, y, hi.z + e + 0.02f), Vector3(hi.x, y + 0.09f, hi.z + e + 0.1f), K_TIMBER);
+			}
+			const float zc = (lo.z + hi.z) * 0.5f;
+			for (float x = lo.x + 0.3f; x < hi.x - 0.1f; x += 0.55f) {
+				tube(mb, Vector3(x, 0.0f, zc - 0.1f), Vector3(x, 0.55f, zc - 0.1f), 0.018f, K_DARK);
+				tube(mb, Vector3(x + 0.27f, 0.0f, zc + 0.1f), Vector3(x + 0.27f, 0.48f, zc + 0.1f), 0.018f, K_DARK);
+			}
+		} else {
+			abox(mb, Vector3(lo.x - e - 0.02f, y0, lo.z), Vector3(lo.x - 0.02f, y1, hi.z), vary(K_PLY, 17u + k, 0.08f));
+			abox(mb, Vector3(hi.x + 0.02f, y0, lo.z), Vector3(hi.x + e + 0.02f, y1, hi.z), vary(K_PLY, 19u + k, 0.08f));
+			for (float y : { -0.65f, -0.1f }) {
+				abox(mb, Vector3(lo.x - e - 0.1f, y, lo.z), Vector3(lo.x - e - 0.02f, y + 0.09f, hi.z), K_TIMBER);
+				abox(mb, Vector3(hi.x + e + 0.02f, y, lo.z), Vector3(hi.x + e + 0.1f, y + 0.09f, hi.z), K_TIMBER);
+			}
+			const float xc = (lo.x + hi.x) * 0.5f;
+			for (float z = lo.z + 0.3f; z < hi.z - 0.1f; z += 0.55f) {
+				tube(mb, Vector3(xc - 0.1f, 0.0f, z), Vector3(xc - 0.1f, 0.55f, z), 0.018f, K_DARK);
+				tube(mb, Vector3(xc + 0.1f, 0.0f, z + 0.27f), Vector3(xc + 0.1f, 0.48f, z + 0.27f), 0.018f, K_DARK);
+			}
+		}
+		++k;
+	});
+}
+
+// One scaffold lift on the north and west sides (the far sides from the default camera, so the
+// south and east faces show the concrete rising): standards up from the level below, ledgers and
+// transoms, two boards per side, an outer guard rail on the top lift, diagonal braces.
+void build_scaffold_lift(MeshBuilder &mb, int lift) {
+	const float y0 = lift == 0 ? 0.0f : SCAF_LEVEL[lift - 1], y1 = SCAF_LEVEL[lift];
+	const float top = y1 + 1.0f;
+	const float r = 0.035f;
+	auto path = [](float s, std::vector<Vector3> &out) { // NE corner -> NW -> SW
+		for (int i = 0; i <= 8; ++i) {
+			const float t = i <= 4 ? s - 2.0f * s * i / 4.0f : -s + 2.0f * s * (i - 4) / 4.0f;
+			out.push_back(i <= 4 ? Vector3(t, 0, -s) : Vector3(-s, 0, t));
+		}
+	};
+	std::vector<Vector3> outer, inner;
+	path(SCAF_OUT, outer);
+	path(SCAF_IN, inner);
+	for (size_t i = 0; i < outer.size(); ++i) {
+		tube(mb, outer[i] + Vector3(0, y0, 0), outer[i] + Vector3(0, lift == 2 ? top : y1 + 0.02f, 0), r, K_TUBE);
+		tube(mb, inner[i] + Vector3(0, y0, 0), inner[i] + Vector3(0, y1 + 0.02f, 0), r, K_TUBE);
+		tube(mb, inner[i] + Vector3(0, y1, 0), outer[i] + Vector3(0, y1, 0), r, K_TUBE); // transom
+	}
+	for (size_t i = 0; i + 1 < outer.size(); ++i) {
+		const size_t j = i + 1;
+		tube(mb, outer[i] + Vector3(0, y1, 0), outer[j] + Vector3(0, y1, 0), r, K_TUBE);
+		tube(mb, inner[i] + Vector3(0, y1, 0), inner[j] + Vector3(0, y1, 0), r, K_TUBE);
+		if (lift == 2) {
+			tube(mb, outer[i] + Vector3(0, top, 0), outer[j] + Vector3(0, top, 0), r, K_TUBE); // guard rail
+			tube(mb, outer[i] + Vector3(0, y1 + 0.5f, 0), outer[j] + Vector3(0, y1 + 0.5f, 0), r * 0.8f, K_TUBE);
+		}
+	}
+	// Two weathered boards per side (the gap keeps the wall readable from above).
+	const Color plank = hex(0x76664C);
+	const float e = SCAF_OUT + 0.05f;
+	for (int bdx = 0; bdx < 2; ++bdx) {
+		const float a = SCAF_IN + 0.04f + bdx * 0.34f, b = a + 0.24f;
+		const Color c = vary(plank, 5u + static_cast<uint32_t>(bdx + lift * 2), 0.08f);
+		abox(mb, Vector3(-b, y1 + 0.03f, -b), Vector3(e, y1 + 0.07f, -a), c); // north
+		abox(mb, Vector3(-b, y1 + 0.03f, -a), Vector3(-a, y1 + 0.07f, e), c); // west
+	}
+	// Diagonal braces on the outer faces.
+	const float s = SCAF_OUT + 0.04f;
+	tube(mb, Vector3(-s, y0, -s), Vector3(0, y1, -s), r, K_TUBE);
+	tube(mb, Vector3(s, y0, -s), Vector3(0, y1, -s), r, K_TUBE);
+	tube(mb, Vector3(-s, y0, s), Vector3(-s, y1, 0), r, K_TUBE);
+	tube(mb, Vector3(-s, y0, -s), Vector3(-s, y1, 0), r, K_TUBE);
+}
+
+// Roof formwork deck (near the end): plywood on the wall tops with a rebar grid.
+void build_site_deck(MeshBuilder &mb) {
+	const float H = BUNKER_HALF, y = BUNKER_WALL_TOP;
+	abox(mb, Vector3(-H, y, -H), Vector3(H, y + 0.05f, H), K_PLY);
+	for (int i = 0; i < 9; ++i) {
+		const float t = -H + 0.4f + i * (2.0f * H - 0.8f) / 8.0f;
+		abox(mb, Vector3(t - 0.012f, y + 0.07f, -H + 0.2f), Vector3(t + 0.012f, y + 0.095f, H - 0.2f), hex(0x5A3A26));
+		abox(mb, Vector3(-H + 0.2f, y + 0.095f, t - 0.012f), Vector3(H - 0.2f, y + 0.12f, t + 0.012f), hex(0x5A3A26));
+	}
+	abox(mb, Vector3(-H - 0.05f, y, -H - 0.05f), Vector3(H + 0.05f, y + 0.3f, -H + 0.02f), K_TIMBER); // edge boards
+	abox(mb, Vector3(-H - 0.05f, y, H - 0.02f), Vector3(H + 0.05f, y + 0.3f, H + 0.05f), K_TIMBER);
+	abox(mb, Vector3(-H - 0.05f, y, -H), Vector3(-H + 0.02f, y + 0.3f, H), K_TIMBER);
+	abox(mb, Vector3(H - 0.02f, y, -H), Vector3(H + 0.05f, y + 0.3f, H), K_TIMBER);
+}
+
+constexpr float CRANE_MAST = 11.5f;
+
+// Tower crane mast (fixed part) with its footing; base at (0, 0, 0).
+void build_crane_mast(MeshBuilder &mb, MeshBuilder &glow) {
+	abox(mb, Vector3(-0.75f, -0.4f, -0.75f), Vector3(0.75f, 0.42f, 0.75f), K_CONCRETE_DK);
+	const float m = 0.42f;
+	const Vector3 c[4] = { Vector3(-m, 0, -m), Vector3(m, 0, -m), Vector3(m, 0, m), Vector3(-m, 0, m) };
+	const Vector3 up(0, CRANE_MAST, 0), lift(0, 0.42f, 0);
+	for (int i = 0; i < 4; ++i) {
+		tube(mb, c[i] + lift, c[i] + up, 0.05f, K_CRANE);
+	}
+	for (int i = 0; i < 4; ++i) {
+		const int j = (i + 1) % 4;
+		lattice(mb, c[i] + lift, c[i] + up, c[j] + lift, c[j] + up, 10, 0.025f, K_CRANE);
+	}
+	// Work lamp on the mast (lit at night) facing the plot.
+	abox(mb, Vector3(-0.2f, 6.8f, -0.6f), Vector3(0.2f, 7.1f, -0.45f), K_DARK);
+	abox(glow, Vector3(-0.17f, 6.83f, -0.63f), Vector3(0.17f, 7.07f, -0.6f), Color(1, 1, 1));
+}
+
+// Slewing part, at the mast top, jib along local +X.
+void build_crane_jib(MeshBuilder &mb, MeshBuilder &red) {
+	abox(mb, Vector3(-0.7f, 0.0f, -0.7f), Vector3(0.7f, 0.5f, 0.7f), K_CRANE * 0.8f);
+	abox(mb, Vector3(-0.2f, 0.0f, 0.75f), Vector3(0.75f, 1.1f, 1.6f), K_CRANE); // cab
+	abox(mb, Vector3(0.75f, 0.45f, 0.82f), Vector3(0.78f, 1.0f, 1.52f), K_GLASS);
+	const Vector3 apex(0, 3.4f, 0);
+	const float m = 0.42f;
+	for (int i = 0; i < 4; ++i) {
+		const Vector3 c((i & 1) ? m : -m, 0.5f, (i & 2) ? m : -m);
+		tube(mb, c, apex, 0.045f, K_CRANE);
+	}
+	// Jib: triangular lattice, two bottom chords and one top chord, 15 m.
+	const float L = 12.5f, w = 0.42f, h0 = 0.55f, h1 = 1.5f;
+	const Vector3 bl0(0.6f, h0, -w), bl1(L, h0, -w * 0.6f), br0(0.6f, h0, w), br1(L, h0, w * 0.6f), t0(0.6f, h1, 0), t1(L, h0 + 0.5f, 0);
+	tube(mb, bl0, bl1, 0.045f, K_CRANE);
+	tube(mb, br0, br1, 0.045f, K_CRANE);
+	tube(mb, t0, t1, 0.045f, K_CRANE);
+	lattice(mb, bl0, bl1, t0, t1, 12, 0.022f, K_CRANE);
+	lattice(mb, br0, br1, t0, t1, 12, 0.022f, K_CRANE);
+	lattice(mb, bl0, bl1, br0, br1, 12, 0.018f, K_CRANE);
+	// Counter-jib with a walkway and concrete counterweights.
+	const float C = -5.6f;
+	abox(mb, Vector3(C, h0 - 0.08f, -0.45f), Vector3(-0.6f, h0, 0.45f), K_DARK);
+	tube(mb, Vector3(-0.6f, h0, -0.45f), Vector3(C, h0, -0.45f), 0.05f, K_CRANE);
+	tube(mb, Vector3(-0.6f, h0, 0.45f), Vector3(C, h0, 0.45f), 0.05f, K_CRANE);
+	for (int i = 0; i < 3; ++i) {
+		const float x = C + 0.05f + i * 0.42f;
+		abox(mb, Vector3(x, h0 - 1.1f, -0.7f), Vector3(x + 0.38f, h0 + 0.5f, 0.7f), vary(K_CONCRETE, 31u + static_cast<uint32_t>(i), 0.05f));
+	}
+	// Tie bars from the apex.
+	tube(mb, apex, Vector3(10.0f, h0 + 0.5f + (h1 - h0 - 0.5f) * (1.0f - 10.0f / L), 0), 0.025f, K_DARK);
+	tube(mb, apex, Vector3(C + 0.6f, h0, 0.0f), 0.025f, K_DARK);
+	// Trolley, hook cable, hook block and a hanging concrete bucket.
+	const float tx = 7.0f;
+	abox(mb, Vector3(tx - 0.35f, h0 - 0.25f, -0.35f), Vector3(tx + 0.35f, h0, 0.35f), K_DARK);
+	const float hook = -5.0f;
+	tube(mb, Vector3(tx - 0.08f, h0 - 0.25f, 0), Vector3(tx - 0.08f, hook + 0.3f, 0), 0.012f, K_DARK);
+	tube(mb, Vector3(tx + 0.08f, h0 - 0.25f, 0), Vector3(tx + 0.08f, hook + 0.3f, 0), 0.012f, K_DARK);
+	abox(mb, Vector3(tx - 0.18f, hook, -0.1f), Vector3(tx + 0.18f, hook + 0.32f, 0.1f), K_CRANE);
+	tube(mb, Vector3(tx, hook, 0), Vector3(tx - 0.3f, hook - 0.6f, 0), 0.012f, K_DARK);
+	tube(mb, Vector3(tx, hook, 0), Vector3(tx + 0.3f, hook - 0.6f, 0), 0.012f, K_DARK);
+	ybox(mb, Vector3(tx, hook - 1.35f, 0), Vector2(0.18f, 0.18f), Vector2(0.4f, 0.4f), 0.75f, 0.0f, K_CONCRETE_DK);
+	// Aviation lights: jib tip, apex, counter-jib end.
+	abox(red, Vector3(L - 0.1f, h0 + 0.5f, -0.1f), Vector3(L + 0.1f, h0 + 0.7f, 0.1f), Color(1, 1, 1));
+	abox(red, apex + Vector3(-0.1f, 0, -0.1f), apex + Vector3(0.1f, 0.2f, 0.1f), Color(1, 1, 1));
+}
+
+// ---- Barracks: long olive prefab hut along local X (length L, depth D), door on +Z.
+void build_barracks(MeshBuilder &mb, MeshBuilder &glow, float L, float D) {
+	const float hx = L * 0.5f, hz = D * 0.5f;
+	const float floor0 = 0.42f, wall_top = 2.55f, ridge = 3.25f;
+	// Piers and floor platform.
+	for (int i = 0; i < 4; ++i) {
+		for (int j = 0; j < 2; ++j) {
+			const Vector3 p(-hx + 0.35f + i * (L - 0.7f) / 3.0f, -0.5f, j ? hz - 0.3f : -hz + 0.3f);
+			abox(mb, p + Vector3(-0.2f, 0, -0.2f), p + Vector3(0.2f, floor0 + 0.5f - 0.1f, 0.2f), K_CONCRETE_DK);
+		}
+	}
+	abox(mb, Vector3(-hx - 0.05f, floor0 - 0.12f, -hz - 0.05f), Vector3(hx + 0.05f, floor0, hz + 0.05f), K_TIMBER);
+	// Walls with vertical panel seams.
+	abox(mb, Vector3(-hx, floor0, -hz), Vector3(hx, wall_top, hz), K_OLIVE);
+	const int panels = std::max(3, static_cast<int>(L / 1.1f));
+	for (int i = 1; i < panels; ++i) {
+		const float x = -hx + L * i / panels;
+		abox(mb, Vector3(x - 0.03f, floor0, hz), Vector3(x + 0.03f, wall_top, hz + 0.02f), K_OLIVE_DK);
+		abox(mb, Vector3(x - 0.03f, floor0, -hz - 0.02f), Vector3(x + 0.03f, wall_top, -hz), K_OLIVE_DK);
+	}
+	abox(mb, Vector3(-hx - 0.02f, floor0, -hz - 0.02f), Vector3(hx + 0.02f, floor0 + 0.12f, hz + 0.02f), K_OLIVE_DK); // skirting
+	// Gable ends (triangles) and a shallow tin roof with an overhang and ridge cap.
+	for (int sgn = -1; sgn <= 1; sgn += 2) {
+		const float x = sgn * hx;
+		mb.tri(Vector3(x, wall_top, -hz), Vector3(x, wall_top, hz), Vector3(x, ridge - 0.05f, 0), Vector3(x - sgn, wall_top, 0), K_OLIVE, Vector2());
+	}
+	const float ov = 0.3f, th = 0.08f;
+	const float ey = wall_top - ov * (ridge - wall_top) / hz;
+	for (int sgn = -1; sgn <= 1; sgn += 2) {
+		const float ze = sgn * (hz + ov);
+		const Vector3 k[8] = { Vector3(-hx - ov, ey, ze), Vector3(hx + ov, ey, ze), Vector3(hx + ov, ridge, 0), Vector3(-hx - ov, ridge, 0),
+			Vector3(-hx - ov, ey + th, ze), Vector3(hx + ov, ey + th, ze), Vector3(hx + ov, ridge + th, 0), Vector3(-hx - ov, ridge + th, 0) };
+		mb.hex(k, K_TIN, Vector2(), false);
+		// Corrugation ribs.
+		for (int i = 0; i <= 8; ++i) {
+			const float x = -hx - ov + 0.2f + i * (L + 2.0f * ov - 0.4f) / 8.0f;
+			const Vector3 a(x, ey + th, ze), b(x, ridge + th, 0);
+			tube(mb, a + Vector3(0, 0.01f, 0), b + Vector3(0, 0.01f, 0), 0.025f, K_TIN * 0.85f);
+		}
+	}
+	abox(mb, Vector3(-hx - ov, ridge + th - 0.02f, -0.12f), Vector3(hx + ov, ridge + th + 0.06f, 0.12f), K_TIN * 0.8f);
+	// Stove pipe and an air-con box on the west end.
+	tube(mb, Vector3(hx * 0.45f, ridge - 0.3f, -hz * 0.4f), Vector3(hx * 0.45f, ridge + 0.75f, -hz * 0.4f), 0.07f, K_DARK);
+	abox(mb, Vector3(hx * 0.45f - 0.12f, ridge + 0.75f, -hz * 0.4f - 0.12f), Vector3(hx * 0.45f + 0.12f, ridge + 0.82f, -hz * 0.4f + 0.12f), K_DARK);
+	abox(mb, Vector3(-hx - 0.45f, 0.75f, -0.4f), Vector3(-hx, 1.35f, 0.4f), hex(0x8A8C86));
+	abox(mb, Vector3(-hx - 0.46f, 0.82f, -0.3f), Vector3(-hx - 0.44f, 1.28f, 0.3f), K_DARK);
+	// Door on the long +Z side, steps, a small awning and a lamp; windows either side.
+	const float dz = hz;
+	abox(mb, Vector3(-0.5f, floor0, dz), Vector3(0.5f, floor0 + 2.0f, dz + 0.04f), K_STEEL);
+	abox(mb, Vector3(-0.58f, floor0 + 2.0f, dz), Vector3(0.58f, floor0 + 2.08f, dz + 0.06f), K_OLIVE_DK);
+	abox(mb, Vector3(0.28f, floor0 + 0.95f, dz + 0.04f), Vector3(0.38f, floor0 + 1.05f, dz + 0.08f), K_DARK);
+	abox(mb, Vector3(-0.7f, floor0 - 0.18f, dz), Vector3(0.7f, floor0 - 0.02f, dz + 0.45f), K_TIMBER);
+	abox(mb, Vector3(-0.7f, floor0 - 0.38f, dz + 0.3f), Vector3(0.7f, floor0 - 0.22f, dz + 0.75f), K_TIMBER);
+	{
+		const Vector3 k[8] = { Vector3(-0.85f, floor0 + 2.3f, dz), Vector3(0.85f, floor0 + 2.3f, dz), Vector3(0.85f, floor0 + 2.1f, dz + 0.8f), Vector3(-0.85f, floor0 + 2.1f, dz + 0.8f),
+			Vector3(-0.85f, floor0 + 2.36f, dz), Vector3(0.85f, floor0 + 2.36f, dz), Vector3(0.85f, floor0 + 2.16f, dz + 0.8f), Vector3(-0.85f, floor0 + 2.16f, dz + 0.8f) };
+		mb.hex(k, K_TIN, Vector2(), false);
+	}
+	abox(glow, Vector3(-0.12f, floor0 + 2.15f, dz + 0.02f), Vector3(0.12f, floor0 + 2.22f, dz + 0.16f), Color(1, 1, 1));
+	auto window = [&](const Vector3 &c, bool on_z) {
+		const float w = 0.42f, h = 0.32f, y0 = c.y - h, y1 = c.y + h;
+		if (on_z) {
+			const float s = c.z > 0 ? 1.0f : -1.0f;
+			abox(mb, Vector3(c.x - w - 0.07f, y0 - 0.07f, std::min(c.z, c.z + s * 0.03f)), Vector3(c.x + w + 0.07f, y1 + 0.07f, std::max(c.z, c.z + s * 0.03f)), K_OLIVE_DK);
+			abox(mb, Vector3(c.x - w, y0, std::min(c.z, c.z + s * 0.04f)), Vector3(c.x + w, y1, std::max(c.z, c.z + s * 0.04f)), K_GLASS);
+			abox(mb, Vector3(c.x - 0.025f, y0, std::min(c.z, c.z + s * 0.05f)), Vector3(c.x + 0.025f, y1, std::max(c.z, c.z + s * 0.05f)), K_OLIVE_DK);
+			abox(glow, Vector3(c.x - w + 0.03f, y0 + 0.03f, std::min(c.z + s * 0.04f, c.z + s * 0.045f)), Vector3(c.x - 0.03f, y1 - 0.03f, std::max(c.z + s * 0.04f, c.z + s * 0.045f)), Color(1, 1, 1));
+			abox(glow, Vector3(c.x + 0.03f, y0 + 0.03f, std::min(c.z + s * 0.04f, c.z + s * 0.045f)), Vector3(c.x + w - 0.03f, y1 - 0.03f, std::max(c.z + s * 0.04f, c.z + s * 0.045f)), Color(1, 1, 1));
+		} else {
+			const float s = c.x > 0 ? 1.0f : -1.0f;
+			abox(mb, Vector3(std::min(c.x, c.x + s * 0.03f), y0 - 0.07f, c.z - w - 0.07f), Vector3(std::max(c.x, c.x + s * 0.03f), y1 + 0.07f, c.z + w + 0.07f), K_OLIVE_DK);
+			abox(mb, Vector3(std::min(c.x, c.x + s * 0.04f), y0, c.z - w), Vector3(std::max(c.x, c.x + s * 0.04f), y1, c.z + w), K_GLASS);
+			abox(glow, Vector3(std::min(c.x + s * 0.04f, c.x + s * 0.045f), y0 + 0.03f, c.z - w + 0.03f), Vector3(std::max(c.x + s * 0.04f, c.x + s * 0.045f), y1 - 0.03f, c.z + w - 0.03f), Color(1, 1, 1));
+		}
+	};
+	const float wy = floor0 + 1.35f;
+	for (float t : { -0.62f, -0.3f, 0.3f, 0.62f }) {
+		if (std::fabs(t) * hx > 0.9f) {
+			window(Vector3(t * hx, wy, hz), true);
+		}
+	}
+	for (float t : { -0.6f, 0.0f, 0.6f }) {
+		window(Vector3(t * hx, wy, -hz), true);
+	}
+	window(Vector3(hx, wy, 0.0f), false);
+	// A few sandbags against the door side corners.
+	sandbag_wall(mb, Vector3(hx - 1.1f, 0.0f, hz + 0.32f), Vector3(hx - 0.1f, 0.0f, hz + 0.32f), 2, 503u);
+	sandbag_wall(mb, Vector3(-hx + 0.1f, 0.0f, hz + 0.32f), Vector3(-hx + 1.1f, 0.0f, hz + 0.32f), 2, 607u);
+}
+
+// ---- Supply helicopter (medium transport), skids at y = 0, nose along -Z.
+constexpr float HELI_ROTOR_Y = 3.55f;
+constexpr float HELI_ROTOR_R = 4.9f;
+
+void build_heli_body(MeshBuilder &mb, MeshBuilder &lights) {
+	const Color B = K_HELI, D = K_HELI_DK;
+	// Skids: two runners with upturned tips and two arched cross tubes.
+	for (int sgn = -1; sgn <= 1; sgn += 2) {
+		const float x = sgn * 1.2f;
+		tube(mb, Vector3(x, 0.06f, 2.0f), Vector3(x, 0.06f, -1.9f), 0.06f, K_DARK);
+		tube(mb, Vector3(x, 0.06f, -1.9f), Vector3(x, 0.3f, -2.35f), 0.06f, K_DARK);
+		for (float z : { -1.0f, 1.1f }) {
+			tube(mb, Vector3(x, 0.06f, z), Vector3(x * 0.75f, 0.85f, z), 0.055f, K_DARK);
+		}
+	}
+	for (float z : { -1.0f, 1.1f }) {
+		tube(mb, Vector3(-0.9f, 0.85f, z), Vector3(0.9f, 0.85f, z), 0.055f, K_DARK);
+	}
+	// Cabin.
+	const float cb = 0.85f, ct = 2.75f, cw = 1.12f;
+	abox(mb, Vector3(-cw, cb, -2.3f), Vector3(cw, ct, 1.8f), B, true);
+	// Nose: lower nose olive, upper windscreen glass, both tapering forward.
+	{
+		const Vector3 k[8] = { Vector3(-cw, cb, -2.3f), Vector3(cw, cb, -2.3f), Vector3(0.7f, cb + 0.25f, -3.9f), Vector3(-0.7f, cb + 0.25f, -3.9f),
+			Vector3(-cw, 1.6f, -2.3f), Vector3(cw, 1.6f, -2.3f), Vector3(0.75f, 1.35f, -4.05f), Vector3(-0.75f, 1.35f, -4.05f) };
+		mb.hex(k, B, Vector2(), false);
+		const Vector3 g[8] = { Vector3(-cw, 1.6f, -2.3f), Vector3(cw, 1.6f, -2.3f), Vector3(0.75f, 1.35f, -4.05f), Vector3(-0.75f, 1.35f, -4.05f),
+			Vector3(-cw + 0.05f, ct, -2.3f), Vector3(cw - 0.05f, ct, -2.3f), Vector3(0.55f, 1.9f, -3.55f), Vector3(-0.55f, 1.9f, -3.55f) };
+		mb.hex(g, K_GLASS, Vector2(), false);
+	}
+	// Rear fuselage tapering into the tail boom.
+	{
+		const Vector3 k[8] = { Vector3(-cw, cb + 0.3f, 1.8f), Vector3(cw, cb + 0.3f, 1.8f), Vector3(0.35f, 2.05f, 3.6f), Vector3(-0.35f, 2.05f, 3.6f),
+			Vector3(-cw, ct, 1.8f), Vector3(cw, ct, 1.8f), Vector3(0.32f, 2.75f, 3.6f), Vector3(-0.32f, 2.75f, 3.6f) };
+		mb.hex(k, B, Vector2(), false);
+		// Under the cabin back edge (the gap between cb and cb + 0.3).
+		abox(mb, Vector3(-cw, cb, 1.8f), Vector3(cw, cb + 0.3f, 2.0f), B, true);
+	}
+	// Tail boom, fin, stabiliser.
+	{
+		const Vector3 k[8] = { Vector3(-0.35f, 2.05f, 3.6f), Vector3(0.35f, 2.05f, 3.6f), Vector3(0.16f, 2.35f, 7.9f), Vector3(-0.16f, 2.35f, 7.9f),
+			Vector3(-0.32f, 2.75f, 3.6f), Vector3(0.32f, 2.75f, 3.6f), Vector3(0.15f, 2.65f, 7.9f), Vector3(-0.15f, 2.65f, 7.9f) };
+		mb.hex(k, D, Vector2(), false);
+		const Vector3 f[8] = { Vector3(-0.07f, 2.4f, 7.2f), Vector3(0.07f, 2.4f, 7.2f), Vector3(0.07f, 2.4f, 8.1f), Vector3(-0.07f, 2.4f, 8.1f),
+			Vector3(-0.05f, 4.0f, 8.0f), Vector3(0.05f, 4.0f, 8.0f), Vector3(0.05f, 4.0f, 8.55f), Vector3(-0.05f, 4.0f, 8.55f) };
+		mb.hex(f, D, Vector2(), false);
+		abox(mb, Vector3(-1.1f, 2.42f, 6.15f), Vector3(1.1f, 2.5f, 6.65f), D, true);
+	}
+	// Engine housing with a dark intake and exhaust, rotor mast.
+	abox(mb, Vector3(-0.7f, ct, -1.1f), Vector3(0.7f, ct + 0.55f, 1.7f), D);
+	abox(mb, Vector3(-0.5f, ct + 0.1f, -1.13f), Vector3(0.5f, ct + 0.45f, -1.1f), K_DARK);
+	abox(mb, Vector3(-0.3f, ct + 0.12f, 1.7f), Vector3(0.3f, ct + 0.42f, 1.95f), K_DARK);
+	tube(mb, Vector3(0, ct + 0.55f, 0), Vector3(0, HELI_ROTOR_Y, 0), 0.12f, K_DARK);
+	// Open sliding door (dark opening) on the right side, the door slid back; windows left side.
+	abox(mb, Vector3(cw, cb + 0.15f, -1.3f), Vector3(cw + 0.02f, ct - 0.4f, 0.6f), K_DARK);
+	abox(mb, Vector3(cw + 0.02f, cb + 0.1f, 0.6f), Vector3(cw + 0.07f, ct - 0.35f, 2.2f), D);
+	for (float z : { -1.4f, -0.4f, 0.6f }) {
+		abox(mb, Vector3(-cw - 0.02f, 1.75f, z - 0.32f), Vector3(-cw, 2.35f, z + 0.32f), K_GLASS);
+	}
+	// Pale ID panel on the boom and a dark band, so the airframe does not read as one blob.
+	abox(mb, Vector3(-0.33f, 2.25f, 4.4f), Vector3(0.33f, 2.6f, 5.1f), hex(0x9DAA6A) * 0.9f);
+	abox(mb, Vector3(-cw - 0.01f, ct - 0.18f, -2.3f), Vector3(cw + 0.01f, ct - 0.1f, 1.8f), K_HELI_DK);
+	// Navigation lights: red left, green right (on the stabiliser tips), beacon handled apart.
+	abox(lights, Vector3(-1.16f, 2.42f, 6.3f), Vector3(-1.08f, 2.52f, 6.5f), hex(0xFF3B2F));
+	abox(lights, Vector3(1.08f, 2.42f, 6.3f), Vector3(1.16f, 2.52f, 6.5f), hex(0x3AD06A));
+}
+
+void build_heli_rotor(MeshBuilder &mb) {
+	ybox(mb, Vector3(0, -0.08f, 0), Vector2(0.28f, 0.28f), Vector2(0.18f, 0.18f), 0.22f, 0.0f, K_DARK);
+	for (int i = 0; i < 4; ++i) {
+		const float a = i * dp::PI * 0.5f;
+		const Vector3 d(std::cos(a), 0, std::sin(a)), s(-std::sin(a), 0, std::cos(a));
+		const Vector3 p0 = d * 0.25f, p1 = d * HELI_ROTOR_R + Vector3(0, -0.12f, 0);
+		const float c = 0.17f, t = 0.025f;
+		const Vector3 k[8] = { p0 - s * c, p1 - s * c, p1 + s * c, p0 + s * c, p0 - s * c + Vector3(0, t * 2, 0), p1 - s * c + Vector3(0, t * 2, 0), p1 + s * c + Vector3(0, t * 2, 0), p0 + s * c + Vector3(0, t * 2, 0) };
+		mb.hex(k, hex(0x1E201E), Vector2(), false);
+	}
+}
+
+void build_heli_tail_rotor(MeshBuilder &mb) {
+	for (int i = 0; i < 2; ++i) {
+		const float s = i ? 1.0f : -1.0f;
+		abox(mb, Vector3(-0.03f, -0.07f, -0.07f) + Vector3(0, s > 0 ? 0.0f : -0.78f, 0), Vector3(0.03f, 0.07f, 0.07f) + Vector3(0, s > 0 ? 0.78f : 0.0f, 0), K_DARK, true);
+	}
+}
+
+// Pallet with strapped crates and a cargo net look.
+void build_pallet(MeshBuilder &mb) {
+	abox(mb, Vector3(-0.7f, 0.0f, -0.55f), Vector3(0.7f, 0.14f, 0.55f), K_TIMBER, true);
+	abox(mb, Vector3(-0.62f, 0.14f, -0.48f), Vector3(-0.02f, 0.62f, 0.48f), K_OLIVE);
+	abox(mb, Vector3(0.02f, 0.14f, -0.48f), Vector3(0.62f, 0.56f, -0.02f), K_OLIVE_DK);
+	abox(mb, Vector3(0.02f, 0.14f, 0.02f), Vector3(0.62f, 0.56f, 0.48f), hex(0x6A5A3C));
+	abox(mb, Vector3(-0.5f, 0.62f, -0.36f), Vector3(-0.08f, 0.9f, 0.36f), hex(0x5A6040));
+	for (float x : { -0.35f, 0.35f }) {
+		abox(mb, Vector3(x - 0.04f, 0.14f, -0.5f), Vector3(x + 0.04f, 0.64f, 0.5f), hex(0xB49A3E));
+	}
+	abox(mb, Vector3(-0.08f, 0.62f, -0.12f), Vector3(0.6f, 0.6f + 0.04f, 0.12f), hex(0xB49A3E));
+}
+
+// Dust ring: a shallow cone-shaped annulus, alpha 0 at the inner and outer edge (vertex alpha).
+Ref<ArrayMesh> make_dust_ring_mesh(const Ref<Material> &mat) {
+	PackedVector3Array v;
+	PackedColorArray c;
+	const int n = 36;
+	// Broad opaque band (was a thin peak at 0.72): reads as a billowing dust wall from the camera.
+	const float rr[4] = { 0.3f, 0.55f, 0.82f, 1.0f }, yy[4] = { 0.0f, 0.22f, 0.6f, 0.95f }, aa[4] = { 0.0f, 1.0f, 0.85f, 0.0f };
+	for (int i = 0; i < n; ++i) {
+		const float a0 = 2.0f * dp::PI * i / n, a1 = 2.0f * dp::PI * (i + 1) / n;
+		for (int k = 0; k < 3; ++k) {
+			const Vector3 p00(std::cos(a0) * rr[k], yy[k], std::sin(a0) * rr[k]), p01(std::cos(a1) * rr[k], yy[k], std::sin(a1) * rr[k]);
+			const Vector3 p10(std::cos(a0) * rr[k + 1], yy[k + 1], std::sin(a0) * rr[k + 1]), p11(std::cos(a1) * rr[k + 1], yy[k + 1], std::sin(a1) * rr[k + 1]);
+			const Vector3 ps[6] = { p00, p10, p11, p00, p11, p01 };
+			const float as[6] = { aa[k], aa[k + 1], aa[k + 1], aa[k], aa[k + 1], aa[k] };
+			for (int j = 0; j < 6; ++j) {
+				v.push_back(ps[j]);
+				c.push_back(Color(1, 1, 1, as[j]));
+			}
+		}
+	}
+	Array arrays;
+	arrays.resize(Mesh::ARRAY_MAX);
+	arrays[Mesh::ARRAY_VERTEX] = v;
+	arrays[Mesh::ARRAY_COLOR] = c;
+	Ref<ArrayMesh> m;
+	m.instantiate();
+	m->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES, arrays);
+	m->surface_set_material(0, mat);
+	return m;
+}
+
+MeshInstance3D *add_built(Node3D *parent, const MeshBuilder &mb, const Ref<Material> &mat, const Vector3 &pos = Vector3(), bool shadows = true) {
+	if (mb.v.is_empty()) {
+		return nullptr;
+	}
+	MeshInstance3D *mi = add_mesh(parent, mb.build(mat), pos);
+	if (!shadows) {
+		mi->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+	}
+	return mi;
+}
+
+} // namespace
+
+void DPWorld::add_damage_overlays(StructVisual &v, Node3D *root, float hx, float hz, float h, uint32_t seed, const Color &debris) {
+	// Three cumulative layers: soot and chips (< 75 %), cracks, more soot and rubble (< 50 %),
+	// breaches with rebar and heavy rubble (< 25 %). Flat patches sit 2-3 cm off the faces.
+	const Vector3 faces[4][2] = { { Vector3(0, 0, hz), Vector3(0, 0, 1) }, { Vector3(0, 0, -hz), Vector3(0, 0, -1) }, { Vector3(hx, 0, 0), Vector3(1, 0, 0) }, { Vector3(-hx, 0, 0), Vector3(-1, 0, 0) } };
+	for (int lvl = 0; lvl < 3; ++lvl) {
+		MeshBuilder mb;
+		const uint32_t s0 = seed * 131u + static_cast<uint32_t>(lvl) * 7919u;
+		const int patches = 3 + lvl;
+		for (int i = 0; i < patches; ++i) {
+			const uint32_t hh = s0 + static_cast<uint32_t>(i) * 613u;
+			const int f = static_cast<int>(hash01(hh) * 4.0f) & 3;
+			const Vector3 n = faces[f][1];
+			const float span = (f < 2 ? hx : hz) * 0.8f;
+			const Vector3 side = Vector3(0, 1, 0).cross(n);
+			const float off = 0.025f + 0.004f * lvl + 0.002f * i;
+			const Vector3 c = faces[f][0] + side * ((hash01(hh + 1u) * 2.0f - 1.0f) * span) + Vector3(0, h * (0.3f + 0.55f * hash01(hh + 2u)), 0) + n * off;
+			if (lvl < 2) {
+				wall_patch(mb, c, n, 0.8f + 0.5f * hash01(hh + 3u), 0.5f + 0.4f * hash01(hh + 4u), hh, K_SOOT);
+				if (lvl == 1) { // crack: a zigzag of thin dark strips
+					Vector3 p = c + Vector3(0, 0.3f, 0);
+					for (int k = 0; k < 4; ++k) {
+						const Vector3 q = p + side * ((hash01(hh + 10u + k) - 0.5f) * 0.5f) + Vector3(0, -0.35f, 0);
+						tube(mb, p + n * 0.01f, q + n * 0.01f, 0.025f, K_SOOT);
+						p = q;
+					}
+				}
+			} else {
+				// Breach: black hole with a lighter broken rim and bent rebar.
+				wall_patch(mb, c, n, 0.75f, 0.55f, hh, K_CONCRETE_LT);
+				wall_patch(mb, c + n * 0.01f, n, 0.55f, 0.4f, hh + 1u, hex(0x0B0C0C));
+				for (int k = 0; k < 4; ++k) {
+					const Vector3 a = c + side * ((hash01(hh + 20u + k) - 0.5f) * 0.9f) + Vector3(0, (hash01(hh + 30u + k) - 0.5f) * 0.6f, 0);
+					tube(mb, a, a + n * 0.35f + Vector3(0, -0.15f, 0) + side * 0.1f, 0.015f, hex(0x6A3A22));
+				}
+			}
+		}
+		rubble_ring(mb, hx, hz, 4 + lvl * 5, 0.14f + 0.05f * lvl, s0 + 99u, lvl == 2 ? debris * 0.8f : debris);
+		if (lvl == 2) {
+			// Heavy chunks fallen against the walls (bigger than the scattered rubble).
+			rubble_ring(mb, hx - 0.1f, hz - 0.1f, 5, 0.38f, s0 + 501u, debris * 1.1f);
+		}
+		MeshInstance3D *mi = add_built(root, mb, m_model_, Vector3(), false);
+		v.damage[lvl] = mi;
+		if (mi) {
+			mi->set_visible(false);
+		}
+	}
+	v.damage_state = 0;
+}
+
+void DPWorld::update_damage(StructVisual &v, const dp::Structure &s) {
+	const float f = s.max_hp > 0.0f ? std::clamp(s.hp / s.max_hp, 0.0f, 1.0f) : 1.0f;
+	const int state = f < 0.25f ? 3 : (f < 0.5f ? 2 : (f < 0.75f ? 1 : 0));
+	if (state == v.damage_state) {
+		return;
+	}
+	v.damage_state = state;
+	for (int i = 0; i < 3; ++i) {
+		if (v.damage[i]) {
+			v.damage[i]->set_visible(state > i);
+		}
+	}
+}
+
+void DPWorld::make_command_post_visual(StructVisual &v, Node3D *root, const dp::Structure &s) {
+	Vector3 lamp_pos(0, 3.6f, 1.6f);
+	float lamp_range = 26.0f, lamp_energy = 2.6f;
+	if (s.stage == 0) {
+		post_body(root, m_concrete_, m_olive_, m_dark_metal_, m_sandbag_);
+	} else if (s.stage == 1) {
+		// The post where it stands inside the plot; around it the bunker going up: muddy ground,
+		// foundation slab, walls rising with progress under travelling formwork, scaffold lifts
+		// that follow the walls, roof formwork near the end, and a tower crane in the free corner.
+		const dp::CellPos pc = game_.hq_post_cell();
+		const dp::Vec2 c = s.center();
+		const Vector3 post_off((static_cast<float>(pc.x) + 1.0f) * dp::CELL - c.x, 0, (static_cast<float>(pc.y) + 1.0f) * dp::CELL - c.y);
+		Node3D *post = memnew(Node3D);
+		post->set_position(post_off);
+		root->add_child(post);
+		post_body(post, m_concrete_, m_olive_, m_dark_metal_, m_sandbag_);
+		v.site_post = post;
+		MeshBuilder ground_mb;
+		abox(ground_mb, Vector3(-4.0f, -0.6f, -4.0f), Vector3(4.0f, 0.1f, 4.0f), K_SOIL);
+		abox(ground_mb, Vector3(-BUNKER_HALF - 0.1f, 0.1f, -BUNKER_HALF - 0.1f), Vector3(BUNKER_HALF + 0.1f, SITE_SLAB, BUNKER_HALF + 0.1f), K_CONCRETE_LT);
+		// Crane corner: the quadrant away from the post.
+		const float sx = post_off.x > 0.5f ? -1.0f : 1.0f, sz = post_off.z > 0.5f ? -1.0f : (post_off.z < -0.5f ? 1.0f : -1.0f);
+		const Vector3 crane_pos(sx * 2.45f, SITE_SLAB, sz * 2.45f);
+		add_built(root, ground_mb, m_model_);
+		MeshBuilder walls;
+		build_site_walls(walls);
+		v.site_forms = memnew(Node3D);
+		v.site_forms->set_position(Vector3(0, SITE_SLAB, 0));
+		root->add_child(v.site_forms);
+		add_built(v.site_forms, walls, m_model_);
+		MeshBuilder band;
+		build_site_band(band);
+		v.site_band = memnew(Node3D);
+		root->add_child(v.site_band);
+		add_built(v.site_band, band, m_model_);
+		for (int i = 0; i < 3; ++i) {
+			MeshBuilder lift;
+			build_scaffold_lift(lift, i);
+			v.site_lifts[i] = memnew(Node3D);
+			v.site_lifts[i]->set_visible(false);
+			root->add_child(v.site_lifts[i]);
+			add_built(v.site_lifts[i], lift, m_model_);
+		}
+		MeshBuilder deck;
+		build_site_deck(deck);
+		v.site_deck = memnew(Node3D);
+		v.site_deck->set_visible(false);
+		root->add_child(v.site_deck);
+		add_built(v.site_deck, deck, m_model_);
+		// Crane: mast, then the slewing part (v.head) turning slowly back and forth over the plot.
+		MeshBuilder mast, mast_glow, jib, jib_red;
+		build_crane_mast(mast, mast_glow);
+		build_crane_jib(jib, jib_red);
+		Node3D *crane = memnew(Node3D);
+		crane->set_position(crane_pos);
+		// Lamp side (-Z of the mast) faces the plot centre.
+		crane->set_rotation(Vector3(0, std::atan2(sx, sz), 0));
+		root->add_child(crane);
+		add_built(crane, mast, m_model_);
+		v.glow = memnew(Node3D);
+		v.glow->set_visible(false);
+		crane->add_child(v.glow);
+		add_built(v.glow, mast_glow, m_lamp_glow_, Vector3(), false);
+		v.head = memnew(Node3D);
+		v.head->set_position(crane_pos + Vector3(0, CRANE_MAST, 0));
+		root->add_child(v.head);
+		add_built(v.head, jib, m_model_);
+		v.beacon_mesh = add_built(v.head, jib_red, m_red_light_, Vector3(), false);
+		if (v.beacon_mesh) {
+			v.beacon_mesh->set_visible(false);
+		}
+		v.head_yaw = std::atan2(sz, -sx); // jib (+X) towards the plot centre
+		v.spin = hash01(static_cast<uint32_t>(s.x * 31 + s.y)) * 20.0f;
+		v.head->set_rotation(Vector3(0, v.head_yaw, 0));
+		v.site_progress = -1.0f;
+		lamp_pos = crane_pos + Vector3(-sx * 0.8f, 7.0f, -sz * 0.8f);
+		lamp_range = 22.0f;
+		lamp_energy = 2.2f;
+	} else {
+		MeshBuilder mb, glow, red;
+		build_bunker(mb, glow, red);
+		add_built(root, mb, m_model_);
+		v.glow = memnew(Node3D);
+		v.glow->set_visible(false);
+		root->add_child(v.glow);
+		add_built(v.glow, glow, m_lamp_glow_, Vector3(), false);
+		v.beacon_mesh = add_built(root, red, m_red_light_, Vector3(), false);
+		if (v.beacon_mesh) {
+			v.beacon_mesh->set_visible(false);
+		}
+		add_damage_overlays(v, root, BUNKER_HALF, BUNKER_HALF, BUNKER_WALL_TOP, static_cast<uint32_t>(s.x * 73 + s.y * 151), K_CONCRETE);
+		lamp_pos = Vector3(0, 3.1f, 5.0f);
+		lamp_range = 16.0f;
+		lamp_energy = 2.4f;
+	}
+	v.lamp = memnew(OmniLight3D);
+	v.lamp->set_color(C_SODIUM);
+	v.lamp->set_param(Light3D::PARAM_RANGE, lamp_range);
+	v.lamp->set_param(Light3D::PARAM_ENERGY, lamp_energy);
+	v.lamp->set_position(lamp_pos);
+	v.lamp->set_visible(false);
+	root->add_child(v.lamp);
+}
+
+void DPWorld::update_hq_visual(StructVisual &v, const dp::Structure &s, float real_dt, bool night) {
+	if (v.lamp->is_visible() != night) {
+		v.lamp->set_visible(night);
+	}
+	if (v.glow && v.glow->is_visible() != night) {
+		v.glow->set_visible(night);
+	}
+	if (v.beacon_mesh) {
+		const bool on = night && std::fmod(anim_time_, 1.6f) < 0.8f;
+		if (v.beacon_mesh->is_visible() != on) {
+			v.beacon_mesh->set_visible(on);
+		}
+	}
+	if (v.site_forms) {
+		const float pr = game_.hq_progress();
+		if (std::fabs(pr - v.site_progress) > 0.002f) {
+			v.site_progress = pr;
+			const float k = std::max(0.04f, pr);
+			const float top = SITE_SLAB + SITE_WALL_H * k;
+			v.site_forms->set_scale(Vector3(1.0f, k, 1.0f));
+			v.site_band->set_position(Vector3(0, top, 0));
+			v.site_band->set_visible(pr < 0.97f);
+			for (int i = 0; i < 3; ++i) {
+				const bool show = top >= SCAF_LEVEL[i] - 0.45f;
+				if (v.site_lifts[i]->is_visible() != show) {
+					v.site_lifts[i]->set_visible(show);
+				}
+			}
+			const bool deck = pr >= 0.85f;
+			if (v.site_deck->is_visible() != deck) {
+				v.site_deck->set_visible(deck);
+				v.site_post->set_visible(!deck);
+			}
+		}
+		// Crane slews slowly back and forth over the plot (game time, frozen while paused).
+		const float dt = real_dt * static_cast<float>(time_scale_);
+		if (dt > 0.0f && v.head) {
+			v.spin += dt;
+			v.head->set_rotation(Vector3(0, v.head_yaw + 0.75f * std::sin(v.spin * 0.12f), 0));
+		}
+	}
+	if (s.stage == 2) {
+		update_damage(v, s);
+	}
+}
+
+void DPWorld::make_barracks_visual(StructVisual &v, Node3D *root, const dp::Structure &s) {
+	// Built along local X, turned with the rotation (odd rotations run along Z).
+	const float L = static_cast<float>(std::max(s.w, s.h)) * dp::CELL - 0.5f;
+	const float D = static_cast<float>(std::min(s.w, s.h)) * dp::CELL - 0.7f;
+	Node3D *body = memnew(Node3D);
+	body->set_rotation(Vector3(0, -static_cast<float>(s.rotation) * dp::PI * 0.5f, 0));
+	root->add_child(body);
+	MeshBuilder mb, glow;
+	build_barracks(mb, glow, L, D);
+	add_built(body, mb, m_model_);
+	v.glow = memnew(Node3D);
+	v.glow->set_visible(false);
+	body->add_child(v.glow);
+	add_built(v.glow, glow, m_lamp_glow_, Vector3(), false);
+	add_damage_overlays(v, body, L * 0.5f, D * 0.5f, 2.4f, static_cast<uint32_t>(s.x * 97 + s.y * 13), K_OLIVE);
+}
+
+void DPWorld::build_supply_heli() {
+	heli_ = memnew(Node3D);
+	heli_->set_name("SupplyHelicopter");
+	content_->add_child(heli_);
+	MeshBuilder body, lights, rotor, tail;
+	build_heli_body(body, lights);
+	build_heli_rotor(rotor);
+	build_heli_tail_rotor(tail);
+	add_built(heli_, body, m_model_);
+	Ref<StandardMaterial3D> lit = make_mat(Color(1, 1, 1), 0.5f);
+	lit->set_flag(BaseMaterial3D::FLAG_ALBEDO_FROM_VERTEX_COLOR, true);
+	lit->set_shading_mode(BaseMaterial3D::SHADING_MODE_UNSHADED);
+	add_built(heli_, lights, lit, Vector3(), false);
+	// Red anti-collision beacon on the engine housing (blinks).
+	heli_beacon_ = add_mesh(heli_, box(Vector3(0.16f, 0.12f, 0.16f), m_red_light_), Vector3(0, 3.36f, 1.3f));
+	heli_beacon_->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+	heli_rotor_ = memnew(Node3D);
+	heli_rotor_->set_position(Vector3(0, HELI_ROTOR_Y, 0));
+	heli_->add_child(heli_rotor_);
+	add_built(heli_rotor_, rotor, m_model_);
+	// Faint rotor disc so the spinning blades read at any frame rate.
+	Ref<StandardMaterial3D> blur = make_mat(hex(0x1A1C1A, 0.16f), 1.0f);
+	blur->set_transparency(BaseMaterial3D::TRANSPARENCY_ALPHA);
+	blur->set_depth_draw_mode(BaseMaterial3D::DEPTH_DRAW_DISABLED);
+	blur->set_cull_mode(BaseMaterial3D::CULL_DISABLED);
+	MeshInstance3D *disc_mi = add_mesh(heli_, cylinder(HELI_ROTOR_R, HELI_ROTOR_R, 0.01f, blur, 32), Vector3(0, HELI_ROTOR_Y - 0.06f, 0));
+	disc_mi->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+	heli_tail_rotor_ = memnew(Node3D);
+	heli_tail_rotor_->set_position(Vector3(-0.15f, 3.25f, 8.25f));
+	heli_->add_child(heli_tail_rotor_);
+	add_built(heli_tail_rotor_, tail, m_model_);
+	// The pallet it sets down (shown on the ground while the helicopter is there).
+	MeshBuilder pallet;
+	build_pallet(pallet);
+	heli_crate_ = add_mesh(content_, pallet.build(m_model_), Vector3());
+	heli_crate_->set_visible(false);
+	// Two expanding dust rings for the landing (own materials: their alpha is animated).
+	for (int i = 0; i < HELI_DUST_RINGS; ++i) {
+		m_dust_[i] = make_mat(hex(0xD9C79E, 0.0f), 1.0f);
+		m_dust_[i]->set_transparency(BaseMaterial3D::TRANSPARENCY_ALPHA);
+		m_dust_[i]->set_depth_draw_mode(BaseMaterial3D::DEPTH_DRAW_DISABLED);
+		m_dust_[i]->set_cull_mode(BaseMaterial3D::CULL_DISABLED);
+		m_dust_[i]->set_flag(BaseMaterial3D::FLAG_ALBEDO_FROM_VERTEX_COLOR, true);
+		heli_dust_[i] = add_mesh(content_, make_dust_ring_mesh(m_dust_[i]), Vector3());
+		heli_dust_[i]->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+		heli_dust_[i]->set_visible(false);
+	}
+	heli_->set_visible(false);
+	heli_spin_ = 0.0f;
+	heli_dust_t_ = 0.0f;
+}
+
+void DPWorld::update_supply_heli(float real_dt) {
+	if (!heli_) {
+		return;
+	}
+	const dp::SupplyFlight &f = game_.supply_flight();
+	const bool show = f.phase > 0;
+	if (heli_->is_visible() != show) {
+		heli_->set_visible(show);
+	}
+	// Pallet: set down a moment after touchdown (beside the open door, or dropped from the hover
+	// onto the post), then shrinks away into stock over the last seconds on the ground.
+	float crate_k = 0.0f, crate_drop = 0.0f;
+	if (show && f.phase == 2) {
+		const float t = f.t;
+		crate_k = std::clamp((t - 1.5f) / 0.4f, 0.0f, 1.0f) * std::clamp((dp::SUPPLY_LEG_S - 2.0f - t) / 3.0f, 0.0f, 1.0f);
+		crate_drop = f.crate ? std::clamp((t - 1.5f) / 1.2f, 0.0f, 1.0f) : 1.0f;
+	}
+	const bool crate = crate_k > 0.0f;
+	if (heli_crate_->is_visible() != crate) {
+		heli_crate_->set_visible(crate);
+	}
+	const float dust_k = show ? std::clamp(1.0f - f.alt / 14.0f, 0.0f, 1.0f) * (f.on_helipad ? 0.6f : 1.0f) : 0.0f;
+	for (int i = 0; i < HELI_DUST_RINGS; ++i) {
+		const bool d = dust_k > 0.01f;
+		if (heli_dust_[i]->is_visible() != d) {
+			heli_dust_[i]->set_visible(d);
+		}
+	}
+	if (!show) {
+		return;
+	}
+	const float roof = f.on_helipad ? BUNKER_HEIGHT : 0.0f;
+	const float gl = ground(f.landing.x, f.landing.y);
+	const float base = gl + roof;
+	// Nose dips while flying fast, levels out over the landing.
+	const float pitch = f.phase == 2 ? 0.0f : std::clamp(f.alt / dp::SUPPLY_CRUISE_ALT, 0.0f, 1.0f) * 0.12f;
+	heli_->set_position(Vector3(f.x, base + f.alt, f.y));
+	heli_->set_rotation(Vector3(-pitch, f.yaw, 0)); // nose = -Z
+	const float sim = real_dt * static_cast<float>(time_scale_);
+	heli_spin_ = std::fmod(heli_spin_ + sim * 24.0f, 2.0f * dp::PI);
+	heli_rotor_->set_rotation(Vector3(0, heli_spin_, 0));
+	heli_tail_rotor_->set_rotation(Vector3(heli_spin_ * 1.7f, 0, 0));
+	const bool beacon = std::fmod(anim_time_, 1.2f) < 0.15f;
+	if (heli_beacon_->is_visible() != beacon) {
+		heli_beacon_->set_visible(beacon);
+	}
+	if (crate) {
+		Vector3 p;
+		if (f.crate) {
+			// Dropped onto the post roof from the hover.
+			const float top = gl + 2.85f, from = base + f.alt - 0.2f;
+			const float u = crate_drop * crate_drop;
+			p = Vector3(f.landing.x, from + (top - from) * u, f.landing.y);
+		} else {
+			// Beside the open door (right side of the airframe).
+			const float side = f.on_helipad ? 2.3f : 3.0f;
+			const float px = f.landing.x + std::cos(f.yaw) * side, pz = f.landing.y - std::sin(f.yaw) * side;
+			p = Vector3(px, f.on_helipad ? base : ground(px, pz), pz);
+		}
+		heli_crate_->set_position(p);
+		heli_crate_->set_rotation(Vector3(0, f.yaw, 0));
+		const float sc = 0.15f + 0.85f * crate_k;
+		heli_crate_->set_scale(Vector3(sc, sc, sc));
+	}
+	if (dust_k > 0.01f) {
+		heli_dust_t_ += sim;
+		const Vector3 c(f.landing.x, base + 0.08f, f.landing.y);
+		const float size = f.on_helipad ? 0.6f : 1.0f;
+		for (int i = 0; i < HELI_DUST_RINGS; ++i) {
+			const float ph = std::fmod(heli_dust_t_ / 1.8f + static_cast<float>(i) / HELI_DUST_RINGS, 1.0f);
+			const float r = (2.8f + 7.5f * ph) * size;
+			heli_dust_[i]->set_position(c);
+			heli_dust_[i]->set_rotation(Vector3(0, heli_dust_t_ * 0.7f + i * 1.3f, 0));
+			heli_dust_[i]->set_scale(Vector3(r, 1.0f + 2.2f * ph, r));
+			Color col = m_dust_[i]->get_albedo();
+			// Fades in fast, out slowly as it spreads; near opaque at its thickest.
+			col.a = dust_k * 0.9f * std::min(1.0f, ph * 6.0f) * (1.0f - ph * ph);
+			m_dust_[i]->set_albedo(col);
+		}
+	}
+}
+
+void DPWorld::build_bodies() {
+	if (m_body_.is_null()) {
+		m_body_ = shader_mat(BODY_SHADER);
+		m_body_->set_shader_parameter("night", 0.0f);
+		m_body_->set_shader_parameter("night_tint", hex(0x8FA0B8));
+		m_blood_ = shader_mat(BLOOD_SHADER);
+	}
+	// Bodies: the walker mesh with the lying pose shader; colour + custom data (both needed for
+	// custom data in the Compatibility renderer). No shadows.
+	bodies_mm_.init(content_, walker_mesh_, true, false, dp::BODY_MAX, true, true);
+	body_cache_.clear();
+	decal_cache_.clear();
+	bodies_mm_.inst->set_material_override(m_body_);
+	Ref<PlaneMesh> quad;
+	quad.instantiate();
+	quad->set_size(Vector2(1.0f, 1.0f));
+	quad->set_material(m_blood_);
+	decals_mm_.init(content_, quad, true, false, dp::DECAL_MAX, true, false);
+}
+
+void DPWorld::update_bodies() {
+	if (!bodies_mm_.inst) {
+		return;
+	}
+	// Terrain normal from four height samples around (x, y).
+	auto normal_at = [&](float x, float y, float d) {
+		const float hx = ground(x + d, y) - ground(x - d, y);
+		const float hz = ground(x, y + d) - ground(x, y - d);
+		return Vector3(-hx, 2.0f * d, -hz).normalized();
+	};
+	auto tilt_to = [](const Vector3 &n) {
+		const float c = n.y;
+		if (c > 0.9999f) {
+			return Basis();
+		}
+		const Vector3 axis = Vector3(0, 1, 0).cross(n).normalized();
+		return Basis(axis, std::acos(std::clamp(c, -1.0f, 1.0f)));
+	};
+	auto bits = [](uint32_t u) {
+		float f;
+		std::memcpy(&f, &u, sizeof f);
+		return f;
+	};
+	// Body cache slot: [0..3] key (x, y, yaw, look bits), [4..15] transform at sink 0,
+	// [16..18] terrain normal, [19] pose hash.
+	constexpr int BC = 20;
+	const std::vector<dp::Body> &bodies = game_.bodies();
+	if (body_cache_.size() < bodies.size() * BC) {
+		body_cache_.resize(bodies.size() * BC, std::nanf(""));
+	}
+	const Basis face_down(Vector3(1, 0, 0), -dp::PI * 0.5f);
+	const Basis face_up(Vector3(1, 0, 0), dp::PI * 0.5f);
+	float *p = bodies_mm_.begin(static_cast<int>(bodies.size()));
+	const int st = bodies_mm_.stride();
+	int k = 0;
+	for (size_t i = 0; i < bodies.size(); ++i) {
+		const dp::Body &b = bodies[i];
+		if (!b.active) {
+			continue;
+		}
+		float *c = body_cache_.data() + i * BC;
+		const float lk = bits(b.look);
+		if (!(c[0] == b.x && c[1] == b.y && c[2] == b.yaw && std::memcmp(&c[3], &lk, sizeof lk) == 0)) {
+			// New body in this slot: face down (fell forward) or on its back (fell backward), yaw
+			// jitter, a slight roll, a pose hash for the limbs; lies along the terrain with the
+			// hips where the walker fell.
+			const uint32_t h = mix32(b.look * 2654435761u ^ static_cast<uint32_t>(b.x * 64.0f) ^ (static_cast<uint32_t>(b.y * 64.0f) << 12));
+			const bool down = hash01(h) < 0.65f;
+			const float yaw = b.yaw + (hash01(h + 1u) - 0.5f) * 0.9f;
+			const float roll = (hash01(h + 2u) - 0.5f) * 0.3f;
+			const Vector3 n = normal_at(b.x, b.y, 0.7f);
+			const Basis basis = tilt_to(n) * Basis(Vector3(0, 1, 0), yaw) * (down ? face_down : face_up) * Basis(Vector3(0, 1, 0), roll);
+			const Vector3 hip = basis.xform(Vector3(0, 0.95f, 0));
+			put_basis(c + 4, basis, world_pos(b.x, b.y) - hip + n * 0.12f);
+			c[0] = b.x;
+			c[1] = b.y;
+			c[2] = b.yaw;
+			std::memcpy(&c[3], &lk, sizeof lk);
+			c[16] = n.x;
+			c[17] = n.y;
+			c[18] = n.z;
+			c[19] = hash01(h + 3u);
+		}
+		float *q = p + k * st;
+		std::memcpy(q, c + 4, 12 * sizeof(float));
+		const float sink = b.sink();
+		if (sink > 0.0f) { // sinks along the terrain normal
+			q[3] -= c[16] * 0.55f * sink;
+			q[7] -= c[17] * 0.55f * sink;
+			q[11] -= c[18] * 0.55f * sink;
+		}
+		put_color(q, walker_clothes(b.look));
+		q[16] = c[19];
+		q[17] = sink;
+		q[18] = hash01(b.look * 2246822519u + 7u);
+		q[19] = 0.0f;
+		++k;
+	}
+	bodies_mm_.count = k;
+	bodies_mm_.end();
+	// Decal cache slot: [0..3] key (x, y, yaw, size), [4..15] transform, [16] shape seed.
+	constexpr int DC = 17;
+	const std::vector<dp::Decal> &decals = game_.decals();
+	if (decal_cache_.size() < decals.size() * DC) {
+		decal_cache_.resize(decals.size() * DC, std::nanf(""));
+	}
+	float *dq = decals_mm_.begin(static_cast<int>(decals.size()));
+	const int ds = decals_mm_.stride();
+	k = 0;
+	for (size_t i = 0; i < decals.size(); ++i) {
+		const dp::Decal &d = decals[i];
+		if (!d.active) {
+			continue;
+		}
+		float *c = decal_cache_.data() + i * DC;
+		if (!(c[0] == d.x && c[1] == d.y && c[2] == d.yaw && c[3] == d.size)) {
+			const Vector3 n = normal_at(d.x, d.y, 0.5f * d.size);
+			const Basis basis = tilt_to(n) * Basis(Vector3(0, 1, 0), d.yaw) * Basis::from_scale(Vector3(d.size * 1.7f, 1.0f, d.size * 1.3f));
+			put_basis(c + 4, basis, world_pos(d.x, d.y) + n * 0.03f);
+			c[0] = d.x;
+			c[1] = d.y;
+			c[2] = d.yaw;
+			c[3] = d.size;
+			c[16] = hash01(mix32(static_cast<uint32_t>(d.x * 97.0f) ^ (static_cast<uint32_t>(d.y * 89.0f) << 11)));
+		}
+		float *q = dq + k * ds;
+		std::memcpy(q, c + 4, 12 * sizeof(float));
+		put_color(q, Color(c[16], 0.0f, 0.0f, d.alpha()));
+		++k;
+	}
+	decals_mm_.count = k;
+	decals_mm_.end();
 }
 
 } // namespace godot

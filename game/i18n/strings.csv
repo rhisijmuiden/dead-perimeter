@@ -468,3 +468,67 @@ ALERT_PROMOTED_BODY_2,Researches twice as fast.,Doet twee keer zo snel onderzoek
 DURATION_HM,{h}h {m}m,{h}u {m}m
 DURATION_M,{m} min,{m} min
 SEL_UPGRADE_COST_SHORT,{n} connected cells · {cost} materials. Need {short} more.,{n} aaneengesloten vakken · {cost} materiaal. Je komt er {short} tekort.
+STRUCT_BARRACKS,Barracks,Barak
+HINT_BARRACKS,3×2. Sleeps 8. Lit at night (2 kW). Soldiers will live here later.,3×2. Slaapplek voor 8. 's Nachts verlicht (2 kW). Later wonen hier soldaten.
+SEL_NOTE_BARRACKS,Beds for 8 survivors. The lights draw 2 kW at night.,Bedden voor 8 overlevenden. De verlichting gebruikt 's nachts 2 kW.
+STRUCT_HQ_BUNKER,HQ bunker,HQ-bunker
+HINT_HQ_BUNKER,"Move the 4×4 footprint so it covers the command post, then click. Esc cancels.",Schuif de 4×4 plattegrond over de commandopost en klik. Esc annuleert.
+SEL_NOTE_HQ_BUNKER,"Beds for 8, 4 research desks and a roof helipad. Lose it and the base falls.","Bedden voor 8, 4 onderzoeksplekken en een helikopterplatform op het dak. Valt de bunker, dan valt de basis."
+SEL_BEDS,Beds,Bedden
+SEL_BEDS_VALUE,{n} beds,{n} bedden
+SEL_HQ_UPGRADE,Upgrade to HQ bunker,Uitbouwen tot HQ-bunker
+SEL_HQ_LOCKED_TIP,Open the research panel on HQ bunker,Open het onderzoekspaneel bij HQ-bunker
+SEL_HQ_NEEDS,Research {name} first ({rp} RP). Click to open research.,Onderzoek eerst {name} ({rp} OP). Klik om onderzoek te openen.
+SEL_HQ_FACTS,"4×4 around the post · {cost} materials, paid now · {h} h to build. Beds for 8, 4 research desks, a roof helipad.","4×4 om de post · {cost} materiaal, nu betaald · {h} u bouwtijd. Bedden voor 8, 4 onderzoeksplekken, een helikopterplatform op het dak."
+SEL_HQ_FACTS_SHORT,4×4 around the post · {cost} materials. Need {short} more.,4×4 om de post · {cost} materiaal. Je komt er {short} tekort.
+SEL_HQ_BUILDING,Building the HQ bunker,HQ-bunker in aanbouw
+SEL_HQ_BUILDING_STATUS,Upgrading,Wordt uitgebouwd
+SEL_HQ_ETA,About {h}h {m}m left. High Command engineers build it; the post keeps working.,Nog ongeveer {h}u {m}m. De genie van het opperbevel bouwt; de post blijft werken.
+TOAST_HQ_ORDERED,HQ bunker ordered. {n} materials paid.,HQ-bunker besteld. {n} materiaal betaald.
+HUD_SUPPLY_INBOUND,Inbound,Onderweg
+TIP_SUPPLY,Next supply flight at {time} (in {h}h {m}m).,Volgende bevoorradingsvlucht om {time} (over {h}u {m}m).
+TIP_SUPPLY_LOAD,"About {food} food, 600 ammo and 40 L fuel, as far as storage allows.","Ongeveer {food} voedsel, 600 munitie en 40 L brandstof, voor zover de opslag het toelaat."
+TIP_SUPPLY_WHERE,It lands {where}. Loud: the rotors draw walkers.,Hij landt {where}. Luid: de rotors lokken lopers.
+ALERT_RESEARCH_DONE_UNLOCK_2,{a} and {b} can now be built.,{a} en {b} kun je nu bouwen.
+TIP_SUPPLY_INBOUND,The supply helicopter is inbound and lands {where}. Rotor noise +40: walkers nearby will come.,De bevoorradingshelikopter is onderweg en landt {where}. Rotorlawaai +40: lopers in de buurt komen eropaf.
+TIP_SUPPLY_HELIPAD,on the HQ bunker roof,op het dak van de HQ-bunker
+TIP_SUPPLY_LZ,at the landing zone near the post,op de landingsplek bij de post
+ALERT_SUPPLY_INBOUND_TITLE,Supply helicopter inbound,Bevoorradingshelikopter onderweg
+ALERT_SUPPLY_INBOUND_BODY,Lands in {s} s. Noise! The rotors draw walkers from all around.,Landt over {s} s. Lawaai! De rotors lokken lopers uit de wijde omtrek.
+ALERT_NOISE,Noise,Geluid
+ALERT_SUPPLY_DONE_TITLE,Supplies delivered,Bevoorrading geleverd
+ALERT_SUPPLY_DONE_BODY,{list},{list}
+ALERT_SUPPLY_DONE_BODY_FULL,"{list}. Storage was full, the rest flew back.","{list}. De opslag was vol, de rest ging terug."
+ALERT_HQ_DONE_TITLE,HQ bunker complete,HQ-bunker klaar
+ALERT_HQ_DONE_BODY,"Beds for 8, 4 research desks, and supply flights now land on the roof.","Bedden voor 8, 4 onderzoeksplekken, en bevoorradingsvluchten landen nu op het dak."
+ALERT_RESEARCH_DONE_HQ,Select the command post to upgrade it to an HQ bunker.,Selecteer de commandopost om hem uit te bouwen tot HQ-bunker.
+NOISE_SRC_HELICOPTER,Helicopter,Helikopter
+RESEARCH_HQ_BUNKER,HQ bunker,HQ-bunker
+RESEARCH_HQ_BUNKER_DESC,"Plans for a 4×4 concrete bunker around the command post: beds for 8, research desks and a helipad.","Bouwtekeningen voor een betonnen bunker van 4×4 om de commandopost: bedden voor 8, onderzoeksplekken en een helikopterplatform."
+RESEARCH_BARRACKS,Barracks,Barakken
+RESEARCH_BARRACKS_DESC,Prefab huts that sleep 8 each. Soldiers will live here.,Geprefabriceerde barakken met elk 8 slaapplaatsen. Hier gaan soldaten wonen.
+RESEARCH_SELF_SUFFICIENCY,Self-sufficiency,Zelfvoorziening
+RESEARCH_SELF_SUFFICIENCY_DESC,"Grow your own food: fields and farmhouses, so the base no longer lives on supply flights.","Verbouw je eigen voedsel: akkers en boerderijen, zodat de basis niet meer van bevoorradingsvluchten leeft."
+RESEARCH_UNLOCKS_HQ,HQ bunker (command post upgrade),HQ-bunker (uitbouw van de commandopost)
+SEL_UPGRADE_LOOP,Upgrade whole wall to T{tier},Hele muur verbeteren naar T{tier}
+SEL_LOOP_DISCOUNT,−{p}%,−{p}%
+SEL_LOOP_COST,"{n} cells in the whole wall · {cost} materials, you save {saving}.","{n} vakken in de hele muur · {cost} materiaal, je bespaart {saving}."
+SEL_LOOP_COST_SHORT,{n} cells in the whole wall · {cost} materials. Need {short} more.,{n} vakken in de hele muur · {cost} materiaal. Je komt er {short} tekort.
+SEL_LOOP_NOTHING,"Every connected wall is T{tier} or better, or already queued.","Alle aangesloten muren zijn al T{tier} of beter, of staan in de wachtrij."
+TOAST_UPGRADE_LOOP_ORDERED,Whole wall: {n} cells to T{tier} ordered. {cost} materials paid.,Hele muur: {n} vakken naar T{tier} besteld. {cost} materiaal betaald.
+BASE_BEDS_POST,Command post,Commandopost
+BASE_BEDS_BUNKER,HQ bunker,HQ-bunker
+BASE_BEDS_TENTS,Tents,Tenten
+BASE_BEDS_BARRACKS,Barracks,Barakken
+BASE_BEDS_N,{n} beds,{n} bedden
+ERR_HQ_ALREADY,The HQ bunker is already built or under construction.,De HQ-bunker staat er al of wordt al gebouwd.
+ERR_HQ_MUST_COVER_POST,The bunker must cover the whole command post.,De bunker moet de hele commandopost overdekken.
+HUD_SUPPLY_DELIVERED,Delivered,Geleverd
+TIP_SUPPLY_DELIVERED,Supplies delivered. The helicopter is leaving; until it is gone its rotor noise (+40) draws walkers.,"Bevoorrading geleverd. De helikopter vertrekt; tot hij weg is, trekt het rotorlawaai (+40) lopers aan."
+ALERT_SUPPLY_DONE_NOTHING,Storage was full: nothing could be unloaded. Build a warehouse.,De opslag was vol: er kon niets worden uitgeladen. Bouw een magazijn.
+ALERT_SUPPLY_PART_FOOD,+{n} food,+{n} voedsel
+ALERT_SUPPLY_PART_AMMO,+{n} ammo,+{n} munitie
+ALERT_SUPPLY_PART_FUEL,+{n} L fuel,+{n} L brandstof
+ALERT_SUPPLY_LIST_1,{a},{a}
+ALERT_SUPPLY_LIST_2,{a} · {b},{a} · {b}
+ALERT_SUPPLY_LIST_3,{a} · {b} · {c},{a} · {b} · {c}

@@ -66,7 +66,12 @@ void DPWorld::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("upgrade_walls", "from", "to", "tier"), &DPWorld::upgrade_walls, DEFVAL(-1));
 	ClassDB::bind_method(D_METHOD("preview_upgrade_section", "cell", "tier"), &DPWorld::preview_upgrade_section, DEFVAL(-1));
 	ClassDB::bind_method(D_METHOD("upgrade_section", "cell", "tier"), &DPWorld::upgrade_section, DEFVAL(-1));
+	ClassDB::bind_method(D_METHOD("preview_hq", "anchor"), &DPWorld::preview_hq);
+	ClassDB::bind_method(D_METHOD("upgrade_hq", "anchor"), &DPWorld::upgrade_hq);
+	ClassDB::bind_method(D_METHOD("preview_upgrade_loop", "cell", "tier"), &DPWorld::preview_upgrade_loop, DEFVAL(-1));
+	ClassDB::bind_method(D_METHOD("upgrade_loop", "cell", "tier"), &DPWorld::upgrade_loop, DEFVAL(-1));
 #ifdef DEBUG_ENABLED
+	ClassDB::bind_method(D_METHOD("debug_supply_now"), &DPWorld::debug_supply_now);
 	// Dev helpers: only in debug builds (editor, template_debug, smoke test); a release export has no
 	// way to fast-forward the sim or spawn zombies from script.
 	ClassDB::bind_method(D_METHOD("debug_advance", "seconds"), &DPWorld::debug_advance);
@@ -94,6 +99,10 @@ void DPWorld::_bind_methods() {
 	ADD_SIGNAL(MethodInfo("points_earned", PropertyInfo(Variant::FLOAT, "rp"), PropertyInfo(Variant::FLOAT, "cp"),
 			PropertyInfo(Variant::STRING, "reason_key")));
 	ADD_SIGNAL(MethodInfo("researcher_promoted", PropertyInfo(Variant::STRING, "name"), PropertyInfo(Variant::INT, "skill")));
+	ADD_SIGNAL(MethodInfo("hq_completed"));
+	ADD_SIGNAL(MethodInfo("supply_inbound", PropertyInfo(Variant::FLOAT, "eta_seconds")));
+	ADD_SIGNAL(MethodInfo("supply_delivered", PropertyInfo(Variant::FLOAT, "food"), PropertyInfo(Variant::INT, "ammo"),
+			PropertyInfo(Variant::FLOAT, "fuel")));
 }
 
 String DPWorld::get_version() { return String(DP_VERSION); }
@@ -273,6 +282,15 @@ void DPWorld::drain_events() {
 			case dp::GameEvent::ResearcherPromoted:
 				emit_signal("researcher_promoted", String::utf8(e.name.c_str()), e.a);
 				break;
+			case dp::GameEvent::HqCompleted:
+				emit_signal("hq_completed");
+				break;
+			case dp::GameEvent::SupplyInbound:
+				emit_signal("supply_inbound", static_cast<double>(e.f));
+				break;
+			case dp::GameEvent::SupplyDelivered:
+				emit_signal("supply_delivered", static_cast<double>(e.f), e.a, static_cast<double>(e.g));
+				break;
 		}
 	}
 }
@@ -350,9 +368,19 @@ Dictionary DPWorld::get_cell_info(const Vector2i &cell) const {
 	if (s) {
 		// Step 3a: job slots; `production` (per in-game hour, windmill/generator: kW) and `stored` only
 		// for the kinds where they mean something.
-		const dp::KindInfo ki = dp::kind_info(s->kind);
-		d["jobs"] = ki.jobs;
+		d["jobs"] = game_.jobs_of(*s); // the bunker has 4 research slots
 		d["jobs_filled"] = s->jobs_filled;
+		// Step 3c: command post stage (2 = HQ bunker), construction-site cells, housing.
+		if (s->kind == dp::Kind::CommandPost) {
+			d["stage"] = s->stage;
+			d["construction_site"] = game_.hq_site_cell(c);
+			d["progress"] = static_cast<double>(game_.hq_progress());
+			d["housing"] = game_.housing_post();
+		} else if (s->kind == dp::Kind::Tent) {
+			d["housing"] = dp::TENT_HOUSING;
+		} else if (s->kind == dp::Kind::Barracks) {
+			d["housing"] = dp::BARRACKS_HOUSING;
+		}
 		switch (s->kind) {
 			case dp::Kind::Field:
 			case dp::Kind::Farmhouse:
@@ -453,6 +481,48 @@ Dictionary DPWorld::preview_upgrade_section(const Vector2i &cell, int tier) cons
 }
 
 int DPWorld::upgrade_section(const Vector2i &cell, int tier) { return started_ ? game_.upgrade_section(to_cell(cell), tier) : 0; }
+
+// ---------------------------------------------------------------- step 3c HQ and logistics
+
+Dictionary DPWorld::preview_hq(const Vector2i &anchor) const {
+	Dictionary d;
+	dp::Game::HqPreview p;
+	if (started_) {
+		p = game_.preview_hq(to_cell(anchor));
+	} else {
+		p.reason = "ERR_GAME_OVER";
+	}
+	PackedVector2Array cells;
+	for (const dp::CellPos &c : p.cells) {
+		cells.push_back(Vector2(static_cast<real_t>(c.x), static_cast<real_t>(c.y)));
+	}
+	d["valid"] = p.valid;
+	d["cost"] = p.cost;
+	d["cells"] = cells;
+	d["reason"] = String(p.reason.c_str());
+	if (!p.required.empty()) {
+		d["requires"] = String(p.required.c_str());
+	}
+	return d;
+}
+
+bool DPWorld::upgrade_hq(const Vector2i &anchor) { return started_ && game_.upgrade_hq(to_cell(anchor)); }
+
+Dictionary DPWorld::preview_upgrade_loop(const Vector2i &cell, int tier) const {
+	if (!started_) {
+		return wall_preview_dict(dp::WallPreview());
+	}
+	Dictionary d = wall_preview_dict(game_.preview_upgrade_loop(to_cell(cell), tier));
+	return d;
+}
+
+int DPWorld::upgrade_loop(const Vector2i &cell, int tier) { return started_ ? game_.upgrade_loop(to_cell(cell), tier) : 0; }
+
+void DPWorld::debug_supply_now() {
+	if (started_) {
+		game_.debug_supply_now();
+	}
+}
 
 Dictionary DPWorld::can_place(const String &kind, const Vector2i &cell, int rotation) const {
 	Dictionary d;
@@ -641,7 +711,8 @@ Dictionary DPWorld::get_state() const {
 	src.push_back(bsrc);
 	d["power_sources"] = src;
 	d["survivors"] = static_cast<int>(game_.survivors.size());
-	d["survivors_max_housing"] = game_.housing();
+	const dp::Game::HousingParts hp = game_.housing_parts(); // one pass for the total and the breakdown
+	d["survivors_max_housing"] = hp.post + hp.tents + hp.barracks;
 	d["idle"] = game_.idle();
 	d["food"] = static_cast<double>(game_.food);
 	d["food_cap"] = static_cast<double>(game_.food_cap());
@@ -688,6 +759,36 @@ Dictionary DPWorld::get_state() const {
 	d["researchers"] = game_.researchers();
 	d["best_wall_tier"] = game_.best_wall_tier();
 	d["upgrading"] = game_.upgrading();
+	// Step 3c HQ and logistics
+	Dictionary hq;
+	hq["stage"] = game_.hq_stage();
+	hq["progress"] = static_cast<double>(game_.hq_progress());
+	hq["anchor"] = to_v2i(game_.hq_anchor());
+	d["hq"] = hq;
+	d["helipads"] = game_.helipads();
+	Dictionary sup;
+	sup["next"] = "10:00";
+	sup["eta_hours"] = static_cast<double>(game_.supply_eta_hours());
+	// Same eta in game seconds (the unit of the supply_inbound signal), for the alert countdown.
+	sup["eta_s"] = static_cast<double>(game_.supply_eta_hours() * 60.0f / std::max(1e-3f, game_.clock.rate()));
+	sup["inbound"] = game_.supply_inbound();
+	sup["phase"] = String(game_.supply_phase_name());
+	sup["delivered_today"] = game_.supply_delivered_today();
+	const dp::SupplyFlight &f = game_.supply_flight();
+	const dp::Vec2 land = f.phase > 0 ? f.landing : (started_ ? game_.supply_landing() : dp::Vec2());
+	sup["landing"] = started_ ? world_pos(land.x, land.y) : Vector3();
+	float land_yaw = f.landing_yaw;
+	if (f.phase == 0 && started_) {
+		game_.supply_landing(nullptr, nullptr, &land_yaw);
+	}
+	sup["landing_yaw"] = static_cast<double>(land_yaw); // heading on the ground (nose = -Z)
+	d["supply"] = sup;
+	d["bodies"] = game_.body_count();
+	Dictionary housing;
+	housing["post"] = hp.post;
+	housing["tents"] = hp.tents;
+	housing["barracks"] = hp.barracks;
+	d["housing"] = housing;
 	return d;
 }
 
@@ -761,8 +862,14 @@ const DPWorld::ResearchStrings &DPWorld::research_strings(int node) const {
 			if (ri.prereq >= 0) {
 				rs.prereq.push_back(String(dp::research_info(ri.prereq).id));
 			}
+			if (ri.prereq2 >= 0) {
+				rs.prereq.push_back(String(dp::research_info(ri.prereq2).id)); // 3c: irrigation has two
+			}
 			if (ri.unlocks[0] != '\0') {
-				rs.unlocks.push_back(String(ri.unlocks));
+				const PackedStringArray parts = String(ri.unlocks).split(","); // "field,farmhouse"
+				for (int64_t k = 0; k < parts.size(); ++k) {
+					rs.unlocks.push_back(parts[k]);
+				}
 			}
 		}
 	}

@@ -42,6 +42,12 @@ int count(const std::vector<GameEvent> &evs, GameEvent::Type t) {
 	return n;
 }
 
+// Step 3c: fields and farmhouses are locked behind self_sufficiency at the start.
+void unlock_farming(Game &g) {
+	g.complete_research_now("self_sufficiency");
+	g.events.clear();
+}
+
 // Game hours -> real seconds by day (840 game minutes in 480 s).
 float day_hours(float h) { return h * 60.0f * 480.0f / 840.0f; }
 
@@ -90,6 +96,7 @@ const Structure &at(const Game &g, CellPos c) {
 TEST_CASE("economy: footprints rotate, every cell maps to the structure, demolish from any cell") {
 	Game g;
 	g.new_game(42);
+	unlock_farming(g);
 	g.materials = 5000;
 	int w, h;
 	footprint(Kind::Warehouse, 0, w, h);
@@ -132,6 +139,7 @@ TEST_CASE("economy: footprints rotate, every cell maps to the structure, demolis
 TEST_CASE("economy: six named survivors fill jobs by category priority") {
 	Game g;
 	g.new_game(42);
+	unlock_farming(g);
 	g.materials = 5000;
 	REQUIRE(g.survivors.size() == START_SURVIVORS);
 	std::set<int> ids;
@@ -170,9 +178,11 @@ TEST_CASE("economy: six named survivors fill jobs by category priority") {
 TEST_CASE("economy: survivors eat and drink, hand pump and field produce by day, caps hold") {
 	Game g;
 	g.new_game(42);
+	unlock_farming(g);
 	const float f0 = g.food, w0 = g.water;
 	run(g, day_hours(4.0f));
-	CHECK(g.food == doctest::Approx(f0 - 6.0f * 4.0f / 24.0f).epsilon(0.02));
+	// 3c: 08:00 -> 12:00 includes the 10:00 supply delivery (6 survivors x 1.5 food).
+	CHECK(g.food == doctest::Approx(f0 - 6.0f * 4.0f / 24.0f + 6.0f * SUPPLY_FOOD_PER_SURVIVOR).epsilon(0.02));
 	CHECK(g.water == doctest::Approx(w0 - 9.0f * 4.0f / 24.0f).epsilon(0.02));
 	CHECK(g.food_rate() == doctest::Approx(-0.25f));
 
@@ -211,6 +221,7 @@ TEST_CASE("economy: survivors eat and drink, hand pump and field produce by day,
 TEST_CASE("economy: farmhouse boosts a nearby field by 25 %") {
 	Game g;
 	g.new_game(42);
+	unlock_farming(g);
 	g.materials = 5000;
 	g.set_auto_repair(false);
 	const CellPos f = put(g, "field");
@@ -226,6 +237,7 @@ TEST_CASE("economy: farmhouse boosts a nearby field by 25 %") {
 TEST_CASE("economy: windmill charges a battery, battery carries the night, generator only below threshold") {
 	Game g;
 	g.new_game(42);
+	unlock_farming(g);
 	g.materials = 5000;
 	const CellPos cp = g.command_post_cell();
 	// Windmill + battery + MG tower (2 kW searchlight at night) + generator, all within pole reach.
@@ -278,6 +290,7 @@ TEST_CASE("economy: windmill charges a battery, battery carries the night, gener
 TEST_CASE("economy: unmanned MG tower does not fire; a gunner dies with the tower") {
 	Game g;
 	g.new_game(7);
+	unlock_farming(g);
 	g.materials = 5000;
 	const CellPos cp = g.command_post_cell();
 	const CellPos mg_cell{ cp.x, cp.y - 8 };
@@ -333,6 +346,7 @@ TEST_CASE("economy: unmanned MG tower does not fire; a gunner dies with the towe
 TEST_CASE("economy: shortage signals once, a full day at 0 makes someone leave") {
 	Game g;
 	g.new_game(42);
+	unlock_farming(g);
 	g.water = 0.05f;
 	auto evs = run(g, day_hours(1.0f));
 	CHECK(count(evs, GameEvent::Shortage) == 1);
@@ -351,6 +365,7 @@ TEST_CASE("economy: shortage signals once, a full day at 0 makes someone leave")
 TEST_CASE("economy: arrivals at dawn need housing room; repair crew sets repaired cells") {
 	Game g;
 	g.new_game(42);
+	unlock_farming(g);
 	g.materials = 5000;
 	// 6 survivors, housing 4 + 2 outside: no arrivals without a tent.
 	g.food = 100.0f;
@@ -380,6 +395,7 @@ TEST_CASE("economy: arrivals at dawn need housing room; repair crew sets repaire
 TEST_CASE("economy: repair crew of one repairs one cell at a time, none repairs nothing") {
 	Game g;
 	g.new_game(42);
+	unlock_farming(g);
 	g.materials = 5000;
 	const CellPos cp = g.command_post_cell();
 	REQUIRE(g.build_wall_line({ cp.x - 4, cp.y - 16 }, { cp.x + 4, cp.y - 16 }) == 9);
@@ -400,6 +416,7 @@ TEST_CASE("economy: repair crew of one repairs one cell at a time, none repairs 
 TEST_CASE("economy: walkers trample fields") {
 	Game g;
 	g.new_game(42);
+	unlock_farming(g);
 	g.materials = 5000;
 	const CellPos f = put(g, "field");
 	const Structure &field = at(g, f);
@@ -415,6 +432,7 @@ TEST_CASE("economy: walkers trample fields") {
 TEST_CASE("economy: job slots fill nearest the command post first, assignments stay stable") {
 	Game g;
 	g.new_game(42);
+	unlock_farming(g);
 	g.materials = 5000;
 	const CellPos cp = g.command_post_cell();
 	g.set_auto_repair(false);
@@ -465,6 +483,7 @@ TEST_CASE("economy: job slots fill nearest the command post first, assignments s
 TEST_CASE("economy: farmhouse boost follows build and demolish") {
 	Game g;
 	g.new_game(42);
+	unlock_farming(g);
 	g.materials = 5000;
 	g.set_auto_repair(false);
 	const CellPos f = put(g, "field");
@@ -503,6 +522,7 @@ int cell_of(const Game &g, float x, float y) {
 TEST_CASE("survivors: walk around walls and buildings, out through a closed gate to a job outside") {
 	Game g;
 	g.new_game(42);
+	unlock_farming(g);
 	g.materials = 5000;
 	const CellPos cp = g.command_post_cell();
 	const CellPos gate = walled_base(g);
@@ -550,6 +570,7 @@ TEST_CASE("survivors: walk around walls and buildings, out through a closed gate
 TEST_CASE("survivors: friendly field treats gates as passable and buildings as blocked") {
 	Game g;
 	g.new_game(42);
+	unlock_farming(g);
 	g.materials = 5000;
 	const CellPos cp = g.command_post_cell();
 	const CellPos gate = walled_base(g);
@@ -573,6 +594,7 @@ TEST_CASE("survivors: friendly field treats gates as passable and buildings as b
 TEST_CASE("survivors: asleep in a tent that is destroyed at night die with it") {
 	Game g;
 	g.new_game(42);
+	unlock_farming(g);
 	g.materials = 5000;
 	g.set_auto_repair(false);
 	g.food = 100.0f;
@@ -626,6 +648,7 @@ TEST_CASE("survivors: asleep in a tent that is destroyed at night die with it") 
 TEST_CASE("survivors: a demolished tent at night or a destroyed one by day kills nobody") {
 	Game g;
 	g.new_game(42);
+	unlock_farming(g);
 	g.materials = 5000;
 	const CellPos tent = put(g, "tent");
 	g.skip_to_night();
@@ -677,6 +700,7 @@ PowerRig power_rig(Game &g, int consumers, bool generator) {
 TEST_CASE("power: a battery gives at most BATTERY_MAX_KW") {
 	Game g;
 	g.new_game(42);
+	unlock_farming(g);
 	g.materials = 10000;
 	const PowerRig r = power_rig(g, 12, false); // 24 kW of searchlights
 	const_cast<Structure &>(at(g, r.bat)).charge = BATTERY_KWH;
@@ -705,6 +729,7 @@ TEST_CASE("power: a battery gives at most BATTERY_MAX_KW") {
 TEST_CASE("power: generators charge batteries only while running anyway, with hysteresis") {
 	Game g;
 	g.new_game(42);
+	unlock_farming(g);
 	g.materials = 10000;
 	const PowerRig r = power_rig(g, 1, true);
 	const Structure &bat = at(g, r.bat);
@@ -749,6 +774,7 @@ TEST_CASE("power: generators charge batteries only while running anyway, with hy
 TEST_CASE("power: links connect every carrier pair in reach, windmills and batteries included") {
 	Game g;
 	g.new_game(42);
+	unlock_farming(g);
 	g.materials = 5000;
 	const CellPos c = free_spot(g, 3, 1, 8);
 	REQUIRE(c.x >= 0);

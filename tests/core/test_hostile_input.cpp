@@ -106,6 +106,7 @@ TEST_CASE("hostile input: economy kinds at extreme cells and rotations, footprin
 	Game g;
 	g.new_game(7);
 	g.materials = 1000000;
+	g.complete_research_now("self_sufficiency"); // 3c: field and farmhouse are locked at start
 	const char *kinds[] = { "field", "farmhouse", "hand_pump", "water_pump", "warehouse", "water_tower", "tent", "windmill",
 		"battery", "command_post" };
 	const size_t structures_before = g.structures.size();

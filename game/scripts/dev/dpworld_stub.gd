@@ -22,22 +22,27 @@ signal research_started(id: String)
 signal research_completed(id: String)
 signal points_earned(rp: float, cp: float, reason_key: String)
 signal researcher_promoted(name: String, skill: int)
+# Step 3c (HQ and logistics).
+signal hq_completed()
+signal supply_inbound(eta_seconds: float)
+signal supply_delivered(food: float, ammo: int, fuel: float)
 
 const MAP := Vector2i(256, 256)
 const CELL := 2.0
 const COSTS := {"wall": 5, "gate": 20, "mg_nest": 80, "generator": 60, "pole": 4,
 	"field": 15, "farmhouse": 60, "hand_pump": 20, "water_pump": 50, "warehouse": 80,
-	"water_tower": 60, "tent": 25, "windmill": 70, "battery": 60, "research_tent": 40}
+	"water_tower": 60, "tent": 25, "windmill": 70, "battery": 60, "research_tent": 40, "barracks": 120}
 const MAX_HP := {"wall": 100.0, "gate": 150.0, "mg_nest": 200.0, "generator": 120.0, "pole": 40.0, "command_post": 1500.0,
 	"field": 60.0, "farmhouse": 200.0, "hand_pump": 80.0, "water_pump": 120.0, "warehouse": 300.0,
-	"water_tower": 200.0, "tent": 80.0, "windmill": 120.0, "battery": 100.0, "research_tent": 100.0}
+	"water_tower": 200.0, "tent": 80.0, "windmill": 120.0, "battery": 100.0, "research_tent": 100.0, "barracks": 400.0}
 ## Step 3a footprints (unrotated w x h). Rotation quarter = rotation / 2; odd quarters swap w and h.
 ## The anchor cell passed to place/can_place is the top-left of the rotated footprint.
 const SIZES := {"field": Vector2i(3, 3), "farmhouse": Vector2i(2, 2), "warehouse": Vector2i(3, 2),
-	"water_tower": Vector2i(2, 2), "tent": Vector2i(2, 2), "research_tent": Vector2i(2, 2)}
+	"water_tower": Vector2i(2, 2), "tent": Vector2i(2, 2), "research_tent": Vector2i(2, 2),
+	"barracks": Vector2i(3, 2)}
 const JOBS := {"field": 1, "farmhouse": 2, "hand_pump": 1, "water_pump": 1, "mg_nest": 1, "research_tent": 3}
 const JOB_CATEGORY := {"field": "food", "farmhouse": "food", "hand_pump": "water", "water_pump": "water", "mg_nest": "defence",
-	"research_tent": "research"}
+	"research_tent": "research", "command_post": "research"}
 const DEFAULT_PRIORITY := ["defence", "water", "food", "research", "repair"]
 ## Step 3b wall tiers (index = tier): max HP and cost per cell.
 const WALL_HP := [0.0, 100.0, 180.0, 260.0, 420.0, 600.0, 900.0, 1400.0]
@@ -52,12 +57,15 @@ const TREE := [
 	["wall_t6", "construction", 80, 6, ["wall_t5"], ["wall_t6"]],
 	["wall_t7", "construction", 120, 8, ["wall_t6"], ["wall_t7"]],
 	["reinforced_gates", "construction", 25, 3, ["wall_t3"], []],
+	["hq_bunker", "construction", 40, 4, ["wall_t2"], []],
 	["mg_drill", "defence", 15, 2, [], []],
 	["searchlight_optics", "defence", 25, 3, ["mg_drill"], []],
 	["fast_traverse", "defence", 30, 3, ["mg_drill"], []],
+	["barracks", "defence", 25, 3, [], ["barracks"]],
 	["groundwater_pumps", "economy", 15, 2, [], ["water_pump"]],
 	["battery_banks", "economy", 20, 3, [], ["battery"]],
-	["irrigation", "economy", 25, 3, ["groundwater_pumps"], []],
+	["self_sufficiency", "economy", 30, 4, [], ["field", "farmhouse"]],
+	["irrigation", "economy", 25, 3, ["groundwater_pumps", "self_sufficiency"], []],
 	["large_storage", "economy", 30, 4, [], []],
 ]
 const SKILL_SPEED := [1.0, 1.5, 2.0]
@@ -120,6 +128,20 @@ var _active := {}          # node id -> {progress: 0..1 (of hours), tent: Vector
 var _waiting_rp := false
 var _upgrades: Array = []  # [{cell, to, progress}] in order
 var _night_breaches := 0
+# Step 3c state.
+const HQ_COST := 300
+const HQ_HOURS := 6.0
+const SUPPLY_MIN := 10 * 60            # delivery at 10:00
+const SUPPLY_WARN_MIN := 9 * 60 + 30   # supply_inbound at 09:30
+const SUPPLY_LEG_S := 20.0              # inbound, on the ground, outbound: seconds each
+var _hq_stage := 0                     # 0 command post, 1 building, 2 bunker
+var _hq_progress := 0.0
+var _hq_anchor := Vector2i(-1, -1)
+var _hq_node: MeshInstance3D
+var _supply_done_day := 0
+var _supply_warned_day := 0
+var _flight := -1.0                    # real seconds into the 3 x 20 s show flight, -1 none
+var _flight_delivered := false
 
 var _sun: DirectionalLight3D
 var _env: Environment
@@ -173,6 +195,14 @@ func new_game(seed: int) -> void:
 	_waiting_rp = false
 	_upgrades.clear()
 	_night_breaches = 0
+	_hq_stage = 0
+	_hq_progress = 0.0
+	_hq_anchor = Vector2i(-1, -1)
+	_hq_node = null
+	_supply_done_day = 0
+	_supply_warned_day = 0
+	_flight = -1.0
+	_flight_delivered = false
 	_food = 40.0
 	_water = 40.0
 	_morale = 70.0
@@ -198,8 +228,9 @@ func cell_to_world(cell: Vector2i) -> Vector3:
 	return Vector3(cell.x * CELL + 1.0, 0.0, cell.y * CELL + 1.0)
 
 
+## Contract changes 3c: once the bunker stands, the top-left of the 4x4.
 func get_command_post_cell() -> Vector2i:
-	return _cp
+	return _hq_anchor if _hq_stage == 2 else _cp
 
 
 func get_map_size() -> Vector2i:
@@ -211,6 +242,11 @@ func get_cell_info(cell: Vector2i) -> Dictionary:
 	var anchor: Vector2i = _occ.get(cell, cell)
 	var s: Dictionary = _structures.get(anchor, {})
 	var out := _cell_info_base(cell, terrain, s)
+	if _in_cp(cell):
+		out.cell = cell
+		out = _cp_info(out)
+		out.erase("cell")
+		return out
 	var kind := str(s.get("kind", ""))
 	if kind != "":
 		out.origin = anchor
@@ -239,6 +275,8 @@ func get_cell_info(cell: Vector2i) -> Dictionary:
 			out.stored = _battery / maxf(1, _cells_of("battery").size())
 			out.capacity = 40.0
 		"windmill": out.production = 8.0 * pow(_wind, 1.5)
+		"tent": out.housing = 4
+		"barracks": out.housing = 8
 		"wall":
 			out.tier = int(s.get("tier", 1))
 			var up := _upgrade_entry(anchor)
@@ -259,6 +297,27 @@ func _cell_info_base(cell: Vector2i, terrain: String, s: Dictionary) -> Dictiona
 		"open": bool(s.get("open", false)),
 		"on_wall": bool(s.get("on_wall", false)),
 	}
+
+
+## Step 3c: the command post / HQ bunker. Kind stays "command_post" with `stage`; while the
+## bunker is built (stage 1) all 16 cells answer as the post (stub reading of "400 HP shared").
+func _cp_info(out: Dictionary) -> Dictionary:
+	var big := _hq_stage >= 1
+	out.origin = _hq_anchor if big else _cp
+	out.size = Vector2i(4, 4) if big else Vector2i(2, 2)
+	out.stage = _hq_stage
+	if _hq_stage == 1:
+		# The 12 new cells around the old post are the construction site.
+		var rel := (out.get("cell", Vector2i.ZERO) as Vector2i) - _cp
+		out.construction_site = not (rel.x in [0, 1] and rel.y in [0, 1])
+		out.progress = _hq_progress
+	out.housing = 8 if _hq_stage == 2 else 4
+	out.max_hp = 4000.0 if _hq_stage == 2 else (1900.0 if _hq_stage == 1 else 1500.0)
+	out.hp = out.max_hp * 0.94
+	out.buildable = false
+	out.jobs = 4 if _hq_stage == 2 else 0
+	out.jobs_filled = _workers_at(_cp) if _hq_stage == 2 else 0
+	return out
 
 
 func preview_wall_line(from: Vector2i, to: Vector2i, tier := -1) -> Dictionary:
@@ -456,6 +515,8 @@ func get_state() -> Dictionary:
 		sources.append({"kind": "mg_nest", "amount": 25.0 * minf(1.0, _mg_heat)})
 	if not _is_night:
 		sources.append({"kind": "construction", "amount": 6.0})
+	if _flight >= 0.0:
+		sources.append({"kind": "helicopter", "amount": 40.0})
 	var demand := _demand()
 	var night := _day
 	var horde := maxi(8, roundi((10.0 + 1.2 * _noise) * (1.0 + 0.35 * (night - 1))))
@@ -513,6 +574,13 @@ func get_state() -> Dictionary:
 		"researchers": _researchers().size(),
 		"best_wall_tier": _best_tier(),
 		"upgrading": _upgrades.size(),
+		# Step 3c.
+		"hq": {"stage": _hq_stage, "progress": _hq_progress, "anchor": _hq_anchor},
+		"helipads": 1 if _hq_stage == 2 else 0,
+		"supply": _supply_state(),
+		"bodies": mini(600, _killed),
+		"housing": {"post": 8 if _hq_stage == 2 else 4, "tents": 4 * _cells_of("tent").size(),
+				"barracks": 8 * _cells_of("barracks").size()},
 	}
 
 
@@ -566,6 +634,8 @@ func _process(delta: float) -> void:
 	_tick_economy(hours, m)
 	_tick_research(hours)
 	_tick_upgrades(hours)
+	_tick_hq(hours)
+	_tick_supply(prev, m, dt)
 	if not _cells_of("generator").is_empty() and _fuel > 0.0:
 		_fuel = maxf(0.0, _fuel - 4.0 * hours)
 		if _fuel == 0.0 and not _fuel_warned:
@@ -650,6 +720,8 @@ func _terrain(cell: Vector2i) -> String:
 
 
 func _in_cp(cell: Vector2i) -> bool:
+	if _hq_stage >= 1:
+		return cell.x >= _hq_anchor.x and cell.x <= _hq_anchor.x + 3 and cell.y >= _hq_anchor.y and cell.y <= _hq_anchor.y + 3
 	return cell.x >= _cp.x and cell.x <= _cp.x + 1 and cell.y >= _cp.y and cell.y <= _cp.y + 1
 
 
@@ -891,7 +963,7 @@ func _remove_structure(cell: Vector2i) -> void:
 func _recompute_power() -> void:
 	var on := not _cells_of("generator").is_empty() and _fuel > 0.0
 	for c in _structures:
-		_structures[c].powered = on and _structures[c].kind in ["mg_nest", "gate", "pole", "generator"]
+		_structures[c].powered = on and _structures[c].kind in ["mg_nest", "gate", "pole", "generator", "barracks"]
 
 
 func _cells_of(kind: String) -> Array[Vector2i]:
@@ -993,7 +1065,7 @@ func get_footprint(kind: String, rotation: int) -> Vector2i:
 
 ## The command post sleeps 4, each tent 4 more (contract changes 3a).
 func _housing() -> int:
-	return 4 + 4 * _cells_of("tent").size()
+	return (8 if _hq_stage == 2 else 4) + 4 * _cells_of("tent").size() + 8 * _cells_of("barracks").size()
 
 
 func set_job_priority(order: PackedStringArray) -> void:
@@ -1037,11 +1109,14 @@ func _assign_jobs() -> void:
 			break
 		var anchors: Array = _structures.keys()
 		anchors.sort()
+		# Step 3c: the HQ bunker has 4 research desks (filled first: researchers are safe inside).
+		if cat == "research" and _hq_stage == 2:
+			anchors.push_front(_cp)
 		for a in anchors:
-			var kind: String = _structures[a].kind
+			var kind: String = "command_post" if not _structures.has(a) else _structures[a].kind
 			if JOB_CATEGORY.get(kind, "") != cat:
 				continue
-			for i in int(JOBS[kind]):
+			for i in (4 if kind == "command_post" else int(JOBS[kind])):
 				if free.is_empty():
 					return
 				var sv: Dictionary = free.pop_front()
@@ -1089,6 +1164,7 @@ func _demand() -> float:
 	var d := 0.0
 	if _is_night:
 		d += 2.0 * _cells_of("mg_nest").size()
+		d += 2.0 * _cells_of("barracks").size()
 	d += 1.0 * _cells_of("gate").size()
 	d += 3.0 * _cells_of("water_pump").size()
 	return d
@@ -1392,7 +1468,7 @@ func _node_state(id: String) -> String:
 func _researchers() -> Array:
 	var out := []
 	for sv in _survivors:
-		if str(sv.job_kind) == "research_tent":
+		if str(sv.job_kind) in ["research_tent", "command_post"]:
 			out.append(sv)
 	return out
 
@@ -1400,7 +1476,7 @@ func _researchers() -> Array:
 func _tent_speed(tent: Vector2i) -> float:
 	var speed := 0.0
 	for sv in _survivors:
-		if sv.job_cell == tent and str(sv.job_kind) == "research_tent":
+		if sv.job_cell == tent and str(sv.job_kind) in ["research_tent", "command_post"]:
 			speed += SKILL_SPEED[int(sv.get("skill", 0))]
 	return speed * (0.6 if _morale < 30.0 else 1.0)
 
@@ -1420,7 +1496,10 @@ func _tick_research(hours: float) -> void:
 	var busy := {}
 	for id in _active:
 		busy[_active[id].get("tent", Vector2i(-1, -1))] = id
-	for tent in _cells_of("research_tent"):
+	var tents := _cells_of("research_tent")
+	if _hq_stage == 2:
+		tents.push_front(_cp)
+	for tent in tents:
 		var speed := _tent_speed(tent)
 		if speed <= 0.0:
 			continue
@@ -1500,9 +1579,190 @@ func debug_emit(sig: String, a: Variant = null, b: Variant = null, c: Variant = 
 		"research_completed": research_completed.emit(str(a))
 		"researcher_promoted": researcher_promoted.emit(str(a), int(b))
 		"day_started": day_started.emit(int(a))
+		"hq_completed": hq_completed.emit()
+		"supply_inbound": supply_inbound.emit(float(a))
+		"supply_delivered": supply_delivered.emit(float(a), int(b), float(c))
 
 
 func debug_set_skill(index: int, skill: int, hours := 0.0) -> void:
 	if index >= 0 and index < _survivors.size():
 		_survivors[index].skill = clampi(skill, 0, 2)
 		_survivors[index].skill_hours = hours
+
+
+# --- Step 3c: HQ bunker, barracks, supplies, whole-wall upgrade (fake) ----------
+
+func preview_hq(anchor: Vector2i) -> Dictionary:
+	var packed := PackedVector2Array()
+	var reason := ""
+	if _game_over:
+		reason = "ERR_GAME_OVER"
+	elif _hq_stage != 0:
+		reason = "ERR_HQ_ALREADY"
+	elif not _done.has("hq_bunker"):
+		reason = "ERR_NOT_RESEARCHED"
+	var covers := anchor.x <= _cp.x and anchor.y <= _cp.y and anchor.x + 3 >= _cp.x + 1 and anchor.y + 3 >= _cp.y + 1
+	if reason == "" and not covers:
+		reason = "ERR_HQ_MUST_COVER_POST"
+	for y in 4:
+		for x in 4:
+			var c := anchor + Vector2i(x, y)
+			packed.append(Vector2(c))
+			if reason == "" and not _in_cp(c):
+				var ci := get_cell_info(c)
+				if not ci.buildable or ci.structure != "":
+					reason = "ERR_FOOTPRINT_BLOCKED"
+	if reason == "" and HQ_COST > _materials:
+		reason = "ERR_NO_MATERIALS"
+	var out := {"valid": reason == "", "cost": HQ_COST, "cells": packed, "reason": reason}
+	if reason == "ERR_NOT_RESEARCHED":
+		out.requires = "hq_bunker"
+	return out
+
+
+func upgrade_hq(anchor: Vector2i) -> bool:
+	if not preview_hq(anchor).valid:
+		return false
+	_materials -= HQ_COST
+	_hq_anchor = anchor
+	_hq_stage = 1
+	_hq_progress = 0.0
+	_hq_node = _box_node(Vector3(7.6, 0.4, 7.6), Color("#8d8a80"))
+	_hq_node.position = cell_to_world(anchor) + Vector3(3, 0.2, 3)
+	_structure_root.add_child(_hq_node)
+	return true
+
+
+func _tick_hq(hours: float) -> void:
+	if _hq_stage != 1:
+		return
+	_hq_progress = minf(1.0, _hq_progress + hours / HQ_HOURS)
+	if _hq_node:
+		var h := 0.4 + 3.4 * _hq_progress
+		(_hq_node.mesh as BoxMesh).size = Vector3(7.6, h, 7.6)
+		_hq_node.position.y = h * 0.5
+	if _hq_progress >= 1.0:
+		_hq_stage = 2
+		if _hq_node:
+			((_hq_node.mesh as BoxMesh).material as StandardMaterial3D).albedo_color = Color("#6f6d66")
+		_assign_jobs()
+		hq_completed.emit()
+
+
+## Like DPWorld 3c: inbound from the 09:30 signal (the flight itself starts one 20 s leg
+## before 10:00) until the helicopter has left again (on the ground 20 s, outbound 20 s).
+func _supply_state() -> Dictionary:
+	var now := _minutes
+	var eta := 0.0
+	if _flight >= 0.0 and not _flight_delivered:
+		eta = (SUPPLY_LEG_S - _flight) * MINUTES_PER_SECOND / 60.0
+	elif _supply_done_day != _day and now < SUPPLY_MIN:
+		eta = (SUPPLY_MIN - now) / 60.0
+	else:
+		eta = (1440.0 - now + SUPPLY_MIN) / 60.0
+	var inbound := _flight >= 0.0 or (_supply_warned_day == _day and now < SUPPLY_MIN)
+	var landing := cell_to_world(_hq_anchor + Vector2i(1, 1)) + Vector3(1, 4, 1) if _hq_stage == 2 \
+			else cell_to_world(_cp + Vector2i(6, -2))
+	var phase := "idle"
+	if _flight >= 0.0:
+		phase = "inbound" if _flight < SUPPLY_LEG_S else ("landed" if _flight < 2.0 * SUPPLY_LEG_S else "outbound")
+	return {"next": "10:00", "eta_hours": eta, "inbound": inbound, "landing": landing,
+			"phase": phase, "delivered_today": _supply_done_day == _day}
+
+
+func _tick_supply(_prev: float, now: float, dt: float) -> void:
+	if _flight >= 0.0:
+		_flight += dt
+		if not _flight_delivered and _flight >= SUPPLY_LEG_S:
+			_flight_delivered = true
+			_deliver_supply()
+		if _flight >= 3.0 * SUPPLY_LEG_S:
+			_flight = -1.0
+	if _supply_warned_day != _day and now >= SUPPLY_WARN_MIN and now < SUPPLY_MIN:
+		_supply_warned_day = _day
+		supply_inbound.emit((SUPPLY_MIN - now) / MINUTES_PER_SECOND)
+	var leg_min := SUPPLY_LEG_S * MINUTES_PER_SECOND
+	if _supply_done_day != _day and now >= SUPPLY_MIN - leg_min and now < SUPPLY_MIN + leg_min:
+		_supply_done_day = _day
+		if _flight >= 0.0 and not _flight_delivered:
+			_deliver_supply()
+		_flight = maxf(0.0, (now - (SUPPLY_MIN - leg_min)) / MINUTES_PER_SECOND)
+		_flight_delivered = false
+
+
+## Debug builds only in DPWorld: the goods right now, plus a show flight if none is flying.
+func debug_supply_now() -> void:
+	_deliver_supply()
+	if _flight < 0.0:
+		_flight = 0.0
+		_flight_delivered = true
+
+
+func _deliver_supply() -> void:
+	var fcap := 100.0 + 200.0 * _cells_of("warehouse").size()
+	var food := minf(_survivors.size() * 1.5, maxf(0.0, fcap - _food))
+	var ammo_cap := 4000 + 3000 * _cells_of("warehouse").size()
+	var ammo := mini(600, maxi(0, ammo_cap - _ammo))
+	var fuel_cap := 400.0 + 300.0 * _cells_of("warehouse").size()
+	var fuel := minf(40.0, maxf(0.0, fuel_cap - _fuel))
+	_food += food
+	_ammo += ammo
+	_fuel += fuel
+	supply_delivered.emit(food, ammo, fuel)
+
+
+func preview_upgrade_loop(cell: Vector2i, tier := -1) -> Dictionary:
+	tier = _resolve_tier(tier)
+	var p := _upgrade_preview(_loop(cell), tier)
+	p.cost = ceili(0.9 * float(p.cost))
+	if p.reason == "" and p.cost > _materials and not p.cells.is_empty():
+		p.reason = "ERR_NO_MATERIALS"
+	p.valid = p.reason == "" and not p.cells.is_empty()
+	return p
+
+
+func upgrade_loop(cell: Vector2i, tier := -1) -> int:
+	return _order_upgrade(preview_upgrade_loop(cell, tier))
+
+
+## Every wall connected to `cell` (8-neighbour; gates and wall MGs connect but are skipped
+## by the preview), breadth first from `cell`, at most 4096.
+func _loop(cell: Vector2i) -> Array:
+	if _structures.get(cell, {}).get("kind", "") != "wall":
+		return []
+	var seen := {cell: true}
+	var todo: Array[Vector2i] = [cell]
+	var out: Array = []
+	while not todo.is_empty() and out.size() < 4096:
+		var c: Vector2i = todo.pop_front()
+		out.append(c)
+		for dy in range(-1, 2):
+			for dx in range(-1, 2):
+				var nb := c + Vector2i(dx, dy)
+				if seen.has(nb):
+					continue
+				seen[nb] = true
+				var ns: Dictionary = _structures.get(nb, {})
+				var k := str(ns.get("kind", ""))
+				if k == "wall" or k == "gate" or (k == "mg_nest" and bool(ns.get("on_wall", false))):
+					todo.append(nb)
+	return out
+
+
+## Dev helper (not in the contract): jump the HQ to a stage for screenshots.
+func debug_hq(stage: int, progress := 0.0) -> void:
+	if _hq_stage == 0 and stage > 0:
+		_done["hq_bunker"] = true
+		_materials += HQ_COST
+		upgrade_hq(_cp - Vector2i(1, 1))
+	_hq_progress = progress
+	if stage == 2:
+		_hq_progress = 1.0
+		_tick_hq(0.0)
+	else:
+		_tick_hq(0.0)
+
+
+## Dev helper: set the clock (minutes since midnight), e.g. 9:29 to watch a delivery.
+func debug_set_minutes(m: float) -> void:
+	_minutes = m

@@ -290,7 +290,7 @@ func _build_branch(b: Array, nodes: Array) -> Control:
 	col.add_child(head)
 	# Grid placement: row = depth (longest prerequisite chain inside the branch), lane =
 	# the parent's lane when free, else the next free lane to the right.
-	var ids := nodes.map(func(n: Dictionary) -> String: return str(n.get("id", "")))
+	nodes = _order_for_layout(nodes)
 	var depth := {}
 	var lane := {}
 	var taken := {}
@@ -333,6 +333,39 @@ func _build_branch(b: Array, nodes: Array) -> Control:
 	col.add_child(area)
 	_branch_boxes[b[0]] = area
 	return col
+
+
+## Tree order, except that the prerequisites of a node with two of them (irrigation: self-
+## sufficiency + groundwater pumps, step 3c) are put next to each other, so they land in
+## neighbouring lanes and both lines run straight into the child instead of past other cards.
+static func _order_for_layout(nodes: Array) -> Array:
+	var in_branch := {}
+	for n in nodes:
+		in_branch[str(n.get("id", ""))] = n
+	var out: Array = []
+	var placed := {}
+	for n in nodes:
+		var id := str(n.get("id", ""))
+		if placed.has(id):
+			continue
+		out.append(n)
+		placed[id] = true
+		for c in nodes:
+			var reqs: Array = Array(c.get("requires", []))
+			if reqs.size() < 2 or not (id in reqs):
+				continue
+			for r in reqs:
+				var rid := str(r)
+				if placed.has(rid) or not in_branch.has(rid):
+					continue
+				var ready := true
+				for rr in in_branch[rid].get("requires", []):
+					if in_branch.has(str(rr)) and not placed.has(str(rr)):
+						ready = false
+				if ready:
+					out.append(in_branch[rid])
+					placed[rid] = true
+	return out
 
 
 func _build_card(n: Dictionary) -> Button:
@@ -473,7 +506,7 @@ func _total_rate(s: Dictionary) -> float:
 	if r > 0.0 or world == null or not world.has_method("get_survivors"):
 		return r
 	for sv in world.call("get_survivors"):
-		if str(sv.get("job_kind", "")) == "research_tent":
+		if str(sv.get("job_kind", "")) in ["research_tent", "command_post"] or str(sv.get("category", "")) == "research":
 			r += [1.0, 1.5, 2.0][clampi(int(sv.get("skill", 0)), 0, 2)]
 	return r * (0.6 if float(s.get("morale", 100.0)) < 30.0 else 1.0)
 
@@ -783,6 +816,8 @@ func _refresh_detail() -> void:
 			unl.append(tr(Catalog.tier_name_key(_tier_of(us))))
 		elif Catalog.KINDS.has(us):
 			unl.append(tr(Catalog.name_key(us)))
+	if id == "hq_bunker" and unl.is_empty():
+		unl.append(tr("RESEARCH_UNLOCKS_HQ"))  # not a build kind: the command post upgrade
 	var f2 := PackedStringArray()
 	f2.append(tr("RESEARCH_REQUIRES").format({"list": ", ".join(reqs) if not reqs.is_empty() else tr("RESEARCH_REQUIRES_NONE")}))
 	if not unl.is_empty():

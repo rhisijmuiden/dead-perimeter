@@ -18,7 +18,7 @@ const ResearchPanel := preload("res://ui/research_panel.gd")
 const Catalog := preload("res://scripts/build_catalog.gd")
 
 ## Power draw of consumer kinds, for the tile caption (contract values).
-const POWER_USE := {"water_pump": 3}
+const POWER_USE := {"water_pump": 3, "barracks": 2}
 const LOW_FUEL := 60.0
 const LOW_AMMO := 400
 const TILE_W := 124
@@ -69,6 +69,12 @@ var _tier_row: VBoxContainer
 var _tier_chips: Array[Button] = []
 var _tier_detail: Label
 var _tier_hover := 0
+# Step 3c.
+var _supply := {}           # helicopter chip in the clock block
+var _supply_alert: Control  # live "Lands in N s" alert, counted down from supply.eta_s
+var _supply_alert_s := -1
+var _loop_sig := ""         # whole-wall preview cache key
+var _loop := {}             # {cells: Array[Vector2i], n, cost, full}
 
 
 func _ready() -> void:
@@ -98,7 +104,8 @@ func setup(p_world: Node, p_build: Node, p_rig: Node3D) -> void:
 	rig = p_rig
 	for sig in ["day_started", "night_started", "wall_breached", "structure_destroyed", "out_of_ammo", "out_of_fuel",
 			"survivor_arrived", "survivor_left", "survivor_died", "shortage",
-			"research_started", "research_completed", "points_earned", "researcher_promoted"]:
+			"research_started", "research_completed", "points_earned", "researcher_promoted",
+			"hq_completed", "supply_inbound", "supply_delivered"]:
 		if world.has_signal(sig):
 			world.connect(sig, Callable(self, "_on_" + sig))
 	build.tool_changed.connect(_on_tool_changed)
@@ -217,8 +224,9 @@ func _res_cell(row: HBoxContainer, icon_name: String, caption_key: String, with_
 	vrow.add_child(small)
 	col.add_child(vrow)
 	cell.add_child(col)
-	var m := UIKit.margin(cell, 12, 0, 12, 0)
-	m.custom_minimum_size = Vector2(100, 0)
+	# 9 px side padding (was 12): with the supply chip and Dutch labels the bar must still fit 1920 px.
+	var m := UIKit.margin(cell, 9, 0, 9, 0)
+	m.custom_minimum_size = Vector2(92, 0)
 	m.mouse_filter = Control.MOUSE_FILTER_PASS
 	row.add_child(m)
 	var sep := VSeparator.new()
@@ -259,7 +267,7 @@ func _build_points_cell(row: HBoxContainer) -> void:
 	vrow.add_child(UIKit.margin(cp_u, 2, 0, 0, 3))
 	col.add_child(vrow)
 	cell.add_child(col)
-	var m := UIKit.margin(cell, 12, 0, 12, 0)
+	var m := UIKit.margin(cell, 9, 0, 9, 0)
 	m.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	b.add_child(m)
 	b.custom_minimum_size = Vector2(0, 64)
@@ -284,6 +292,8 @@ func _build_clock(row: HBoxContainer) -> void:
 	time.add_theme_font_size_override(&"font_size", 26)
 	top.add_child(phase)
 	top.add_child(time)
+	top.add_child(UIKit.spacer())
+	top.add_child(_build_supply_chip())
 	col.add_child(top)
 	var bottom := UIKit.hbox(8)
 	var bar := ProgressBar.new()
@@ -299,14 +309,79 @@ func _build_clock(row: HBoxContainer) -> void:
 	col.add_child(bottom)
 	cell.add_child(col)
 	# The stencil display face has tall caps: push the block down so "Night 1" clears the edge.
-	row.add_child(UIKit.margin(cell, 20, 8, 22, 4))
+	row.add_child(UIKit.margin(cell, 18, 8, 18, 4))
 	_clock = {"icon": ic, "phase": phase, "time": time, "bar": bar, "until": until}
+
+
+## Next supply flight (step 3c): a small chip in the clock block, helicopter + time. It shares
+## the clock's top line (which has room beside "Day 1 08:10") instead of taking its own top-bar
+## cell, so the bar still fits 1920 px in Dutch. Sodium while the helicopter is inbound.
+func _build_supply_chip() -> Control:
+	var chip := PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(T.BG, 0.5)
+	sb.border_color = T.LINE
+	sb.set_border_width_all(1)
+	sb.content_margin_left = 6
+	sb.content_margin_right = 7
+	sb.content_margin_top = 1
+	sb.content_margin_bottom = 1
+	chip.add_theme_stylebox_override(&"panel", sb)
+	chip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	chip.mouse_filter = Control.MOUSE_FILTER_STOP
+	chip.visible = false
+	var h := UIKit.hbox(5)
+	var ic := UIKit.icon("helicopter", 16, T.TEXT_MUTED)
+	h.add_child(ic)
+	var val := UIKit.value_label("HudStrong")
+	h.add_child(val)
+	chip.add_child(h)
+	_supply = {"chip": chip, "sb": sb, "icon": ic, "value": val}
+	return chip
+
+
+func _refresh_supply(s: Dictionary) -> void:
+	var sup = s.get("supply", null)
+	_refresh_supply_alert(sup)
+	var chip: Control = _supply.chip
+	chip.visible = sup is Dictionary
+	if not chip.visible:
+		return
+	var inbound := bool(sup.get("inbound", false))
+	var col := T.ACCENT if inbound else T.TEXT_MUTED
+	var sb: StyleBoxFlat = _supply.sb
+	sb.border_color = T.ACCENT if inbound else T.LINE
+	sb.bg_color = Color(T.ACCENT, 0.16) if inbound else Color(T.BG, 0.5)
+	_supply.icon.modulate = col
+	# supply.phase (3c, DevPiet): "idle" / "inbound" / "landed" / "outbound". Landed or outbound
+	# means the goods are in. Fallback for an older core: a long eta while inbound means delivered.
+	var phase := str(sup.get("phase", ""))
+	var delivered := (phase == "landed" or phase == "outbound") if phase != "" \
+			else (inbound and float(sup.get("eta_hours", 0.0)) > 0.75)
+	var val: Label = _supply.value
+	if delivered:
+		val.text = tr("HUD_SUPPLY_DELIVERED")
+	else:
+		val.text = tr("HUD_SUPPLY_INBOUND") if inbound else str(sup.get("next", "10:00"))
+	val.add_theme_color_override(&"font_color", T.ACCENT if inbound else T.TEXT)
+	var mins := maxi(0, roundi(float(sup.get("eta_hours", 0.0)) * 60.0))
+	var food := float(s.get("survivors", 0)) * 1.5
+	var where := tr("TIP_SUPPLY_HELIPAD" if int(s.get("helipads", 0)) > 0 else "TIP_SUPPLY_LZ")
+	var args := {"time": str(sup.get("next", "10:00")), "h": mins / 60, "m": "%02d" % (mins % 60),
+			"food": Settings.fmt_float(food, 0 if is_equal_approx(food, roundf(food)) else 1), "where": where}
+	if delivered:
+		chip.tooltip_text = tr("TIP_SUPPLY_DELIVERED")
+	elif inbound:
+		chip.tooltip_text = tr("TIP_SUPPLY_INBOUND").format(args)
+	else:
+		chip.tooltip_text = "\n".join([tr("TIP_SUPPLY").format(args), tr("TIP_SUPPLY_LOAD").format(args),
+				tr("TIP_SUPPLY_WHERE").format(args)])
 
 
 func _build_noise_cell(row: HBoxContainer) -> void:
 	var col := UIKit.vbox(6)
 	col.alignment = BoxContainer.ALIGNMENT_CENTER
-	col.custom_minimum_size = Vector2(250, 0)
+	col.custom_minimum_size = Vector2(230, 0)
 	var head := UIKit.hbox(6)
 	head.add_child(UIKit.icon("noise", 16))
 	head.add_child(UIKit.label("HUD_NOISE", "HudCaption"))
@@ -332,7 +407,7 @@ func _build_noise_cell(row: HBoxContainer) -> void:
 	threat.add_theme_font_size_override(&"bold_font_size", 13)
 	threat.add_theme_color_override(&"default_color", T.TEXT_MUTED)
 	col.add_child(threat)
-	var wrap := UIKit.margin(col, 18, 0, 18, 0)
+	var wrap := UIKit.margin(col, 16, 0, 16, 0)
 	wrap.tooltip_text = "HUD_NOISE_TOOLTIP"
 	wrap.mouse_filter = Control.MOUSE_FILTER_PASS
 	row.add_child(wrap)
@@ -524,6 +599,46 @@ func _build_selection_panel() -> void:
 	res_row.add_child(res_val)
 	v.add_child(res_row)
 
+	# Beds (step 3c): command post / bunker, tents, barracks.
+	var beds_row := UIKit.hbox(8)
+	beds_row.add_child(UIKit.label("SEL_BEDS", "HudCaption"))
+	beds_row.add_child(UIKit.spacer())
+	var beds := UIKit.value_label("HudValueSmall", T.TEXT)
+	beds_row.add_child(beds)
+	v.add_child(beds_row)
+
+	# Command post → HQ bunker (step 3c): the upgrade button, or the build progress.
+	var hq := UIKit.vbox(8)
+	var hq_prog := UIKit.vbox(4)
+	var hq_prog_row := UIKit.hbox(8)
+	var hq_prog_lbl := UIKit.value_label("HudLabel", T.ACCENT)
+	hq_prog_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hq_prog_row.add_child(hq_prog_lbl)
+	var hq_prog_pct := UIKit.value_label("HudStrong", T.ACCENT)
+	hq_prog_row.add_child(hq_prog_pct)
+	hq_prog.add_child(hq_prog_row)
+	var hq_bar := ProgressBar.new()
+	hq_bar.theme_type_variation = "BarAccent"
+	hq_bar.show_percentage = false
+	hq_bar.max_value = 1.0
+	hq_bar.custom_minimum_size = Vector2(0, 6)
+	hq_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hq_prog.add_child(hq_bar)
+	var hq_eta := UIKit.value_label("HudCaption")
+	hq_eta.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	hq_prog.add_child(hq_eta)
+	hq.add_child(hq_prog)
+	var hq_btn := UIKit.button("", "ButtonPrimary", "bunker")
+	hq_btn.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+	hq_btn.focus_mode = Control.FOCUS_NONE
+	hq_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	hq_btn.pressed.connect(_on_hq_button)
+	hq.add_child(hq_btn)
+	var hq_note := UIKit.value_label("HudCaption")
+	hq_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	hq.add_child(hq_note)
+	v.add_child(hq)
+
 	# Wall tier and upgrade (step 3b).
 	var wall := UIKit.vbox(8)
 	var trow := UIKit.hbox(8)
@@ -559,6 +674,49 @@ func _build_selection_panel() -> void:
 	var up_note := UIKit.value_label("HudCaption")
 	up_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	wall.add_child(up_note)
+	# Whole wall (step 3c): every connected wall cell below the target tier, 10 % cheaper.
+	# Content is laid out inside the button (icon, label, "−10%" tag on the right) so a long Dutch
+	# label can never run under the tag.
+	var loop_btn := Button.new()
+	loop_btn.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+	loop_btn.focus_mode = Control.FOCUS_NONE
+	loop_btn.pressed.connect(_on_upgrade_loop)
+	loop_btn.mouse_entered.connect(func() -> void: _highlight_loop(true))
+	loop_btn.mouse_exited.connect(func() -> void: _highlight_loop(false))
+	var loop_row := UIKit.hbox(8)
+	var loop_icon := UIKit.icon("upgrade", 16, T.TEXT)
+	loop_row.add_child(loop_icon)
+	var loop_lbl := UIKit.value_label("HudStrong")
+	loop_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	loop_lbl.clip_text = true
+	loop_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	loop_row.add_child(loop_lbl)
+	var loop_m := UIKit.margin(loop_row, 12, 0, 8, 0)
+	loop_m.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	loop_btn.add_child(loop_m)
+	loop_btn.custom_minimum_size = Vector2(0, 38)
+	# "−10%" tag: the reason to pick it over a section.
+	var loop_tag := PanelContainer.new()
+	var tsb := StyleBoxFlat.new()
+	tsb.bg_color = Color(T.ACCENT, 0.16)
+	tsb.border_color = Color(T.ACCENT, 0.7)
+	tsb.set_border_width_all(1)
+	tsb.content_margin_left = 5
+	tsb.content_margin_right = 5
+	tsb.content_margin_top = 0
+	tsb.content_margin_bottom = 0
+	loop_tag.add_theme_stylebox_override(&"panel", tsb)
+	loop_tag.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var loop_tag_l := UIKit.value_label("HudCaption", T.ACCENT)
+	loop_tag.add_child(loop_tag_l)
+	loop_tag.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	loop_row.add_child(loop_tag)
+	loop_btn.set_meta("label", loop_lbl)
+	loop_btn.set_meta("content", loop_m)
+	wall.add_child(loop_btn)
+	var loop_note := UIKit.value_label("HudCaption")
+	loop_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	wall.add_child(loop_note)
 	v.add_child(wall)
 
 	var note := UIKit.value_label("BodyMuted")
@@ -595,7 +753,11 @@ func _build_selection_panel() -> void:
 				"prod_row": prod_row, "prod": prod, "stored_row": stored_row, "stored": stored, "gate": gate_btn, "rotate": rot_btn, "demolish": demo, "cell": Vector2i(-1, -1), "info": {},
 			"res_row": res_row, "res_val": res_val, "wall": wall, "tier_sw": tier_sw, "tier_val": tier_val,
 			"up_box": up_box, "up_lbl": up_lbl, "up_bar": up_bar, "up_btn": up_btn, "up_note": up_note,
-			"section": [], "section_sig": ""}
+			"section": [], "section_sig": "",
+			"loop_btn": loop_btn, "loop_tag": loop_tag, "loop_tag_l": loop_tag_l, "loop_note": loop_note,
+			"beds_row": beds_row, "beds": beds,
+			"hq": hq, "hq_prog": hq_prog, "hq_prog_lbl": hq_prog_lbl, "hq_prog_pct": hq_prog_pct, "hq_bar": hq_bar,
+			"hq_eta": hq_eta, "hq_btn": hq_btn, "hq_note": hq_note}
 
 
 # =============================================================================
@@ -1109,6 +1271,20 @@ func _build_toast() -> void:
 	_toast_label = UIKit.value_label("HudLabel")
 	_toast.add_child(_toast_label)
 	add_child(_toast)
+	_build_plate.resized.connect(_place_toast)
+
+
+## Keeps the toast a gap above the build bar's top edge: the bar grows (category row, tier
+## switch, Dutch labels), so a fixed offset put the "whole wall" confirmation over its top edge.
+func _place_toast() -> void:
+	if _toast == null or not _toast.visible:
+		return
+	var vs := get_viewport_rect().size
+	var bar_top := vs.y - 200.0
+	if is_instance_valid(_build_plate) and _build_plate.visible:
+		bar_top = minf(bar_top, _build_plate.get_global_rect().position.y - 14.0)
+	_toast.offset_bottom = bar_top - vs.y
+	_toast.offset_top = _toast.offset_bottom - _toast.get_combined_minimum_size().y
 
 
 func show_toast(text: String, color := T.TEXT) -> void:
@@ -1117,6 +1293,7 @@ func show_toast(text: String, color := T.TEXT) -> void:
 	_toast.visible = true
 	_toast.modulate.a = 1.0
 	_toast.reset_size()
+	_place_toast()
 	if _toast_tween and _toast_tween.is_valid():
 		_toast_tween.kill()
 	_toast_tween = create_tween()
@@ -1215,6 +1392,7 @@ func _refresh_top_bar() -> void:
 	_stock_tip(_res.fuel, "RES_FUEL", fuel, s.get("fuel_cap", null))
 	_refresh_economy(s)
 	_refresh_points(s)
+	_refresh_supply(s)
 	var repairing: int = s.get("repairing", 0)
 	_repair_label.visible = repairing > 0
 	_repair_label.text = tr("HUD_REPAIRING").format({"n": repairing})
@@ -1363,6 +1541,7 @@ func _noise_icon(kind: String) -> String:
 		"construction": return "walls"
 		"gate": return "gate"
 		"windmill": return "windmill"
+		"helicopter": return "helicopter"
 	return "noise"
 
 
@@ -1401,6 +1580,11 @@ func _refresh_affordability() -> void:
 		lbl.clip_text = not locked
 		lbl.max_lines_visible = 2 if locked else -1
 		lbl.add_theme_constant_override(&"line_spacing", -3 if locked else 0)
+		# Two full caption lines ("Onderzoek: / Zelfvoorziening"): give the label room for both
+		# (2 × 16 px, −3 spacing, + slack) and take it from the icon, so the 100 px tile still fits.
+		# Before, the label got one line and the second turned into "…".
+		lbl.custom_minimum_size.y = 32.0 if locked else 0.0
+		(tile.art as Control).custom_minimum_size = Vector2(30, 30) if locked else Vector2(40, 40)
 		if locked:
 			lbl.text = tr("HUD_RESEARCH_X").format({"name": tr(Catalog.research_name_key(req))})
 			lbl.add_theme_color_override(&"font_color", T.TEXT_MUTED)
@@ -1488,7 +1672,12 @@ func _place_tip() -> void:
 	if _toast.visible:
 		avoid.append(_toast.get_global_rect().grow(6))
 	# Multi-cell ghosts are centred on the cursor: keep the tip clear of the footprint.
-	var k := 2.6 if build and Catalog.is_multi(build.tool) else 1.0
+	var k := 1.0
+	if build and Catalog.is_multi(build.tool):
+		k = 2.6
+	elif build and build.tool == "hq_bunker":
+		k = 3.4  # the 4×4 ghost is snapped around the post, not centred on the cursor
+
 	var offsets := [Vector2(22, 20) * k, Vector2(22 * k, -sz.y - 14 * k), Vector2(-sz.x - 18 * k, 20 * k),
 			Vector2(-sz.x - 18 * k, -sz.y - 14 * k)]
 	var best := Vector2.ZERO
@@ -1523,7 +1712,7 @@ func _reason_text(reason: String, requires: String, short: int) -> String:
 func _on_action_result(r: Dictionary) -> void:
 	var key := str(r.get("key", ""))
 	if r.get("ok", false):
-		if key == "TOAST_BUILT":
+		if key == "TOAST_BUILT" or key == "TOAST_HQ_ORDERED":
 			show_toast(tr(key).format({"n": Settings.fmt_int(int(r.get("cost", 0)))}), T.OK)
 		elif key == "TOAST_UPGRADE_ORDERED":
 			var t: int = r.get("tier", -1)
@@ -1562,7 +1751,7 @@ func _refresh_selection() -> void:
 	_sel.name.text = tr(Catalog.name_key(kind))
 	_sel.grid.text = tr("SEL_GRID").format({"x": cell.x, "y": cell.y})
 	var powered: bool = info.get("powered", false)
-	var needs_power := kind in ["mg_nest", "gate", "pole", "water_pump"]
+	var needs_power := kind in ["mg_nest", "gate", "pole", "water_pump", "barracks"]
 	if kind == "gate":
 		var open: bool = build.is_gate_open(cell, info)
 		_sel.status.text = tr("SEL_OPEN" if open else "SEL_CLOSED")
@@ -1584,6 +1773,10 @@ func _refresh_selection() -> void:
 	_sel.note.text = "" if note == note_key else note
 	_refresh_wall_selection(kind, info)
 	_refresh_tent_selection(kind, info)
+	_refresh_hq_selection(kind, info)
+	_sel.beds_row.visible = info.has("housing")
+	if info.has("housing"):
+		_sel.beds.text = tr("SEL_BEDS_VALUE").format({"n": Settings.fmt_int(int(info.housing))})
 	var unmanned := _refresh_jobs(kind, info)
 	if unmanned and kind == "mg_nest":
 		_sel.status.text = tr("SEL_NO_GUNNER")
@@ -1599,6 +1792,72 @@ func _refresh_selection() -> void:
 	_sel.rotate.text = tr("SEL_ROTATE") + "   R"
 	_sel.demolish.visible = kind != "command_post"
 	_sel.demolish.text = tr("SEL_DEMOLISH")
+
+
+## Command post → HQ bunker (step 3c). Stage 0: the upgrade button (locked until hq_bunker is
+## researched; then it opens the 4×4 placement ghost). Stage 1: build progress. Stage 2: the
+## bunker's own name, art and note.
+func _refresh_hq_selection(kind: String, info: Dictionary) -> void:
+	var is_cp := kind == "command_post"
+	var has_hq := is_cp and info.has("stage") and world.has_method("preview_hq")
+	_sel.hq.visible = has_hq
+	if not has_hq:
+		return
+	var stage := int(info.get("stage", 0))
+	var hq: Dictionary = state.get("hq", {})
+	_sel.hq_prog.visible = stage == 1
+	_sel.hq_btn.visible = stage == 0
+	_sel.hq_note.visible = stage == 0
+	if stage == 2:
+		_sel.name.text = tr("STRUCT_HQ_BUNKER")
+		_sel.art.texture = UIKit.icon_texture("bunker", true)
+		_sel.note.text = tr("SEL_NOTE_HQ_BUNKER")
+		return
+	if stage == 1:
+		var p := clampf(float(hq.get("progress", 0.0)), 0.0, 1.0)
+		_sel.status.text = tr("SEL_HQ_BUILDING_STATUS")
+		_sel.status.add_theme_color_override(&"font_color", T.ACCENT)
+		_sel.hq_prog_lbl.text = tr("SEL_HQ_BUILDING")
+		_sel.hq_prog_pct.text = "%d%%" % roundi(p * 100.0)
+		_sel.hq_bar.value = p
+		var mins := roundi((1.0 - p) * Catalog.HQ_HOURS * 60.0)
+		_sel.hq_eta.text = tr("SEL_HQ_ETA").format({"h": mins / 60, "m": "%02d" % (mins % 60)})
+		return
+	var btn: Button = _sel.hq_btn
+	btn.text = tr("SEL_HQ_UPGRADE")
+	var node := _node("hq_bunker")
+	var researched := str(node.get("state", "done" if node.is_empty() else "")) == "done"
+	var mats: int = state.get("materials", 0)
+	var note: Label = _sel.hq_note
+	if not researched:
+		# Locked: the button opens the research panel on the node (like locked tier chips).
+		btn.theme_type_variation = "Button"
+		btn.icon = UIKit.icon_texture("lock")
+		btn.disabled = false
+		btn.tooltip_text = tr("SEL_HQ_LOCKED_TIP")
+		note.text = tr("SEL_HQ_NEEDS").format({"name": tr(Catalog.research_name_key("hq_bunker")),
+				"rp": Settings.fmt_int(int(node.get("cost", 40)))})
+		note.add_theme_color_override(&"font_color", T.TEXT_MUTED)
+		return
+	btn.theme_type_variation = "ButtonPrimary"
+	btn.icon = UIKit.icon_texture("bunker")
+	btn.tooltip_text = ""
+	btn.disabled = Catalog.HQ_COST > mats
+	if Catalog.HQ_COST > mats:
+		note.text = tr("SEL_HQ_FACTS_SHORT").format({"cost": Settings.fmt_int(Catalog.HQ_COST),
+				"short": Settings.fmt_int(Catalog.HQ_COST - mats)})
+		note.add_theme_color_override(&"font_color", T.DANGER)
+	else:
+		note.text = tr("SEL_HQ_FACTS").format({"cost": Settings.fmt_int(Catalog.HQ_COST), "h": Catalog.HQ_HOURS})
+		note.add_theme_color_override(&"font_color", T.TEXT_MUTED)
+
+
+func _on_hq_button() -> void:
+	var node := _node("hq_bunker")
+	if not node.is_empty() and str(node.get("state", "")) != "done":
+		open_research_panel(false, "hq_bunker")
+		return
+	build.set_tool("hq_bunker")
 
 
 ## Workers, output and stock rows for economy buildings. Returns true when the building
@@ -1694,6 +1953,90 @@ func _refresh_wall_selection(kind: String, info: Dictionary) -> void:
 					{"n": n, "cost": Settings.fmt_int(cost), "short": Settings.fmt_int(cost - mats)})
 	var short: bool = btn.visible and target > tier and n > 0 and cost > mats
 	_sel.up_note.add_theme_color_override(&"font_color", T.DANGER if short else T.TEXT_MUTED)
+	_refresh_loop_button(target, best)
+
+
+## "Upgrade whole wall to Tn" (step 3c, preview_upgrade_loop): cell count, cost and the 10 %
+## saving against ordering the same cells as sections. Hidden on a core without it.
+func _refresh_loop_button(target: int, best: int) -> void:
+	var btn: Button = _sel.loop_btn
+	var note: Label = _sel.loop_note
+	var has := world.has_method("preview_upgrade_loop") and best >= 2
+	btn.visible = has
+	note.visible = has
+	if not has:
+		return
+	var lp := _loop_preview(_sel.cell, target)
+	var n: int = lp.n
+	var cost: int = lp.cost
+	var saving: int = maxi(0, int(lp.full) - cost)
+	var mats: int = state.get("materials", 0)
+	(btn.get_meta("label") as Label).text = tr("SEL_UPGRADE_LOOP").format({"tier": target})
+	btn.set_meta("target", target)
+	btn.disabled = n == 0 or cost > mats
+	(btn.get_meta("content") as CanvasItem).modulate.a = 0.45 if btn.disabled else 1.0
+	_sel.loop_tag_l.text = tr("SEL_LOOP_DISCOUNT").format({"p": roundi(Catalog.LOOP_DISCOUNT * 100.0)})
+	_sel.loop_tag.visible = n > 0
+	if n == 0:
+		note.text = tr("SEL_LOOP_NOTHING").format({"tier": target})
+		note.add_theme_color_override(&"font_color", T.TEXT_MUTED)
+	elif cost > mats:
+		note.text = tr("SEL_LOOP_COST_SHORT").format({"n": Settings.fmt_int(n), "cost": Settings.fmt_int(cost),
+				"short": Settings.fmt_int(cost - mats)})
+		note.add_theme_color_override(&"font_color", T.DANGER)
+	else:
+		note.text = tr("SEL_LOOP_COST").format({"n": Settings.fmt_int(n), "cost": Settings.fmt_int(cost),
+				"saving": Settings.fmt_int(saving)})
+		note.add_theme_color_override(&"font_color", T.TEXT_MUTED)
+
+
+## Whole-wall preview, cached until the selection, target, queue or walls change. `full` is
+## what the same cells would cost as section orders (for the saving), from each cell's tier.
+func _loop_preview(cell: Vector2i, target: int) -> Dictionary:
+	var sig := "%s|%d|%d|%d|%d" % [cell, target, int(state.get("upgrading", 0)), int(state.get("walls_breached", 0)),
+			int(state.get("materials", 0))]
+	if sig == _loop_sig:
+		return _loop
+	var pv: Dictionary = world.call("preview_upgrade_loop", cell, target)
+	var cells: Array = []
+	var full := 0
+	for v in pv.get("cells", PackedVector2Array()):
+		var c := Vector2i(v)
+		cells.append(c)
+		var t := int(world.call("get_cell_info", c).get("tier", 1))
+		full += maxi(0, Catalog.tier_cost(target) - Catalog.tier_cost(t))
+	_loop = {"cells": cells, "n": cells.size(), "cost": int(pv.get("cost", 0)), "full": full}
+	_loop_sig = sig
+	return _loop
+
+
+func _highlight_loop(on: bool) -> void:
+	if build == null:
+		return
+	if not on:
+		build.highlight_cells = []
+		return
+	build.highlight_cells = _loop.get("cells", [])
+	build.highlight_color = Catalog.tier_color(int(_sel.loop_btn.get_meta("target", 2)))
+
+
+func _on_upgrade_loop() -> void:
+	var cell: Vector2i = _sel.cell
+	if cell.x < 0 or not world.has_method("upgrade_loop"):
+		return
+	var target: int = _sel.loop_btn.get_meta("target", -1)
+	var before := int(state.get("materials", 0))
+	var n: int = world.call("upgrade_loop", cell, target)
+	if n > 0:
+		var after := int(world.call("get_state").get("materials", before))
+		show_toast(tr("TOAST_UPGRADE_LOOP_ORDERED").format({"n": Settings.fmt_int(n), "tier": target,
+				"cost": Settings.fmt_int(before - after)}), T.OK)
+	else:
+		show_toast(tr("ERR_NOTHING_TO_UPGRADE"), T.DANGER)
+	_loop_sig = ""
+	_sel.section_sig = ""
+	_highlight_loop(false)
+	_on_poll()
 
 
 ## Connected run of same-tier wall cells through `cell` (8-neighbour, max 256), as
@@ -1758,8 +2101,10 @@ func _on_upgrade_section() -> void:
 
 ## Research tent: which node it works on, at what speed.
 func _refresh_tent_selection(kind: String, info: Dictionary) -> void:
-	_sel.res_row.visible = kind == "research_tent"
-	if kind != "research_tent":
+	# The HQ bunker (stage 2) has research desks and works like a tent (step 3c).
+	var desks := kind == "research_tent" or (kind == "command_post" and int(info.get("stage", 0)) == 2)
+	_sel.res_row.visible = desks
+	if not desks:
 		return
 	var origin: Vector2i = info.get("origin", _sel.cell)
 	var text := tr("SEL_RESEARCH_IDLE")
@@ -1865,14 +2210,25 @@ func _on_research_completed(id: String) -> void:
 	_refresh_research_cache()
 	var body: Array = ["ALERT_RESEARCH_DONE_BODY"]
 	var tier := ResearchPanel._tier_of(id)
+	if id == "hq_bunker":
+		# Not a build-bar kind: point at the command post, where the upgrade button lives.
+		_alerts.push("info", "bunker", ["ALERT_RESEARCH_DONE_TITLE", {"name": [Catalog.research_name_key(id)]}],
+				["ALERT_RESEARCH_DONE_HQ"], [], [["ALERT_SHOW"], _show_command_post], 10.0)
+		return
 	if tier > 0:
 		body = ["ALERT_RESEARCH_DONE_TIER", {"tier": tier}]
 	else:
 		for n in _tree:
 			if str(n.get("id", "")) == id:
+				var kinds: Array = []
 				for u in n.get("unlocks", []):
 					if Catalog.KINDS.has(str(u)):
-						body = ["ALERT_RESEARCH_DONE_UNLOCK", {"name": [Catalog.name_key(str(u))]}]
+						kinds.append(str(u))
+				# Self-sufficiency unlocks two kinds (field + farmhouse): name both.
+				if kinds.size() >= 2:
+					body = ["ALERT_RESEARCH_DONE_UNLOCK_2", {"a": [Catalog.name_key(kinds[0])], "b": [Catalog.name_key(kinds[1])]}]
+				elif kinds.size() == 1:
+					body = ["ALERT_RESEARCH_DONE_UNLOCK", {"name": [Catalog.name_key(kinds[0])]}]
 	_alerts.push("info", "research", ["ALERT_RESEARCH_DONE_TITLE", {"name": [Catalog.research_name_key(id)]}],
 			body, [], [["RESEARCH_TITLE"], func() -> void: open_research_panel()], 9.0)
 
@@ -1881,6 +2237,76 @@ func _on_researcher_promoted(p_name: String, skill: int) -> void:
 	var key: String = Catalog.SKILLS[clampi(skill, 0, Catalog.SKILLS.size() - 1)]
 	_alerts.push("info", "people", ["ALERT_PROMOTED_TITLE", {"name": p_name, "skill": [key]}],
 			["ALERT_PROMOTED_BODY_%d" % clampi(skill, 1, 2)], [], [["BASE_TITLE"], func() -> void: open_base_panel()], 8.0)
+
+
+func _show_command_post() -> void:
+	var cp: Vector2i = world.call("get_command_post_cell") if world.has_method("get_command_post_cell") else Vector2i(-1, -1)
+	if cp.x < 0:
+		return
+	close_base_panel()
+	close_research_panel()
+	build.set_tool("")
+	_focus_cell(cp)
+	build.select(cp)
+
+
+func _on_hq_completed() -> void:
+	_alerts.push("info", "bunker", ["ALERT_HQ_DONE_TITLE"], ["ALERT_HQ_DONE_BODY"], [],
+			[["ALERT_SHOW"], _show_command_post], 12.0)
+
+
+## Supply helicopter (step 3c): inbound is "intel" (Sodium) because the rotors are loud; the side
+## figure says how loud, in the same "+40" form as the loudest-sources list.
+## The body counts down from supply.eta_s on every poll (_refresh_supply_alert) and the alert goes
+## once the helicopter is down (phase "landed"), so it never says "Lands in 17 s" after delivery.
+func _on_supply_inbound(eta_seconds: float) -> void:
+	_alerts.dismiss(_supply_alert)
+	_supply_alert_s = maxi(1, roundi(eta_seconds))
+	# Long ttl: the countdown dismisses it; the ttl only guards against a missed phase change.
+	_supply_alert = _alerts.push("intel", "helicopter", ["ALERT_SUPPLY_INBOUND_TITLE"],
+			["ALERT_SUPPLY_INBOUND_BODY", {"s": _supply_alert_s}],
+			[["ALERT_NOISE"], ["+{n}", {"n": 40}]], [], 300.0)
+
+
+func _refresh_supply_alert(sup: Variant) -> void:
+	if _supply_alert == null:
+		return
+	if not is_instance_valid(_supply_alert) or _supply_alert.is_queued_for_deletion():
+		_supply_alert = null
+		return
+	var phase := str(sup.get("phase", "")) if sup is Dictionary else ""
+	var waiting: bool = sup is Dictionary and bool(sup.get("inbound", false)) and (phase == "idle" or phase == "inbound")
+	if not waiting:
+		_alerts.dismiss(_supply_alert)
+		_supply_alert = null
+		return
+	var n := maxi(1, ceili(float(sup.get("eta_s", 0.0))))
+	if n != _supply_alert_s:
+		_supply_alert_s = n
+		_alerts.set_body(_supply_alert, ["ALERT_SUPPLY_INBOUND_BODY", {"s": n}])
+
+
+func _on_supply_delivered(food: float, ammo: int, fuel: float) -> void:
+	var st: Dictionary = world.call("get_state")
+	# Less than the contract amounts means storage was full: say so, or the numbers look wrong.
+	var full := food + 0.05 < float(st.get("survivors", 0)) * 1.5 or ammo < 600 or fuel + 0.05 < 40.0
+	var f: Variant = roundi(food) if is_equal_approx(food, roundf(food)) else Settings.fmt_float(food, 1)
+	# Only what actually came in: "+0 L fuel" reads like a bug.
+	var parts := []
+	if food > 0.05:
+		parts.append(["ALERT_SUPPLY_PART_FOOD", {"n": f}])
+	if ammo > 0:
+		parts.append(["ALERT_SUPPLY_PART_AMMO", {"n": ammo}])
+	if fuel > 0.05:
+		parts.append(["ALERT_SUPPLY_PART_FUEL", {"n": roundi(fuel)}])
+	var body: Array = ["ALERT_SUPPLY_DONE_NOTHING"]
+	if not parts.is_empty():
+		var list_args := {}
+		for i in parts.size():
+			list_args[["a", "b", "c"][i]] = parts[i]
+		var list := ["ALERT_SUPPLY_LIST_%d" % parts.size(), list_args]
+		body = ["ALERT_SUPPLY_DONE_BODY_FULL" if full else "ALERT_SUPPLY_DONE_BODY", {"list": list}]
+	_alerts.push("info", "helicopter", ["ALERT_SUPPLY_DONE_TITLE"], body, [], [], 10.0)
 
 
 ## Dawn points (step 3b): one toast under the research cell collects the gains that arrive
