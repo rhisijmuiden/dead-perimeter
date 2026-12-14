@@ -278,6 +278,12 @@ func _refresh_cards(cp: int, free: int, live: Dictionary) -> void:
 				link = "build:gate"
 				link_text = tr("VEH_BUILD_GATE")
 				link_icon = "gate"
+			"ERR_GATE_TOO_NARROW":
+				why = _reason(reason)
+				col = T.DANGER
+				link = "build:vehicle_gate"
+				link_text = tr("VEH_BUILD_VEHICLE_GATE")
+				link_icon = "vehicle_gate"
 			"ERR_NO_BAY_TYPE":
 				why = tr(reason)
 				col = T.DANGER

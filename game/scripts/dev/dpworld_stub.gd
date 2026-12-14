@@ -49,12 +49,12 @@ const COSTS := {"wall": 5, "gate": 20, "mg_nest": 80, "generator": 60, "pole": 4
 	"field": 15, "farmhouse": 60, "hand_pump": 20, "water_pump": 50, "warehouse": 80,
 	"water_tower": 60, "tent": 25, "windmill": 70, "battery": 60, "research_tent": 40, "barracks": 120, "ciws": 250,
 	"motion_sensor": 15, "drone_station": 80, "radar_tower": 120,
-	"garage": 120, "heavy_hangar": 260}  # step 3f
+	"garage": 120, "heavy_hangar": 260, "vehicle_gate": 60}  # step 3f
 const MAX_HP := {"wall": 100.0, "gate": 150.0, "mg_nest": 200.0, "generator": 120.0, "pole": 40.0, "command_post": 1500.0,
 	"field": 60.0, "farmhouse": 200.0, "hand_pump": 80.0, "water_pump": 120.0, "warehouse": 300.0,
 	"water_tower": 200.0, "tent": 80.0, "windmill": 120.0, "battery": 100.0, "research_tent": 100.0, "barracks": 400.0, "ciws": 400.0,
 	"motion_sensor": 40.0, "drone_station": 150.0, "radar_tower": 200.0,
-	"garage": 300.0, "heavy_hangar": 600.0}  # step 3f
+	"garage": 300.0, "heavy_hangar": 600.0, "vehicle_gate": 450.0}  # step 3f
 ## Step 3a footprints (unrotated w x h). Rotation quarter = rotation / 2; odd quarters swap w and h.
 ## The anchor cell passed to place/can_place is the top-left of the rotated footprint.
 const SIZES := {"field": Vector2i(3, 3), "farmhouse": Vector2i(2, 2), "warehouse": Vector2i(3, 2),
@@ -98,7 +98,7 @@ const TREE := [
 	["radar_range", "intel", 40, 3, ["radar"], []],
 	["aerostat", "intel", 60, 5, ["radar"], ["aerostat"]],
 	# Step 3f: the stub files them under "vehicles" (the contract allows it; the UI picks the column).
-	["motor_pool", "vehicles", 30, 3, [], ["garage", "patrol_4x4", "mrap", "apc"]],
+	["motor_pool", "vehicles", 30, 3, [], ["garage", "vehicle_gate", "patrol_4x4", "mrap", "apc"]],
 	["paved_roads", "vehicles", 20, 2, ["motor_pool"], ["road"]],
 	["heavy_armour", "vehicles", 80, 5, ["motor_pool", "wall_t4"], ["heavy_hangar", "mbt"]],
 ]
@@ -306,6 +306,13 @@ func get_cell_info(cell: Vector2i) -> Dictionary:
 	if kind != "":
 		out.origin = anchor
 		out.size = get_footprint(kind, int(s.get("rot", 0)))
+	if kind == "vehicle_gate":  # mirrors the core: anchor = middle cell, open 0..1, axis x / z
+		var ax := str(s.get("axis", "x"))
+		out.origin = anchor - (Vector2i(1, 0) if ax == "x" else Vector2i(0, 1))
+		out.size = Vector2i(3, 1) if ax == "x" else Vector2i(1, 3)
+		out.anchor = anchor
+		out.axis = ax
+		out.open = 1.0 if bool(s.get("open", false)) else 0.0
 	if JOBS.has(kind):
 		out.jobs = int(JOBS[kind])
 		out.jobs_filled = _workers_at(anchor)
@@ -456,6 +463,8 @@ func can_place(kind: String, cell: Vector2i, rotation: int) -> Dictionary:
 	var req := _required_node(kind)
 	if req != "":
 		return {"valid": false, "cost": cost, "reason": "ERR_NOT_RESEARCHED", "requires": req}
+	if kind == "vehicle_gate":
+		return _can_place_vgate(cell, rotation)
 	if SIZES.has(kind):
 		var cells := footprint(kind, cell, rotation)
 		var packed := PackedVector2Array()
@@ -494,6 +503,11 @@ func place(kind: String, cell: Vector2i, rotation: int) -> bool:
 	var r := can_place(kind, cell, rotation)
 	if not r.valid:
 		return false
+	if kind == "vehicle_gate":
+		_place_vgate(cell, str(r.axis))
+		_materials -= int(r.cost)
+		_recompute_power()
+		return true
 	var under := get_cell_info(cell)
 	var on_wall: bool = kind in ["mg_nest", "ciws", "motion_sensor"] and under.structure == "wall"
 	var wall_tier := int(under.get("tier", 1))
@@ -530,12 +544,54 @@ func demolish(cell: Vector2i) -> bool:
 
 
 func toggle_gate(cell: Vector2i) -> bool:
+	cell = _occ.get(cell, cell)
+	if _structures.get(cell, {}).get("kind", "") == "vehicle_gate":
+		_structures[cell].open = not _structures[cell].open
+		return _structures[cell].open
 	if not _structures.has(cell) or _structures[cell].kind != "gate":
 		return false
 	_structures[cell].open = not _structures[cell].open
 	var n: Node3D = _structures[cell].node
 	n.position.y = 1.6 if _structures[cell].open else 0.6
 	return _structures[cell].open
+
+
+## Step 3f playtest: the wide vehicle gate replaces three wall cells in a straight line; the
+## anchor is the middle cell. The axis follows the wall there, else the rotation (0/4 = along x).
+func _can_place_vgate(cell: Vector2i, rotation: int) -> Dictionary:
+	var cost: int = COSTS["vehicle_gate"]
+	var axis := "x" if (posmod(rotation, 8) / 2) % 2 == 0 else "z"
+	var wx := 0
+	var wz := 0
+	for d in [Vector2i(1, 0), Vector2i(-1, 0)]:
+		wx += 1 if str(get_cell_info(cell + d).structure) == "wall" else 0
+	for d in [Vector2i(0, 1), Vector2i(0, -1)]:
+		wz += 1 if str(get_cell_info(cell + d).structure) == "wall" else 0
+	if wx != wz:
+		axis = "x" if wx > wz else "z"
+	var step := Vector2i(1, 0) if axis == "x" else Vector2i(0, 1)
+	var packed := PackedVector2Array()
+	var reason := ""
+	for i in [-1, 0, 1]:
+		var c: Vector2i = cell + step * i
+		packed.append(Vector2(c))
+		if reason == "" and str(get_cell_info(c).structure) != "wall":
+			reason = "ERR_GATE_NEEDS_WALL"
+	if reason == "" and cost > _materials:
+		reason = "ERR_NO_MATERIALS"
+	return {"valid": reason == "", "cost": cost, "reason": reason, "cells": packed, "axis": axis}
+
+
+func _place_vgate(cell: Vector2i, axis: String) -> void:
+	var step := Vector2i(1, 0) if axis == "x" else Vector2i(0, 1)
+	for i in [-1, 0, 1]:
+		_remove_structure(cell + step * i)
+	_add_structure("vehicle_gate", cell, 0 if axis == "x" else 2)
+	_structures[cell].axis = axis
+	for i in [-1, 0, 1]:
+		_occ[cell + step * i] = cell
+	var n: Node3D = _structures[cell].node
+	(n as MeshInstance3D).mesh.size = Vector3(5.8, 1.2, 0.5) if axis == "x" else Vector3(0.5, 1.2, 5.8)
 
 
 func rotate_structure(cell: Vector2i, rotation: int) -> bool:
@@ -1147,7 +1203,7 @@ func _recompute_power() -> void:
 	var on := not _cells_of("generator").is_empty() and _fuel > 0.0
 	for c in _structures:
 		_structures[c].powered = on and _structures[c].kind in ["mg_nest", "gate", "pole", "generator", "barracks", "ciws",
-				"motion_sensor", "drone_station", "radar_tower", "garage", "heavy_hangar"]  # 3f: vehicle buildings
+				"motion_sensor", "drone_station", "radar_tower", "garage", "heavy_hangar", "vehicle_gate"]  # 3f: vehicle buildings
 
 
 func _cells_of(kind: String) -> Array[Vector2i]:

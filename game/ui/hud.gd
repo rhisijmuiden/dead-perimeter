@@ -27,7 +27,7 @@ const POWER_USE := {"water_pump": 3, "barracks": 2, "ciws": 8, "motion_sensor": 
 const LOW_FUEL := 60.0
 const LOW_AMMO := 400
 const TILE_W := 124
-const TILE_SLOTS := 5
+const TILE_SLOTS := 6  # Roads has six tools since the vehicle gate (playtest 3f)
 
 var world: Node
 var build: Node     # build_controller.gd
@@ -1041,7 +1041,7 @@ func _build_build_bar() -> void:
 	v.add_child(tabs)
 
 	_tile_row = UIKit.hbox(8)
-	# Fixed width (5 slots + demolish) so the bar does not jump when the category changes.
+	# Fixed width (TILE_SLOTS + demolish) so the bar does not jump when the category changes.
 	_tile_row.custom_minimum_size = Vector2((TILE_SLOTS + 1) * TILE_W + (TILE_SLOTS + 1) * 8 + 1, 100)
 	v.add_child(_tile_row)
 
@@ -1250,6 +1250,8 @@ func _make_tile(tool: String, hotkey: String) -> Button:
 		if Catalog.is_multi(tool):
 			var sz := Catalog.size_of(tool, 0)
 			extra = "%d×%d" % [sz.x, sz.y]
+		elif tool == "vehicle_gate":
+			extra = "%d×1" % Catalog.VEHICLE_GATE_CELLS
 		elif POWER_USE.has(tool):
 			var kw: float = float(POWER_USE[tool])
 			extra = "%s %s" % [Settings.fmt_float(kw, 0 if is_equal_approx(kw, roundf(kw)) else 1), tr("UNIT_KW")]
@@ -2164,9 +2166,9 @@ func _refresh_selection() -> void:
 	_sel.name.text = tr(Catalog.name_key(kind))
 	_sel.grid.text = tr("SEL_GRID").format({"x": cell.x, "y": cell.y})
 	var powered: bool = info.get("powered", false)
-	var needs_power := kind in ["mg_nest", "gate", "pole", "water_pump", "barracks", "ciws", "motion_sensor",
+	var needs_power := kind in ["mg_nest", "gate", "vehicle_gate", "pole", "water_pump", "barracks", "ciws", "motion_sensor",
 			"drone_station", "radar_tower", "garage", "heavy_hangar"]
-	if kind == "gate":
+	if Catalog.is_gate(kind):
 		var open: bool = build.is_gate_open(cell, info)
 		_sel.status.text = tr("SEL_OPEN" if open else "SEL_CLOSED")
 		_sel.status.add_theme_color_override(&"font_color", T.ACCENT if open else T.OK)
@@ -2200,9 +2202,9 @@ func _refresh_selection() -> void:
 		_sel.status.add_theme_color_override(&"font_color", T.DANGER)
 		_sel.note.text = tr("SEL_NO_GUNNER_NOTE")
 	_sel.note.visible = _sel.note.text != ""
-	_sel.auto.visible = kind == "gate"
-	_sel.gate.visible = kind == "gate"
-	if kind == "gate":
+	_sel.auto.visible = Catalog.is_gate(kind)
+	_sel.gate.visible = Catalog.is_gate(kind) and world.has_method("toggle_gate")
+	if Catalog.is_gate(kind):
 		var open: bool = build.is_gate_open(cell, info)
 		_sel.gate.text = tr("SEL_CLOSE_GATE" if open else "SEL_OPEN_GATE") + "   G"
 	_sel.rotate.visible = kind == "mg_nest" and world.has_method("rotate_structure")
@@ -3312,7 +3314,7 @@ func _show_vehicle(id: int) -> void:
 func _on_vehicle_arrived(vehicle_id: int) -> void:
 	var v := _vehicle_by_id(vehicle_id)
 	_alerts.push("info", Catalog.vehicle_icon(str(v.get("kind", ""))),
-			["ALERT_VEH_ARRIVED_TITLE", {"name": Catalog.vehicle_name(v)}],
+			["ALERT_VEH_ARRIVED_TITLE", {"name": Catalog.vehicle_name_spec(v)}],
 			["ALERT_VEH_ARRIVED_BODY", {"n": (v.get("crew", []) as Array).size()}], [],
 			[["ALERT_ORDERS"], func() -> void: _show_vehicle(vehicle_id)], 10.0)
 	if _command.visible:
@@ -3322,7 +3324,10 @@ func _on_vehicle_arrived(vehicle_id: int) -> void:
 func _on_vehicle_lost(vehicle_id: int, p_name: String) -> void:
 	var seen: Dictionary = _veh_seen.get(vehicle_id, {})
 	var kind := str(seen.get("kind", ""))
-	var name := Catalog.vehicle_name({"kind": kind, "name": p_name, "id": vehicle_id}) if kind != "" else p_name
+	var name: Variant = Catalog.vehicle_name_spec({"kind": kind, "name": p_name, "id": vehicle_id,
+			"number": int(seen.get("number", 0))})
+	if kind == "":
+		kind = str(Catalog.VEHICLE_CORE_WORDS.get(p_name.split(" ")[0], ""))
 	var crew := int(seen.get("crew", Catalog.VEHICLES.get(kind, ["", "", 0, 0])[3]))
 	var action: Array = []
 	if seen.has("pos"):
@@ -3338,7 +3343,7 @@ func _on_vehicle_order_done(vehicle_id: int, order: String) -> void:
 	var v := _vehicle_by_id(vehicle_id)
 	match order:
 		"sortie":
-			_alerts.push("info", "sortie", ["ALERT_SORTIE_DONE_TITLE", {"name": Catalog.vehicle_name(v)}],
+			_alerts.push("info", "sortie", ["ALERT_SORTIE_DONE_TITLE", {"name": Catalog.vehicle_name_spec(v)}],
 					["ALERT_SORTIE_DONE_BODY"], [],
 					[["ALERT_SHOW"], func() -> void: _show_vehicle(vehicle_id)], 9.0)
 		"move":
@@ -3360,7 +3365,7 @@ func _watch_vehicles() -> void:
 		var pos: Vector3 = build.vehicle_pos(v)
 		if not prev.is_empty() and bool(prev.get("fuel_ok", true)) and not fuel and str(v.get("state", "")) != "parked":
 			var at := pos
-			_alerts.push("danger", "fuel", ["ALERT_VEH_NO_FUEL_TITLE", {"name": Catalog.vehicle_name(v)}],
+			_alerts.push("danger", "fuel", ["ALERT_VEH_NO_FUEL_TITLE", {"name": Catalog.vehicle_name_spec(v)}],
 					["ALERT_VEH_NO_FUEL_BODY", _where_args(pos)], [],
 					[["ALERT_SHOW"], func() -> void:
 						if _vehicle_by_id(id).is_empty():
@@ -3368,7 +3373,7 @@ func _watch_vehicles() -> void:
 						else:
 							_show_vehicle(id)], 12.0)
 		_veh_seen[id] = {"kind": str(v.get("kind", "")), "pos": pos, "fuel_ok": fuel,
-			"crew": (v.get("crew", []) as Array).size()}
+			"crew": (v.get("crew", []) as Array).size(), "number": int(v.get("number", 0))}
 
 
 ## Cursor tip for the road tools: kind, cells (and how many are skipped), cost, why not.

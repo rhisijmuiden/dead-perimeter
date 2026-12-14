@@ -14,8 +14,9 @@ const CATEGORIES := [
 	["intel", "CAT_INTEL", "radar", ["motion_sensor", "drone_station", "radar_tower", "mines"]],
 	# Step 3f: roads and the vehicle buildings. The contract puts the garage and the hangar in
 	# "Logistics/Defence"; there is no Logistics tab and Defence already has five slots, so they
-	# sit next to the roads they need (ERR_NO_ROAD_ACCESS).
-	["roads", "CAT_ROADS", "road", ["path", "road", "road_remove", "garage", "heavy_hangar"]],
+	# sit next to the roads they need (ERR_NO_ROAD_ACCESS). The wide vehicle gate (playtest 3f)
+	# is the sixth slot: it belongs with the roads and garages, and tanks / APCs need it.
+	["roads", "CAT_ROADS", "road", ["path", "road", "road_remove", "garage", "heavy_hangar", "vehicle_gate"]],
 ]
 
 ## kind -> [name key, icon, fallback cost]
@@ -62,6 +63,8 @@ const KINDS := {
 	"road_remove": ["TOOL_ROAD_REMOVE", "road_remove", 0],
 	"garage": ["STRUCT_GARAGE", "garage", 120],
 	"heavy_hangar": ["STRUCT_HEAVY_HANGAR", "heavy_hangar", 260],
+	# Step 3f playtest: wide gate, 3 cells in a straight wall line (anchor = middle cell).
+	"vehicle_gate": ["STRUCT_VEHICLE_GATE", "vehicle_gate", 60],
 	# Not build-bar kinds: vehicle order tools (step 3f), started from the command panel.
 	"veh_move": ["TOOL_VEH_MOVE", "veh_move", 0],
 	"veh_patrol": ["TOOL_VEH_PATROL", "patrol", 0],
@@ -87,6 +90,26 @@ const SIZES := {
 	"barracks": Vector2i(3, 2), "drone_station": Vector2i(2, 2), "radar_tower": Vector2i(2, 2),
 	"garage": Vector2i(3, 4), "heavy_hangar": Vector2i(4, 5),
 }
+
+## Vehicle gate: cells along the wall line, centred on the anchor (contract: 3).
+const VEHICLE_GATE_CELLS := 3
+## Gate kinds (open / close, G key, auto close at dusk).
+const GATE_KINDS := ["gate", "vehicle_gate"]
+
+
+static func is_gate(kind: String) -> bool:
+	return kind in GATE_KINDS
+
+
+## The vehicle gate's cells for an anchor (middle cell) and axis ("x" along the map x, "z").
+static func vehicle_gate_cells(anchor: Vector2i, axis: String) -> Array:
+	var step := Vector2i(1, 0) if axis == "x" else Vector2i(0, 1)
+	var out: Array = []
+	var half := VEHICLE_GATE_CELLS / 2
+	for i in range(-half, half + 1):
+		out.append(anchor + step * i)
+	return out
+
 
 ## Tools that drag a line over the grid instead of placing one structure.
 const LINE_TOOLS := ["wall", "upgrade"]
@@ -148,7 +171,7 @@ const RESEARCH_BRANCH := {"motor_pool": "construction", "paved_roads": "construc
 ## kind in `unlocks` (the minefield tool is not a structure kind).
 const TOOL_RESEARCH := {"mines": "minefields", "mines_rearm": "minefields", "mines_clear": "minefields",
 	"motion_sensor": "motion_sensors", "drone_station": "drones", "radar_tower": "radar",
-	"road": "paved_roads", "garage": "motor_pool", "heavy_hangar": "heavy_armour"}
+	"road": "paved_roads", "garage": "motor_pool", "heavy_hangar": "heavy_armour", "vehicle_gate": "motor_pool"}
 
 ## Step 3d requisitions (High Command, paid in CP): id -> [name key, icon, CP cost, soldiers,
 ## research node]. Live cost and availability come from DPWorld.get_requisitions().
@@ -250,19 +273,38 @@ static func vehicle_icon(kind: String) -> String:
 	return VEHICLES[kind][1] if VEHICLES.has(kind) else "patrol_4x4"
 
 
-## Localised vehicle name: get_vehicles().name is English from the core ("Patrol 1"); the UI keeps
-## the trailing number and uses its own word for the kind.
-static func vehicle_name(v: Dictionary) -> String:
+## Core name word per kind (game_vehicles.cpp: "Patrol 1", "MRAP 2", "APC 1", "Tank 1"), to find
+## the kind of a name that comes without one (vehicle_lost before the first poll).
+const VEHICLE_CORE_WORDS := {"Patrol": "patrol_4x4", "MRAP": "mrap", "APC": "apc", "Tank": "mbt"}
+
+
+## Localised vehicle name as a UIKit.trf spec, built from kind + number (never the core's English
+## name), so alerts re-translate with the language like the panels (playtest 3f: alerts said
+## "APC 1" while the panels said "Pantserwagen 1"). Plain String only for an unknown kind.
+static func vehicle_name_spec(v: Dictionary) -> Variant:
 	var kind := str(v.get("kind", ""))
-	var raw := str(v.get("name", ""))
+	var raw := str(v.get("name", v.get("vehicle_name", "")))
 	var parts := raw.split(" ")
-	var num := ""
-	if not parts.is_empty() and parts[-1].is_valid_int():
-		num = parts[-1]
+	if kind == "" and parts.size() >= 2:
+		kind = str(VEHICLE_CORE_WORDS.get(parts[0], ""))
+	var num := int(v.get("number", 0))
+	if num <= 0 and not parts.is_empty() and parts[-1].is_valid_int():
+		num = int(parts[-1])
+	if num <= 0:
+		num = int(v.get("id", 0))
 	var key := "VEH_NAME_" + kind.to_upper()
-	if TranslationServer.translate(key) == key:
+	if kind == "" or TranslationServer.translate(key) == key:
 		return raw
-	return String(TranslationServer.translate(key)).format({"n": num if num != "" else str(v.get("id", ""))})
+	# A string, not an int: UIKit.trf would pick a _ONE plural key and group digits.
+	return [key, {"n": str(num)}]
+
+
+## Localised vehicle name ("Patrouille 1" in Dutch), same rule as vehicle_name_spec.
+static func vehicle_name(v: Dictionary) -> String:
+	var spec: Variant = vehicle_name_spec(v)
+	if spec is String:
+		return spec
+	return String(TranslationServer.translate(spec[0])).format(spec[1])
 
 
 ## Ground metres (x, z) for order_vehicle / check_vehicle_order from a world point.

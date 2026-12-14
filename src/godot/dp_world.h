@@ -28,9 +28,24 @@
 #include <vector>
 
 #include "core/game.h"
+#include <type_traits>
 #include "dp_walls.h"
 
 namespace godot {
+
+// Step 3f vehicle gate (wide gate, 3 cells in a wall line). The render side builds against cores
+// with and without the kind: dp::Kind::VehicleGate once the core has it, else Kind::Count, which no
+// built structure ever has.
+template <typename K, typename = void>
+struct VehicleGateKind {
+	static constexpr K value = K::Count;
+};
+template <typename K>
+struct VehicleGateKind<K, std::void_t<decltype(K::VehicleGate)>> {
+	static constexpr K value = K::VehicleGate;
+};
+inline constexpr dp::Kind KIND_VEHICLE_GATE = VehicleGateKind<dp::Kind>::value;
+inline bool is_vehicle_gate(const dp::Structure *s) { return s && KIND_VEHICLE_GATE != dp::Kind::Count && s->kind == KIND_VEHICLE_GATE; }
 
 // Visual top of a wall of each tier above the ground (dp_walls.cpp builds the meshes to these).
 // 1 crowd barriers, 2 stakes, 3 chain-link + coil, 4 palisade, 5 steel, 6 T-walls, 7 poured wall.
@@ -299,6 +314,13 @@ private:
 		float bay_door_t[2] = { 0.0f, 0.0f };
 		SpotLight3D *flood = nullptr; // apron floodlight: on at night while a bay's vehicle moves
 		MeshInstance3D *flood_lamp = nullptr;
+		// Step 3f vehicle gate: two sliding leaves (local +/-X along the wall), amber motor lamp,
+		// tier of the walls it was built between (posts follow it), last open fraction written.
+		Node3D *vg_leaf[2] = { nullptr, nullptr };
+		MeshInstance3D *vg_lamp = nullptr;
+		int vg_tier = -1;
+		float vg_open = -1.0f;
+		float vg_in = 1.0f; // +1: the command post is on local +Z (leaves swing to -Z)
 	};
 
 	struct Tracer {
@@ -532,6 +554,10 @@ private:
 	void update_vehicle_visuals(float real_dt);
 	void make_vehicle_bay_visual(StructVisual &v, Node3D *root, const dp::Structure &s);
 	void update_vehicle_bay_visual(StructVisual &v, const dp::Structure &s, int index, float real_dt);
+	// Step 3f vehicle gate (kind vehicle_gate, 3 cells in a wall line; tolerant of a core without it).
+	void make_vehicle_gate_visual(StructVisual &v, Node3D *root, int index);
+	void update_vehicle_gate_visual(StructVisual &v, const dp::Structure &s, float real_dt);
+	int vehicle_gate_wall_tier(int index) const;
 };
 
 } // namespace godot

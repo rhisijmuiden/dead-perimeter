@@ -107,9 +107,13 @@ func refresh(kind: String, cell: Vector2i, info: Dictionary) -> bool:
 	if info.has("bays"):
 		for e in info.bays:
 			# Core: `vehicle` = parked inside (-1 none); `vehicle_id` = assigned to the bay, also
-			# while it is out (0 = free bay).
+			# while it is out (0 = free bay); `in_bay` and get_vehicles().in_bay say whether it is
+			# inside. Trust the core's flags, never the drawn position (playtest 3f: a vehicle in
+			# the garage was listed on the apron).
 			var inside := int(e.get("vehicle", -1))
 			var owner := int(e.get("vehicle_id", 0))
+			if inside < 0 and owner > 0 and (bool(e.get("in_bay", false)) or bool(by_id.get(owner, {}).get("in_bay", false))):
+				inside = owner
 			if inside >= 0:
 				bays.append({"vid": inside, "repair": float(e.get("repair", -1.0))})
 			elif owner > 0:
@@ -169,12 +173,20 @@ func refresh(kind: String, cell: Vector2i, info: Dictionary) -> bool:
 			r.sub.text = tr("SEL_BAY_REPAIRING").format({"m": Settings.fmt_int(mins)})
 			r.sub.add_theme_color_override(&"font_color", T.ACCENT)
 			sb.border_color = T.ACCENT
-	# Apron: parked vehicles next to the building that did not get a bay.
+	# Apron: vehicles of this building the core says wait on the apron (get_vehicles().on_apron,
+	# home = this building). Older cores without the flag: parked next to the building, not in a bay.
 	var apron := PackedStringArray()
 	var near := rect.grow(APRON_M)
 	for v in list:
 		var id := int(v.get("id", -1))
-		if str(v.get("state", "")) != "parked" or in_bay.has(id):
+		if in_bay.has(id) or bool(v.get("in_bay", false)):
+			continue
+		if v.has("on_apron"):
+			var home: Vector2i = v.get("home", Vector2i(-1, -1))
+			if bool(v.on_apron) and home == o:
+				apron.append(Catalog.vehicle_name(v))
+			continue
+		if str(v.get("state", "")) != "parked":
 			continue
 		var p: Vector3 = build.vehicle_pos(v) if build else Vector3.ZERO
 		if near.has_point(Vector2(p.x, p.z)) and not rect.has_point(Vector2(p.x, p.z)):

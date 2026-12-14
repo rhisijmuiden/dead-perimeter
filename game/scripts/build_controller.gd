@@ -102,7 +102,7 @@ func set_tool(t: String) -> void:
 			category = cat
 			category_changed.emit(category)
 		# Footprints turn in 90° steps: keep the rotation on a quarter.
-		if Catalog.is_multi(tool):
+		if Catalog.is_multi(tool) or tool == "vehicle_gate":
 			rotation_step = posmod(rotation_step - rotation_step % 2, 8)
 	tool_changed.emit(tool)
 
@@ -177,14 +177,14 @@ func select(cell: Vector2i) -> void:
 
 
 func rotate_placement(dir := 1) -> void:
-	rotation_step = posmod(rotation_step + dir * (2 if Catalog.is_multi(tool) else 1), 8)
+	rotation_step = posmod(rotation_step + dir * (2 if Catalog.is_multi(tool) or tool == "vehicle_gate" else 1), 8)
 
 
 func _unhandled_input(event: InputEvent) -> void:
 	if world == null or hud_blocking:
 		return
-	for i in range(1, 6):
-		if event.is_action_pressed("build_slot_%d" % i):
+	for i in range(1, 7):
+		if InputMap.has_action("build_slot_%d" % i) and event.is_action_pressed("build_slot_%d" % i):
 			pick_slot(i)
 			get_viewport().set_input_as_handled()
 			return
@@ -213,7 +213,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		power_overlay = not power_overlay
 	elif event.is_action_pressed("toggle_gate"):
 		var c := _hover if _hover.x >= 0 else selected
-		if c.x >= 0 and str(world.call("get_cell_info", c).get("structure", "")) == "gate":
+		if c.x >= 0 and Catalog.is_gate(str(world.call("get_cell_info", c).get("structure", ""))):
 			var open: bool = toggle_gate(c)
 			action_result.emit({"ok": true, "key": "TOAST_GATE_OPENED" if open else "TOAST_GATE_CLOSED"})
 			if c == selected:
@@ -297,7 +297,8 @@ func toggle_gate(cell: Vector2i) -> bool:
 
 func is_gate_open(cell: Vector2i, info: Dictionary) -> bool:
 	if info.has("open"):
-		return bool(info.open)
+		# Gate: commanded bool. Vehicle gate: open fraction 0..1 (animated).
+		return float(info.open) >= 0.5 if info.open is float else bool(info.open)
 	return bool(gate_open.get(cell, false))
 
 
@@ -345,6 +346,8 @@ func _on_primary_pressed() -> void:
 			_order_guard()
 		"hq_bunker":
 			_place_hq()
+		"vehicle_gate":
+			_place_vehicle_gate()
 		"demolish":
 			var info: Dictionary = world.call("get_cell_info", _hover)
 			var what := str(info.get("structure", ""))
@@ -500,6 +503,52 @@ func soldier_at(screen: Vector2) -> int:
 ## Step 3c: the HQ bunker footprint (4×4) must contain the 2×2 command post, so the ghost
 ## snaps to the nearest of the 9 anchors that do: the hovered cell centres the footprint,
 ## clamped so the post stays inside.
+# --- Step 3f playtest: wide vehicle gate ------------------------------------------------
+
+## Axis of a vehicle gate centred on `anchor`: the way the wall runs there (wall-ish cells on
+## both sides along x or z), else the placement rotation (R turns it: N/S facing = along x).
+func vehicle_gate_axis(anchor: Vector2i) -> String:
+	var n := {"x": 0, "z": 0}
+	for d in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+		var what := str(world.call("get_cell_info", anchor + d).get("structure", ""))
+		if what == "wall" or Catalog.is_gate(what):
+			n["x" if d.y == 0 else "z"] += 1
+	if n.x != n.z:
+		return "x" if n.x > n.z else "z"
+	return "x" if (posmod(rotation_step, 8) / 2) % 2 == 0 else "z"
+
+
+## Placement preview of the vehicle gate under the cursor (anchor = middle cell): its cells,
+## axis, the rotation that faces out of the base (for the ghost's chevron) and the core's verdict.
+## A core without the kind (DevPiet merges it separately) answers ERR_UNKNOWN_KIND / not valid.
+func vehicle_gate_preview(anchor: Vector2i) -> Dictionary:
+	var axis := vehicle_gate_axis(anchor)
+	var rot := 0 if axis == "x" else 2
+	var r: Dictionary = world.call("can_place", "vehicle_gate", anchor, rot)
+	if str(r.get("axis", "")) in ["x", "z"]:
+		axis = str(r.axis)
+	var cells := _result_cells(r, Catalog.vehicle_gate_cells(anchor, axis))
+	var cp: Vector2i = world.call("get_command_post_cell")
+	var out_rot := 0
+	if axis == "x":
+		out_rot = 0 if cp.y >= anchor.y else 4  # base to the south: the outside is north
+	else:
+		out_rot = 6 if cp.x >= anchor.x else 2
+	var reason := str(r.get("reason", ""))
+	if not bool(r.get("valid", false)) and reason == "":
+		reason = "ERR_NOT_BUILDABLE"
+	return {"cells": cells, "axis": axis, "rot": rot, "out_rot": out_rot, "valid": bool(r.get("valid", false)),
+		"cost": int(r.get("cost", Catalog.cost("vehicle_gate"))), "reason": reason, "requires": str(r.get("requires", ""))}
+
+
+func _place_vehicle_gate() -> void:
+	var gp := vehicle_gate_preview(_hover)
+	if gp.valid and world.call("place", "vehicle_gate", _hover, gp.rot):
+		action_result.emit({"ok": true, "key": "TOAST_BUILT", "cost": gp.cost})
+	else:
+		action_result.emit({"ok": false, "key": gp.reason, "requires": gp.requires})
+
+
 func hq_anchor_for(hover: Vector2i) -> Vector2i:
 	var cp: Vector2i = world.call("get_command_post_cell") if world.has_method("get_command_post_cell") else hover
 	var want := hover - Vector2i((Catalog.HQ_SIZE.x - 1) / 2, (Catalog.HQ_SIZE.y - 1) / 2)
@@ -702,6 +751,11 @@ func _draw_preview() -> void:
 			var why := "" if has else ("ERR_CP_NO_DEMOLISH" if what == "command_post" else "ERR_NOTHING_TO_DEMOLISH")
 			info.merge({"valid": has, "cost": 0, "count": 1, "reason": why,
 					"structure": str(ci.get("structure", ""))})
+		"vehicle_gate":
+			var gp := vehicle_gate_preview(_hover)
+			_footprint_ghost(gp.cells, gp.out_rot, gp.valid)
+			info.merge({"valid": gp.valid, "cost": gp.cost, "count": 1, "reason": gp.reason,
+					"requires": gp.requires, "size": Vector2i(3, 1) if gp.axis == "x" else Vector2i(1, 3)})
 		_ when Catalog.is_multi(tool):
 			var at := Catalog.anchor_for(tool, _hover, rotation_step)
 			var r: Dictionary = world.call("can_place", tool, at, rotation_step)
@@ -1553,12 +1607,12 @@ func road_preview(t: String, from: Vector2i, to: Vector2i) -> Dictionary:
 		var what := str(info.get("structure", ""))
 		var terrain := str(info.get("terrain", ""))
 		if t == "road_remove":
-			if road != "" and what != "gate":
+			if road != "" and not Catalog.is_gate(what):
 				lay.append(c)
 			else:
 				skip.append(c)
 			continue
-		if what == "gate" or road == t or road == "road":
+		if Catalog.is_gate(what) or road == t or road == "road":
 			skip.append(c)
 		elif what == "" and terrain in ["grass", "sand", "forest", "road"] and not bool(info.get("bridge", false)):
 			lay.append(c)
@@ -1674,7 +1728,7 @@ func _draw_road_access(cells: Array, rot: int) -> int:
 	var rest: Array = []
 	for c in band:
 		var info: Dictionary = world.call("get_cell_info", c)
-		if str(info.get("road", "")) != "" or str(info.get("structure", "")) == "gate" or str(info.get("terrain", "")) == "road":
+		if str(info.get("road", "")) != "" or Catalog.is_gate(str(info.get("structure", ""))) or str(info.get("terrain", "")) == "road":
 			good.append(c)
 		else:
 			rest.append(c)
@@ -1764,9 +1818,19 @@ func _order_ab(_order: String, a: Vector3, b: Vector3) -> Array:
 	return [Catalog.ground_xy(a), Catalog.ground_xy(b)]
 
 
+## Hover preview cache for check_vehicle_order (SecPiet 3f: a long detour costs ~5 ms per call and
+## Patrol searches twice, every frame): keyed on vehicle, order and target cells, recomputed at
+## most 4 times a second (CHECK_MIN_S), and once a second for the same key (the vehicle moves).
+const CHECK_MIN_S := 0.25
+const CHECK_STALE_S := 1.0
+var _check_key := ""
+var _check_res := {}
+var _check_at := -100.0
+
+
 ## check_vehicle_order for the selected vehicle ({ok, reason}); without it (older core) every
-## point on the map is fine except water.
-func check_vehicle(order: String, a: Vector3, b: Vector3) -> Dictionary:
+## point on the map is fine except water. `cached`: the per-frame hover preview (rate-limited).
+func check_vehicle(order: String, a: Vector3, b: Vector3, cached := false) -> Dictionary:
 	var v := vehicle(selected_vehicle)
 	if v.is_empty():
 		return {"ok": false, "reason": "VEH_ERR_NONE"}
@@ -1774,7 +1838,16 @@ func check_vehicle(order: String, a: Vector3, b: Vector3) -> Dictionary:
 		return {"ok": false, "reason": "VEH_ERR_INBOUND"}
 	if world.has_method("check_vehicle_order"):
 		var ab := _order_ab(order, a, b)
-		return world.call("check_vehicle_order", selected_vehicle, order, ab[0], ab[1])
+		if not cached:
+			return world.call("check_vehicle_order", selected_vehicle, order, ab[0], ab[1])
+		var key := "%d|%s|%s|%s" % [selected_vehicle, order, world.call("world_to_cell", a), world.call("world_to_cell", b)]
+		var now := Time.get_ticks_msec() / 1000.0
+		var age := now - _check_at
+		if _check_res.is_empty() or (key != _check_key and age >= CHECK_MIN_S) or age >= CHECK_STALE_S:
+			_check_res = world.call("check_vehicle_order", selected_vehicle, order, ab[0], ab[1])
+			_check_key = key
+			_check_at = now
+		return _check_res
 	return {"ok": true, "reason": ""}
 
 
@@ -1794,7 +1867,7 @@ func vehicle_tool_preview() -> Dictionary:
 	if _hover.x < 0:
 		why = "ERR_OFF_MAP"
 	else:
-		var r := check_vehicle(order, a, b)
+		var r := check_vehicle(order, a, b, true)
 		why = "" if bool(r.get("ok", false)) else str(r.get("reason", "ERR_UNREACHABLE"))
 		for q in r.get("route", []):
 			route.append(ground_point(float(q.x), float(q.y)))

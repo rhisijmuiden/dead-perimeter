@@ -1043,7 +1043,7 @@ void DPWorld::rebuild_walls() {
 	}
 	auto is_wallish = [&](int x, int y) {
 		const dp::Structure *s = game_.structure_at({ x, y });
-		return s && (s->kind == dp::Kind::Wall || s->kind == dp::Kind::Gate || dp::is_wall_mount(*s));
+		return s && (s->kind == dp::Kind::Wall || s->kind == dp::Kind::Gate || dp::is_wall_mount(*s) || is_vehicle_gate(s));
 	};
 	// Wall mounts (MG stand, CIWS) keep drawing the wall they sit on.
 	auto draws_wall = [](const dp::Structure &s) { return s.kind == dp::Kind::Wall || dp::is_wall_mount(s); };
@@ -1316,7 +1316,7 @@ void DPWorld::rebuild_scaffolds() {
 				static const int DY[8] = { 0, 0, 1, -1, 1, -1, 1, -1 };
 				const int kk = pass * 4 + k;
 				const dp::Structure *n = game_.structure_at({ s.x + DX[kk], s.y + DY[kk] });
-				if (n && (n->kind == dp::Kind::Wall || n->kind == dp::Kind::Gate || n->kind == dp::Kind::MgNest || (n->kind == dp::Kind::Ciws && n->on_wall) || (n->kind == dp::Kind::MotionSensor && n->on_wall))) {
+				if (n && (n->kind == dp::Kind::Wall || n->kind == dp::Kind::Gate || is_vehicle_gate(n) || n->kind == dp::Kind::MgNest || (n->kind == dp::Kind::Ciws && n->on_wall) || (n->kind == dp::Kind::MotionSensor && n->on_wall))) {
 					yaw = dp::yaw_of(static_cast<float>(DX[kk]), static_cast<float>(DY[kk]));
 					found = true;
 				}
@@ -1380,6 +1380,10 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 	const dp::Vec2 c = s.center(); // footprint centre (multi-cell structures)
 	root->set_position(world_pos(c.x, c.y));
 	content_->add_child(root);
+	if (is_vehicle_gate(&s)) { // step 3f (end of file); not a switch case: the kind may not exist
+		make_vehicle_gate_visual(v, root, index);
+		return v;
+	}
 
 	switch (s.kind) {
 		case dp::Kind::MgNest: {
@@ -1940,6 +1944,14 @@ void DPWorld::sync_visuals(float real_dt) {
 	// A finished upgrade only changes a wall's tier (same layout): rebuild the wall geometry, nothing else.
 	if (structs_changed || seen_wall_tiers_ != game_.walls_tier_version) {
 		seen_wall_tiers_ = game_.walls_tier_version;
+		// Vehicle gate posts follow the tier of the walls beside them.
+		for (size_t i = 0; i < visuals_.size() && i < game_.structures.size(); ++i) {
+			StructVisual &gv = visuals_[i];
+			if (gv.root && is_vehicle_gate(&game_.structures[i]) && gv.vg_tier != vehicle_gate_wall_tier(static_cast<int>(i))) {
+				gv.root->queue_free();
+				gv = make_visual(static_cast<int>(i));
+			}
+		}
 		seen_walls_hp_ = game_.walls_hp_version;
 		rebuild_walls();
 	} else if (seen_walls_hp_ != game_.walls_hp_version) {
@@ -1987,6 +1999,10 @@ void DPWorld::update_structures(float real_dt) {
 		StructVisual &v = visuals_[i];
 		const dp::Structure &s = game_.structures[i];
 		if (!v.root) {
+			continue;
+		}
+		if (is_vehicle_gate(&s) && v.kind == s.kind) {
+			update_vehicle_gate_visual(v, s, real_dt);
 			continue;
 		}
 		switch (v.kind) {
@@ -3862,7 +3878,7 @@ Vector3 yaw_xform(const Vector3 &l, float yaw) {
 }
 
 bool is_wall_cell(const dp::Structure *s) {
-	return s && (s->kind == dp::Kind::Wall || s->kind == dp::Kind::Gate || dp::is_wall_mount(*s));
+	return s && (s->kind == dp::Kind::Wall || s->kind == dp::Kind::Gate || dp::is_wall_mount(*s) || is_vehicle_gate(s));
 }
 
 } // namespace
@@ -5232,14 +5248,37 @@ void DPWorld::update_detect_visuals(float real_dt) {
 	drone_shadow_mm_.end();
 	drone_ir_mm_.end();
 
-	// ---- Mines: rebuilt when the minefield changes.
-	if (seen_mines_ != game_.mines_version()) {
-		seen_mines_ = game_.mines_version();
+	// ---- Mines: rebuilt when the minefield or the roads change. On a road cell the flat patch /
+	// crater sits on the road skin (playtest 3f: half of it stuck through the asphalt): lifted to
+	// the highest ground under its rim plus the skin's lift.
+	const uint32_t mines_sig = game_.mines_version() * 2654435761u ^ (game_.roads_version() + 1u) * 40503u;
+	if (seen_mines_ != mines_sig) {
+		seen_mines_ = mines_sig;
 		const std::vector<uint8_t> &m = game_.mines();
+		const std::vector<uint8_t> &rd = game_.roads();
 		float *pa = mines_armed_mm_.begin(game_.mines_armed());
 		float *pz = mines_spent_mm_.begin(game_.mines_spent());
 		int ka = 0, kz = 0;
-		const int w = game_.terrain.w;
+		const int w = game_.terrain.w, hgt = game_.terrain.h;
+		auto paved = [&](int x, int y) {
+			if (x < 0 || y < 0 || x >= w || y >= hgt) {
+				return false;
+			}
+			const size_t j = static_cast<size_t>(y * w + x);
+			return (j < rd.size() && rd[j] != 0) || game_.terrain.at(x, y) == dp::Terrain::Road;
+		};
+		auto lift_at = [&](float x, float y, float r, bool on_road) {
+			if (!on_road) {
+				return 0.0f;
+			}
+			const float g0 = ground(x, y);
+			float gmax = g0;
+			for (int k = 0; k < 8; ++k) {
+				const float a = static_cast<float>(k) * dp::PI * 0.25f;
+				gmax = std::max(gmax, ground(x + std::cos(a) * r, y + std::sin(a) * r));
+			}
+			return gmax - g0 + 0.045f; // road skin is 0.03 above the terrain
+		};
 		for (size_t i = 0; i < m.size(); ++i) {
 			if (m[i] == 0) {
 				continue;
@@ -5251,10 +5290,13 @@ void DPWorld::update_detect_visuals(float real_dt) {
 			const float ox = (hash01(h + 1u) - 0.5f) * 0.6f, oz = (hash01(h + 2u) - 0.5f) * 0.6f;
 			const float sc = 0.85f + 0.3f * hash01(h + 3u);
 			if (m[i] == 1 && ka < game_.mines_armed()) {
-				put_yaw(pa + ka * mines_armed_mm_.stride(), yaw, Vector3(sc, 1, sc), world_pos(c.x + ox, c.y + oz, 0.0f));
+				const float lift = lift_at(c.x + ox, c.y + oz, 0.45f * sc, paved(cx, cy));
+				put_yaw(pa + ka * mines_armed_mm_.stride(), yaw, Vector3(sc, 1, sc), world_pos(c.x + ox, c.y + oz, lift));
 				++ka;
 			} else if (m[i] == 2 && kz < game_.mines_spent()) {
-				put_yaw(pz + kz * mines_spent_mm_.stride(), yaw, Vector3(sc, 1, sc), world_pos(c.x, c.y, 0.0f));
+				const bool road_near = paved(cx, cy) || paved(cx + 1, cy) || paved(cx - 1, cy) || paved(cx, cy + 1) || paved(cx, cy - 1);
+				const float lift = lift_at(c.x, c.y, 1.4f * sc, road_near);
+				put_yaw(pz + kz * mines_spent_mm_.stride(), yaw, Vector3(sc, 1, sc), world_pos(c.x, c.y, lift));
 				++kz;
 			}
 		}
@@ -5508,6 +5550,11 @@ constexpr float VEH_WID[4] = { 2.0f, 2.4f, 2.8f, 3.5f };
 constexpr float VEH_TURRET_Z[4] = { 0.15f, 0.2f, -0.3f, 0.35f };
 constexpr float VEH_TRUNNION_Z[4] = { -0.05f, 0.0f, -0.6f, -1.0f };
 constexpr float VEH_MUZZLE[4] = { 1.47f, 1.42f, 2.45f, 5.6f };
+constexpr float VEH_PARK_ELEV = 0.1f; // tank gun elevation while parked in its bay (rad)
+// Roll-up doors hang in front of the guide rails (door panel back face at -hz - 0.30, shell
+// local); a parked vehicle keeps its muzzle BAY_DOOR_CLEAR ahead of the bay centre at most + hz.
+constexpr float BAY_DOOR_Z = 0.34f;
+constexpr float BAY_DOOR_CLEAR = 0.22f;
 const Vector3 VEH_COAX(0.42f, -0.08f, -0.8f); // tank coax muzzle (gun local)
 // Headlight lamps (hull local, +x side; mirrored).
 const Vector3 VEH_LAMP[4] = { Vector3(0.72f, 1.0f, -2.34f), Vector3(0.75f, 1.3f, -2.86f), Vector3(1.05f, 1.5f, -2.98f), Vector3(1.45f, 1.26f, -2.99f) };
@@ -6433,8 +6480,8 @@ void DPWorld::make_vehicle_bay_visual(StructVisual &v, Node3D *root, const dp::S
 	for (int b = 0; b < 2; ++b) {
 		const float bx = b == 0 ? -(0.25f + inner) * 0.5f : (0.25f + inner) * 0.5f;
 		abox(mb, Vector3(bx - dw * 0.5f - 0.08f, door_h, -hz - 0.42f), Vector3(bx + dw * 0.5f + 0.08f, door_h + 0.42f, -hz + 0.02f), K_RIB);
-		abox(mb, Vector3(bx - dw * 0.5f - 0.1f, 0.1f, -hz - 0.16f), Vector3(bx - dw * 0.5f, door_h, -hz + 0.02f), K_STEEL);
-		abox(mb, Vector3(bx + dw * 0.5f, 0.1f, -hz - 0.16f), Vector3(bx + dw * 0.5f + 0.1f, door_h, -hz + 0.02f), K_STEEL);
+		abox(mb, Vector3(bx - dw * 0.5f - 0.1f, 0.1f, -hz - BAY_DOOR_Z - 0.1f), Vector3(bx - dw * 0.5f, door_h, -hz + 0.02f), K_STEEL);
+		abox(mb, Vector3(bx + dw * 0.5f, 0.1f, -hz - BAY_DOOR_Z - 0.1f), Vector3(bx + dw * 0.5f + 0.1f, door_h, -hz + 0.02f), K_STEEL);
 	}
 	// Floodlight above the centre pier (lens glows only while lit).
 	const float fy = (hangar ? door_h + 1.1f : wall_h - 0.05f);
@@ -6465,7 +6512,7 @@ void DPWorld::make_vehicle_bay_visual(StructVisual &v, Node3D *root, const dp::S
 		const float lx = dx * cs - dz * sn; // world -> shell local (inverse yaw)
 		const float bx = lx < 0.0f ? -(0.25f + inner) * 0.5f : (0.25f + inner) * 0.5f;
 		Node3D *door = memnew(Node3D);
-		door->set_position(Vector3(bx, door_h, -hz + 0.05f));
+		door->set_position(Vector3(bx, door_h, -hz - BAY_DOOR_Z));
 		shell->add_child(door);
 		add_mesh(door, door_mesh, Vector3());
 		v.bay_door[b] = door;
@@ -6565,12 +6612,30 @@ void DPWorld::update_vehicle_visuals(float real_dt) {
 		vv->seen = true;
 		const int k = std::clamp(static_cast<int>(veh.kind), 0, 3);
 		const bool alive = veh.alive();
-		// Hull: position, yaw, pitch / roll from the ground under the nose, tail and sides (smoothed).
 		const dp::Vec2 f = dp::yaw_dir(veh.yaw);
+		// Parked in its bay (core parks it facing the doors): turret straight ahead, the tank's gun
+		// at a slight travel elevation, and the hull drawn back towards the rear wall as far as it
+		// fits, so the barrel stays behind the shut door (playtest 3f: it poked through).
+		bool bay_park = false;
+		float bay_shift = 0.0f;
+		if (alive && veh.in_bay && veh.state == dp::VehState::Parked && veh.home >= 0 && veh.home < static_cast<int>(game_.structures.size())) {
+			const dp::Structure &hs = game_.structures[static_cast<size_t>(veh.home)];
+			if (hs.kind == dp::Kind::Garage || hs.kind == dp::Kind::HeavyHangar) {
+				bay_park = true;
+				const float hz = static_cast<float>(((hs.rotation / 2) % 2 == 0) ? hs.h : hs.w) * dp::CELL * 0.5f;
+				const float elev = k == 3 ? VEH_PARK_ELEV : 0.0f;
+				const float muzzle_fwd = -(VEH_TURRET_Z[k] + VEH_TRUNNION_Z[k]) + VEH_MUZZLE[k] * std::cos(elev);
+				const float fwd = std::max(VEH_LEN[k] * 0.5f, muzzle_fwd);
+				const float room_back = std::max(0.0f, hz - 0.3f - VEH_LEN[k] * 0.5f);
+				bay_shift = std::clamp(fwd - (hz + BAY_DOOR_CLEAR), 0.0f, room_back);
+			}
+		}
+		const float vx = veh.x - f.x * bay_shift, vy = veh.y - f.y * bay_shift;
+		// Hull: position, yaw, pitch / roll from the ground under the nose, tail and sides (smoothed).
 		const float hl = VEH_LEN[k] * 0.45f, hw = VEH_WID[k] * 0.45f;
-		const float g_front = ground(veh.x + f.x * hl, veh.y + f.y * hl), g_back = ground(veh.x - f.x * hl, veh.y - f.y * hl);
+		const float g_front = ground(vx + f.x * hl, vy + f.y * hl), g_back = ground(vx - f.x * hl, vy - f.y * hl);
 		const float rx = -f.y, ry = f.x; // right of the nose
-		const float g_right = ground(veh.x + rx * hw, veh.y + ry * hw), g_left = ground(veh.x - rx * hw, veh.y - ry * hw);
+		const float g_right = ground(vx + rx * hw, vy + ry * hw), g_left = ground(vx - rx * hw, vy - ry * hw);
 		const float pitch = std::atan2(g_front - g_back, 2.0f * hl);
 		const float roll = std::atan2(g_right - g_left, 2.0f * hw);
 		vv->pitch += (pitch - vv->pitch) * follow;
@@ -6580,7 +6645,7 @@ void DPWorld::update_vehicle_visuals(float real_dt) {
 		}
 		const float wreck_tilt = alive ? 0.0f : 0.05f;
 		const Basis bh = Basis::from_euler(Vector3(vv->pitch, veh.yaw, vv->roll + wreck_tilt));
-		const Vector3 ph(veh.x, 0.25f * (g_front + g_back + g_left + g_right) - (alive ? 0.0f : 0.12f), veh.y);
+		const Vector3 ph(vx, 0.25f * (g_front + g_back + g_left + g_right) - (alive ? 0.0f : 0.12f), vy);
 		const Transform3D th(bh, ph);
 		const float tone = 0.94f + 0.1f * hash01(static_cast<uint32_t>(veh.id) * 2654435761u);
 		const Color col = alive ? Color(tone, tone, tone, 1.0f) : Color(0.42f, 0.4f, 0.38f, 1.0f);
@@ -6588,12 +6653,12 @@ void DPWorld::update_vehicle_visuals(float real_dt) {
 		put_basis(p, th.basis, th.origin);
 		put_color(p, col);
 		// Turret (yaw relative to the hull) and gun (pitch); a wreck's turret is knocked askew.
-		const float tyaw = alive ? dp::wrap_angle(veh.turret_yaw - veh.yaw) : dp::wrap_angle(veh.turret_yaw - veh.yaw) + 0.35f;
+		const float tyaw = bay_park ? 0.0f : (alive ? dp::wrap_angle(veh.turret_yaw - veh.yaw) : dp::wrap_angle(veh.turret_yaw - veh.yaw) + 0.35f);
 		const Transform3D tt = th * Transform3D(Basis(Vector3(0, 1, 0), tyaw), Vector3(0, vehicle_turret_height(veh.kind), VEH_TURRET_Z[k]));
 		p = pt[k] + ntu[k]++ * veh_turret_mm_[k].stride();
 		put_basis(p, tt.basis, tt.origin);
 		put_color(p, col);
-		const float gp = alive ? veh.turret_pitch : -0.14f;
+		const float gp = bay_park ? (k == 3 ? VEH_PARK_ELEV : 0.0f) : (alive ? veh.turret_pitch : -0.14f);
 		const Transform3D tg = tt * Transform3D(Basis(Vector3(1, 0, 0), gp), Vector3(0, 0, VEH_TRUNNION_Z[k]));
 		p = pg[k] + ng[k]++ * veh_gun_mm_[k].stride();
 		put_basis(p, tg.basis, tg.origin);
@@ -6794,6 +6859,238 @@ void DPWorld::update_vehicle_visuals(float real_dt) {
 		} else {
 			++i;
 		}
+	}
+}
+
+// ---- Vehicle gate (step 3f playtest): 6 m wide double gate in a wall line, 3 cells, the middle
+// cell is the anchor. Two steel mesh leaves on posts that follow the tier of the walls beside it,
+// swinging outwards (away from the command post) so they never clip walkways or vehicles. Built
+// from the cells the core marks as this structure, so it does not depend on how the core stores
+// the anchor; the open fraction is the gate's animated gate_t, like the small gate.
+
+namespace {
+
+// Cells of structure `index` around its anchor: min / max corner (inclusive).
+void vgate_cells(const dp::Game &g, int index, dp::CellPos &lo, dp::CellPos &hi) {
+	const dp::Structure &s = g.structures[static_cast<size_t>(index)];
+	lo = { s.x, s.y };
+	hi = { s.x, s.y };
+	for (int dy = -3; dy <= 3; ++dy) {
+		for (int dx = -3; dx <= 3; ++dx) {
+			const int x = s.x + dx, y = s.y + dy;
+			if (!g.terrain.in_bounds(x, y) || g.struct_at[static_cast<size_t>(g.cell_index({ x, y }))] != index) {
+				continue;
+			}
+			lo = { std::min(lo.x, x), std::min(lo.y, y) };
+			hi = { std::max(hi.x, x), std::max(hi.y, y) };
+		}
+	}
+}
+
+const Color K_VG_STEEL = hex(0x4A504C); // leaf frame, dark painted steel
+const Color K_VG_MESH = hex(0x7E837D); // weld mesh bars
+const Color K_VG_KICK = hex(0x3E4440);
+const Color K_VG_HAZARD = hex(0xD9A62B); // same hazard yellow as the battery band
+const Color K_VG_TIMBER = hex(0x5A4630);
+
+} // namespace
+
+int DPWorld::vehicle_gate_wall_tier(int index) const {
+	if (index < 0 || index >= static_cast<int>(game_.structures.size())) {
+		return 1;
+	}
+	dp::CellPos lo, hi;
+	vgate_cells(game_, index, lo, hi);
+	const bool ax = hi.x - lo.x >= hi.y - lo.y;
+	const dp::CellPos ends[2] = { ax ? dp::CellPos{ lo.x - 1, lo.y } : dp::CellPos{ lo.x, lo.y - 1 }, ax ? dp::CellPos{ hi.x + 1, hi.y } : dp::CellPos{ hi.x, hi.y + 1 } };
+	int tier = 0;
+	for (const dp::CellPos &e : ends) {
+		const dp::Structure *n = game_.structure_at(e);
+		if (n && (n->kind == dp::Kind::Wall || dp::is_wall_mount(*n))) {
+			tier = std::max(tier, static_cast<int>(n->tier));
+		}
+	}
+	return std::clamp(tier == 0 ? 1 : tier, 1, 7);
+}
+
+void DPWorld::make_vehicle_gate_visual(StructVisual &v, Node3D *root, int index) {
+	dp::CellPos lo, hi;
+	vgate_cells(game_, index, lo, hi);
+	const bool ax = hi.x - lo.x >= hi.y - lo.y; // wall runs along world x
+	const float cxm = (static_cast<float>(lo.x + hi.x) * 0.5f + 0.5f) * dp::CELL;
+	const float cym = (static_cast<float>(lo.y + hi.y) * 0.5f + 0.5f) * dp::CELL;
+	const float span = static_cast<float>(ax ? hi.x - lo.x + 1 : hi.y - lo.y + 1) * dp::CELL; // 6 m
+	root->set_position(world_pos(cxm, cym));
+	// Local +X along the wall. Godot yaw -PI/2 turns local +X onto world +Z.
+	const float yaw = ax ? 0.0f : -dp::PI * 0.5f;
+	root->set_rotation(Vector3(0, yaw, 0));
+	// Inward (towards the command post) as a sign on local Z.
+	const dp::CellPos cpc = game_.command_post_cell();
+	const dp::Structure *cps = game_.structure_at(cpc);
+	const dp::Vec2 cp = cps ? cps->center() : dp::cell_center(cpc.x, cpc.y);
+	const float lzx = std::sin(yaw), lzz = std::cos(yaw); // local +Z in world (x, z)
+	const float in_s = ((cp.x - cxm) * lzx + (cp.y - cym) * lzz) >= 0.0f ? 1.0f : -1.0f;
+	const int tier = vehicle_gate_wall_tier(index);
+	v.vg_tier = tier;
+	v.vg_open = -1.0f;
+	const uint32_t seed = static_cast<uint32_t>(lo.x * 73856093) ^ static_cast<uint32_t>(lo.y * 19349663);
+
+	// Posts per wall family: steel (crowd barrier / stakes / chain-link), heavy timber (palisade),
+	// blue-grey steel box (steel wall), concrete pillars (T-walls, poured wall; tier 7 with a portal beam).
+	float post_w, post_h;
+	Color post_c, cap_c;
+	if (tier <= 3) {
+		post_w = 0.36f;
+		post_h = std::max(2.9f, wall_top_height(tier) + 0.5f);
+		post_c = K_GALV;
+		cap_c = K_GALV_DK;
+	} else if (tier == 4) {
+		post_w = 0.5f;
+		post_h = wall_top_height(tier) + 0.15f;
+		post_c = K_VG_TIMBER;
+		cap_c = K_TIMBER;
+	} else if (tier == 5) {
+		post_w = 0.5f;
+		post_h = std::max(3.0f, wall_top_height(tier) + 0.3f);
+		post_c = hex(0x5D6B73);
+		cap_c = hex(0x46525A);
+	} else {
+		post_w = tier == 7 ? 0.9f : 0.75f;
+		post_h = wall_top_height(tier) + (tier == 7 ? 0.0f : 0.25f);
+		post_c = K_CONCRETE;
+		cap_c = K_CONCRETE_LT;
+	}
+	const float half = span * 0.5f;
+	const float face = half - post_w * 0.5f; // inner face of each post
+	const float leaf_w = face - 0.06f;
+	const float leaf_h = tier >= 6 ? 3.0f : 2.6f;
+	MeshBuilder mb, glow;
+	// Threshold: a concrete strip across the opening with a hazard edge on both sides, a centre stop.
+	abox(mb, Vector3(-half, -0.4f, -0.75f), Vector3(half, 0.04f, 0.75f), vary(hex(0x6C6A64), seed, 0.03f));
+	for (int sd = -1; sd <= 1; sd += 2) {
+		const float z = sd * 0.68f;
+		for (int i = 0; i < 12; ++i) {
+			const float x0 = -face + (2.0f * face) * i / 12.0f;
+			abox(mb, Vector3(x0, 0.04f, z - 0.05f), Vector3(x0 + face / 12.0f, 0.045f, z + 0.05f), (i & 1) ? K_DARK : K_VG_HAZARD);
+		}
+	}
+	abox(mb, Vector3(-0.12f, 0.04f, -0.1f), Vector3(0.12f, 0.12f, 0.1f), K_STEEL); // centre stop
+	// Posts with footings and caps; hinge pins on the inner face.
+	for (int sd = -1; sd <= 1; sd += 2) {
+		const float x = sd * half;
+		const float hw = post_w * 0.5f;
+		abox(mb, Vector3(x - hw - 0.12f, -0.3f, -hw - 0.12f), Vector3(x + hw + 0.12f, 0.16f, hw + 0.12f), K_CONCRETE_DK); // footing
+		if (tier == 4) { // two lashed logs
+			for (int k = -1; k <= 1; k += 2) {
+				cyl(mb, Vector3(x, 0.1f, k * hw * 0.5f), Vector3(x, post_h, k * hw * 0.5f), hw * 0.55f, 7, vary(post_c, seed + 3u + sd + k, 0.06f));
+			}
+			for (int b = 0; b < 2; ++b) {
+				const float y = post_h * (0.35f + 0.4f * b);
+				abox(mb, Vector3(x - hw * 0.6f, y, -hw - 0.02f), Vector3(x + hw * 0.6f, y + 0.08f, hw + 0.02f), K_STEEL); // straps
+			}
+			cyl(mb, Vector3(x, post_h, 0), Vector3(x, post_h + 0.35f, 0), hw * 0.45f, 7, cap_c);
+		} else {
+			abox(mb, Vector3(x - hw, 0.1f, -hw), Vector3(x + hw, post_h, hw), vary(post_c, seed + 5u + sd, 0.04f));
+			abox(mb, Vector3(x - hw - 0.05f, post_h, -hw - 0.05f), Vector3(x + hw + 0.05f, post_h + 0.12f, hw + 0.05f), cap_c);
+			if (tier <= 3 || tier == 5) { // welded stiffener plates on steel posts
+				for (int k = 0; k < 3; ++k) {
+					const float y = 0.6f + k * (post_h - 0.9f) * 0.5f;
+					abox(mb, Vector3(x - hw - 0.015f, y, -hw - 0.015f), Vector3(x + hw + 0.015f, y + 0.05f, hw + 0.015f), cap_c);
+				}
+			}
+		}
+		for (int k = 0; k < 2; ++k) { // hinge pins
+			const float y = k == 0 ? 0.45f : leaf_h - 0.35f;
+			abox(mb, Vector3(sd * face - 0.05f, y, -0.06f), Vector3(sd * face + 0.05f, y + 0.18f, 0.06f), K_DARK);
+		}
+	}
+	// Motor box on one post (outside face) and an amber beacon on that post's cap.
+	const float mx = half, hwp = post_w * 0.5f;
+	abox(mb, Vector3(mx - 0.22f, 0.9f, -in_s * (hwp + 0.3f) - 0.2f), Vector3(mx + 0.22f, 1.5f, -in_s * (hwp + 0.3f) + 0.2f), K_OLIVE);
+	abox(mb, Vector3(mx - 0.25f, 1.5f, -in_s * (hwp + 0.3f) - 0.23f), Vector3(mx + 0.25f, 1.56f, -in_s * (hwp + 0.3f) + 0.23f), K_OLIVE_DK);
+	const float by = post_h + (tier == 4 ? 0.35f : 0.12f);
+	abox(mb, Vector3(mx - 0.09f, by, -0.09f), Vector3(mx + 0.09f, by + 0.06f, 0.09f), K_DARK);
+	abox(mb, Vector3(mx - 0.07f, by + 0.06f, -0.07f), Vector3(mx + 0.07f, by + 0.22f, 0.07f), hex(0x7A5418)); // lens (unlit)
+	abox(glow, Vector3(-0.075f, 0.0f, -0.075f), Vector3(0.075f, 0.17f, 0.075f), Color(1, 1, 1), true);
+	// Tier 7: steel portal beam between the pillars at the wall top.
+	if (tier == 7) {
+		abox(mb, Vector3(-half, post_h - 0.55f, -0.22f), Vector3(half, post_h - 0.1f, 0.22f), K_STEEL);
+		abox(mb, Vector3(-half, post_h - 0.6f, -0.24f), Vector3(half, post_h - 0.55f, 0.24f), K_VG_HAZARD);
+	}
+	add_mesh(root, mb.build(m_model_), Vector3());
+	v.vg_lamp = add_mesh(root, glow.build(glow_mat(hex(0xFFB347), 5.0f)), Vector3(mx, by + 0.055f, 0));
+	v.vg_lamp->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+	v.vg_lamp->set_visible(false);
+	// Leaves: hinge node at the post face, leaf built along local -X (right leaf) / +X (left leaf).
+	for (int l = 0; l < 2; ++l) {
+		const float sd = l == 0 ? 1.0f : -1.0f; // hinge side
+		MeshBuilder lb;
+		auto X = [&](float d) { return -sd * d; }; // distance from the hinge towards the centre
+		auto bx = [&](float d0, float d1, float y0, float y1, float t, const Color &c) {
+			abox(lb, Vector3(std::min(X(d0), X(d1)), y0, -t), Vector3(std::max(X(d0), X(d1)), y1, t), c);
+		};
+		const float fr = 0.09f;
+		bx(0.0f, fr, 0.12f, leaf_h, 0.06f, K_VG_STEEL); // hinge stile
+		bx(leaf_w - fr, leaf_w, 0.12f, leaf_h, 0.06f, K_VG_STEEL); // meeting stile
+		bx(0.0f, leaf_w, leaf_h - fr, leaf_h, 0.06f, K_VG_STEEL); // top rail
+		bx(0.0f, leaf_w, 0.12f, 0.12f + fr, 0.06f, K_VG_STEEL); // bottom rail
+		bx(0.0f, leaf_w, 0.8f, 0.8f + 0.07f, 0.05f, K_VG_STEEL); // mid rail over the kick plate
+		// Kick plate with hazard chevrons on the outside face.
+		bx(fr, leaf_w - fr, 0.12f + fr, 0.8f, 0.025f, K_VG_KICK);
+		const float oz = -in_s * 0.027f;
+		const int nstripe = 6;
+		for (int i = 0; i < nstripe; ++i) {
+			const float d0 = fr + (leaf_w - 2.0f * fr) * i / nstripe;
+			const float d1 = d0 + (leaf_w - 2.0f * fr) / nstripe * 0.5f;
+			const float y0 = 0.3f, y1 = 0.62f;
+			const float zz = oz, zt = oz - in_s * 0.006f;
+			hexk(lb, Vector3(X(d0), y0, zz), Vector3(X(d1), y0, zz), Vector3(X(d1), y0, zt), Vector3(X(d0), y0, zt), Vector3(X(d0 + 0.18f), y1, zz), Vector3(X(d1 + 0.18f), y1, zz),
+					Vector3(X(d1 + 0.18f), y1, zt), Vector3(X(d0 + 0.18f), y1, zt), K_VG_HAZARD);
+		}
+		// Weld mesh above: vertical bars and two light horizontals.
+		for (float d = fr + 0.14f; d < leaf_w - fr; d += 0.16f) {
+			bx(d - 0.012f, d + 0.012f, 0.87f, leaf_h - fr, 0.012f, K_VG_MESH);
+		}
+		for (int k = 1; k <= 2; ++k) {
+			const float y = 0.87f + (leaf_h - fr - 0.87f) * k / 3.0f;
+			bx(fr, leaf_w - fr, y - 0.012f, y + 0.012f, 0.014f, K_VG_MESH);
+		}
+		// Diagonal brace (bottom at the hinge, top at the free end: the classic sag brace).
+		tube(lb, Vector3(X(fr), 0.9f, 0.0f), Vector3(X(leaf_w - fr), leaf_h - fr - 0.05f, 0.0f), 0.035f, K_VG_STEEL);
+		// Caster under the free end and a drop bolt on the meeting stile.
+		bx(leaf_w - 0.32f, leaf_w - 0.16f, 0.0f, 0.12f, 0.05f, K_DARK);
+		if (l == 0) {
+			bx(leaf_w - 0.05f, leaf_w + 0.03f, 0.05f, 0.95f, 0.035f, K_STEEL);
+		}
+		Node3D *hinge = memnew(Node3D);
+		hinge->set_position(Vector3(sd * face, 0.0f, 0.0f));
+		root->add_child(hinge);
+		add_mesh(hinge, lb.build(m_model_), Vector3());
+		v.vg_leaf[l] = hinge;
+	}
+	v.vg_in = in_s;
+}
+
+void DPWorld::update_vehicle_gate_visual(StructVisual &v, const dp::Structure &s, float real_dt) {
+	(void)real_dt;
+	const float t = std::clamp(s.gate_t, 0.0f, 1.0f);
+	if (std::abs(t - v.vg_open) > 1e-4f) {
+		v.vg_open = t;
+		const float e = t * t * (3.0f - 2.0f * t); // eased swing
+		const float a = e * dp::PI * 0.5f * 0.97f;
+		const float in_s = v.vg_in;
+		// Right leaf (hinge +X) turns by -in_s * a, left leaf by +in_s * a: both swing outwards.
+		if (v.vg_leaf[0]) {
+			v.vg_leaf[0]->set_rotation(Vector3(0, -in_s * a, 0));
+		}
+		if (v.vg_leaf[1]) {
+			v.vg_leaf[1]->set_rotation(Vector3(0, in_s * a, 0));
+		}
+	}
+	// Beacon: lit while the leaves are moving.
+	const bool moving = t > 0.001f && t < 0.999f;
+	if (v.vg_lamp && v.vg_lamp->is_visible() != moving) {
+		v.vg_lamp->set_visible(moving);
 	}
 }
 

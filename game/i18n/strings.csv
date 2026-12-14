@@ -1040,3 +1040,8 @@ NOISE_SRC_TANK_GUN,Tank gun,Tankkanon
 VEH_ENGINE_OFF,engine off,motor uit
 VEH_ENGINE_OFF_TIP,"Silent watch: the engine is off while it holds with no target. No engine noise and no idle fuel; it starts again on the next order or when walkers come in range.","Stille wacht: de motor staat uit zolang het voertuig zonder doel stilstaat. Geen motorgeluid en geen stationair brandstofverbruik; hij start weer bij het volgende bevel of als er lopers binnen bereik komen."
 SEL_BAY_OUT,Out on duty · the bay stays reserved.,Op pad · de plek blijft gereserveerd.
+STRUCT_VEHICLE_GATE,Vehicle gate,Voertuigpoort
+HINT_VEHICLE_GATE,"Click the middle of three wall cells in a straight line: they become a 6 m gate. APCs and tanks need it.","Klik het middelste van drie muurvakken op een rechte lijn: ze worden een poort van 6 m. Pantserwagens en tanks hebben hem nodig."
+SEL_NOTE_VEHICLE_GATE,"6 m wide: every vehicle fits, the tank too. The motor opens it for your vehicles when powered. G works it by hand.","6 m breed: elk voertuig past erdoor, ook de tank. Met stroom opent de motor hem voor je voertuigen. Met G bedien je hem met de hand."
+VEH_ERR_GATE_TOO_NARROW,Too wide for a gate: APCs and tanks need a vehicle gate.,Te breed voor een poort: pantserwagens en tanks hebben een voertuigpoort nodig.
+VEH_BUILD_VEHICLE_GATE,Build vehicle gate,Bouw voertuigpoort
