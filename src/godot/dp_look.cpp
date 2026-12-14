@@ -963,13 +963,13 @@ void DPLook::build(Node3D *parent, const dp::Game &g) {
 		fog_mat_.instantiate();
 		fog_mat_->set_density(0.0f);
 		fog_mat_->set_albedo(Color(0.62f, 0.68f, 0.78f));
-		fog_mat_->set_height_falloff(0.18f);
+		fog_mat_->set_height_falloff(0.12f);
 		fog_mat_->set_edge_fade(0.05f);
 		fog_ = memnew(FogVolume);
 		fog_->set_name("NightFog");
 		fog_->set_shape(RenderingServer::FOG_VOLUME_SHAPE_BOX);
-		fog_->set_size(Vector3(map_m + 200.0f, 18.0f, map_m + 200.0f));
-		fog_->set_position(Vector3(map_m * 0.5f, 4.0f, map_m * 0.5f));
+		fog_->set_size(Vector3(map_m + 200.0f, 24.0f, map_m + 200.0f));
+		fog_->set_position(Vector3(map_m * 0.5f, 9.0f, map_m * 0.5f));
 		fog_->set_material(fog_mat_);
 		parent->add_child(fog_);
 	}
@@ -1389,7 +1389,9 @@ void DPLook::update_lighting(const dp::Game &g, Environment *env, DirectionalLig
 			fog_->set_visible(want);
 		}
 	}
-	const float fog = want ? 0.035f * std::clamp((night - 0.35f) / 0.4f, 0.0f, 1.0f) : 0.0f;
+	// Dense enough that searchlight cones and fire light visibly catch the air (0.035 was invisible),
+	// thin enough that the ground stays readable from the camera height.
+	const float fog = want ? 0.045f * std::clamp((night - 0.35f) / 0.4f, 0.0f, 1.0f) : 0.0f;
 	if (std::fabs(fog - sent_fog_) > 0.0005f && fog_mat_.is_valid()) {
 		sent_fog_ = fog;
 		fog_mat_->set_density(fog);
@@ -1419,7 +1421,8 @@ void DPLook::set_quality(int q, const dp::Game *g, Environment *env, Directional
 		env->set_volumetric_fog_length(280.0f);
 		env->set_volumetric_fog_detail_spread(1.6f);
 		env->set_volumetric_fog_anisotropy(0.45f);
-		env->set_volumetric_fog_ambient_inject(0.15f);
+		// Ambient lights the haze (cool blue), so the denser fog adds air instead of darkening the ground.
+		env->set_volumetric_fog_ambient_inject(0.8f);
 		env->set_volumetric_fog_sky_affect(0.0f);
 		env->set_volumetric_fog_temporal_reprojection_enabled(true);
 		vol_fog_on_ = -1; // update_lighting re-decides

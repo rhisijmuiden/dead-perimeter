@@ -2310,17 +2310,18 @@ void DPWorld::update_lighting() {
 	// structures and walkers read as silhouettes; warmth comes only from sodium lamps and fire.
 	// Day: warm sun against a cooler, lower ambient for contrast; dusk tints everything orange.
 	// Moon kept only slightly cool: a strongly blue key turned sand/road into purple-blue blotches.
-	const Color moon(0.70f, 0.77f, 0.92f);
+	const Color moon(0.67f, 0.76f, 0.95f);
 	const Color day(1.0f, 0.93f, 0.80f);
 	const Color orange(1.0f, 0.58f, 0.32f);
 	sun_->set_color(moon.lerp(day, f).lerp(orange, dusk * 0.7f));
-	sun_->set_param(Light3D::PARAM_ENERGY, 0.5f + (1.55f - 0.5f) * f);
+	// Moon lifted a touch (forest edges went to pure black outside the lamps), still clearly night.
+	sun_->set_param(Light3D::PARAM_ENERGY, 0.62f + (1.55f - 0.62f) * f);
 	// Night ambient: the brand night blue (#2A3A63) lifted and pulled towards neutral, so roofs and
 	// faces turned away from the moon read as dark grey-blue instead of near-black.
 	const Color amb_night = C_AMBIENT_NIGHT.lerp(Color(0.46f, 0.50f, 0.56f), 0.55f);
 	const Color amb_day(0.52f, 0.58f, 0.66f);
 	env_->set_ambient_light_color(amb_night.lerp(amb_day, f));
-	env_->set_ambient_light_energy(1.15f - 0.65f * f);
+	env_->set_ambient_light_energy(1.3f - 0.8f * f);
 	const Color sky = Color(0.025f, 0.04f, 0.075f).lerp(Color(0.56f, 0.62f, 0.66f), f).lerp(Color(0.60f, 0.40f, 0.30f), dusk * 0.5f);
 	env_->set_bg_color(sky);
 	env_->set_fog_density(0.0006f + 0.0016f * (1.0f - f)); // clear days, hazy nights
