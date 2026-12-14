@@ -53,6 +53,7 @@ func _run() -> void:
 	_economy(w)
 	_research(w)
 	_hq(w)
+	_defence(w)
 	_signals.clear()
 	_destroyed.clear()
 	w.new_game(1234)
@@ -335,7 +336,7 @@ func _research(w: Node3D) -> void:
 	_check(st["rp"] == 20.0 and st["cp"] == 20.0 and st["best_wall_tier"] == 1, "3b start state %s" % st)
 	_check(st["job_priority"] == PackedStringArray(["defence", "water", "food", "research", "repair"]), "default priority %s" % st["job_priority"])
 	var tree: Array = w.get_research_tree()
-	_check(tree.size() == 17 and tree[0]["id"] == "wall_t2" and tree[1]["requires"] == PackedStringArray(["wall_t2"]), "research tree %s" % [tree.slice(0, 2)])
+	_check(tree.size() == 20 and tree[0]["id"] == "wall_t2" and tree[1]["requires"] == PackedStringArray(["wall_t2"]), "research tree %s" % [tree.slice(0, 2)])
 	_check(w.get_wall_tiers().size() == 7, "wall tiers")
 	var t2: Dictionary = w.preview_wall_line(cp + Vector2i(-6, 8), cp + Vector2i(6, 8), 2)
 	_check(not t2["valid"] and t2["reason"] == "ERR_NOT_RESEARCHED", "tier 2 locked %s" % t2)
@@ -477,6 +478,119 @@ func _hq(w: Node3D) -> void:
 	st = w.get_state()
 	print("bodies: %d (killed %d)" % [st["bodies"], st["zombies_killed"]])
 	_check(st["zombies_killed"] == 0 or st["bodies"] > 0, "kills leave bodies")
+
+
+# ---------------------------------------------------------------- part 4: defence (step 3d)
+
+const STATE_KEYS_3D := ["soldiers", "squads", "requisition_queue", "troop_flight", "free_beds"]
+
+
+func _defence(w: Node3D) -> void:
+	var ds := {}
+	w.connect("requisition_inbound", func(id, eta): ds["inbound"] = [id, eta])
+	w.connect("squad_arrived", func(id): ds["arrived"] = id)
+	w.connect("soldier_lost", func(id, n): ds["lost"] = ds.get("lost", 0) + 1)
+	w.connect("turret_alert", func(cell): ds["alert"] = cell)
+	w.new_game(4242)
+	var cp: Vector2i = w.get_command_post_cell()
+	var st: Dictionary = w.get_state()
+	for k in STATE_KEYS_3D:
+		_check(st.has(k), "get_state() has %s" % k)
+	var reqs: Array = w.get_requisitions()
+	_check(reqs.size() == 2 and reqs[0]["id"] == "rifle_squad" and reqs[0]["reason"] == "ERR_NO_BEDS", "requisitions at start %s" % [reqs])
+	_check(reqs[1]["reason"] == "ERR_NOT_RESEARCHED" and reqs[1].get("requires", "") == "sniper_training", "sniper team locked %s" % [reqs[1]])
+	w.debug_add_materials(20000)
+	w.debug_complete_research("barracks")
+	var b := _find_free(w, "barracks", 0, cp, 4)
+	_check(b.x >= 0 and w.place("barracks", b, 0), "barracks placed")
+	_check(w.get_requisitions()[0]["reason"] == "ERR_NO_CP", "needs CP %s" % [w.get_requisitions()[0]])
+	_check(w.has_method("debug_add_cp"), "debug_add_cp bound in debug builds")
+	w.debug_add_cp(200.0)
+	_check(w.requisition("rifle_squad"), "requisition rifle_squad")
+	st = w.get_state()
+	_check(st["troop_flight"]["inbound"] and st["requisition_queue"].size() == 1, "troop flight %s" % st["troop_flight"])
+	w.debug_advance(21.0)
+	_check(ds.get("inbound", [""])[0] == "rifle_squad", "requisition_inbound %s" % [ds.get("inbound")])
+	var squads: Array = w.get_squads()
+	_check(ds.has("arrived") and squads.size() == 1 and squads[0]["soldiers"].size() == 4, "squad arrived %s" % [squads])
+	if squads.is_empty():
+		return
+	var id: int = squads[0]["id"]
+	print("squad: %s order %s soldiers %s" % [squads[0]["name"], squads[0]["order"], squads[0]["soldiers"].map(func(s): return s["name"])])
+	# Man a wall: a tier 1 line has no walkway, a tier 4 line has.
+	w.debug_complete_research("wall_t4")
+	var row := _find_row(w, cp, 8)
+	_check(row.x >= 0, "a free row for a wall")
+	_check(w.build_wall_line(row, row + Vector2i(7, 0), 1) == 8, "tier 1 wall built")
+	var pv: Dictionary = w.preview_squad_order(id, "man_wall", row, row + Vector2i(7, 0))
+	_check(not pv["valid"] and pv["reason"] == "ERR_NO_WALKWAY", "no walkway on tier 1 %s" % pv)
+	for i in 8:
+		w.demolish(row + Vector2i(i, 0))
+	_check(w.build_wall_line(row, row + Vector2i(7, 0), 4) == 8, "tier 4 wall built")
+	pv = w.preview_squad_order(id, "man_wall", row, row + Vector2i(7, 0))
+	_check(pv["valid"] and pv["walkway"].size() == 8, "walkway on tier 4 %s" % pv)
+	_check(w.order_squad(id, "man_wall", row, row + Vector2i(7, 0)), "order man_wall")
+	var on_wall := 0
+	for i in 60:
+		w.debug_advance(1.0)
+		on_wall = 0
+		for so in w.get_squads()[0]["soldiers"]:
+			on_wall += 1 if so["on_wall"] else 0
+		if on_wall == 4:
+			break
+	print("manning: %d of 4 on the wall, order %s" % [on_wall, w.get_squads()[0]["order"]])
+	_check(on_wall > 0, "soldiers climbed onto the walkway")
+	# Automatic turret.
+	w.debug_complete_research("auto_turret")
+	var mg := _find_free(w, "mg_nest", 0, cp, 5)
+	_check(mg.x >= 0 and w.place("mg_nest", mg, 0), "mg placed")
+	_check(w.can_upgrade_turret(mg)["valid"], "can upgrade turret %s" % w.can_upgrade_turret(mg))
+	_check(w.upgrade_turret(mg), "upgrade_turret")
+	var info: Dictionary = w.get_cell_info(mg)
+	_check(info.get("automatic", false) and info.get("mode", "") == "auto" and info["jobs"] == 0, "automatic turret %s" % info)
+	_check(w.set_turret_mode(mg, "hold") and w.get_cell_info(mg)["mode"] == "hold", "turret mode hold")
+	_check(not w.set_turret_mode(mg, "nonsense"), "bad turret mode rejected")
+	# CIWS tower with its own generator.
+	w.debug_complete_research("ciws")
+	var cw := _find_free(w, "ciws", 0, cp, 7)
+	_check(cw.x >= 0 and w.place("ciws", cw, 0), "ciws placed")
+	var g := _find_free(w, "generator", 0, cw, 1)
+	_check(g.x >= 0 and w.place("generator", g, 0), "generator for the ciws")
+	w.debug_advance(1.0)
+	info = w.get_cell_info(cw)
+	_check(info["structure"] == "ciws" and info.has("heat") and info.has("spin") and info["mode"] == "auto", "ciws info %s" % info)
+	_check(info["powered"], "ciws powered")
+	var arc: Dictionary = w.get_mg_arc(cw)
+	_check(absf(arc.get("half_arc", 0.0) - PI) < 0.01 and arc.get("range", 0.0) == 60.0, "ciws arc %s" % arc)
+	var ammo0: int = w.get_state()["ammo"]
+	w.debug_spawn_zombies(60, 30.0, 45.0)
+	var spun := 0.0
+	for i in 10:
+		w.debug_advance(0.5)
+		spun = maxf(spun, w.get_cell_info(cw)["spin"])
+	st = w.get_state()
+	print("ciws: spin max %.2f, ammo used %d, killed %d, noise sources %s" % [spun, ammo0 - st["ammo"], st["zombies_killed"], st["noise_sources"]])
+	_check(spun > 0.0, "ciws spun up")
+	_check(st["ammo"] < ammo0, "rounds fired (ciws / rifles)")
+	print("defence signals: ", ds)
+
+
+# `n` free cells in a row (x direction), near the command post.
+func _find_row(w: Node3D, from: Vector2i, n: int) -> Vector2i:
+	for r in range(5, 40):
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				if absi(dx) != r and absi(dy) != r:
+					continue
+				var c := from + Vector2i(dx, dy)
+				var ok := true
+				for i in n:
+					for oy in range(-1, 2):
+						if not w.can_place("pole", c + Vector2i(i, oy), 0)["valid"]:
+							ok = false
+				if ok:
+					return c
+	return Vector2i(-1, -1)
 
 
 # First anchor (spiral out from `from`, at least `min_r` cells away) where `kind` can be placed.

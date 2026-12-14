@@ -24,6 +24,9 @@ const ResearchInfo NODES[RESEARCH_COUNT] = {
 	{ "searchlight_optics", "defence", 25, 3.0f, R(Research::MgDrill), "" },
 	{ "fast_traverse", "defence", 30, 3.0f, R(Research::MgDrill), "" },
 	{ "barracks", "defence", 25, 3.0f, -1, "barracks" },
+	{ "sniper_training", "defence", 25, 3.0f, R(Research::MgDrill), "sniper_team" }, // step 3d
+	{ "auto_turret", "defence", 40, 4.0f, R(Research::FastTraverse), "" }, // step 3d
+	{ "ciws", "defence", 90, 6.0f, R(Research::AutoTurret), "ciws", R(Research::WallT6) }, // step 3d
 	{ "groundwater_pumps", "economy", 15, 2.0f, -1, "water_pump" },
 	{ "battery_banks", "economy", 20, 3.0f, -1, "battery" },
 	{ "self_sufficiency", "economy", 30, 4.0f, -1, "field,farmhouse" },
@@ -87,6 +90,8 @@ int research_for_kind(Kind k) {
 			return static_cast<int>(Research::SelfSufficiency);
 		case Kind::Barracks:
 			return static_cast<int>(Research::Barracks);
+		case Kind::Ciws:
+			return static_cast<int>(Research::Ciws);
 		default:
 			return -1;
 	}
@@ -545,7 +550,7 @@ WallPreview Game::preview_upgrade_loop(CellPos cell, int tier) const {
 	std::vector<CellPos> run = std::move(loop_run_);
 	run.clear();
 	auto conducts = [&](const Structure *s) {
-		return s && (s->kind == Kind::Wall || s->kind == Kind::Gate || (s->kind == Kind::MgNest && s->on_wall));
+		return s && (s->kind == Kind::Wall || s->kind == Kind::Gate || ((s->kind == Kind::MgNest || s->kind == Kind::Ciws) && s->on_wall));
 	};
 	if (conducts(structure_at(cell))) {
 		// Depth first along the wall from `cell` (orthogonal neighbours tried first), so the order runs

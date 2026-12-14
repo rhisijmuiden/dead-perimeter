@@ -1,6 +1,7 @@
 // MG nest turret logic: pick a target in the arc, yaw towards it, fire only when aligned.
 #pragma once
 
+#include <cstdint>
 #include <vector>
 
 #include "horde.h"
@@ -20,6 +21,12 @@ constexpr int MG_TRACER_EVERY = 3;
 constexpr float MG_MUZZLE_OFFSET = 1.2f; // metres from pivot to barrel tip
 
 struct ShotEvent {
+	// Step 3d: who fired. 0 MG tower (turret = structure index), 1 CIWS (structure index), 2 soldier
+	// (turret = squad id, tier = wall tier of the cell the soldier stands on, 0 on the ground).
+	enum Source : uint8_t { Mg = 0, Ciws = 1, Soldier = 2 };
+	uint8_t source = Mg;
+	int tier = 0;
+	bool on_mg = false; // soldier on a wall-mounted MG deck (render: deck height)
 	int turret = -1; // structure id
 	float ox = 0.0f, oy = 0.0f; // muzzle position (metres)
 	float yaw = 0.0f; // barrel yaw at the moment of firing

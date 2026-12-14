@@ -793,6 +793,8 @@ void DPWorld::build_static_world() {
 	tracers_mm_.double_buffer = true;
 	build_bodies(); // step 3c models (end of file)
 	build_supply_heli();
+	build_soldiers(); // step 3d models (end of file)
+	build_troop_heli();
 }
 
 void DPWorld::build_terrain_mesh() {
@@ -1037,9 +1039,10 @@ void DPWorld::rebuild_walls() {
 	}
 	auto is_wallish = [&](int x, int y) {
 		const dp::Structure *s = game_.structure_at({ x, y });
-		return s && (s->kind == dp::Kind::Wall || s->kind == dp::Kind::Gate || (s->kind == dp::Kind::MgNest && s->on_wall));
+		return s && (s->kind == dp::Kind::Wall || s->kind == dp::Kind::Gate || ((s->kind == dp::Kind::MgNest || s->kind == dp::Kind::Ciws) && s->on_wall));
 	};
-	auto draws_wall = [](const dp::Structure &s) { return s.kind == dp::Kind::Wall || (s.kind == dp::Kind::MgNest && s.on_wall); };
+	// Wall mounts (MG stand, CIWS) keep drawing the wall they sit on.
+	auto draws_wall = [](const dp::Structure &s) { return s.kind == dp::Kind::Wall || ((s.kind == dp::Kind::MgNest || s.kind == dp::Kind::Ciws) && s.on_wall); };
 	const dp::CellPos cp = game_.command_post_cell();
 	const float cpx = (static_cast<float>(cp.x) + 1.0f) * dp::CELL, cpy = (static_cast<float>(cp.y) + 1.0f) * dp::CELL;
 	// Local +X of put_yaw(yaw) in plan is (cos yaw, -sin yaw); flip by PI to face (ix, iy).
@@ -1248,7 +1251,7 @@ void DPWorld::rebuild_walls() {
 void DPWorld::update_wall_colors() {
 	for (WallPanels &r : wall_panel_ranges_) {
 		const dp::Structure &s = game_.structures[static_cast<size_t>(r.structure)];
-		if (s.kind != dp::Kind::Wall && !(s.kind == dp::Kind::MgNest && s.on_wall)) {
+		if (s.kind != dp::Kind::Wall && !((s.kind == dp::Kind::MgNest || s.kind == dp::Kind::Ciws) && s.on_wall)) {
 			continue; // destroyed: a structures_version bump rebuilds the layout this frame
 		}
 		const int shade = wall_shade(s);
@@ -1309,7 +1312,7 @@ void DPWorld::rebuild_scaffolds() {
 				static const int DY[8] = { 0, 0, 1, -1, 1, -1, 1, -1 };
 				const int kk = pass * 4 + k;
 				const dp::Structure *n = game_.structure_at({ s.x + DX[kk], s.y + DY[kk] });
-				if (n && (n->kind == dp::Kind::Wall || n->kind == dp::Kind::Gate || n->kind == dp::Kind::MgNest)) {
+				if (n && (n->kind == dp::Kind::Wall || n->kind == dp::Kind::Gate || n->kind == dp::Kind::MgNest || (n->kind == dp::Kind::Ciws && n->on_wall))) {
 					yaw = dp::yaw_of(static_cast<float>(DX[kk]), static_cast<float>(DY[kk]));
 					found = true;
 				}
@@ -1869,6 +1872,9 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 		case dp::Kind::Barracks:
 			make_barracks_visual(v, root, s);
 			break;
+		case dp::Kind::Ciws:
+			make_ciws_visual(v, root, s); // step 3d models (end of file)
+			break;
 		default:
 			break;
 	}
@@ -1942,8 +1948,10 @@ void DPWorld::sync_visuals(float real_dt) {
 	update_structures(real_dt);
 	update_zombies(real_dt);
 	update_survivors(real_dt);
+	update_soldiers(real_dt); // step 3d models (before the tracers: rifle tracers start at its muzzles)
 	update_tracers(real_dt);
 	update_supply_heli(real_dt);
+	update_troop_heli(real_dt);
 	update_bodies();
 	update_lighting();
 	stat_sync_usec_ = Time::get_singleton()->get_ticks_usec() - t0;
@@ -1983,7 +1991,9 @@ void DPWorld::update_structures(float real_dt) {
 					v.flash_light->set_visible(flash);
 				}
 				// Only a manned tower lights up: an empty one looked crewed while it never fires.
-				const bool lit = night && s.powered && s.jobs_filled > 0;
+				// Step 3d: an automatic one has no crew but lights up when powered, except in hold (dark).
+				const bool lit = night && s.powered && (s.jobs_filled > 0 || (s.automatic && s.mode != dp::TurretMode::Hold));
+				update_auto_marker(v, s);
 				if (v.searchlight->is_visible() != lit) {
 					v.searchlight->set_visible(lit);
 					v.beam->set_visible(lit);
@@ -2076,6 +2086,9 @@ void DPWorld::update_structures(float real_dt) {
 			}
 			case dp::Kind::CommandPost:
 				update_hq_visual(v, s, real_dt, night);
+				break;
+			case dp::Kind::Ciws:
+				update_ciws_visual(v, s, real_dt);
 				break;
 			case dp::Kind::Barracks: {
 				// Windows lit at night when the barracks has power (it draws 2 kW for its lights).
@@ -2190,24 +2203,29 @@ void DPWorld::update_tracers(float real_dt) {
 	// Visual speed only (the hit is already resolved in the core): slow enough that a 7 m streak
 	// is seen over several frames at 60 fps.
 	const float speed = 170.0f; // m/s
-	const float streak = 7.0f;
 	const float sim_dt = real_dt * static_cast<float>(time_scale_);
 	if (tracers_.size() > 256) {
 		tracers_.erase(tracers_.begin(), tracers_.begin() + static_cast<long>(tracers_.size() - 256));
 	}
+	snap_new_tracers(); // step 3d: rifle muzzle / CIWS barrel tip, CIWS stream
 	// Draw first, then advance: a new tracer shows on its first frame starting at the muzzle.
 	float *p = tracers_mm_.begin(static_cast<int>(tracers_.size()));
 	for (size_t i = 0; i < tracers_.size(); ++i) {
 		const Tracer &t = tracers_[i];
+		if (t.travelled + 0.9f <= 0.0f) {
+			std::memset(p + i * 12, 0, 12 * sizeof(float)); // a CIWS stream round not out of the barrel yet
+			continue;
+		}
 		const float head = std::clamp(t.travelled + 0.9f, 0.0f, t.length);
-		const float tail = std::clamp(t.travelled + 0.9f - streak, 0.0f, head - 0.05f);
+		const float tail = std::clamp(t.travelled + 0.9f - t.streak, 0.0f, head - 0.05f);
 		const Vector3 centre = t.origin + t.dir * ((head + tail) * 0.5f);
-		put_dir(p + i * 12, t.dir, Vector3(1, 1, std::max(0.05f, head - tail)), centre);
+		const float w = t.kind == 2 ? 0.45f : (t.kind == 1 ? 0.7f : 1.0f); // thin rifle tracers
+		put_dir(p + i * 12, t.dir, Vector3(w, w, std::max(0.05f, head - tail)), centre);
 	}
 	tracers_mm_.end();
 	for (size_t i = 0; i < tracers_.size();) {
 		tracers_[i].travelled += speed * sim_dt;
-		if (tracers_[i].travelled + 0.9f - streak >= tracers_[i].length) {
+		if (tracers_[i].travelled + 0.9f - tracers_[i].streak >= tracers_[i].length) {
 			tracers_[i] = tracers_.back();
 			tracers_.pop_back();
 		} else {
@@ -2265,6 +2283,9 @@ void DPWorld::update_lighting() {
 	}
 	if (m_body_.is_valid()) {
 		m_body_->set_shader_parameter("night", 1.0f - f);
+	}
+	if (m_soldier_.is_valid()) {
+		m_soldier_->set_shader_parameter("night", 1.0f - f);
 	}
 	env_->set_fog_light_color(sky);
 }
@@ -3619,6 +3640,708 @@ void DPWorld::update_bodies() {
 	}
 	decals_mm_.count = k;
 	decals_mm_.end();
+}
+
+
+// ---------------------------------------------------------------- step 3d models
+// Soldiers (rifle squads and sniper teams), the CIWS, the automatic-turret sensor and the troop
+// helicopter. Soldiers are two MultiMeshes (rifleman / sniper mesh) with their own small pose
+// shader; their muzzle flashes a third. Rifle and CIWS tracers go through the MG tracer batch.
+
+namespace {
+
+const Color C_OLIVE_SOLDIER = hex(0x48542E);
+const Color C_SNIPER = hex(0x5E5B3C);
+const Color C_AMBER = hex(0xFFA51F);
+const Color C_CIWS_WHITE = hex(0xC8CBC6);
+const Color C_CIWS_GREY = hex(0x8E938F);
+
+// Soldier: arms + rifle (UV.x = 3) are one rigid piece turned about the shoulder line
+// (SOLDIER_PIVOT): carried low on patrol, shouldered and pitched at the target when aiming.
+// UV.x: 0 body, 1 left leg, 2 right leg, 3 arms + rifle. UV.y: 0 cloth (vertex tint * instance
+// colour), 1 skin, 2 gun metal, 3 boots / gloves.
+// INSTANCE_CUSTOM = (walk phase rad 0..2pi, aiming 0/1, seed 0..1, aim pitch rad).
+const char *SOLDIER_SHADER = R"(
+shader_type spatial;
+render_mode cull_back, specular_schlick_ggx;
+uniform float night = 0.0;
+uniform vec3 night_tint : source_color = vec3(1.0, 0.85, 0.63);
+uniform float ready = -0.4;
+varying vec3 v_col;
+varying float v_mat;
+
+mat3 rot_x(float a) { float c = cos(a), s = sin(a); return mat3(vec3(1.0, 0.0, 0.0), vec3(0.0, c, s), vec3(0.0, -s, c)); }
+mat3 rot_z(float a) { float c = cos(a), s = sin(a); return mat3(vec3(c, s, 0.0), vec3(-s, c, 0.0), vec3(0.0, 0.0, 1.0)); }
+
+void vertex() {
+	float phase = INSTANCE_CUSTOM.x;
+	float aim = INSTANCE_CUSTOM.y;
+	float seed = INSTANCE_CUSTOM.z;
+	float pitch = INSTANCE_CUSTOM.w;
+	float part = UV.x;
+	vec3 v = VERTEX;
+	vec3 n = NORMAL;
+	float st = sin(phase);
+	if (part > 0.5 && part < 2.5) {
+		float side = part < 1.5 ? 1.0 : -1.0;
+		mat3 r = rot_x(side * st * 0.42);
+		vec3 hip = vec3(0.0, 0.9, 0.0);
+		v = hip + r * (v - hip);
+		n = r * n;
+	} else if (part > 2.5) {
+		mat3 r = rot_x(mix(ready + 0.04 * st, pitch, aim));
+		vec3 sh = vec3(0.0, 1.42, -0.02);
+		v = sh + r * (v - sh);
+		n = r * n;
+	}
+	if (part < 0.5 || part > 2.5) {
+		mat3 b = rot_z(st * 0.035 * (1.0 - aim));
+		v = b * v;
+		n = b * n;
+	}
+	v.y += (abs(cos(phase)) - 1.0) * 0.04;
+	VERTEX = v;
+	NORMAL = n;
+	vec3 skin = mix(vec3(0.45, 0.32, 0.24), vec3(0.86, 0.68, 0.55), fract(seed * 7.13));
+	v_col = UV.y < 0.5 ? COLOR.rgb : (UV.y < 1.5 ? skin : (UV.y < 2.5 ? vec3(0.085, 0.09, 0.085) : vec3(0.05, 0.048, 0.044)));
+	v_mat = UV.y;
+}
+
+void fragment() {
+	ALBEDO = v_col;
+	ROUGHNESS = v_mat > 1.5 && v_mat < 2.5 ? 0.45 : 0.85;
+	METALLIC = v_mat > 1.5 && v_mat < 2.5 ? 0.5 : 0.0;
+	RIM = 0.55;
+	RIM_TINT = 0.3;
+	EMISSION = night_tint * night * 0.05 * step(v_mat, 1.5);
+}
+)";
+
+constexpr float SOLDIER_SCALE = 0.97f;
+constexpr float SOLDIER_PIVOT_Y = 1.42f, SOLDIER_PIVOT_Z = -0.02f; // shoulder line (shader `sh`)
+constexpr float SOLDIER_READY = -0.4f; // rifle pitch on patrol (shader `ready`)
+const Vector3 RIFLE_MUZZLE(0.13f, 1.45f, -0.88f);
+const Vector3 SNIPER_MUZZLE(0.13f, 1.45f, -1.2f);
+constexpr float CIWS_TIP = 1.6f; // barrel tip ahead of the elevation pivot (tracers start there)
+
+// How far inside the wall's centre line soldiers stand on the walkway (walkway_height() in
+// dp_world.h; middle of the boards; on tier 7 close to the parapet).
+float walkway_inset(int tier) {
+	switch (tier) {
+		case 4:
+			return 0.72f;
+		case 6:
+			return 0.92f;
+		case 7:
+			return 0.62f;
+		default:
+			return 0.6f;
+	}
+}
+
+// Low-poly soldier, ~1.78 m, feet at y = 0, facing -Z, rifle shouldered (the shader lowers it).
+Ref<ArrayMesh> make_soldier_mesh(const Ref<Material> &mat, bool sniper) {
+	MeshBuilder mb;
+	const Color cloth(1, 1, 1), pants(0.86f, 0.86f, 0.86f), vest(0.7f, 0.7f, 0.68f), helmet(0.92f, 0.94f, 0.9f);
+	const Vector2 BODY(0, 0), SKIN(0, 1), DARK_B(0, 3), ARM(3, 0), METAL(3, 2), GLOVE(3, 3);
+	// Axis-aligned box from min to max corner.
+	auto bx = [&](const Vector3 &lo, const Vector3 &hi, const Color &c, const Vector2 &u) {
+		const Vector3 h = (hi - lo) * 0.5f;
+		mb.block(Vector3((lo.x + hi.x) * 0.5f, lo.y, (lo.z + hi.z) * 0.5f), Vector2(h.x, h.z), Vector2(h.x, h.z), hi.y - lo.y, Vector3(), c, u, false);
+	};
+	for (int side = 0; side < 2; ++side) {
+		const float sx = side == 0 ? -0.105f : 0.105f;
+		const Vector2 part(side == 0 ? 1.0f : 2.0f, 0.0f);
+		mb.block(Vector3(sx, 0.1f, 0.01f), Vector2(0.07f, 0.08f), Vector2(0.085f, 0.095f), 0.8f, Vector3(sx * 0.08f, 0, 0), pants, part); // leg
+		bx(Vector3(sx - 0.065f, 0.0f, -0.16f), Vector3(sx + 0.065f, 0.13f, 0.09f), cloth, Vector2(part.x, 3.0f)); // boot
+	}
+	mb.block(Vector3(0, 0.84f, 0.0f), Vector2(0.17f, 0.105f), Vector2(0.18f, 0.11f), 0.2f, Vector3(), pants, BODY); // hips
+	bx(Vector3(-0.185f, 0.9f, -0.12f), Vector3(0.185f, 0.96f, 0.12f), cloth, DARK_B); // belt
+	mb.block(Vector3(0, 1.0f, 0.0f), Vector2(0.17f, 0.1f), Vector2(0.21f, 0.12f), 0.46f, Vector3(0, 0, -0.01f), cloth, BODY); // torso
+	mb.block(Vector3(0, 1.04f, -0.005f), Vector2(0.19f, 0.128f), Vector2(0.205f, 0.135f), 0.36f, Vector3(0, 0, -0.01f), vest, BODY); // plate carrier
+	for (int k = 0; k < 3; ++k) { // magazine pouches on the front
+		const float x = -0.11f + 0.11f * static_cast<float>(k);
+		bx(Vector3(x - 0.045f, 1.07f, -0.175f), Vector3(x + 0.045f, 1.2f, -0.12f), vest * 0.85f, BODY);
+	}
+	bx(Vector3(-0.055f, 1.45f, -0.08f), Vector3(0.055f, 1.52f, 0.03f), cloth, SKIN); // neck
+	mb.block(Vector3(0, 1.5f, -0.03f), Vector2(0.088f, 0.1f), Vector2(0.083f, 0.095f), 0.21f, Vector3(), cloth, SKIN, false); // head
+	if (sniper) {
+		// Boonie hat: crown and a wide soft brim.
+		bx(Vector3(-0.19f, 1.66f, -0.22f), Vector3(0.19f, 1.685f, 0.16f), helmet, BODY);
+		mb.block(Vector3(0, 1.665f, -0.03f), Vector2(0.1f, 0.11f), Vector2(0.088f, 0.098f), 0.11f, Vector3(), helmet, BODY);
+		bx(Vector3(-0.15f, 1.03f, 0.12f), Vector3(0.15f, 1.3f, 0.2f), vest * 0.9f, BODY); // small pack
+	} else {
+		// Helmet: shell over the ears with a lip, and a backpack.
+		mb.block(Vector3(0, 1.6f, -0.03f), Vector2(0.125f, 0.135f), Vector2(0.095f, 0.105f), 0.15f, Vector3(), helmet, BODY, false);
+		bx(Vector3(-0.135f, 1.6f, -0.18f), Vector3(0.135f, 1.63f, 0.12f), helmet * 0.9f, BODY);
+		mb.block(Vector3(0, 1.0f, 0.15f), Vector2(0.14f, 0.07f), Vector2(0.13f, 0.065f), 0.36f, Vector3(), vest * 0.9f, BODY);
+	}
+	// Arms: right hand on the pistol grip, left hand under the handguard.
+	const float grip_z = sniper ? -0.3f : -0.235f, fore_z = sniper ? -0.64f : -0.56f;
+	const Vector3 rs(0.21f, 1.42f, -0.02f), re(0.25f, 1.2f, sniper ? -0.14f : -0.1f), rh(0.13f, 1.37f, grip_z);
+	const Vector3 ls(-0.21f, 1.42f, -0.02f), le(-0.13f, 1.22f, sniper ? -0.4f : -0.36f), lh(0.12f, 1.395f, fore_z);
+	mb.limb(rs, re, 0.055f, 0.05f, cloth, ARM);
+	mb.limb(re, rh, 0.05f, 0.042f, cloth, ARM);
+	mb.limb(ls, le, 0.055f, 0.05f, cloth, ARM);
+	mb.limb(le, lh, 0.05f, 0.042f, cloth, ARM);
+	bx(rh - Vector3(0.04f, 0.045f, 0.045f), rh + Vector3(0.04f, 0.03f, 0.045f), cloth, GLOVE);
+	bx(lh - Vector3(0.04f, 0.04f, 0.05f), lh + Vector3(0.04f, 0.025f, 0.05f), cloth, GLOVE);
+	// Rifle along -Z at x = 0.13, bore axis 1.45 m.
+	const Color g(1, 1, 1);
+	if (sniper) {
+		bx(Vector3(0.105f, 1.38f, -0.2f), Vector3(0.155f, 1.47f, 0.03f), g, METAL); // stock
+		bx(Vector3(0.1f, 1.42f, -0.52f), Vector3(0.16f, 1.49f, -0.2f), g, METAL); // receiver
+		bx(Vector3(0.112f, 1.505f, -0.5f), Vector3(0.148f, 1.55f, -0.2f), g, METAL); // scope
+		bx(Vector3(0.12f, 1.49f, -0.42f), Vector3(0.14f, 1.505f, -0.28f), g, METAL);
+		bx(Vector3(0.115f, 1.33f, -0.33f), Vector3(0.145f, 1.42f, -0.27f), g, METAL); // grip
+		bx(Vector3(0.115f, 1.36f, -0.44f), Vector3(0.145f, 1.42f, -0.38f), g, METAL); // magazine
+		bx(Vector3(0.107f, 1.425f, -0.82f), Vector3(0.153f, 1.47f, -0.52f), g, METAL); // fore-end
+		bx(Vector3(0.123f, 1.443f, -1.15f), Vector3(0.137f, 1.457f, -0.82f), g, METAL); // barrel
+		bx(Vector3(0.116f, 1.436f, -1.2f), Vector3(0.144f, 1.464f, -1.14f), g, METAL); // muzzle brake
+	} else {
+		bx(Vector3(0.105f, 1.39f, -0.17f), Vector3(0.155f, 1.47f, 0.03f), g, METAL); // stock
+		bx(Vector3(0.1f, 1.42f, -0.45f), Vector3(0.16f, 1.49f, -0.17f), g, METAL); // receiver
+		bx(Vector3(0.115f, 1.49f, -0.36f), Vector3(0.145f, 1.525f, -0.24f), g, METAL); // optic
+		bx(Vector3(0.115f, 1.34f, -0.265f), Vector3(0.145f, 1.42f, -0.205f), g, METAL); // grip
+		bx(Vector3(0.11f, 1.3f, -0.38f), Vector3(0.15f, 1.42f, -0.31f), g, METAL); // magazine
+		bx(Vector3(0.105f, 1.425f, -0.7f), Vector3(0.155f, 1.475f, -0.45f), g, METAL); // handguard
+		bx(Vector3(0.122f, 1.442f, -0.88f), Vector3(0.138f, 1.458f, -0.7f), g, METAL); // barrel
+	}
+	return mb.build(mat);
+}
+
+// Pitches a point of the rifle piece about the shoulder line (as the soldier shader does).
+Vector3 soldier_pose(const Vector3 &p, float a) {
+	const float c = std::cos(a), s = std::sin(a);
+	const float ry = p.y - SOLDIER_PIVOT_Y, rz = p.z - SOLDIER_PIVOT_Z;
+	return Vector3(p.x, SOLDIER_PIVOT_Y + c * ry - s * rz, SOLDIER_PIVOT_Z + s * ry + c * rz);
+}
+
+// Local (put_yaw frame, unscaled) -> world offset.
+Vector3 yaw_xform(const Vector3 &l, float yaw) {
+	const float c = std::cos(yaw), s = std::sin(yaw);
+	return Vector3(c * l.x + s * l.z, l.y, -s * l.x + c * l.z);
+}
+
+bool is_wall_cell(const dp::Structure *s) {
+	return s && (s->kind == dp::Kind::Wall || s->kind == dp::Kind::Gate || ((s->kind == dp::Kind::MgNest || s->kind == dp::Kind::Ciws) && s->on_wall));
+}
+
+} // namespace
+
+float DPWorld::soldier_muzzle_height(int tier, bool on_mg) const {
+	const float deck = on_mg ? mg_deck_height(true, tier) : walkway_height(tier);
+	return deck + RIFLE_MUZZLE.y * SOLDIER_SCALE;
+}
+
+void DPWorld::build_soldiers() {
+	if (m_soldier_.is_null()) {
+		m_soldier_ = shader_mat(SOLDIER_SHADER);
+		m_soldier_->set_shader_parameter("night", 0.0f);
+		m_soldier_->set_shader_parameter("ready", SOLDIER_READY);
+	}
+	soldiers_mm_.init(content_, make_soldier_mesh(m_soldier_, false), true, true, 64, true, true);
+	snipers_mm_.init(content_, make_soldier_mesh(m_soldier_, true), true, true, 16, true, true);
+	soldier_flash_mm_.init(content_, flash_mesh_, false, false, 16, true, false);
+	soldier_muzzles_.clear();
+}
+
+void DPWorld::update_soldiers(float real_dt) {
+	(void)real_dt;
+	int n_rifle = 0, n_sniper = 0, n_flash = 0;
+	for (const dp::Squad &q : game_.squads()) {
+		const int n = static_cast<int>(q.soldiers.size());
+		(q.kind == dp::SquadKind::Sniper ? n_sniper : n_rifle) += n;
+		for (const dp::Soldier &so : q.soldiers) {
+			n_flash += so.flash > 0.0f && !so.inside ? 1 : 0;
+		}
+	}
+	float *pr = soldiers_mm_.begin(n_rifle);
+	float *ps = snipers_mm_.begin(n_sniper);
+	float *pf = soldier_flash_mm_.begin(n_flash);
+	const int st = soldiers_mm_.stride();
+	int kr = 0, ks = 0, kf = 0;
+	soldier_muzzles_.clear();
+	const dp::CellPos cpc = game_.command_post_cell();
+	const dp::Structure *cps = game_.structure_at(cpc);
+	const dp::Vec2 cp = cps ? cps->center() : dp::cell_center(cpc.x, cpc.y);
+	const int mw = game_.terrain.w;
+	// Wall frame at a cell: along-wall unit u, inward unit n (towards the post, where walkways
+	// are) and a factor for the inset (corners: along the inner diagonal).
+	auto wall_frame = [&](int cx, int cy, Vector2 &u, Vector2 &nn) {
+		auto wall = [&](int x, int y) { return is_wall_cell(game_.structure_at({ x, y })); };
+		const dp::Vec2 c = dp::cell_center(cx, cy);
+		const float tx = cp.x - c.x, ty = cp.y - c.y;
+		const bool ew = wall(cx + 1, cy) || wall(cx - 1, cy);
+		const bool ns = wall(cx, cy + 1) || wall(cx, cy - 1);
+		if (ew && ns) {
+			nn = Vector2(tx >= 0.0f ? 0.7071f : -0.7071f, ty >= 0.0f ? 0.7071f : -0.7071f);
+			u = Vector2(-nn.y, nn.x);
+			return 1.25f;
+		}
+		if (ew) {
+			u = Vector2(1, 0);
+		} else if (ns) {
+			u = Vector2(0, 1);
+		} else if (wall(cx + 1, cy + 1) || wall(cx - 1, cy - 1)) {
+			u = Vector2(0.7071f, 0.7071f);
+		} else if (wall(cx + 1, cy - 1) || wall(cx - 1, cy + 1)) {
+			u = Vector2(0.7071f, -0.7071f);
+		} else {
+			const float d = std::sqrt(tx * tx + ty * ty);
+			nn = d > 1e-3f ? Vector2(tx / d, ty / d) : Vector2(0, 1);
+			u = Vector2(-nn.y, nn.x);
+			return 1.0f;
+		}
+		nn = Vector2(-u.y, u.x);
+		if (nn.x * tx + nn.y * ty < 0.0f) {
+			nn = -nn;
+		}
+		return 1.0f;
+	};
+	for (const dp::Squad &q : game_.squads()) {
+		const bool sniper = q.kind == dp::SquadKind::Sniper;
+		const Vector3 &muzzle_l = sniper ? SNIPER_MUZZLE : RIFLE_MUZZLE;
+		for (size_t i = 0; i < q.soldiers.size(); ++i) {
+			const dp::Soldier &so = q.soldiers[i];
+			if (so.inside) {
+				continue;
+			}
+			// Walkway cell under the soldier, or the one it is climbing onto (lifted with progress).
+			int cell = so.on_cell;
+			float up = 1.0f;
+			if (cell < 0 && so.climbing && !q.walk_cells.empty()) {
+				cell = q.walk_cells[static_cast<size_t>(std::clamp(so.pi, 0, static_cast<int>(q.walk_cells.size()) - 1))];
+				const dp::Vec2 p = dp::cell_center(cell % mw, cell / mw);
+				const float d = std::sqrt((p.x - so.x) * (p.x - so.x) + (p.y - so.y) * (p.y - so.y));
+				up = std::clamp(1.0f - d / (dp::CELL * 1.05f), 0.0f, 1.0f);
+				up = up * up * (3.0f - 2.0f * up);
+			}
+			float x = so.x, y = so.y, feet = ground(so.x, so.y);
+			if (cell >= 0) {
+				const int cx = cell % mw, cy = cell / mw;
+				const dp::Structure *ws = game_.structure_at({ cx, cy });
+				const bool on_mg = ws && ws->kind == dp::Kind::MgNest;
+				const int tier = ws ? ws->tier : 0;
+				Vector2 u, nn;
+				const float k = wall_frame(cx, cy, u, nn);
+				// On an MG deck: beside the gun, off its swing; on a walkway: on the boards, spread
+				// along the wall when sharing a cell.
+				const float inset = on_mg ? 0.3f : walkway_inset(tier) * k;
+				const float side = on_mg ? (i % 2 ? 0.55f : -0.55f) : (static_cast<float>(i % 3) - 1.0f) * 0.3f;
+				x += (nn.x * inset + u.x * side) * up;
+				y += (nn.y * inset + u.y * side) * up;
+				const dp::Vec2 c = dp::cell_center(cx, cy);
+				const float deck = ground(c.x, c.y) + (on_mg ? mg_deck_height(true, tier) : walkway_height(tier));
+				feet = ground(x, y) + (deck - ground(x, y)) * up;
+			}
+			const bool aiming = so.state == 2;
+			const bool standing = aiming || so.state == 3 || so.state == 4 || (so.state == 1 && so.pause > 0.0f);
+			// Aim pitch: from the shoulder line to the target's chest.
+			float pitch = 0.0f;
+			if (aiming && so.target >= 0 && static_cast<size_t>(so.target) < game_.horde.capacity()) {
+				const size_t t = static_cast<size_t>(so.target);
+				const float dx = game_.horde.x[t] - x, dy = game_.horde.y[t] - y;
+				const float dist = std::sqrt(dx * dx + dy * dy);
+				const float dh = ground(game_.horde.x[t], game_.horde.y[t]) + 1.1f - (feet + SOLDIER_PIVOT_Y * SOLDIER_SCALE);
+				pitch = std::clamp(std::atan2(dh, std::max(dist, 0.5f)), -0.75f, 0.35f);
+			}
+			const float yaw = so.heading;
+			const float a = aiming ? pitch : SOLDIER_READY;
+			const Vector3 base(x, feet, y);
+			const Vector3 muzzle = base + yaw_xform(soldier_pose(muzzle_l, a), yaw) * SOLDIER_SCALE;
+			soldier_muzzles_.push_back({ so.x, so.y, muzzle });
+			float *qd = sniper ? ps + (ks++) * st : pr + (kr++) * st;
+			put_yaw(qd, yaw, Vector3(SOLDIER_SCALE, SOLDIER_SCALE, SOLDIER_SCALE), base);
+			const Color c = sniper ? C_SNIPER : C_OLIVE_SOLDIER; // same convention as the survivor gunners
+			const uint32_t h = static_cast<uint32_t>(q.id * 7919 + static_cast<int>(i) * 31);
+			const float shade = 0.9f + 0.2f * hash01(h);
+			put_color(qd, Color(c.r * shade, c.g * shade, c.b * shade, 1.0f));
+			qd[16] = standing ? 0.0f : std::fmod(std::fabs(so.anim), 2.0f * dp::PI);
+			qd[17] = aiming ? 1.0f : 0.0f;
+			qd[18] = hash01(h + 1u);
+			qd[19] = pitch;
+			if (so.flash > 0.0f) {
+				// Muzzle flash along the barrel, re-rolled every frame.
+				const uint32_t fh = h ^ static_cast<uint32_t>(anim_time_ * 997.0f);
+				const Vector3 dir = yaw_xform(Vector3(0.0f, std::sin(a), -std::cos(a)), yaw);
+				const float sc = (sniper ? 0.55f : 0.42f) * (0.8f + 0.4f * hash01(fh));
+				put_dir(pf + (kf++) * 12, dir, Vector3(sc, sc, sc * (0.8f + 0.5f * hash01(fh + 1u))), muzzle);
+			}
+		}
+	}
+	soldiers_mm_.count = kr;
+	soldiers_mm_.end();
+	snipers_mm_.count = ks;
+	snipers_mm_.end();
+	soldier_flash_mm_.count = kf;
+	soldier_flash_mm_.end();
+}
+
+void DPWorld::snap_new_tracers() {
+	// Rifle tracers (core origin = the soldier's position, streak 2.5 m) start at the drawn rifle
+	// muzzle; CIWS tracers (core origin = the mount at barrel height) at the barrel tip, with two
+	// more rounds of the burst behind each so the stream reads as continuous.
+	const size_t n0 = tracers_.size();
+	for (size_t i = 0; i < n0; ++i) {
+		if (tracers_[i].snapped) {
+			continue;
+		}
+		Tracer t = tracers_[i];
+		t.snapped = true;
+		const Vector3 end = t.origin + t.dir * t.length;
+		if (t.streak == 2.5f) {
+			t.kind = 2;
+			t.streak = 2.2f;
+			const SoldierMuzzle *best = nullptr;
+			float bd = 0.01f;
+			for (const SoldierMuzzle &m : soldier_muzzles_) {
+				const float d2 = (m.cx - t.origin.x) * (m.cx - t.origin.x) + (m.cy - t.origin.z) * (m.cy - t.origin.z);
+				if (d2 < bd) {
+					bd = d2;
+					best = &m;
+				}
+			}
+			if (best) {
+				const Vector3 span = end - best->p;
+				const float len = span.length();
+				if (len > 0.3f) {
+					t.origin = best->p;
+					t.dir = span / len;
+					t.length = len;
+				}
+			}
+			tracers_[i] = t;
+			continue;
+		}
+		const dp::Structure *s = game_.structure_at({ static_cast<int>(std::floor(t.origin.x / dp::CELL)), static_cast<int>(std::floor(t.origin.z / dp::CELL)) });
+		if (s && s->kind == dp::Kind::Ciws) {
+			t.kind = 1;
+			t.streak = 5.0f;
+			const size_t si = static_cast<size_t>(s - game_.structures.data());
+			const StructVisual *cv = si < visuals_.size() ? &visuals_[si] : nullptr;
+			if (cv && cv->ciws_elev && cv->ciws_elev->is_inside_tree()) {
+				// Playtest 3d: leave the drawn barrel tip along the barrel's drawn aim (yaw and
+				// pitch), not along the core line. A miss has the full 60 m range and so flew
+				// almost level over the horde while the barrels pointed down at it; now every
+				// round follows the barrels: a hit ends at the target, a miss where the line meets
+				// the ground behind it.
+				const Transform3D xf = content_->get_global_transform().affine_inverse() * cv->ciws_elev->get_global_transform();
+				const Vector3 tip = xf.xform(Vector3(0, 0, -CIWS_TIP));
+				const Vector3 dir = (-xf.basis.get_column(2)).normalized();
+				const float range = std::max(0.5f, t.length - CIWS_TIP);
+				float len = range;
+				const Vector3 plan = end - t.origin;
+				if (std::sqrt(plan.x * plan.x + plan.z * plan.z) < dp::CIWS_RANGE - 0.05f) {
+					// A hit (the core ends it at the target, short of the full range): stop where
+					// the line passes the target.
+					len = std::clamp((end - tip).dot(dir), 0.5f, range);
+				}
+				// Ground along the line (terrain and the walls' bases, not walls themselves).
+				for (float d = 1.0f; d < len; d += 0.5f) {
+					const Vector3 q = tip + dir * d;
+					if (q.y <= ground(q.x, q.z)) {
+						len = std::max(0.5f, d);
+						break;
+					}
+				}
+				t.origin = tip;
+				t.dir = dir;
+				t.length = len;
+			} else {
+				t.origin += t.dir * CIWS_TIP;
+				t.length = std::max(0.5f, t.length - CIWS_TIP);
+			}
+		}
+		tracers_[i] = t;
+		if (t.kind == 1) {
+			for (int k = 1; k <= 2; ++k) {
+				const uint32_t h = static_cast<uint32_t>(i * 131 + k) ^ static_cast<uint32_t>(anim_time_ * 4099.0f);
+				Tracer e = t;
+				e.travelled = -5.7f * static_cast<float>(k);
+				e.dir = (t.dir + Vector3(hash01(h) - 0.5f, (hash01(h + 1u) - 0.5f) * 0.5f, hash01(h + 2u) - 0.5f) * 0.03f).normalized();
+				tracers_.push_back(e);
+			}
+		}
+	}
+}
+
+void DPWorld::make_ciws_visual(StructVisual &v, Node3D *root, const dp::Structure &s) {
+	// Fixed support: a short concrete pedestal (tower), a steel stand straddling the T-wall
+	// (tier 6) or a base plate on the poured wall (tier 7); a white base drum on top. The mount
+	// (yaw) carries the yoke; the elevation node the gun housing, ammo drum, radar dome and the
+	// 6-barrel cluster (spins with `spin`, glows with `heat`).
+	const float barrel = ciws_barrel_height(s.on_wall, s.tier);
+	const float yaw_y = barrel - 0.6f;
+	Ref<StandardMaterial3D> white = make_mat(C_CIWS_WHITE, 0.6f);
+	Ref<StandardMaterial3D> grey = make_mat(C_CIWS_GREY, 0.6f, 0.2f);
+	float drum_lo = yaw_y - 0.35f;
+	if (!s.on_wall) {
+		const float ped = yaw_y - 0.35f;
+		add_mesh(root, box(Vector3(1.7f, 0.25f, 1.7f), m_concrete_), Vector3(0, 0.12f, 0)); // footing
+		add_mesh(root, box(Vector3(1.4f, ped - 0.25f, 1.4f), m_concrete_), Vector3(0, 0.25f + (ped - 0.25f) * 0.5f, 0));
+		add_mesh(root, box(Vector3(1.5f, 0.08f, 1.5f), m_steel_), Vector3(0, ped - 0.04f, 0)); // deck plate
+		for (int r = 0; r < 4; ++r) { // ladder rungs on the back
+			add_mesh(root, box(Vector3(0.4f, 0.04f, 0.04f), m_steel_), Vector3(0, 0.45f + r * 0.32f, 0.73f));
+		}
+		drum_lo = ped;
+	} else if (s.tier >= 7) {
+		const float top = wall_top_height(s.tier);
+		add_mesh(root, box(Vector3(1.15f, 0.1f, 1.15f), m_steel_), Vector3(0, top + 0.05f, 0));
+		drum_lo = top + 0.1f;
+	} else {
+		const float top = wall_top_height(s.tier);
+		const float deck = top + 0.12f, leg = 0.55f;
+		for (int i = 0; i < 4; ++i) {
+			const float sx = (i & 1) ? leg : -leg, sz = (i & 2) ? leg : -leg;
+			add_mesh(root, box(Vector3(0.1f, deck, 0.1f), m_steel_), Vector3(sx, deck * 0.5f, sz));
+			add_mesh(root, box(Vector3(0.22f, 0.06f, 0.22f), m_steel_), Vector3(sx, 0.03f, sz));
+		}
+		for (int i = 0; i < 2; ++i) {
+			add_mesh(root, box(Vector3(leg * 2.0f + 0.1f, 0.08f, 0.08f), m_steel_), Vector3(0, deck * 0.55f, i ? leg : -leg));
+		}
+		add_mesh(root, box(Vector3(1.4f, 0.12f, 1.4f), m_steel_), Vector3(0, deck - 0.06f, 0));
+		drum_lo = deck;
+	}
+	add_mesh(root, cylinder(0.48f, 0.55f, yaw_y - drum_lo, white, 14), Vector3(0, (yaw_y + drum_lo) * 0.5f, 0)); // base drum
+	Node3D *turret = memnew(Node3D);
+	turret->set_position(Vector3(0, yaw_y, 0));
+	root->add_child(turret);
+	v.turret = turret;
+	add_mesh(turret, cylinder(0.52f, 0.52f, 0.1f, grey, 14), Vector3(0, 0.05f, 0)); // turntable
+	for (int sd = 0; sd < 2; ++sd) { // yoke arms
+		add_mesh(turret, box(Vector3(0.1f, 0.72f, 0.5f), white), Vector3(sd ? 0.33f : -0.33f, 0.44f, 0.05f));
+	}
+	Node3D *elev = memnew(Node3D);
+	elev->set_position(Vector3(0, 0.6f, 0));
+	turret->add_child(elev);
+	v.ciws_elev = elev;
+	add_mesh(elev, box(Vector3(0.5f, 0.42f, 0.7f), white), Vector3(0, -0.02f, 0.12f)); // gun housing
+	add_mesh(elev, cylinder(0.17f, 0.17f, 0.36f, m_steel_, 12), Vector3(0, -0.2f, 0.5f), Vector3(dp::PI * 0.5f, 0, 0)); // ammo drum (under the housing)
+	add_mesh(elev, cylinder(0.18f, 0.18f, 0.4f, white, 12), Vector3(0, 0, -0.4f), Vector3(dp::PI * 0.5f, 0, 0)); // barrel shroud
+	// Radar: neck and the tall rounded dome above the gun, a dark tracking antenna on its face.
+	add_mesh(elev, cylinder(0.27f, 0.31f, 0.24f, white, 14), Vector3(0, 0.32f, 0.12f));
+	Ref<SphereMesh> dome;
+	dome.instantiate();
+	dome->set_radius(0.38f);
+	dome->set_height(0.86f);
+	dome->set_radial_segments(16);
+	dome->set_rings(8);
+	dome->set_material(white);
+	add_mesh(elev, dome, Vector3(0, 0.76f, 0.12f));
+	add_mesh(elev, box(Vector3(0.22f, 0.18f, 0.05f), m_dark_metal_), Vector3(0, 0.6f, -0.24f));
+	v.heat_mat = make_mat(hex(0x2E302F), 0.45f, 0.7f);
+	v.heat_mat->set_feature(BaseMaterial3D::FEATURE_EMISSION, true);
+	v.heat_mat->set_emission(hex(0xFF4E0A));
+	v.heat_mat->set_emission_energy_multiplier(0.0f);
+	Node3D *cluster = memnew(Node3D);
+	cluster->set_position(Vector3(0, 0, -0.55f));
+	elev->add_child(cluster);
+	v.ciws_barrels = cluster;
+	const float blen = CIWS_TIP - 0.55f;
+	for (int i = 0; i < 6; ++i) {
+		const float a = static_cast<float>(i) * dp::PI / 3.0f;
+		add_mesh(cluster, cylinder(0.032f, 0.032f, blen, v.heat_mat, 6), Vector3(std::cos(a) * 0.095f, std::sin(a) * 0.095f, -blen * 0.5f), Vector3(dp::PI * 0.5f, 0, 0));
+	}
+	for (float z : { -0.45f, -blen + 0.04f }) { // barrel clamps
+		add_mesh(cluster, cylinder(0.14f, 0.14f, 0.05f, m_dark_metal_, 10), Vector3(0, 0, z), Vector3(dp::PI * 0.5f, 0, 0));
+	}
+	v.flash_mesh = add_mesh(elev, flash_mesh_, Vector3(0, 0, -CIWS_TIP - 0.02f));
+	v.flash_mesh->set_visible(false);
+	v.flash_mesh->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+	v.flash_light = memnew(OmniLight3D);
+	v.flash_light->set_color(C_MUZZLE);
+	v.flash_light->set_param(Light3D::PARAM_RANGE, 9.0f);
+	v.flash_light->set_param(Light3D::PARAM_ENERGY, 4.0f);
+	v.flash_light->set_shadow(false);
+	v.flash_light->set_visible(false);
+	v.flash_light->set_position(Vector3(0, 0, -CIWS_TIP - 0.3f));
+	elev->add_child(v.flash_light);
+	v.ciws_pitch = 0.0f;
+	update_ciws_visual(v, s, 0.0f);
+}
+
+void DPWorld::update_ciws_visual(StructVisual &v, const dp::Structure &s, float real_dt) {
+	if (!v.turret) {
+		return;
+	}
+	const dp::CiwsState &c = s.ciws;
+	// Yaw: the core slews within the arc; clamp anyway so the barrels never point at the base.
+	float yaw = c.yaw;
+	if (c.half_arc < dp::PI - 1e-3f) {
+		yaw = c.yaw_center + std::clamp(dp::wrap_angle(c.yaw - c.yaw_center), -c.half_arc, c.half_arc);
+	}
+	v.turret->set_rotation(Vector3(0, yaw, 0));
+	// Elevation: at the target's chest (same line the tracers take from the barrel tip).
+	const float sim = real_dt * static_cast<float>(time_scale_);
+	float want = v.ciws_pitch * 0.98f;
+	if (c.target >= 0 && static_cast<size_t>(c.target) < game_.horde.capacity() && game_.horde.alive[static_cast<size_t>(c.target)]) {
+		const size_t t = static_cast<size_t>(c.target);
+		const dp::Vec2 cc = dp::cell_center(s.x, s.y);
+		const float dx = game_.horde.x[t] - cc.x, dy = game_.horde.y[t] - cc.y;
+		const float dh = ground(game_.horde.x[t], game_.horde.y[t]) + 1.1f - (ground(cc.x, cc.y) + ciws_barrel_height(s.on_wall, s.tier));
+		want = std::clamp(std::atan2(dh, std::max(std::sqrt(dx * dx + dy * dy), 1.0f)), -0.6f, 0.3f);
+	}
+	v.ciws_pitch += (want - v.ciws_pitch) * std::min(1.0f, sim * 8.0f);
+	v.ciws_elev->set_rotation(Vector3(v.ciws_pitch, 0, 0));
+	if (c.spin > 0.0f && sim > 0.0f) {
+		v.barrel_spin = std::fmod(v.barrel_spin + sim * c.spin * 40.0f, 2.0f * dp::PI);
+		v.ciws_barrels->set_rotation(Vector3(0, 0, v.barrel_spin));
+	}
+	const int hs = static_cast<int>(c.heat * 16.0f);
+	if (hs != v.heat_state) {
+		v.heat_state = hs;
+		v.heat_mat->set_emission_energy_multiplier(c.heat * c.heat * 1.4f); // dull red to orange, never white
+	}
+	const bool flash = c.flash > 0.0f;
+	if (flash) {
+		const uint32_t h = static_cast<uint32_t>(s.x * 7919 + s.y) ^ static_cast<uint32_t>(anim_time_ * 1000.0f);
+		// Kept compact: the tip already reaches into the next cell, and a full-size flash
+		// clipped through a soldier standing on the adjacent walkway (playtest 3d).
+		const float sc = 0.55f + 0.25f * hash01(h);
+		v.flash_mesh->set_rotation(Vector3(0, 0, hash01(h + 1u) * dp::PI));
+		v.flash_mesh->set_scale(Vector3(sc, sc, 0.5f + 0.3f * hash01(h + 2u)));
+	}
+	if (v.flash_mesh->is_visible() != flash) {
+		v.flash_mesh->set_visible(flash);
+		v.flash_light->set_visible(flash);
+	}
+}
+
+void DPWorld::update_auto_marker(StructVisual &v, const dp::Structure &s) {
+	if (!s.automatic || !v.turret) {
+		return;
+	}
+	if (!v.auto_marker) {
+		// Sensor head on a short post beside the gun: a camera housing with a dark lens and a
+		// whip antenna, an amber beacon on top (dim housing always, bright bulb while alerted).
+		Ref<StandardMaterial3D> white = make_mat(C_CIWS_WHITE, 0.6f);
+		v.auto_marker = memnew(Node3D);
+		v.auto_marker->set_position(Vector3(-0.26f, 0.15f, -0.12f));
+		v.turret->add_child(v.auto_marker);
+		add_mesh(v.auto_marker, box(Vector3(0.04f, 0.2f, 0.04f), m_dark_metal_), Vector3(0, 0.1f, 0)); // post
+		add_mesh(v.auto_marker, box(Vector3(0.2f, 0.15f, 0.3f), white), Vector3(0, 0.27f, 0)); // housing
+		add_mesh(v.auto_marker, box(Vector3(0.24f, 0.02f, 0.34f), white), Vector3(0, 0.355f, -0.02f)); // sun hood
+		Ref<StandardMaterial3D> glass = make_mat(hex(0x101418), 0.15f, 0.3f);
+		add_mesh(v.auto_marker, cylinder(0.055f, 0.055f, 0.05f, glass, 10), Vector3(0, 0.27f, -0.17f), Vector3(dp::PI * 0.5f, 0, 0)); // lens
+		add_mesh(v.auto_marker, cylinder(0.006f, 0.006f, 0.5f, m_dark_metal_, 4), Vector3(0.07f, 0.6f, 0.1f)); // antenna
+		Ref<StandardMaterial3D> dim = make_mat(hex(0x7A5418), 0.4f);
+		add_mesh(v.auto_marker, cylinder(0.045f, 0.05f, 0.07f, dim, 8), Vector3(-0.04f, 0.4f, 0.06f));
+		Ref<StandardMaterial3D> amber = make_mat(C_AMBER, 0.4f);
+		amber->set_feature(BaseMaterial3D::FEATURE_EMISSION, true);
+		amber->set_emission(C_AMBER);
+		amber->set_emission_energy_multiplier(4.0f);
+		v.alert_lamp = add_mesh(v.auto_marker, cylinder(0.055f, 0.06f, 0.085f, amber, 8), Vector3(-0.04f, 0.4f, 0.06f));
+		v.alert_lamp->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+		v.alert_lamp->set_visible(false);
+		v.alert_light = memnew(OmniLight3D);
+		v.alert_light->set_color(C_AMBER);
+		v.alert_light->set_param(Light3D::PARAM_RANGE, 5.0f);
+		v.alert_light->set_param(Light3D::PARAM_ENERGY, 2.5f);
+		v.alert_light->set_shadow(false);
+		v.alert_light->set_visible(false);
+		v.alert_light->set_position(Vector3(-0.04f, 0.55f, 0.06f));
+		v.auto_marker->add_child(v.alert_light);
+	}
+	const bool on = s.auto_state == 1 && std::fmod(anim_time_, 0.5f) < 0.25f;
+	if (v.alert_light->is_visible() != on) {
+		v.alert_light->set_visible(on);
+		v.alert_lamp->set_visible(on);
+	}
+}
+
+void DPWorld::build_troop_heli() {
+	// The supply helicopter's airframe, beacon, rotor disc and landing dust; no pallet (the squad
+	// steps out beside the door and walks to its beds: update_soldiers).
+	troop_heli_ = memnew(Node3D);
+	troop_heli_->set_name("TroopHelicopter");
+	content_->add_child(troop_heli_);
+	MeshBuilder body, lights, rotor, tail;
+	build_heli_body(body, lights);
+	build_heli_rotor(rotor);
+	build_heli_tail_rotor(tail);
+	add_built(troop_heli_, body, m_model_);
+	Ref<StandardMaterial3D> lit = make_mat(Color(1, 1, 1), 0.5f);
+	lit->set_flag(BaseMaterial3D::FLAG_ALBEDO_FROM_VERTEX_COLOR, true);
+	lit->set_shading_mode(BaseMaterial3D::SHADING_MODE_UNSHADED);
+	add_built(troop_heli_, lights, lit, Vector3(), false);
+	troop_beacon_ = add_mesh(troop_heli_, box(Vector3(0.16f, 0.12f, 0.16f), m_red_light_), Vector3(0, 3.36f, 1.3f));
+	troop_beacon_->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+	troop_rotor_ = memnew(Node3D);
+	troop_rotor_->set_position(Vector3(0, HELI_ROTOR_Y, 0));
+	troop_heli_->add_child(troop_rotor_);
+	add_built(troop_rotor_, rotor, m_model_);
+	Ref<StandardMaterial3D> blur = make_mat(hex(0x1A1C1A, 0.16f), 1.0f);
+	blur->set_transparency(BaseMaterial3D::TRANSPARENCY_ALPHA);
+	blur->set_depth_draw_mode(BaseMaterial3D::DEPTH_DRAW_DISABLED);
+	blur->set_cull_mode(BaseMaterial3D::CULL_DISABLED);
+	MeshInstance3D *disc = add_mesh(troop_heli_, cylinder(HELI_ROTOR_R, HELI_ROTOR_R, 0.01f, blur, 32), Vector3(0, HELI_ROTOR_Y - 0.06f, 0));
+	disc->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+	troop_tail_rotor_ = memnew(Node3D);
+	troop_tail_rotor_->set_position(Vector3(-0.15f, 3.25f, 8.25f));
+	troop_heli_->add_child(troop_tail_rotor_);
+	add_built(troop_tail_rotor_, tail, m_model_);
+	for (int i = 0; i < HELI_DUST_RINGS; ++i) {
+		m_troop_dust_[i] = make_mat(hex(0xD9C79E, 0.0f), 1.0f);
+		m_troop_dust_[i]->set_transparency(BaseMaterial3D::TRANSPARENCY_ALPHA);
+		m_troop_dust_[i]->set_depth_draw_mode(BaseMaterial3D::DEPTH_DRAW_DISABLED);
+		m_troop_dust_[i]->set_cull_mode(BaseMaterial3D::CULL_DISABLED);
+		m_troop_dust_[i]->set_flag(BaseMaterial3D::FLAG_ALBEDO_FROM_VERTEX_COLOR, true);
+		troop_dust_[i] = add_mesh(content_, make_dust_ring_mesh(m_troop_dust_[i]), Vector3());
+		troop_dust_[i]->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+		troop_dust_[i]->set_visible(false);
+	}
+	troop_heli_->set_visible(false);
+	troop_spin_ = 0.0f;
+	troop_dust_t_ = 0.0f;
+}
+
+void DPWorld::update_troop_heli(float real_dt) {
+	if (!troop_heli_) {
+		return;
+	}
+	const dp::SupplyFlight &f = game_.troop_flight();
+	const bool show = f.phase > 0;
+	if (troop_heli_->is_visible() != show) {
+		troop_heli_->set_visible(show);
+	}
+	const float dust_k = show ? std::clamp(1.0f - f.alt / 14.0f, 0.0f, 1.0f) * (f.on_helipad ? 0.6f : 1.0f) : 0.0f;
+	for (int i = 0; i < HELI_DUST_RINGS; ++i) {
+		const bool d = dust_k > 0.01f;
+		if (troop_dust_[i]->is_visible() != d) {
+			troop_dust_[i]->set_visible(d);
+		}
+	}
+	if (!show) {
+		return;
+	}
+	const float base = ground(f.landing.x, f.landing.y) + (f.on_helipad ? BUNKER_HEIGHT : 0.0f);
+	const float pitch = f.phase == 2 ? 0.0f : std::clamp(f.alt / dp::SUPPLY_CRUISE_ALT, 0.0f, 1.0f) * 0.12f;
+	troop_heli_->set_position(Vector3(f.x, base + f.alt, f.y));
+	troop_heli_->set_rotation(Vector3(-pitch, f.yaw, 0));
+	const float sim = real_dt * static_cast<float>(time_scale_);
+	troop_spin_ = std::fmod(troop_spin_ + sim * 24.0f, 2.0f * dp::PI);
+	troop_rotor_->set_rotation(Vector3(0, troop_spin_, 0));
+	troop_tail_rotor_->set_rotation(Vector3(troop_spin_ * 1.7f, 0, 0));
+	const bool beacon = std::fmod(anim_time_ + 0.6f, 1.2f) < 0.15f; // out of step with the supply helicopter
+	if (troop_beacon_->is_visible() != beacon) {
+		troop_beacon_->set_visible(beacon);
+	}
+	if (dust_k > 0.01f) {
+		troop_dust_t_ += sim;
+		const Vector3 c(f.landing.x, base + 0.08f, f.landing.y);
+		const float size = f.on_helipad ? 0.6f : 1.0f;
+		for (int i = 0; i < HELI_DUST_RINGS; ++i) {
+			const float ph = std::fmod(troop_dust_t_ / 1.8f + static_cast<float>(i) / HELI_DUST_RINGS, 1.0f);
+			const float r = (2.8f + 7.5f * ph) * size;
+			troop_dust_[i]->set_position(c);
+			troop_dust_[i]->set_rotation(Vector3(0, troop_dust_t_ * 0.7f + i * 1.3f, 0));
+			troop_dust_[i]->set_scale(Vector3(r, 1.0f + 2.2f * ph, r));
+			Color col = m_troop_dust_[i]->get_albedo();
+			col.a = dust_k * 0.9f * std::min(1.0f, ph * 6.0f) * (1.0f - ph * ph);
+			m_troop_dust_[i]->set_albedo(col);
+		}
+	}
 }
 
 } // namespace godot

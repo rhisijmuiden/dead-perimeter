@@ -33,6 +33,38 @@ var _workers := {}  # job category -> people at work
 # Step 3c housing breakdown (get_state.housing).
 var _housing := {}  # "post"/"tent"/"barracks" -> row widgets
 var _housing_box: VBoxContainer
+# Step 3d: beds shared by survivors and soldiers.
+var _beds := {}
+
+
+## Bed occupancy: survivors, then soldiers, then free beds (and overflow in Flare), one segment
+## per bed so the count reads at a glance.
+class BedBar extends Control:
+	var survivors := 0
+	var soldiers := 0
+	var beds := 0
+
+	func _init() -> void:
+		custom_minimum_size = Vector2(0, 10)
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	func _draw() -> void:
+		var n := maxi(beds, survivors + soldiers)
+		if n <= 0:
+			return
+		var gap := 2.0 if n <= 40 else 0.0
+		var w := (size.x - gap * (n - 1)) / float(n)
+		for i in n:
+			var col: Color
+			if i < survivors:
+				col = T.TEXT
+			elif i < survivors + soldiers:
+				col = T.OK
+			else:
+				col = Color(T.TEXT_MUTED, 0.25)
+			if i >= beds:
+				col = T.DANGER  # more people than beds: they sleep outside
+			draw_rect(Rect2(i * (w + gap), 0, w, size.y), col)
 
 
 ## A job priority row that can be dragged onto another row.
@@ -80,7 +112,7 @@ func _ready() -> void:
 
 	# Headcount.
 	var stats := UIKit.hbox(0)
-	for s in [["survivors", "BASE_SURVIVORS"], ["beds", "BASE_HOUSING"], ["idle", "BASE_IDLE"]]:
+	for s in [["survivors", "BASE_SURVIVORS"], ["soldiers", "BASE_SOLDIERS"], ["beds", "BASE_HOUSING"], ["idle", "BASE_IDLE"]]:
 		var col := UIKit.vbox(2)
 		col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		col.add_child(UIKit.label(s[1], "HudCaption"))
@@ -88,6 +120,7 @@ func _ready() -> void:
 		col.add_child(val)
 		stats.add_child(col)
 		_stats[s[0]] = val
+		val.set_meta("col", col)
 	v.add_child(stats)
 
 	# Where the beds are (step 3c): post or bunker, tents, barracks.
@@ -108,6 +141,33 @@ func _ready() -> void:
 		_housing[h[0]] = {"row": row, "icon": ic, "name": name, "count": count, "beds": beds, "key": h[2]}
 	_housing_box = hv
 	v.add_child(hv)
+	# Who sleeps in them (step 3d): survivors and soldiers share every bed.
+	var bv := UIKit.vbox(5)
+	var bhead := UIKit.hbox(8)
+	bhead.add_child(UIKit.label("BASE_BEDS_SHARED", "HudCaption"))
+	bhead.add_child(UIKit.spacer())
+	var bused := UIKit.value_label("HudStrong")
+	bhead.add_child(bused)
+	bv.add_child(bhead)
+	var bbar := BedBar.new()
+	bv.add_child(bbar)
+	var legend := UIKit.hbox(14)
+	var lg := {}
+	for k in [["survivors", T.TEXT], ["soldiers", T.OK], ["free", Color(T.TEXT_MUTED, 0.45)]]:
+		var item := UIKit.hbox(5)
+		var sw := ColorRect.new()
+		sw.color = k[1]
+		sw.custom_minimum_size = Vector2(8, 8)
+		sw.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		sw.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		item.add_child(sw)
+		var l := UIKit.value_label("HudCaption")
+		item.add_child(l)
+		legend.add_child(item)
+		lg[k[0]] = l
+	bv.add_child(legend)
+	v.add_child(bv)
+	_beds = {"box": bv, "used": bused, "bar": bbar, "legend": lg}
 
 	v.add_child(HSeparator.new())
 
@@ -323,6 +383,7 @@ func refresh(s: Dictionary) -> void:
 	var housed: bool = int(s.get("survivors_max_housing", 0)) >= int(s.get("survivors", 0))
 	_stats.beds.add_theme_color_override(&"font_color", T.TEXT if housed else T.DANGER)
 	_refresh_housing(s)
+	_refresh_beds(s)
 
 	var m: float = s.get("morale", 0.0)
 	var col := morale_color(m)
@@ -369,6 +430,31 @@ func _refresh_housing(s: Dictionary) -> void:
 		var col := T.TEXT if n > 0 else T.TEXT_MUTED
 		h.name.add_theme_color_override(&"font_color", col)
 		h.beds.add_theme_color_override(&"font_color", col)
+
+
+## Step 3d: beds are shared by survivors and soldiers. Hidden on a core without soldiers.
+func _refresh_beds(s: Dictionary) -> void:
+	var has := s.has("soldiers")
+	_beds.box.visible = has
+	(_stats.soldiers.get_meta("col") as Control).visible = has
+	if not has:
+		return
+	var n := int(s.get("survivors", 0))
+	var so := int(s.get("soldiers", 0))
+	var beds := int(s.get("survivors_max_housing", 0))
+	_stats.soldiers.text = Settings.fmt_int(so)
+	_stats.beds.add_theme_color_override(&"font_color", T.TEXT if n + so <= beds else T.DANGER)
+	var bar: BedBar = _beds.bar
+	if bar.survivors != n or bar.soldiers != so or bar.beds != beds:
+		bar.survivors = n
+		bar.soldiers = so
+		bar.beds = beds
+		bar.queue_redraw()
+	_beds.used.text = tr("BASE_BEDS_USED").format({"n": Settings.fmt_int(n + so), "cap": Settings.fmt_int(beds)})
+	_beds.used.add_theme_color_override(&"font_color", T.DANGER if n + so > beds else T.TEXT)
+	_beds.legend.survivors.text = tr("BASE_BEDS_LEG_SURVIVORS").format({"n": Settings.fmt_int(n)})
+	_beds.legend.soldiers.text = tr("BASE_BEDS_LEG_SOLDIERS").format({"n": Settings.fmt_int(so)})
+	_beds.legend.free.text = tr("BASE_BEDS_LEG_FREE").format({"n": Settings.fmt_int(maxi(0, beds - n - so))})
 
 
 func _refresh_reasons(reasons: Array) -> void:

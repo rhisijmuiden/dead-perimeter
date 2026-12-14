@@ -15,10 +15,11 @@ const RateArrow := preload("res://ui/rate_arrow.gd")
 const BasePanel := preload("res://ui/base_panel.gd")
 const PowerPanel := preload("res://ui/power_panel.gd")
 const ResearchPanel := preload("res://ui/research_panel.gd")
+const CommandPanel := preload("res://ui/command_panel.gd")
 const Catalog := preload("res://scripts/build_catalog.gd")
 
 ## Power draw of consumer kinds, for the tile caption (contract values).
-const POWER_USE := {"water_pump": 3, "barracks": 2}
+const POWER_USE := {"water_pump": 3, "barracks": 2, "ciws": 8}
 const LOW_FUEL := 60.0
 const LOW_AMMO := 400
 const TILE_W := 124
@@ -75,6 +76,12 @@ var _supply_alert: Control  # live "Lands in N s" alert, counted down from suppl
 var _supply_alert_s := -1
 var _loop_sig := ""         # whole-wall preview cache key
 var _loop := {}             # {cells: Array[Vector2i], n, cost, full}
+# Step 3d.
+var _command: PanelContainer
+var _points_hover := ""      # "rp" / "cp" half of the top-bar points cell under the mouse
+var _troop_alert: Control    # live "Lands in N s" requisition alert
+var _base_selecting := false  # true while the base panel's "show" selects a cell (keeps it open)
+var _troop_alert_s := -1
 
 
 func _ready() -> void:
@@ -89,6 +96,7 @@ func _ready() -> void:
 	_build_power_panel()
 	_build_base_panel()
 	_build_research_panel()
+	_build_command_panel()
 	_build_cursor_tip()
 	_build_toast()
 	_build_points_toast()
@@ -105,7 +113,8 @@ func setup(p_world: Node, p_build: Node, p_rig: Node3D) -> void:
 	for sig in ["day_started", "night_started", "wall_breached", "structure_destroyed", "out_of_ammo", "out_of_fuel",
 			"survivor_arrived", "survivor_left", "survivor_died", "shortage",
 			"research_started", "research_completed", "points_earned", "researcher_promoted",
-			"hq_completed", "supply_inbound", "supply_delivered"]:
+			"hq_completed", "supply_inbound", "supply_delivered",
+			"requisition_inbound", "squad_arrived", "soldier_lost", "turret_alert", "squad_promoted"]:
 		if world.has_signal(sig):
 			world.connect(sig, Callable(self, "_on_" + sig))
 	build.tool_changed.connect(_on_tool_changed)
@@ -114,8 +123,11 @@ func setup(p_world: Node, p_build: Node, p_rig: Node3D) -> void:
 	build.action_result.connect(_on_action_result)
 	build.category_changed.connect(_on_category_changed)
 	build.tier_changed.connect(func(_t: int) -> void: _refresh_tier_row())
+	build.squad_selected.connect(_on_squad_selected)
 	_base.world = world
 	_research.world = world
+	_command.world = world
+	_command.build = build
 	_power.world = world
 	_power.rig = rig
 	_on_category_changed(build.category)
@@ -133,6 +145,8 @@ func reset() -> void:
 	build.wall_tier = -1
 	_tree = []
 	close_research_panel()
+	close_command_panel()
+	_troop_alert = null
 
 
 # =============================================================================
@@ -234,16 +248,36 @@ func _res_cell(row: HBoxContainer, icon_name: String, caption_key: String, with_
 	return {"icon": ic, "value": val, "small": small, "arrow": arrow, "wrap": m, "sep": sep}
 
 
-## Research cell (step 3b): RP and CP side by side, and the button that opens the research
-## panel (T). RP leads in Sodium because it is what the player spends here.
+## Research cell (step 3b): RP and CP side by side. RP leads in Sodium because it is what the
+## player spends in the research panel (T). Step 3d: the cell is split in two click targets
+## without getting wider (the bar must fit 1920 px in Dutch): the RP half opens research, the
+## CP half opens the command panel (C). Each half has its own hover and "open" highlight.
 func _build_points_cell(row: HBoxContainer) -> void:
 	var b := Button.new()
 	b.theme_type_variation = "ButtonRow"
 	b.focus_mode = Control.FOCUS_NONE
-	b.toggle_mode = true
 	b.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
 	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	b.toggled.connect(func(_on: bool) -> void: toggle_research_panel())
+	# The halves draw their own hover / open state; the button itself stays flat.
+	var flat: StyleBox = get_theme_stylebox(&"normal", "ButtonRow")
+	for st in ["hover", "pressed", "hover_pressed"]:
+		b.add_theme_stylebox_override(st, flat)
+	b.pressed.connect(_on_points_pressed)
+	b.gui_input.connect(func(e: InputEvent) -> void:
+		if e is InputEventMouseMotion:
+			_set_points_hover(_points_half((e as InputEventMouseMotion).position.x)))
+	b.mouse_exited.connect(func() -> void: _set_points_hover(""))
+	var hls := {}
+	for k in ["rp", "cp"]:
+		var hl := Panel.new()
+		hl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var hsb := StyleBoxFlat.new()
+		hsb.bg_color = T.SURFACE_HOVER
+		hsb.border_color = T.ACCENT
+		hl.add_theme_stylebox_override(&"panel", hsb)
+		hl.visible = false
+		b.add_child(hl)
+		hls[k] = hl
 	var cell := UIKit.hbox(10)
 	cell.add_child(UIKit.icon("research", 22, T.ACCENT))
 	var col := UIKit.vbox(3)
@@ -262,7 +296,8 @@ func _build_points_cell(row: HBoxContainer) -> void:
 	cp_u.size_flags_vertical = Control.SIZE_SHRINK_END
 	vrow.add_child(rp)
 	vrow.add_child(UIKit.margin(rp_u, 2, 0, 0, 3))
-	vrow.add_child(UIKit.margin(UIKit.icon("command", 14, T.TEXT_MUTED), 10, 0, 2, 0))
+	var cp_part := UIKit.margin(UIKit.icon("command", 14, T.TEXT_MUTED), 10, 0, 2, 0)
+	vrow.add_child(cp_part)
 	vrow.add_child(cp)
 	vrow.add_child(UIKit.margin(cp_u, 2, 0, 0, 3))
 	col.add_child(vrow)
@@ -274,9 +309,74 @@ func _build_points_cell(row: HBoxContainer) -> void:
 	row.add_child(b)
 	var sep := VSeparator.new()
 	row.add_child(sep)
-	_points = {"button": b, "cell": m, "rp": rp, "rp_u": rp_u, "cp": cp, "cp_u": cp_u, "sep": sep}
+	_points = {"button": b, "cell": m, "rp": rp, "rp_u": rp_u, "cp": cp, "cp_u": cp_u, "sep": sep,
+			"cp_part": cp_part, "hl": hls}
 	rp_u.text = tr("UNIT_RP")
 	cp_u.text = tr("UNIT_CP")
+	b.resized.connect(_layout_points_hl)
+
+
+## X (button-local) where the CP half starts: the middle of the gap before the CP icon.
+func _points_split() -> float:
+	var b: Control = _points.button
+	var part: Control = _points.cp_part
+	return part.global_position.x + 5.0 - b.global_position.x
+
+
+func _points_half(x: float) -> String:
+	if not world or not world.has_method("get_requisitions"):
+		return "rp"  # no command panel on this core: the whole cell opens research
+	return "cp" if x >= _points_split() else "rp"
+
+
+func _set_points_hover(half: String) -> void:
+	_points_hover = half
+	var b: Button = _points.button
+	b.tooltip_text = _points_tip(half)
+	_layout_points_hl()
+
+
+func _on_points_pressed() -> void:
+	var half := _points_half((_points.button as Control).get_local_mouse_position().x)
+	if half == "cp":
+		toggle_command_panel()
+	else:
+		toggle_research_panel()
+
+
+## Positions the two highlight plates and shows the hovered half and the half whose panel is
+## open (with a Sodium underline, like an open tab).
+func _layout_points_hl() -> void:
+	if _points.is_empty():
+		return
+	var b: Control = _points.button
+	var split := clampf(_points_split(), 0.0, b.size.x)
+	var open := {"rp": _research != null and _research.visible, "cp": _command != null and _command.visible}
+	for k in ["rp", "cp"]:
+		var hl: Panel = _points.hl[k]
+		hl.position = Vector2(0.0 if k == "rp" else split, 0.0)
+		hl.size = Vector2(split if k == "rp" else b.size.x - split, b.size.y)
+		hl.visible = _points_hover == k or open[k]
+		var hsb: StyleBoxFlat = hl.get_theme_stylebox(&"panel")
+		hsb.border_width_bottom = 2 if open[k] else 0
+		hsb.bg_color = T.SURFACE_HOVER if (_points_hover == k or open[k]) else Color.TRANSPARENT
+
+
+func _points_tip(half: String) -> String:
+	var s := state
+	if half == "cp":
+		return tr("TIP_POINTS_CP").format({"cp": Settings.fmt_int(floori(float(s.get("cp", 0.0)))),
+				"n": Settings.fmt_int(int(s.get("squads", 0)))})
+	var tip := tr("TIP_POINTS").format({"rp": Settings.fmt_int(floori(float(s.get("rp", 0.0)))),
+			"cp": Settings.fmt_int(floori(float(s.get("cp", 0.0))))})
+	var active: Array = s.get("research", [])
+	if not active.is_empty():
+		var a: Dictionary = active[0]
+		tip += "\n" + tr("TIP_POINTS_ACTIVE").format({"name": tr(Catalog.research_name_key(str(a.get("id", "")))),
+				"p": roundi(float(a.get("progress", 0.0)) * 100.0)})
+	elif bool(s.get("research_waiting_rp", false)):
+		tip += "\n" + tr("RESEARCH_STATE_WAITING")
+	return tip
 
 
 func _build_clock(row: HBoxContainer) -> void:
@@ -719,6 +819,70 @@ func _build_selection_panel() -> void:
 	wall.add_child(loop_note)
 	v.add_child(wall)
 
+	# Turrets (step 3d): "Make automatic" on an MG tower, fire modes for automatic turrets and the
+	# CIWS, barrel heat and spin for the CIWS.
+	var turret := UIKit.vbox(8)
+	var auto_btn := UIKit.button("", "ButtonPrimary", "auto_turret")
+	auto_btn.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+	auto_btn.focus_mode = Control.FOCUS_NONE
+	auto_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	auto_btn.pressed.connect(_on_make_automatic)
+	turret.add_child(auto_btn)
+	var auto_note := UIKit.value_label("HudCaption")
+	auto_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	turret.add_child(auto_note)
+	var modes := UIKit.vbox(6)
+	var mhead := UIKit.hbox(8)
+	mhead.add_child(UIKit.label("SEL_FIRE_MODE", "HudCaption"))
+	modes.add_child(mhead)
+	var mgrid := GridContainer.new()
+	mgrid.columns = 2
+	mgrid.add_theme_constant_override(&"h_separation", 6)
+	mgrid.add_theme_constant_override(&"v_separation", 6)
+	var mgroup := ButtonGroup.new()
+	mgroup.allow_unpress = false
+	var mode_btns := {}
+	for mode in Catalog.TURRET_MODES:
+		var mb := UIKit.button("", "ButtonSeg")
+		mb.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+		mb.toggle_mode = true
+		mb.button_group = mgroup
+		mb.focus_mode = Control.FOCUS_NONE
+		mb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		mb.custom_minimum_size = Vector2(0, 34)
+		mb.alignment = HORIZONTAL_ALIGNMENT_CENTER
+		mb.pressed.connect(_on_turret_mode.bind(mode))
+		mgrid.add_child(mb)
+		mode_btns[mode] = mb
+	modes.add_child(mgrid)
+	var mode_desc := UIKit.value_label("HudCaption")
+	mode_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	modes.add_child(mode_desc)
+	turret.add_child(modes)
+	var gauges := UIKit.vbox(6)
+	var gauge := {}
+	for g in [["heat", "heat", "SEL_HEAT"], ["spin", "rotate", "SEL_SPIN"]]:
+		var gr := UIKit.hbox(8)
+		gr.add_child(UIKit.icon(g[1], 14))
+		gr.add_child(UIKit.label(g[2], "HudCaption"))
+		gr.add_child(UIKit.spacer())
+		var gv := UIKit.value_label("HudValueSmall", T.TEXT)
+		gr.add_child(gv)
+		gauges.add_child(gr)
+		var gb := ProgressBar.new()
+		gb.theme_type_variation = "BarAccent" if g[0] == "heat" else "BarInfo"
+		gb.show_percentage = false
+		gb.max_value = 1.0
+		gb.custom_minimum_size = Vector2(0, 6)
+		gb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		gauges.add_child(gb)
+		gauge[g[0]] = {"value": gv, "bar": gb}
+	var overheat := UIKit.label("SEL_OVERHEATED", "HudLabel", T.DANGER)
+	overheat.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	gauges.add_child(overheat)
+	turret.add_child(gauges)
+	v.add_child(turret)
+
 	var note := UIKit.value_label("BodyMuted")
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	v.add_child(note)
@@ -757,7 +921,9 @@ func _build_selection_panel() -> void:
 			"loop_btn": loop_btn, "loop_tag": loop_tag, "loop_tag_l": loop_tag_l, "loop_note": loop_note,
 			"beds_row": beds_row, "beds": beds,
 			"hq": hq, "hq_prog": hq_prog, "hq_prog_lbl": hq_prog_lbl, "hq_prog_pct": hq_prog_pct, "hq_bar": hq_bar,
-			"hq_eta": hq_eta, "hq_btn": hq_btn, "hq_note": hq_note}
+			"hq_eta": hq_eta, "hq_btn": hq_btn, "hq_note": hq_note,
+			"turret": turret, "auto_btn": auto_btn, "auto_note": auto_note, "modes": modes, "mode_btns": mode_btns,
+			"mode_desc": mode_desc, "gauges": gauges, "gauge": gauge, "overheat": overheat}
 
 
 # =============================================================================
@@ -1115,7 +1281,9 @@ func _build_base_panel() -> void:
 	_base.closed.connect(close_base_panel)
 	_base.focus_cell.connect(func(cell: Vector2i) -> void:
 		_focus_cell(cell)
-		build.select(cell))
+		_base_selecting = true
+		build.select(cell)
+		_base_selecting = false)
 	add_child(_base)
 
 
@@ -1142,12 +1310,12 @@ func toggle_research_panel(keyboard := false) -> void:
 func open_research_panel(keyboard := false, node := "") -> void:
 	if world == null or not world.has_method("get_research_tree"):
 		show_toast(tr("RESEARCH_UNAVAILABLE"), T.TEXT_MUTED)
-		_points.button.set_pressed_no_signal(false)
 		return
 	close_base_panel()
+	close_command_panel()
 	build.set_tool("")
 	_research.visible = true
-	_points.button.set_pressed_no_signal(true)
+	_layout_points_hl()
 	_research.refresh(world.call("get_state"))
 	if node != "":
 		_research.show_node(node)
@@ -1163,8 +1331,7 @@ func close_research_panel() -> bool:
 	if owner and _research.is_ancestor_of(owner):
 		owner.release_focus()
 	_research.visible = false
-	if not _points.is_empty():
-		_points.button.set_pressed_no_signal(false)
+	_layout_points_hl()
 	return true
 
 
@@ -1177,6 +1344,7 @@ func toggle_base_panel(keyboard := false) -> void:
 
 func open_base_panel(keyboard := false) -> void:
 	close_research_panel()
+	close_command_panel()
 	_base.visible = true
 	_base_btn.set_pressed_no_signal(true)
 	_alerts.position.x = 24 + 420 + 16
@@ -1200,10 +1368,82 @@ func close_base_panel() -> bool:
 	return true
 
 
+## Step 3d: command panel (C, or the CP half of the points cell), left side like the base panel.
+func _build_command_panel() -> void:
+	_command = CommandPanel.new()
+	_command.set_anchors_preset(Control.PRESET_LEFT_WIDE)
+	_command.offset_left = 24
+	_command.offset_right = 24 + 440
+	_command.offset_top = 84
+	_command.offset_bottom = -24
+	_command.visible = false
+	_command.closed.connect(close_command_panel)
+	_command.open_research.connect(func(node: String) -> void: open_research_panel(false, node))
+	_command.focus_point.connect(func(pos: Vector3) -> void:
+		if rig:
+			rig.focus_on(pos))
+	add_child(_command)
+
+
+func toggle_command_panel(keyboard := false) -> void:
+	if _command.visible:
+		close_command_panel()
+	else:
+		open_command_panel(keyboard)
+
+
+func open_command_panel(keyboard := false) -> void:
+	if world == null or not world.has_method("get_requisitions"):
+		show_toast(tr("CMD_UNAVAILABLE"), T.TEXT_MUTED)
+		return
+	close_research_panel()
+	close_base_panel()
+	if build.tool != "" and not (build.tool in Catalog.SQUAD_TOOLS):
+		build.set_tool("")
+	# The selection panel would hide under this one with its range ring still drawn: drop it.
+	if build.selected.x >= 0:
+		build.select(Vector2i(-1, -1))
+	_command.visible = true
+	_alerts.position.x = 24 + 440 + 16
+	_sel.panel.visible = false
+	_command.refresh(world.call("get_state"))
+	_layout_points_hl()
+	if keyboard:
+		_command.focus_first()
+
+
+## Returns true when the panel was open (Esc consumed). Closing it drops the squad selection
+## (the order tools live in the panel).
+func close_command_panel() -> bool:
+	if _command == null or not _command.visible:
+		return false
+	var owner := get_viewport().gui_get_focus_owner()
+	if owner and _command.is_ancestor_of(owner):
+		owner.release_focus()
+	_command.visible = false
+	_alerts.position.x = 24
+	_sel.panel.visible = _sel.cell.x >= 0
+	if build and build.selected_squad >= 0:
+		build.select_squad(-1)
+	_layout_points_hl()
+	return true
+
+
+## Clicking a soldier in the world selects its squad: open the panel on it.
+func _on_squad_selected(id: int) -> void:
+	if id >= 0 and not _command.visible:
+		open_command_panel()
+	elif _command.visible:
+		_command.refresh(state)
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if build == null or build.hud_blocking:
 		return
-	if event.is_action_pressed("toggle_base_panel"):
+	if event.is_action_pressed("toggle_command_panel"):
+		toggle_command_panel(true)
+		get_viewport().set_input_as_handled()
+	elif event.is_action_pressed("toggle_base_panel"):
 		toggle_base_panel(true)
 		get_viewport().set_input_as_handled()
 	elif event.is_action_pressed("toggle_research_panel"):
@@ -1329,6 +1569,9 @@ func _on_poll() -> void:
 		_base.refresh(state)
 	if _research.visible:
 		_research.refresh(state)
+	if _command.visible:
+		_command.refresh(state)
+	_refresh_troop_alert(state.get("troop_flight", null))
 	_refresh_tier_row()
 
 
@@ -1363,16 +1606,7 @@ func _refresh_points(s: Dictionary) -> void:
 	_points.cp_u.text = tr("UNIT_CP")
 	# The button holds the cell as a child: size it to the content.
 	_points.button.custom_minimum_size.x = (_points.cell as Control).get_combined_minimum_size().x
-	var active: Array = s.get("research", [])
-	var tip := tr("TIP_POINTS").format({"rp": Settings.fmt_int(floori(float(s.get("rp", 0.0)))),
-			"cp": Settings.fmt_int(floori(float(s.get("cp", 0.0))))})
-	if not active.is_empty():
-		var a: Dictionary = active[0]
-		tip += "\n" + tr("TIP_POINTS_ACTIVE").format({"name": tr(Catalog.research_name_key(str(a.get("id", "")))),
-				"p": roundi(float(a.get("progress", 0.0)) * 100.0)})
-	elif bool(s.get("research_waiting_rp", false)):
-		tip += "\n" + tr("RESEARCH_STATE_WAITING")
-	_points.button.tooltip_text = tip
+	_points.button.tooltip_text = _points_tip(_points_hover)
 	_points.rp.add_theme_color_override(&"font_color", T.DANGER if bool(s.get("research_waiting_rp", false)) else T.TEXT)
 
 
@@ -1434,10 +1668,17 @@ func _refresh_economy(s: Dictionary) -> void:
 	var n: int = s.get("survivors", 0)
 	var beds: int = s.get("survivors_max_housing", 0)
 	var idle: int = s.get("idle", 0)
-	_set_res(_res.survivors, Settings.fmt_int(n), "/" + Settings.fmt_int(beds), false)
-	_res.survivors.small.add_theme_color_override(&"font_color", T.DANGER if n > beds else T.TEXT_MUTED)
+	# Step 3d: soldiers sleep in the same beds, so the figure after the slash is what is left for
+	# survivors (all beds minus soldiers).
+	var soldiers: int = s.get("soldiers", 0)
+	var left := beds - soldiers
+	_set_res(_res.survivors, Settings.fmt_int(n), "/" + Settings.fmt_int(maxi(0, left)), false)
+	_res.survivors.small.add_theme_color_override(&"font_color", T.DANGER if n > left else T.TEXT_MUTED)
 	_res.survivors.wrap.tooltip_text = tr("TIP_SURVIVORS").format({
 		"n": Settings.fmt_int(n), "cap": Settings.fmt_int(beds), "idle": Settings.fmt_int(idle)})
+	if s.has("soldiers"):
+		_res.survivors.wrap.tooltip_text = tr("TIP_SURVIVORS_SOLDIERS").format({"n": Settings.fmt_int(n),
+				"s": Settings.fmt_int(soldiers), "cap": Settings.fmt_int(beds), "idle": Settings.fmt_int(idle)})
 	var m: float = s.get("morale", 0.0)
 	var mc := BasePanel.morale_color(m)
 	_set_res(_res.morale, Settings.fmt_int(roundi(m)), " " + tr(BasePanel.morale_key(m)), m < 30.0)
@@ -1542,6 +1783,8 @@ func _noise_icon(kind: String) -> String:
 		"gate": return "gate"
 		"windmill": return "windmill"
 		"helicopter": return "helicopter"
+		"rifles": return "squad"
+		"ciws": return "ciws"
 	return "noise"
 
 
@@ -1621,6 +1864,9 @@ func _on_preview_changed(info: Dictionary) -> void:
 		_tip.visible = false
 		return
 	var tool := str(info.get("tool", ""))
+	if tool in Catalog.SQUAD_TOOLS:
+		_squad_tip(tool, info)
+		return
 	var name_key: String = "TOOL_DEMOLISH" if tool == "demolish" else Catalog.name_key(tool)
 	var tier: int = info.get("tier", 0)
 	_tip_labels.tier_row.visible = tool in Catalog.LINE_TOOLS and tier > 0
@@ -1656,7 +1902,32 @@ func _on_preview_changed(info: Dictionary) -> void:
 		_tip_labels.reason.visible = false
 	# Gates follow the wall they sit on, so R does nothing there: no rotate hint.
 	_tip_labels.keys.visible = tool in ["mg_nest", "generator"] or Catalog.is_multi(tool) or tool in Catalog.LINE_TOOLS
+	_tip_labels.count.add_theme_color_override(&"font_color", T.TEXT_MUTED)
 	_tip_labels.key_lbl.text = tr("HUD_TIER_CYCLE" if tool in Catalog.LINE_TOOLS else "HUD_TIP_ROTATE")
+	_tip.visible = true
+	_tip.reset_size()
+	_place_tip()
+
+
+## Cursor tip for the squad order tools (step 3d): the squad, how many walkway cells the line
+## covers (and how many it skips), or why the order cannot be given here.
+func _squad_tip(tool: String, info: Dictionary) -> void:
+	var sq: Dictionary = info.get("squad", {})
+	_tip_labels.tier_row.visible = false
+	_tip_labels.cost_row.visible = false
+	_tip_labels.keys.visible = false
+	_tip_labels.name.text = tr("TIP_ORDER_" + tool.to_upper()).format({"name": Catalog.squad_name(sq)})
+	var n: int = info.get("count", 0)
+	var bad: int = info.get("bad", 0)
+	if tool == "man_wall" and n > 0:
+		_tip_labels.count.text = tr("TIP_WALKWAY_CELLS").format({"n": n}) if bad == 0 \
+				else tr("TIP_WALKWAY_CELLS_SKIP").format({"n": n, "skip": bad})
+		_tip_labels.count.add_theme_color_override(&"font_color", T.ACCENT)
+	else:
+		_tip_labels.count.text = ""
+	var reason := str(info.get("reason", ""))
+	_tip_labels.reason.visible = not info.get("valid", false) and reason != ""
+	_tip_labels.reason.text = tr(reason)
 	_tip.visible = true
 	_tip.reset_size()
 	_place_tip()
@@ -1714,6 +1985,8 @@ func _on_action_result(r: Dictionary) -> void:
 	if r.get("ok", false):
 		if key == "TOAST_BUILT" or key == "TOAST_HQ_ORDERED":
 			show_toast(tr(key).format({"n": Settings.fmt_int(int(r.get("cost", 0)))}), T.OK)
+		elif key in ["TOAST_ORDER_MAN_WALL", "TOAST_ORDER_GUARD"]:
+			show_toast(tr(key).format({"name": Catalog.squad_name(r.get("squad", {})), "n": int(r.get("n", 0))}), T.OK)
 		elif key == "TOAST_UPGRADE_ORDERED":
 			var t: int = r.get("tier", -1)
 			show_toast(tr(key).format({"n": int(r.get("n", 0)), "tier": t if t > 0 else build.effective_tier(),
@@ -1733,7 +2006,14 @@ func _on_action_result(r: Dictionary) -> void:
 func _on_selection_changed(cell: Vector2i, info: Dictionary) -> void:
 	_sel.cell = cell
 	_sel.info = info
-	_sel.panel.visible = cell.x >= 0 and not _base.visible
+	# The command panel sits over the selection panel (both left), so selecting a structure
+	# while it is open would show the range ring with no panel: close it (playtest 3d).
+	# The base panel stays open when it did the selecting itself (its "show" buttons).
+	if cell.x >= 0:
+		close_command_panel()
+		if not _base_selecting:
+			close_base_panel()
+	_sel.panel.visible = cell.x >= 0 and not _base.visible and not _command.visible
 	_refresh_selection()
 
 
@@ -1751,7 +2031,7 @@ func _refresh_selection() -> void:
 	_sel.name.text = tr(Catalog.name_key(kind))
 	_sel.grid.text = tr("SEL_GRID").format({"x": cell.x, "y": cell.y})
 	var powered: bool = info.get("powered", false)
-	var needs_power := kind in ["mg_nest", "gate", "pole", "water_pump", "barracks"]
+	var needs_power := kind in ["mg_nest", "gate", "pole", "water_pump", "barracks", "ciws"]
 	if kind == "gate":
 		var open: bool = build.is_gate_open(cell, info)
 		_sel.status.text = tr("SEL_OPEN" if open else "SEL_CLOSED")
@@ -1778,7 +2058,8 @@ func _refresh_selection() -> void:
 	if info.has("housing"):
 		_sel.beds.text = tr("SEL_BEDS_VALUE").format({"n": Settings.fmt_int(int(info.housing))})
 	var unmanned := _refresh_jobs(kind, info)
-	if unmanned and kind == "mg_nest":
+	_refresh_turret_selection(kind, info)
+	if unmanned and kind == "mg_nest" and not bool(info.get("automatic", false)):
 		_sel.status.text = tr("SEL_NO_GUNNER")
 		_sel.status.add_theme_color_override(&"font_color", T.DANGER)
 		_sel.note.text = tr("SEL_NO_GUNNER_NOTE")
@@ -1792,6 +2073,117 @@ func _refresh_selection() -> void:
 	_sel.rotate.text = tr("SEL_ROTATE") + "   R"
 	_sel.demolish.visible = kind != "command_post"
 	_sel.demolish.text = tr("SEL_DEMOLISH")
+
+
+## MG tower / CIWS (step 3d). A manned MG tower offers "Make automatic" (locked until
+## auto_turret is researched, then 60 materials); an automatic turret and the CIWS get the four
+## fire modes; the CIWS shows barrel heat and spin.
+func _refresh_turret_selection(kind: String, info: Dictionary) -> void:
+	var is_ciws := kind == "ciws"
+	var is_mg := kind == "mg_nest" and world.has_method("upgrade_turret")
+	_sel.turret.visible = is_ciws or is_mg
+	if not _sel.turret.visible:
+		return
+	var automatic := bool(info.get("automatic", false))
+	var powered := bool(info.get("powered", false))
+	_sel.auto_btn.visible = is_mg and not automatic
+	_sel.auto_note.visible = is_mg and not automatic
+	_sel.modes.visible = is_ciws or automatic
+	_sel.gauges.visible = is_ciws
+	if is_mg and not automatic:
+		var btn: Button = _sel.auto_btn
+		var node := _node("auto_turret")
+		var researched := node.is_empty() or str(node.get("state", "")) == "done"
+		var mats: int = state.get("materials", 0)
+		var cost := Catalog.TURRET_UPGRADE_COST
+		var why := ""
+		if world.has_method("can_upgrade_turret"):
+			var cu: Dictionary = world.call("can_upgrade_turret", _sel.cell)
+			cost = int(cu.get("cost", cost))
+			why = str(cu.get("reason", ""))
+			researched = why != "ERR_NOT_RESEARCHED"
+		var note: Label = _sel.auto_note
+		btn.text = tr("SEL_MAKE_AUTOMATIC")
+		if not researched:
+			btn.theme_type_variation = "Button"
+			btn.icon = UIKit.icon_texture("lock")
+			btn.disabled = false
+			btn.tooltip_text = tr("SEL_AUTO_LOCKED_TIP")
+			note.text = tr("SEL_AUTO_NEEDS").format({"name": tr(Catalog.research_name_key("auto_turret")),
+					"rp": Settings.fmt_int(int(node.get("cost", 40)))})
+			note.add_theme_color_override(&"font_color", T.TEXT_MUTED)
+		else:
+			btn.theme_type_variation = "ButtonPrimary"
+			btn.icon = UIKit.icon_texture("auto_turret")
+			btn.tooltip_text = ""
+			var short := cost - mats
+			btn.disabled = short > 0 or (why != "" and why != "ERR_NO_MATERIALS")
+			note.text = tr("SEL_AUTO_FACTS_SHORT" if short > 0 else "SEL_AUTO_FACTS").format({
+					"cost": Settings.fmt_int(cost), "kw": Catalog.TURRET_POWER_KW,
+					"short": Settings.fmt_int(maxi(0, short))})
+			if why != "" and why != "ERR_NO_MATERIALS":
+				note.text = tr(why)
+			note.add_theme_color_override(&"font_color", T.DANGER if btn.disabled else T.TEXT_MUTED)
+		return
+	if automatic and not is_ciws:
+		_sel.name.text = tr("STRUCT_AUTO_TURRET")
+		_sel.art.texture = UIKit.icon_texture("auto_turret", true)
+		_sel.note.text = tr("SEL_NOTE_AUTO_TURRET")
+	var mode := str(info.get("mode", "auto"))
+	for m in _sel.mode_btns:
+		var mb: Button = _sel.mode_btns[m]
+		mb.text = tr("MODE_" + m.to_upper())
+		mb.set_pressed_no_signal(m == mode)
+		mb.tooltip_text = tr("MODE_" + m.to_upper() + "_DESC")
+	_sel.mode_desc.text = tr("MODE_" + mode.to_upper() + "_DESC")
+	_sel.mode_desc.add_theme_color_override(&"font_color", T.DANGER if mode == "hold" else T.TEXT_MUTED)
+	# Unpowered automatic turrets and CIWS do not fire: say so where the status sits.
+	if not powered:
+		_sel.status.text = tr("SEL_UNPOWERED_NO_FIRE")
+		_sel.status.add_theme_color_override(&"font_color", T.DANGER)
+	elif mode == "hold":
+		_sel.status.text = tr("SEL_HOLDING_FIRE")
+		_sel.status.add_theme_color_override(&"font_color", T.ACCENT)
+	elif bool(info.get("alerted", false)):
+		_sel.status.text = tr("SEL_ALERTED")
+		_sel.status.add_theme_color_override(&"font_color", T.DANGER)
+	if is_ciws:
+		var heat := clampf(float(info.get("heat", 0.0)), 0.0, 1.0)
+		var spin := clampf(float(info.get("spin", 0.0)), 0.0, 1.0)
+		var g: Dictionary = _sel.gauge
+		g.heat.bar.value = heat
+		g.heat.bar.theme_type_variation = "BarDanger" if heat >= 0.8 else "BarAccent"
+		g.heat.value.text = "%d%%" % roundi(heat * 100.0)
+		g.heat.value.add_theme_color_override(&"font_color", T.DANGER if heat >= 0.8 else T.TEXT)
+		g.spin.bar.value = spin
+		g.spin.value.text = tr("SEL_SPIN_READY") if spin >= 0.99 else "%d%%" % roundi(spin * 100.0)
+		g.spin.value.add_theme_color_override(&"font_color", T.INFO if spin >= 0.99 else T.TEXT)
+		_sel.overheat.visible = bool(info.get("overheated", heat >= 0.99))
+
+
+func _on_make_automatic() -> void:
+	var cell: Vector2i = _sel.cell
+	var node := _node("auto_turret")
+	if not node.is_empty() and str(node.get("state", "")) != "done":
+		open_research_panel(false, "auto_turret")
+		return
+	var why := "ERR_NO_MATERIALS"
+	if world.has_method("can_upgrade_turret"):
+		var cu: Dictionary = world.call("can_upgrade_turret", cell)
+		why = str(cu.get("reason", "")) if str(cu.get("reason", "")) != "" else why
+	if cell.x >= 0 and world.call("upgrade_turret", cell):
+		show_toast(tr("TOAST_TURRET_AUTO").format({"n": Settings.fmt_int(Catalog.TURRET_UPGRADE_COST)}), T.OK)
+	else:
+		show_toast(tr(why), T.DANGER)
+	_on_poll()
+
+
+func _on_turret_mode(mode: String) -> void:
+	var cell: Vector2i = _sel.cell
+	if cell.x >= 0 and world.has_method("set_turret_mode"):
+		world.call("set_turret_mode", cell, mode)
+		show_toast(tr("TOAST_TURRET_MODE").format({"mode": tr("MODE_" + mode.to_upper())}))
+	_refresh_selection()
 
 
 ## Command post → HQ bunker (step 3c). Stage 0: the upgrade button (locked until hq_bunker is
@@ -2260,12 +2652,25 @@ func _on_hq_completed() -> void:
 ## The body counts down from supply.eta_s on every poll (_refresh_supply_alert) and the alert goes
 ## once the helicopter is down (phase "landed"), so it never says "Lands in 17 s" after delivery.
 func _on_supply_inbound(eta_seconds: float) -> void:
-	_alerts.dismiss(_supply_alert)
+	_dismiss_live_alert(_supply_alert)
+	_supply_alert = null
 	_supply_alert_s = maxi(1, roundi(eta_seconds))
 	# Long ttl: the countdown dismisses it; the ttl only guards against a missed phase change.
 	_supply_alert = _alerts.push("intel", "helicopter", ["ALERT_SUPPLY_INBOUND_TITLE"],
 			["ALERT_SUPPLY_INBOUND_BODY", {"s": _supply_alert_s}],
 			[["ALERT_NOISE"], ["+{n}", {"n": 40}]], [], 300.0)
+
+
+## Dismisses a live (countdown) alert only if its plate still exists. The feed frees plates on
+## its own (ttl, pushed off the stack by newer alerts), and passing a freed plate to the typed
+## AlertFeed.dismiss() is a script error that aborts the caller before the new alert is pushed.
+## Untyped on purpose: a typed Control parameter rejects a freed instance at the call.
+func _dismiss_live_alert(plate: Variant) -> void:
+	if not is_instance_valid(plate):
+		return
+	if (plate as Control).is_queued_for_deletion():
+		return
+	_alerts.dismiss(plate)
 
 
 func _refresh_supply_alert(sup: Variant) -> void:
@@ -2277,7 +2682,7 @@ func _refresh_supply_alert(sup: Variant) -> void:
 	var phase := str(sup.get("phase", "")) if sup is Dictionary else ""
 	var waiting: bool = sup is Dictionary and bool(sup.get("inbound", false)) and (phase == "idle" or phase == "inbound")
 	if not waiting:
-		_alerts.dismiss(_supply_alert)
+		_dismiss_live_alert(_supply_alert)
 		_supply_alert = null
 		return
 	var n := maxi(1, ceili(float(sup.get("eta_s", 0.0))))
@@ -2307,6 +2712,96 @@ func _on_supply_delivered(food: float, ammo: int, fuel: float) -> void:
 		var list := ["ALERT_SUPPLY_LIST_%d" % parts.size(), list_args]
 		body = ["ALERT_SUPPLY_DONE_BODY_FULL" if full else "ALERT_SUPPLY_DONE_BODY", {"list": list}]
 	_alerts.push("info", "helicopter", ["ALERT_SUPPLY_DONE_TITLE"], body, [], [], 10.0)
+
+
+## Step 3d: a requisition is on its way. Loud like the supply flight, so "intel" (Sodium) with
+## the noise figure; the body counts down from troop_flight.eta_s and the alert goes at touchdown
+## (squad_arrived takes over).
+func _on_requisition_inbound(id: String, eta_s: float) -> void:
+	_dismiss_live_alert(_troop_alert)
+	_troop_alert = null
+	_troop_alert_s = maxi(1, roundi(eta_s))
+	_troop_alert = _alerts.push("intel", "helicopter",
+			["ALERT_REQ_INBOUND_TITLE", {"name": [Catalog.REQUISITIONS.get(id, ["REQ_RIFLE_SQUAD"])[0]]}],
+			["ALERT_REQ_INBOUND_BODY", {"s": _troop_alert_s}],
+			[["ALERT_NOISE"], ["+{n}", {"n": 40}]], [], 120.0)
+
+
+func _refresh_troop_alert(tf: Variant) -> void:
+	if _troop_alert == null:
+		return
+	if not is_instance_valid(_troop_alert) or _troop_alert.is_queued_for_deletion():
+		_troop_alert = null
+		return
+	var phase := str(tf.get("phase", "")) if tf is Dictionary else ""
+	if phase != "inbound":
+		_dismiss_live_alert(_troop_alert)
+		_troop_alert = null
+		return
+	var n := maxi(1, ceili(float(tf.get("eta_s", 0.0))))
+	if n != _troop_alert_s:
+		_troop_alert_s = n
+		_alerts.set_body(_troop_alert, ["ALERT_REQ_INBOUND_BODY", {"s": n}])
+
+
+func _squad_by_id(id: int) -> Dictionary:
+	if world == null or not world.has_method("get_squads"):
+		return {}
+	for sq in world.call("get_squads"):
+		if int(sq.get("id", -1)) == id:
+			return sq
+	return {}
+
+
+func _on_squad_arrived(squad_id: int) -> void:
+	var sq := _squad_by_id(squad_id)
+	var n := (sq.get("soldiers", []) as Array).size()
+	_alerts.push("info", Catalog.REQUISITIONS.get(str(sq.get("kind", "")), ["", "squad"])[1],
+			["ALERT_SQUAD_ARRIVED_TITLE", {"name": Catalog.squad_name(sq)}],
+			["ALERT_SQUAD_ARRIVED_BODY", {"n": n}], [],
+			[["ALERT_ORDERS"], func() -> void:
+				build.select_squad(squad_id)
+				open_command_panel()], 10.0)
+	if _command.visible:
+		_command.refresh(world.call("get_state"))
+
+
+func _on_squad_promoted(squad_id: int, experience: int) -> void:
+	var sq := _squad_by_id(squad_id)
+	var level: String = Catalog.EXPERIENCE[clampi(experience, 0, Catalog.EXPERIENCE.size() - 1)]
+	_alerts.push("info", Catalog.REQUISITIONS.get(str(sq.get("kind", "")), ["", "squad"])[1],
+			["ALERT_SQUAD_PROMOTED_TITLE", {"name": Catalog.squad_name(sq)}],
+			["ALERT_SQUAD_PROMOTED_BODY", {"level": tr(level)}], [],
+			[["ALERT_SHOW"], func() -> void:
+				build.select_squad(squad_id)
+				open_command_panel()], 8.0)
+
+
+func _on_soldier_lost(squad_id: int, p_name: String) -> void:
+	var sq := _squad_by_id(squad_id)
+	var left := (sq.get("soldiers", []) as Array).size()
+	var body: Array = ["ALERT_SOLDIER_LOST_GONE"] if left == 0 else \
+			["ALERT_SOLDIER_LOST_BODY", {"squad": Catalog.squad_name(sq), "n": left}]
+	var action: Array = []
+	if left > 0:
+		action = [["ALERT_SHOW"], func() -> void:
+			build.select_squad(squad_id)
+			open_command_panel()]
+	_alerts.push("danger", "squad", ["ALERT_SOLDIER_LOST_TITLE", {"name": p_name}], body, [], action, 12.0)
+
+
+## An automatic turret spotted walkers and fires after 2 s (one alert per turret per 30 s).
+func _on_turret_alert(cell: Vector2i) -> void:
+	var info: Dictionary = world.call("get_cell_info", cell)
+	var ciws := str(info.get("structure", "")) == "ciws"
+	_alerts.push("intel", "ciws" if ciws else "auto_turret",
+			["ALERT_TURRET_TITLE", {"name": ["STRUCT_CIWS" if ciws else "STRUCT_AUTO_TURRET"]}],
+			["ALERT_TURRET_BODY", {"x": cell.x, "y": cell.y}], [],
+			[["ALERT_SHOW"], func() -> void:
+				close_command_panel()
+				close_base_panel()
+				_focus_cell(cell)
+				build.select(cell)], 8.0)
 
 
 ## Dawn points (step 3b): one toast under the research cell collects the gains that arrive

@@ -120,7 +120,8 @@ func push(kind: String, icon_name: String, title: Variant, body: Variant,
 
 
 ## Replaces the body text of a live alert (no-op once it is gone).
-func set_body(plate: Control, body: Variant) -> void:
+## plate is untyped: a typed Control parameter turns a freed plate into a script error at the call.
+func set_body(plate: Variant, body: Variant) -> void:
 	if not is_instance_valid(plate) or plate.is_queued_for_deletion():
 		return
 	for pair in plate.get_meta("texts", []):
@@ -131,8 +132,9 @@ func set_body(plate: Control, body: Variant) -> void:
 			return
 
 
-## Fades out a live alert before its time is up.
-func dismiss(plate: Control) -> void:
+## Fades out a live alert before its time is up (no-op once it is gone; untyped for the same
+## reason as set_body).
+func dismiss(plate: Variant) -> void:
 	_dismiss(plate)
 
 
@@ -149,8 +151,11 @@ func clear_all() -> void:
 		c.queue_free()
 
 
-func _dismiss(plate: Control) -> void:
-	if not is_instance_valid(plate):
+func _dismiss(plate_v: Variant) -> void:
+	if not is_instance_valid(plate_v):
+		return
+	var plate := plate_v as Control
+	if plate == null or plate.is_queued_for_deletion():
 		return
 	if UIKit.motion_ok():
 		var tw := plate.create_tween()

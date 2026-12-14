@@ -57,6 +57,11 @@ float footprint_gap(const Structure &a, const Structure &b) {
 
 } // namespace
 
+// A random first + last name from the shared list (survivors, step 3d soldiers).
+std::string person_name(Rng &rng) {
+	return std::string(FIRST_NAMES[rng.range_i(0, N_FIRST - 1)]) + " " + LAST_NAMES[rng.range_i(0, N_LAST - 1)];
+}
+
 // ---------------------------------------------------------------- setup
 
 void Game::reset_economy() {
@@ -100,7 +105,7 @@ int Game::add_survivor() {
 	sv.id = next_survivor_id_++;
 	// A name nobody in the base has yet (a few tries; duplicates are harmless).
 	for (int tries = 0; tries < 20; ++tries) {
-		sv.name = std::string(FIRST_NAMES[econ_rng_.range_i(0, N_FIRST - 1)]) + " " + LAST_NAMES[econ_rng_.range_i(0, N_LAST - 1)];
+		sv.name = person_name(econ_rng_);
 		const bool dup = std::any_of(survivors.begin(), survivors.end(), [&](const Survivor &o) { return o.name == sv.name; });
 		if (!dup) {
 			break;
@@ -265,25 +270,23 @@ void Game::assign_jobs() {
 			++structures[static_cast<size_t>(sv.job)].jobs_filled;
 		}
 	}
-	// Housing: tents (4 each) and barracks (8 each) in structure order, the rest sleep at the command
-	// post / bunker.
+	// Housing (beds shared with step 3d soldiers): soldiers take barracks beds first, then tents, then
+	// the post / bunker (assign_soldier_beds); survivors fill the beds left in tents and barracks in
+	// structure order (4 / 8 each), the rest sleep at the command post / bunker.
+	std::vector<int> &room = bed_room_;
+	room.assign(structures.size(), 0);
+	for (size_t i = 0; i < structures.size(); ++i) {
+		room[i] = structures[i].kind == Kind::Tent ? TENT_HOUSING : (structures[i].kind == Kind::Barracks ? BARRACKS_HOUSING : 0);
+	}
+	assign_soldier_beds(room);
 	size_t si = 0;
-	int room = 0;
 	for (Survivor &sv : survivors) {
-		while (room <= 0 && si < structures.size()) {
-			if (structures[si].kind == Kind::Tent) {
-				room = TENT_HOUSING;
-			} else if (structures[si].kind == Kind::Barracks) {
-				room = BARRACKS_HOUSING;
-			} else {
-				++si;
-			}
+		while (si < structures.size() && room[si] <= 0) {
+			++si;
 		}
-		if (room > 0) {
+		if (si < structures.size()) {
 			sv.home = static_cast<int>(si);
-			if (--room == 0) {
-				++si;
-			}
+			--room[si];
 		} else {
 			sv.home = -1;
 		}
@@ -311,6 +314,9 @@ int Game::housing() const {
 int Game::jobs_of(const Structure &s) const {
 	if (s.kind == Kind::CommandPost) {
 		return s.stage >= 2 ? HQ_RESEARCH_SLOTS : 0;
+	}
+	if (s.kind == Kind::MgNest && s.automatic) {
+		return 0; // step 3d: an automatic turret needs no gunner
 	}
 	return kind_info(s.kind).jobs;
 }
@@ -450,7 +456,7 @@ void Game::update_economy(float dt, float game_hours) {
 				break;
 		}
 	}
-	const float n = static_cast<float>(survivors.size());
+	const float n = static_cast<float>(people()); // step 3d: soldiers eat and drink like survivors
 	food_rate_ = food_prod - n * FOOD_PER_SURVIVOR_DAY / 24.0f;
 	water_rate_ = water_prod - n * WATER_PER_SURVIVOR_DAY / 24.0f - irrigation;
 	// Production never grows a stock past its cap (excess is lost); a stock already above the cap
@@ -512,7 +518,7 @@ void Game::update_morale(float game_hours) {
 	breach_penalty_ = std::min(0.0f, breach_penalty_ + rec);
 
 	morale_reasons_.clear();
-	const float n = static_cast<float>(survivors.size());
+	const float n = static_cast<float>(people());
 	if (n > 0.0f) {
 		if (food <= 0.0f) {
 			morale_reasons_.push_back({ "MORALE_FOOD_SHORT", MORALE_FOOD_SHORT });
@@ -527,7 +533,7 @@ void Game::update_morale(float game_hours) {
 		if (base_powered_) {
 			morale_reasons_.push_back({ "MORALE_POWERED", MORALE_POWERED });
 		}
-		if (static_cast<int>(survivors.size()) <= housing()) {
+		if (people() <= housing()) {
 			morale_reasons_.push_back({ "MORALE_HOUSED", MORALE_HOUSED });
 		} else {
 			morale_reasons_.push_back({ "MORALE_SLEEPING_OUTSIDE", MORALE_SLEEP_OUTSIDE });
@@ -566,10 +572,10 @@ void Game::economy_dawn() {
 	// A walker survivor may turn up at the gate.
 	const int day = clock.day;
 	death_days_.erase(std::remove_if(death_days_.begin(), death_days_.end(), [&](int d) { return d < day - 3; }), death_days_.end());
-	const float n = static_cast<float>(survivors.size());
+	const float n = static_cast<float>(people());
 	const float food_days = n > 0.0f ? food / (n * FOOD_PER_SURVIVOR_DAY) : food;
 	const float chance = clampf(0.25f + 0.1f * food_days - 0.15f * static_cast<float>(death_days_.size()), 0.0f, 0.9f);
-	const bool room = static_cast<int>(survivors.size()) < housing() + SLEEP_OUTSIDE_MAX;
+	const bool room = static_cast<int>(survivors.size()) + soldier_count() < housing() + SLEEP_OUTSIDE_MAX;
 	if (econ_rng_.chance(chance) && room) {
 		add_survivor();
 		if (econ_rng_.chance(SPECIALIST_ARRIVAL_CHANCE)) {
@@ -780,12 +786,24 @@ void Game::rebuild_friendly() {
 			y1 = std::max(y1, s.y + s.h - 1);
 		}
 	}
-	for (const Survivor &sv : survivors) {
-		const int cx = static_cast<int>(sv.x / CELL), cy = static_cast<int>(sv.y / CELL);
+	auto widen = [&](const PathAgent &a) {
+		const int cx = static_cast<int>(a.x / CELL), cy = static_cast<int>(a.y / CELL);
 		x0 = std::min(x0, cx);
 		y0 = std::min(y0, cy);
 		x1 = std::max(x1, cx);
 		y1 = std::max(y1, cy);
+	};
+	for (const Survivor &sv : survivors) {
+		widen(sv);
+	}
+	for (const Squad &q : squads_) { // step 3d: soldiers walk on the same field
+		for (const Soldier &so : q.soldiers) {
+			widen(so);
+			PathAgent t;
+			t.x = so.tx;
+			t.y = so.ty;
+			widen(t);
+		}
 	}
 	x0 = std::max(0, x0 - FRIENDLY_MARGIN);
 	y0 = std::max(0, y0 - FRIENDLY_MARGIN);
@@ -794,6 +812,8 @@ void Game::rebuild_friendly() {
 	friendly_x0_ = x0;
 	friendly_y0_ = y0;
 	const int w = x1 - x0 + 1, h = y1 - y0 + 1;
+	friendly_window_w_ = w;
+	friendly_window_h_ = h;
 	const size_t n = static_cast<size_t>(w * h);
 	friendly_cost_.resize(n);
 	friendly_diag_.resize(n);
@@ -805,11 +825,23 @@ void Game::rebuild_friendly() {
 			friendly_diag_[i] = ok ? 0 : 1;
 		}
 	}
-	// The door: the first walkable cell around the command post footprint (2x2 post, or the 4x4
-	// bunker / construction site), south side first (west to east), then east and west (bottom up),
-	// north, then the corners. A single root keeps every survivor route on one tree (paths meet on
-	// their way to the door).
-	friendly_goals_.clear();
+	// The door: the first walkable cell around the command post footprint (see find_door). A single
+	// root keeps every survivor route on one tree (paths meet on their way to the door).
+	find_door(friendly_cost_, friendly_goals_);
+	friendly_ok_ = !friendly_goals_.empty();
+	friendly_.compute(w, h, friendly_cost_, friendly_diag_, friendly_goals_);
+	chain_mark_.assign(n, 0);
+	chain_pos_.resize(n);
+	chain_stamp_ = 0;
+}
+
+// The door on a window cost grid (friendly window): the first passable cell around the command post
+// footprint (2x2 post, or the 4x4 bunker / construction site), south side first (west to east), then
+// east and west (bottom up), north, then the corners.
+void Game::find_door(const std::vector<float> &cost, std::vector<FlowGoal> &goals) const {
+	goals.clear();
+	const int x0 = friendly_x0_, y0 = friendly_y0_;
+	const int w = friendly_window_w_, h = friendly_window_h_;
 	int px = cp_cell_.x, py = cp_cell_.y, pw = 2, ph = 2;
 	if (cp_idx_ >= 0 && structures[static_cast<size_t>(cp_idx_)].alive()) {
 		const Structure &cps = structures[static_cast<size_t>(cp_idx_)];
@@ -819,12 +851,12 @@ void Game::rebuild_friendly() {
 		ph = cps.h;
 	}
 	auto try_door = [&](int ox, int oy) {
-		if (!friendly_goals_.empty()) {
+		if (!goals.empty()) {
 			return;
 		}
 		const int cx = px + ox - x0, cy = py + oy - y0;
-		if (cx >= 0 && cy >= 0 && cx < w && cy < h && friendly_cost_[static_cast<size_t>(cy * w + cx)] > 0.0f) {
-			friendly_goals_.push_back({ cy * w + cx, 0.0f });
+		if (cx >= 0 && cy >= 0 && cx < w && cy < h && cost[static_cast<size_t>(cy * w + cx)] > 0.0f) {
+			goals.push_back({ cy * w + cx, 0.0f });
 		}
 	};
 	for (int ox = 0; ox < pw; ++ox) {
@@ -843,19 +875,61 @@ void Game::rebuild_friendly() {
 	try_door(pw, ph);
 	try_door(pw, -1);
 	try_door(-1, -1);
-	friendly_ok_ = !friendly_goals_.empty();
-	friendly_.compute(w, h, friendly_cost_, friendly_diag_, friendly_goals_);
-	chain_mark_.assign(n, 0);
-	chain_pos_.resize(n);
-	chain_stamp_ = 0;
 }
 
-// Reachable walkable cell for standing at / leaving `cell` (map index): the cell itself, else the
-// closest-to-the-door one among its 4 neighbours, then its 8 neighbours, then within `radius`.
-// Returns a friendly-field local index, -1 if none.
-int Game::friendly_entry(int cell, int radius) const {
+// Step 3d: the soldier field. Same window and door as the friendly field, but gates are closed:
+// soldiers never route through a gate, so a closed ring (walls + gates) keeps every soldier route
+// on the base side. Cells it reaches are the base side (Game::base_side). Built lazily, only while
+// soldiers are about (squads or requisitions), once per friendly rebuild.
+void Game::ensure_soldier_field() {
+	ensure_friendly();
+	if (soldier_seq_ == friendly_seq_ && !soldier_.empty()) {
+		return;
+	}
+	soldier_seq_ = friendly_seq_;
+	const int w = friendly_window_w_, h = friendly_window_h_;
+	const size_t n = static_cast<size_t>(w * h);
+	soldier_cost_.resize(n);
+	soldier_diag_.resize(n);
+	for (int y = 0; y < h; ++y) {
+		for (int x = 0; x < w; ++x) {
+			const size_t i = static_cast<size_t>(y * w + x);
+			const int cell = (y + friendly_y0_) * terrain.w + x + friendly_x0_;
+			const int32_t si = struct_at[static_cast<size_t>(cell)];
+			const bool ok = friendly_cost_[i] > 0.0f && !(si >= 0 && structures[static_cast<size_t>(si)].kind == Kind::Gate);
+			soldier_cost_[i] = ok ? 1.0f : -1.0f;
+			soldier_diag_[i] = ok ? 0 : 1;
+		}
+	}
+	find_door(soldier_cost_, soldier_goals_);
+	soldier_ok_ = !soldier_goals_.empty();
+	soldier_.compute(w, h, soldier_cost_, soldier_diag_, soldier_goals_);
+	// Open base: the field reaches the window's edge (no closed ring), so cells beyond the window
+	// are on the base side too.
+	soldier_open_ = false;
+	for (int x = 0; x < w && !soldier_open_; ++x) {
+		soldier_open_ = soldier_.reachable(x) || soldier_.reachable((h - 1) * w + x);
+	}
+	for (int y = 0; y < h && !soldier_open_; ++y) {
+		soldier_open_ = soldier_.reachable(y * w) || soldier_.reachable(y * w + w - 1);
+	}
+}
+
+bool Game::base_side(int cell) const {
+	if (!soldier_ok_ || soldier_.empty() || cell < 0 || cell >= terrain.w * terrain.h) {
+		return false;
+	}
 	const int l = friendly_local(cell);
-	if (l >= 0 && friendly_.reachable(l)) {
+	return l >= 0 ? soldier_.reachable(l) : soldier_open_;
+}
+
+// Reachable walkable cell for standing at / leaving `cell` (map index) on field `f` (the friendly
+// field or the soldier field; same window): the cell itself, else the closest-to-the-door one among
+// its 4 neighbours, then its 8 neighbours, then within `radius`. Returns a window-local index, -1 if
+// none.
+int Game::field_entry(const FlowField &f, int cell, int radius) const {
+	const int l = friendly_local(cell);
+	if (l >= 0 && f.reachable(l)) {
 		return l;
 	}
 	const int cx = cell % terrain.w, cy = cell / terrain.w;
@@ -866,9 +940,9 @@ int Game::friendly_entry(int cell, int radius) const {
 			return;
 		}
 		const int c = friendly_local(y * terrain.w + x);
-		if (c >= 0 && friendly_.reachable(c) && (best < 0 || friendly_.dist(c) < best_d)) {
+		if (c >= 0 && f.reachable(c) && (best < 0 || f.dist(c) < best_d)) {
 			best = c;
-			best_d = friendly_.dist(c);
+			best_d = f.dist(c);
 		}
 	};
 	consider(cx, cy - 1);
@@ -887,48 +961,19 @@ int Game::friendly_entry(int cell, int radius) const {
 	return best;
 }
 
-// Plans the survivor's route on the friendly tree: down the field from where it stands until the
-// route meets the target's own way to the door, then back up that way (reverse descent) to the
-// target. Leaves sv.stuck set (and no path) when either end has no reachable cell nearby.
-void Game::plan_survivor_path(Survivor &sv) {
-	sv.path.clear();
-	sv.path_i = 0;
-	sv.path_tx = sv.tx;
-	sv.path_ty = sv.ty;
-	sv.path_ver = friendly_seq_;
-	sv.stuck = false;
-	sv.end_x = sv.tx;
-	sv.end_y = sv.ty;
-	auto cell_of = [&](float px, float py) {
-		const int gx = std::min(terrain.w - 1, std::max(0, static_cast<int>(px / CELL)));
-		const int gy = std::min(terrain.h - 1, std::max(0, static_cast<int>(py / CELL)));
-		return gy * terrain.w + gx;
-	};
-	const int sc = cell_of(sv.x, sv.y), tc = cell_of(sv.tx, sv.ty);
-	if (sc == tc) {
-		return; // same cell: straight there
-	}
-	// Search radius: 2 cells reach every side of a 2x2 building from its centre cell; inside the 4x4
-	// HQ bunker / construction site it takes 3 (its centre cell is 2 cells from the south/east edges
-	// but 3 from the west/north ones), else bunker researchers and sleepers get stuck when only the
-	// west/north sides are open.
-	auto radius = [&](int cell) { return cp_idx_ >= 0 && struct_at[static_cast<size_t>(cell)] == cp_idx_ ? HQ_SIZE / 2 + 1 : 2; };
-	const int s = friendly_ok_ ? friendly_entry(sc, radius(sc)) : -1;
-	const int t = friendly_ok_ ? friendly_entry(tc, radius(tc)) : -1;
-	if (s < 0 || t < 0) {
-		sv.stuck = true;
-		return;
-	}
-	if (friendly_local(tc) != t) {
-		// The target point is inside a building (job, tent, MG tower) or off the field: stop at the
-		// reachable cell next to it instead of walking in.
-		const int g = friendly_global(t);
-		const Vec2 e = cell_center(g % terrain.w, g / terrain.w);
-		sv.end_x = e.x;
-		sv.end_y = e.y;
-	}
+int Game::path_entry_radius(int cell) const {
+	// 2 cells reach every side of a 2x2 building from its centre cell; inside the 4x4 HQ bunker /
+	// construction site it takes 3 (its centre cell is 2 cells from the south/east edges but 3 from
+	// the west/north ones), else bunker researchers and sleepers get stuck when only the west/north
+	// sides are open.
+	return cp_idx_ >= 0 && struct_at[static_cast<size_t>(cell)] == cp_idx_ ? HQ_SIZE / 2 + 1 : 2;
+}
+
+// Appends the route on field `f` from local cell s to local cell t (map indices): down the tree from
+// s until it meets t's own way to the door, then back up that way (reverse descent) to t.
+bool Game::append_route(const FlowField &f, int s, int t, std::vector<int> &out) {
 	chain_.clear();
-	for (int c = t; c >= 0; c = friendly_.next(c)) {
+	for (int c = t; c >= 0; c = f.next(c)) {
 		chain_.push_back(c);
 	}
 	if (++chain_stamp_ == 0) { // wrapped: clear the marks once
@@ -941,20 +986,149 @@ void Game::plan_survivor_path(Survivor &sv) {
 	}
 	int c = s;
 	while (chain_mark_[static_cast<size_t>(c)] != chain_stamp_) {
-		sv.path.push_back(friendly_global(c));
-		c = friendly_.next(c);
+		out.push_back(friendly_global(c));
+		c = f.next(c);
 		if (c < 0) { // cannot happen on one tree; be safe
-			sv.path.clear();
-			sv.stuck = true;
-			return;
+			return false;
 		}
 	}
 	for (int k = chain_pos_[static_cast<size_t>(c)]; k >= 0; --k) {
-		sv.path.push_back(friendly_global(chain_[static_cast<size_t>(k)]));
+		out.push_back(friendly_global(chain_[static_cast<size_t>(k)]));
 	}
-	// The first entry is the cell it stands in: skip it unless it has to step out of a building first.
-	if (!sv.path.empty() && sv.path.front() == sc) {
-		sv.path_i = 1;
+	return true;
+}
+
+// Resets the agent's route for its current target. Returns false when it stands in its target cell
+// (straight there, no path); sets sc / tc (map cells of agent and target).
+bool Game::begin_path(PathAgent &a, int &sc, int &tc) const {
+	a.path.clear();
+	a.path_i = 0;
+	a.path_tx = a.tx;
+	a.path_ty = a.ty;
+	a.path_ver = friendly_seq_;
+	a.stuck = false;
+	a.end_x = a.tx;
+	a.end_y = a.ty;
+	auto cell_of = [&](float px, float py) {
+		const int gx = std::min(terrain.w - 1, std::max(0, static_cast<int>(px / CELL)));
+		const int gy = std::min(terrain.h - 1, std::max(0, static_cast<int>(py / CELL)));
+		return gy * terrain.w + gx;
+	};
+	sc = cell_of(a.x, a.y);
+	tc = cell_of(a.tx, a.ty);
+	return sc != tc;
+}
+
+// The target point is inside a building (job, tent, MG tower, wall) or off the field: stop at the
+// reachable cell t next to it instead of walking in. The first path entry is the cell the agent
+// stands in: skip it unless it has to step out of a building first.
+void Game::finish_path(PathAgent &a, int sc, int tc, int t) const {
+	if (friendly_local(tc) != t) {
+		const int g = friendly_global(t);
+		const Vec2 e = cell_center(g % terrain.w, g / terrain.w);
+		a.end_x = e.x;
+		a.end_y = e.y;
+	}
+	if (!a.path.empty() && a.path.front() == sc) {
+		a.path_i = 1;
+	}
+}
+
+// Plans the survivor's route on the friendly tree. Leaves sv.stuck set (and no path) when either end
+// has no reachable cell nearby.
+void Game::plan_survivor_path(PathAgent &sv) {
+	int sc = 0, tc = 0;
+	if (!begin_path(sv, sc, tc)) {
+		return; // same cell: straight there
+	}
+	const int s = friendly_ok_ ? field_entry(friendly_, sc, path_entry_radius(sc)) : -1;
+	const int t = friendly_ok_ ? field_entry(friendly_, tc, path_entry_radius(tc)) : -1;
+	if (s < 0 || t < 0 || !append_route(friendly_, s, t, sv.path)) {
+		sv.path.clear();
+		sv.stuck = true;
+		return;
+	}
+	finish_path(sv, sc, tc, t);
+}
+
+// Step 3d: a soldier's route on the soldier field (gates closed), so it stays on the base side and
+// mounts a wall from the inside. A soldier who is not on the base side (outside a closed ring, e.g.
+// dropped by the debug spawn) first follows the friendly field (through a gate) until it reaches the
+// base side. A target off the base side (a bed outside the walls) falls back to the friendly field.
+// Call with the soldier field current (ensure_soldier_field).
+void Game::plan_soldier_path(PathAgent &so) {
+	int sc = 0, tc = 0;
+	if (!begin_path(so, sc, tc)) {
+		return;
+	}
+	const int t = soldier_ok_ ? field_entry(soldier_, tc, path_entry_radius(tc)) : -1;
+	if (t < 0) {
+		plan_survivor_path(so); // the target lies off the base side: the friendly field (gates open)
+		return;
+	}
+	int s = field_entry(soldier_, sc, path_entry_radius(sc));
+	if (s < 0) {
+		// Off the base side: down the friendly tree (toward the door, which is on the base side)
+		// until the first base-side cell.
+		int c = friendly_ok_ ? field_entry(friendly_, sc, path_entry_radius(sc)) : -1;
+		while (c >= 0 && !soldier_.reachable(c)) {
+			so.path.push_back(friendly_global(c));
+			c = friendly_.next(c);
+		}
+		s = c;
+	}
+	if (s < 0 || !append_route(soldier_, s, t, so.path)) {
+		so.path.clear();
+		so.stuck = true;
+		return;
+	}
+	finish_path(so, sc, tc, t);
+}
+
+// Can a soldier standing at map cell `cell` get to the base side (directly, or through a gate)?
+bool Game::soldier_can_reach_base(int cell) const {
+	if (!soldier_ok_) {
+		return false;
+	}
+	if (field_entry(soldier_, cell, path_entry_radius(cell)) >= 0) {
+		return true;
+	}
+	return friendly_ok_ && field_entry(friendly_, cell, path_entry_radius(cell)) >= 0;
+}
+
+// Walks an agent through its path's cell centres, then straight to the end point. d = distance
+// left to the end point afterwards (1e9 while still on the path).
+void Game::walk_agent(PathAgent &a, float speed, float dt, float &d) {
+	float budget = a.stuck ? 0.0f : speed * dt;
+	d = 0.0f;
+	for (;;) {
+		const bool on_path = a.path_i < a.path.size();
+		float wx = a.end_x, wy = a.end_y;
+		if (on_path) {
+			const int c = a.path[a.path_i];
+			const Vec2 cc = cell_center(c % terrain.w, c / terrain.w);
+			wx = cc.x;
+			wy = cc.y;
+		}
+		const float dx = wx - a.x, dy = wy - a.y;
+		d = std::sqrt(dx * dx + dy * dy);
+		if (d > 0.05f && budget > 0.0f) {
+			const float step = std::min(budget, d);
+			a.x += dx / d * step;
+			a.y += dy / d * step;
+			a.heading = yaw_of(dx, dy);
+			a.anim += step * 2.6f;
+			budget -= step;
+			d -= step;
+		}
+		if (on_path && d <= 0.05f) {
+			++a.path_i;
+			continue; // waypoint reached: carry on with what is left of this step
+		}
+		if (on_path) {
+			d = 1e9f; // still under way
+		}
+		break;
 	}
 }
 
@@ -967,38 +1141,8 @@ void Game::update_survivors(float dt) {
 			plan_survivor_path(sv);
 		}
 		const bool gunner = sv.cat == JobCat::Defence && sv.job >= 0;
-		// Walk: through the path's cell centres, then straight to the end point.
-		float budget = sv.stuck ? 0.0f : SURVIVOR_WALK * dt;
 		float d = 0.0f;
-		for (;;) {
-			const bool on_path = sv.path_i < sv.path.size();
-			float wx = sv.end_x, wy = sv.end_y;
-			if (on_path) {
-				const int c = sv.path[sv.path_i];
-				const Vec2 cc = cell_center(c % terrain.w, c / terrain.w);
-				wx = cc.x;
-				wy = cc.y;
-			}
-			const float dx = wx - sv.x, dy = wy - sv.y;
-			d = std::sqrt(dx * dx + dy * dy);
-			if (d > 0.05f && budget > 0.0f) {
-				const float step = std::min(budget, d);
-				sv.x += dx / d * step;
-				sv.y += dy / d * step;
-				sv.heading = yaw_of(dx, dy);
-				sv.anim += step * 2.6f;
-				budget -= step;
-				d -= step;
-			}
-			if (on_path && d <= 0.05f) {
-				++sv.path_i;
-				continue; // waypoint reached: carry on with what is left of this step
-			}
-			if (on_path) {
-				d = 1e9f; // still under way
-			}
-			break;
-		}
+		walk_agent(sv, SURVIVOR_WALK, dt, d);
 		if (sv.stuck || (d <= 0.05f && sv.path_i >= sv.path.size())) {
 			sv.wander -= dt;
 		}

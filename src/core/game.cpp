@@ -47,6 +47,9 @@ KindInfo kind_info(Kind k) {
 		// Step 3c
 		case Kind::Barracks:
 			return { 120, 400.0f, "barracks", 3, 2 };
+		// Step 3d
+		case Kind::Ciws:
+			return { 250, 400.0f, "ciws" };
 		default:
 			return { 0, 0.0f, "" };
 	}
@@ -134,6 +137,7 @@ bool blocks_movement(Kind k, const Structure &s) {
 	switch (k) {
 		case Kind::Wall:
 		case Kind::MgNest:
+		case Kind::Ciws:
 		case Kind::Generator:
 		case Kind::CommandPost:
 			return true;
@@ -162,6 +166,7 @@ bool has_hp_cost(Kind k) {
 		case Kind::Wall:
 		case Kind::Gate:
 		case Kind::MgNest:
+		case Kind::Ciws:
 		case Kind::Farmhouse:
 		case Kind::HandPump:
 		case Kind::WaterPump:
@@ -177,6 +182,9 @@ bool has_hp_cost(Kind k) {
 			return false;
 	}
 }
+
+// A turret mounted on a wall cell (MG tower or CIWS): it keeps blocking the cell and counts as wall.
+bool wall_mount(const Structure &s) { return (s.kind == Kind::MgNest || s.kind == Kind::Ciws) && s.on_wall; }
 
 bool is_storage(Kind k) { return k == Kind::Warehouse || k == Kind::WaterTower; }
 
@@ -234,6 +242,7 @@ void Game::new_game(uint64_t p_seed) {
 	horde_groups_.clear();
 	reset_research();
 	reset_hq();
+	reset_defence();
 	place_command_post();
 	find_supply_entry();
 	reset_economy();
@@ -351,6 +360,8 @@ int Game::add_structure(Kind k, CellPos c, int rotation) {
 	if (k == Kind::MgNest) {
 		const Vec2 p = cell_center(c.x, c.y);
 		s.mg.reset(p.x, p.y, rotation_to_yaw(s.rotation));
+	} else if (k == Kind::Ciws) {
+		ciws_setup(s);
 	}
 	// Reuse a dead slot.
 	int idx = -1;
@@ -400,6 +411,8 @@ void Game::remove_structure(int idx, bool destroyed) {
 		research_tent_lost(idx); // its node pauses (progress kept) and goes back to the queue head
 	}
 	structure_lost_crew(idx, destroyed);
+	soldiers_lost_with(idx, destroyed); // step 3d: soldiers on a destroyed wall cell fall; bed buildings
+	const bool mount = wall_mount(s);
 	s.kind = Kind::None;
 	s.jobs_filled = 0;
 	flow_dirty_ = true;
@@ -410,7 +423,7 @@ void Game::remove_structure(int idx, bool destroyed) {
 		clamp_to_caps(); // excess is lost
 	}
 	if (destroyed) {
-		if (k == Kind::Wall || k == Kind::Gate || (k == Kind::MgNest && s.on_wall)) {
+		if (k == Kind::Wall || k == Kind::Gate || mount) {
 			rubble.push_back(c);
 			++walls_breached;
 			GameEvent e;
@@ -512,7 +525,7 @@ WallPreview Game::preview_wall_line(CellPos from, CellPos to, int tier) const {
 			break;
 		}
 		const Structure *s = structure_at(c);
-		if (s && (s->kind == Kind::Wall || s->kind == Kind::Gate || (s->kind == Kind::MgNest && s->on_wall))) {
+		if (s && (s->kind == Kind::Wall || s->kind == Kind::Gate || wall_mount(*s))) {
 			continue; // already walled: free
 		}
 		p.cells.push_back(c);
@@ -606,9 +619,14 @@ PlaceCheck Game::can_place(const std::string &kind_name, CellPos cell, int rotat
 				return r;
 			}
 			const Structure *s = structure_at(cell);
-			// An MG tower may be mounted on a wall cell (the wall stays part of it).
-			if (s && !(k == Kind::MgNest && s->kind == Kind::Wall)) {
+			// An MG tower may be mounted on a wall cell (the wall stays part of it); a CIWS too, on a
+			// tier 6 or 7 wall only (step 3d).
+			if (s && !((k == Kind::MgNest || k == Kind::Ciws) && s->kind == Kind::Wall)) {
 				r.reason = "ERR_OCCUPIED";
+				return r;
+			}
+			if (s && k == Kind::Ciws && s->tier < CIWS_MIN_WALL_TIER) {
+				r.reason = "ERR_WALL_TOO_LOW";
 				return r;
 			}
 		}
@@ -629,9 +647,13 @@ bool Game::place(const std::string &kind_name, CellPos cell, int rotation) {
 	materials -= kind_info(k).cost;
 	float wall_hp = -1.0f, wall_max = 0.0f;
 	int wall_tier = 1;
-	if (k == Kind::Gate || k == Kind::MgNest) {
+	std::vector<std::pair<size_t, size_t>> on_cell; // step 3d: soldiers on that wall cell
+	if (k == Kind::Gate || k == Kind::MgNest || k == Kind::Ciws) {
 		const int32_t wi = struct_at[static_cast<size_t>(cell_index(cell))];
 		if (wi >= 0) {
+			if (k != Kind::Gate) {
+				on_cell = soldiers_on_cell(cell_index(cell));
+			}
 			// Gate replaces the wall; an MG tower absorbs it (wall-mounted MG). A queued upgrade of that
 			// wall is refunded by remove_structure.
 			const Structure &w = structures[static_cast<size_t>(wi)];
@@ -643,17 +665,21 @@ bool Game::place(const std::string &kind_name, CellPos cell, int rotation) {
 	}
 	const int idx = add_structure(k, cell, rotation);
 	Structure &s = structures[static_cast<size_t>(idx)];
-	if (k == Kind::MgNest && wall_hp >= 0.0f) {
+	if ((k == Kind::MgNest || k == Kind::Ciws) && wall_hp >= 0.0f) {
 		s.on_wall = true;
 		s.tier = wall_tier; // the wall keeps its tier under the MG (and when the MG is demolished)
 		s.max_hp += wall_max;
 		s.hp += wall_hp;
+		if (k == Kind::Ciws) {
+			ciws_setup(s); // 240 degrees centred outward
+		}
+		soldiers_back_on_cell(cell_index(cell), on_cell); // an MG deck is still a walkway
 	}
 	if (k == Kind::Gate) {
 		// Gate runs along the wall: look at neighbouring wall cells.
 		auto wall = [&](int ox, int oy) {
 			const Structure *n = structure_at({ cell.x + ox, cell.y + oy });
-			return n && (n->kind == Kind::Wall || n->kind == Kind::Gate || (n->kind == Kind::MgNest && n->on_wall));
+			return n && (n->kind == Kind::Wall || n->kind == Kind::Gate || wall_mount(*n));
 		};
 		if (wall(-1, 0) || wall(1, 0)) {
 			s.gate_yaw = yaw_of(1.0f, 0.0f);
@@ -681,15 +707,17 @@ bool Game::demolish(CellPos cell) {
 	}
 	// Walls refund half of their current tier's cost.
 	const int refund = (s->kind == Kind::Wall ? WALL_TIER_COST[std::max(1, std::min(WALL_TIERS, s->tier))] : kind_info(s->kind).cost) / 2;
-	const bool restore_wall = s->kind == Kind::MgNest && s->on_wall;
+	const bool restore_wall = wall_mount(*s);
 	const int restore_tier = std::max(1, std::min(WALL_TIERS, s->tier));
 	const CellPos origin = s->cell(); // any footprint cell demolishes the whole structure
+	const std::vector<std::pair<size_t, size_t>> on_cell = restore_wall ? soldiers_on_cell(cell_index(origin)) : std::vector<std::pair<size_t, size_t>>();
 	remove_structure(struct_at[static_cast<size_t>(cell_index(cell))], false);
 	if (restore_wall) {
 		// The wall under a wall-mounted MG stays (new, full HP, same tier).
 		Structure &w = structures[static_cast<size_t>(add_structure(Kind::Wall, origin, 0))];
 		w.tier = restore_tier;
 		w.max_hp = w.hp = WALL_TIER_HP[restore_tier];
+		soldiers_back_on_cell(cell_index(origin), on_cell); // step 3d: still on a walkway tier
 	}
 	add_materials_capped(refund); // after the removal: a demolished warehouse lowers the cap first
 	ensure_jobs();
@@ -767,6 +795,7 @@ void Game::rebuild_flow() {
 			switch (s.kind) {
 				case Kind::Wall:
 				case Kind::MgNest:
+				case Kind::Ciws:
 					c = wall_cost(s);
 					d = 1;
 					break;
@@ -828,7 +857,7 @@ void Game::rebuild_power_nodes() {
 			n.source_active = true;
 		} else if (s.kind == Kind::Pole) {
 			n.role = PowerRole::Pole;
-		} else if (s.kind == Kind::MgNest || s.kind == Kind::Gate || s.kind == Kind::WaterPump || s.kind == Kind::Barracks) {
+		} else if (s.kind == Kind::MgNest || s.kind == Kind::Gate || s.kind == Kind::WaterPump || s.kind == Kind::Barracks || s.kind == Kind::Ciws) {
 			n.role = PowerRole::Consumer;
 		} else {
 			continue;
@@ -873,7 +902,14 @@ void Game::update_power(float game_hours) {
 	auto need_of = [&](const Structure &s) {
 		switch (s.kind) {
 			case Kind::MgNest:
-				return night ? SEARCHLIGHT_KW : 0.0f;
+				// Step 3d: an automatic turret draws 1 kW for its sensors (not in hold mode).
+				// Hold = quiet and dark: an automatic tower in hold draws nothing, searchlight off too.
+				if (s.automatic && s.mode == TurretMode::Hold) {
+					return 0.0f;
+				}
+				return (night ? SEARCHLIGHT_KW : 0.0f) + (s.automatic ? AUTO_TURRET_KW : 0.0f);
+			case Kind::Ciws:
+				return s.mode != TurretMode::Hold ? CIWS_KW : 0.0f;
 			case Kind::Gate:
 				return GATE_MOTOR_KW;
 			case Kind::WaterPump:
@@ -924,7 +960,7 @@ void Game::update_power(float game_hours) {
 	// Serve consumers.
 	float unmet = 0.0f;
 	for (Structure &s : structures) {
-		if (s.kind != Kind::MgNest && s.kind != Kind::Gate && s.kind != Kind::WaterPump && s.kind != Kind::Barracks) {
+		if (s.kind != Kind::MgNest && s.kind != Kind::Gate && s.kind != Kind::WaterPump && s.kind != Kind::Barracks && s.kind != Kind::Ciws) {
 			continue;
 		}
 		const float need = need_of(s);
@@ -1229,9 +1265,15 @@ void Game::update_horde(float dt) {
 	attractors_.clear();
 	const bool night = clock.is_night();
 	for (const Structure &s : structures) {
-		if ((s.kind == Kind::Generator && s.running) || (s.kind == Kind::MgNest && (s.mg.firing > 0.05f || (night && s.powered && s.jobs_filled > 0)))) {
+		if ((s.kind == Kind::Generator && s.running) ||
+				(s.kind == Kind::MgNest && (s.mg.firing > 0.05f || (night && s.powered && (s.jobs_filled > 0 || (s.automatic && s.mode != TurretMode::Hold))))) ||
+				(s.kind == Kind::Ciws && s.ciws.firing > 0.05f)) {
 			attractors_.push_back(cell_center(s.x, s.y));
 		}
+	}
+	// Step 3d: the troop helicopter too.
+	if (troop_.phase > 0) {
+		attractors_.push_back(Vec2{ troop_.x, troop_.y });
 	}
 	// Step 3c: the supply helicopter is loud; walkers near it jog towards it.
 	if (supply_.phase > 0) {
@@ -1244,6 +1286,10 @@ void Game::update_horde(float dt) {
 			continue;
 		}
 		horde.attacking[i] = 0;
+		if (i < zombie_hold_.size() && zombie_hold_[i]) {
+			horde.attacking[i] = 1; // biting a soldier on the ground (step 3d): stands still
+			continue;
+		}
 		const float px = horde.x[i], py = horde.y[i];
 		const int cur = cell_of(px, py);
 		const int nxt = flow.next(cur);
@@ -1532,6 +1578,7 @@ void Game::on_dusk() {
 void Game::on_dawn() {
 	research_dawn(); // points for the night (uses walls_breached before anything resets it)
 	economy_dawn();
+	defence_dawn();
 	wanderer_times_.clear();
 	const int n = rng_.range_i(2, 6);
 	for (int i = 0; i < n; ++i) {
@@ -1594,6 +1641,7 @@ void Game::substep(float dt) {
 	update_research(game_hours);
 	update_hq(game_hours);
 	update_supply(dt);
+	update_troops(dt);
 
 	if (flow_hp_dirty_) {
 		flow_hp_timer_ += dt;
@@ -1619,11 +1667,21 @@ void Game::substep(float dt) {
 	mods.yaw_rate = mg_yaw_rate();
 	for (size_t i = 0; i < structures.size(); ++i) {
 		Structure &s = structures[i];
+		if (s.kind == Kind::Ciws) {
+			update_ciws(s, static_cast<int>(i), dt);
+			continue;
+		}
 		if (s.kind != Kind::MgNest) {
 			continue;
 		}
-		// An unmanned MG tower does not fire (and does not track).
-		if (s.jobs_filled <= 0) {
+		s.alert_cooldown = std::max(0.0f, s.alert_cooldown - dt);
+		// An unmanned MG tower does not fire (and does not track); an automatic one needs power and
+		// its mode's go-ahead instead of a gunner (step 3d).
+		const bool auto_off = s.automatic && (!s.powered || !turret_mode_allows(s, MG_RANGE, dt));
+		if (auto_off) {
+			s.auto_state = 0;
+		}
+		if ((!s.automatic && s.jobs_filled <= 0) || auto_off) {
 			s.mg.target = -1;
 			s.mg.fire_acc = 0.0f;
 			s.mg.firing = std::max(0.0f, s.mg.firing - dt * 0.5f);
@@ -1639,12 +1697,45 @@ void Game::substep(float dt) {
 			s.mg.fire_acc = 0.0f;
 			continue;
 		}
-		const MgTurret::Result r = s.mg.update(dt, horde, night && s.powered, ammo, rng_, &shots, static_cast<int>(i), mods);
-		zombies_killed += r.kills;
-		if (r.kills > 0) {
-			add_points(POINTS_PER_KILL * static_cast<float>(r.kills));
+		if (s.automatic) {
+			// Idle -> target seen: alert (once per AUTO_ALERT_COOLDOWN) and track for AUTO_ALERT_DELAY
+			// without firing -> engaged; AUTO_DISENGAGE_S without a target -> idle again.
+			MgMods am = mods;
+			am.hit_bonus -= AUTO_TURRET_HIT_MALUS;
+			if (s.auto_state < 2) {
+				int no_ammo = 0; // tracks, never fires
+				s.mg.update(dt, horde, night && s.powered && !(s.automatic && s.mode == TurretMode::Hold), no_ammo, rng_, nullptr, static_cast<int>(i), am);
+				if (s.mg.target >= 0 && s.auto_state == 0) {
+					s.auto_state = 1;
+					s.auto_t = AUTO_ALERT_DELAY;
+					if (s.alert_cooldown <= 0.0f) {
+						s.alert_cooldown = AUTO_ALERT_COOLDOWN;
+						GameEvent e;
+						e.type = GameEvent::TurretAlert;
+						e.cell = s.cell();
+						events.push_back(e);
+					}
+				} else if (s.auto_state == 1) {
+					s.auto_t -= dt;
+					if (s.auto_t <= 0.0f) {
+						s.auto_state = 2;
+						s.auto_t = 0.0f;
+					}
+				}
+				continue;
+			}
+			const MgTurret::Result r = s.mg.update(dt, horde, night && s.powered && !(s.automatic && s.mode == TurretMode::Hold), ammo, rng_, &shots, static_cast<int>(i), am);
+			add_kills(r.kills);
+			s.auto_t = s.mg.target >= 0 ? 0.0f : s.auto_t + dt;
+			if (s.auto_t >= AUTO_DISENGAGE_S) {
+				s.auto_state = 0;
+			}
+			continue;
 		}
+		const MgTurret::Result r = s.mg.update(dt, horde, night && s.powered && !(s.automatic && s.mode == TurretMode::Hold), ammo, rng_, &shots, static_cast<int>(i), mods);
+		add_kills(r.kills);
 	}
+	update_soldiers(dt); // step 3d: squads fire and walkers bite soldiers on the ground
 	if (ammo <= 0 && !out_of_ammo_sent_) {
 		out_of_ammo_sent_ = true;
 		GameEvent e;
@@ -1658,10 +1749,11 @@ void Game::substep(float dt) {
 	// Noise.
 	construction_ = std::max(0.0f, construction_ - dt / 15.0f);
 	// Same sum, in the same order, as over noise_sources(), without building the list every substep.
-	float gen, mg, wind, heli, build;
+	float gen, mg, wind, heli, build, rifles, ciws;
 	noise_parts(gen, mg, wind, heli, build);
+	noise_parts_3d(rifles, ciws);
 	float target = 0.0f;
-	for (const float a : { gen, mg, wind, heli, build }) {
+	for (const float a : { gen, mg, wind, heli, build, rifles, ciws }) {
 		if (a > 0.0f) {
 			target += a;
 		}
@@ -1671,7 +1763,7 @@ void Game::substep(float dt) {
 
 void Game::noise_parts(float &gen, float &mg, float &wind, float &heli, float &build) const {
 	gen = mg = wind = 0.0f;
-	heli = supply_.phase > 0 ? NOISE_HELICOPTER : 0.0f;
+	heli = (supply_.phase > 0 ? NOISE_HELICOPTER : 0.0f) + (troop_.phase > 0 ? NOISE_HELICOPTER : 0.0f);
 	build = construction_ > 0.0f && !clock.is_night() ? NOISE_CONSTRUCTION * construction_ : 0.0f;
 	for (const Structure &s : structures) {
 		if (s.kind == Kind::Generator && s.running) {
@@ -1702,6 +1794,14 @@ std::vector<NoiseSourceInfo> Game::noise_sources() const {
 	}
 	if (build > 0.0f) {
 		out.push_back({ "construction", build });
+	}
+	float rifles, ciws;
+	noise_parts_3d(rifles, ciws);
+	if (rifles > 0.0f) {
+		out.push_back({ "rifles", rifles });
+	}
+	if (ciws > 0.0f) {
+		out.push_back({ "ciws", ciws });
 	}
 	return out;
 }

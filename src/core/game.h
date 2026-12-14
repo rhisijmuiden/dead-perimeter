@@ -184,6 +184,54 @@ constexpr float BODY_SINK_S = 5.0f; // sinks into the ground over its last 5 s
 constexpr int DECAL_MAX = 400;
 constexpr float DECAL_LIFE = 120.0f;
 
+// ---------------------------------------------------------------- step 3d defence on the walls
+// Numbers from docs/ARCHITECTURE.md "Step 3d contract: defence on the walls" (first pass, tunable).
+// Requisitions (Command Points) and the troop helicopter.
+constexpr int REQ_RIFLE_COST = 40, REQ_RIFLE_SIZE = 4; // rifle_squad: CP, soldiers
+constexpr int REQ_SNIPER_COST = 60, REQ_SNIPER_SIZE = 2; // sniper_team (needs sniper_training)
+constexpr int REQ_QUEUE_MAX = 4; // orders not yet delivered, incl. the one in the air
+constexpr int REQ_ID_MAX_LEN = 32; // longer ids are ignored (hostile input)
+constexpr float TROOP_LEG_S = 20.0f; // inbound (= ETA), on the ground, outbound: game seconds each
+// Squads and soldiers.
+constexpr float SOLDIER_HP = 100.0f;
+constexpr float SOLDIER_WALK = 1.6f; // m/s
+constexpr float SOLDIER_BITE_DPS = 5.0f; // per walker next to a soldier on the ground
+constexpr float SOLDIER_BITE_RANGE = 1.1f; // metres, soldier to walker
+constexpr int GUARD_RADIUS = 4; // cells around the guard point
+constexpr float RIFLE_RANGE = 35.0f, RIFLE_INTERVAL = 1.4f, RIFLE_HIT = 0.40f, RIFLE_DAMAGE = 100.0f;
+constexpr float SNIPER_RANGE = 80.0f, SNIPER_INTERVAL = 3.0f, SNIPER_HIT = 0.75f, SNIPER_DAMAGE = 100.0f;
+constexpr float NOISE_RIFLE = 4.0f, NOISE_SNIPER = 1.0f; // per firing soldier (smoothed like MGs)
+constexpr float WALKWAY_RANGE_MULT = 1.15f; // on a walkway or tower: +15 % range ...
+constexpr float WALKWAY_HIT_BONUS = 0.10f; // ... and +10 points hit chance
+constexpr float SEE_THROUGH_HIT_MULT = 0.75f; // ground fire through a tier 5 (gappy steel) cell: -25 %
+constexpr float EXP_HIT_PER_LEVEL = 0.05f; // +5 points per experience level
+constexpr int EXP_KILLS[3] = { 25, 75, 150 }; // Regular, Veteran, Elite ...
+constexpr int EXP_NIGHTS[3] = { 2, 4, 7 }; // ... or after this many nights
+constexpr float SOLDIER_RETARGET_S = 0.5f;
+constexpr float PATROL_PAUSE_S = 2.5f; // pause at each end of a soldier's patrol stretch
+// Automatic turret (MG tower upgrade).
+constexpr int AUTO_TURRET_COST = 60; // materials
+constexpr float AUTO_TURRET_KW = 1.0f;
+constexpr float AUTO_TURRET_HIT_MALUS = 0.05f;
+constexpr float AUTO_ALERT_DELAY = 2.0f; // seconds from first detection to the first round
+constexpr float AUTO_ALERT_COOLDOWN = 30.0f; // one turret_alert per turret per 30 s
+constexpr float AUTO_DISENGAGE_S = 5.0f; // no target this long: back to idle (next target = new alert + delay)
+// CIWS (rotary cannon).
+constexpr float CIWS_KW = 8.0f;
+constexpr float CIWS_RANGE = 60.0f;
+constexpr float CIWS_SPIN_UP_S = 1.0f, CIWS_SPIN_DOWN_S = 2.0f;
+constexpr float CIWS_ROUNDS_PER_S = 50.0f, CIWS_DAMAGE = 30.0f, CIWS_HIT = 0.30f;
+constexpr float CIWS_OVERHEAT_S = 8.0f, CIWS_COOL_S = 5.0f;
+constexpr float CIWS_YAW_RATE = 180.0f * DEG, CIWS_ALIGN_TOL = 4.0f * DEG;
+constexpr float CIWS_WALL_HALF_ARC = 120.0f * DEG; // 240 degrees on a wall, centred outward
+constexpr int CIWS_MIN_WALL_TIER = 6;
+constexpr int CIWS_TRACER_EVERY = 5;
+constexpr float NOISE_CIWS = 45.0f;
+// Turret modes (CIWS and automatic turrets).
+constexpr int HORDE_ALERT_COUNT = 15; // horde_alert: fires only with at least this many walkers in range
+constexpr float LAST_LINE_HP = 0.5f; // last_line: only when a wall cell in range is below 50 % HP
+constexpr float MODE_CHECK_S = 0.5f;
+
 // Research nodes in tree order (docs/ARCHITECTURE.md "Research nodes").
 enum class Research : uint8_t {
 	WallT2,
@@ -198,6 +246,9 @@ enum class Research : uint8_t {
 	SearchlightOptics,
 	FastTraverse,
 	Barracks, // step 3c
+	SniperTraining, // step 3d
+	AutoTurret, // step 3d
+	Ciws, // step 3d
 	GroundwaterPumps,
 	BatteryBanks,
 	SelfSufficiency, // step 3c: unlocks field + farmhouse
@@ -238,15 +289,10 @@ JobCat job_cat_from_name(const std::string &name);
 // Footprint size for a kind at a rotation (0..7; 90 degree steps = rotation / 2).
 void footprint(Kind k, int rotation, int &w, int &h);
 
-struct Survivor {
-	int id = 0;
-	std::string name;
-	uint32_t portrait = 0; // seed for the procedural portrait
-	int job = -1; // structure index, -1 = none (repair crew has job -1 and cat Repair)
-	JobCat cat = JobCat::None;
-	int home = -1; // tent structure index, -1 = command post
-	// Visual walk (core space, metres): along `path` (cells on the friendly field, see
-	// Game::friendly_field()) towards the target point (tx, ty).
+// Someone who walks on the friendly field (survivors, step 3d soldiers): position and the planned
+// route (core space, metres) along `path` (cells on the friendly field, see Game::friendly_field())
+// towards the target point (tx, ty).
+struct PathAgent {
 	float x = 0.0f, y = 0.0f;
 	float tx = 0.0f, ty = 0.0f;
 	std::vector<int32_t> path; // map cell indices still to walk through (centres), in order
@@ -257,6 +303,15 @@ struct Survivor {
 	bool stuck = false; // no way to the target on the friendly field: stands still
 	float heading = 0.0f;
 	float anim = 0.0f; // walk phase
+};
+
+struct Survivor : PathAgent {
+	int id = 0;
+	std::string name;
+	uint32_t portrait = 0; // seed for the procedural portrait
+	int job = -1; // structure index, -1 = none (repair crew has job -1 and cat Repair)
+	JobCat cat = JobCat::None;
+	int home = -1; // tent structure index, -1 = command post
 	float wander = 0.0f; // seconds until a new wander point
 	bool inside = false; // at home at night (not drawn)
 	bool at_job = false; // standing at the job (gunner on the deck)
@@ -302,6 +357,81 @@ struct SupplyFlight {
 	float x = 0.0f, y = 0.0f, alt = 0.0f, yaw = 0.0f;
 };
 
+// Step 3d: squads of soldiers (game_defence.cpp). The player orders squads, never single soldiers.
+enum class SquadKind : uint8_t { Rifle, Sniper };
+enum class SquadOrder : uint8_t { Return, ManWall, Guard };
+const char *squad_kind_id(SquadKind k); // "rifle_squad" / "sniper_team"
+const char *squad_order_name(SquadOrder o); // "return" / "man_wall" / "guard"
+struct Soldier : PathAgent {
+	std::string name;
+	float hp = SOLDIER_HP;
+	int home = -1; // bed: barracks / tent structure index, -1 = command post / bunker
+	// On a wall: the walkway (or wall-mounted MG) cell it stands on, map index; -1 = on the ground.
+	int on_cell = -1;
+	// Man-wall patrol: stretch [lo, hi] of the squad's walkway cells, next cell `pi`, direction.
+	int lo = 0, hi = 0, pi = 0, dir = 1;
+	bool climbing = false; // walking straight from the ground onto its first walkway cell
+	float pause = 0.0f; // seconds still paused at a patrol end
+	float cooldown = 0.0f; // seconds to the next shot
+	float retarget = 0.0f; // seconds to the next target search
+	int target = -1; // horde slot
+	float aim_yaw = 0.0f;
+	float firing = 0.0f; // 0..1 activity (noise), decays like the MGs
+	float flash = 0.0f; // muzzle flash timer (render)
+	bool inside = false; // in reserve, in its bed building at night (not drawn, cannot be bitten)
+	bool at_post = false; // reached its spot (on the wall, guard spot, home)
+	float gx = 0.0f, gy = 0.0f; // guard spot (metres)
+	int state = 0; // 0 moving, 1 patrol, 2 firing, 3 guard, 4 reserve (soldier_state_name)
+};
+const char *soldier_state_name(int state);
+struct Squad {
+	int id = 0;
+	SquadKind kind = SquadKind::Rifle;
+	int number = 1; // "Rifle Squad <number>"
+	std::string name;
+	std::vector<Soldier> soldiers;
+	SquadOrder order = SquadOrder::Return;
+	std::vector<CellPos> order_cells; // man_wall: the snapped line; guard: the guard point
+	std::vector<int32_t> walk_cells; // man_wall: walkway cells of the line now (map indices, runs in line order)
+	std::vector<int32_t> walk_run; // run id per walk_cells entry (adjacent cells share a run)
+	uint32_t layout_ver = ~0u; // structures_version the walkway layout was made for
+	uint32_t layout_tier_ver = ~0u; // walls_tier_version too (an upgrade can add or take a walkway)
+	int experience = 0; // 0 Green, 1 Regular, 2 Veteran, 3 Elite
+	int kills = 0;
+	int nights = 0;
+};
+struct RequisitionView {
+	const char *id;
+	int cost;
+	int soldiers;
+	bool available;
+	const char *reason; // "" when available
+	const char *required; // research id for ERR_NOT_RESEARCHED, else ""
+};
+struct OrderCheck {
+	bool valid = false;
+	std::string reason;
+	std::vector<CellPos> cells; // man_wall: the snapped line on the map
+	std::vector<CellPos> walkway; // man_wall: the cells of the line that count
+};
+// Turret modes (CIWS and automatic turrets).
+enum class TurretMode : uint8_t { Auto, HordeAlert, LastLine, Hold };
+const char *turret_mode_name(TurretMode m);
+// CIWS state (rotary cannon); yaw convention as everywhere.
+struct CiwsState {
+	float x = 0.0f, y = 0.0f;
+	float yaw_center = 0.0f, half_arc = PI, yaw = 0.0f;
+	float spin = 0.0f; // 0..1 barrel spin
+	float heat = 0.0f; // 0..1
+	bool overheated = false; // cooling down: no fire until heat is back to 0
+	int target = -1;
+	float retarget = 0.0f;
+	float fire_acc = 0.0f;
+	int round_counter = 0;
+	float firing = 0.0f; // 0..1 activity (noise)
+	float flash = 0.0f;
+};
+
 struct MoraleReason {
 	const char *key;
 	float amount;
@@ -342,6 +472,15 @@ struct Structure {
 	int upgrade_paid = 0;
 	// Research tent: node being worked on (-1 = none).
 	int research = -1;
+	// Step 3d: automatic MG tower (no gunner, needs power), CIWS, turret mode.
+	bool automatic = false;
+	int auto_state = 0; // automatic MG: 0 idle, 1 alerted (tracking, 2 s delay), 2 engaged
+	float auto_t = 0.0f; // alerted: delay left; engaged: seconds without a target
+	float alert_cooldown = 0.0f;
+	CiwsState ciws;
+	TurretMode mode = TurretMode::Auto;
+	float mode_timer = 0.0f; // seconds to the next mode condition check
+	bool mode_ok = true; // mode condition at the last check
 
 	bool alive() const { return kind != Kind::None; }
 	CellPos cell() const { return CellPos{ x, y }; }
@@ -370,7 +509,12 @@ struct GameEvent {
 		ResearcherPromoted, // name, a = skill
 		HqCompleted, // step 3c
 		SupplyInbound, // f = eta in game seconds (real seconds at x1) to touchdown
-		SupplyDelivered // f = food, a = ammo, g = fuel (what was actually added)
+		SupplyDelivered, // f = food, a = ammo, g = fuel (what was actually added)
+		RequisitionInbound, // step 3d: key = requisition id, f = eta (game seconds)
+		SquadArrived, // a = squad id
+		SoldierLost, // a = squad id, name
+		TurretAlert, // cell
+		SquadPromoted // a = squad id, b = new experience level
 	};
 	Type type = DayStarted;
 	int a = 0, b = 0;
@@ -475,6 +619,34 @@ public:
 	// Dev/test: deliver now (goods at once, plus a flight if none is under way).
 	void debug_supply_now();
 	Vec2 supply_entry() const { return supply_entry_; }
+	// Step 3d defence (game_defence.cpp).
+	std::vector<RequisitionView> requisitions() const;
+	bool requisition(const std::string &id);
+	const std::vector<int> &requisition_queue() const { return req_queue_; } // 0 rifle_squad, 1 sniper_team
+	const SupplyFlight &troop_flight() const { return troop_; }
+	int troop_flight_squad_kind() const { return troop_kind_; } // kind on the flight under way (-1 none)
+	const std::vector<Squad> &squads() const { return squads_; }
+	const Squad *squad(int id) const;
+	int soldier_count() const;
+	int people() const { return static_cast<int>(survivors.size()) + soldier_count(); } // eat, sleep
+	int free_beds() const; // housing - survivors - soldiers - soldiers ordered but not here yet
+	OrderCheck check_order(int squad_id, const std::string &order, CellPos from, CellPos to) const;
+	bool order_squad(int squad_id, const std::string &order, CellPos from, CellPos to);
+	bool upgrade_turret(CellPos cell); // MG tower -> automatic (research auto_turret, 60 materials)
+	PlaceCheck can_upgrade_turret(CellPos cell) const;
+	bool set_turret_mode(CellPos cell, const std::string &mode); // CIWS and automatic turrets
+	// Walkway / tower cell soldiers can man (wall tier 4/6/7, wall-mounted MG).
+	bool walkway_cell(int cell) const;
+	// Solid for ground fire (wall tier 4/6/7 or a gate; a wall mount by its wall's tier).
+	bool solid_cell(int cell) const;
+	// Grid ray (DDA) from a to b (metres): false when a solid cell lies strictly between the end
+	// cells. see_through set when it crosses a tier 5 cell (ground fire -25 %).
+	bool line_of_sight(float ax, float ay, float bx, float by, bool *see_through = nullptr) const;
+	// Dev/test: add command points (debug builds only from script).
+	void debug_add_cp(float amount);
+	// Dev/test: a squad appears at (x, y) metres now (no CP, beds or flight). Returns its id.
+	int debug_spawn_squad(SquadKind kind, float x, float y);
+	Squad *squad_mut(int id); // tests
 	// Bodies and decals (ring buffers; inactive slots have active == false).
 	const std::vector<Body> &bodies() const { return bodies_; }
 	const std::vector<Decal> &decals() const { return decals_; }
@@ -573,6 +745,10 @@ public:
 	// Survivor paths. Cells survivors may walk on: open ground, fields and own gates (open or
 	// closed); not water, houses or any other structure.
 	bool survivor_walkable(int cell) const;
+	// Step 3d: the base side of the perimeter: cells reachable from the command post door without
+	// passing a gate or wall (the soldier field). With no closed ring everything open is base side.
+	// Valid after the soldier field was refreshed (update step, check_order, troop dispatch).
+	bool base_side(int cell) const;
 	// Shared distance field from the command post door over survivor-walkable cells, covering the
 	// structures' bounding box + FRIENDLY_MARGIN. Rebuilt lazily when structures change.
 	const FlowField &friendly_field() {
@@ -662,12 +838,57 @@ private:
 	void add_body(float x, float y, float yaw, uint32_t look);
 	void find_supply_entry();
 	Vec2 cp_center() const; // centre of the post / bunker footprint (metres)
+	// Supply / troop flight pose from phase and t (shared flight model).
+	static void flight_pose(SupplyFlight &f);
+	// Step 3d (game_defence.cpp)
+	void reset_defence();
+	void update_troops(float dt);
+	void start_troop_flight();
+	void deliver_squad();
+	void update_soldiers(float dt);
+	void update_soldier(Squad &q, Soldier &so, size_t k, float dt, bool night);
+	void layout_squad(Squad &q);
+	void assign_soldier_beds(std::vector<int> &room);
+	void soldier_target(Soldier &so, const Squad &q, float range, bool elevated);
+	void soldier_bites(float dt);
+	void soldiers_lost_with(int idx, bool destroyed);
+	// Soldiers standing on a wall cell that is re-mounted in place (MG/CIWS put on it, a wall mount
+	// demolished back to its wall): (squad slot, soldier slot) before, back on the cell after when it
+	// is still a walkway.
+	std::vector<std::pair<size_t, size_t>> soldiers_on_cell(int cell) const;
+	void soldiers_back_on_cell(int cell, const std::vector<std::pair<size_t, size_t>> &who);
+	void lose_soldier(Squad &q, size_t k);
+	void defence_dawn();
+	void update_ciws(Structure &s, int idx, float dt);
+	bool turret_mode_allows(Structure &s, float range, float dt);
+	void ciws_setup(Structure &s);
+	// True when a hash query of this radius is cheaper than a linear scan over all slots (both give
+	// the same answer; the hash only while it is valid).
+	bool horde_query_cheaper(float radius) const;
+	// Line of sight grid: per map cell 0 open, 1 solid, 2 tier 5 (see-through, -25 %); rebuilt
+	// lazily when structures_version or walls_tier_version moved.
+	const uint8_t *los_grid() const;
+	void walk_agent(PathAgent &a, float speed, float dt, float &d);
+	void add_kills(int n);
 	// Noise per source kind (0 = silent); noise_sources() lists the non-zero ones.
 	void noise_parts(float &gen, float &mg, float &wind, float &heli, float &build) const;
+	void noise_parts_3d(float &rifles, float &ciws) const;
 	void ensure_friendly();
 	void rebuild_friendly();
-	int friendly_entry(int cell, int radius) const;
-	void plan_survivor_path(Survivor &sv);
+	void find_door(const std::vector<float> &cost, std::vector<FlowGoal> &goals) const;
+	int field_entry(const FlowField &f, int cell, int radius) const;
+	int path_entry_radius(int cell) const;
+	bool append_route(const FlowField &f, int s, int t, std::vector<int> &out);
+	bool begin_path(PathAgent &a, int &sc, int &tc) const;
+	void finish_path(PathAgent &a, int sc, int tc, int t) const;
+	void plan_survivor_path(PathAgent &sv);
+	// Step 3d soldier routing: the soldier field (gates closed) over the friendly window.
+	void ensure_soldier_field();
+	void plan_soldier_path(PathAgent &so);
+	bool soldier_can_reach_base(int cell) const;
+	bool walkway_reachable(int cell) const;
+	Vec2 troop_landing(bool *on_helipad, bool *hover, float *yaw);
+	bool find_landing_zone(bool base_only, Vec2 &at, float &yaw) const;
 	void refresh_farm_boost();
 	void update_power(float game_hours);
 	void rebuild_power_nodes();
@@ -813,10 +1034,39 @@ private:
 	std::vector<float> friendly_cost_;
 	std::vector<uint8_t> friendly_diag_;
 	std::vector<FlowGoal> friendly_goals_;
+	int friendly_window_w_ = 0, friendly_window_h_ = 0;
+	// Step 3d soldier field: friendly window, gates impassable (see ensure_soldier_field).
+	FlowField soldier_;
+	uint32_t soldier_seq_ = ~0u; // friendly_seq_ it was built for
+	bool soldier_ok_ = false; // a door cell was found
+	bool soldier_open_ = false; // reaches the window edge: no closed ring round the base
+	std::vector<float> soldier_cost_;
+	std::vector<uint8_t> soldier_diag_;
+	std::vector<FlowGoal> soldier_goals_;
 	std::vector<int32_t> chain_; // path planning scratch
 	std::vector<uint32_t> chain_mark_;
 	std::vector<int32_t> chain_pos_;
 	uint32_t chain_stamp_ = 0;
+	// Step 3d defence
+	Rng defence_rng_; // own stream: soldier hits and names do not shift horde spawns or MG rolls
+	std::vector<int> req_queue_; // requisition kinds (SquadKind) not yet delivered, head = in the air
+	SupplyFlight troop_;
+	int troop_kind_ = -1;
+	std::vector<Squad> squads_;
+	int next_squad_id_ = 1;
+	int squad_numbers_[2] = { 0, 0 };
+	std::vector<uint8_t> zombie_hold_; // walkers biting a soldier (they stand still next substep)
+	std::vector<int32_t> query_scratch_;
+	struct LosCandidate {
+		float d2;
+		int32_t j;
+		bool att;
+	};
+	std::vector<LosCandidate> los_cands_; // soldier_target scratch (ground soldiers)
+	mutable std::vector<uint8_t> los_grid_;
+	mutable uint32_t los_ver_ = ~0u, los_tier_ver_ = ~0u;
+	std::vector<int> bed_room_; // assign_jobs scratch: beds left per structure
 };
+std::string person_name(Rng &rng);
 
 } // namespace dp
