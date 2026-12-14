@@ -175,7 +175,7 @@ void fragment() {
 	} else if (ty == 3) {
 		float m = smoothstep(0.0, 0.5, 1.0 - r + (n - 0.5) * 0.9);
 		a = m * (1.0 - f) * (1.0 - f) * 0.85;
-		col = vec3(0.22, 0.015, 0.012) * mix(0.6, 1.0, ambient.r) * a;
+		col = vec3(0.42, 0.03, 0.02) * mix(0.7, 1.0, ambient.r) * a;
 	} else if (ty == 4) {
 		float h = exp(-r * r * 5.0) * (1.0 - f);
 		col = hot(1.0) * h * 7.0 * tint;
@@ -395,11 +395,12 @@ void fragment() {
 	float r = length(p) / max(v_a.x, 0.05);
 	float n = texture(noise_tex, UV * 0.8 + v_a.w * 5.0).r;
 	float n2 = texture(noise_tex, UV * 2.6 + v_a.w * 9.0).g;
-	float m = smoothstep(1.0, 0.35, r + (n - 0.5) * 0.7);
+	float m = smoothstep(0.95, 0.3, r + (n - 0.5) * 0.7);
 	float a = m * 0.88 * v_a.y;
 	vec3 col = mix(vec3(0.012, 0.01, 0.009), vec3(0.06, 0.05, 0.04), n2) * a;
-	float ember = v_a.z * smoothstep(0.6, 0.78, n2) * smoothstep(0.85, 0.2, r);
-	col += vec3(1.0, 0.33, 0.05) * ember * 3.0;
+	float n3 = texture(noise_tex, UV * 5.0 + v_a.w * 13.0).g;
+	float ember = v_a.z * smoothstep(0.72, 0.86, n3) * smoothstep(0.8, 0.15, r) * m;
+	col += vec3(1.0, 0.33, 0.05) * ember * 2.2;
 	ALBEDO = col;
 	ALPHA = clamp(a, 0.0, 1.0);
 }
@@ -742,10 +743,10 @@ void DPFx::impact(const Vector3 &pos, const Vector3 &normal, int surface, float 
 	switch (surface) {
 		case SURF_FLESH:
 			for (int i = 0; i < 2; ++i) {
-				emit(puffs_, pos, n * rnd(0.8f, 2.0f) + jitter(0.6f), t, rnd(0.4f, 0.6f), rnd(0.35f, 0.55f), P_MIST, rnd(), 0.0f, Color(1, 1, 1, 1));
+				emit(puffs_, pos, n * rnd(0.8f, 2.0f) + jitter(0.6f), t, rnd(0.5f, 0.8f), rnd(0.55f, 0.85f), P_MIST, rnd(), 0.0f, Color(1, 1, 1, 1));
 			}
 			for (int i = 0; i < 4; ++i) {
-				emit(sparks_, pos, n * 2.0f + jitter(2.5f) + Vector3(0, 1.5f, 0), t, rnd(0.5f, 0.9f), 1.0f, S_DROP, rnd(), g, Color(1, 1, 1, 1));
+				emit(sparks_, pos, n * 2.0f + jitter(2.5f) + Vector3(0, 1.5f, 0), t, rnd(0.5f, 0.9f), 1.4f, S_DROP, rnd(), g, Color(1, 1, 1, 1));
 			}
 			break;
 		case SURF_METAL:
@@ -756,7 +757,7 @@ void DPFx::impact(const Vector3 &pos, const Vector3 &normal, int surface, float 
 			break;
 		case SURF_CONCRETE:
 			for (int i = 0; i < 2; ++i) {
-				emit(puffs_, pos, n * rnd(0.6f, 1.6f) + jitter(0.5f), t, rnd(1.0f, 1.6f), rnd(0.35f, 0.6f), P_DUST, rnd(), 0.0f, Color(0.58f, 0.57f, 0.53f, 0.7f));
+				emit(puffs_, pos, n * rnd(0.6f, 1.6f) + jitter(0.5f), t, rnd(1.0f, 1.6f), rnd(0.55f, 0.85f), P_DUST, rnd(), 0.0f, Color(0.58f, 0.57f, 0.53f, 0.7f));
 			}
 			for (int i = 0; i < 4; ++i) {
 				emit(sparks_, pos, n * rnd(3.0f, 6.0f) + jitter(2.0f), t, rnd(0.6f, 1.0f), 1.0f, S_FLECK, rnd(), g, Color(0.55f, 0.54f, 0.5f, 1.0f));
@@ -777,11 +778,11 @@ void DPFx::impact(const Vector3 &pos, const Vector3 &normal, int surface, float 
 			break;
 		default: // SURF_DIRT
 			for (int i = 0; i < 2; ++i) {
-				emit(puffs_, pos, n * rnd(1.5f, 3.0f) + jitter(0.8f), t, rnd(0.5f, 0.8f), rnd(0.28f, 0.42f), P_DIRT, rnd(), 0.0f, Color(0.33f, 0.27f, 0.2f, 0.85f));
+				emit(puffs_, pos, n * rnd(1.5f, 3.0f) + jitter(0.8f), t, rnd(0.6f, 0.9f), rnd(0.45f, 0.7f), P_DIRT, rnd(), 0.0f, Color(0.33f, 0.27f, 0.2f, 0.85f));
 			}
-			emit(puffs_, pos, n * 0.5f + jitter(0.3f), t, rnd(1.2f, 1.8f), rnd(0.45f, 0.7f), P_DUST, rnd(), 0.0f, Color(0.45f, 0.4f, 0.32f, 0.55f));
+			emit(puffs_, pos, n * 0.5f + jitter(0.3f), t, rnd(1.2f, 1.8f), rnd(0.7f, 1.0f), P_DUST, rnd(), 0.0f, Color(0.5f, 0.45f, 0.36f, 0.6f));
 			for (int i = 0; i < 3; ++i) {
-				emit(sparks_, pos, n * rnd(3.0f, 6.0f) + jitter(2.0f), t, rnd(0.5f, 0.9f), 1.0f, S_FLECK, rnd(), g, Color(0.22f, 0.18f, 0.13f, 1.0f));
+				emit(sparks_, pos, n * rnd(3.0f, 6.0f) + jitter(2.0f), t, rnd(0.5f, 0.9f), 1.4f, S_FLECK, rnd(), g, Color(0.22f, 0.18f, 0.13f, 1.0f));
 			}
 			break;
 	}
