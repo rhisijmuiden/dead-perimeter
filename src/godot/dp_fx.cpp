@@ -1073,7 +1073,9 @@ void DPWorld::bind_fx_methods() {
 	ClassDB::bind_method(D_METHOD("get_fx_quality"), &DPWorld::get_fx_quality);
 	ClassDB::bind_method(D_METHOD("get_fx_stats"), &DPWorld::get_fx_stats);
 	ClassDB::bind_method(D_METHOD("fx_explosion", "pos", "size"), &DPWorld::fx_explosion);
+#ifdef DEBUG_ENABLED
 	ClassDB::bind_method(D_METHOD("debug_fx", "kind", "pos"), &DPWorld::debug_fx);
+#endif
 }
 
 double DPWorld::get_camera_shake() const { return fx_.camera_shake(); }

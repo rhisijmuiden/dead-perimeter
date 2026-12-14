@@ -129,8 +129,8 @@ void DPWorld::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("debug_complete_research", "id"), &DPWorld::debug_complete_research);
 	ClassDB::bind_method(D_METHOD("debug_add_materials", "amount"), &DPWorld::debug_add_materials);
 	ClassDB::bind_method(D_METHOD("debug_damage", "cell", "hp_fraction_lost"), &DPWorld::debug_damage);
-	bind_fx_methods(); // FX: dp_fx.cpp
 #endif
+	bind_fx_methods(); // FX: dp_fx.cpp (camera shake, quality, explosion; debug_fx only in debug builds)
 	ClassDB::bind_static_method("DPWorld", D_METHOD("get_version"), &DPWorld::get_version);
 
 	ADD_SIGNAL(MethodInfo("day_started", PropertyInfo(Variant::INT, "day")));
