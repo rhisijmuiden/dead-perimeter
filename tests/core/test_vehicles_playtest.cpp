@@ -839,3 +839,53 @@ TEST_CASE("garage doors: nothing but road on the two cells in front of a bay doo
 	CHECK_FALSE(g.bay_exit_cell(g.cell_index(d1)));
 	CHECK(g.can_place("pole", d1, 0).valid);
 }
+
+// ---------------------------------------------------------------- SecPiet 3f review
+
+// A crowd swapping sides through the one-lane middle of a vehicle gate used to cycle for ever: backing
+// off and driving back up to the blocker counted as progress (block rounds reset), and a vehicle steering
+// to and fro beside a blocker counted as neither blocked nor stuck. Those on its route held the gate open,
+// through the night. Now every vehicle ends up moving on or holding (bounded), and the gate shuts.
+TEST_CASE("SecPiet 3f: a crowd swapping sides through one vehicle gate settles; the gate shuts again") {
+	for (const int n : { 8, 12 }) {
+		CAPTURE(n);
+		Game g;
+		const CellPos cp = setupp(g);
+		g.complete_research_now("heavy_armour");
+		const int wy = cp.y - 12;
+		REQUIRE(g.build_wall_line({ cp.x - 40, wy }, { cp.x + 40, wy }) > 0);
+		REQUIRE(g.place("vehicle_gate", { cp.x, wy }, 0));
+		std::vector<int> ids;
+		for (int i = 0; i < n; ++i) {
+			const Vec2 p = cell_center(cp.x - 10 + (i / 2) * 4, i % 2 ? wy - 8 : wy + 8);
+			ids.push_back(g.debug_spawn_vehicle(static_cast<VehicleKind>(i % 4), p.x, p.y));
+		}
+		for (int i = 0; i < n; ++i) {
+			REQUIRE(g.order_vehicle(ids[static_cast<size_t>(i)], "move", cell_center(cp.x - 10 + (i / 2) * 4, i % 2 ? wy + 8 : wy - 8), {}));
+		}
+		bool settled = false;
+		for (int s = 0; s < 30 * 400 && !settled; ++s) {
+			g.step(1.0f / 30.0f);
+			g.horde.clear();
+			g.events.clear();
+			settled = true;
+			for (const Vehicle &v : g.vehicles()) {
+				settled = settled && (!v.has_goal || v.arrived);
+				CHECK(v.block_rounds <= VEH_BLOCK_ROUNDS_MAX + 1);
+			}
+		}
+		CHECK(settled);
+		runp(g, 10.0f);
+		CHECK_FALSE(g.structure_at({ cp.x, wy })->gate_open);
+		// A new order gets fresh rounds (the counters used to carry over: the next block gave up at once).
+		for (const int id : ids) {
+			const Vehicle &v = *g.vehicle(id);
+			if (v.unreachable) {
+				REQUIRE(g.order_vehicle(id, "move", Vec2{ v.x + 4.0f, v.y }, {}));
+				CHECK(v.block_replans == 0);
+				CHECK(v.block_rounds == 0);
+				break;
+			}
+		}
+	}
+}

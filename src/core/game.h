@@ -371,6 +371,7 @@ constexpr float VEH_STEER_LOOK_S = 2.0f; // hull fix: it starts steering past on
 constexpr float VEH_BLOCK_REPLAN_S = 2.5f; // blocked by another vehicle this long: re-plan around it (its cells penalised)
 constexpr float VEH_BLOCK_BACK_S = 4.5f; // ... this long: the lower-priority one backs off / steps aside
 constexpr float VEH_BACK_TIME_S = 2.0f; // seconds a yielding vehicle backs off
+constexpr int VEH_BLOCK_ROUNDS_MAX = 12; // re-plans around / back-offs per goal before it holds (unreachable), progress or not
 constexpr float VEH_AVOID_PENALTY = 6.0f; // extra A* cost per cell next to the blocking vehicle
 constexpr float VEH_SEPARATION_RATE = 3.0f; // m/s: overlapping hulls are pushed apart this fast
 constexpr float CONVOY_SPACING_M = 9.0f; // convoys queue along the road this far apart
@@ -758,6 +759,11 @@ struct Vehicle {
 	float back_t = 0.0f;
 	float back_x = 0.0f, back_y = 0.0f; // direction it backs off in
 	int block_replans = 0;
+	// SecPiet 3f: re-plans around / back-offs from a blocking vehicle since the goal was set, never reset
+	// by progress (block_replans is): driving back up to the blocker after backing off, or to and fro
+	// between two parked ones, counts as progress, so a queue at a one-lane gate could cycle for ever and
+	// hold the gate open all night. Past VEH_BLOCK_ROUNDS_MAX it holds (unreachable).
+	int block_rounds = 0;
 	int block_stage = 0; // 0 waiting, 1 re-planned around the blocker this round
 	// Hull fix: passing manoeuvre it keeps to until the other hull is behind its own (id 0 none; side +1 right
 	// of the way, -1 left). Without it two oncoming vehicles each saw the other's swerve as room and swerved

@@ -907,6 +907,8 @@ bool Game::vehicle_set_goal(Vehicle &v, float x, float y, bool in_bay, const Veh
 	v.stuck_t = 0.0f;
 	v.stuck_ref = -1.0f; // playtest: the first sample of the new route is the reference (tries are kept)
 	v.stuck_tries = 0;
+	v.block_replans = 0; // SecPiet 3f: a new goal gets its own rounds (re-plans in vehicle_drive keep them)
+	v.block_rounds = 0;
 	v.arrived = false;
 	const bool wide = veh_wide(v.kind);
 	const bool home_ok = v.home >= 0 && v.home < static_cast<int>(structures.size()) && structures[static_cast<size_t>(v.home)].alive();
@@ -1737,9 +1739,11 @@ void Game::vehicle_drive(Vehicle &v, float dt, bool night) {
 				}
 			}
 		}
-		const int tries = v.stuck_tries;
+		const int tries = v.stuck_tries, replans = v.block_replans, rounds = v.block_rounds;
 		vehicle_set_goal(v, v.gx, v.gy, v.goal_in_bay, nullptr, false, avoid.empty() ? nullptr : &avoid);
 		v.stuck_tries = tries;
+		v.block_replans = replans;
+		v.block_rounds = rounds;
 		return true;
 	};
 	// Yielding: backing off / stepping aside for a while, then a route around the other one.
@@ -2076,8 +2080,11 @@ void Game::vehicle_drive(Vehicle &v, float dt, bool night) {
 		v.stuck_ref = remain;
 		v.stuck_tries = 0;
 		v.block_replans = 0;
-	} else if (sp_free <= 0.0f || blk) {
-		v.stuck_t = 0.0f; // waiting at a gate / for fuel, or held up by a vehicle (handled below)
+	} else if (sp_free <= 0.0f || (blk && v.block_t > 0.5f)) {
+		// Waiting at a gate / for fuel, or held up by a vehicle (handled below). SecPiet 3f: only while it
+		// really waits; steering to and fro beside a blocker without getting anywhere is stuck (it never
+		// counted as blocked either, and kept the gate on its route open).
+		v.stuck_t = 0.0f;
 	} else if ((v.stuck_t += dt) > VEH_STUCK_S) {
 		if (remain < bound + 3.5f) {
 			arrive();
@@ -2091,9 +2098,11 @@ void Game::vehicle_drive(Vehicle &v, float dt, bool night) {
 			return;
 		}
 		if (vehicle_replan_ok()) {
-			const int tries = v.stuck_tries + 1;
+			const int tries = v.stuck_tries + 1, replans = v.block_replans, rounds = v.block_rounds;
 			vehicle_set_goal(v, v.gx, v.gy, v.goal_in_bay); // plan again from here
 			v.stuck_tries = tries;
+			v.block_replans = replans;
+			v.block_rounds = rounds;
 			return;
 		}
 	}
@@ -2144,8 +2153,19 @@ void Game::vehicle_drive(Vehicle &v, float dt, bool night) {
 	}
 	const bool yields = blk_still || veh_priority(v) < veh_priority(*blk);
 	const float slow = yields ? 1.0f : 2.0f; // the higher-priority one waits longer before it gives way too
+	auto hold_here = [&]() {
+		v.path_i = v.path.size();
+		v.unreachable = true;
+		v.arrived = true;
+		v.speed = 0.0f;
+	};
 	if (v.block_stage == 0 && v.block_t > VEH_BLOCK_REPLAN_S * slow) {
+		if (v.block_rounds >= VEH_BLOCK_ROUNDS_MAX) {
+			hold_here(); // SecPiet 3f: re-planned / backed off too often for this goal (two parked blockers
+			return; // sent it to and fro between them for ever)
+		}
 		if (replan_around(blk)) {
+			++v.block_rounds;
 			v.block_stage = 1;
 			v.block_t = VEH_BLOCK_REPLAN_S * slow + 1e-3f; // re-planning resets nothing of the wait
 			v.blocker = blk->id;
@@ -2153,11 +2173,8 @@ void Game::vehicle_drive(Vehicle &v, float dt, bool night) {
 		return;
 	}
 	if (v.block_t > VEH_BLOCK_BACK_S * slow) {
-		if (++v.block_replans > VEH_STUCK_TRIES) {
-			v.path_i = v.path.size();
-			v.unreachable = true;
-			v.arrived = true;
-			v.speed = 0.0f;
+		if (++v.block_replans > VEH_STUCK_TRIES || ++v.block_rounds > VEH_BLOCK_ROUNDS_MAX) {
+			hold_here();
 			return;
 		}
 		// Back off: away from it and a little to the right, else straight back, else to either side.
