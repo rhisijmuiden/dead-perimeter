@@ -18,6 +18,9 @@ var _speed := 1.0       # last non-zero speed, restored when unpausing
 var _paused := false
 var _menu_open := false
 var confirm: Control  # yes/no over the pause menu (quit, leave game)
+# FX dev helper (debug builds): F8 sets off the next test effect at the mouse.
+const _DEBUG_FX := ["explosion", "fire", "explosion_big", "barrage", "impact_metal", "explosion_small", "fire_big"]
+var _debug_fx_i := 0
 
 
 func _ready() -> void:
@@ -141,6 +144,21 @@ func _unhandled_input(event: InputEvent) -> void:
 		_set_speed(3.0)
 	elif event.is_action_pressed("skip_to_night"):
 		world.call("skip_to_night")
+	elif OS.is_debug_build() and event is InputEventKey and event.pressed and not event.echo \
+			and (event as InputEventKey).keycode == KEY_F8:
+		_debug_fx_at_mouse()  # FX: dev trigger
+
+
+## FX dev helper (debug builds): F8 cycles explosion, fire, big explosion, a barrage of
+## hits, metal sparks, a wall-sized blast and a big fire at the ground under the mouse.
+func _debug_fx_at_mouse() -> void:
+	if not world.has_method("debug_fx"):
+		return
+	var p = rig.ground_point(get_viewport().get_mouse_position())
+	if p == null:
+		return
+	world.call("debug_fx", _DEBUG_FX[_debug_fx_i % _DEBUG_FX.size()], p)
+	_debug_fx_i += 1
 
 
 func _set_speed(scale: float) -> void:

@@ -798,6 +798,7 @@ void DPWorld::build_static_world() {
 	build_soldiers(); // step 3d models (end of file)
 	build_troop_heli();
 	build_detect(); // step 3e models (end of file)
+	init_fx(); // FX: pooled effects (dp_fx.cpp)
 }
 
 void DPWorld::build_terrain_mesh() {
@@ -1966,6 +1967,7 @@ void DPWorld::sync_visuals(float real_dt) {
 	update_troop_heli(real_dt);
 	update_detect_visuals(real_dt); // step 3e
 	update_bodies();
+	update_fx(real_dt); // FX: dp_fx.cpp
 	update_lighting();
 	stat_sync_usec_ = Time::get_singleton()->get_ticks_usec() - t0;
 }
