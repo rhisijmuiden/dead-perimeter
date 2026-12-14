@@ -419,6 +419,8 @@ private:
 	void rebuild_scaffolds();
 	// Dev counters (debug_render_stats).
 	uint64_t stat_sync_usec_ = 0;
+	uint64_t stat_fx_usec_ = 0, stat_drain_usec_ = 0; // last frame: update_fx, drain_events (sim events -> FX, tracers)
+	uint64_t stat_worn_usec_ = 0, stat_worn_updates_ = 0; // last / count of worn-ground refreshes
 	uint32_t stat_wall_rebuilds_ = 0, stat_wall_color_updates_ = 0, stat_pole_lamps_ = 0;
 	int64_t stat_wall_tris_ = 0, stat_wall_shadow_tris_ = 0; // per drawn copy, after the last rebuild
 
@@ -436,6 +438,10 @@ private:
 	static void bind_fx_methods();
 	void init_fx();
 	void update_fx(float real_dt);
+	// Structures that can burn when damaged (not walls/gates/poles), rebuilt on structures_version.
+	std::vector<int> fx_burn_candidates_;
+	uint32_t fx_burn_version_ = 0xFFFFFFFFu;
+	size_t fx_burn_count_ = 0;
 	void fx_shot(const dp::ShotEvent &s);
 	void fx_event(const dp::GameEvent &e);
 	float ground(float x, float y) const;

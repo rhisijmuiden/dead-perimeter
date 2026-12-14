@@ -53,12 +53,17 @@ public:
 	// Stats for debug_render_stats.
 	int grass_instances() const { return grass_instances_; }
 	int tree_instances() const { return tree_instances_; }
+	int worn_rect_cells() const { return worn_rect_cells_; }
 
 private:
 	static constexpr int CHUNK = 32; // cells per chunk side (64 m)
 	static constexpr int PINE_VARIANTS = 3, BROAD_VARIANTS = 3, TREE_VARIANTS = PINE_VARIANTS + BROAD_VARIANTS;
+	// Grass is batched per quarter chunk (16x16 cells, 32 m): the vertex shader runs for every tuft
+	// of every batch whose box touches the view, so smaller grass boxes cut the off-screen vertex work.
+	static constexpr int GRASS_SUB = 2; // grass batches per chunk side
 	struct Chunk {
-		MultiMeshInstance3D *grass = nullptr, *bush = nullptr, *rock = nullptr;
+		MultiMeshInstance3D *grass[GRASS_SUB * GRASS_SUB] = {};
+		MultiMeshInstance3D *bush = nullptr, *rock = nullptr;
 		MultiMeshInstance3D *tree[TREE_VARIANTS] = {};
 		MultiMeshInstance3D *tree_shadow[2] = {}; // pine, broadleaf proxies (shadow only)
 		MultiMeshInstance3D *tree_lod[2] = {}; // pine, broadleaf far LODs
@@ -66,8 +71,9 @@ private:
 
 	void build_grass(const dp::Game &g);
 	void fill_splat(const dp::Game &g, bool worn_only);
+	// Box: chunk (cx, cy), or with sub >= 0 its grass quarter `sub` (GRASS_SUB x GRASS_SUB grid).
 	MultiMeshInstance3D *make_batch(Node3D *parent, const Ref<Mesh> &mesh, const PackedFloat32Array &buf, int count,
-			bool colors, int cx, int cy, bool shadow_only, bool cast_shadow, MultiMeshInstance3D *reuse);
+			bool colors, int cx, int cy, bool shadow_only, bool cast_shadow, MultiMeshInstance3D *reuse, int sub = -1);
 	void apply_grass_uniforms();
 	void apply_ranges();
 	static Ref<ImageTexture> flat_heights();
@@ -86,6 +92,9 @@ private:
 	Ref<FogMaterial> fog_mat_;
 	// Last values sent (update_lighting writes only changes).
 	float sent_day_ = -1.0f, sent_wind_ = -1.0f, sent_wind_dir_ = 1e9f, sent_fog_ = -1.0f;
+	float sent_contrast_ = -1.0f, sent_saturation_ = -1.0f;
+	std::vector<uint8_t> worn_src_; // worn-ground source per cell at the last refresh (0 / 230 house / 255 structure)
+	int worn_rect_cells_ = 0; // cells rewritten by the last refresh (stats)
 	int vol_fog_on_ = -1;
 	int grass_instances_ = 0, tree_instances_ = 0;
 	uint64_t seed_ = 0;
