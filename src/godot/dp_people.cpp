@@ -471,45 +471,67 @@ Ref<ArrayMesh> make_soldier_mesh(const Ref<Material> &mat, bool sniper) {
 
 // ---------------------------------------------------------------- outfits
 
+namespace {
+
+// Tops by outfit family, sRGB hex, linearised once. Bottoms are indices into the shader's
+// BOTTOMS palette (15 = the top's colour: overalls, scrubs, uniforms).
+struct OutfitTables {
+	static constexpr int N_CASUAL = 16, N_WORK = 6, N_SHIRT = 6, N_SCRUBS = 4, N_UNIFORM = 3;
+	Color casual[N_CASUAL], work[N_WORK], shirt[N_SHIRT], scrubs[N_SCRUBS], uniform[N_UNIFORM], coat;
+	OutfitTables() {
+		static const uint32_t CASUAL[N_CASUAL] = { 0x6E6E6C, 0x3A3B3E, 0x26324A, 0x7A2E2A, 0x34452F, 0x9A7B32, 0xB8B2A2, 0x1F1F21, 0x6A3228,
+			0x5A4030, 0x4A5F7A, 0x9C8E72, 0x4E2228, 0x4F5236, 0x7C7F86, 0x2F4F5A };
+		static const uint32_t WORK[N_WORK] = { 0xB0602A, 0x34465E, 0x5A4030, 0x4F5236, 0x8A7A40, 0x3C3C3C };
+		static const uint32_t SHIRT[N_SHIRT] = { 0x8FA3B8, 0xC4C0B4, 0x9C8E72, 0xA8A8A4, 0x6C7E96, 0xB8A89A };
+		static const uint32_t SCRUBS[N_SCRUBS] = { 0x3F7F86, 0x7FA3B8, 0x5E8A6A, 0x3A4E7A };
+		static const uint32_t UNIFORM[N_UNIFORM] = { 0x1E2638, 0x202022, 0x2C3440 };
+		for (int i = 0; i < N_CASUAL; ++i) casual[i] = hex(CASUAL[i]).srgb_to_linear();
+		for (int i = 0; i < N_WORK; ++i) work[i] = hex(WORK[i]).srgb_to_linear();
+		for (int i = 0; i < N_SHIRT; ++i) shirt[i] = hex(SHIRT[i]).srgb_to_linear();
+		for (int i = 0; i < N_SCRUBS; ++i) scrubs[i] = hex(SCRUBS[i]).srgb_to_linear();
+		for (int i = 0; i < N_UNIFORM; ++i) uniform[i] = hex(UNIFORM[i]).srgb_to_linear();
+		coat = hex(0xC9C6BE).srgb_to_linear(); // white coat
+	}
+};
+
+const OutfitTables &outfit_tables() {
+	static const OutfitTables t;
+	return t;
+}
+
+} // namespace
+
 Color walker_outfit(uint32_t look) {
-	// sRGB tops by outfit family; bottoms are indices into the shader's BOTTOMS palette (15 = the
-	// top's colour: overalls, scrubs, uniforms).
-	static const uint32_t CASUAL[] = { 0x6E6E6C, 0x3A3B3E, 0x26324A, 0x7A2E2A, 0x34452F, 0x9A7B32, 0xB8B2A2, 0x1F1F21, 0x6A3228, 0x5A4030,
-		0x4A5F7A, 0x9C8E72, 0x4E2228, 0x4F5236, 0x7C7F86, 0x2F4F5A };
-	static const uint32_t WORK[] = { 0xB0602A, 0x34465E, 0x5A4030, 0x4F5236, 0x8A7A40, 0x3C3C3C };
-	static const uint32_t SHIRT[] = { 0x8FA3B8, 0xC4C0B4, 0x9C8E72, 0xA8A8A4, 0x6C7E96, 0xB8A89A };
-	static const uint32_t SCRUBS[] = { 0x3F7F86, 0x7FA3B8, 0x5E8A6A, 0x3A4E7A };
-	static const uint32_t UNIFORM[] = { 0x1E2638, 0x202022, 0x2C3440 };
 	static const int CASUAL_BOT[] = { 3, 4, 5, 6, 9, 13, 14 };
 	static const int WORK_BOT[] = { 6, 7, 4, 13 };
 	static const int SHIRT_BOT[] = { 8, 3, 5, 9 };
+	const OutfitTables &T = outfit_tables();
 	const uint32_t h = mix32(look * 0x9E3779B9u + 0x51u);
 	const uint32_t r = mix32(h + 1u);
 	const uint32_t o = h % 100u;
-	uint32_t top;
+	Color top;
 	int bot;
-	if (o < 58u) {
-		top = CASUAL[r % 16u];
+	if (o < 58u) { // civilians: hoodies, tees, jackets; jeans mostly
+		top = T.casual[r % OutfitTables::N_CASUAL];
 		bot = (r >> 8) % 10u < 6u ? static_cast<int>((r >> 12) % 3u) : CASUAL_BOT[(r >> 12) % 7u];
-	} else if (o < 72u) {
-		top = WORK[r % 6u];
+	} else if (o < 72u) { // work clothes, some overalls
+		top = T.work[r % OutfitTables::N_WORK];
 		bot = (r >> 8) % 3u == 0u ? 15 : WORK_BOT[(r >> 12) % 4u];
-	} else if (o < 83u) {
-		top = SHIRT[r % 6u];
+	} else if (o < 83u) { // shirts and slacks
+		top = T.shirt[r % OutfitTables::N_SHIRT];
 		bot = SHIRT_BOT[(r >> 12) % 4u];
-	} else if (o < 90u) {
-		top = SCRUBS[r % 4u];
+	} else if (o < 90u) { // medical scrubs
+		top = T.scrubs[r % OutfitTables::N_SCRUBS];
 		bot = 15;
-	} else if (o < 96u) {
-		top = UNIFORM[r % 3u];
+	} else if (o < 96u) { // police / security
+		top = T.uniform[r % OutfitTables::N_UNIFORM];
 		bot = (r >> 8) % 2u ? 15 : 11;
 	} else {
-		top = 0xC9C6BE; // white coat
+		top = T.coat;
 		bot = 8;
 	}
-	const float shade = 0.78f + 0.3f * hash01(r >> 3);
-	Color c = hex(top).srgb_to_linear();
-	return Color(c.r * shade, c.g * shade, c.b * shade, (static_cast<float>(bot) + 0.5f) / 16.0f);
+	const float shade = 0.78f + 0.3f * static_cast<float>((r >> 3) & 0xFFFFu) / 65535.0f;
+	return Color(top.r * shade, top.g * shade, top.b * shade, (static_cast<float>(bot) + 0.5f) / 16.0f);
 }
 
 Color survivor_outfit(uint32_t look, bool gunner) {
