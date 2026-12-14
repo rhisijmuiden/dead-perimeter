@@ -811,8 +811,8 @@ ALERT_ROAMING_TITLE,A roaming horde is on the move,Een zwervende horde trekt ron
 ALERT_ROAMING_BODY,"Somewhere out there. Find it with sensors, drones or radar before dusk.","Ergens daarbuiten. Vind hem met sensoren, drones of radar voor de schemering."
 ALERT_ROAMING_SPOTTED_TITLE,Roaming horde spotted,Zwervende horde gezien
 ALERT_ROAMING_SPOTTED_BODY,"~{n} walkers, {m} m {from} of the base. Within 160 m at dusk, it joins the siege.","~{n} lopers, {m} m {from} van de basis. Binnen 160 m bij schemering doet hij mee aan de aanval."
-ALERT_AEROSTAT_TITLE,Recon aerostat aloft,Verkenningsballon in de lucht
-ALERT_AEROSTAT_BODY,"Sees 90 m by day, 60 m at night. Move it from the command panel.","Ziet 90 m overdag, 60 m 's nachts. Verplaats hem via het commandopaneel."
+ALERT_AEROSTAT_TITLE,Recon aerostat delivered,Verkenningsballon afgeleverd
+ALERT_AEROSTAT_BODY,"Inflating at the landing point, then it climbs to 120 m. Sees 90 m by day, 60 m at night.","Wordt gevuld bij de landingsplek en stijgt dan naar 120 m. Ziet 90 m overdag, 60 m 's nachts."
 ALERT_MOVE,Move,Verplaats
 CMD_AEROSTAT,Aerostat,Ballon
 CMD_AEROSTAT_FACTS,Max 1 · sees {day} m / {night} m,Max. 1 · ziet {day} m / {night} m
@@ -840,3 +840,12 @@ RESEARCH_RADAR_RANGE,Long-range radar,Langeafstandsradar
 RESEARCH_RADAR_RANGE_DESC,Radar range +50%: 225 m.,Radarbereik +50%: 225 m.
 RESEARCH_AEROSTAT,Recon aerostat,Verkenningsballon
 RESEARCH_AEROSTAT_DESC,"High Command can send a tethered blimp with a thermal camera: sees 90 m by day, 60 m at night.","Het opperbevel kan een ballon met warmtecamera sturen: ziet 90 m overdag, 60 m 's nachts."
+TOAST_AEROSTAT_LATER,The aerostat heads there once it is up,De ballon gaat erheen zodra hij hoog genoeg is
+CONTACT_ROAMING,roaming,zwervend
+CONTACT_ROAMING_TIP,"Part of a roaming horde: it wanders by day and joins the siege if it is near at dusk.","Deel van een zwervende horde: zwerft overdag rond en sluit bij de belegering aan als hij in de schemering dichtbij is."
+SEL_DRONE_AUTO_RADAR,Also chase radar contacts,Ook radarcontacten volgen
+SEL_DRONE_AUTO_RADAR_TIP,"With auto-investigate on, the drone also flies out to radar contacts. Uses more battery.","Met automatisch verkennen aan vliegt de drone ook naar radarcontacten. Kost meer accu."
+CMD_WHY_AEROSTAT_QUEUED,One is already on its way (max 1).,Er is er al een onderweg (max. 1).
+CMD_AEROSTAT_INFLATING_P,Inflating at the landing point: {p}%,Wordt gevuld bij de landingsplek: {p}%
+CMD_AEROSTAT_CLIMBING,Climbing: {m} of 120 m,Stijgt: {m} van 120 m
+ALERT_MINE_TITLE_MULTI,{b} mines went off: {n} killed,{b} mijnen ontploft: {n} gedood

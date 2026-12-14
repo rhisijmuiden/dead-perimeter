@@ -91,6 +91,12 @@ var _mine_row: VBoxContainer      # lay / re-arm / clear switch over the build t
 var _mine_btns := {}
 var _mine_detail: Label
 var _roaming_watch := false       # a roaming horde spawned and has not been spotted yet
+# Mine blasts within 10 s / 15 m share one alert (chain reactions send one signal per blast).
+var _blast_alert: Variant = null
+var _blast_pos := Vector3.ZERO
+var _blast_t := -100.0
+var _blast_n := 0
+var _blast_kills := 0
 
 
 func _ready() -> void:
@@ -2040,7 +2046,7 @@ func _on_action_result(r: Dictionary) -> void:
 		elif key in ["TOAST_MINES_LAID", "TOAST_MINES_REARMED", "TOAST_MINES_CLEARED"]:
 			show_toast(tr(key).format({"n": Settings.fmt_int(int(r.get("n", 0))),
 					"cost": Settings.fmt_int(int(r.get("cost", 0)))}), T.OK)
-		elif key in ["TOAST_DRONE_SENT", "TOAST_AEROSTAT_MOVING"]:
+		elif key in ["TOAST_DRONE_SENT", "TOAST_AEROSTAT_MOVING", "TOAST_AEROSTAT_LATER"]:
 			show_toast(tr(key).format({"s": Settings.fmt_int(maxi(1, roundi(float(r.get("eta", 0.0)))))}), T.OK)
 		elif key in ["TOAST_ORDER_MAN_WALL", "TOAST_ORDER_GUARD"]:
 			show_toast(tr(key).format({"name": Catalog.squad_name(r.get("squad", {})), "n": int(r.get("n", 0))}), T.OK)
@@ -3007,7 +3013,7 @@ func _check_roaming(list: Array) -> void:
 		var big := str(c.get("source", "")) != "last_seen" and int(c.get("count_est", 0)) >= 25
 		if marked or (big and not c.has("roaming")):
 			_roaming_watch = false
-			var p := Catalog.point_to_world(float(c.get("x", 0.0)), float(c.get("y", 0.0)))
+			var p: Vector3 = c.get("pos", Catalog.point_to_world(float(c.get("x", 0.0)), float(c.get("y", 0.0))))
 			_alerts.push("danger", "horde", ["ALERT_ROAMING_SPOTTED_TITLE"],
 					["ALERT_ROAMING_SPOTTED_BODY", _where_args(p).merged({"n": int(c.get("count_est", 0))})],
 					[["ALERT_WALKERS"], ["~{n}", {"n": int(c.get("count_est", 0))}]],
@@ -3044,14 +3050,29 @@ func _on_sensor_alert(cell: Vector2i, count: int) -> void:
 
 func _on_mine_blast(cell: Vector2i, kills: int) -> void:
 	var p: Vector3 = world.call("cell_to_world", cell)
-	_alerts.push("intel", "mines", ["ALERT_MINE_TITLE", {"n": kills}] if kills > 0 else ["ALERT_MINE_TITLE_NONE"],
-			["ALERT_MINE_BODY", _where_args(p)],
-			[["ALERT_KILLED"], ["{n}", {"n": kills}]],
-			[["ALERT_SHOW"], func() -> void: _focus_cell(cell)], 9.0)
+	var now := Time.get_ticks_msec() / 1000.0
+	# Merge with the last blast alert while it is fresh and close (contract: 10 s / 15 m).
+	var merge := is_instance_valid(_blast_alert) and not (_blast_alert as Node).is_queued_for_deletion() \
+			and now - _blast_t < 10.0 and Vector2(p.x - _blast_pos.x, p.z - _blast_pos.z).length() <= 15.0
+	if merge:
+		_alerts.dismiss(_blast_alert)
+		_blast_n += 1
+		_blast_kills += kills
+	else:
+		_blast_n = 1
+		_blast_kills = kills
+		_blast_pos = p
+	_blast_t = now
+	var title: Array = ["ALERT_MINE_TITLE_MULTI", {"b": _blast_n, "n": _blast_kills}] if _blast_n > 1 \
+			else (["ALERT_MINE_TITLE", {"n": kills}] if kills > 0 else ["ALERT_MINE_TITLE_NONE"])
+	var at := _blast_pos
+	_blast_alert = _alerts.push("intel", "mines", title, ["ALERT_MINE_BODY", _where_args(at)],
+			[["ALERT_KILLED"], ["{n}", {"n": _blast_kills}]],
+			[["ALERT_SHOW"], func() -> void: _focus_point(at)], 9.0)
 
 
 func _on_drone_report(_station: Vector2i, x: float, y: float, count: int) -> void:
-	var p := Catalog.point_to_world(x, y)
+	var p: Vector3 = build.ground_point(x, y) if build else Catalog.point_to_world(x, y)
 	var where := _where_args(p)
 	if count <= 0:
 		_alerts.push("info", "drone", ["ALERT_DRONE_NOTHING_TITLE"], ["ALERT_DRONE_NOTHING_BODY", where], [],
