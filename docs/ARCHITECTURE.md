@@ -1776,3 +1776,26 @@ gate over a normal gate"; numbers in `game.h` after `VEH_LOOK_S`)
   and mine rectangles skip those cells (not counted, not laid). New reason EN + NL in `_BLOCK_STEP_3F_CORE`.
 - Performance (`core_bench 30 vehicles`, alternating 6 runs each with the previous build in the same session): mean
   1.07 vs 1.05 ms, p95 1.44 vs 1.43 ms (noise).
+
+**SecPiet 3f review fixes (ported onto the capsule avoidance) and gate lanes** (tests "SecPiet 3f: ..." and "gate
+lanes: ..." in `tests/core/test_vehicles_playtest.cpp`)
+- **Queues settle** (SecPiet ab4fdeb): re-plans around / back-offs count per goal (`Vehicle::block_rounds`, not reset
+  by progress); past `VEH_BLOCK_ROUNDS_MAX` 12 the vehicle holds (`unreachable`). The stuck timer only pauses while
+  it really waits behind another vehicle (`block_t` > 0.5 s); a new goal resets `block_replans` / `block_rounds`.
+- **Map edge** (SecPiet 28d9e7e): steering / backing-off targets off the map (or NaN) are refused (`cell_of` clamps).
+- **Gate lanes (turn-taking).** Every gate (normal or vehicle gate) is one lane, crossed one direction at a time.
+  A vehicle whose route (next 12 cells) crosses a gate takes the lane within `VEH_LANE_CLAIM_M` 18 m (+ half its
+  length) of the gate line if the lane is free (and nobody on the other side has waited longer) or held by vehicles
+  coming from its own side while nobody on the other side has waited `VEH_LANE_FAIR_S` 12 s; otherwise it waits with
+  its nose `VEH_LANE_HOLD_M` 12 m short of the gate line (`Vehicle::lane_wait_cell`). It frees the lane once its hull
+  is past the gate (or its route no longer crosses it). Vehicles queued behind a waiting one wait in line (no
+  steering round it, no re-plans or back-offs while waiting); a vehicle waiting at the holding line counts as
+  stationary for the others (they drive round it, a goal behind it counts as reached). Within a gate's holding zone
+  "close enough" (spot taken / stuck near the goal) does not count as arrived, so nobody parks in the lane's mouth.
+  After backing off from a vehicle it was passing, it tries the other side. The lane state is rebuilt every substep
+  (`Game::gate_lanes_`); narrow vehicles also take turns at a vehicle gate (simplest rule).
+- Result: 8 and 12 vehicles (patrol / MRAP / APC / tank, 8 m apart) swapping sides through one vehicle gate all reach
+  their goals in ~40-55 s (dt 1/30 and 0.1), never both directions in the lane, no hull overlap; before, 11 of 12 gave
+  up. Limits: packed tighter than a tank length (6 m apart) the waiting row can wall off the exit and some still give
+  up at large steps.
+- Performance: `core_bench 30 vehicles` mean 0.98-1.04 ms, p95 1.18-1.43 ms (5 runs).

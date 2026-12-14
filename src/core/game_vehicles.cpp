@@ -1371,6 +1371,30 @@ void Game::update_vehicles(float dt, float game_hours) {
 	if (zombie_hold_.size() < horde.capacity()) {
 		zombie_hold_.resize(horde.capacity(), 0); // walkers biting a vehicle stand still next substep
 	}
+	// Gate lanes: who holds which lane, who waits how long on which side.
+	gate_lanes_.clear();
+	for (Vehicle &v : vehicles_) {
+		const bool moving = v.alive() && v.has_goal && !v.arrived && !v.in_bay;
+		for (int *c : { &v.lane_cell, &v.lane_wait_cell }) {
+			const int32_t si = *c >= 0 && *c < static_cast<int>(struct_at.size()) ? struct_at[static_cast<size_t>(*c)] : -1;
+			if (!moving || si < 0 || !is_gate(structures[static_cast<size_t>(si)].kind)) {
+				*c = -1; // order done, gate gone
+			}
+		}
+		if (v.lane_wait_cell < 0) {
+			v.lane_wait_t = 0.0f;
+		}
+		if (v.lane_cell >= 0) {
+			GateLane &l = gate_lane(v.lane_cell);
+			++l.users;
+			l.dir = v.lane_side;
+		}
+		if (v.lane_wait_cell >= 0) {
+			GateLane &l = gate_lane(v.lane_wait_cell);
+			float &w = l.wait[v.lane_side > 0 ? 1 : 0];
+			w = std::max(w, v.lane_wait_t);
+		}
+	}
 	for (size_t i = 0; i < vehicles_.size(); ++i) {
 		update_vehicle(vehicles_[i], dt, game_hours, night);
 		if (game_over) {
@@ -1382,6 +1406,17 @@ void Game::update_vehicles(float dt, float game_hours) {
 	// Wrecks go after VEH_WRECK_S.
 	vehicles_.erase(std::remove_if(vehicles_.begin(), vehicles_.end(), [](const Vehicle &v) { return !v.alive() && v.wreck_t >= VEH_WRECK_S; }),
 			vehicles_.end());
+}
+
+Game::GateLane &Game::gate_lane(int cell) {
+	for (GateLane &l : gate_lanes_) {
+		if (l.cell == cell) {
+			return l;
+		}
+	}
+	gate_lanes_.emplace_back();
+	gate_lanes_.back().cell = cell;
+	return gate_lanes_.back();
 }
 
 bool Game::vehicle_replan_ok() {
@@ -1598,7 +1633,11 @@ void Game::vehicle_parked(Vehicle &v) {
 
 int Game::veh_priority(const Vehicle &v) const { return vehicle_info(v.kind).cls * 100000 - v.id; } // heavier first, then older
 
-bool Game::veh_moving(const Vehicle &v) const { return v.alive() && !v.in_bay && ((v.has_goal && !v.arrived) || v.back_t > 0.0f); }
+// A vehicle standing at a gate lane's holding line counts as stationary for the others (they drive round it,
+// and a goal behind it counts as reached).
+bool Game::veh_moving(const Vehicle &v) const {
+	return v.alive() && !v.in_bay && ((v.has_goal && !v.arrived && !(v.lane_wait_cell >= 0 && v.speed < 0.2f)) || v.back_t > 0.0f);
+}
 
 void Game::vehicle_drive(Vehicle &v, float dt, bool night) {
 	const VehicleInfo &vi = vehicle_info(v.kind);
@@ -1839,6 +1878,98 @@ void Game::vehicle_drive(Vehicle &v, float dt, bool night) {
 	if (wait_gate) {
 		sp = 0.0f;
 	}
+	// Gate lanes: take turns at a one-lane gate (see VEH_LANE_*).
+	int lane_ahead = -1; // anchor cell of the first gate on the route ahead
+	bool lane_hold = false;
+	{
+		const Structure *lg = nullptr;
+		for (size_t k = v.path_i; k < v.path.size() && k < v.path_i + 12; ++k) {
+			const int32_t si = struct_at[static_cast<size_t>(v.path[k])];
+			if (si >= 0 && is_gate(structures[static_cast<size_t>(si)].kind)) {
+				lg = &structures[static_cast<size_t>(si)];
+				break;
+			}
+		}
+		auto gate_frame = [&](const Structure &s, float &dn, int &side) {
+			const Vec2 c = s.center();
+			const Vec2 f = yaw_dir(s.gate_yaw); // along the wall
+			const float d = (v.x - c.x) * -f.y + (v.y - c.y) * f.x;
+			dn = std::fabs(d);
+			side = d >= 0.0f ? 1 : -1;
+		};
+		if (v.lane_cell >= 0) {
+			const int32_t si = struct_at[static_cast<size_t>(v.lane_cell)];
+			float dn = 0.0f;
+			int side = 0;
+			gate_frame(structures[static_cast<size_t>(si)], dn, side);
+			const bool on_route = lg && lg->cell() == structures[static_cast<size_t>(si)].cell();
+			if ((side != v.lane_side && dn > bound + 1.0f) || (!on_route && dn > bound + VEH_LANE_CLAIM_M)) {
+				v.lane_cell = -1; // through (or no longer going that way): lane free for the others
+			}
+		}
+		if (v.lane_cell < 0 && lg) {
+			const int gc = cell_index(lg->cell());
+			float dn = 0.0f;
+			int side = 0;
+			gate_frame(*lg, dn, side);
+			if (dn < bound + VEH_LANE_CLAIM_M) {
+				GateLane &l = gate_lane(gc);
+				const float other = l.wait[side > 0 ? 0 : 1];
+				const bool enter = l.users == 0 ? other <= v.lane_wait_t + 0.5f : (l.dir == side && other < VEH_LANE_FAIR_S);
+				if (enter) {
+					v.lane_cell = gc;
+					v.lane_side = side;
+					v.lane_wait_cell = -1;
+					v.lane_wait_t = 0.0f;
+					++l.users;
+					l.dir = side;
+				} else {
+					v.lane_wait_cell = gc;
+					v.lane_side = side;
+					v.lane_wait_t += dt;
+					float &w = l.wait[side > 0 ? 1 : 0];
+					w = std::max(w, v.lane_wait_t);
+					lane_hold = true;
+					sp = std::min(sp, std::max(0.0f, (dn - bound - VEH_LANE_HOLD_M) / VEH_LOOK_S));
+				}
+			} else {
+				v.lane_wait_cell = -1;
+			}
+			lane_ahead = gc;
+		} else if (lg) {
+			lane_ahead = cell_index(lg->cell());
+		}
+		if (!lg && v.lane_cell < 0) {
+			v.lane_wait_cell = -1;
+		}
+	}
+	// In front of a gate (within its holding zone): "close enough" does not count as arrived there, it would
+	// park in the lane's mouth.
+	auto in_gate_mouth = [&]() {
+		const float rz = bound + VEH_LANE_HOLD_M;
+		const int R = static_cast<int>(std::ceil(rz / CELL)) + 1;
+		const int cx = static_cast<int>(v.x / CELL), cy = static_cast<int>(v.y / CELL);
+		for (int oy = -R; oy <= R; ++oy) {
+			for (int ox = -R; ox <= R; ++ox) {
+				if (!terrain.in_bounds(cx + ox, cy + oy)) {
+					continue;
+				}
+				const int32_t si = struct_at[static_cast<size_t>((cy + oy) * W + cx + ox)];
+				if (si < 0 || !is_gate(structures[static_cast<size_t>(si)].kind)) {
+					continue;
+				}
+				const Structure &gs = structures[static_cast<size_t>(si)];
+				const Vec2 c = gs.center();
+				const Vec2 f = yaw_dir(gs.gate_yaw);
+				const float along = std::fabs((v.x - c.x) * f.x + (v.y - c.y) * f.y);
+				const float across = std::fabs((v.x - c.x) * -f.y + (v.y - c.y) * f.x);
+				if (across < rz && along < static_cast<float>(std::max(gs.w, gs.h)) * CELL * 0.5f + bound + VEH_LANE_HOLD_M * 0.5f) {
+					return true;
+				}
+			}
+		}
+		return false;
+	};
 	const float sp_free = sp;
 	// Playtest: vehicle-vehicle avoidance. The nearest vehicle in its way (ahead, within hull + gap + a
 	// short look ahead, and not passing clear to the side): follow one driving away along the same way;
@@ -1976,7 +2107,9 @@ void Game::vehicle_drive(Vehicle &v, float dt, bool night) {
 			// Head-on (it comes towards us): both steer right at once. Else the lower-priority one steers,
 			// the other one too once it has waited a moment, both always for a stationary one.
 			const bool head_on = veh_moving(*blk) && closing > 0.5f;
-			const bool may_steer = pass || !veh_moving(*blk) || head_on || veh_priority(v) < veh_priority(*blk) || v.block_t > 0.6f;
+			// Queued behind one waiting for the same gate lane: wait in line, no steering round it.
+			const bool queued = lane_ahead >= 0 && blk->lane_wait_cell == lane_ahead;
+			const bool may_steer = !queued && (pass || !veh_moving(*blk) || head_on || veh_priority(v) < veh_priority(*blk) || v.block_t > 0.6f);
 			if (may_steer) {
 				const float rx = -uy, ry = ux; // right of the travel direction
 				const float ox = blk->x - v.x, oy = blk->y - v.y;
@@ -2090,7 +2223,7 @@ void Game::vehicle_drive(Vehicle &v, float dt, bool night) {
 		// counted as blocked either, and kept the gate on its route open).
 		v.stuck_t = 0.0f;
 	} else if ((v.stuck_t += dt) > VEH_STUCK_S) {
-		if (remain < bound + 3.5f) {
+		if (remain < bound + 3.5f && !in_gate_mouth()) {
 			arrive();
 			return;
 		}
@@ -2140,6 +2273,14 @@ void Game::vehicle_drive(Vehicle &v, float dt, bool night) {
 	// Held up by another vehicle: wait, then (the lower-priority one first; a vehicle blocked by a stationary
 	// one at once) re-plan around it, then back off / step aside and re-plan; after VEH_STUCK_TRIES rounds it
 	// holds (unreachable). Next to its goal, a stationary vehicle there just means "arrived".
+	// Waiting for a gate lane (at the holding line, or in line behind one there) is not being held up.
+	if (lane_hold || (blk && lane_ahead >= 0 && blk->lane_wait_cell == lane_ahead)) {
+		v.blocker = 0;
+		v.block_t = 0.0f;
+		v.block_stage = 0;
+		v.stuck_t = 0.0f;
+		return;
+	}
 	if (!blk || follow || v.progress > 0.3f) {
 		v.blocker = blk && !follow ? blk->id : 0;
 		v.block_t = std::max(0.0f, v.block_t - dt);
@@ -2151,7 +2292,7 @@ void Game::vehicle_drive(Vehicle &v, float dt, bool night) {
 	v.blocker = blk->id;
 	v.block_t += dt;
 	const bool blk_still = !veh_moving(*blk);
-	if (blk_still && remain < 1.5f * blk_rr + 3.0f && v.block_t > 1.0f) {
+	if (blk_still && remain < 1.5f * blk_rr + 3.0f && v.block_t > 1.0f && !in_gate_mouth()) {
 		arrive(); // its spot is taken: close enough
 		return;
 	}
@@ -2180,6 +2321,10 @@ void Game::vehicle_drive(Vehicle &v, float dt, bool night) {
 		if (++v.block_replans > VEH_STUCK_TRIES || ++v.block_rounds > VEH_BLOCK_ROUNDS_MAX) {
 			hold_here();
 			return;
+		}
+		// Hull fix: after backing off, try passing it on the other side (the committed side led back into it).
+		if (v.pass_id == blk->id) {
+			v.pass_side = -v.pass_side;
 		}
 		// Back off: away from it and a little to the right, else straight back, else to either side.
 		const float ax = v.x - blk->x, ay = v.y - blk->y;

@@ -916,3 +916,66 @@ TEST_CASE("SecPiet 3f: a vehicle yielding at the map edge stays on the map") {
 		}
 	}
 }
+
+// Turn-taking at a one-lane gate (SecPiet's design note): 8+ vehicles swapping sides through the middle
+// lane of one vehicle gate used to give up (unreachable) instead of taking turns. Now the lane is held by one
+// direction at a time; the others wait at the holding line, and they all get through.
+TEST_CASE("gate lanes: twelve vehicles swapping sides through one vehicle gate take turns and all get through") {
+	for (const float dt : { 1.0f / 30.0f, 0.1f }) {
+		for (const int n : { 8, 12 }) {
+			CAPTURE(dt);
+			CAPTURE(n);
+			Game g;
+			const CellPos cp = setupp(g);
+			g.complete_research_now("heavy_armour");
+			const int wy = cp.y - 12;
+			REQUIRE(g.build_wall_line({ cp.x - 40, wy }, { cp.x + 40, wy }) > 0);
+			REQUIRE(g.place("vehicle_gate", { cp.x, wy }, 0));
+			const int gc = g.cell_index(Game::vehicle_gate_origin({ cp.x, wy }, 0));
+			std::vector<int> ids;
+			std::vector<Vec2> goals;
+			for (int i = 0; i < n; ++i) {
+				const Vec2 p = cell_center(cp.x - 10 + (i / 2) * 4, i % 2 ? wy - 8 : wy + 8);
+				ids.push_back(g.debug_spawn_vehicle(static_cast<VehicleKind>(i % 4), p.x, p.y));
+				goals.push_back(cell_center(cp.x - 10 + (i / 2) * 4, i % 2 ? wy + 8 : wy - 8));
+			}
+			for (int i = 0; i < n; ++i) {
+				REQUIRE(g.order_vehicle(ids[static_cast<size_t>(i)], "move", goals[static_cast<size_t>(i)], {}));
+			}
+			bool settled = false, both_ways = false, waited = false;
+			float clear = 1e9f, t = 0.0f;
+			while (t < 300.0f && !settled) {
+				g.step(dt);
+				g.horde.clear();
+				g.events.clear();
+				t += dt;
+				settled = true;
+				int side = 0;
+				for (const Vehicle &v : g.vehicles()) {
+					settled = settled && (!v.has_goal || v.arrived);
+					if (v.lane_cell == gc) {
+						both_ways = both_ways || (side != 0 && v.lane_side != side);
+						side = v.lane_side;
+					}
+					waited = waited || v.lane_wait_cell == gc;
+				}
+				clear = std::min(clear, min_clearance(g));
+			}
+			CHECK(settled);
+			CHECK(t < 150.0f);
+			CHECK(waited); // somebody waited for the lane
+			CHECK_FALSE(both_ways); // never both directions in the lane at once
+			CHECK(clear >= 0.0f);
+			for (size_t i = 0; i < ids.size(); ++i) {
+				CAPTURE(i);
+				const Vehicle &v = *g.vehicle(ids[i]);
+				CHECK_FALSE(v.unreachable);
+				CHECK(d2v(v, goals[i].x, goals[i].y) < 8.0f);
+				CHECK(v.lane_cell == -1);
+				CHECK(v.lane_wait_cell == -1);
+			}
+			runp(g, 10.0f);
+			CHECK_FALSE(g.structure_at({ cp.x, wy })->gate_open);
+		}
+	}
+}

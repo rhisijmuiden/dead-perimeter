@@ -367,7 +367,14 @@ constexpr float VEH_LOOK_S = 0.6f; // a vehicle brakes for another one closer th
 constexpr float VEH_WAY_AHEAD_M = 8.0f; // hull fix: avoidance measures "ahead" towards the route this far on
 constexpr float VEH_PASS_SLIDE_M = 1.5f; // hull fix: closer than this, a vehicle steering past slides along the other hull
 constexpr float VEH_FOLLOW_M = 1.5f; // hull fix: one driving ahead the same way is followed this much further than VEH_GAP
-constexpr float VEH_STEER_LOOK_S = 2.0f; // hull fix: it starts steering past one this many seconds of closing speed ahead
+constexpr float VEH_STEER_LOOK_S = 2.0f;
+// Gate lanes: a gate is one lane, crossed one direction at a time. A vehicle with a gate on its route takes
+// the lane within VEH_LANE_CLAIM_M of the gate line (if free, or held by vehicles coming from its side and
+// nobody waited VEH_LANE_FAIR_S on the other side); otherwise it waits with its nose VEH_LANE_HOLD_M short
+// of the gate line. It frees the lane once its hull is past the gate.
+constexpr float VEH_LANE_CLAIM_M = 18.0f;
+constexpr float VEH_LANE_HOLD_M = 12.0f;
+constexpr float VEH_LANE_FAIR_S = 12.0f; // hull fix: it starts steering past one this many seconds of closing speed ahead
 constexpr float VEH_BLOCK_REPLAN_S = 2.5f; // blocked by another vehicle this long: re-plan around it (its cells penalised)
 constexpr float VEH_BLOCK_BACK_S = 4.5f; // ... this long: the lower-priority one backs off / steps aside
 constexpr float VEH_BACK_TIME_S = 2.0f; // seconds a yielding vehicle backs off
@@ -771,6 +778,11 @@ struct Vehicle {
 	int pass_id = 0;
 	float pass_side = 0.0f;
 	float progress = 0.0f; // m/s along its way, smoothed over ~0.5 s (held up by a vehicle below 0.3)
+	// Gate lane turn-taking: lane_cell = anchor cell of the gate whose lane it holds (-1 none), lane_wait_cell
+	// = the gate it waits for at the holding line (-1 none), lane_side = the side it comes from (+1 / -1),
+	// lane_wait_t = seconds waited.
+	int lane_cell = -1, lane_wait_cell = -1, lane_side = 0;
+	float lane_wait_t = 0.0f;
 	float vx = 0.0f, vy = 0.0f; // m/s actually driven last substep (others read it to yield / follow)
 	bool alive() const { return state != VehState::Destroyed; }
 };
@@ -1743,6 +1755,17 @@ private:
 	mutable uint32_t veh_comp_struct_ = 0, veh_comp_mines_ = 0;
 	mutable std::vector<int32_t> veh_comp_queue_;
 	int veh_replans_left_ = 0; // re-plans the update may still start this substep (VEH_REPLANS_PER_STEP)
+	// Gate lanes (turn-taking at a one-lane gate): per gate anchor cell, vehicles holding the lane (all
+	// crossing from side `dir`) and the longest wait on each side (rebuilt every substep, updated as
+	// vehicles enter).
+	struct GateLane {
+		int cell = -1;
+		int users = 0;
+		int dir = 0; // +1 / -1: the side the vehicles in the lane come from
+		float wait[2] = { 0.0f, 0.0f }; // [0] side -1, [1] side +1
+	};
+	std::vector<GateLane> gate_lanes_;
+	GateLane &gate_lane(int cell);
 	void ensure_vehicle_grid() const;
 	bool vehicle_replan_ok(); // takes one re-plan from this substep's budget
 	struct AStarNode {
