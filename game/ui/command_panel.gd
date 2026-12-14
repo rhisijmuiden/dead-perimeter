@@ -31,6 +31,7 @@ var _scroll: ScrollContainer
 var _empty: Label
 var _later: Label
 var _orders := {}          # order footer widgets
+var _aero := {}            # step 3e aerostat row widgets
 var _state := {}
 
 
@@ -108,6 +109,7 @@ func _ready() -> void:
 	for id in Catalog.REQUISITIONS:
 		_req_box.add_child(_req_card(id))
 	v.add_child(_build_flight())
+	v.add_child(_build_aerostat())
 
 	v.add_child(HSeparator.new())
 
@@ -185,7 +187,8 @@ func _req_card(id: String) -> Control:
 	var name := UIKit.label(meta[0], "HudTitle")
 	tv.add_child(name)
 	var facts := UIKit.hbox(6)
-	facts.add_child(UIKit.icon("people", 14))
+	# Soldiers for squads; the aerostat (no soldiers, step 3e) shows its view radius instead.
+	facts.add_child(UIKit.icon("people" if int(meta[3]) > 0 else "radar", 14))
 	var men := UIKit.value_label("HudLabel", T.TEXT_MUTED)
 	facts.add_child(men)
 	facts.add_child(UIKit.margin(UIKit.icon("helicopter", 14), 6, 0, 0, 0))
@@ -361,6 +364,7 @@ func refresh(s: Dictionary) -> void:
 	_stats.beds.add_theme_color_override(&"font_color", T.DANGER if free <= 0 else T.TEXT)
 	_refresh_requisitions(s, cp, free)
 	_refresh_flight(s)
+	_refresh_aerostat(s)
 	_refresh_squads()
 	_refresh_orders()
 
@@ -392,7 +396,8 @@ func _refresh_requisitions(s: Dictionary, cp: int, free: int) -> void:
 		var needs := str(r.get("requires", meta[4]))
 		var ok := bool(r.get("available", false))
 		var reason := str(r.get("reason", ""))
-		c.men.text = tr("CMD_SOLDIERS_N").format({"n": men})
+		c.men.text = tr("CMD_SOLDIERS_N").format({"n": men}) if men > 0 else tr("CMD_AEROSTAT_FACTS").format(
+				{"day": roundi(Catalog.AEROSTAT_VISION_DAY_M), "night": roundi(Catalog.AEROSTAT_VISION_NIGHT_M)})
 		c.eta.text = tr("CMD_ETA_S").format({"s": Catalog.TROOP_ETA_S})
 		c.cost.text = Settings.fmt_int(cost)
 		c.cost.add_theme_color_override(&"font_color", T.DANGER if cost > cp else T.TEXT)
@@ -400,7 +405,8 @@ func _refresh_requisitions(s: Dictionary, cp: int, free: int) -> void:
 		var btn: Button = c.button
 		btn.text = tr("CMD_REQUEST")
 		btn.disabled = not ok
-		btn.tooltip_text = tr("CMD_REQUEST_TIP").format({"name": tr(meta[0]), "n": men, "cost": cost})
+		btn.tooltip_text = tr("CMD_REQUEST_TIP").format({"name": tr(meta[0]), "n": men, "cost": cost}) if men > 0 \
+				else tr("CMD_REQUEST_AEROSTAT_TIP").format({"cost": cost})
 		var locked := reason == "ERR_NOT_RESEARCHED"
 		(c.art as CanvasItem).modulate = Color(1, 1, 1, 0.45) if locked else Color.WHITE
 		c.name.add_theme_color_override(&"font_color", T.TEXT_MUTED if locked else T.TEXT)
@@ -419,6 +425,14 @@ func _refresh_requisitions(s: Dictionary, cp: int, free: int) -> void:
 			"ERR_NO_BEDS":
 				why = tr("CMD_WHY_BEDS").format({"n": men, "free": Settings.fmt_int(maxi(0, free))})
 				col = T.DANGER
+			"ERR_LIMIT_REACHED":
+				if id == "aerostat":
+					# Present -> "you have one"; still queued or in the helicopter -> "on its way".
+					var aero: Variant = _state.get("aerostat", {})
+					var up: bool = aero is Dictionary and bool(aero.get("present", false))
+					why = tr("CMD_WHY_AEROSTAT_LIMIT" if up else "CMD_WHY_AEROSTAT_QUEUED")
+				else:
+					why = tr(reason)
 			_:
 				why = tr(reason)
 		c.why_row.visible = why != ""
@@ -671,3 +685,106 @@ func _refresh_orders() -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_TRANSLATION_CHANGED and is_node_ready():
 		_squad_sig = ""
+
+
+# --- Step 3e: aerostat row -------------------------------------------------------------
+
+## Shown once the aerostat is up: state and position (bearing and distance from the command
+## post), a "Move" click tool (build controller tool "aerostat_move") and "Show".
+func _build_aerostat() -> Control:
+	var p := PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(T.BG, 0.55)
+	sb.border_color = T.INFO
+	sb.border_width_left = 2
+	sb.set_content_margin_all(8)
+	sb.content_margin_left = 10
+	p.add_theme_stylebox_override(&"panel", sb)
+	p.mouse_filter = Control.MOUSE_FILTER_PASS
+	var v := UIKit.vbox(6)
+	var h := UIKit.hbox(10)
+	h.add_child(UIKit.icon("aerostat", 22, T.INFO))
+	var tv := UIKit.vbox(0)
+	tv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tv.add_child(UIKit.label("CMD_AEROSTAT", "HudTitle"))
+	var where := UIKit.value_label("HudLabel", T.TEXT_MUTED)
+	where.clip_text = true
+	where.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	tv.add_child(where)
+	h.add_child(tv)
+	var move := UIKit.button("", "ButtonPrimary", "aerostat")
+	move.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+	move.toggle_mode = true
+	move.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	move.custom_minimum_size = Vector2(0, 36)
+	move.pressed.connect(func() -> void:
+		if build:
+			build.set_tool("" if build.tool == "aerostat_move" else "aerostat_move"))
+	h.add_child(move)
+	var show := UIKit.button("", "ButtonSeg", "info")
+	show.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+	show.focus_mode = Control.FOCUS_NONE
+	show.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	show.custom_minimum_size = Vector2(0, 36)
+	show.pressed.connect(func() -> void:
+		var a: Dictionary = _state.get("aerostat", {})
+		focus_point.emit(Catalog.point_to_world(float(a.get("x", 0.0)), float(a.get("y", 0.0)))))
+	h.add_child(show)
+	v.add_child(h)
+	var hint := UIKit.value_label("HudCaption")
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	hint.custom_minimum_size = Vector2(300, 0)
+	v.add_child(hint)
+	p.add_child(v)
+	p.visible = false
+	_aero = {"panel": p, "where": where, "move": move, "show": show, "hint": hint}
+	return p
+
+
+func _refresh_aerostat(s: Dictionary) -> void:
+	var a: Variant = s.get("aerostat", {})
+	var present: bool = a is Dictionary and bool(a.get("present", false))
+	var p: Control = _aero.panel
+	p.visible = present
+	if not present:
+		return
+	var st := str(a.get("state", "holding"))
+	var pos := Catalog.point_to_world(float(a.get("x", 0.0)), float(a.get("y", 0.0)))
+	var cp: Vector3 = world.call("cell_to_world", world.call("get_command_post_cell")) if world.has_method("get_command_post_cell") \
+			else Vector3.ZERO
+	var dist := roundi(Vector2(pos.x - cp.x, pos.z - cp.z).length())
+	var dir := tr("DIRS_" + Catalog.COMPASS[Catalog.compass(cp, pos)])
+	var where: Label = _aero.where
+	match st:
+		"inflating":
+			# The core keeps "inflating" while it climbs (inflate reaches 1 first).
+			var inf := float(a.get("inflate", 0.0))
+			if inf < 1.0:
+				where.text = tr("CMD_AEROSTAT_INFLATING_P").format({"p": roundi(inf * 100.0)})
+			else:
+				where.text = tr("CMD_AEROSTAT_CLIMBING").format({"m": Settings.fmt_int(roundi(float(a.get("z", 0.0))))})
+			where.add_theme_color_override(&"font_color", T.ACCENT)
+		"moving":
+			var t: Variant = a.get("target", Vector2(pos.x, pos.z))
+			var tv: Vector2 = t if t is Vector2 else Vector2(pos.x, pos.z)
+			var left := Vector2(tv.x - pos.x, tv.y - pos.z).length()
+			where.text = tr("CMD_AEROSTAT_MOVING").format({"m": Settings.fmt_int(dist), "dir": dir,
+					"s": Settings.fmt_int(roundi(left / Catalog.AEROSTAT_SPEED_MS))})
+			where.add_theme_color_override(&"font_color", T.INFO)
+		_:
+			where.text = tr("CMD_AEROSTAT_HOLDING").format({"m": Settings.fmt_int(dist), "dir": dir})
+			where.add_theme_color_override(&"font_color", T.TEXT_MUTED)
+	var move: Button = _aero.move
+	move.text = tr("CMD_AEROSTAT_MOVE")
+	move.disabled = not world.has_method("move_aerostat")  # orders while inflating wait for the climb
+	var aiming: bool = build != null and build.tool == "aerostat_move"
+	move.set_pressed_no_signal(aiming)
+	(_aero.show as Button).text = tr("ALERT_SHOW")
+	var hint: Label = _aero.hint
+	var night := bool(s.get("is_night", false))
+	if aiming:
+		hint.text = tr("CMD_AEROSTAT_HINT_AIM").format({"v": Settings.fmt_float(Catalog.AEROSTAT_SPEED_MS, 0)})
+		hint.add_theme_color_override(&"font_color", T.ACCENT)
+	else:
+		hint.text = tr("CMD_AEROSTAT_VIEW").format({"m": roundi(Catalog.AEROSTAT_VISION_NIGHT_M if night else Catalog.AEROSTAT_VISION_DAY_M)})
+		hint.add_theme_color_override(&"font_color", T.TEXT_MUTED)

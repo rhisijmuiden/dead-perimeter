@@ -81,7 +81,28 @@ void DPWorld::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("upgrade_turret", "cell"), &DPWorld::upgrade_turret);
 	ClassDB::bind_method(D_METHOD("set_turret_mode", "cell", "mode"), &DPWorld::set_turret_mode);
 	ClassDB::bind_method(D_METHOD("get_ciws_arc_preview", "cell"), &DPWorld::get_ciws_arc_preview);
+	// Step 3e detection
+	ClassDB::bind_method(D_METHOD("set_fog_of_war", "enabled"), &DPWorld::set_fog_of_war);
+	ClassDB::bind_method(D_METHOD("get_contacts"), &DPWorld::get_contacts);
+	ClassDB::bind_method(D_METHOD("get_drones"), &DPWorld::get_drones);
+	ClassDB::bind_method(D_METHOD("drone_investigate", "station_cell", "x", "y"), &DPWorld::drone_investigate);
+	ClassDB::bind_method(D_METHOD("can_drone_investigate", "station_cell", "x", "y"), &DPWorld::can_drone_investigate);
+	ClassDB::bind_method(D_METHOD("drone_recall", "station_cell"), &DPWorld::drone_recall);
+	ClassDB::bind_method(D_METHOD("set_drone_auto", "station_cell", "enabled"), &DPWorld::set_drone_auto);
+	ClassDB::bind_method(D_METHOD("set_drone_auto_radar", "station_cell", "enabled"), &DPWorld::set_drone_auto_radar);
+	ClassDB::bind_method(D_METHOD("can_place_mines", "from", "to"), &DPWorld::can_place_mines);
+	ClassDB::bind_method(D_METHOD("place_mines", "from", "to"), &DPWorld::place_mines);
+	ClassDB::bind_method(D_METHOD("can_rearm_mines", "from", "to"), &DPWorld::can_rearm_mines);
+	ClassDB::bind_method(D_METHOD("rearm_mines", "from", "to"), &DPWorld::rearm_mines);
+	ClassDB::bind_method(D_METHOD("clear_mines", "from", "to"), &DPWorld::clear_mines);
+	ClassDB::bind_method(D_METHOD("get_mines"), &DPWorld::get_mines);
+	ClassDB::bind_method(D_METHOD("get_mines_version"), &DPWorld::get_mines_version);
+	ClassDB::bind_method(D_METHOD("move_aerostat", "x", "y"), &DPWorld::move_aerostat);
+	ClassDB::bind_method(D_METHOD("get_visibility"), &DPWorld::get_visibility);
+	ClassDB::bind_method(D_METHOD("get_visibility_size"), &DPWorld::get_visibility_size);
 #ifdef DEBUG_ENABLED
+	ClassDB::bind_method(D_METHOD("debug_spawn_roaming", "count"), &DPWorld::debug_spawn_roaming);
+	ClassDB::bind_method(D_METHOD("debug_spawn_aerostat", "pos"), &DPWorld::debug_spawn_aerostat);
 	ClassDB::bind_method(D_METHOD("debug_add_cp", "amount"), &DPWorld::debug_add_cp);
 	ClassDB::bind_method(D_METHOD("debug_supply_now"), &DPWorld::debug_supply_now);
 	// Dev helpers: only in debug builds (editor, template_debug, smoke test); a release export has no
@@ -121,6 +142,13 @@ void DPWorld::_bind_methods() {
 	ADD_SIGNAL(MethodInfo("soldier_lost", PropertyInfo(Variant::INT, "squad_id"), PropertyInfo(Variant::STRING, "name")));
 	ADD_SIGNAL(MethodInfo("turret_alert", PropertyInfo(Variant::VECTOR2I, "cell")));
 	ADD_SIGNAL(MethodInfo("squad_promoted", PropertyInfo(Variant::INT, "squad_id"), PropertyInfo(Variant::INT, "experience")));
+	// Step 3e
+	ADD_SIGNAL(MethodInfo("sensor_alert", PropertyInfo(Variant::VECTOR2I, "cell"), PropertyInfo(Variant::INT, "count")));
+	ADD_SIGNAL(MethodInfo("mine_blast", PropertyInfo(Variant::VECTOR2I, "cell"), PropertyInfo(Variant::INT, "kills")));
+	ADD_SIGNAL(MethodInfo("drone_report", PropertyInfo(Variant::VECTOR2I, "station_cell"), PropertyInfo(Variant::FLOAT, "x"), PropertyInfo(Variant::FLOAT, "y"),
+			PropertyInfo(Variant::INT, "count")));
+	ADD_SIGNAL(MethodInfo("roaming_horde_spawned"));
+	ADD_SIGNAL(MethodInfo("aerostat_arrived"));
 }
 
 String DPWorld::get_version() { return String(DP_VERSION); }
@@ -335,6 +363,21 @@ void DPWorld::drain_events() {
 			case dp::GameEvent::SquadPromoted:
 				emit_signal("squad_promoted", e.a, e.b);
 				break;
+			case dp::GameEvent::SensorAlert:
+				emit_signal("sensor_alert", to_v2i(e.cell), e.a);
+				break;
+			case dp::GameEvent::MineBlast:
+				emit_signal("mine_blast", to_v2i(e.cell), e.a);
+				break;
+			case dp::GameEvent::DroneReport:
+				emit_signal("drone_report", to_v2i(e.cell), static_cast<double>(e.f), static_cast<double>(e.g), e.a);
+				break;
+			case dp::GameEvent::RoamingHordeSpawned:
+				emit_signal("roaming_horde_spawned");
+				break;
+			case dp::GameEvent::AerostatArrived:
+				emit_signal("aerostat_arrived");
+				break;
 		}
 	}
 }
@@ -402,13 +445,20 @@ Dictionary DPWorld::get_cell_info(const Vector2i &cell) const {
 	d["jobs_filled"] = 0;
 	d["terrain"] = String(dp::terrain_name(game_.terrain.at(c.x, c.y)));
 	d["buildable"] = game_.cell_buildable(c);
+	d["bridge"] = game_.terrain.bridge[static_cast<size_t>(game_.cell_index(c))] != 0; // step 3e: no mines on bridges
 	const dp::Structure *s = game_.structure_at(c);
 	d["structure"] = s ? String(dp::kind_info(s->kind).name) : String();
 	d["hp"] = s ? static_cast<double>(s->hp) : 0.0;
 	d["max_hp"] = s ? static_cast<double>(s->max_hp) : 0.0;
 	d["powered"] = s ? s->powered || (s->kind == dp::Kind::Generator && s->running) : false;
 	d["open"] = s && s->kind == dp::Kind::Gate && s->gate_open; // commanded state (auto-close flips it)
-	d["on_wall"] = s && (s->kind == dp::Kind::MgNest || s->kind == dp::Kind::Ciws) && s->on_wall;
+	d["on_wall"] = s && dp::is_wall_mount(*s);
+	// Step 3e: a mine cell (no structure): kind "mine", armed or spent.
+	const uint8_t mine = game_.mine_at(game_.cell_index(c));
+	if (!s && mine != 0) {
+		d["kind"] = "mine";
+		d["armed"] = mine == 1;
+	}
 	if (s) {
 		// Step 3a: job slots; `production` (per in-game hour, windmill/generator: kW) and `stored` only
 		// for the kinds where they mean something.
@@ -453,7 +503,29 @@ Dictionary DPWorld::get_cell_info(const Vector2i &cell) const {
 			d["spin"] = static_cast<double>(s->ciws.spin);
 			d["overheated"] = s->ciws.overheated;
 		}
-		if (s->kind == dp::Kind::Wall || ((s->kind == dp::Kind::MgNest || s->kind == dp::Kind::Ciws) && s->on_wall)) {
+		// Step 3e: motion sensor, radar tower, drone station.
+		if (s->kind == dp::Kind::MotionSensor) {
+			d["sensor_active"] = s->powered;
+			d["sensor_count"] = s->sensor_count;
+			d["range_m"] = static_cast<double>(dp::SENSOR_RANGE);
+			d["alerted"] = s->sensor_alert_t < 3.0f;
+		} else if (s->kind == dp::Kind::RadarTower) {
+			d["radar_range_m"] = static_cast<double>(game_.radar_range());
+			d["dish_angle"] = static_cast<double>(s->dish);
+			int in_range = 0;
+			const dp::Vec2 rc = s->center();
+			for (const dp::Contact &ct : game_.contacts()) {
+				const float dx = ct.x - rc.x, dy = ct.y - rc.y;
+				in_range += ct.source == dp::ContactSource::Radar && dx * dx + dy * dy <= game_.radar_range() * game_.radar_range() ? 1 : 0;
+			}
+			d["contacts_in_range"] = in_range;
+		} else if (s->kind == dp::Kind::DroneStation) {
+			d["drone_state"] = String(dp::drone_state_name(s->drone.state));
+			d["battery"] = static_cast<double>(s->drone.battery);
+			d["auto"] = s->drone.auto_investigate;
+			d["auto_radar"] = s->drone.auto_radar;
+		}
+		if (s->kind == dp::Kind::Wall || dp::is_wall_mount(*s)) {
 			// Step 3b wall tiers (an MG tower on a wall reports the wall's tier).
 			const int t = std::max(1, std::min(dp::WALL_TIERS, s->tier));
 			d["tier"] = t;
@@ -890,22 +962,200 @@ Dictionary DPWorld::get_state() const {
 	d["free_beds"] = started_ ? game_.free_beds() : 0;
 	PackedStringArray rq;
 	for (const int k : game_.requisition_queue()) {
-		rq.push_back(String(dp::squad_kind_id(k == 1 ? dp::SquadKind::Sniper : dp::SquadKind::Rifle)));
+		rq.push_back(String(dp::requisition_id(k)));
 	}
 	d["requisition_queue"] = rq;
 	Dictionary tf;
 	const dp::SupplyFlight &tr = game_.troop_flight();
 	tf["inbound"] = tr.phase > 0;
 	tf["phase"] = String(tr.phase == 1 ? "inbound" : (tr.phase == 2 ? "landed" : (tr.phase == 3 ? "outbound" : "idle")));
-	tf["id"] = tr.phase > 0 && game_.troop_flight_squad_kind() >= 0
-			? String(dp::squad_kind_id(game_.troop_flight_squad_kind() == 1 ? dp::SquadKind::Sniper : dp::SquadKind::Rifle))
-			: String();
+	tf["id"] = tr.phase > 0 && game_.troop_flight_squad_kind() >= 0 ? String(dp::requisition_id(game_.troop_flight_squad_kind())) : String();
 	// Game seconds to touchdown (inbound), else 0; the queue waits for the helicopter to leave.
 	tf["eta_s"] = static_cast<double>(tr.phase == 1 ? std::max(0.0f, dp::TROOP_LEG_S - tr.t) : 0.0f);
 	tf["landing"] = tr.phase > 0 ? world_pos(tr.landing.x, tr.landing.y) : (started_ ? world_pos(land.x, land.y) : Vector3());
 	tf["landing_yaw"] = static_cast<double>(tr.phase > 0 ? tr.landing_yaw : land_yaw);
 	d["troop_flight"] = tf;
+	// Step 3e detection
+	d["fog_of_war"] = game_.fog_of_war();
+	d["seen_walkers"] = game_.seen_walkers();
+	d["contacts"] = static_cast<int>(game_.contacts().size());
+	int drones = 0;
+	for (const dp::Structure &s : game_.structures) {
+		drones += s.kind == dp::Kind::DroneStation ? 1 : 0;
+	}
+	d["drones"] = drones;
+	d["drones_flying"] = game_.drones_flying();
+	d["mines_armed"] = game_.mines_armed();
+	d["mines_spent"] = game_.mines_spent();
+	d["radar_towers"] = game_.radar_towers();
+	d["roaming_walkers"] = game_.roaming_walkers();
+	const dp::AerostatState &as = game_.aerostat();
+	Dictionary ad;
+	ad["present"] = as.present;
+	ad["state"] = String(as.present ? dp::aerostat_state_name(as.state) : "");
+	ad["x"] = static_cast<double>(as.x);
+	ad["y"] = static_cast<double>(as.y);
+	ad["z"] = static_cast<double>(as.z);
+	ad["yaw"] = static_cast<double>(as.yaw);
+	ad["target"] = Vector2(as.tx, as.ty);
+	ad["inflate"] = static_cast<double>(as.inflate);
+	ad["pos"] = as.present && started_ ? world_pos(as.x, as.y, as.z) : Vector3();
+	ad["vision_m"] = static_cast<double>(game_.clock.is_night() ? dp::AEROSTAT_VIS_NIGHT : dp::AEROSTAT_VIS_DAY);
+	d["aerostat"] = ad;
 	return d;
+}
+
+// ---------------------------------------------------------------- step 3e detection
+
+namespace {
+
+Dictionary mine_check_dict(const dp::MineCheck &m) {
+	Dictionary d;
+	d["ok"] = m.ok;
+	d["count"] = m.count;
+	d["cost"] = m.cost;
+	d["reason"] = String(m.reason.c_str());
+	if (!m.required.empty()) {
+		d["requires"] = String(m.required.c_str());
+	}
+	return d;
+}
+
+} // namespace
+
+void DPWorld::set_fog_of_war(bool enabled) { game_.set_fog_of_war(enabled); }
+
+Array DPWorld::get_contacts() const {
+	Array out;
+	for (const dp::Contact &c : game_.contacts()) {
+		Dictionary d;
+		d["id"] = c.id;
+		d["x"] = static_cast<double>(c.x);
+		d["y"] = static_cast<double>(c.y);
+		d["pos"] = started_ ? world_pos(c.x, c.y) : Vector3(c.x, 0.0f, c.y);
+		d["count_est"] = c.count;
+		d["source"] = String(dp::contact_source_name(c.source));
+		d["age_s"] = static_cast<double>(c.age);
+		d["roaming"] = c.roaming;
+		d["in_sight"] = c.in_sight;
+		d["radius_m"] = static_cast<double>(dp::contact_radius(c.count));
+		out.push_back(d);
+	}
+	return out;
+}
+
+Array DPWorld::get_drones() const {
+	Array out;
+	for (const dp::Structure &s : game_.structures) {
+		if (s.kind != dp::Kind::DroneStation) {
+			continue;
+		}
+		const dp::DroneState &dr = s.drone;
+		Dictionary d;
+		d["station"] = to_v2i(s.cell());
+		d["state"] = String(dp::drone_state_name(dr.state));
+		d["x"] = static_cast<double>(dr.x);
+		d["y"] = static_cast<double>(dr.y);
+		d["z"] = static_cast<double>(dr.z);
+		d["pos"] = started_ ? world_pos(dr.x, dr.y, dr.z) : Vector3();
+		d["yaw"] = static_cast<double>(dr.yaw);
+		d["battery"] = static_cast<double>(dr.battery);
+		d["target"] = Vector2(dr.tx, dr.ty);
+		d["auto"] = dr.auto_investigate;
+		d["auto_radar"] = dr.auto_radar;
+		d["recalled"] = dr.recalled;
+		d["powered"] = s.powered;
+		out.push_back(d);
+	}
+	return out;
+}
+
+bool DPWorld::drone_investigate(const Vector2i &station_cell, double x, double y) {
+	return started_ && game_.drone_investigate(to_cell(station_cell), static_cast<float>(x), static_cast<float>(y));
+}
+
+Dictionary DPWorld::can_drone_investigate(const Vector2i &station_cell, double x, double y) const {
+	Dictionary d;
+	std::string reason = "ERR_NO_DRONE";
+	const bool ok = started_ && game_.can_drone_investigate(to_cell(station_cell), static_cast<float>(x), static_cast<float>(y), &reason);
+	d["ok"] = ok;
+	d["reason"] = String(reason.c_str());
+	return d;
+}
+
+bool DPWorld::drone_recall(const Vector2i &station_cell) { return started_ && game_.drone_recall(to_cell(station_cell)); }
+
+bool DPWorld::set_drone_auto(const Vector2i &station_cell, bool enabled) { return started_ && game_.set_drone_auto(to_cell(station_cell), enabled); }
+
+bool DPWorld::set_drone_auto_radar(const Vector2i &station_cell, bool enabled) {
+	return started_ && game_.set_drone_auto_radar(to_cell(station_cell), enabled);
+}
+
+Dictionary DPWorld::can_place_mines(const Vector2i &from, const Vector2i &to) const {
+	if (!started_) {
+		dp::MineCheck m;
+		m.reason = "ERR_GAME_OVER";
+		return mine_check_dict(m);
+	}
+	return mine_check_dict(game_.can_place_mines(to_cell(from), to_cell(to)));
+}
+
+int DPWorld::place_mines(const Vector2i &from, const Vector2i &to) { return started_ ? game_.place_mines(to_cell(from), to_cell(to)) : 0; }
+
+Dictionary DPWorld::can_rearm_mines(const Vector2i &from, const Vector2i &to) const {
+	if (!started_) {
+		dp::MineCheck m;
+		m.reason = "ERR_GAME_OVER";
+		return mine_check_dict(m);
+	}
+	return mine_check_dict(game_.can_rearm_mines(to_cell(from), to_cell(to)));
+}
+
+int DPWorld::rearm_mines(const Vector2i &from, const Vector2i &to) { return started_ ? game_.rearm_mines(to_cell(from), to_cell(to)) : 0; }
+
+int DPWorld::clear_mines(const Vector2i &from, const Vector2i &to) { return started_ ? game_.clear_mines(to_cell(from), to_cell(to)) : 0; }
+
+PackedInt32Array DPWorld::get_mines() const {
+	PackedInt32Array out;
+	const std::vector<uint8_t> &m = game_.mines();
+	const int n = game_.mines_armed() + game_.mines_spent();
+	if (n <= 0) {
+		return out;
+	}
+	out.resize(n);
+	int32_t *w = out.ptrw();
+	int k = 0;
+	for (size_t i = 0; i < m.size() && k < n; ++i) {
+		if (m[i] != 0) {
+			w[k++] = static_cast<int32_t>(i) * 4 + m[i];
+		}
+	}
+	out.resize(k);
+	return out;
+}
+
+int DPWorld::get_mines_version() const { return static_cast<int>(game_.mines_version()); }
+
+bool DPWorld::move_aerostat(double x, double y) { return started_ && game_.move_aerostat(static_cast<float>(x), static_cast<float>(y)); }
+
+PackedByteArray DPWorld::get_visibility() const {
+	PackedByteArray out;
+	const std::vector<uint8_t> &v = game_.vis_grid();
+	out.resize(static_cast<int64_t>(v.size()));
+	if (!v.empty()) {
+		std::copy(v.begin(), v.end(), out.ptrw());
+	}
+	return out;
+}
+
+Vector2i DPWorld::get_visibility_size() const { return Vector2i(game_.vis_w(), game_.vis_h()); }
+
+int DPWorld::debug_spawn_roaming(int count) { return started_ ? game_.debug_spawn_roaming(count) : 0; }
+
+void DPWorld::debug_spawn_aerostat(const Vector3 &pos) {
+	if (started_ && std::isfinite(pos.x) && std::isfinite(pos.z)) {
+		game_.debug_spawn_aerostat(pos.x, pos.z);
+	}
 }
 
 // ---------------------------------------------------------------- step 3d defence on the walls

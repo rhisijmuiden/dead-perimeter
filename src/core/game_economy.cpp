@@ -745,6 +745,9 @@ bool Game::survivor_walkable(int cell) const {
 	if (t == Terrain::Water || t == Terrain::House) {
 		return false;
 	}
+	if (!mines_.empty() && mines_[i] == 1) {
+		return false; // step 3e: survivors and soldiers route around armed mines
+	}
 	const int32_t si = struct_at[i];
 	if (si < 0) {
 		return true;
@@ -765,7 +768,7 @@ int Game::friendly_local(int cell) const {
 }
 
 void Game::ensure_friendly() {
-	if (friendly_version_ != structures_version) {
+	if (friendly_version_ != structures_version || friendly_mines_ver_ != mines_route_ver_) {
 		rebuild_friendly();
 	}
 }
@@ -775,6 +778,7 @@ void Game::ensure_friendly() {
 // passable either way), so this runs on build/demolish/destroy, not per step.
 void Game::rebuild_friendly() {
 	friendly_version_ = structures_version;
+	friendly_mines_ver_ = mines_route_ver_;
 	++friendly_seq_;
 	++friendly_rebuilds;
 	int x0 = cp_cell_.x, y0 = cp_cell_.y, x1 = cp_cell_.x + 1, y1 = cp_cell_.y + 1; // widened by the structures below

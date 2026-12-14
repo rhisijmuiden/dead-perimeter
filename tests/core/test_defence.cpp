@@ -122,7 +122,8 @@ TEST_CASE("requisitions: costs, reasons (beds, CP, research, queue) and the orde
 	Game g;
 	setup(g);
 	std::vector<RequisitionView> r = g.requisitions();
-	REQUIRE(r.size() == 2);
+	REQUIRE(r.size() == 3); // step 3e: + aerostat
+	CHECK(std::string(r[2].id) == "aerostat");
 	CHECK(std::string(r[0].id) == "rifle_squad");
 	CHECK(r[0].cost == 40);
 	CHECK(r[0].soldiers == 4);
@@ -802,7 +803,7 @@ TEST_CASE("research: sniper_training, auto_turret, ciws nodes") {
 	CHECK(research_info(cw).prereq2 == static_cast<int>(Research::WallT6));
 	CHECK(std::string(research_info(cw).unlocks) == "ciws");
 	CHECK(research_for_kind(Kind::Ciws) == cw);
-	CHECK(RESEARCH_COUNT == 20);
+	CHECK(RESEARCH_COUNT == 26); // step 3e: + 6 intel nodes
 	Game g;
 	g.new_game(42);
 	g.rp = 1000.0f;

@@ -4,11 +4,15 @@ extends Control
 const T := preload("res://ui/tokens.gd")
 const Backdrop := preload("res://ui/menu_backdrop.gd")
 const InfoScene := preload("res://ui/info_screen.tscn")
+const ConfirmDialog := preload("res://ui/confirm_dialog.gd")
 
 var _seed: LineEdit
 var _lang: HBoxContainer
 var _info: Control
+var _confirm: Control
 var _version: Label
+var _fog: CheckButton
+var _fog_note: Label
 
 
 func _ready() -> void:
@@ -60,9 +64,25 @@ func _ready() -> void:
 	seed_row.add_child(dice)
 	col.add_child(seed_row)
 	var hint := UIKit.label("MENU_SEED_HINT", "BodyMuted")
-	col.add_child(UIKit.margin(hint, 0, 6, 0, 36))
+	col.add_child(UIKit.margin(hint, 0, 6, 0, 0))
 
-	for pair in [["MENU_INFO", _open_info], ["MENU_QUIT", func() -> void: get_tree().quit()]]:
+	# Step 3e: fog of war for the dead (default on). Off = every walker is visible.
+	var fog_row := UIKit.hbox(12)
+	_fog = CheckButton.new()
+	_fog.text = "MENU_FOG"
+	_fog.tooltip_text = "MENU_FOG_TIP"
+	_fog.button_pressed = Settings.fog_of_war
+	_fog.toggled.connect(func(on: bool) -> void:
+		Settings.fog_of_war = on
+		Settings.save()
+		_refresh())
+	fog_row.add_child(_fog)
+	_fog_note = UIKit.value_label("BodyMuted")
+	_fog_note.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	fog_row.add_child(_fog_note)
+	col.add_child(UIKit.margin(fog_row, 0, 14, 0, 36))
+
+	for pair in [["MENU_INFO", _open_info], ["MENU_QUIT", _ask_quit]]:
 		var b := UIKit.button(pair[0], "ButtonMenu")
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		b.custom_minimum_size = Vector2(380, 0)
@@ -91,6 +111,8 @@ func _ready() -> void:
 
 	_info = InfoScene.instantiate()
 	add_child(_info)
+	_confirm = ConfirmDialog.new()
+	add_child(_confirm)
 	Settings.locale_changed.connect(func(_l: String) -> void: _refresh())
 	_refresh()
 	start.grab_focus.call_deferred()
@@ -98,6 +120,7 @@ func _ready() -> void:
 
 func _refresh() -> void:
 	UIKit.set_segmented(_lang, Settings.locale)
+	_fog_note.text = tr("MENU_FOG_ON" if Settings.fog_of_war else "MENU_FOG_OFF")
 	_version.text = tr("MENU_BUILD").format({"v": preload("res://ui/info_screen.gd").version_string()})
 
 
@@ -115,6 +138,11 @@ func _on_seed_changed(t: String) -> void:
 
 func _open_info() -> void:
 	_info.open()
+
+
+func _ask_quit() -> void:
+	_confirm.ask("close", "CONFIRM_QUIT_TITLE", "CONFIRM_QUIT_BODY_MENU", "CONFIRM_QUIT", "CONFIRM_CANCEL",
+			func() -> void: get_tree().quit())
 
 
 func _start_game() -> void:

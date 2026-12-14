@@ -4,6 +4,7 @@
 
 #include <godot_cpp/classes/array_mesh.hpp>
 #include <godot_cpp/classes/box_mesh.hpp>
+#include <godot_cpp/classes/camera3d.hpp>
 #include <godot_cpp/classes/capsule_mesh.hpp>
 #include <godot_cpp/classes/curve.hpp>
 #include <godot_cpp/classes/cylinder_mesh.hpp>
@@ -19,6 +20,7 @@
 #include <godot_cpp/classes/sphere_mesh.hpp>
 #include <godot_cpp/classes/time.hpp>
 #include <godot_cpp/classes/torus_mesh.hpp>
+#include <godot_cpp/classes/viewport.hpp>
 #include <godot_cpp/variant/packed_color_array.hpp>
 #include <godot_cpp/variant/packed_int32_array.hpp>
 #include <godot_cpp/variant/packed_vector2_array.hpp>
@@ -795,6 +797,7 @@ void DPWorld::build_static_world() {
 	build_supply_heli();
 	build_soldiers(); // step 3d models (end of file)
 	build_troop_heli();
+	build_detect(); // step 3e models (end of file)
 }
 
 void DPWorld::build_terrain_mesh() {
@@ -1039,10 +1042,10 @@ void DPWorld::rebuild_walls() {
 	}
 	auto is_wallish = [&](int x, int y) {
 		const dp::Structure *s = game_.structure_at({ x, y });
-		return s && (s->kind == dp::Kind::Wall || s->kind == dp::Kind::Gate || ((s->kind == dp::Kind::MgNest || s->kind == dp::Kind::Ciws) && s->on_wall));
+		return s && (s->kind == dp::Kind::Wall || s->kind == dp::Kind::Gate || dp::is_wall_mount(*s));
 	};
 	// Wall mounts (MG stand, CIWS) keep drawing the wall they sit on.
-	auto draws_wall = [](const dp::Structure &s) { return s.kind == dp::Kind::Wall || ((s.kind == dp::Kind::MgNest || s.kind == dp::Kind::Ciws) && s.on_wall); };
+	auto draws_wall = [](const dp::Structure &s) { return s.kind == dp::Kind::Wall || dp::is_wall_mount(s); };
 	const dp::CellPos cp = game_.command_post_cell();
 	const float cpx = (static_cast<float>(cp.x) + 1.0f) * dp::CELL, cpy = (static_cast<float>(cp.y) + 1.0f) * dp::CELL;
 	// Local +X of put_yaw(yaw) in plan is (cos yaw, -sin yaw); flip by PI to face (ix, iy).
@@ -1251,7 +1254,7 @@ void DPWorld::rebuild_walls() {
 void DPWorld::update_wall_colors() {
 	for (WallPanels &r : wall_panel_ranges_) {
 		const dp::Structure &s = game_.structures[static_cast<size_t>(r.structure)];
-		if (s.kind != dp::Kind::Wall && !((s.kind == dp::Kind::MgNest || s.kind == dp::Kind::Ciws) && s.on_wall)) {
+		if (s.kind != dp::Kind::Wall && !dp::is_wall_mount(s)) {
 			continue; // destroyed: a structures_version bump rebuilds the layout this frame
 		}
 		const int shade = wall_shade(s);
@@ -1312,7 +1315,7 @@ void DPWorld::rebuild_scaffolds() {
 				static const int DY[8] = { 0, 0, 1, -1, 1, -1, 1, -1 };
 				const int kk = pass * 4 + k;
 				const dp::Structure *n = game_.structure_at({ s.x + DX[kk], s.y + DY[kk] });
-				if (n && (n->kind == dp::Kind::Wall || n->kind == dp::Kind::Gate || n->kind == dp::Kind::MgNest || (n->kind == dp::Kind::Ciws && n->on_wall))) {
+				if (n && (n->kind == dp::Kind::Wall || n->kind == dp::Kind::Gate || n->kind == dp::Kind::MgNest || (n->kind == dp::Kind::Ciws && n->on_wall) || (n->kind == dp::Kind::MotionSensor && n->on_wall))) {
 					yaw = dp::yaw_of(static_cast<float>(DX[kk]), static_cast<float>(DY[kk]));
 					found = true;
 				}
@@ -1875,6 +1878,15 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 		case dp::Kind::Ciws:
 			make_ciws_visual(v, root, s); // step 3d models (end of file)
 			break;
+		case dp::Kind::MotionSensor: // step 3e models (end of file)
+			make_sensor_visual(v, root, s);
+			break;
+		case dp::Kind::DroneStation:
+			make_drone_station_visual(v, root, s);
+			break;
+		case dp::Kind::RadarTower:
+			make_radar_visual(v, root, s);
+			break;
 		default:
 			break;
 	}
@@ -1952,6 +1964,7 @@ void DPWorld::sync_visuals(float real_dt) {
 	update_tracers(real_dt);
 	update_supply_heli(real_dt);
 	update_troop_heli(real_dt);
+	update_detect_visuals(real_dt); // step 3e
 	update_bodies();
 	update_lighting();
 	stat_sync_usec_ = Time::get_singleton()->get_ticks_usec() - t0;
@@ -2090,6 +2103,15 @@ void DPWorld::update_structures(float real_dt) {
 			case dp::Kind::Ciws:
 				update_ciws_visual(v, s, real_dt);
 				break;
+			case dp::Kind::MotionSensor:
+				update_sensor_visual(v, s);
+				break;
+			case dp::Kind::RadarTower:
+				update_radar_visual(v, s, night);
+				break;
+			case dp::Kind::DroneStation:
+				update_drone_station_visual(v, s);
+				break;
 			case dp::Kind::Barracks: {
 				// Windows lit at night when the barracks has power (it draws 2 kW for its lights).
 				const bool lit = night && s.powered;
@@ -2119,6 +2141,11 @@ void DPWorld::update_zombies(float real_dt) {
 	int k = 0;
 	for (size_t i = 0; i < h.capacity() && k < h.alive_count; ++i) {
 		if (!h.alive[i]) {
+			continue;
+		}
+		// Step 3e fog of war: only seen walkers are drawn (the rest are packed out of the batch).
+		if (!game_.walker_seen(i)) {
+			walk_prev_[i] = h.anim[i]; // keeps the gait estimate sane when it comes back into view
 			continue;
 		}
 		// Gait speed from how fast the walk phase advances (2.2 rad per metre in the core):
@@ -2246,6 +2273,7 @@ void DPWorld::update_lighting() {
 	// Daylight factor: 0 at night, 1 by day, smooth dawn/dusk.
 	const float f = std::min(sstep(5.5f * 60.0f, 7.0f * 60.0f, m), 1.0f - sstep(19.0f * 60.0f, 20.5f * 60.0f, m));
 	const float dusk = 4.0f * f * (1.0f - f);
+	daylight_ = f;
 	// Sun arc by day, a fixed high moon by night; blend the two by the daylight factor so the key
 	// light never grazes the horizon (which made dusk pitch black) and shadows swing smoothly.
 	const Vector3 moon_rot(-0.85f, 2.4f, 0);
@@ -3824,7 +3852,7 @@ Vector3 yaw_xform(const Vector3 &l, float yaw) {
 }
 
 bool is_wall_cell(const dp::Structure *s) {
-	return s && (s->kind == dp::Kind::Wall || s->kind == dp::Kind::Gate || ((s->kind == dp::Kind::MgNest || s->kind == dp::Kind::Ciws) && s->on_wall));
+	return s && (s->kind == dp::Kind::Wall || s->kind == dp::Kind::Gate || dp::is_wall_mount(*s));
 }
 
 } // namespace
@@ -4340,6 +4368,1095 @@ void DPWorld::update_troop_heli(float real_dt) {
 			Color col = m_troop_dust_[i]->get_albedo();
 			col.a = dust_k * 0.9f * std::min(1.0f, ph * 6.0f) * (1.0f - ph * ph);
 			m_troop_dust_[i]->set_albedo(col);
+		}
+	}
+}
+
+
+// ---------------------------------------------------------------- step 3e models
+// Detection slice: motion sensor (ground post / wall clamp), drone station pad + charging cabinet,
+// quadcopter (batched airframe, spinning rotors, blinking IR light, ground shadow), radar lattice
+// tower with a rotating reflector and a faint ground sweep, mine soil patches / craters, blast
+// flash + dust puffs, contact rings with source badges, and the recon aerostat. Everything that
+// can be many is a MultiMesh with transform + colour only (no custom data, so nothing is lost to
+// the Compatibility renderer's half floats); buffers are reused, so no per-frame allocations.
+
+namespace {
+
+const Color K_SENSOR = hex(0x434A3A); // olive-grey housing
+const Color K_GALV = hex(0x8C918A); // galvanised steel
+const Color K_GALV_DK = hex(0x5A5F59);
+const Color K_BONE = hex(0xE4DFD1); // brand Bone: PIR dome, markings
+const Color K_SODIUM_MARK = hex(0xF2A33A); // brand Sodium: pad corner marks
+const Color K_LED_IDLE = hex(0x3AD06A);
+const Color K_LED_ALERT = hex(0xF2364D);
+const Color K_LED_CHARGE = hex(0xF2A33A);
+const Color K_CONTACT = hex(0xF2A33A); // Sodium rings
+const Color K_ROAMING = hex(0xF2664D); // Flare: a roaming horde
+const Color K_LAST_SEEN = hex(0xA8ABA6);
+const Color K_BLACKOUT = hex(0x0F161B);
+const Color K_RADAR_STEEL = hex(0x6B716C);
+const Color K_RADAR_PANEL = hex(0xAEB2AB);
+const Color K_ENVELOPE = hex(0xCDCFC8);
+const Color K_ENVELOPE_DK = hex(0xA9ACA5);
+const Color K_MINE_SOIL = hex(0x4A4F30); // barely off the grass: disturbed, not painted (playtest: read from afar)
+const Color K_CRATER = hex(0x201E1A);
+const Color K_CRATER_PIT = hex(0x141311);
+const Color K_CRATER_RIM = hex(0x5A4D37);
+
+// Drawn altitude per core metre. The camera looks down at 52° from 17-130 m up, so a drone at
+// its real 35 m (or the aerostat at 120 m) would float far from its ground point or above the
+// camera. The core keeps the real heights (vision, noise); only the picture is compressed.
+constexpr float DRONE_VIS_ALT = 0.26f; // 35 m -> ~9 m
+constexpr float AEROSTAT_VIS_ALT = 0.18f; // 120 m -> ~22 m
+constexpr float DRONE_SCALE = 1.6f; // a 0.9 m quadcopter drawn at ~1.5 m so it reads at game zoom
+constexpr float DRONE_MOTOR = 0.4f; // arm length (motor offset on X and Z), model units
+constexpr float DRONE_ROTOR_Y = 0.235f;
+constexpr float AEROSTAT_R = 4.0f; // hull radius (25 m long)
+constexpr float RADAR_H = 12.0f;
+constexpr float SWEEP_RADIUS = 26.0f; // ground sweep wedge: near the tower only
+constexpr float SWEEP_ARC = 0.9f; // radians trailing the beam
+constexpr int DUST_PER_BLAST = 6;
+constexpr int DUST_MAX = 42; // big, alpha-blended billboards: cap the overdraw when a field goes off
+constexpr float DUST_LIFE = 3.2f;
+constexpr float FLASH_LIFE = 0.35f;
+
+Ref<StandardMaterial3D> glow_mat(const Color &c, float energy) {
+	Ref<StandardMaterial3D> m = make_mat(c, 0.4f);
+	m->set_feature(BaseMaterial3D::FEATURE_EMISSION, true);
+	m->set_emission(c);
+	m->set_emission_energy_multiplier(energy);
+	return m;
+}
+
+// Unshaded, alpha-blended, vertex/instance colour as albedo (rings, badges, shadows, sweep).
+Ref<StandardMaterial3D> overlay_mat(bool additive = false) {
+	Ref<StandardMaterial3D> m;
+	m.instantiate();
+	m->set_shading_mode(BaseMaterial3D::SHADING_MODE_UNSHADED);
+	m->set_transparency(BaseMaterial3D::TRANSPARENCY_ALPHA);
+	m->set_flag(BaseMaterial3D::FLAG_ALBEDO_FROM_VERTEX_COLOR, true);
+	m->set_flag(BaseMaterial3D::FLAG_SRGB_VERTEX_COLOR, true);
+	m->set_cull_mode(BaseMaterial3D::CULL_DISABLED);
+	m->set_depth_draw_mode(BaseMaterial3D::DEPTH_DRAW_DISABLED);
+	if (additive) {
+		m->set_blend_mode(BaseMaterial3D::BLEND_MODE_ADD);
+	}
+	return m;
+}
+
+// Vertex-coloured model material (sRGB palette) with an optional distance fade.
+Ref<StandardMaterial3D> model_mat(float fade_a = 0.0f, float fade_b = 0.0f) {
+	Ref<StandardMaterial3D> m = make_mat(Color(1, 1, 1), 0.92f);
+	m->set_flag(BaseMaterial3D::FLAG_ALBEDO_FROM_VERTEX_COLOR, true);
+	m->set_flag(BaseMaterial3D::FLAG_SRGB_VERTEX_COLOR, true);
+	if (fade_a != fade_b) {
+		// min > max: visible near, dithered away beyond fade_a (mines: "subtle, zoomed in").
+		// min < max: invisible near the camera, solid beyond fade_b (the aerostat at close zoom).
+		m->set_distance_fade(BaseMaterial3D::DISTANCE_FADE_PIXEL_DITHER);
+		m->set_distance_fade_min_distance(fade_a);
+		m->set_distance_fade_max_distance(fade_b);
+	}
+	return m;
+}
+
+const Vector3 UP(0, 1, 0);
+
+// Flat annulus sector facing up; angles in radians (0 = +X, PI/2 = +Z). r0 = 0 gives a fan.
+void sector(MeshBuilder &mb, const Vector3 &c, float r0, float r1, float a0, float a1, int n, const Color &col) {
+	for (int i = 0; i < n; ++i) {
+		const float t0 = a0 + (a1 - a0) * i / n, t1 = a0 + (a1 - a0) * (i + 1) / n;
+		const Vector3 d0(std::cos(t0), 0, std::sin(t0)), d1(std::cos(t1), 0, std::sin(t1));
+		if (r0 <= 0.0f) {
+			mb.tri(c, c + d0 * r1, c + d1 * r1, c - UP, col, Vector2());
+		} else {
+			mb.quad(c + d0 * r0, c + d0 * r1, c + d1 * r1, c + d1 * r0, c - UP, col, Vector2());
+		}
+	}
+}
+
+// Flat strip from a to b (on the XZ plane at their height), width w, facing up.
+void strip(MeshBuilder &mb, const Vector3 &a, const Vector3 &b, float w, const Color &col) {
+	Vector3 d = b - a;
+	d.y = 0.0f;
+	const Vector3 side = Vector3(-d.z, 0, d.x).normalized() * (w * 0.5f);
+	const Vector3 mid = (a + b) * 0.5f;
+	mb.quad(a - side, a + side, b + side, b - side, mid - UP, col, Vector2());
+}
+
+// Irregular flat polygon facing up (soil patches, craters): n corners, radius r jittered by `jit`.
+void blob(MeshBuilder &mb, const Vector3 &c, float r, int n, float jit, uint32_t seed, const Color &col) {
+	for (int i = 0; i < n; ++i) {
+		const float a0 = 2.0f * dp::PI * i / n, a1 = 2.0f * dp::PI * (i + 1) / n;
+		const float k0 = 1.0f - jit + 2.0f * jit * hash01(seed + static_cast<uint32_t>(i));
+		const float k1 = 1.0f - jit + 2.0f * jit * hash01(seed + static_cast<uint32_t>((i + 1) % n));
+		mb.tri(c, c + Vector3(std::cos(a0) * r * k0, 0, std::sin(a0) * r * k0), c + Vector3(std::cos(a1) * r * k1, 0, std::sin(a1) * r * k1), c - UP, col,
+				Vector2());
+	}
+}
+
+// Irregular flat ring (crater rim) between r0 and r1.
+void blob_ring(MeshBuilder &mb, const Vector3 &c, float r0, float r1, int n, float jit, uint32_t seed, const Color &col) {
+	for (int i = 0; i < n; ++i) {
+		const float a0 = 2.0f * dp::PI * i / n, a1 = 2.0f * dp::PI * (i + 1) / n;
+		const float k0 = 1.0f - jit + 2.0f * jit * hash01(seed + static_cast<uint32_t>(i));
+		const float k1 = 1.0f - jit + 2.0f * jit * hash01(seed + static_cast<uint32_t>((i + 1) % n));
+		const Vector3 d0(std::cos(a0), 0, std::sin(a0)), d1(std::cos(a1), 0, std::sin(a1));
+		mb.quad(c + d0 * r0, c + d0 * (r1 * k0), c + d1 * (r1 * k1), c + d1 * r0, c - UP, col, Vector2());
+	}
+}
+
+// Plain (unlit) mesh from triangles with per-vertex colours (alpha gradients: sweep, shadows).
+struct ColorMesh {
+	PackedVector3Array v;
+	PackedColorArray c;
+	void tri(const Vector3 &a, const Color &ca, const Vector3 &b, const Color &cb, const Vector3 &d, const Color &cd) {
+		v.push_back(a);
+		c.push_back(ca);
+		v.push_back(b);
+		c.push_back(cb);
+		v.push_back(d);
+		c.push_back(cd);
+	}
+	Ref<ArrayMesh> build(const Ref<Material> &mat) const {
+		Array arrays;
+		arrays.resize(Mesh::ARRAY_MAX);
+		arrays[Mesh::ARRAY_VERTEX] = v;
+		arrays[Mesh::ARRAY_COLOR] = c;
+		Ref<ArrayMesh> m;
+		m.instantiate();
+		m->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES, arrays);
+		m->surface_set_material(0, mat);
+		return m;
+	}
+};
+
+// Soft elliptical blob shadow, unit radius: dark centre fading to the rim (instance colour = alpha).
+Ref<ArrayMesh> make_blob_shadow_mesh(const Ref<Material> &mat) {
+	ColorMesh cm;
+	const int n = 20;
+	const Color mid(0.02f, 0.03f, 0.03f, 0.55f), in(0.02f, 0.03f, 0.03f, 0.42f), out(0.02f, 0.03f, 0.03f, 0.0f);
+	for (int i = 0; i < n; ++i) {
+		const float a0 = 2.0f * dp::PI * i / n, a1 = 2.0f * dp::PI * (i + 1) / n;
+		const Vector3 d0(std::cos(a0), 0, std::sin(a0)), d1(std::cos(a1), 0, std::sin(a1));
+		cm.tri(Vector3(), mid, d0 * 0.55f, in, d1 * 0.55f, in);
+		cm.tri(d0 * 0.55f, in, d0, out, d1, out);
+		cm.tri(d0 * 0.55f, in, d1, out, d1 * 0.55f, in);
+	}
+	return cm.build(mat);
+}
+
+// ---- Quadcopter (model units, skids at y = 0, nose along -Z); rotors are a separate batch.
+Ref<ArrayMesh> make_drone_mesh(const Ref<Material> &mat) {
+	MeshBuilder mb;
+	const Color body = hex(0x4B5236), shell = hex(0x5C6444), arm = hex(0x1F2120), motor = hex(0x2A2C2B), cam = hex(0x101214), mark = K_BONE;
+	mb.block(Vector3(0, 0.1f, 0.0f), Vector2(0.12f, 0.19f), Vector2(0.11f, 0.17f), 0.09f, Vector3(), body, Vector2(), false); // fuselage
+	mb.block(Vector3(0, 0.19f, 0.02f), Vector2(0.09f, 0.13f), Vector2(0.06f, 0.09f), 0.05f, Vector3(), shell, Vector2()); // canopy / battery
+	mb.block(Vector3(0, 0.235f, 0.06f), Vector2(0.035f, 0.02f), Vector2(0.035f, 0.02f), 0.004f, Vector3(), mark, Vector2()); // ID stripe
+	for (int i = 0; i < 4; ++i) {
+		const float sx = (i & 1) ? 1.0f : -1.0f, sz = (i & 2) ? 1.0f : -1.0f;
+		mb.limb(Vector3(sx * 0.08f, 0.15f, sz * 0.1f), Vector3(sx * DRONE_MOTOR, 0.17f, sz * DRONE_MOTOR), 0.022f, 0.02f, arm, Vector2());
+		mb.block(Vector3(sx * DRONE_MOTOR, 0.15f, sz * DRONE_MOTOR), Vector2(0.04f, 0.04f), Vector2(0.035f, 0.035f), 0.08f, Vector3(), motor, Vector2());
+		// Rotor guard arc on the outer side of each motor (reads as a quadcopter from above).
+		for (int k = 0; k < 3; ++k) {
+			const float a0 = std::atan2(sz, sx) - 0.9f + 0.6f * k, a1 = a0 + 0.6f;
+			const float R = 0.24f;
+			mb.limb(Vector3(sx * DRONE_MOTOR + std::cos(a0) * R, 0.2f, sz * DRONE_MOTOR + std::sin(a0) * R),
+					Vector3(sx * DRONE_MOTOR + std::cos(a1) * R, 0.2f, sz * DRONE_MOTOR + std::sin(a1) * R), 0.008f, 0.008f, arm, Vector2());
+		}
+	}
+	for (int side = 0; side < 2; ++side) { // landing skids
+		const float sx = side ? 0.14f : -0.14f;
+		mb.limb(Vector3(sx * 0.6f, 0.11f, -0.08f), Vector3(sx, 0.01f, -0.1f), 0.012f, 0.012f, arm, Vector2());
+		mb.limb(Vector3(sx * 0.6f, 0.11f, 0.08f), Vector3(sx, 0.01f, 0.1f), 0.012f, 0.012f, arm, Vector2());
+		mb.limb(Vector3(sx, 0.01f, -0.17f), Vector3(sx, 0.01f, 0.17f), 0.012f, 0.012f, arm, Vector2());
+	}
+	mb.block(Vector3(0, 0.03f, -0.15f), Vector2(0.04f, 0.04f), Vector2(0.045f, 0.045f), 0.07f, Vector3(), cam, Vector2(), false); // IR gimbal
+	return mb.build(mat);
+}
+
+// Two-blade prop, hub at the origin.
+Ref<ArrayMesh> make_rotor_mesh(const Ref<Material> &mat) {
+	MeshBuilder mb;
+	const Color blade = hex(0x1A1C1B);
+	mb.block(Vector3(0, -0.01f, 0), Vector2(0.02f, 0.02f), Vector2(0.018f, 0.018f), 0.03f, Vector3(), blade, Vector2(), false);
+	for (int s = 0; s < 2; ++s) {
+		const float d = s ? 1.0f : -1.0f;
+		const Vector3 k[8] = { Vector3(d * 0.02f, 0.0f, -0.022f), Vector3(d * 0.21f, 0.0f, -0.012f), Vector3(d * 0.21f, 0.0f, 0.016f), Vector3(d * 0.02f, 0.0f, 0.026f),
+			Vector3(d * 0.02f, 0.008f, -0.022f), Vector3(d * 0.21f, 0.006f, -0.012f), Vector3(d * 0.21f, 0.006f, 0.016f), Vector3(d * 0.02f, 0.008f, 0.026f) };
+		mb.hex(k, blade, Vector2(), false);
+	}
+	return mb.build(mat);
+}
+
+// ---- Contact glyphs (flat on the ground, unit size, "up on screen" along -Z), white.
+Ref<ArrayMesh> make_glyph_mesh(int which, const Ref<Material> &mat) {
+	MeshBuilder mb;
+	const Color w(1, 1, 1);
+	const float H = dp::PI * 0.5f;
+	switch (which) {
+		case 0: // radar: sweep fan + arc
+			sector(mb, Vector3(-0.25f, 0, 0.3f), 0.0f, 0.72f, -H, -H + 1.05f, 6, w);
+			sector(mb, Vector3(-0.25f, 0, 0.3f), 0.84f, 0.98f, -H - 0.15f, -H + 1.3f, 8, w);
+			sector(mb, Vector3(-0.25f, 0, 0.3f), 0.0f, 0.14f, 0.0f, 2.0f * dp::PI, 8, w);
+			break;
+		case 1: // motion sensor: dot with two waves
+			sector(mb, Vector3(0, 0, 0.42f), 0.0f, 0.17f, 0.0f, 2.0f * dp::PI, 8, w);
+			sector(mb, Vector3(0, 0, 0.42f), 0.36f, 0.48f, -H - 0.8f, -H + 0.8f, 6, w);
+			sector(mb, Vector3(0, 0, 0.42f), 0.64f, 0.76f, -H - 0.8f, -H + 0.8f, 8, w);
+			break;
+		case 2: { // mine blast: 8-point star
+			const int n = 16;
+			for (int i = 0; i < n; ++i) {
+				const float a0 = 2.0f * dp::PI * i / n, a1 = 2.0f * dp::PI * (i + 1) / n;
+				const float r0 = (i & 1) ? 0.32f : 0.8f, r1 = (i & 1) ? 0.8f : 0.32f;
+				mb.tri(Vector3(), Vector3(std::cos(a0) * r0, 0, std::sin(a0) * r0), Vector3(std::cos(a1) * r1, 0, std::sin(a1) * r1), -UP, w, Vector2());
+			}
+			break;
+		}
+		default: // drone: X frame with rotor circles
+			strip(mb, Vector3(-0.5f, 0, -0.5f), Vector3(0.5f, 0, 0.5f), 0.16f, w);
+			strip(mb, Vector3(0.5f, 0, -0.5f), Vector3(-0.5f, 0, 0.5f), 0.16f, w);
+			for (int i = 0; i < 4; ++i) {
+				const Vector3 c((i & 1) ? 0.5f : -0.5f, 0, (i & 2) ? 0.5f : -0.5f);
+				sector(mb, c, 0.16f, 0.28f, 0.0f, 2.0f * dp::PI, 10, w);
+			}
+			sector(mb, Vector3(), 0.0f, 0.18f, 0.0f, 2.0f * dp::PI, 8, w);
+			break;
+	}
+	return mb.build(mat);
+}
+
+// Contact ring: solid (n = 0) or dashed (n dashes), unit radius, white.
+Ref<ArrayMesh> make_ring_mesh(int dashes, float width, const Ref<Material> &mat) {
+	MeshBuilder mb;
+	if (dashes <= 0) {
+		sector(mb, Vector3(), 1.0f - width, 1.0f, 0.0f, 2.0f * dp::PI, 56, Color(1, 1, 1));
+	} else {
+		const float step = 2.0f * dp::PI / dashes;
+		for (int i = 0; i < dashes; ++i) {
+			sector(mb, Vector3(), 1.0f - width, 1.0f, i * step, i * step + step * 0.55f, 2, Color(1, 1, 1));
+		}
+	}
+	return mb.build(mat);
+}
+
+// ---- Mines: armed = a subtle patch of disturbed soil with a dull pressure plate; spent = crater.
+Ref<ArrayMesh> make_mine_patch_mesh(const Ref<Material> &mat) {
+	MeshBuilder mb;
+	blob(mb, Vector3(0, 0.02f, 0), 0.4f, 9, 0.25f, 11u, K_MINE_SOIL);
+	blob(mb, Vector3(0.05f, 0.03f, -0.03f), 0.09f, 7, 0.1f, 23u, hex(0x3F422E)); // pressure plate
+	for (int i = 0; i < 3; ++i) { // soil clods
+		const float a = 1.3f + 2.1f * i, r = 0.3f + 0.08f * i;
+		ybox(mb, Vector3(std::cos(a) * r, 0.0f, std::sin(a) * r), Vector2(0.045f, 0.035f), Vector2(0.03f, 0.02f), 0.03f, a, hex(0x45492D));
+	}
+	return mb.build(mat);
+}
+
+Ref<ArrayMesh> make_crater_mesh(const Ref<Material> &mat) {
+	MeshBuilder mb;
+	blob_ring(mb, Vector3(0, 0.025f, 0), 0.9f, 1.35f, 12, 0.18f, 41u, K_CRATER_RIM); // thrown-out soil
+	blob(mb, Vector3(0, 0.03f, 0), 1.0f, 12, 0.15f, 57u, K_CRATER); // scorch
+	blob(mb, Vector3(0.06f, 0.035f, 0.04f), 0.48f, 9, 0.2f, 73u, K_CRATER_PIT); // pit
+	for (int i = 0; i < 6; ++i) {
+		const float a = 0.4f + 1.05f * i + 0.3f * hash01(91u + i), r = 1.25f + 0.35f * hash01(97u + i);
+		const float sz = 0.06f + 0.06f * hash01(103u + i);
+		ybox(mb, Vector3(std::cos(a) * r, 0.0f, std::sin(a) * r), Vector2(sz, sz * 0.8f), Vector2(sz * 0.6f, sz * 0.5f), sz, a, hex(0x4E4331));
+	}
+	return mb.build(mat);
+}
+
+// Camera-facing quad (dust puff), unit size, UV 0..1.
+Ref<ArrayMesh> make_puff_quad(const Ref<Material> &mat) {
+	PackedVector3Array v;
+	PackedVector2Array uv;
+	PackedVector3Array n;
+	const Vector3 p[6] = { Vector3(-0.5f, -0.5f, 0), Vector3(0.5f, 0.5f, 0), Vector3(0.5f, -0.5f, 0), Vector3(-0.5f, -0.5f, 0), Vector3(-0.5f, 0.5f, 0),
+		Vector3(0.5f, 0.5f, 0) };
+	const Vector2 t[6] = { Vector2(0, 1), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1), Vector2(0, 0), Vector2(1, 0) };
+	for (int i = 0; i < 6; ++i) {
+		v.push_back(p[i]);
+		uv.push_back(t[i]);
+		n.push_back(Vector3(0, 0, 1));
+	}
+	Array arrays;
+	arrays.resize(Mesh::ARRAY_MAX);
+	arrays[Mesh::ARRAY_VERTEX] = v;
+	arrays[Mesh::ARRAY_NORMAL] = n;
+	arrays[Mesh::ARRAY_TEX_UV] = uv;
+	Ref<ArrayMesh> m;
+	m.instantiate();
+	m->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES, arrays);
+	m->surface_set_material(0, mat);
+	return m;
+}
+
+// ---- Aerostat: hull of revolution along Z (nose at -Z), 4 fins in an X, gondola + sensor ball.
+float aerostat_radius(float u) { // u: 0 nose .. 1 tail
+	const float k = 4.0f * u * (1.0f - u);
+	return AEROSTAT_R * std::pow(std::max(k, 0.0f), 0.42f) * (1.0f - 0.18f * u);
+}
+
+// Aerostat hull: the vertex-coloured model look plus a screen-door dither (opaque pass, works the
+// same in Forward+ and Compatibility, where GeometryInstance3D transparency does not show).
+// `fade` 0 = solid .. 1 = gone; also dithers away when the camera is right next to it.
+const char *AEROSTAT_SHADER = R"(
+shader_type spatial;
+render_mode cull_back;
+uniform float fade = 0.0;
+uniform float near_a = 8.0;
+uniform float near_b = 24.0;
+void fragment() {
+	vec3 c = COLOR.rgb;
+	ALBEDO = mix(pow((c + 0.055) / 1.055, vec3(2.4)), c / 12.92, step(c, vec3(0.04045)));
+	ROUGHNESS = 0.92;
+	float a = clamp((length(VERTEX) - near_a) / (near_b - near_a), 0.0, 1.0) * (1.0 - fade);
+	ivec2 p = ivec2(FRAGCOORD.xy) % 4;
+	int i = p.x + p.y * 4;
+	// 4x4 Bayer matrix.
+	float b[16] = float[16](0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);
+	if (a < (b[i] + 0.5) / 16.0) {
+		discard;
+	}
+}
+)";
+
+Ref<ArrayMesh> make_aerostat_mesh(const Ref<Material> &mat) {
+	MeshBuilder mb;
+	const float L = 25.0f;
+	const int N = 16;
+	static const float US[] = { 0.0f, 0.03f, 0.08f, 0.16f, 0.27f, 0.4f, 0.54f, 0.68f, 0.8f, 0.9f, 0.96f, 1.0f };
+	const int R = static_cast<int>(sizeof(US) / sizeof(US[0]));
+	for (int r = 0; r + 1 < R; ++r) {
+		const float z0 = -L * 0.5f + L * US[r], z1 = -L * 0.5f + L * US[r + 1];
+		const float r0 = aerostat_radius(US[r]), r1 = aerostat_radius(US[r + 1]);
+		const Vector3 axis(0, 0, (z0 + z1) * 0.5f);
+		for (int i = 0; i < N; ++i) {
+			const float a0 = 2.0f * dp::PI * i / N, a1 = 2.0f * dp::PI * (i + 1) / N;
+			const float am = (a0 + a1) * 0.5f;
+			// Lower half a shade darker (belly in shade even under flat light); panel seams by vary().
+			const Color base = std::sin(am) < -0.35f ? K_ENVELOPE_DK : K_ENVELOPE;
+			const Color col = vary(base, static_cast<uint32_t>(r * 31 + i), 0.035f);
+			const Vector3 p00(std::cos(a0) * r0, std::sin(a0) * r0, z0), p01(std::cos(a1) * r0, std::sin(a1) * r0, z0);
+			const Vector3 p10(std::cos(a0) * r1, std::sin(a0) * r1, z1), p11(std::cos(a1) * r1, std::sin(a1) * r1, z1);
+			if (r0 < 1e-3f) {
+				mb.tri(p00, p10, p11, axis, col, Vector2());
+			} else if (r1 < 1e-3f) {
+				mb.tri(p00, p01, p10, axis, col, Vector2());
+			} else {
+				mb.quad(p00, p01, p11, p10, axis, col, Vector2());
+			}
+		}
+	}
+	// Fins (X tail), thick plates from the hull out.
+	for (int f = 0; f < 4; ++f) {
+		const float a = dp::PI * 0.25f + f * dp::PI * 0.5f;
+		const Vector3 rad(std::cos(a), std::sin(a), 0), th(-std::sin(a) * 0.09f, std::cos(a) * 0.09f, 0);
+		const float zr0 = 6.3f, zr1 = 11.9f; // root chord
+		const float zt0 = 9.0f, zt1 = 12.4f; // tip chord
+		const float rr0 = aerostat_radius((zr0 + L * 0.5f) / L) - 0.15f, rr1 = aerostat_radius((zr1 + L * 0.5f) / L) - 0.15f;
+		const float rt = 6.6f;
+		const Vector3 k[8] = { rad * rr0 + Vector3(0, 0, zr0) - th, rad * rr1 + Vector3(0, 0, zr1) - th, rad * rt + Vector3(0, 0, zt1) - th,
+			rad * rt + Vector3(0, 0, zt0) - th, rad * rr0 + Vector3(0, 0, zr0) + th, rad * rr1 + Vector3(0, 0, zr1) + th, rad * rt + Vector3(0, 0, zt1) + th,
+			rad * rt + Vector3(0, 0, zt0) + th };
+		mb.hex(k, K_ENVELOPE_DK, Vector2(), false);
+		// Sodium tip band (visibility marking).
+		const Vector3 t[8] = { rad * (rt - 0.5f) + Vector3(0, 0, zt0 - 0.25f) - th * 1.2f, rad * (rt - 0.5f) + Vector3(0, 0, zt1 - 0.02f) - th * 1.2f,
+			rad * (rt + 0.02f) + Vector3(0, 0, zt1 + 0.01f) - th * 1.2f, rad * (rt + 0.02f) + Vector3(0, 0, zt0 - 0.01f) - th * 1.2f,
+			rad * (rt - 0.5f) + Vector3(0, 0, zt0 - 0.25f) + th * 1.2f, rad * (rt - 0.5f) + Vector3(0, 0, zt1 - 0.02f) + th * 1.2f,
+			rad * (rt + 0.02f) + Vector3(0, 0, zt1 + 0.01f) + th * 1.2f, rad * (rt + 0.02f) + Vector3(0, 0, zt0 - 0.01f) + th * 1.2f };
+		mb.hex(t, hex(0xD9932F), Vector2(), false);
+	}
+	// Gondola under the belly (forward third) with its thermal sensor ball, and a dark nose cone cap.
+	const float gy = -aerostat_radius(0.4f) + 0.15f;
+	mb.block(Vector3(0, gy - 0.55f, -2.6f), Vector2(0.55f, 1.5f), Vector2(0.45f, 1.3f), 0.55f, Vector3(), hex(0x3A3F34), Vector2(), false);
+	mb.limb(Vector3(0, gy - 0.05f, -3.6f), Vector3(0, gy + 0.3f, -3.9f), 0.08f, 0.08f, hex(0x2A2C2A), Vector2());
+	mb.limb(Vector3(0, gy - 0.05f, -1.6f), Vector3(0, gy + 0.3f, -1.3f), 0.08f, 0.08f, hex(0x2A2C2A), Vector2());
+	mb.block(Vector3(0, gy - 1.05f, -3.5f), Vector2(0.22f, 0.22f), Vector2(0.3f, 0.3f), 0.5f, Vector3(), K_BLACKOUT, Vector2(), false); // sensor ball
+	mb.block(Vector3(0, -0.6f, -12.55f), Vector2(0.6f, 0.08f), Vector2(0.6f, 0.08f), 1.2f, Vector3(), hex(0x8E918A), Vector2(), false); // nose battens
+	return mb.build(mat);
+}
+
+} // namespace
+
+// ---------------------------------------------------------------- 3e structure visuals
+
+void DPWorld::make_sensor_visual(StructVisual &v, Node3D *root, const dp::Structure &s) {
+	// Ground: concrete footing, galvanised post, junction box, sensor head with a Bone PIR dome.
+	// Wall: a steel collar clamped on the wall top with a short post. LED on the camera side.
+	MeshBuilder mb;
+	const float base = s.on_wall ? wall_top_height(s.tier) : 0.0f;
+	const float post = s.on_wall ? 0.55f : 1.35f;
+	const float top = base + post;
+	if (!s.on_wall) {
+		abox(mb, Vector3(-0.2f, -0.25f, -0.2f), Vector3(0.2f, 0.1f, 0.2f), K_CONCRETE);
+		abox(mb, Vector3(-0.09f, 0.1f, -0.09f), Vector3(0.09f, 0.14f, 0.09f), K_GALV_DK); // base plate
+		abox(mb, Vector3(-0.09f, 0.42f, 0.045f), Vector3(0.09f, 0.66f, 0.15f), K_GALV_DK); // junction box
+		tube(mb, Vector3(0.0f, 0.1f, 0.1f), Vector3(0.0f, 0.42f, 0.1f), 0.018f, hex(0x2A2C2A)); // conduit
+	} else {
+		abox(mb, Vector3(-0.17f, base - 0.28f, -0.17f), Vector3(0.17f, base + 0.05f, 0.17f), K_GALV_DK); // collar
+		for (int i = 0; i < 2; ++i) { // clamp bolts
+			const float sx = i ? 0.19f : -0.19f;
+			abox(mb, Vector3(sx - 0.03f, base - 0.2f, -0.06f), Vector3(sx + 0.03f, base - 0.06f, 0.06f), K_GALV);
+		}
+		tube(mb, Vector3(0.0f, base - 0.28f, 0.19f), Vector3(0.0f, base - 1.1f, 0.22f), 0.016f, hex(0x2A2C2A)); // cable down
+	}
+	tube(mb, Vector3(0, base, 0), Vector3(0, top, 0), 0.038f, K_GALV);
+	mb.block(Vector3(0, top, 0), Vector2(0.15f, 0.13f), Vector2(0.14f, 0.12f), 0.22f, Vector3(), K_SENSOR, Vector2(), false); // head
+	mb.block(Vector3(0, top + 0.22f, 0), Vector2(0.19f, 0.17f), Vector2(0.18f, 0.16f), 0.035f, Vector3(), hex(0x2C302A), Vector2()); // sunshield
+	mb.block(Vector3(0, top + 0.255f, 0), Vector2(0.1f, 0.1f), Vector2(0.045f, 0.045f), 0.09f, Vector3(), K_BONE, Vector2()); // PIR dome
+	mb.block(Vector3(0, top + 0.05f, 0.13f), Vector2(0.08f, 0.012f), Vector2(0.08f, 0.012f), 0.1f, Vector3(), hex(0x1A1C1E), Vector2()); // lens window
+	add_built(root, mb, m_model_);
+	v.led_mat = glow_mat(K_LED_IDLE, 1.2f);
+	// LEDs cast no shadow (4 shadow-split draws each for a 10 cm box).
+	add_mesh(root, box(Vector3(0.1f, 0.08f, 0.05f), v.led_mat), Vector3(0.08f, top + 0.17f, 0.14f))->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+	add_mesh(root, box(Vector3(0.11f, 0.05f, 0.11f), v.led_mat), Vector3(0.0f, top + 0.37f, 0.0f)) // on the dome: reads from above
+			->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+	v.led_state = -1;
+}
+
+void DPWorld::update_sensor_visual(StructVisual &v, const dp::Structure &s) {
+	// Off (unpowered) dark, idle green, blinking red for a few seconds after an alert and while walkers are in range.
+	int state = 1;
+	if (!s.powered) {
+		state = 0;
+	} else if (s.sensor_alert_t < 6.0f || s.sensor_count > 0) {
+		state = std::fmod(anim_time_, 0.5f) < 0.25f ? 2 : 3;
+	}
+	if (state == v.led_state || v.led_mat.is_null()) {
+		return;
+	}
+	v.led_state = state;
+	const Color c = state == 0 ? hex(0x1A1C1A) : (state == 1 ? K_LED_IDLE : (state == 2 ? K_LED_ALERT : hex(0x401014)));
+	v.led_mat->set_albedo(c);
+	v.led_mat->set_emission(c);
+	v.led_mat->set_emission_energy_multiplier(state == 0 || state == 3 ? 0.0f : (state == 2 ? 1.8f : 1.0f));
+}
+
+void DPWorld::make_drone_station_visual(StructVisual &v, Node3D *root, const dp::Structure &s) {
+	(void)s;
+	// 2x2 concrete pad: Bone landing ring and ticks, Sodium corner marks, charging plate in the
+	// middle; charging cabinet at the back corner (door and status lamp toward the camera), conduit
+	// to the plate, whip antenna.
+	MeshBuilder mb;
+	const float T = 0.16f;
+	abox(mb, Vector3(-1.85f, -0.35f, -1.85f), Vector3(1.85f, T - 0.03f, 1.85f), K_CONCRETE_DK);
+	abox(mb, Vector3(-1.78f, T - 0.03f, -1.78f), Vector3(1.78f, T, 1.78f), K_CONCRETE);
+	const Vector3 c(0, T + 0.004f, 0);
+	sector(mb, c, 1.0f, 1.12f, 0.0f, 2.0f * dp::PI, 28, K_BONE);
+	for (int i = 0; i < 4; ++i) {
+		const float a = i * dp::PI * 0.5f;
+		const Vector3 d(std::cos(a), 0, std::sin(a));
+		strip(mb, c + d * 1.2f, c + d * 1.45f, 0.08f, K_BONE);
+		// Corner L marks.
+		const float sx = (i & 1) ? 1.0f : -1.0f, sz = (i & 2) ? 1.0f : -1.0f;
+		const Vector3 k = c + Vector3(sx * 1.62f, 0, sz * 1.62f);
+		strip(mb, k, k + Vector3(-sx * 0.45f, 0, 0), 0.1f, K_SODIUM_MARK);
+		strip(mb, k, k + Vector3(0, 0, -sz * 0.45f), 0.1f, K_SODIUM_MARK);
+	}
+	abox(mb, Vector3(-0.32f, T, -0.32f), Vector3(0.32f, T + 0.03f, 0.32f), hex(0x2E3230)); // charging plate
+	for (int i = 0; i < 3; ++i) {
+		const float x = -0.18f + 0.18f * i;
+		abox(mb, Vector3(x - 0.025f, T + 0.03f, -0.22f), Vector3(x + 0.025f, T + 0.036f, 0.22f), hex(0xB8873A)); // contacts
+	}
+	// Cabinet (back right corner).
+	const Vector3 lo(0.85f, T, -1.72f), hi(1.72f, T + 1.35f, -1.12f);
+	abox(mb, lo, hi, K_OLIVE);
+	ybox(mb, Vector3((lo.x + hi.x) * 0.5f, hi.y, (lo.z + hi.z) * 0.5f), Vector2(0.5f, 0.38f), Vector2(0.46f, 0.3f), 0.1f, 0.0f, K_OLIVE_DK); // rain cap
+	abox(mb, Vector3(lo.x + 0.08f, lo.y + 0.12f, hi.z), Vector3(hi.x - 0.08f, hi.y - 0.12f, hi.z + 0.02f), hex(0x454B30)); // door
+	for (int i = 0; i < 4; ++i) { // louvres
+		const float y = lo.y + 0.3f + 0.1f * i;
+		abox(mb, Vector3(lo.x + 0.18f, y, hi.z + 0.02f), Vector3(hi.x - 0.38f, y + 0.035f, hi.z + 0.04f), K_OLIVE_DK);
+	}
+	abox(mb, Vector3(hi.x - 0.3f, lo.y + 0.55f, hi.z + 0.02f), Vector3(hi.x - 0.22f, lo.y + 0.75f, hi.z + 0.06f), K_STEEL); // handle
+	abox(mb, Vector3(lo.x + 0.1f, hi.y - 0.42f, hi.z + 0.02f), Vector3(lo.x + 0.42f, hi.y - 0.22f, hi.z + 0.03f), K_BONE); // HV label
+	tube(mb, Vector3(1.0f, T + 0.04f, -1.1f), Vector3(0.3f, T + 0.04f, -0.3f), 0.035f, hex(0x26282A)); // conduit to the plate
+	tube(mb, Vector3(hi.x - 0.12f, hi.y + 0.1f, lo.z + 0.1f), Vector3(hi.x - 0.12f, hi.y + 1.5f, lo.z + 0.1f), 0.015f, K_STEEL); // antenna
+	add_built(root, mb, m_model_);
+	v.led_mat = glow_mat(K_LED_IDLE, 1.0f);
+	add_mesh(root, box(Vector3(0.14f, 0.1f, 0.05f), v.led_mat), Vector3(lo.x + 0.6f, hi.y - 0.2f, hi.z + 0.04f))->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+	add_mesh(root, box(Vector3(0.06f, 0.05f, 0.06f), v.led_mat), Vector3(hi.x - 0.12f, hi.y + 1.53f, lo.z + 0.1f)) // antenna tip
+			->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+	v.led_state = -1;
+}
+
+void DPWorld::update_drone_station_visual(StructVisual &v, const dp::Structure &s) {
+	// Lamp: dark unpowered, amber blinking while charging, green when the drone is ready or out.
+	int state = 1;
+	if (!s.powered) {
+		state = 0;
+	} else if (s.drone.state == dp::DroneMode::Charging) {
+		state = std::fmod(anim_time_, 1.0f) < 0.5f ? 2 : 3;
+	}
+	if (state == v.led_state || v.led_mat.is_null()) {
+		return;
+	}
+	v.led_state = state;
+	const Color c = state == 0 ? hex(0x1A1C1A) : (state == 1 ? K_LED_IDLE : (state == 2 ? K_LED_CHARGE : hex(0x3A2A10)));
+	v.led_mat->set_albedo(c);
+	v.led_mat->set_emission(c);
+	v.led_mat->set_emission_energy_multiplier(state == 0 || state == 3 ? 0.0f : 1.1f);
+}
+
+void DPWorld::make_radar_visual(StructVisual &v, Node3D *root, const dp::Structure &s) {
+	(void)s;
+	// Four-legged steel lattice tower (~12 m): concrete footings, girts, X-bracing, a caged ladder
+	// up the middle, railed platform, turntable; the reflector head turns (v.head, dish angle).
+	MeshBuilder mb;
+	const float H = RADAR_H, B = 1.55f, Tt = 0.55f;
+	auto half = [&](float y) { return B + (Tt - B) * (y / H); };
+	for (int i = 0; i < 4; ++i) {
+		const float sx = (i & 1) ? 1.0f : -1.0f, sz = (i & 2) ? 1.0f : -1.0f;
+		abox(mb, Vector3(sx * B - 0.32f, -0.4f, sz * B - 0.32f), Vector3(sx * B + 0.32f, 0.22f, sz * B + 0.32f), K_CONCRETE);
+		tube(mb, Vector3(sx * B, 0.2f, sz * B), Vector3(sx * Tt, H, sz * Tt), 0.07f, K_RADAR_STEEL);
+	}
+	const int bays = 5;
+	for (int b = 0; b <= bays; ++b) {
+		const float y = 0.5f + (H - 0.5f) * b / bays;
+		const float h = half(y);
+		for (int side = 0; side < 4; ++side) {
+			const float a0 = side * dp::PI * 0.5f + dp::PI * 0.25f, a1 = a0 + dp::PI * 0.5f;
+			const float R = h * std::sqrt(2.0f);
+			tube(mb, Vector3(std::cos(a0) * R, y, std::sin(a0) * R), Vector3(std::cos(a1) * R, y, std::sin(a1) * R), 0.035f, K_RADAR_STEEL);
+		}
+		if (b == bays) {
+			break;
+		}
+		const float y1 = 0.5f + (H - 0.5f) * (b + 1) / bays;
+		const float h1 = half(y1);
+		for (int side = 0; side < 4; ++side) {
+			const float a0 = side * dp::PI * 0.5f + dp::PI * 0.25f, a1 = a0 + dp::PI * 0.5f;
+			const float R0 = h * std::sqrt(2.0f), R1 = h1 * std::sqrt(2.0f);
+			const Vector3 p0(std::cos(a0) * R0, y, std::sin(a0) * R0), p1(std::cos(a1) * R0, y, std::sin(a1) * R0);
+			const Vector3 q0(std::cos(a0) * R1, y1, std::sin(a0) * R1), q1(std::cos(a1) * R1, y1, std::sin(a1) * R1);
+			tube(mb, p0, q1, 0.024f, K_RADAR_STEEL);
+			tube(mb, p1, q0, 0.024f, K_RADAR_STEEL);
+		}
+	}
+	// Ladder with a safety cage, up the middle.
+	for (int r = 0; r < 2; ++r) {
+		tube(mb, Vector3(r ? 0.2f : -0.2f, 0.0f, 0.0f), Vector3(r ? 0.2f : -0.2f, H, 0.0f), 0.022f, K_GALV);
+	}
+	for (float y = 0.35f; y < H; y += 0.42f) {
+		tube(mb, Vector3(-0.2f, y, 0.0f), Vector3(0.2f, y, 0.0f), 0.014f, K_GALV);
+	}
+	for (float y = 2.4f; y < H; y += 1.6f) { // cage hoops (open square)
+		tube(mb, Vector3(-0.32f, y, 0.0f), Vector3(-0.32f, y, 0.42f), 0.014f, K_GALV);
+		tube(mb, Vector3(0.32f, y, 0.0f), Vector3(0.32f, y, 0.42f), 0.014f, K_GALV);
+		tube(mb, Vector3(-0.32f, y, 0.42f), Vector3(0.32f, y, 0.42f), 0.014f, K_GALV);
+	}
+	// Platform, railing, toe board.
+	abox(mb, Vector3(-1.05f, H - 0.05f, -1.05f), Vector3(1.05f, H + 0.08f, 1.05f), hex(0x3A3E3B));
+	for (int side = 0; side < 4; ++side) {
+		const float a0 = side * dp::PI * 0.5f + dp::PI * 0.25f, a1 = a0 + dp::PI * 0.5f;
+		const float R = 1.0f * std::sqrt(2.0f);
+		const Vector3 p0(std::cos(a0) * R, H + 0.08f, std::sin(a0) * R), p1(std::cos(a1) * R, H + 0.08f, std::sin(a1) * R);
+		tube(mb, p0, p0 + Vector3(0, 1.0f, 0), 0.025f, K_SODIUM_MARK);
+		tube(mb, p0 + Vector3(0, 1.0f, 0), p1 + Vector3(0, 1.0f, 0), 0.022f, K_SODIUM_MARK);
+		tube(mb, p0 + Vector3(0, 0.5f, 0), p1 + Vector3(0, 0.5f, 0), 0.016f, K_SODIUM_MARK);
+	}
+	mb.block(Vector3(0, H + 0.08f, 0), Vector2(0.42f, 0.42f), Vector2(0.36f, 0.36f), 0.42f, Vector3(), hex(0x2F3331), Vector2()); // turntable housing
+	// Equipment cabinet at the foot, cable up the leg.
+	abox(mb, Vector3(-0.55f, 0.0f, 0.55f), Vector3(0.55f, 1.15f, 1.2f), K_OLIVE);
+	abox(mb, Vector3(-0.6f, 1.15f, 0.5f), Vector3(0.6f, 1.24f, 1.25f), K_OLIVE_DK);
+	abox(mb, Vector3(-0.42f, 0.1f, 1.2f), Vector3(0.42f, 1.0f, 1.22f), hex(0x454B30));
+	tube(mb, Vector3(0.45f, 1.1f, 0.6f), Vector3(Tt - 0.06f, H, Tt - 0.06f), 0.03f, hex(0x26282A));
+	// Aviation light mast on the platform corner.
+	tube(mb, Vector3(-0.9f, H + 0.08f, -0.9f), Vector3(-0.9f, H + 2.2f, -0.9f), 0.03f, K_RADAR_STEEL);
+	add_built(root, mb, m_model_);
+	v.beacon_mesh = add_mesh(root, box(Vector3(0.16f, 0.14f, 0.16f), m_red_light_), Vector3(-0.9f, H + 2.28f, -0.9f));
+	v.beacon_mesh->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+	v.beacon_mesh->set_visible(false);
+
+	// Rotating head: pedestal, curved reflector (seven tilted panels on an arc, concave toward -Z),
+	// back truss, feed horn on a boom.
+	Node3D *head = memnew(Node3D);
+	head->set_position(Vector3(0, H + 0.5f, 0));
+	root->add_child(head);
+	v.head = head;
+	v.head_yaw = 1e9f;
+	MeshBuilder hb;
+	hb.block(Vector3(0, 0, 0), Vector2(0.26f, 0.26f), Vector2(0.2f, 0.2f), 0.45f, Vector3(), hex(0x3A3E3B), Vector2(), false);
+	const int P = 7;
+	const float W = 4.2f, ph = 1.5f, y0 = 0.55f, tilt = 0.35f;
+	auto arc_z = [&](float x) { return -0.15f + 0.07f * x * x; };
+	for (int j = 0; j < P; ++j) {
+		const float xa = -W * 0.5f + W * j / P, xb = xa + W / P;
+		const float za = arc_z(xa), zb = arc_z(xb);
+		const Vector3 n0 = Vector3(0, 0, 0.05f);
+		const Color col = vary(K_RADAR_PANEL, 300u + j, 0.04f);
+		const Vector3 k[8] = { Vector3(xa, y0, za), Vector3(xb, y0, zb), Vector3(xb, y0, zb) + n0, Vector3(xa, y0, za) + n0, Vector3(xa, y0 + ph, za + tilt),
+			Vector3(xb, y0 + ph, zb + tilt), Vector3(xb, y0 + ph, zb + tilt) + n0, Vector3(xa, y0 + ph, za + tilt) + n0 };
+		hb.hex(k, col, Vector2(), false);
+	}
+	tube(hb, Vector3(-W * 0.5f, y0 + ph * 0.5f, arc_z(W * 0.5f) + tilt * 0.5f + 0.1f), Vector3(W * 0.5f, y0 + ph * 0.5f, arc_z(W * 0.5f) + tilt * 0.5f + 0.1f), 0.04f,
+			K_RADAR_STEEL);
+	for (int j = -1; j <= 1; ++j) {
+		const float x = j * 1.3f;
+		tube(hb, Vector3(0, 0.42f, 0.05f), Vector3(x, y0 + ph * 0.5f, arc_z(W * 0.5f) + tilt * 0.5f + 0.1f), 0.035f, K_RADAR_STEEL);
+	}
+	tube(hb, Vector3(0, 0.4f, -0.1f), Vector3(0, y0 + 0.45f, -1.55f), 0.035f, K_RADAR_STEEL); // feed boom
+	hb.block(Vector3(0, y0 + 0.3f, -1.65f), Vector2(0.16f, 0.1f), Vector2(0.22f, 0.12f), 0.3f, Vector3(), hex(0x2A2D2B), Vector2(), false); // feed horn
+	add_built(head, hb, m_model_);
+
+	// Ground sweep: a faint Sodium wedge trailing the beam, near the tower only. Flat at the
+	// highest ground under it (+ a little), so hills do not cut it.
+	float gmax = -1e9f;
+	const dp::Vec2 c = s.center();
+	const float g0 = ground(c.x, c.y);
+	for (int i = 0; i < 24; ++i) {
+		const float a = 2.0f * dp::PI * i / 24.0f;
+		for (float r : { 8.0f, 17.0f, SWEEP_RADIUS }) {
+			gmax = std::max(gmax, ground(c.x + std::cos(a) * r, c.y + std::sin(a) * r));
+		}
+	}
+	ColorMesh cm;
+	const int AS = 14, RS = 5;
+	auto at = [&](float phi, float r) { return Vector3(-std::sin(phi) * r, 0.0f, -std::cos(phi) * r); };
+	auto alpha = [&](float phi, float r) {
+		const float lead = 1.0f - phi / SWEEP_ARC; // 1 at the beam, 0 at the tail
+		const float rad = std::clamp((r - 2.0f) / 4.0f, 0.0f, 1.0f) * std::clamp((SWEEP_RADIUS - r) / (SWEEP_RADIUS * 0.45f), 0.0f, 1.0f);
+		return 0.15f * lead * lead * rad;
+	};
+	for (int ai = 0; ai < AS; ++ai) {
+		const float p0 = SWEEP_ARC * ai / AS, p1 = SWEEP_ARC * (ai + 1) / AS;
+		for (int ri = 0; ri < RS; ++ri) {
+			const float r0 = 2.0f + (SWEEP_RADIUS - 2.0f) * ri / RS, r1 = 2.0f + (SWEEP_RADIUS - 2.0f) * (ri + 1) / RS;
+			const Color k = K_CONTACT;
+			auto col = [&](float phi, float r) { return Color(k.r, k.g, k.b, alpha(phi, r)); };
+			cm.tri(at(p0, r0), col(p0, r0), at(p0, r1), col(p0, r1), at(p1, r1), col(p1, r1));
+			cm.tri(at(p0, r0), col(p0, r0), at(p1, r1), col(p1, r1), at(p1, r0), col(p1, r0));
+		}
+	}
+	Node3D *sweep = memnew(Node3D);
+	sweep->set_position(Vector3(0, gmax - g0 + 0.25f, 0));
+	root->add_child(sweep);
+	if (m_sweep_.is_null()) {
+		m_sweep_ = overlay_mat(false);
+		m_sweep_->set_render_priority(-8);
+	}
+	MeshInstance3D *wedge = add_mesh(sweep, cm.build(m_sweep_), Vector3());
+	wedge->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+	sweep->set_visible(false);
+	v.sweep = sweep;
+}
+
+void DPWorld::update_radar_visual(StructVisual &v, const dp::Structure &s, bool night) {
+	if (v.head && std::fabs(dp::wrap_angle(s.dish - v.head_yaw)) > 1e-3f) {
+		v.head_yaw = s.dish;
+		v.head->set_rotation(Vector3(0, s.dish, 0));
+		if (v.sweep) {
+			v.sweep->set_rotation(Vector3(0, s.dish, 0));
+		}
+	}
+	// The wedge only reads in the dark; by day it was a faint smear (and extra overdraw), so it
+	// shows from dusk to dawn.
+	const bool sweep_on = s.powered && daylight_ < 0.6f;
+	if (v.sweep && v.sweep->is_visible() != sweep_on) {
+		v.sweep->set_visible(sweep_on);
+	}
+	const bool blink = night && std::fmod(anim_time_ + static_cast<float>(s.x) * 0.13f, 1.6f) < 0.3f;
+	if (v.beacon_mesh && v.beacon_mesh->is_visible() != blink) {
+		v.beacon_mesh->set_visible(blink);
+	}
+}
+
+// ---------------------------------------------------------------- 3e batches
+
+void DPWorld::build_detect() {
+	if (m_sweep_.is_null()) {
+		// Radar ground sweep: drawn before every other transparent (smoke, dust, rings), so the
+		// generator's smoke drawn over it is never tinted by the wedge.
+		m_sweep_ = overlay_mat(false);
+		m_sweep_->set_render_priority(-8);
+	}
+	if (m_ring_.is_null()) {
+		m_ring_ = overlay_mat(false);
+		m_ring_->set_render_priority(2);
+		m_glyph_ = overlay_mat(false);
+		m_glyph_->set_render_priority(4);
+		m_blast_ = overlay_mat(true);
+		m_shadow_ = overlay_mat(false);
+		m_shadow_->set_render_priority(1);
+		m_dust_puff_ = make_mat(Color(1, 1, 1), 1.0f);
+		m_dust_puff_->set_transparency(BaseMaterial3D::TRANSPARENCY_ALPHA);
+		m_dust_puff_->set_flag(BaseMaterial3D::FLAG_ALBEDO_FROM_VERTEX_COLOR, true);
+		m_dust_puff_->set_flag(BaseMaterial3D::FLAG_SRGB_VERTEX_COLOR, true);
+		m_dust_puff_->set_cull_mode(BaseMaterial3D::CULL_DISABLED);
+		m_dust_puff_->set_depth_draw_mode(BaseMaterial3D::DEPTH_DRAW_DISABLED);
+		m_dust_puff_->set_texture(BaseMaterial3D::TEXTURE_ALBEDO, make_puff_texture());
+		m_dust_puff_->set_render_priority(3);
+	}
+	// Drones.
+	drone_body_mm_.init(content_, make_drone_mesh(m_model_), false, true, 8, true, false);
+	drone_rotor_mm_.init(content_, make_rotor_mesh(m_model_), false, false, 32, true, false);
+	drone_shadow_mm_.init(content_, make_blob_shadow_mesh(m_shadow_), true, false, 8, true, false);
+	Ref<StandardMaterial3D> ir = make_mat(K_LED_ALERT, 1.0f);
+	ir->set_shading_mode(BaseMaterial3D::SHADING_MODE_UNSHADED);
+	drone_ir_mm_.init(content_, box(Vector3(0.09f, 0.07f, 0.09f), ir), false, false, 8, true, false);
+	// Mines: soil patches only at close zoom (solid within ~40 m of the camera, gone by ~62 m; the
+	// default view is ~75 m out). The minefield tool draws its own markers on every mine, so the
+	// field reads when you work on it, not from across the map. Craters always show.
+	mines_armed_mm_.init(content_, make_mine_patch_mesh(model_mat(62.0f, 40.0f)), false, false, 64, false, false);
+	mines_spent_mm_.init(content_, make_crater_mesh(m_model_), false, false, 64, false, false);
+	seen_mines_ = 0xFFFFFFFFu;
+	// Contacts.
+	// Thin rings (2.5 % of the radius: 0.12 m on a small group, 0.55 m on the biggest).
+	contacts_mm_.init(content_, make_ring_mesh(0, 0.025f, m_ring_), true, false, 32, true, false);
+	contacts_dash_mm_.init(content_, make_ring_mesh(18, 0.025f, m_ring_), true, false, 16, true, false);
+	MeshBuilder badge;
+	sector(badge, Vector3(), 0.0f, 1.0f, 0.0f, 2.0f * dp::PI, 18, Color(1, 1, 1));
+	sector(badge, Vector3(0, 0.001f, 0), 0.86f, 1.0f, 0.0f, 2.0f * dp::PI, 18, Color(1, 1, 1));
+	contact_badge_mm_.init(content_, badge.build(m_ring_), true, false, 16, true, false);
+	for (int g = 0; g < CONTACT_GLYPHS; ++g) {
+		contact_glyph_mm_[g].init(content_, make_glyph_mesh(g, m_glyph_), true, false, 8, true, false);
+	}
+	// Blasts: additive fireball, pooled dust puffs, one shared flash light.
+	Ref<SphereMesh> ball;
+	ball.instantiate();
+	ball->set_radius(1.0f);
+	ball->set_height(2.0f);
+	ball->set_radial_segments(10);
+	ball->set_rings(5);
+	ball->set_material(m_blast_);
+	blast_mm_.init(content_, ball, true, false, 8, true, false);
+	dust_mm_.init(content_, make_puff_quad(m_dust_puff_), true, false, 32, true, false);
+	blast_light_ = memnew(OmniLight3D);
+	blast_light_->set_color(hex(0xFFB45A));
+	blast_light_->set_param(Light3D::PARAM_RANGE, 16.0f);
+	blast_light_->set_param(Light3D::PARAM_ENERGY, 0.0f);
+	blast_light_->set_shadow(false);
+	blast_light_->set_visible(false);
+	content_->add_child(blast_light_);
+	// Aerostat (hull dithers away when the camera is right next to it), blob shadow, strobe.
+	aerostat_ = memnew(Node3D);
+	aerostat_->set_visible(false);
+	content_->add_child(aerostat_);
+	aerostat_body_ = memnew(Node3D);
+	aerostat_->add_child(aerostat_body_);
+	aerostat_mat_ = shader_mat(AEROSTAT_SHADER);
+	aerostat_tr_ = -1.0f;
+	MeshInstance3D *hull = add_mesh(aerostat_body_, make_aerostat_mesh(aerostat_mat_), Vector3());
+	aerostat_hull_ = hull;
+	hull->set_name("AerostatHull");
+	aerostat_fade_ = 0.0f;
+	hull->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF); // blob shadow instead (readable, no shadow-map smear)
+	aerostat_strobe_ = add_mesh(aerostat_body_, box(Vector3(0.3f, 0.2f, 0.3f), glow_mat(hex(0xFFFFFF), 6.0f)), Vector3(0, AEROSTAT_R * 0.98f, -2.0f));
+	aerostat_strobe_->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+	aerostat_shadow_ = add_mesh(content_, make_blob_shadow_mesh(m_shadow_), Vector3());
+	aerostat_shadow_->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+	aerostat_shadow_->set_visible(false);
+}
+
+void DPWorld::update_detect_visuals(float real_dt) {
+	const float sim = real_dt * static_cast<float>(time_scale_);
+	// Camera: screen-up on the ground (badges sit at the top of their ring) and the billboard basis.
+	Basis cam_basis;
+	Vector3 fwd(0, 0, -1);
+	Camera3D *cam = nullptr;
+	if (Viewport *vp = get_viewport()) {
+		cam = vp->get_camera_3d();
+		if (cam) {
+			cam_basis = cam->get_global_transform().basis;
+			Vector3 f = -cam_basis.get_column(2);
+			f.y = 0.0f;
+			if (f.length_squared() > 1e-4f) {
+				fwd = f.normalized();
+			}
+		}
+	}
+	const float glyph_yaw = std::atan2(-fwd.x, -fwd.z);
+
+	// ---- Drones: airframe (nose down while cruising), 4 rotors, IR light, ground shadow.
+	int nd = 0, nir = 0;
+	for (const dp::Structure &s : game_.structures) {
+		if (s.kind == dp::Kind::DroneStation) {
+			++nd;
+			nir += s.drone.flying() ? 1 : 0;
+		}
+	}
+	drone_spin_ = std::fmod(drone_spin_ + sim * 55.0f, 2.0f * dp::PI);
+	float *pb = drone_body_mm_.begin(nd);
+	float *pr = drone_rotor_mm_.begin(nd * 4);
+	float *ps = drone_shadow_mm_.begin(nd);
+	float *pi = drone_ir_mm_.begin(nir);
+	int k = 0, kir = 0;
+	for (const dp::Structure &s : game_.structures) {
+		if (s.kind != dp::Kind::DroneStation) {
+			continue;
+		}
+		const dp::DroneState &d = s.drone;
+		const bool fly = d.flying();
+		const float g = ground(d.x, d.y);
+		const float alt = d.z * DRONE_VIS_ALT;
+		const float y = g + 0.17f + alt + (fly && alt > 0.5f ? 0.12f * std::sin(anim_time_ * 2.6f + k) : 0.0f);
+		const Vector3 o(d.x, y, d.y);
+		const bool cruising = fly && d.state != dp::DroneMode::OnStation && d.z > 6.0f;
+		const Basis rot = Basis(UP, d.yaw) * Basis(Vector3(1, 0, 0), cruising ? -0.16f : 0.0f);
+		put_basis(pb + k * drone_body_mm_.stride(), rot.scaled_local(Vector3(DRONE_SCALE, DRONE_SCALE, DRONE_SCALE)), o);
+		for (int r = 0; r < 4; ++r) {
+			const float sx = (r & 1) ? DRONE_MOTOR : -DRONE_MOTOR, sz = (r & 2) ? DRONE_MOTOR : -DRONE_MOTOR;
+			const Vector3 at = o + rot.xform(Vector3(sx, DRONE_ROTOR_Y, sz) * DRONE_SCALE);
+			const float spin = fly ? drone_spin_ * ((r == 0 || r == 3) ? 1.0f : -1.0f) + r : 0.6f * r + 0.4f;
+			put_basis(pr + (k * 4 + r) * drone_rotor_mm_.stride(), (rot * Basis(UP, spin)).scaled_local(Vector3(DRONE_SCALE, DRONE_SCALE, DRONE_SCALE)), at);
+		}
+		if (fly && kir < nir) {
+			const bool on = std::fmod(anim_time_ + 0.37f * k, 1.0f) < 0.14f;
+			const Vector3 at = o + rot.xform(Vector3(0, 0.27f, 0.12f) * DRONE_SCALE);
+			put_yaw(pi + kir * drone_ir_mm_.stride(), d.yaw, on ? Vector3(1, 1, 1) : Vector3(0, 0, 0), at);
+			++kir;
+		}
+		// Blob shadow: only when the sun's real shadow is weak (night, dusk). By day the drone casts
+		// a real shadow and the blob made a second one.
+		const float h01 = std::clamp(alt / 10.0f, 0.0f, 1.0f);
+		const float blob = std::clamp((0.75f - daylight_) / 0.5f, 0.0f, 1.0f);
+		float *q = ps + k * drone_shadow_mm_.stride();
+		const float sr = 0.75f + 0.5f * h01;
+		put_yaw(q, d.yaw, Vector3(sr, 1.0f, sr), Vector3(d.x, g + 0.06f + (fly ? 0.0f : 0.12f), d.y));
+		put_color(q, Color(1.0f, 1.0f, 1.0f, fly ? (1.0f - 0.45f * h01) * blob : 0.0f));
+		++k;
+	}
+	drone_ir_mm_.count = kir;
+	drone_body_mm_.end();
+	drone_rotor_mm_.end();
+	drone_shadow_mm_.end();
+	drone_ir_mm_.end();
+
+	// ---- Mines: rebuilt when the minefield changes.
+	if (seen_mines_ != game_.mines_version()) {
+		seen_mines_ = game_.mines_version();
+		const std::vector<uint8_t> &m = game_.mines();
+		float *pa = mines_armed_mm_.begin(game_.mines_armed());
+		float *pz = mines_spent_mm_.begin(game_.mines_spent());
+		int ka = 0, kz = 0;
+		const int w = game_.terrain.w;
+		for (size_t i = 0; i < m.size(); ++i) {
+			if (m[i] == 0) {
+				continue;
+			}
+			const int cx = static_cast<int>(i) % w, cy = static_cast<int>(i) / w;
+			const dp::Vec2 c = dp::cell_center(cx, cy);
+			const uint32_t h = mix32(static_cast<uint32_t>(i) * 2654435761u + 7u);
+			const float yaw = hash01(h) * 6.2832f;
+			const float ox = (hash01(h + 1u) - 0.5f) * 0.6f, oz = (hash01(h + 2u) - 0.5f) * 0.6f;
+			const float sc = 0.85f + 0.3f * hash01(h + 3u);
+			if (m[i] == 1 && ka < game_.mines_armed()) {
+				put_yaw(pa + ka * mines_armed_mm_.stride(), yaw, Vector3(sc, 1, sc), world_pos(c.x + ox, c.y + oz, 0.0f));
+				++ka;
+			} else if (m[i] == 2 && kz < game_.mines_spent()) {
+				put_yaw(pz + kz * mines_spent_mm_.stride(), yaw, Vector3(sc, 1, sc), world_pos(c.x, c.y, 0.0f));
+				++kz;
+			}
+		}
+		mines_armed_mm_.count = ka;
+		mines_spent_mm_.count = kz;
+		mines_armed_mm_.end();
+		mines_spent_mm_.end();
+	}
+
+	// ---- Contacts: live = thin Sodium ring (Flare for a roaming horde) + a faint expanding ping, a
+	// dark badge with the source glyph at the top of the ring; last seen = dashed grey ring, fading.
+	// Contacts in sight get no ring: the walkers themselves are on screen (playtest: 60+ wide rings
+	// covered the fort in a big attack). Each ring floats just above the highest ground under it so
+	// it never sinks into a hillside.
+	const std::vector<dp::Contact> &cs = game_.contacts();
+	// The core's verdict (at least half the group lit; never for last_seen).
+	auto in_sight = [](const dp::Contact &c) { return c.in_sight; };
+	int nlive = 0, nstale = 0, nglyph[CONTACT_GLYPHS] = { 0, 0, 0, 0 };
+	for (const dp::Contact &c : cs) {
+		if (in_sight(c)) {
+			continue;
+		}
+		if (c.source == dp::ContactSource::LastSeen) {
+			++nstale;
+		} else {
+			++nlive;
+			++nglyph[std::min(static_cast<int>(c.source), CONTACT_GLYPHS - 1)];
+		}
+	}
+	float *pc = contacts_mm_.begin(nlive * 2);
+	float *pd = contacts_dash_mm_.begin(nstale);
+	float *pbg = contact_badge_mm_.begin(nlive);
+	float *pg[CONTACT_GLYPHS];
+	int kg[CONTACT_GLYPHS] = { 0, 0, 0, 0 };
+	for (int gi = 0; gi < CONTACT_GLYPHS; ++gi) {
+		pg[gi] = contact_glyph_mm_[gi].begin(nglyph[gi]);
+	}
+	int kl = 0, ks = 0;
+	for (const dp::Contact &c : cs) {
+		if (in_sight(c)) {
+			continue;
+		}
+		// Same radius as the HUD's hover ring (get_contacts radius_m).
+		const float radius = dp::contact_radius(c.count);
+		const bool stale = c.source == dp::ContactSource::LastSeen;
+		const float life = c.source == dp::ContactSource::Radar ? dp::CONTACT_RADAR_LIFE : dp::CONTACT_LIFE;
+		const float fade = std::clamp((life - c.age) / std::min(10.0f, life * 0.5f), 0.0f, 1.0f) * std::clamp(c.age / 0.4f + 0.2f, 0.0f, 1.0f);
+		// Drape: the highest ground on the rim and halfway in (12 + 6 samples), plus a little.
+		float gmax = ground(c.x, c.y);
+		for (int i = 0; i < 12; ++i) {
+			const float a = 2.0f * dp::PI * i / 12.0f, ca = std::cos(a), sa = std::sin(a);
+			gmax = std::max(gmax, ground(c.x + ca * radius, c.y + sa * radius));
+			if ((i & 1) == 0) {
+				gmax = std::max(gmax, ground(c.x + ca * radius * 0.5f, c.y + sa * radius * 0.5f));
+			}
+		}
+		const Vector3 centre(c.x, gmax + 0.3f, c.y);
+		if (stale) {
+			float *q = pd + ks * contacts_dash_mm_.stride();
+			put_yaw(q, anim_time_ * 0.05f + static_cast<float>(c.id), Vector3(radius, 1.0f, radius), centre);
+			Color col = K_LAST_SEEN;
+			col.a = 0.45f * fade;
+			put_color(q, col);
+			++ks;
+			continue;
+		}
+		const Color base = c.roaming ? K_ROAMING : K_CONTACT;
+		const float pulse = 0.97f + 0.03f * std::sin(anim_time_ * 4.0f + static_cast<float>(c.id));
+		float *q = pc + (kl * 2) * contacts_mm_.stride();
+		put_yaw(q, 0.0f, Vector3(radius * pulse, 1.0f, radius * pulse), centre);
+		put_color(q, Color(base.r, base.g, base.b, 0.6f * fade));
+		const float ping = std::fmod(anim_time_ * 0.55f + static_cast<float>(c.id) * 0.37f, 1.0f);
+		q = pc + (kl * 2 + 1) * contacts_mm_.stride();
+		const float pr2 = radius * (0.4f + 0.6f * ping);
+		put_yaw(q, 0.0f, Vector3(pr2, 1.0f, pr2), centre);
+		put_color(q, Color(base.r, base.g, base.b, 0.18f * (1.0f - ping) * fade));
+		// Badge at the ring's top (screen-up), clamped to a readable size.
+		const float bs = 1.2f;
+		const Vector3 at = centre + fwd * radius + Vector3(0, 0.02f, 0);
+		q = pbg + kl * contact_badge_mm_.stride();
+		put_yaw(q, 0.0f, Vector3(bs, 1.0f, bs), at);
+		put_color(q, Color(K_BLACKOUT.r, K_BLACKOUT.g, K_BLACKOUT.b, 0.78f * fade));
+		const int gi = std::min(static_cast<int>(c.source), CONTACT_GLYPHS - 1);
+		q = pg[gi] + kg[gi] * contact_glyph_mm_[gi].stride();
+		put_yaw(q, glyph_yaw, Vector3(bs * 0.72f, 1.0f, bs * 0.72f), at + Vector3(0, 0.03f, 0));
+		put_color(q, Color(base.r, base.g, base.b, fade));
+		++kg[gi];
+		++kl;
+	}
+	contacts_mm_.end();
+	contacts_dash_mm_.end();
+	contact_badge_mm_.end();
+	for (int gi = 0; gi < CONTACT_GLYPHS; ++gi) {
+		contact_glyph_mm_[gi].end();
+	}
+
+	// ---- Blasts: quick additive fireball, one shared flash light, pooled dust puffs that rise,
+	// spread and thin out. Per-blast variation from its position (the core reorders the list).
+	const std::vector<dp::MineBlast> &bl = game_.mine_blasts();
+	int nb = 0, nact = 0;
+	float newest = 1e9f;
+	const dp::MineBlast *nb_blast = nullptr;
+	for (const dp::MineBlast &b : bl) {
+		nb += b.t < FLASH_LIFE ? 1 : 0;
+		nact += b.t < DUST_LIFE ? 1 : 0;
+		if (b.t < newest) {
+			newest = b.t;
+			nb_blast = &b;
+		}
+	}
+	const int per = std::clamp(DUST_MAX / std::max(nact, 1), 2, DUST_PER_BLAST);
+	const int np = std::min(nact * per, std::max(DUST_MAX, nact * 2));
+	float *pf = blast_mm_.begin(nb);
+	float *pp = dust_mm_.begin(np);
+	int kf = 0, kp = 0;
+	const Basis bill = cam_basis.orthonormalized();
+	for (const dp::MineBlast &b : bl) {
+		const uint32_t h = mix32(static_cast<uint32_t>(b.x * 13.0f) * 73856093u ^ static_cast<uint32_t>(b.y * 13.0f) * 19349663u);
+		if (b.t < FLASH_LIFE) {
+			const float f = b.t / FLASH_LIFE;
+			float *q = pf + kf * blast_mm_.stride();
+			const float r = 0.9f + 3.2f * std::sqrt(f);
+			put_yaw(q, 0.0f, Vector3(r, r * 0.75f, r), world_pos(b.x, b.y, 0.4f + 1.2f * f));
+			put_color(q, Color(1.0f, 0.72f - 0.35f * f, 0.3f - 0.2f * f, (1.0f - f) * (1.0f - f)));
+			++kf;
+		}
+		if (b.t >= DUST_LIFE) {
+			continue;
+		}
+		const float f = b.t / DUST_LIFE;
+		const float e = 1.0f - (1.0f - f) * (1.0f - f);
+		const float g = ground(b.x, b.y);
+		for (int i = 0; i < per && kp < np; ++i) {
+			const float a = hash01(h + static_cast<uint32_t>(i) * 31u) * 6.2832f;
+			const float spread = 0.6f + 2.6f * hash01(h + static_cast<uint32_t>(i) * 31u + 1u);
+			const float rise = 0.8f + 2.8f * hash01(h + static_cast<uint32_t>(i) * 31u + 2u);
+			const Vector3 at(b.x + std::cos(a) * spread * e, g + 0.6f + rise * e, b.y + std::sin(a) * spread * e);
+			const float sz = 1.4f + 3.2f * e * (0.7f + 0.6f * hash01(h + static_cast<uint32_t>(i) * 31u + 3u));
+			float *q = pp + kp * dust_mm_.stride();
+			put_basis(q, bill.scaled_local(Vector3(sz, sz, sz)), at);
+			const float shade = 0.85f + 0.3f * hash01(h + static_cast<uint32_t>(i) * 31u + 4u);
+			put_color(q, Color(0.42f * shade, 0.38f * shade, 0.31f * shade, 0.6f * std::pow(1.0f - f, 1.5f) * std::min(1.0f, b.t / 0.08f)));
+			++kp;
+		}
+	}
+	blast_mm_.end();
+	dust_mm_.end();
+	const bool lit = nb_blast && newest < 0.4f;
+	if (lit) {
+		blast_light_->set_position(world_pos(nb_blast->x, nb_blast->y, 1.5f));
+		blast_light_->set_param(Light3D::PARAM_ENERGY, 7.0f * (1.0f - newest / 0.4f));
+	}
+	if (blast_light_->is_visible() != lit) {
+		blast_light_->set_visible(lit);
+	}
+
+	// ---- Aerostat: scaled up from the landing point while inflating, then rises (drawn altitude
+	// compressed), slow bob and roll, blob shadow straight below, strobe on top.
+	const dp::AerostatState &a = game_.aerostat();
+	if (aerostat_->is_visible() != a.present) {
+		aerostat_->set_visible(a.present);
+		aerostat_shadow_->set_visible(a.present);
+	}
+	if (a.present) {
+		const float g = ground(a.x, a.y);
+		const float sc = a.state == 0 ? std::clamp(a.inflate, 0.04f, 1.0f) : 1.0f;
+		const float alt = a.z * AEROSTAT_VIS_ALT;
+		const float bob = alt > 2.0f ? 0.45f * std::sin(anim_time_ * 0.55f) : 0.0f;
+		// Sitting on its gondola while inflating (hull radius + gondola drop), then the climb.
+		const float y = g + (AEROSTAT_R + 1.25f) * sc + alt + bob;
+		aerostat_->set_position(Vector3(a.x, y, a.y));
+		aerostat_->set_rotation(Vector3(0.015f * std::sin(anim_time_ * 0.4f), a.yaw, 0.025f * std::sin(anim_time_ * 0.31f)));
+		aerostat_body_->set_scale(Vector3(sc, sc, sc));
+		const float h01 = std::clamp(alt / 25.0f, 0.0f, 1.0f);
+		aerostat_shadow_->set_position(Vector3(a.x, g + 0.08f, a.y));
+		aerostat_shadow_->set_scale(Vector3((AEROSTAT_R + 0.8f + 1.5f * h01) * sc, 1.0f, (13.0f + 2.0f * h01) * sc));
+		aerostat_shadow_->set_rotation(Vector3(0, a.yaw, 0));
+		// Fainter the higher it floats, and only a hint at night (no sun to cast it).
+		aerostat_shadow_->set_transparency(game_.clock.is_night() ? 0.85f : 0.35f + 0.4f * h01);
+		// See-through when it hangs over what you are looking at: the hull's screen footprint over
+		// the screen centre (camera focus) or over the command post, or the camera close to it.
+		// Smoothed so it eases in and out instead of popping.
+		float want = 0.0f;
+		if (cam && aerostat_hull_) {
+			const Vector3 hp = aerostat_->get_global_position();
+			const Vector3 cp = cam->get_global_position();
+			if (!cam->is_position_behind(hp)) {
+				const Vector2 vs = cam->get_viewport()->get_visible_rect().size;
+				const Vector2 sp = cam->unproject_position(hp);
+				const Vector3 right = cam_basis.get_column(0).normalized();
+				const float r_px = std::max(8.0f, (cam->unproject_position(hp + right * (12.5f * sc)) - sp).length());
+				const float soft = 0.18f * vs.y;
+				auto cover = [&](const Vector2 &target) { return 1.0f - std::clamp((sp.distance_to(target) - r_px * 0.8f) / soft, 0.0f, 1.0f); };
+				want = cover(vs * 0.5f);
+				const dp::CellPos cpc = game_.command_post_cell();
+				const dp::Vec2 cpw = dp::cell_center(cpc.x, cpc.y);
+				const Vector3 base = world_pos(cpw.x + dp::CELL * 0.5f, cpw.y + dp::CELL * 0.5f, 0.0f);
+				if (!cam->is_position_behind(base)) {
+					want = std::max(want, cover(cam->unproject_position(base)));
+				}
+			}
+			want = std::max(want, 1.0f - std::clamp((cp.distance_to(hp) - 22.0f) / 25.0f, 0.0f, 1.0f));
+		}
+		aerostat_fade_ += (want - aerostat_fade_) * std::min(1.0f, real_dt * 4.0f);
+		const float tr = aerostat_fade_ < 0.02f ? 0.0f : 0.65f * aerostat_fade_;
+		if (aerostat_mat_.is_valid() && std::fabs(aerostat_tr_ - tr) > 0.01f) {
+			aerostat_tr_ = tr;
+			aerostat_mat_->set_shader_parameter("fade", tr);
+		}
+		const bool strobe = std::fmod(anim_time_, 1.5f) < 0.09f && sc > 0.9f;
+		if (aerostat_strobe_->is_visible() != strobe) {
+			aerostat_strobe_->set_visible(strobe);
 		}
 	}
 }

@@ -26,6 +26,7 @@ constexpr int START_AMMO = 3000;
 constexpr float ZOMBIE_SHAMBLE = 1.1f;
 constexpr float ZOMBIE_JOG = 2.4f;
 constexpr float ZOMBIE_JOG_RADIUS = 25.0f;
+constexpr float ATTRACT_CELL = 4.0f; // attractor coverage grid (step 3e, see Game::attractor_near)
 constexpr float ZOMBIE_ATTACK_DPS = 1.5f; // per zombie, vs walls/gates/structures
 constexpr float GENERATOR_KW = 20.0f;
 constexpr float GENERATOR_L_PER_HOUR = 4.0f;
@@ -232,6 +233,84 @@ constexpr int HORDE_ALERT_COUNT = 15; // horde_alert: fires only with at least t
 constexpr float LAST_LINE_HP = 0.5f; // last_line: only when a wall cell in range is below 50 % HP
 constexpr float MODE_CHECK_S = 0.5f;
 
+// ---------------------------------------------------------------- step 3e detection
+// Numbers from docs/ARCHITECTURE.md "Step 3e contract: detection" (first pass, tunable).
+// Fog of war (the dead only): a visibility grid of VIS_CELL m cells, rebuilt every VIS_REBUILD_S.
+constexpr float VIS_CELL = 4.0f;
+constexpr float VIS_REBUILD_S = 0.25f;
+constexpr float VIS_STRUCT_DAY = 20.0f, VIS_STRUCT_NIGHT = 12.0f; // every own structure
+constexpr float VIS_TURRET_DAY = 45.0f, VIS_TURRET_NIGHT = 30.0f; // MG tower, CIWS (lit searchlight: day radius)
+constexpr float VIS_SOLDIER_DAY = 30.0f, VIS_SOLDIER_NIGHT = 18.0f;
+constexpr float VIS_ELEVATED_MULT = 1.15f; // soldier on a walkway / tower
+constexpr float VIS_SURVIVOR_DAY = 10.0f, VIS_SURVIVOR_NIGHT = 6.0f; // survivors outside
+constexpr float SENSOR_RANGE = 18.0f; // motion sensor disc, day and night
+constexpr float DRONE_VIS = 35.0f; // drone IR, day and night
+constexpr float AEROSTAT_VIS_DAY = 90.0f, AEROSTAT_VIS_NIGHT = 60.0f;
+constexpr float MINE_LIGHT_R = 6.0f, MINE_LIGHT_S = 3.0f; // a blast lights its surroundings this long
+// Contacts (blips).
+constexpr float CONTACT_CLUSTER_M = 12.0f; // walkers in the same / adjacent 12 m bins form one group
+constexpr float CONTACT_LIFE = 30.0f, CONTACT_RADAR_LIFE = 60.0f;
+constexpr float CONTACT_MERGE_M = 15.0f; // a new contact of the same source this close refreshes the old one
+constexpr float CONTACT_SCAN_S = 1.0f; // groups re-clustered this often (last_seen tracking)
+// A seen group gone from vision leaves last_seen only if unseen walkers are within this of it (a
+// group wiped out in view leaves nothing).
+constexpr float CONTACT_GONE_M = 30.0f;
+constexpr int CONTACT_MAX = 64;
+// Ring radius of a contact (renderer and HUD): clamp(4 + sqrt(count) * 1.6, 5, 22) m. Groups whose rings
+// overlap (centres closer than r1 + r2) are merged into one contact, as long as every member group's
+// centre stays within CONTACT_RING_MAX of the merged centroid (a siege ring does not collapse into one
+// blob at the base centre).
+constexpr float CONTACT_RING_MIN = 5.0f, CONTACT_RING_MAX = 22.0f;
+// Stale contacts (not last_seen): a contact whose spot is observed (in vision or in a powered sensor's
+// disc, at least CONTACT_STALE_GRACE_S old; for radar contacts also the dish passing its bearing) with no
+// walker group within CONTACT_GONE_M is dropped.
+constexpr float CONTACT_STALE_GRACE_S = 2.0f;
+// Motion sensor.
+constexpr float SENSOR_KW = 0.2f;
+constexpr float SENSOR_COOLDOWN = 30.0f;
+// Drone station and drone.
+constexpr float DRONE_STATION_KW = 2.0f; // while charging
+constexpr float DRONE_SPEED = 18.0f, DRONE_ALT = 35.0f, DRONE_CLIMB = 8.0f; // m/s, m, m/s
+constexpr float DRONE_ENDURANCE_S = 240.0f, DRONE_RECHARGE_S = 60.0f;
+constexpr float DRONE_HOVER_S = 20.0f;
+constexpr float DRONE_MIN_CHARGE = 0.3f; // ERR_NOT_CHARGED below
+constexpr float DRONE_RESERVE_S = 3.0f; // turns home with this much flight time to spare
+constexpr float NOISE_DRONE = 2.0f; // per flying drone
+constexpr float DRONE_LURE_RADIUS = 15.0f, DRONE_LURE_SPEED = 0.3f; // walkers under a drone drift toward it
+constexpr float DRONE_ALERT_LIFE = 90.0f; // unhandled sensor / mine alerts wait this long for a drone
+// A new alert within CONTACT_MERGE_M of a spot a drone is flying to / hovering over, or reported on
+// less than this long ago, is already handled (no second drone, no endless re-checks).
+constexpr float DRONE_HANDLED_S = 30.0f;
+// Radar tower.
+constexpr float RADAR_KW = 4.0f;
+constexpr float RADAR_SWEEP_S = 4.0f;
+constexpr float RADAR_RANGE = 150.0f, RADAR_RANGE_MULT = 1.5f; // radar_range research: x1.5
+constexpr int RADAR_MAX = 2;
+// Minefields.
+constexpr int MINE_COST = 4; // materials per mine cell
+constexpr int MINE_RECT_MAX = 12; // cells per side of one place / rearm / clear rectangle
+constexpr float MINE_DEAD_RADIUS = 6.0f; // refused within this many metres of a walker
+constexpr float MINE_KILL_R = 3.0f, MINE_HURT_R = 6.0f, MINE_HURT_DMG = 60.0f;
+constexpr float MINE_STRUCT_R = 3.0f, MINE_STRUCT_DMG = 80.0f;
+constexpr float NOISE_MINE = 35.0f, MINE_NOISE_S = 3.0f; // burst, decays over MINE_NOISE_S
+constexpr float MINE_LURE_S = 5.0f; // a blast attracts (jog) this long
+constexpr float MINE_ALERT_MERGE_S = 10.0f, MINE_ALERT_MERGE_M = 15.0f;
+// Recon aerostat (requisition).
+constexpr int REQ_AEROSTAT_COST = 120;
+constexpr float AEROSTAT_INFLATE_S = 10.0f, AEROSTAT_ALT = 120.0f, AEROSTAT_CLIMB = 4.0f; // s, m, m/s
+constexpr float AEROSTAT_SPEED = 3.0f;
+constexpr float AEROSTAT_YAW_RATE = 10.0f * DEG;
+// Roaming horde.
+constexpr int ROAM_FIRST_DAY = 2;
+constexpr float ROAM_FROM_MIN = 9.0f * 60.0f, ROAM_TO_MIN = 15.0f * 60.0f;
+constexpr int ROAM_BASE = 30, ROAM_PER_DAY = 15, ROAM_MAX = 200;
+constexpr float ROAM_SPEED = 0.5f;
+constexpr float ROAM_JOIN_RADIUS = 160.0f; // joins the siege at dusk when this close to the base
+constexpr int ROAM_WAYPOINTS = 5;
+constexpr float ROAM_ARRIVE_M = 15.0f; // group centre this close to its waypoint: next one
+constexpr float ROAM_SPREAD_M = 8.0f; // each walker aims at its own point this far around the waypoint
+constexpr int ROAM_SLOTS = 8; // roaming groups alive at once
+
 // Research nodes in tree order (docs/ARCHITECTURE.md "Research nodes").
 enum class Research : uint8_t {
 	WallT2,
@@ -254,12 +333,18 @@ enum class Research : uint8_t {
 	SelfSufficiency, // step 3c: unlocks field + farmhouse
 	Irrigation,
 	LargeStorage,
+	MotionSensors, // step 3e: intel branch
+	Minefields,
+	Drones,
+	Radar,
+	RadarRange,
+	Aerostat,
 	Count
 };
 constexpr int RESEARCH_COUNT = static_cast<int>(Research::Count);
 struct ResearchInfo {
 	const char *id;
-	const char *branch; // "construction" / "defence" / "economy"
+	const char *branch; // "construction" / "defence" / "economy" / "intel"
 	int cost; // RP, paid when it starts
 	float hours; // research-hours
 	int prereq; // node index, -1 = none
@@ -361,6 +446,7 @@ struct SupplyFlight {
 enum class SquadKind : uint8_t { Rifle, Sniper };
 enum class SquadOrder : uint8_t { Return, ManWall, Guard };
 const char *squad_kind_id(SquadKind k); // "rifle_squad" / "sniper_team"
+const char *requisition_id(int k); // requisition_queue() entry -> "rifle_squad" / "sniper_team" / "aerostat"
 const char *squad_order_name(SquadOrder o); // "return" / "man_wall" / "guard"
 struct Soldier : PathAgent {
 	std::string name;
@@ -432,6 +518,65 @@ struct CiwsState {
 	float flash = 0.0f;
 };
 
+// Step 3e: the drone of a drone station (game_detect.cpp).
+enum class DroneMode : uint8_t { Docked, Charging, Outbound, OnStation, Returning };
+const char *drone_state_name(DroneMode m); // "docked" / "charging" / "outbound" / "on_station" / "returning"
+struct DroneState {
+	DroneMode state = DroneMode::Docked;
+	float x = 0.0f, y = 0.0f, z = 0.0f; // metres; z = height above the ground
+	float yaw = 0.0f;
+	float battery = 1.0f; // 0..1 of DRONE_ENDURANCE_S
+	float tx = 0.0f, ty = 0.0f; // target (metres)
+	float hover = 0.0f; // seconds still to hover on station
+	bool auto_investigate = true;
+	bool auto_radar = false;
+	// drone_recall: stays docked until fully charged and a drone alert newer than the recall arrives
+	// (alerts queued before the recall are skipped by this drone). Cleared when it takes off.
+	bool recalled = false;
+	uint32_t recall_serial = 0; // drone_alert_serial_ at the recall
+	bool flying() const { return state == DroneMode::Outbound || state == DroneMode::OnStation || state == DroneMode::Returning; }
+};
+// Step 3e contacts (blips): radar sweeps, sensor alerts, mine blasts, drone reports, stale sightings.
+enum class ContactSource : uint8_t { Radar, Sensor, Mine, Drone, LastSeen };
+const char *contact_source_name(ContactSource s); // "radar" / "sensor" / "mine" / "drone" / "last_seen"
+struct Contact {
+	int id = 0;
+	float x = 0.0f, y = 0.0f;
+	int count = 0; // estimate, rounded (5 / 10 / 25 / 50 / 100)
+	ContactSource source = ContactSource::Radar;
+	float age = 0.0f; // seconds
+	bool roaming = false; // the group holds walkers of a roaming horde
+	// At least half the group's walkers are lit in the visibility grid (re-checked every contact scan;
+	// always false for last_seen). The renderer draws no ring for these: the walkers themselves show.
+	bool in_sight = false;
+};
+// Rounded walker count for contacts and reports: 5, 10, 25, 50 or 100 (100+).
+int count_estimate(int n);
+// Ring radius in metres for a (rounded) contact count: clamp(4 + sqrt(n) * 1.6, 5, 22).
+float contact_radius(int count);
+// Step 3e recon aerostat.
+struct AerostatState {
+	bool present = false;
+	int state = 0; // 0 inflating (and rising), 1 moving, 2 holding
+	float x = 0.0f, y = 0.0f, z = 0.0f, yaw = 0.0f;
+	float tx = 0.0f, ty = 0.0f;
+	float inflate = 0.0f; // 0..1 (scale while inflating)
+};
+const char *aerostat_state_name(int state);
+// Minefield check (can_place_mines / rearm preview).
+struct MineCheck {
+	bool ok = false;
+	int count = 0;
+	int cost = 0;
+	std::string reason;
+	std::string required;
+};
+// A mine blast (render flash, light in the visibility grid, lure).
+struct MineBlast {
+	float x = 0.0f, y = 0.0f;
+	float t = 0.0f; // seconds since the blast
+};
+
 struct MoraleReason {
 	const char *key;
 	float amount;
@@ -481,6 +626,14 @@ struct Structure {
 	TurretMode mode = TurretMode::Auto;
 	float mode_timer = 0.0f; // seconds to the next mode condition check
 	bool mode_ok = true; // mode condition at the last check
+	// Step 3e: motion sensor (walkers in range at the last scan, alert cooldown, seconds since the
+	// last alert for the LED), radar dish angle (yaw convention), drone of a drone station.
+	int sensor_count = 0;
+	float sensor_cooldown = 0.0f;
+	float sensor_alert_t = 1e9f;
+	float dish = 0.0f;
+	float sweep = 0.0f; // radar: seconds into the current sweep
+	DroneState drone;
 
 	bool alive() const { return kind != Kind::None; }
 	CellPos cell() const { return CellPos{ x, y }; }
@@ -489,6 +642,12 @@ struct Structure {
 		return Vec2{ (static_cast<float>(x) + 0.5f * static_cast<float>(w)) * CELL, (static_cast<float>(y) + 0.5f * static_cast<float>(h)) * CELL };
 	}
 };
+
+// A sensor or turret mounted on a wall cell (MG tower, CIWS, step 3e motion sensor): it keeps
+// blocking the cell, counts as wall (tier, line of sight) and losing it breaches the wall.
+inline bool is_wall_mount(const Structure &s) {
+	return s.on_wall && (s.kind == Kind::MgNest || s.kind == Kind::Ciws || s.kind == Kind::MotionSensor);
+}
 
 struct GameEvent {
 	enum Type {
@@ -514,7 +673,12 @@ struct GameEvent {
 		SquadArrived, // a = squad id
 		SoldierLost, // a = squad id, name
 		TurretAlert, // cell
-		SquadPromoted // a = squad id, b = new experience level
+		SquadPromoted, // a = squad id, b = new experience level
+		SensorAlert, // step 3e: cell, a = count
+		MineBlast, // cell, a = kills
+		DroneReport, // cell = station, f = x, g = y (metres), a = count
+		RoamingHordeSpawned,
+		AerostatArrived
 	};
 	Type type = DayStarted;
 	int a = 0, b = 0;
@@ -622,7 +786,7 @@ public:
 	// Step 3d defence (game_defence.cpp).
 	std::vector<RequisitionView> requisitions() const;
 	bool requisition(const std::string &id);
-	const std::vector<int> &requisition_queue() const { return req_queue_; } // 0 rifle_squad, 1 sniper_team
+	const std::vector<int> &requisition_queue() const { return req_queue_; } // 0 rifle_squad, 1 sniper_team, 2 aerostat (requisition_id)
 	const SupplyFlight &troop_flight() const { return troop_; }
 	int troop_flight_squad_kind() const { return troop_kind_; } // kind on the flight under way (-1 none)
 	const std::vector<Squad> &squads() const { return squads_; }
@@ -647,6 +811,62 @@ public:
 	// Dev/test: a squad appears at (x, y) metres now (no CP, beds or flight). Returns its id.
 	int debug_spawn_squad(SquadKind kind, float x, float y);
 	Squad *squad_mut(int id); // tests
+	// Step 3e detection (game_detect.cpp).
+	// Fog of war: the visibility grid (VIS_CELL m cells, vis_w() x vis_h(), 1 = lit), rebuilt every
+	// VIS_REBUILD_S. A walker is seen when its grid cell is lit (always with fog off).
+	void set_fog_of_war(bool on);
+	bool fog_of_war() const { return fog_; }
+	bool walker_seen(size_t i) const {
+		if (!fog_) {
+			return true;
+		}
+		int gx = static_cast<int>(horde.x[i] * (1.0f / VIS_CELL)), gy = static_cast<int>(horde.y[i] * (1.0f / VIS_CELL));
+		gx = gx < 0 ? 0 : (gx >= vis_w_ ? vis_w_ - 1 : gx);
+		gy = gy < 0 ? 0 : (gy >= vis_h_ ? vis_h_ - 1 : gy);
+		return vis_w_ > 0 && vis_[static_cast<size_t>(gy * vis_w_ + gx)] != 0;
+	}
+	bool point_seen(float x, float y) const;
+	const std::vector<uint8_t> &vis_grid() const { return vis_; }
+	int vis_w() const { return vis_w_; }
+	int vis_h() const { return vis_h_; }
+	uint32_t vis_version() const { return vis_version_; } // bumped per rebuild
+	int seen_walkers() const { return seen_walkers_; } // at the last rebuild
+	// Forces a visibility rebuild now (tests; also after set_fog_of_war).
+	void rebuild_visibility();
+	const std::vector<Contact> &contacts() const { return contacts_; }
+	// Drones.
+	bool drone_investigate(CellPos station, float x, float y, std::string *reason = nullptr);
+	// The same checks as drone_investigate without the order (click-tool preview).
+	bool can_drone_investigate(CellPos station, float x, float y, std::string *reason = nullptr) const;
+	bool drone_recall(CellPos station);
+	bool set_drone_auto(CellPos station, bool on);
+	bool set_drone_auto_radar(CellPos station, bool on);
+	int drones_flying() const;
+	float radar_range() const { return RADAR_RANGE * (research_done(Research::RadarRange) ? RADAR_RANGE_MULT : 1.0f); }
+	int radar_towers() const;
+	// Minefields (rectangle from..to, max MINE_RECT_MAX cells a side).
+	MineCheck can_place_mines(CellPos from, CellPos to) const;
+	int place_mines(CellPos from, CellPos to);
+	MineCheck can_rearm_mines(CellPos from, CellPos to) const;
+	int rearm_mines(CellPos from, CellPos to);
+	int clear_mines(CellPos from, CellPos to); // returns cells cleared (armed refund 50 %)
+	// 0 none, 1 armed, 2 spent; per map cell.
+	uint8_t mine_at(int cell) const { return cell >= 0 && static_cast<size_t>(cell) < mines_.size() ? mines_[static_cast<size_t>(cell)] : 0; }
+	const std::vector<uint8_t> &mines() const { return mines_; }
+	uint32_t mines_version() const { return mines_version_; }
+	int mines_armed() const { return mines_armed_; }
+	int mines_spent() const { return mines_spent_; }
+	const std::vector<MineBlast> &mine_blasts() const { return blasts_; }
+	// Aerostat.
+	const AerostatState &aerostat() const { return aerostat_; }
+	bool move_aerostat(float x, float y);
+	// Roaming horde.
+	int roaming_walkers() const;
+	float roam_time() const { return roam_time_; } // clock minutes of today's roaming horde, -1 none
+	// Dev/test: spawn a roaming horde of n walkers now; returns how many appeared.
+	int debug_spawn_roaming(int n);
+	// Dev/test: an aerostat appears at (x, y) now (inflating), as if delivered.
+	void debug_spawn_aerostat(float x, float y);
 	// Bodies and decals (ring buffers; inactive slots have active == false).
 	const std::vector<Body> &bodies() const { return bodies_; }
 	const std::vector<Decal> &decals() const { return decals_; }
@@ -873,6 +1093,34 @@ private:
 	// Noise per source kind (0 = silent); noise_sources() lists the non-zero ones.
 	void noise_parts(float &gen, float &mg, float &wind, float &heli, float &build) const;
 	void noise_parts_3d(float &rifles, float &ciws) const;
+	void noise_parts_3e(float &drones, float &mines) const;
+	// Step 3e detection (game_detect.cpp)
+	void reset_detect();
+	void update_detect(float dt);
+	void update_sensors(float dt, bool scan);
+	void update_drones(float dt);
+	void update_radar(float dt);
+	void update_aerostat(float dt);
+	void update_mines(float dt);
+	void update_roaming(float dt);
+	void update_contacts(float dt);
+	void detonate(int cell);
+	void add_contact(ContactSource src, float x, float y, int count, bool roaming = false);
+	void add_drone_alert(float x, float y, int kind);
+	void drone_takes_alerts(Structure &s);
+	void drone_report(Structure &s);
+	float drone_trip_s(const DroneState &d, Vec2 home, float x, float y, bool hover) const;
+	bool drone_spot_handled(float x, float y) const;
+	void cluster_walkers();
+	void merge_groups();
+	bool contact_in_sight(const Contact &c) const;
+	bool walkers_near(float x, float y, float r) const;
+	void spawn_roaming(int n);
+	void detect_dusk();
+	void detect_dawn();
+	void deliver_aerostat();
+	bool mine_rect(CellPos from, CellPos to, int &x0, int &y0, int &x1, int &y1, std::string &reason) const;
+	bool dead_near_rect(int x0, int y0, int x1, int y1) const;
 	void ensure_friendly();
 	void rebuild_friendly();
 	void find_door(const std::vector<float> &cost, std::vector<FlowGoal> &goals) const;
@@ -962,6 +1210,13 @@ private:
 	float gate_scan_timer_ = 0.0f;
 	std::vector<float> wanderer_times_; // clock minutes at which a day wanderer appears
 	std::vector<Vec2> attractors_; // rebuilt each substep
+	// Step 3e: with many attractors (mine blasts) a coverage grid (ATTRACT_CELL m cells: 0 no disc
+	// touches the cell, 1 partly covered, 2 wholly inside a disc) answers attractor_near without the
+	// loop except on the thin partly covered rim. Same answers as the plain loop.
+	std::vector<uint8_t> att_cover_;
+	int att_w_ = 0, att_h_ = 0;
+	bool att_grid_ = false;
+	void build_attractor_grid();
 	std::vector<float> prev_x_, prev_y_;
 	// Flow-field inputs, kept between rebuilds (no reallocation).
 	std::vector<float> flow_cost_;
@@ -1066,6 +1321,72 @@ private:
 	mutable std::vector<uint8_t> los_grid_;
 	mutable uint32_t los_ver_ = ~0u, los_tier_ver_ = ~0u;
 	std::vector<int> bed_room_; // assign_jobs scratch: beds left per structure
+	// Step 3e detection
+	Rng detect_rng_; // own stream: roaming hordes do not shift night hordes or hit rolls
+	bool fog_ = true;
+	std::vector<uint8_t> vis_;
+	int vis_w_ = 0, vis_h_ = 0;
+	uint32_t vis_version_ = 0;
+	float vis_timer_ = 0.0f;
+	int seen_walkers_ = 0;
+	std::vector<Contact> contacts_;
+	int next_contact_id_ = 1;
+	float contact_timer_ = 0.0f;
+	// Clustering on CONTACT_CLUSTER_M bins: per bin walker count, seen count, roaming count, sums.
+	struct Cluster {
+		float x = 0.0f, y = 0.0f;
+		int count = 0, seen = 0, roaming = 0;
+	};
+	std::vector<Cluster> clusters_; // groups found by the last cluster_walkers()
+	// clusters_ merged where their rings overlap (merge_groups): what radar, last_seen and in_sight use.
+	std::vector<Cluster> groups_;
+	std::vector<int32_t> group_order_, group_members_;
+	std::vector<uint8_t> group_taken_;
+	std::vector<int32_t> bin_count_, bin_seen_, bin_roam_, bin_label_, bin_stack_;
+	std::vector<float> bin_sx_, bin_sy_;
+	int bin_w_ = 0, bin_h_ = 0;
+	std::vector<Vec2> seen_groups_; // seen group centres at the last contact scan (last_seen tracking)
+	std::vector<int> seen_group_counts_;
+	std::vector<uint8_t> seen_group_roam_;
+	struct DroneAlert {
+		float x = 0.0f, y = 0.0f;
+		float age = 0.0f;
+		int kind = 0; // 0 sensor, 1 mine, 2 radar
+		bool taken = false;
+		uint32_t serial = 0; // drone_alert_serial_ when the alert was first raised (merges keep it)
+	};
+	std::vector<DroneAlert> drone_alerts_;
+	uint32_t drone_alert_serial_ = 0;
+	struct DroneHandled {
+		float x = 0.0f, y = 0.0f;
+		float age = 0.0f;
+	};
+	std::vector<DroneHandled> drone_handled_; // recent drone reports (DRONE_HANDLED_S)
+	std::vector<uint8_t> mines_;
+	int mines_armed_ = 0, mines_spent_ = 0;
+	uint32_t mines_version_ = 0;
+	// Bumped when the player lays / re-arms / clears mines (not on blasts: a spent cell only opens a
+	// way, the friendly field catches up at its next rebuild).
+	uint32_t mines_route_ver_ = 0;
+	uint32_t friendly_mines_ver_ = ~0u; // mines_route_ver_ the friendly field was built for
+	bool clusters_fresh_ = false; // clusters_ computed this substep
+	std::vector<MineBlast> blasts_;
+	float mine_noise_ = 0.0f; // 0..1 activity
+	float last_blast_t_ = 1e9f; // seconds since the last reported blast (alert merging)
+	Vec2 last_blast_;
+	AerostatState aerostat_;
+	float roam_time_ = -1.0f; // clock minutes of today's roaming horde, -1 none
+	struct RoamGroup {
+		bool active = false;
+		std::vector<Vec2> waypoints;
+		size_t wp = 0;
+		float wp_t = 0.0f; // seconds on the current leg (a stuck group skips the waypoint)
+		bool fresh = false; // spawned this substep (no member sums yet)
+		float sx = 0.0f, sy = 0.0f; // member position sums (update_horde) ...
+		int n = 0; // ... and count this substep
+	};
+	RoamGroup roam_[ROAM_SLOTS];
+	bool any_roam_ = false;
 };
 std::string person_name(Rng &rng);
 

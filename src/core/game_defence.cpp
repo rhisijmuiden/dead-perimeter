@@ -20,16 +20,19 @@ struct ReqInfo {
 	int soldiers;
 	int research; // -1 = none
 };
-const ReqInfo REQS[2] = {
+constexpr int REQ_COUNT = 3;
+constexpr int REQ_AEROSTAT = 2; // step 3e: not a squad (no soldiers, max 1)
+const ReqInfo REQS[REQ_COUNT] = {
 	{ "rifle_squad", REQ_RIFLE_COST, REQ_RIFLE_SIZE, -1 },
 	{ "sniper_team", REQ_SNIPER_COST, REQ_SNIPER_SIZE, static_cast<int>(Research::SniperTraining) },
+	{ "aerostat", REQ_AEROSTAT_COST, 0, static_cast<int>(Research::Aerostat) },
 };
 
 int req_from_id(const std::string &id) {
 	if (id.size() > static_cast<size_t>(REQ_ID_MAX_LEN)) {
 		return -1;
 	}
-	for (int i = 0; i < 2; ++i) {
+	for (int i = 0; i < REQ_COUNT; ++i) {
 		if (id == REQS[i].id) {
 			return i;
 		}
@@ -54,6 +57,8 @@ bool adjacent(int a, int b, int w) {
 } // namespace
 
 const char *squad_kind_id(SquadKind k) { return REQS[k == SquadKind::Sniper ? 1 : 0].id; }
+
+const char *requisition_id(int k) { return k >= 0 && k < REQ_COUNT ? REQS[k].id : ""; }
 
 const char *squad_order_name(SquadOrder o) {
 	switch (o) {
@@ -131,7 +136,8 @@ int Game::free_beds() const {
 std::vector<RequisitionView> Game::requisitions() const {
 	std::vector<RequisitionView> out;
 	const int beds = free_beds();
-	for (int i = 0; i < 2; ++i) {
+	const bool aerostat_taken = aerostat_.present || std::find(req_queue_.begin(), req_queue_.end(), REQ_AEROSTAT) != req_queue_.end();
+	for (int i = 0; i < REQ_COUNT; ++i) {
 		const ReqInfo &r = REQS[i];
 		RequisitionView v{ r.id, r.cost, r.soldiers, false, "", "" };
 		if (game_over) {
@@ -139,9 +145,11 @@ std::vector<RequisitionView> Game::requisitions() const {
 		} else if (!research_done(r.research)) {
 			v.reason = "ERR_NOT_RESEARCHED";
 			v.required = research_info(r.research).id;
+		} else if (i == REQ_AEROSTAT && aerostat_taken) {
+			v.reason = "ERR_LIMIT_REACHED"; // step 3e: max 1 aerostat (present or on order)
 		} else if (static_cast<int>(req_queue_.size()) >= REQ_QUEUE_MAX) {
 			v.reason = "ERR_QUEUE_FULL";
-		} else if (beds < r.soldiers) {
+		} else if (r.soldiers > 0 && beds < r.soldiers) { // step 3e: the aerostat needs no beds
 			v.reason = "ERR_NO_BEDS";
 		} else if (!(cp >= static_cast<float>(r.cost))) { // NaN never affords
 			v.reason = "ERR_NO_CP";
@@ -243,6 +251,11 @@ void Game::deliver_squad() {
 		return;
 	}
 	const int k = req_queue_.front();
+	if (k == REQ_AEROSTAT) {
+		req_queue_.erase(req_queue_.begin());
+		deliver_aerostat(); // step 3e (game_detect.cpp)
+		return;
+	}
 	req_queue_.erase(req_queue_.begin());
 	Squad q;
 	q.id = next_squad_id_++;
@@ -334,7 +347,8 @@ bool Game::walkway_cell(int cell) const {
 	}
 	const Structure &s = structures[static_cast<size_t>(si)];
 	const int t = std::max(0, std::min(WALL_TIERS, s.tier));
-	return (s.kind == Kind::Wall && WALL_TIER_WALKWAY[t]) || (s.kind == Kind::MgNest && s.on_wall);
+	// Step 3e: a motion sensor clamped on a walkway wall leaves the walkway usable.
+	return ((s.kind == Kind::Wall || (s.kind == Kind::MotionSensor && s.on_wall)) && WALL_TIER_WALKWAY[t]) || (s.kind == Kind::MgNest && s.on_wall);
 }
 
 bool Game::solid_cell(int cell) const {
@@ -347,7 +361,7 @@ bool Game::solid_cell(int cell) const {
 	if (s.kind == Kind::Gate) {
 		return true;
 	}
-	return (s.kind == Kind::Wall || ((s.kind == Kind::MgNest || s.kind == Kind::Ciws) && s.on_wall)) && WALL_TIER_SOLID[t];
+	return (s.kind == Kind::Wall || is_wall_mount(s)) && WALL_TIER_SOLID[t];
 }
 
 const uint8_t *Game::los_grid() const {
@@ -358,7 +372,7 @@ const uint8_t *Game::los_grid() const {
 		los_grid_.assign(n, 0);
 		for (size_t si = 0; si < structures.size(); ++si) {
 			const Structure &s = structures[si];
-			if (!(s.kind == Kind::Wall || s.kind == Kind::Gate || ((s.kind == Kind::MgNest || s.kind == Kind::Ciws) && s.on_wall))) {
+			if (!(s.kind == Kind::Wall || s.kind == Kind::Gate || is_wall_mount(s))) {
 				continue; // only walls, gates and wall mounts can block or thin a ray
 			}
 			for (int oy = 0; oy < s.h; ++oy) {
@@ -367,7 +381,7 @@ const uint8_t *Game::los_grid() const {
 					if (c < 0 || static_cast<size_t>(c) >= n || struct_at[static_cast<size_t>(c)] != static_cast<int32_t>(si)) {
 						continue;
 					}
-					los_grid_[static_cast<size_t>(c)] = solid_cell(c) ? 1 : (s.kind == Kind::Wall && s.tier == 5 ? 2 : 0);
+					los_grid_[static_cast<size_t>(c)] = solid_cell(c) ? 1 : ((s.kind == Kind::Wall || (s.kind == Kind::MotionSensor && s.on_wall)) && s.tier == 5 ? 2 : 0);
 				}
 			}
 		}
@@ -1229,7 +1243,7 @@ bool Game::turret_mode_allows(Structure &s, float range, float dt) {
 	} else {
 		bool low = false;
 		for (const Structure &w : structures) {
-			if (low || !(w.kind == Kind::Wall || w.kind == Kind::Gate || ((w.kind == Kind::MgNest || w.kind == Kind::Ciws) && w.on_wall))) {
+			if (low || !(w.kind == Kind::Wall || w.kind == Kind::Gate || is_wall_mount(w))) {
 				continue;
 			}
 			const Vec2 p = w.center();

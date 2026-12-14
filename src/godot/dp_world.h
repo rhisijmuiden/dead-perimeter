@@ -18,7 +18,9 @@
 #include <godot_cpp/classes/world_environment.hpp>
 #include <godot_cpp/variant/array.hpp>
 #include <godot_cpp/variant/dictionary.hpp>
+#include <godot_cpp/variant/packed_byte_array.hpp>
 #include <godot_cpp/variant/packed_float32_array.hpp>
+#include <godot_cpp/variant/packed_int32_array.hpp>
 #include <godot_cpp/variant/packed_string_array.hpp>
 
 #include <algorithm>
@@ -174,6 +176,28 @@ public:
 	bool upgrade_turret(const Vector2i &cell);
 	bool set_turret_mode(const Vector2i &cell, const String &mode);
 	Dictionary get_ciws_arc_preview(const Vector2i &cell) const;
+	// Step 3e detection
+	void set_fog_of_war(bool enabled);
+	Array get_contacts() const;
+	Array get_drones() const;
+	bool drone_investigate(const Vector2i &station_cell, double x, double y);
+	Dictionary can_drone_investigate(const Vector2i &station_cell, double x, double y) const;
+	bool drone_recall(const Vector2i &station_cell);
+	bool set_drone_auto(const Vector2i &station_cell, bool enabled);
+	bool set_drone_auto_radar(const Vector2i &station_cell, bool enabled);
+	Dictionary can_place_mines(const Vector2i &from, const Vector2i &to) const;
+	int place_mines(const Vector2i &from, const Vector2i &to);
+	Dictionary can_rearm_mines(const Vector2i &from, const Vector2i &to) const;
+	int rearm_mines(const Vector2i &from, const Vector2i &to);
+	int clear_mines(const Vector2i &from, const Vector2i &to);
+	PackedInt32Array get_mines() const; // cell_index * 4 + state (1 armed, 2 spent)
+	int get_mines_version() const;
+	bool move_aerostat(double x, double y);
+	PackedByteArray get_visibility() const; // vis_w x vis_h bytes, 1 = lit (4 m cells)
+	Vector2i get_visibility_size() const;
+	// Dev helpers (debug builds): a roaming horde of `count` now; an aerostat at a world point now.
+	int debug_spawn_roaming(int count);
+	void debug_spawn_aerostat(const Vector3 &pos);
 	// Dev helper (debug builds): add command points.
 	void debug_add_cp(double amount);
 	// Dev helper (debug builds): a supply delivery now (goods at once, plus a flight for show).
@@ -248,6 +272,8 @@ private:
 		float barrel_spin = 0.0f;
 		float ciws_pitch = 0.0f;
 		int heat_state = -1;
+		// Step 3e: radar ground sweep wedge (turns with the dish, hidden when unpowered).
+		Node3D *sweep = nullptr;
 	};
 
 	struct Tracer {
@@ -407,6 +433,38 @@ private:
 	void build_troop_heli();
 	void update_troop_heli(float real_dt);
 	void snap_new_tracers();
+	// Step 3e models (dp_world_render.cpp, section "step 3e models" at the end). Sensors, drone
+	// stations and radar towers are structure visuals; drones, mines, contacts, blasts and the
+	// aerostat are batched (MultiMesh) or single nodes. Per-instance data is transform + colour
+	// only (no custom data).
+	MMBatch drone_body_mm_, drone_rotor_mm_, drone_shadow_mm_, drone_ir_mm_;
+	MMBatch mines_armed_mm_, mines_spent_mm_;
+	// Contacts: solid ring + expanding ping (live), dashed ring (last seen), dark badge and one
+	// glyph batch per source (radar, sensor, mine, drone).
+	static constexpr int CONTACT_GLYPHS = 4;
+	MMBatch contacts_mm_, contacts_dash_mm_, contact_badge_mm_, contact_glyph_mm_[CONTACT_GLYPHS];
+	MMBatch blast_mm_, dust_mm_;
+	OmniLight3D *blast_light_ = nullptr;
+	Node3D *aerostat_ = nullptr;
+	Node3D *aerostat_body_ = nullptr;
+	MeshInstance3D *aerostat_shadow_ = nullptr;
+	MeshInstance3D *aerostat_strobe_ = nullptr;
+	MeshInstance3D *aerostat_hull_ = nullptr;
+	Ref<ShaderMaterial> aerostat_mat_;
+	float aerostat_tr_ = -1.0f; // last `fade` sent to the hull shader
+	float aerostat_fade_ = 0.0f; // 0 solid .. 1 most see-through (over the base / camera focus / close)
+	float daylight_ = 1.0f; // 0 night .. 1 day (update_lighting), for day-only visuals
+	uint32_t seen_mines_ = 0xFFFFFFFFu;
+	float drone_spin_ = 0.0f;
+	Ref<StandardMaterial3D> m_ring_, m_blast_, m_shadow_, m_glyph_, m_dust_puff_, m_sweep_;
+	void build_detect();
+	void update_detect_visuals(float real_dt);
+	void make_sensor_visual(StructVisual &v, Node3D *root, const dp::Structure &s);
+	void make_drone_station_visual(StructVisual &v, Node3D *root, const dp::Structure &s);
+	void make_radar_visual(StructVisual &v, Node3D *root, const dp::Structure &s);
+	void update_sensor_visual(StructVisual &v, const dp::Structure &s);
+	void update_radar_visual(StructVisual &v, const dp::Structure &s, bool night);
+	void update_drone_station_visual(StructVisual &v, const dp::Structure &s);
 };
 
 } // namespace godot

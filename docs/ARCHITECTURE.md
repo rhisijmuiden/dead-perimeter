@@ -1164,3 +1164,275 @@ Numbers live in `src/core/game.h` (step 3d block); requisitions, squads, automat
   and CIWS with nothing in arc searched every substep), best-first line-of-sight candidates and the LOS grid.
 - **Hold = quiet and dark (lead):** an automatic MG tower in `hold` draws no power, its searchlight is off and it
   is no light attractor. CIWS hit rolls use the defence RNG stream, so CIWS fire does not shift horde spawns.
+
+## Step 3e contract: detection (fog of war, motion sensors, drones, radar, minefields, aerostat)
+
+Binding for slice 3e (GDD §5.1 "Cheap perimeters with sensors", "Minefields", "Recon aerostat"; §7.1 recon). Core
+mechanics first: blast debris, smoke and fancy effects come in 3g. Numbers in `src/core/game.h`, tunable.
+
+### Fog of war (what the commander knows)
+
+Detection only matters if the player cannot see everything, so 3e adds fog of war **for the dead only** (terrain,
+houses, trees and own structures stay visible; no darkened terrain).
+
+- A **visibility grid** at 4 m (128×128 for a 256-cell map), rebuilt every 0.25 s: each detection source stamps a
+  disc. A walker is **seen** when its grid cell is lit. `Game::walker_seen(i)` / a packed byte array for the renderer.
+  Rendering and picking only show seen walkers. Shooting is unchanged (MGs/soldiers/CIWS fire at what is in their own
+  range, which is always inside their own vision).
+- Sources and radii (day / night):
+  - every own structure: 20 m / 12 m; MG tower, CIWS, auto turret: 45 m / 30 m (45 m when its searchlight is lit);
+  - soldier: 30 m / 18 m (on a walkway or tower +15 %); survivor at work outside: 10 m / 6 m;
+  - motion sensor 18 m (day and night), drone 35 m (IR, day and night), aerostat 90 m / 60 m (thermal).
+- **Contacts** (blips, not models): radar sweeps and stale sightings give contacts.
+  `get_contacts() -> Array` of `{id, x, y, count_est, source ("radar"|"sensor"|"mine"|"drone"|"last_seen"), age_s}`.
+  A group = walkers clustered within 12 m (cheap clustering on the coarse grid). `count_est` is rounded (≈5/10/25/50/
+  100+). Contacts older than 30 s (60 s for radar) are dropped. A group that leaves vision leaves a `last_seen`
+  contact.
+- Debug / settings: `set_fog_of_war(bool)` (default on; the New-game screen gets a "Fog of war" toggle next to the
+  other settings). Fog off = every walker is seen and contacts are still produced.
+
+### Research branch "intel" (new)
+
+| id | RP | hours | requires | unlocks |
+|---|---|---|---|---|
+| `motion_sensors` | 20 | 2 | — | `motion_sensor` |
+| `minefields` | 30 | 3 | — | minefield tool |
+| `drones` | 35 | 3 | `motion_sensors` | `drone_station` |
+| `radar` | 50 | 4 | `motion_sensors` | `radar_tower` |
+| `radar_range` | 40 | 3 | `radar` | radar range +50 % |
+| `aerostat` | 60 | 5 | `radar` | requisition `aerostat` |
+
+### Motion sensor
+
+| kind | size | cost | HP | power |
+|---|---|---|---|---|
+| `motion_sensor` | 1×1 | 15 | 40 | 0.2 kW |
+
+- On open ground or **mounted on a wall cell of any tier** (`on_wall`, like a wall-mounted MG; does not change the
+  wall's line-of-sight rules). Unpowered = off.
+- Lights its 18 m disc in the visibility grid. When ≥ 1 walker is inside and the sensor was quiet: `sensor_alert(cell,
+  count)` (cooldown 30 s per sensor) and a `"sensor"` contact. Survivors and soldiers do not trigger it.
+- Noise 0. `get_cell_info` adds `sensor_active: bool, sensor_count: int`.
+
+### Drone station and drones
+
+| kind | size | cost | HP | power |
+|---|---|---|---|---|
+| `drone_station` | 2×2 | 80 | 150 | 2 kW (charging) |
+
+- Each station holds **one drone** (quadcopter). States: `docked`, `charging`, `outbound`, `on_station`, `returning`.
+  Flight speed 18 m/s at 35 m height; endurance 240 s of flight, then it returns; recharge 60 s (unpowered station =
+  no recharge).
+- **Auto-investigate** (default on per station, `set_drone_auto(cell, bool)`): an idle drone flies to the nearest
+  unhandled sensor alert or mine blast (or radar contact when `auto_radar` is on — off by default), hovers 20 s over it,
+  lights its 35 m disc, then sends `drone_report(station_cell, x, y, count)` and returns (or takes the next alert).
+- Manual: `drone_investigate(station_cell, x, y) -> bool` (any point on the map within endurance range; reasons
+  `ERR_NO_DRONE`, `ERR_OUT_OF_RANGE`, `ERR_NOT_CHARGED` below 30 %). `drone_recall(station_cell)`.
+- Noise 2 while flying (walkers within 15 m look up and drift toward it slowly; they cannot reach it).
+- `get_drones() -> Array` of `{station: Vector2i, state, x, y, z, yaw, battery 0..1, target: Vector2, auto: bool}`.
+
+### Radar tower
+
+| kind | size | cost | HP | power |
+|---|---|---|---|---|
+| `radar_tower` | 2×2 | 120 | 200 | 4 kW |
+
+- Rotating dish, one sweep per 4 s. Each sweep turns walker groups within **150 m** (225 m with `radar_range`) into
+  `"radar"` contacts (position + `count_est`, no models). It does **not** light the visibility grid (radar does not
+  reveal individuals); the drone or aerostat does. Unpowered = off. Noise 0.
+- Max 2 radar towers in 3e. `get_cell_info` adds `radar_range_m`, `dish_angle`.
+
+### Minefields
+
+- Tool `place_mines(from: Vector2i, to: Vector2i) -> int` (rectangle, max 12×12 cells, returns mines laid). Only on
+  open, buildable ground (no structures, roads later, water); cost **4 materials per mine cell**; refused within 6 m of
+  a walker (`ERR_DEAD_NEARBY`). `can_place_mines(from, to) -> {ok, count, cost, reason}` for the preview.
+- A walker entering an armed mine cell sets it off: walkers within 3 m are killed, 3–6 m take 60 damage; own
+  structures within 3 m take 80 damage; soldiers/survivors in 6 m are lost/injured (they avoid mine cells, see below).
+  Blast noise 35 (one burst), `mine_blast(cell, kills)` (alerts merge within 10 s / 15 m), `"mine"` contact, and the
+  cell lights in the visibility grid for 3 s.
+- The cell becomes **spent** (crater decal). `rearm_mines(from, to) -> int` re-lays spent cells in the rectangle for
+  the same price (same rules). `clear_mines(from, to)` removes armed/spent cells (refund 50 % for armed).
+- Survivors and soldiers route around mine cells (impassable in the friendly and soldier fields). The dead do not
+  know about them (unchanged horde flow field).
+- `get_cell_info` on a mine cell: `{kind: "mine", armed: bool}`. `get_mines() -> PackedInt32Array` of cell indices
+  with a state byte (for the renderer), or a version counter + packed arrays.
+
+### Recon aerostat
+
+- Requisition `aerostat` (120 CP, needs research `aerostat`, max 1). Delivered by the troop helicopter queue (same
+  flight rules); it inflates at the landing point over 10 s, then rises to 120 m.
+- `move_aerostat(x, y) -> bool`: drifts at 3 m/s to the point and holds. Lights a 90 m / 60 m disc. Noise 0. Cannot be
+  attacked by the dead.
+- `get_state().aerostat`: `{present, state ("inflating"|"moving"|"holding"), x, y, z, yaw, target}`.
+
+### Roaming horde (something to find by day)
+
+- From day 2, once per day at a random time between 09:00 and 15:00, a **roaming horde** of 30 + 15 × day walkers
+  (max 200) spawns at the map edge and wanders along a slow random route (0.5 m/s, waypoints across the map). It is
+  pulled toward loud noise like any walker (noise rules unchanged) and joins the night siege if it is within 160 m of
+  the base at dusk. `roaming_horde_spawned()` (no position: the player has to find it).
+
+### `get_state()` additions
+
+```
+fog_of_war: bool, seen_walkers: int, contacts: int, drones: int, aerostat: Dictionary,
+mines_armed: int, mines_spent: int, radar_towers: int
+```
+`noise_sources` can contain `"drones"` and `"mines"`.
+
+### New signals
+
+`sensor_alert(cell, count)`, `mine_blast(cell, kills)`, `drone_report(station_cell, x, y, count)`,
+`roaming_horde_spawned()`, plus `squad_arrived`-style `aerostat_arrived()`.
+
+### Rendering (C++)
+
+- Walkers: draw only seen walkers (pack seen ones into the MultiMesh; no per-instance alpha). Bodies of unseen kills
+  still appear (they are in vision by definition: something saw the kill or a mine went off).
+- Contacts: pulsing amber ground rings (radius from `count_est`) with the source icon; `last_seen` contacts as a
+  dashed grey ring that fades. Batched (one MultiMesh).
+- Motion sensor: short post with a small sensor head and an LED (green idle, blinking red when triggered); wall
+  version clamps on the wall top / walkway rail.
+- Drone station: concrete pad with a charging cabinet and landing marks; drone: small quadcopter (4 spinning rotor
+  discs, blinking IR light), shadow on the ground, dashed flight line to its target when selected.
+- Radar tower: steel lattice tower (~12 m) with a rotating dish (`dish_angle`); faint sweep wedge on the ground near
+  the base only (no full-map overlay).
+- Mines: armed cells show small disturbed-soil dots (subtle, visible when the minefield tool is active or zoomed in);
+  spent cells a dark crater decal. Blast: brief flash + dust puff (pooled), full fire/explosion art in 3g.
+- Aerostat: large white-grey blimp (~25 m long, 4 fins, small sensor gondola), slow yaw toward its heading, ground
+  shadow, gentle bob; inflating = scaled up from the landing point.
+
+### UI (DesignPiet)
+
+- Research panel: new **Intel** branch column with the six nodes (EN + NL).
+- Build bar: new **Intel** category: Motion sensor (ground or on wall, shows its 18 m disc), Drone station, Radar
+  tower (shows range ring), **Minefield** tool (drag a rectangle, preview cells green/red, cost, count; modifier or
+  sub-tool for Re-arm and Clear).
+- Selection panels: drone station (drone state, battery bar, Auto-investigate toggle, "Send drone" click tool,
+  Recall), radar tower (range, contacts in range), sensor (active/count).
+- Command panel: aerostat requisition card; when present an "Aerostat" row with "Move" click tool.
+- Alerts: sensor alert ("Motion at the north fence", click to jump), mine blast (kills), drone report ("Drone: ~25 dead
+  at …"), roaming horde spotted (first time a roaming horde becomes a contact), aerostat arrived.
+- Contacts list (small collapsible list under the alerts or in the command panel): count, source, age; click jumps.
+- New-game settings: "Fog of war" toggle (default on).
+- All text EN + NL.
+
+## Contract changes (3e, C++)
+
+Deviations and clarifications from implementing the step 3e contract. UI code can rely on these.
+Numbers live in `src/core/game.h` (step 3e block); everything else is in `src/core/game_detect.cpp`
+(fog, contacts, sensors, drones, radar, mines, aerostat, roaming horde). Detection uses its own RNG stream
+(`detect_rng_`), so roaming hordes and drone choices do not shift the other streams.
+
+- **Coordinates:** `x, y` in contacts, drones and the aerostat are core metres (world X and Z); every such
+  dictionary also carries **`pos: Vector3`** (world position, ground height added; drones and the aerostat include
+  their altitude). `drone_investigate` / `can_drone_investigate` / `move_aerostat` take metres too.
+- **Fog of war:** `set_fog_of_war(bool)` **persists across `new_game`** (it is a setting, not game state).
+  Survivors stamp vision only while **outside** (working a field, pump, walking); inside a building they do not.
+  Searchlight rule: at night an MG tower keeps the 45 m radius while its light is lit (powered and crewed, or
+  automatic and not on hold); otherwise MG towers and the CIWS use 30 m. Mine blasts light 6 m for 3 s. `get_visibility() -> PackedByteArray` (one
+  byte per 4 m cell, row-major, 0/1) and `get_visibility_size() -> Vector2i` (128×128) for overlays; the version
+  bumps on every rebuild. The walker MultiMesh draws only seen walkers. `get_state.seen_walkers` counts them.
+- **Contacts:** grouping = walkers binned on a 12 m grid; repeatedly take the densest bin plus its 8 neighbours (a
+  group is at most 36 m across), centroid + count. A new contact of the same source within 15 m refreshes the old one
+  (same `id`, age 0). Max 64 contacts (oldest dropped). Groups in vision are re-clustered every 1 s; a seen group
+  that leaves vision becomes `last_seen` at its last centroid, but only while unseen walkers are still within 30 m
+  of it (a group wiped out in plain view leaves no contact); `count_est` is the smaller of the two counts. Extra key **`roaming: bool`** (the group holds walkers
+  of a roaming horde). Sensor contacts sit at the centroid of the walkers in the disc (not the sensor).
+- **Contacts, playtest fixes (GPU playtest after PR #12):**
+  - **`in_sight: bool`** on every contact (`get_contacts()` and `dp::Contact::in_sight` for the renderer): at least
+    half the walkers of a group near the contact (within max(15 m, ring radius)) are lit in the visibility grid.
+    Re-checked every 1 s contact scan and on every refresh; always `false` for `last_seen`. With fog off every
+    live contact is in sight. The renderer draws no ring for in-sight contacts (the walkers show).
+  - **`radius_m: float`** on every contact: the ring radius, `dp::contact_radius(count_est)` =
+    clamp(4 + sqrt(count_est) * 1.6, 5, 22) m, the formula of `contacts_list.gd _ring_radius`.
+  - **Ring merge:** after clustering, groups whose rings overlap (centres closer than r1 + r2) are merged greedily,
+    largest first, counts summed and re-rounded, centroid weighted by count. A merge is refused when any member
+    group's centre would end up more than 22 m (`CONTACT_RING_MAX`) from the merged centroid, so a siege ring
+    does not chain into one blob at the base centre. Radar reports, `last_seen` tracking and `in_sight` use the
+    merged groups. A new report of the same source within 15 m **or whose ring overlaps** an existing contact
+    refreshes the nearest one (same `id`, new position and count) instead of adding a second ring. The 64 cap
+    stays. Bench `detect`: 7 contacts at the end instead of 16, step mean unchanged (~0.91 ms).
+  - **Stale contacts:** a radar contact goes when the dish passes its bearing and no walker group (last 1 s scan)
+    has its centroid within 30 m of it, i.e. at most one scan + one rotation (~5 s) after the group is wiped
+    out, not after 60 s. Any other live contact (radar, sensor, mine, drone; at least 2 s old) goes at the next
+    1 s scan when its centre is lit or inside a powered motion sensor's 18 m disc and no group is within 30 m.
+    `last_seen` keeps its own rules (it marks where a group slipped into the fog, so a lit empty centre is normal).
+- **Intel branch:** the research tree has **26 nodes**; the six intel nodes follow `large_storage` in the order of
+  the contract table. `minefields` unlocks `["minefield"]` (a tool id, not a kind), `aerostat` unlocks `["aerostat"]`
+  (a requisition id), `radar_range` unlocks nothing.
+- **Motion sensor:** on a wall it is a wall mount like the MG tower (`on_wall`, wall tier keys, wall HP added);
+  the walkway and the wall's line-of-sight rules are unchanged (it is a walkway cell when the wall is). Ground
+  sensors do not block movement. Extra cell-info keys: `range_m` (18) and `alerted` (true for 3 s after an alert).
+  The count in `sensor_alert` is the exact number in the disc; the contact uses the rounded estimate.
+- **Drone station:** draws 2 kW only while its drone charges (docked below 100 %). `get_drones()` entries are
+  `{station, state, x, y, z, pos, yaw, battery, target: Vector2 (metres), auto, auto_radar, powered}`.
+  New **`set_drone_auto_radar(cell, bool)`** (default off). New **`can_drone_investigate(station_cell, x, y) ->
+  {ok, reason}`** (same checks, no state change) for the click tool. Reasons: `ERR_GAME_OVER`, `ERR_NO_DRONE`
+  (no station at the cell), `ERR_OUT_OF_RANGE` (off the map, or the round trip does not fit the battery left: climb to
+  35 m at 8 m/s, both legs, the descent onto the pad and a 3 s reserve; an accepted order always reaches its target), `ERR_NOT_CHARGED` (docked / charging below 30 %). An airborne drone can be re-tasked.
+  The drone heads home on its own when the battery left only covers the way back. On arrival at the target the
+  report goes out after the 20 s hover (`count` = rounded walkers in its 35 m disc, like `count_est`; 0 = nothing)
+  and adds a `"drone"` contact; when the battery cuts the hover short it reports before heading home.
+  Auto-investigate never sends two drones to the same spot: an alert within 15 m of a spot a drone is flying to or
+  hovering over, or reported on in the last 30 s, is dropped. Alerts (sensor, blast, radar with `auto_radar`) wait
+  90 s for a drone and alerts within 15 m merge. Auto-investigate trips also budget the 20 s hover. Lure: walkers within 15 m of a flying drone
+  drift toward its ground point at 0.3 m/s. Drone station cell info: `drone_state, battery, auto, auto_radar`.
+- **Drone recall (playtest fix):** `drone_recall` marks the drone **`recalled`** (new `get_drones()` key, bool):
+  it flies home, lands and stays on the pad until it is **fully charged and an alert raised after the recall**
+  arrives; alerts queued before the recall are skipped by this drone (other drones still take them). A new
+  alert = a new sensor / mine / radar alert entry, or a fresh sensor or mine event merging into a queued one; a
+  radar re-sweep of the same group is not new. Taking an alert, a manual `drone_investigate` or switching
+  `set_drone_auto` from off to on clears the flag. Chosen over "hold auto for 60 s" because it follows the
+  player's intent (stop chasing these) without a timer that relaunches the drone at a stale alert. A recall of
+  a drone that is not flying still answers `false` and changes nothing.
+- **Radar:** a third tower answers `ERR_LIMIT_REACHED` (new key). Cell info adds `contacts_in_range` (radar contacts
+  within its range). The sweep is a 4 s rotation; a group is reported when the dish passes its bearing
+  (groups from the last 1 s contact scan), so blips appear around the dish, not all at once.
+- **Minefields:**
+  - `place_mines` lays the **valid cells only** (partial rectangle) and returns the count; `can_place_mines` counts the
+    same cells. Valid = buildable ground without structure (roads allowed; water and bridges not). Off-map parts
+    are clipped; a rectangle wholly off the map: `ERR_OFF_MAP`; over 12 cells a side: **`ERR_TOO_LARGE`** (new key);
+    no valid cell: `ERR_NOT_BUILDABLE`; `ERR_DEAD_NEARBY` for any walker within 6 m of the rectangle; then
+    `ERR_NO_MATERIALS`. A preview with `ERR_NOT_RESEARCHED` carries `requires: "minefields"`.
+  - Mine cells (armed or spent) are **not buildable** (`can_place` → `ERR_NOT_BUILDABLE`); clear them first.
+  - `can_rearm_mines(from, to)` (new) is the rearm preview; `ERR_NO_SPENT_MINES` (new key) when there is nothing to
+    re-arm. `clear_mines(from, to) -> int` returns cells cleared and refunds 2 materials per armed mine.
+  - One `mine_blast` signal per blast (chain reactions are separate blasts); the UI merges alerts within 10 s / 15 m.
+    Soldiers within 6 m take damage (lost when HP runs out: `soldier_lost`); soldiers within 3 m are lost; survivors
+    outside within 3 m die (`survivor_died(name, "DEATH_MINE")`, new key); survivors have no HP, so 3–6 m does
+    nothing to them. People inside buildings or on a wall are safe. Spent cells reopen to survivors and soldiers
+    when the friendly route is next rebuilt (it is rebuilt on place / rearm / clear, not on every blast).
+  - `get_mines() -> PackedInt32Array`: one int per mine cell, `cell_index * 4 + state` (1 armed, 2 spent;
+    `cell_index = y * map_width + x`); `get_mines_version() -> int` bumps on every change (redraw only then).
+  - Noise source `"mines"` (35, decays over 3 s); blasts are attractors for 5 s. With more than 6 attractors the
+    horde uses a 4 m coverage grid for the jog test (same answers as the plain loop, far cheaper when a
+    minefield under siege goes off several times a second).
+- **Aerostat:** `get_requisitions()` gains `aerostat` (`soldiers: 0, beds: 0`), reason **`ERR_LIMIT_REACHED`** when
+  one is present or queued; it never needs beds. It rides the troop-helicopter queue; at touchdown
+  `aerostat_arrived()` fires (no `squad_arrived`) and inflation starts. `get_state.aerostat` adds `inflate` (0..1),
+  `pos`, and `vision_m` (90 day / 60 night); the vision radius grows with altitude while it climbs. `state` is ""
+  when not present. It turns at 10°/s toward its heading.
+- **Roaming horde:** spawned from the detection RNG at a map edge; walkers carry `horde.roam` (group slot + 1).
+  They follow 5 random waypoints at 0.5 m/s (8 m spread), pick a new route when done, and turn into ordinary
+  walkers when a noise attractor pulls them or when they are within 160 m of the base at dusk; groups farther away
+  keep wandering through the night. Up to 8 groups at once. `get_state.roaming_walkers` counts them.
+- **`get_state()` extra keys** (beyond the contract list): `drones_flying: int`, `roaming_walkers: int`.
+  Noise sources `"drones"` (2 per flying drone) and `"mines"`.
+- **Signals** as in the contract; `drone_report(station_cell, x, y, count)` with `x, y` in metres.
+- **New i18n keys** (EN + NL): `ERR_LIMIT_REACHED`, `ERR_TOO_LARGE`, `ERR_DEAD_NEARBY`, `ERR_NO_SPENT_MINES`,
+  `ERR_NO_DRONE`, `ERR_OUT_OF_RANGE`, `ERR_NOT_CHARGED`, `DEATH_MINE`, `NOISE_SRC_DRONES`, `NOISE_SRC_MINES`.
+  Research / structure / alert texts for the UI are DesignPiet's.
+- **Dev helpers** (not for the UI): `debug_spawn_roaming(count) -> int`, `debug_spawn_aerostat(pos: Vector3)`.
+- **Rendering (placeholders):** sensor post with LED, drone pad + quadcopter with spinning rotors and ground
+  shadow, lattice radar with a rotating dish, mine dots / crater decals (rebuilt on `get_mines_version`), amber
+  contact rings (grey for `last_seen`, pulse and fade), additive blast flash, aerostat envelope with fins and gondola
+  plus ground shadow. Not yet: source icons on rings, dashed `last_seen` rings, the drone flight line, blast dust.
+- **Cost:** bench `core_bench 30 detect` (fog, 6 sensors (4 on walls), 2 drone stations, 2 radars, 320 mines,
+  aerostat, 5000 walkers): step mean ~0.91 ms (was 0.97), p95 ~1.13 ms; `rebuild_visibility` 0.018 ms with 121
+  structures; all of `update_detect` ~0.02 ms a step. Step instructions -27 % (callgrind) from the attractor grid.
+  The max (~4 ms) is the pre-existing full horde flow-field rebuild (3.3 ms, 256x256) when wall HP bands change,
+  also seen in the plain 5000-walker scenario (0.79 ms mean, max ~4-5 ms); not detection.
+- `get_cell_info` also returns `bridge: bool` (DesignPiet, 3e): the minefield preview skips bridge cells, matching
+  `place_mines`.
