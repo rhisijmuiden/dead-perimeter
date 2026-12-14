@@ -86,13 +86,14 @@ private:
 	Ref<Image> splat_img_;
 	PackedByteArray splat_bytes_;
 	Ref<ImageTexture> splat_tex_, height_tex_, noise_tex_;
-	Ref<ShaderMaterial> m_terrain_, m_water_, m_grass_, m_bush_, m_rock_, m_tree_, m_grime_;
+	Ref<ShaderMaterial> m_terrain_, m_water_, m_grass_, m_bush_, m_rock_, m_tree_, m_tree_lod_mat_, m_grime_;
 	Ref<ArrayMesh> grass_mesh_, bush_mesh_, rock_mesh_, tree_mesh_[TREE_VARIANTS], tree_proxy_[2], tree_lod_[2];
 	FogVolume *fog_ = nullptr;
 	Ref<FogMaterial> fog_mat_;
 	// Last values sent (update_lighting writes only changes).
 	float sent_day_ = -1.0f, sent_wind_ = -1.0f, sent_wind_dir_ = 1e9f, sent_fog_ = -1.0f;
 	float sent_contrast_ = -1.0f, sent_saturation_ = -1.0f;
+	float sent_shadow_ = -1.0f; // sun shadow max distance last set (follows the zoom)
 	std::vector<uint8_t> worn_src_; // worn-ground source per cell at the last refresh (0 / 230 house / 255 structure)
 	int worn_rect_cells_ = 0; // cells rewritten by the last refresh (stats)
 	int vol_fog_on_ = -1;
