@@ -438,6 +438,10 @@ private:
 	static void bind_fx_methods();
 	void init_fx();
 	void update_fx(float real_dt);
+	// Structures that can burn when damaged (not walls/gates/poles), rebuilt on structures_version.
+	std::vector<int> fx_burn_candidates_;
+	uint32_t fx_burn_version_ = 0xFFFFFFFFu;
+	size_t fx_burn_count_ = 0;
 	void fx_shot(const dp::ShotEvent &s);
 	void fx_event(const dp::GameEvent &e);
 	float ground(float x, float y) const;

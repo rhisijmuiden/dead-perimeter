@@ -9,6 +9,7 @@
 #include <godot_cpp/classes/image.hpp>
 #include <godot_cpp/classes/image_texture.hpp>
 #include <godot_cpp/classes/mesh.hpp>
+#include <godot_cpp/classes/rendering_server.hpp>
 #include <godot_cpp/classes/shader.hpp>
 #include <godot_cpp/classes/viewport.hpp>
 #include <godot_cpp/core/class_db.hpp>
@@ -36,6 +37,10 @@ constexpr int MAX_FIRES = 24;
 constexpr int FIRE_FLAMES = 10, FIRE_SMOKE = 20, FIRE_EMBERS = 8; // per fire slot (looping instances)
 constexpr int FIRE_PUFFS = FIRE_FLAMES + FIRE_SMOKE;
 constexpr int MAX_LIGHTS = 12;
+// The fx clock is a float uniform: once it reaches REBASE_AT it is shifted back by REBASE_BY (a power
+// of two, so every live start time shifts exactly and no particle moves), keeping it below 8192 s
+// (precision better than 1 ms) however long the session runs.
+constexpr float REBASE_AT = 8192.0f, REBASE_BY = 4096.0f;
 
 // Per quality level 0 Low .. 3 Ultra.
 constexpr float Q_SPAWN[4] = { 0.35f, 0.6f, 1.0f, 1.4f };
@@ -84,9 +89,10 @@ const AABB FX_AABB(Vector3(-50, -50, -50), Vector3(dp::MAP_W *dp::CELL + 100, 20
 
 const char *PUFF_SHADER = "shader_type spatial;\n"
 						  "render_mode unshaded, blend_premul_alpha, depth_draw_never, cull_disabled, shadows_disabled, skip_vertex_transform, fog_disabled;\n" FX_COMMON R"(
-uniform float soft = 1.0;
 uniform sampler2D noise_tex : filter_linear_mipmap, repeat_enable;
+#ifdef SOFT_PARTICLES
 uniform sampler2D depth_tex : hint_depth_texture, filter_nearest;
+#endif
 varying vec4 v_a; // age01, type, seed, age (s)
 varying float v_env;
 varying vec4 v_col;
@@ -197,10 +203,12 @@ void fragment() {
 		col = hot(h * 0.72) * h * 0.75 * tint;
 		a = h * 0.18;
 	}
-	// TODO(DevPiet): depth read per smoke/fire pixel (overdraw!); measure on the RTX 3060 in a full
-	// night, keep it for quality 3 only if it costs.
-	if (soft > 0.5) {
-		// Soft edge where the sprite cuts into the ground or a wall.
+#ifdef SOFT_PARTICLES
+	// Soft edge where the sprite cuts into the ground or a wall (High and Ultra). The Low/Medium
+	// variant is compiled without the depth texture, so it never asks for a depth copy either.
+	// GPU knob: if the depth reads under heavy smoke overdraw cost on the target GPU, move High to
+	// the hard variant in DPFx::set_quality (quality_ >= 3).
+	{
 		float d = texture(depth_tex, SCREEN_UV).r;
 #if CURRENT_RENDERER == RENDERER_COMPATIBILITY
 		vec3 ndc = vec3(SCREEN_UV, d) * 2.0 - 1.0;
@@ -212,6 +220,7 @@ void fragment() {
 		col *= s;
 		a *= s;
 	}
+#endif
 	ALBEDO = col;
 	ALPHA = clamp(a, 0.0, 1.0);
 }
@@ -559,8 +568,15 @@ Ref<ArrayMesh> make_casing_mesh(const Ref<Material> &mat) {
 
 void DPFx::init(Node3D *parent, const dp::TerrainMap *terrain) {
 	if (m_puff_.is_null()) {
+		sn_fx_time_ = StringName("fx_time");
+		sn_wind_ = StringName("wind");
+		sn_ambient_ = StringName("ambient");
+		sn_density_ = StringName("density");
 		noise_ = make_noise_texture();
 		m_puff_ = fx_mat(PUFF_SHADER);
+		sh_puff_hard_ = m_puff_->get_shader();
+		sh_puff_soft_.instantiate();
+		sh_puff_soft_->set_code(String("#define SOFT_PARTICLES\n") + PUFF_SHADER);
 		m_puff_->set_shader_parameter("noise_tex", noise_);
 		m_spark_ = fx_mat(SPARK_SHADER);
 		m_chunk_ = fx_mat(CHUNK_SHADER);
@@ -581,6 +597,10 @@ void DPFx::init(Node3D *parent, const dp::TerrainMap *terrain) {
 		r.mm->set_use_colors(true);
 		r.mm->set_mesh(mesh);
 		r.mm->set_instance_count(size); // all zero = life 0 = not drawn
+		r.rid = r.mm->get_rid();
+		r.buf.resize(static_cast<int64_t>(size) * Ring::STRIDE);
+		r.buf.fill(0.0f);
+		r.dirty.reserve(64);
 		// Pull the instance data into the CPU-side cache now (first per-instance write), not on the
 		// first explosion.
 		r.mm->set_instance_color(0, Color(0, 0, 0, 0));
@@ -590,6 +610,8 @@ void DPFx::init(Node3D *parent, const dp::TerrainMap *terrain) {
 		r.inst->set_custom_aabb(FX_AABB);
 		r.inst->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
 		parent->add_child(r.inst);
+		r.inst->set_visible(false); // nothing alive yet (update() shows a pool while it has live particles)
+		r.shown = false;
 	};
 	const Ref<ArrayMesh> quad_puff = make_quad(m_puff_), quad_spark = make_quad(m_spark_), quad_decal = make_quad(m_decal_);
 	make_ring(decals_, DECALS, quad_decal);
@@ -618,9 +640,19 @@ void DPFx::init(Node3D *parent, const dp::TerrainMap *terrain) {
 void DPFx::set_quality(int q) {
 	quality_ = std::clamp(q, 0, 3);
 	if (m_puff_.is_valid()) {
-		m_puff_->set_shader_parameter("density", Q_DENSITY[quality_]);
-		m_spark_->set_shader_parameter("density", Q_DENSITY[quality_]);
-		m_puff_->set_shader_parameter("soft", quality_ >= 2 ? 1.0f : 0.0f);
+		const Ref<Shader> &want = quality_ >= 2 ? sh_puff_soft_ : sh_puff_hard_;
+		if (m_puff_->get_shader() != want) {
+			m_puff_->set_shader(want);
+			// Re-send everything the new shader reads (render may happen before the next update()).
+			m_puff_->set_shader_parameter("noise_tex", noise_);
+			m_puff_->set_shader_parameter(sn_fx_time_, time_);
+			sent_wind_ = Vector3(1e9f, 0, 0);
+			sent_amb_ = Vector3(-1, -1, -1);
+			m_puff_->set_shader_parameter(sn_wind_, last_wind_);
+			m_puff_->set_shader_parameter(sn_ambient_, last_amb_);
+		}
+		m_puff_->set_shader_parameter(sn_density_, Q_DENSITY[quality_]);
+		m_spark_->set_shader_parameter(sn_density_, Q_DENSITY[quality_]);
 	}
 	// Fires beyond the cap keep their slots but the oldest are let go when a new one starts.
 }
@@ -657,13 +689,54 @@ void DPFx::emit(Ring &r, const Vector3 &o, const Vector3 &vel, float t0, float l
 	if (!r.mm.is_valid()) {
 		return;
 	}
-	const int i = r.take();
-	// TODO(DevPiet): two RenderingServer calls per particle (~200 per big blast); if a burst shows up
-	// in profiles, batch into a CPU mirror and upload dirty ranges with multimesh_set_buffer.
-	r.mm->set_instance_transform(i, Transform3D(Basis(vel, Vector3(t0, life, size), Vector3(type, seed, z)), o));
+	put(r, r.take(), o, vel, t0, life, size, type, seed, z, col);
+	r.alive_until = std::max(r.alive_until, t0 + life);
+}
+
+void DPFx::put(Ring &r, int i, const Vector3 &o, const Vector3 &vel, float t0, float life, float size, float type, float seed, float z,
+		const Color &col) {
+	// Godot's MultiMesh buffer layout: the 3x4 transform by rows, then the colour. The shaders read
+	// the basis columns: [0] velocity, [1] (start, life, size), [2] (type, seed, z).
+	float *d = r.buf.ptrw() + static_cast<int64_t>(i) * Ring::STRIDE;
+	d[0] = vel.x, d[1] = t0, d[2] = type, d[3] = o.x;
+	d[4] = vel.y, d[5] = life, d[6] = seed, d[7] = o.y;
+	d[8] = vel.z, d[9] = size, d[10] = z, d[11] = o.z;
 	// Tints are authored in sRGB (like the palette); the shaders work in linear.
 	const Color lin = col.srgb_to_linear();
-	r.mm->set_instance_color(i, Color(lin.r, lin.g, lin.b, col.a));
+	d[12] = lin.r, d[13] = lin.g, d[14] = lin.b, d[15] = col.a;
+	if (!r.all_dirty) {
+		r.dirty.push_back(i);
+	}
+}
+
+void DPFx::flush_ring(Ring &r) {
+	if (!r.mm.is_valid() || (!r.all_dirty && r.dirty.empty())) {
+		return;
+	}
+	RenderingServer *rs = RenderingServer::get_singleton();
+	if (r.all_dirty) {
+		rs->multimesh_set_buffer(r.rid, r.buf);
+		++flush_buffer_uploads_;
+	} else {
+		const float *b = r.buf.ptr();
+		for (int i : r.dirty) {
+			const float *d = b + static_cast<int64_t>(i) * Ring::STRIDE;
+			rs->multimesh_instance_set_transform(r.rid, i, Transform3D(d[0], d[1], d[2], d[4], d[5], d[6], d[8], d[9], d[10], d[3], d[7], d[11]));
+			rs->multimesh_instance_set_color(r.rid, i, Color(d[12], d[13], d[14], d[15]));
+		}
+		flush_instance_writes_ += static_cast<int>(r.dirty.size());
+	}
+	r.all_dirty = false;
+	r.dirty.clear();
+}
+
+void DPFx::flush() {
+	if (!ready()) {
+		return;
+	}
+	for (Ring *r : rings()) {
+		flush_ring(*r);
+	}
 }
 
 void DPFx::explosion(const Vector3 &pos, float size) {
@@ -814,9 +887,7 @@ void DPFx::write_fire(int slot) {
 	const float s = f.size;
 	const Vector3 up(0, 1, 0);
 	auto put = [&](Ring &ring, int i, const Vector3 &o, const Vector3 &vel, float period, float sz, float type, float seed, const Color &c) {
-		ring.mm->set_instance_transform(i, Transform3D(Basis(vel, Vector3(f.t0, period, sz), Vector3(type, seed, f.end)), o));
-		const Color lin = c.srgb_to_linear();
-		ring.mm->set_instance_color(i, Color(lin.r, lin.g, lin.b, c.a));
+		this->put(ring, i, o, vel, f.t0, period, sz, type, seed, f.end, c);
 	};
 	const int p0 = slot * FIRE_PUFFS;
 	for (int i = 0; i < FIRE_FLAMES; ++i) {
@@ -1007,9 +1078,10 @@ void DPFx::update(float dt, const Vector3 &cam, const Vector3 &focus, float dayl
 	if (!ready()) {
 		return;
 	}
-	// TODO(DevPiet): fx_time is a float uniform; after many hours of play its precision drops
-	// (~4 ms at 9 h). Rebase (shift every live start time) if very long sessions matter.
 	time_ += std::max(0.0f, dt);
+	if (time_ >= REBASE_AT) {
+		rebase(REBASE_BY);
+	}
 	cam_ = cam;
 	focus_ = focus;
 	// Kept fires not refreshed this frame go out; finished fires free their slot.
@@ -1027,18 +1099,108 @@ void DPFx::update(float dt, const Vector3 &cam, const Vector3 &focus, float dayl
 	}
 	const float day = std::clamp(daylight, 0.0f, 1.0f);
 	const Vector3 amb = Vector3(0.3f, 0.33f, 0.4f).lerp(Vector3(1.0f, 0.97f, 0.92f), day);
-	m_puff_->set_shader_parameter("fx_time", time_);
-	m_puff_->set_shader_parameter("wind", wind);
-	m_puff_->set_shader_parameter("ambient", amb);
-	m_spark_->set_shader_parameter("fx_time", time_);
-	m_spark_->set_shader_parameter("wind", wind);
-	m_spark_->set_shader_parameter("ambient", amb);
-	m_chunk_->set_shader_parameter("fx_time", time_);
-	m_decal_->set_shader_parameter("fx_time", time_);
+	last_wind_ = wind;
+	last_amb_ = amb;
+	// Pools with nothing alive are hidden: no draw call, no vertex work for thousands of dead
+	// instances, and no depth copy for the soft puffs while no smoke is up. Same pixels.
+	bool any_fire = false;
+	for (const FireSlot &f : fires_) {
+		any_fire = any_fire || f.used;
+	}
+	for (Ring *r : rings()) {
+		const bool fire_pool = r == &fire_puffs_ || r == &fire_sparks_;
+		const bool show = fire_pool ? any_fire : time_ <= r->alive_until;
+		if (show != r->shown) {
+			r->shown = show;
+			r->inst->set_visible(show);
+		}
+	}
+	// fx_time only where something is drawn; wind/ambient only when they change.
+	if (puffs_.shown || fire_puffs_.shown) {
+		m_puff_->set_shader_parameter(sn_fx_time_, time_);
+	}
+	if (sparks_.shown || fire_sparks_.shown) {
+		m_spark_->set_shader_parameter(sn_fx_time_, time_);
+	}
+	if (chunks_.shown || casings_.shown) {
+		m_chunk_->set_shader_parameter(sn_fx_time_, time_);
+	}
+	if (decals_.shown) {
+		m_decal_->set_shader_parameter(sn_fx_time_, time_);
+	}
+	if (!wind.is_equal_approx(sent_wind_)) {
+		sent_wind_ = wind;
+		m_puff_->set_shader_parameter(sn_wind_, wind);
+		m_spark_->set_shader_parameter(sn_wind_, wind);
+	}
+	if (!amb.is_equal_approx(sent_amb_)) {
+		sent_amb_ = amb;
+		m_puff_->set_shader_parameter(sn_ambient_, amb);
+		m_spark_->set_shader_parameter(sn_ambient_, amb);
+	}
 	update_lights();
 	shake_ = std::max(0.0f, shake_ - std::max(0.0f, dt) * 0.8f);
 	impacts_this_frame_ = casings_this_frame_ = pops_this_frame_ = 0;
 	++frame_;
+}
+
+void DPFx::rebase(float d) {
+	// Every stored time is a float; d is a power of two no larger than the clock, so for any start time
+	// t0 >= d the shift t0 - d is exact and (fx_time - t0) - the particle's age - stays bit-identical.
+	// Older start times only belong to particles long dead, and to the looping instances of a fire
+	// burning since before the last rebase (rounded by < 0.25 ms of loop phase: invisible).
+	const float t_old = time_;
+	time_ -= d;
+	for (Ring *r : rings()) {
+		if (!r->mm.is_valid()) {
+			continue;
+		}
+		const bool fire_pool = r == &fire_puffs_ || r == &fire_sparks_;
+		float *b = r->buf.ptrw();
+		for (int i = 0; i < r->size; ++i) {
+			float *p = b + static_cast<int64_t>(i) * Ring::STRIDE;
+			if (p[5] <= 0.0f) {
+				continue; // never written
+			}
+			const float t0_old = p[1];
+			const float age_old = t_old - t0_old;
+			p[1] = t0_old - d;
+			if (fire_pool) {
+				p[10] -= d; // fire end time
+			}
+			// Self-check (stats): live particles started at or after d keep their exact age.
+			const bool live = fire_pool || age_old <= p[5];
+			if (live && t0_old >= d && time_ - p[1] != age_old) {
+				++rebase_mismatch_;
+			}
+		}
+		r->alive_until -= d;
+		r->all_dirty = true;
+		r->dirty.clear();
+	}
+	for (LightSrc &l : light_srcs_) {
+		l.t0 -= d;
+	}
+	for (FireSlot &f : fires_) {
+		f.t0 -= d;
+		f.end -= d;
+	}
+	++rebases_;
+	// Re-send the clock now (a render may come before the next update()).
+	m_puff_->set_shader_parameter(sn_fx_time_, time_);
+	m_spark_->set_shader_parameter(sn_fx_time_, time_);
+	m_chunk_->set_shader_parameter(sn_fx_time_, time_);
+	m_decal_->set_shader_parameter(sn_fx_time_, time_);
+}
+
+float DPFx::debug_skip_time(float seconds) {
+	if (ready() && seconds > 0.0f) {
+		time_ += std::min(seconds, REBASE_AT);
+		if (time_ >= REBASE_AT) {
+			rebase(REBASE_BY);
+		}
+	}
+	return time_;
 }
 
 Dictionary DPFx::stats() const {
@@ -1062,6 +1224,15 @@ Dictionary DPFx::stats() const {
 	d["casings_spawned"] = casings_.spawned;
 	d["decals_spawned"] = decals_.spawned;
 	d["shake"] = shake_;
+	d["rebases"] = rebases_;
+	d["rebase_mismatch"] = rebase_mismatch_;
+	d["flush_instance_writes"] = flush_instance_writes_;
+	d["flush_buffer_uploads"] = flush_buffer_uploads_;
+	int shown = 0;
+	for (const Ring *r : { &puffs_, &sparks_, &chunks_, &casings_, &decals_, &fire_puffs_, &fire_sparks_ }) {
+		shown += r->shown ? 1 : 0;
+	}
+	d["pools_drawn"] = shown;
 	return d;
 }
 
@@ -1080,7 +1251,10 @@ double DPWorld::get_camera_shake() const { return fx_.camera_shake(); }
 void DPWorld::set_fx_quality(int q) { fx_.set_quality(q); }
 int DPWorld::get_fx_quality() const { return fx_.quality(); }
 Dictionary DPWorld::get_fx_stats() const { return fx_.stats(); }
-void DPWorld::fx_explosion(const Vector3 &pos, double size) { fx_.explosion(pos, static_cast<float>(size)); }
+void DPWorld::fx_explosion(const Vector3 &pos, double size) {
+	fx_.explosion(pos, static_cast<float>(size));
+	fx_.flush(); // script call: may come after this frame's update_fx
+}
 
 void DPWorld::init_fx() { fx_.init(content_, &game_.terrain); }
 
@@ -1089,10 +1263,22 @@ void DPWorld::update_fx(float real_dt) {
 		return;
 	}
 	// Damaged structures (below 30 % HP) burn: a small persistent fire, keyed by cell. Walls and
-	// gates are left out (hundreds of cells; their damage shows in the wall shader).
-	// TODO(DevPiet): walks every structure (walls included) each frame; cheap now, could use a
-	// damaged-structures list from the core or run on walls_hp_version / structures_version changes.
-	for (const dp::Structure &s : game_.structures) {
+	// gates are left out (hundreds of cells; their damage shows in the wall shader). Only the few
+	// non-wall structures are checked per frame: their indices are cached per structures_version
+	// (kinds change only with a version bump: place / destroy / HQ upgrade).
+	if (fx_burn_version_ != game_.structures_version || fx_burn_count_ != game_.structures.size()) {
+		fx_burn_version_ = game_.structures_version;
+		fx_burn_count_ = game_.structures.size();
+		fx_burn_candidates_.clear();
+		for (size_t i = 0; i < game_.structures.size(); ++i) {
+			const dp::Kind k = game_.structures[i].kind;
+			if (k != dp::Kind::None && k != dp::Kind::Wall && k != dp::Kind::Gate && k != dp::Kind::Pole) {
+				fx_burn_candidates_.push_back(static_cast<int>(i));
+			}
+		}
+	}
+	for (int idx : fx_burn_candidates_) {
+		const dp::Structure &s = game_.structures[static_cast<size_t>(idx)];
 		if (!s.alive() || s.kind == dp::Kind::Wall || s.kind == dp::Kind::Gate || s.kind == dp::Kind::Pole || s.max_hp <= 0.0f ||
 				s.hp >= 0.3f * s.max_hp) {
 			continue;
@@ -1117,6 +1303,7 @@ void DPWorld::update_fx(float real_dt) {
 	const dp::Vec2 wd = dp::yaw_dir(game_.wind_dir());
 	const float ws = 0.5f + 2.5f * game_.wind();
 	fx_.update(real_dt * static_cast<float>(time_scale_), cam, focus, daylight_, Vector3(wd.x * ws, 0.0f, wd.y * ws));
+	fx_.flush(); // this frame's events (drained before sync_visuals) and fires, in one go
 }
 
 void DPWorld::fx_shot(const dp::ShotEvent &s) {
@@ -1305,9 +1492,17 @@ bool DPWorld::debug_fx(const String &kind, const Vector3 &pos) {
 		}
 	} else if (kind == "scorch") {
 		fx_.scorch(p, 2.0f);
+	} else if (kind == "minefield") { // dev: 20 big blasts in one frame (one flush), the burst worst case
+		for (int i = 0; i < 20; ++i) {
+			const Vector3 q(p.x + std::cos(static_cast<float>(i)) * 20.0f, 0.0f, p.z + std::sin(static_cast<float>(i)) * 20.0f);
+			fx_.explosion(Vector3(q.x, ground(q.x, q.z), q.z), 2.0f);
+		}
+	} else if (kind == "time_skip") { // dev: fx clock + pos.x seconds (tests the clock rebase)
+		fx_.debug_skip_time(static_cast<float>(pos.x));
 	} else {
 		return false;
 	}
+	fx_.flush();
 	return true;
 }
 

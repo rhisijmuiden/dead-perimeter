@@ -45,6 +45,22 @@ func _run() -> void:
 			w.fx_explosion(c + Vector3(cos(i) * 20.0, 0.0, sin(i) * 20.0), 2.0)
 	var burst := float(Time.get_ticks_usec() - tb) / 10.0
 	print("FX BURST 20x big explosion mean_us=%.0f" % burst)
+	# The same burst as one frame's sim events (one flush at the end), e.g. a minefield going up.
+	var tm := Time.get_ticks_usec()
+	for k in 10:
+		w.debug_fx("minefield", c)
+	print("FX MINEFIELD 20x big explosion, one flush, mean_us=%.0f stats=%s" % [float(Time.get_ticks_usec() - tm) / 10.0, str(w.get_fx_stats())])
+	# Long session: jump the fx clock past the rebase point with effects alive; ages must not change.
+	for i in 4:
+		w.debug_fx("fire", c + Vector3(i * 6.0, 0.0, 0.0))
+	w.debug_fx("time_skip", Vector3(8190.0 - float(w.get_fx_stats()["time"]), 0, 0))
+	w.fx_explosion(c, 1.0)
+	w.debug_fx("barrage", c)
+	w.debug_fx("fire", c + Vector3(0.0, 0.0, 8.0))
+	for i in 120:
+		w.debug_advance(1.0 / 30.0)
+	var fs: Dictionary = w.get_fx_stats()
+	print("FX REBASE time=%.3f rebases=%d rebase_mismatch=%d fires=%d" % [fs["time"], fs.get("rebases", -1), fs.get("rebase_mismatch", -1), fs["fires"]])
 	w.queue_free()
 	_night(5000)
 	quit(0)
@@ -69,8 +85,9 @@ func _night(n: int) -> void:
 		w.place("tent", k, 0)
 	w.skip_to_night()
 	w.debug_advance(1.0)
-	var spawned: int = w.debug_spawn_zombies(n, 30.0, 60.0)
-	w.debug_advance(10.0)
+	var spawned: int = w.debug_spawn_zombies(n, 28.0, 50.0)
+	for i in 30:  # the horde reaches the ring (frame by frame, so the FX clock runs too)
+		w.debug_advance(0.5)
 	var frames := 0
 	var total := 0
 	var fx_total := 0

@@ -14,10 +14,12 @@
 #include <godot_cpp/classes/multi_mesh_instance3d.hpp>
 #include <godot_cpp/classes/node3d.hpp>
 #include <godot_cpp/classes/omni_light3d.hpp>
+#include <godot_cpp/classes/shader.hpp>
 #include <godot_cpp/classes/shader_material.hpp>
 #include <godot_cpp/classes/texture2d.hpp>
 #include <godot_cpp/variant/dictionary.hpp>
 
+#include <array>
 #include <cstdint>
 #include <vector>
 
@@ -65,17 +67,36 @@ public:
 	// daylight 0..1; wind = drift velocity of smoke (m/s, world XZ).
 	void update(float dt, const Vector3 &cam, const Vector3 &focus, float daylight, const Vector3 &wind);
 
+	// Sends this frame's new particles to the RenderingServer. DPWorld calls it at the end of its
+	// frame (after events and update()); the script entry points call it themselves.
+	void flush();
+	// Dev: jump the fx clock forward (tests the clock rebase); returns the new time.
+	float debug_skip_time(float seconds);
+
 	// 0..1 camera shake (decays); the camera rig reads it through DPWorld::get_camera_shake().
 	float camera_shake() const { return shake_; }
 	Dictionary stats() const;
 
 private:
+	// One MultiMesh pool. Instance data is written into a CPU mirror (`buf`, Godot's buffer layout:
+	// 12 floats transform rows + 4 colour) and sent to the RenderingServer once per frame in flush(),
+	// instance by instance (measured: a 20-blast minefield, ~3,800 particles, costs ~0.26 ms either
+	// way in GLES3, and per-instance writes keep the renderer's dirty-region uploads small); the
+	// whole buffer goes up only after a clock rebase, which the mirror makes exact without reading
+	// anything back from the renderer.
 	struct Ring {
+		static constexpr int STRIDE = 16;
 		Ref<MultiMesh> mm;
+		RID rid;
 		MultiMeshInstance3D *inst = nullptr;
 		int size = 0;
 		int next = 0;
 		int spawned = 0; // total, for stats
+		PackedFloat32Array buf;
+		std::vector<int> dirty; // instances written since the last flush (until `all_dirty`)
+		bool all_dirty = false;
+		float alive_until = -1.0f; // fx time after which nothing in the pool is drawn (one-shot pools)
+		bool shown = true;
 		int take() {
 			const int i = next;
 			next = (next + 1) % size;
@@ -103,6 +124,12 @@ private:
 
 	void emit(Ring &r, const Vector3 &o, const Vector3 &vel, float t0, float life, float size, float type, float seed, float z,
 			const Color &col);
+	// Writes instance i of r into the mirror (col in sRGB) and queues it for flush().
+	void put(Ring &r, int i, const Vector3 &o, const Vector3 &vel, float t0, float life, float size, float type, float seed, float z,
+			const Color &col);
+	void flush_ring(Ring &r);
+	// Shifts the fx clock and every stored time back by `d` seconds (exact for live particles).
+	void rebase(float d);
 	void write_fire(int slot);
 	void add_light(const Vector3 &pos, const Color &col, float energy, float range, float life, float priority);
 	void update_lights();
@@ -121,15 +148,23 @@ private:
 	float shake_ = 0.0f;
 	Vector3 cam_, focus_;
 	int impacts_this_frame_ = 0, casings_this_frame_ = 0, pops_this_frame_ = 0;
+	int rebases_ = 0, rebase_mismatch_ = 0; // stats: clock rebases, live particles whose age changed
+	int flush_instance_writes_ = 0, flush_buffer_uploads_ = 0; // stats
+	Vector3 sent_wind_ = Vector3(1e9f, 0, 0), sent_amb_ = Vector3(-1, -1, -1); // last values sent to the shaders
+	Vector3 last_wind_, last_amb_ = Vector3(1, 1, 1);
 
 	Ring puffs_, sparks_, chunks_, casings_, decals_, fire_puffs_, fire_sparks_;
+	static constexpr int RING_COUNT = 7;
+	std::array<Ring *, RING_COUNT> rings() { return { &puffs_, &sparks_, &chunks_, &casings_, &decals_, &fire_puffs_, &fire_sparks_ }; }
 	std::vector<FireSlot> fires_;
 	std::vector<LightSrc> light_srcs_;
 	std::vector<OmniLight3D *> lights_;
 
 	// Shared across games (built once).
 	Ref<ShaderMaterial> m_puff_, m_spark_, m_chunk_, m_decal_;
+	Ref<Shader> sh_puff_soft_, sh_puff_hard_; // with / without the soft-particle depth read (High+ / Low-Medium)
 	Ref<Texture2D> noise_;
+	StringName sn_fx_time_, sn_wind_, sn_ambient_, sn_density_;
 };
 
 } // namespace godot
