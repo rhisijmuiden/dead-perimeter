@@ -274,16 +274,24 @@ void fragment() {
 	float dk = smoothstep(0.0, 1.4, depth);
 	vec3 col = mix(lin3(vec3(0.25, 0.29, 0.23)), lin3(vec3(0.10, 0.17, 0.19)), dk);
 	float a = mix(0.42, 0.9, dk);
+	// Shore foam: depth warped by two noise scales (the 2 m height grid must not show as straight
+	// segments), a soft gradient towards the shore, ripples lapping in, torn into lace by noise.
 	float fn = texture(noise_tex, xz / 2.2 + TIME * vec2(0.012, -0.016)).r;
-	float band = 1.0 - smoothstep(0.0, 0.28, depth + (fn - 0.5) * 0.12);
-	float pulse = 0.6 + 0.4 * sin(TIME * 1.3 - depth * 30.0 + fn * 6.0);
-	float foam = band * smoothstep(0.3, 0.6, fn * pulse + band * 0.35);
-	col = mix(col, lin3(vec3(0.70, 0.69, 0.64)), foam * 0.75);
+	float fn2 = texture(noise_tex, xz / 0.85 - TIME * vec2(0.021, 0.013)).g;
+	float fd = depth + (fn - 0.5) * 0.22 + (fn2 - 0.5) * 0.07;
+	float shore = 1.0 - smoothstep(0.0, 0.6, fd);
+	float wave = 0.5 + 0.5 * sin(fd * 20.0 - TIME * 1.5 + fn * 6.0);
+	float lace = smoothstep(0.42, 0.8, fn2 * 0.55 + wave * 0.45 + shore * 0.2);
+	float edge = (1.0 - smoothstep(0.0, 0.1, fd)) * smoothstep(0.35, 0.7, fn2);
+	float foam = clamp(shore * shore * lace * 0.9 + edge * 0.5, 0.0, 1.0);
+	col = mix(col, lin3(vec3(0.68, 0.68, 0.64)), foam * 0.8);
+	// The waterline itself fades in over the first centimetres (no hard cut against the bank).
+	a *= smoothstep(-0.02, 0.12, fd);
 	float fres = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 4.0);
 	// Cheap sky reflection (the background is a flat colour, so there is little to reflect).
 	EMISSION = sky_col * (0.08 + 0.5 * fres) * (1.0 - foam);
 	ALBEDO = col;
-	ALPHA = clamp(max(a, foam * 0.85) + fres * 0.25, 0.0, 1.0);
+	ALPHA = clamp(max(a, foam * 0.75 * smoothstep(-0.02, 0.06, fd)) + fres * 0.25 * a, 0.0, 1.0);
 	ROUGHNESS = mix(0.05, 0.6, foam);
 	SPECULAR = 0.6;
 }
