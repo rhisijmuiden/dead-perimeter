@@ -925,9 +925,8 @@ VEH_WEAPON_30MM,30 mm autocannon,30mm-snelvuurkanon
 VEH_WEAPON_120MM,120 mm gun and coax MG,120mm-kanon en coax-mitrailleur
 VEH_REQUISITIONS,Vehicles,Voertuigen
 VEH_REQUISITIONS_SUB,By road convoy,Per konvooi over de weg
-VEH_CREW_N,{n} crew,{n} bemanning
 VEH_BAY_M,Garage bay,Garageplek
-VEH_BAY_L,Hangar bay,Hangar
+VEH_BAY_L,Hangar bay,Hangarplek
 VEH_CARD_TIP,"Armour {armour} %, {weapon}. Crew of {crew} sleep in your beds.","Pantser {armour} %, {weapon}. {crew} bemanningsleden slapen in je bedden."
 VEH_REQUEST_TIP,Request a {name} for {cost} CP. Crew of {n}. It drives in from the map edge.,Vraag een {name} aan voor {cost} CP. {n} bemanningsleden. Rijdt binnen vanaf de kaartrand.
 VEH_WHY_BEDS,"Crew of {n} needs beds, {free} free. Build barracks or tents.","{n} bemanningsleden hebben bedden nodig, {free} vrij. Bouw barakken of tenten."
