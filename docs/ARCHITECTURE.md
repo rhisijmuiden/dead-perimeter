@@ -1436,3 +1436,59 @@ Numbers live in `src/core/game.h` (step 3e block); everything else is in `src/co
   also seen in the plain 5000-walker scenario (0.79 ms mean, max ~4-5 ms); not detection.
 - `get_cell_info` also returns `bridge: bool` (DesignPiet, 3e): the minefield preview skips bridge cells, matching
   `place_mines`.
+
+## World look and graphics quality (DesignPiet, `src/godot/dp_look.*`)
+
+`DPLook` (owned by `DPWorld` as `look_`) is the presentation layer for the ground and nature. No
+gameplay state; `dp_world_render.cpp` only calls into it (`build_static_world`, `build_terrain_mesh`,
+`build_water_mesh`, `rebuild_trees`, `sync_visuals` on structure changes, end of `update_lighting`).
+
+- **Terrain shader** (`ShaderMaterial` on the terrain mesh, world-space, no UVs): a 256x256 biome map
+  (`splat`: r forest, g road incl. bridges, b sand, a worn ground) plus a 512 px tiling noise texture
+  (r/g fbm, b/a detail normal), both generated at start. Grass lush/dry by macro noise, dark clumps,
+  forest litter, bare dirt patches, rock on slopes (> ~0.2 slope), sand and a dry shore band, wet band
+  and silt at the waterline, asphalt road with cracks and a gravel shoulder, slow cloud shadows by day,
+  detail normals from the noise texture (mipmapped, so no shimmer at full zoom-out). Biome edges are
+  noise-warped; the masks are blurred once on the CPU so cells never show as stairs.
+- **Worn ground**: `structures_changed()` rewrites only the alpha channel (structures and houses at
+  full value, a two-cell soft ring round them) and re-uploads the 256 KB texture. Grass, bushes and
+  rocks read the same mask in their vertex shader and shrink away, so placing or removing a structure
+  never rebuilds grass meshes.
+- **Grass and clutter**: per 32x32-cell chunk (64 m, 8x8 chunks) one `MultiMeshInstance3D` each for grass
+  tufts (8 blades, 24 tris), bushes and rocks, with a chunk `custom_aabb` (frustum culling per chunk)
+  and `visibility_range_end` (whole far chunks skipped). Transform-only instance data, no shadows,
+  generated once per game / quality change; no per-frame CPU work. Tufts take the exact ground colour
+  (`grass_tint()` is shared GLSL), sway with the game's wind (`wind`, `wind_dir`, gusts from noise)
+  and shrink to nothing between `fade_start` and `fade_end` camera distance.
+- **Trees**: three pine variants (stacked drooping cones, rim-to-tip gradient) and three broadleaf
+  variants (lumpy blob crowns, limbs), vertex-coloured, per-instance tint, wind sway in the vertex shader
+  (`COLOR.a` = sway weight). Visible meshes cast no shadow; per-chunk shadow-only proxies (7-tri cone,
+  20-tri ball) do. Built from `terrain.trees` (alive only) on `trees_version`; same data as before.
+- **Water**: depth from a 257x257 corner-height texture (both renderers, no depth texture): murky
+  shallows to dark deep, scrolling detail normals (sun/moon glint), fresnel, fake sky reflection
+  (`sky_col` follows the background colour), breathing foam line at the shore.
+- **Night fog** (Forward+ only; the Compatibility renderer has no fog shaders): a `FogVolume` box over the
+  map with height falloff; env volumetric fog is enabled only after dusk (`night > 0.35`) and its global
+  density stays 0. Lamps and searchlights (`light_volumetric_fog_energy` 1) light it; the moon 0.25.
+- **Grading**: `adjustment_contrast/saturation` per time of day (less saturated, more contrast at night).
+
+### `set_graphics_quality(quality: int)` / `get_graphics_quality() -> int`
+
+0 Low, 1 Medium, 2 **High** (default, 1080p on an RTX 3060), 3 Ultra. Persisted by `Settings.graphics_quality`
+(`user://settings.cfg`, `[graphics] quality`), applied by `game.gd` after `new_game` and when the
+setting changes (pause menu and main menu: "Graphics" segmented control). Safe to call any time.
+
+| | Low | Medium | High | Ultra |
+|---|---|---|---|---|
+| Grass tufts / grass cell | 3 | 5 | 8 | 12 |
+| Grass fade (m from camera) | 50-70 | 80-105 | 110-145 | 160-210 |
+| Bush/rock fade (m) | 80-110 | 120-160 | 170-220 | 230-300 |
+| Night fog volume (froxels) | off | 64 x 64 | 64 x 96 | 96 x 128 |
+| SSAO / SSIL | off / off | low, half size / off | medium / low, half | high / medium |
+| Sun shadows | 2 splits, 90 m, 2k atlas | 4 splits, 115 m, 4k | 4 splits, 135 m, 4k | 4 splits, 170 m, 8k |
+| Anti-aliasing / scaling | FXAA, FSR 1 at 77 % | FXAA | MSAA 2x | MSAA 4x |
+
+FSR, SSIL and the fog volume apply in Forward+ only. `set_graphics_quality` also carries the hook for the
+FX layer's `set_quality(int)` (comment `// FX quality hook` in `dp_world.cpp`).
+`debug_render_stats()` adds `grass_instances`, `tree_instances`, `graphics_quality`, `draw_calls`,
+`primitives`, `objects`, `video_mem` and `fps`.

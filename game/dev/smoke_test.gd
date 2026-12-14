@@ -61,6 +61,15 @@ func _run() -> void:
 	w.new_game(1234)
 	var size: Vector2i = w.get_map_size()
 	_check(size == Vector2i(256, 256), "map size %s" % size)
+	# Graphics presets: every level applies (grass rebuilt per density), back to the default.
+	if w.has_method("set_graphics_quality"):
+		var grass := {}
+		for q in [0, 3, 2]:
+			w.set_graphics_quality(q)
+			grass[q] = w.debug_render_stats()["grass_instances"]
+		_check(w.get_graphics_quality() == 2, "graphics quality back to High")
+		_check(grass[0] < grass[2] and grass[2] < grass[3], "grass density follows the preset %s" % grass)
+		_check(w.debug_render_stats()["tree_instances"] > 0, "trees built")
 
 	# Find the command post near the centre.
 	var cp := Vector2i(-1, -1)
@@ -683,6 +692,9 @@ func _settings_file() -> void:
 	_check(S.load_text('[general]\nlocale=["x"]\n[game]\nfog_of_war="abc"\n[controls]\nedge_scroll=0\n'),
 			"settings: wrong types still load")
 	_check(S.fog_of_war == true and S.edge_scroll == false and S.locale in ["en", "nl"], "settings: wrong types fall back")
+	_check(S.load_text('[graphics]\nquality=3\n') and S.graphics_quality == 3, "settings: graphics quality reads")
+	_check(S.load_text('[graphics]\nquality=9\n') and S.graphics_quality == 3, "settings: graphics quality clamped")
+	_check(S.load_text('[graphics]\nquality="high"\n') and S.graphics_quality == 2, "settings: graphics quality falls back")
 	S.free()
 
 

@@ -8,6 +8,11 @@ MENU_SEED_ROLL,Roll a random seed,Kies een willekeurige seed
 MENU_INFO,Info,Info
 MENU_QUIT,Quit to desktop,Afsluiten
 MENU_LANGUAGE,Language,Taal
+MENU_GRAPHICS,Graphics,Beeldkwaliteit
+GFX_LOW,Low,Laag
+GFX_MEDIUM,Medium,Middel
+GFX_HIGH,High,Hoog
+GFX_ULTRA,Ultra,Ultra
 MENU_CLOSE,Close,Sluiten
 MENU_BUILD,Build {v},Versie {v}
 LANG_EN,English,English

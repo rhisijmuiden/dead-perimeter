@@ -3,6 +3,7 @@ extends Node
 ## the main menu and the game scene. Persists to user://settings.cfg.
 
 signal locale_changed(locale: String)
+signal graphics_quality_changed(quality: int)
 
 const PATH := "user://settings.cfg"
 const LOCALES := ["en", "nl"]
@@ -15,6 +16,11 @@ var edge_scroll := true
 
 ## Fog of war for the dead (step 3e), set on the New-game screen; default on.
 var fog_of_war := true
+
+## Graphics preset: 0 Low, 1 Medium, 2 High (default, tuned for 1080p on an RTX 3060), 3 Ultra.
+## Applied by game.gd through DPWorld.set_graphics_quality().
+const GRAPHICS_DEFAULT := 2
+var graphics_quality := GRAPHICS_DEFAULT
 
 ## Seed for the next game. -1 = pick a random one.
 var pending_seed := -1
@@ -54,6 +60,7 @@ func load_text(text: String) -> bool:
 	reduce_motion = _cfg_bool(cfg, "accessibility", "reduce_motion", false)
 	edge_scroll = _cfg_bool(cfg, "controls", "edge_scroll", true)
 	fog_of_war = _cfg_bool(cfg, "game", "fog_of_war", true)
+	graphics_quality = _cfg_int(cfg, "graphics", "quality", GRAPHICS_DEFAULT, 0, 3)
 	return true
 
 
@@ -64,6 +71,22 @@ static func _cfg_bool(cfg: ConfigFile, section: String, key: String, default: bo
 	if v is int:
 		return v != 0
 	return default
+
+
+static func _cfg_int(cfg: ConfigFile, section: String, key: String, default: int, lo: int, hi: int) -> int:
+	var v: Variant = cfg.get_value(section, key, default)
+	if v is int or v is float:
+		return clampi(int(v), lo, hi)
+	return default
+
+
+func set_graphics_quality(value: int) -> void:
+	value = clampi(value, 0, 3)
+	if value == graphics_quality:
+		return
+	graphics_quality = value
+	save()
+	graphics_quality_changed.emit(graphics_quality)
 
 
 func set_locale(value: String) -> void:
@@ -80,6 +103,7 @@ func save() -> void:
 	_cfg.set_value("accessibility", "reduce_motion", reduce_motion)
 	_cfg.set_value("controls", "edge_scroll", edge_scroll)
 	_cfg.set_value("game", "fog_of_war", fog_of_war)
+	_cfg.set_value("graphics", "quality", graphics_quality)
 	_cfg.save(PATH)
 
 
