@@ -1338,6 +1338,7 @@ Array DPWorld::get_vehicles() const {
 		d["home"] = home_ok ? to_v2i(game_.structures[static_cast<size_t>(v.home)].cell()) : Vector2i(-1, -1);
 		d["bay"] = home_ok ? v.bay : -1;
 		d["unreachable"] = v.unreachable;
+		d["engine"] = game_.vehicle_engine_on(v); // step 3f review: false in a bay, parked home or on silent watch
 		// Remaining route (metres) for the selected vehicle's dashed line.
 		Array route;
 		float route_len = 0.0f;

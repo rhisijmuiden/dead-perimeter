@@ -343,6 +343,7 @@ constexpr float NOISE_TANK_GUN = 50.0f, TANK_GUN_NOISE_S = 3.0f;
 constexpr float VEH_LIMP_MULT = 0.3f; // out of fuel on return
 constexpr float VEH_BLACKOUT_MULT = 0.7f; // night, lights off, off-road
 constexpr float VEH_IDLE_FUEL = 0.2f; // idling outside a bay: this share of the moving fuel use
+constexpr float VEH_ENGINE_OFF_S = 10.0f; // silent watch: holding still with nothing to shoot this long = engine off
 constexpr float VEH_VIS_DAY = 40.0f, VEH_VIS_NIGHT = 25.0f, VEH_VIS_LIGHTS = 45.0f;
 constexpr float VEH_LIGHT_LURE_R = 25.0f, VEH_LIGHT_LURE_SPEED = 0.6f; // walkers drift toward lit vehicles at night
 constexpr float VEH_RETARGET_S = 0.5f;
@@ -353,6 +354,10 @@ constexpr float GUARD_VEH_R = 15.0f;
 constexpr float SQUAD_LOAD_RANGE = 60.0f; // ERR_SQUAD_FAR beyond
 constexpr float BOARD_DIST = 3.5f; // a soldier this close to the APC climbs in
 constexpr float VEH_ARRIVE_M = 1.5f;
+constexpr float VEH_STUCK_S = 3.0f; // no progress along the route this long = stuck
+constexpr int VEH_STUCK_TRIES = 3; // stuck re-plans in a row before it gives up and holds (unreachable)
+constexpr int VEH_REPLANS_PER_STEP = 1; // route searches the vehicle update may start per substep (orders are not capped)
+constexpr float VEH_ASTAR_W = 1.2f; // A* heuristic weight (routes at most 20 % costlier than the best)
 // Weapons: 0 .50 cal HMG, 1 30 mm autocannon, 2 120 mm gun, 3 coax MG. Ammo per shot from the global pool.
 constexpr float HMG_RANGE = 70.0f, HMG_INTERVAL = 0.12f, HMG_DAMAGE = 120.0f;
 constexpr float CANNON_RANGE = 90.0f, CANNON_INTERVAL = 0.4f, CANNON_SPLASH = 2.5f, CANNON_DAMAGE = 200.0f;
@@ -702,6 +707,9 @@ struct Vehicle {
 	uint32_t path_struct_ver = ~0u, path_mines_ver = ~0u, path_road_ver = ~0u;
 	bool unreachable = false;
 	float stuck_t = 0.0f;
+	float still_t = 0.0f; // seconds standing still with nothing to shoot (silent watch: engine off)
+	float stuck_ref = 1e30f; // route left (metres) when it last made progress
+	int stuck_tries = 0; // re-plans in a row without progress
 	int patrol_leg = 0; // 0 driving to a, 1 to b
 	bool arrived = false; // move / guard / sortie point reached
 	float quiet_t = 0.0f; // sortie: seconds without a walker within SORTIE_QUIET_R
@@ -715,6 +723,8 @@ struct VehicleOrderCheck {
 	bool ok = false;
 	std::string reason;
 	std::vector<Vec2> route; // metres, the planned route (cell centres) for the preview
+	std::vector<int32_t> cells; // core: first leg as map cells (order_vehicle reuses it)
+	int goal_cell = -1;
 };
 struct RoadCheck {
 	bool ok = false;
@@ -1054,11 +1064,20 @@ public:
 	float veh_cell_cost(int cell, int own) const;
 	float veh_speed_factor(const Vehicle &v, int cell) const;
 	// Grid A* (8-neighbour) from a point to a goal cell; route = cells after the start. false: no route.
+	// Routes never pass through buildings: `own` only applies to the goal check (callers pass -1; bays are
+	// entered and left by a straight leg from the apron).
 	bool veh_route(float sx, float sy, int goal, int own, std::vector<int32_t> &route) const;
 	// Dev/test: a vehicle appears at (x, y) now, delivered (crew, no CP, no queue). Returns its id.
 	int debug_spawn_vehicle(VehicleKind k, float x, float y);
 	Vec2 convoy_entry() const; // map-edge point convoys start from
+	Vec2 post_parking_point() const; // where vehicles without a bay park (in front of the post)
+	bool veh_reachable(Vec2 from, Vec2 to) const; // a vehicle route exists (cached components, no search)
+	bool vehicle_engine_on(const Vehicle &v) const; // noise and idle fuel (off in a bay, parked home, silent watch)
 	int attractor_count() const { return static_cast<int>(attractors_.size()); } // tests
+	uint32_t astar_runs() const { return astar_runs_; } // tests / bench: A* searches since new_game
+	// Tests / dev: the terrain was edited directly (cells, heights, bridges): drop the cached vehicle cost
+	// grid. In-game edits (roads, cleared forest, structures, mines) are tracked by version counters.
+	void invalidate_vehicle_grid() { veh_static_ok_ = false; }
 	// Bodies and decals (ring buffers; inactive slots have active == false).
 	const std::vector<Body> &bodies() const { return bodies_; }
 	const std::vector<Decal> &decals() const { return decals_; }
@@ -1300,7 +1319,15 @@ private:
 	void vehicle_pick_bay(Vehicle &v);
 	void vehicles_building_lost(int idx);
 	void vehicle_squads(float dt);
-	bool vehicle_set_goal(Vehicle &v, float x, float y, bool in_bay);
+	// planned: check_vehicle_order's result for this order (its first leg is reused instead of searched again).
+	// best_effort (convoys, returns): no route = drive to the reachable cell nearest the goal instead.
+	bool vehicle_set_goal(Vehicle &v, float x, float y, bool in_bay, const VehicleOrderCheck *planned = nullptr, bool best_effort = false);
+	void vehicle_hold(Vehicle &v); // order "move" on the spot (holds there)
+	// Soldiers of q who are aboard (or climbed in) get out beside v (its apron when in a bay; where they
+	// are when v is null); q leaves the vehicle. Returns the point they got out at.
+	Vec2 squad_off_vehicle(Squad &q, const Vehicle *v);
+	int32_t veh_comp_near(float x, float y) const; // routing component at / next to a point, -1 none
+	int veh_nearest_reachable(float sx, float sy, float x, float y) const; // drivable cell nearest (x, y) reachable from s
 	int vehicle_pick_target(const Vehicle &v, float range, float min_range) const;
 	void vehicle_splash(Vehicle &v, float x, float y, float radius, float dmg_centre, float dmg_edge);
 	void deliver_convoy(int req_kind);
@@ -1617,6 +1644,24 @@ private:
 	mutable std::vector<int32_t> astar_from_;
 	mutable std::vector<uint32_t> astar_stamp_;
 	mutable uint32_t astar_gen_ = 0;
+	mutable uint32_t astar_runs_ = 0;
+	// Vehicle routing caches (rebuilt lazily when a route is asked for):
+	// veh_static_: terrain part of veh_cell_cost (water / bridges, houses, slope, roads, sand, forest),
+	// keyed on roads_version_ + trees_version; veh_cost_ (== veh_cell_cost(cell, -1)) and veh_comp_
+	// (4-connected component per passable cell) add structures and mines, keyed on those plus
+	// structures_version + mines_version_.
+	// Diagonal steps never cut corners, so 4-connectivity is exact: different components = no route.
+	mutable std::vector<float> veh_static_;
+	mutable bool veh_static_ok_ = false;
+	mutable uint32_t veh_static_roads_ = 0, veh_static_trees_ = 0;
+	mutable std::vector<float> veh_cost_;
+	mutable std::vector<int32_t> veh_comp_;
+	mutable bool veh_comp_ok_ = false;
+	mutable uint32_t veh_comp_struct_ = 0, veh_comp_mines_ = 0;
+	mutable std::vector<int32_t> veh_comp_queue_;
+	int veh_replans_left_ = 0; // re-plans the update may still start this substep (VEH_REPLANS_PER_STEP)
+	void ensure_vehicle_grid() const;
+	bool vehicle_replan_ok(); // takes one re-plan from this substep's budget
 	struct AStarNode {
 		float f;
 		int32_t cell;

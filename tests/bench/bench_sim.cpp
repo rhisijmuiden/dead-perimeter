@@ -22,7 +22,8 @@
 //     stations (auto-investigate), 2 radar towers, 300 mines outside the ring and an aerostat, vs
 //     5,000 walkers topped up every step (`core_bench 60 detect` runs only this one).
 //   - vehicles (step 3f): the detection base plus a garage on a path, 8 vehicles (2 of each kind)
-//     sortieing round the ring again and again, vs 5,000 walkers (`core_bench 60 vehicles`).
+//     sortieing round the ring again and again, vs 5,000 walkers (`core_bench 60 vehicles`); then the
+//     routing worst cases: a long route, a walled pocket, and a wall cutting all 8 routes at once.
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -783,8 +784,12 @@ void bench_vehicles(float seconds, int n = 5000) {
 	int lost = 0, shots = 0;
 	for (int s = 0; s < steps && !g.game_over; ++s) {
 		const Clock::time_point t0 = Clock::now();
+		const uint32_t runs0 = g.astar_runs();
 		g.step(1.0f / 30.0f);
 		times.push_back(ms_since(t0));
+		if (std::getenv("VEHDBG") && (times.back() > 3.0 || g.astar_runs() != runs0)) {
+			std::printf("  step %d: %.3f ms, A* %u\n", s, times.back(), g.astar_runs() - runs0);
+		}
 		for (const GameEvent &e : g.events) {
 			lost += e.type == GameEvent::VehicleLost ? 1 : 0;
 		}
@@ -821,6 +826,64 @@ void bench_vehicles(float seconds, int n = 5000) {
 			mines, n, sum / static_cast<double>(std::max<size_t>(1, times.size())), percentile(times, 0.95), percentile(times, 1.0), shots, lost, alive,
 			g.zombies_killed, placed, wanted);
 	std::printf("  order_vehicle (A*)            : %8.4f ms (avg of %d orders, %d accepted)\n", order_ms / std::max(1, orders), orders, accepted);
+	if (ids.empty() || g.game_over) {
+		return;
+	}
+	// Routing worst cases: a long route across the map, and a goal that cannot be reached (a walled
+	// pocket: the search used to flood every reachable cell), then a re-plan storm: all 8 vehicles on
+	// long move orders and a wall line laid across their routes in one step.
+	std::vector<int32_t> route;
+	const int W = g.terrain.w, H = g.terrain.h;
+	const int pocket_x = 12, pocket_y = 12;
+	for (int y = pocket_y - 2; y <= pocket_y + 2; ++y) {
+		for (int x = pocket_x - 2; x <= pocket_x + 2; ++x) {
+			if (std::abs(x - pocket_x) == 2 || std::abs(y - pocket_y) == 2) {
+				g.place("wall", { x, y }, 0);
+			}
+		}
+	}
+	g.veh_route(c.x, c.y, (H - 7) * W + (W - 7), -1, route); // warm the grid caches (they follow structure changes)
+	Clock::time_point t0 = Clock::now();
+	const bool far_ok = g.veh_route(c.x, c.y, (H - 6) * W + (W - 6), -1, route);
+	const double far_ms = ms_since(t0);
+	t0 = Clock::now();
+	const bool pocket_ok = g.veh_route(c.x, c.y, pocket_y * W + pocket_x, -1, route);
+	const double pocket_ms = ms_since(t0);
+	std::printf("  A* long route / walled pocket : %8.4f ms (%s) / %8.4f ms (%s)\n", far_ms, far_ok ? "found" : "none", pocket_ms,
+			pocket_ok ? "found" : "none");
+	g.horde.clear();
+	for (size_t k = 0; k < ids.size(); ++k) {
+		const Vec2 t = cell_center(W - 20 - static_cast<int>(k) * 3, H - 20);
+		g.order_vehicle(ids[k], "move", t, {});
+	}
+	for (int s = 0; s < 60; ++s) {
+		g.step(1.0f / 30.0f);
+	}
+	double storm_max = 0.0;
+	uint32_t storm_runs = 0, storm_peak = 0;
+	const CellPos wall_at{ cp.x + 30, cp.y };
+	for (int y = cp.y - 40; y <= std::min(H - 2, cp.y + 100); ++y) {
+		g.place("wall", { wall_at.x + (y - cp.y) / 2, y }, 0);
+	}
+	{
+		// The grid caches rebuild on the first search after a structure change: time that part alone.
+		const int sc = cp.y * W + cp.x + 40;
+		t0 = Clock::now();
+		g.veh_route(cell_center(cp.x + 40, cp.y).x, cell_center(cp.x + 40, cp.y).y, sc + 2, -1, route);
+		std::printf("  grid rebuild + short search   : %8.4f ms\n", ms_since(t0));
+	}
+	for (int s = 0; s < 30; ++s) {
+		const uint32_t r0 = g.astar_runs();
+		t0 = Clock::now();
+		g.step(1.0f / 30.0f);
+		storm_max = std::max(storm_max, ms_since(t0));
+		if (std::getenv("VEHDBG")) {
+			std::printf("  storm step %d: %.3f ms, A* %u\n", s, ms_since(t0), g.astar_runs() - r0);
+		}
+		storm_runs += g.astar_runs() - r0;
+		storm_peak = std::max(storm_peak, g.astar_runs() - r0);
+	}
+	std::printf("  re-plan storm (8 vehicles)    : max step %7.3f ms, %u searches, at most %u in one step\n", storm_max, storm_runs, storm_peak);
 }
 // BENCH_VEHICLES_END
 

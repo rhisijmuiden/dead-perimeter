@@ -1578,7 +1578,8 @@ What the 3f C++ slice does differently from or on top of the contract above. Num
   `b` left at zero) is accepted too.
 - `get_vehicles()` extra keys: `number`, `class` ("light"|"medium"|"heavy"), `squad_loading`, `inbound`, `in_bay`,
   `on_apron`, `home` (garage/hangar anchor cell, `(-1,-1)` none), `bay` (-1 none), `unreachable`, `route` (remaining
-  route, metres), `eta_s` (only while inbound: remaining route at 80 % of road speed). `squad_aboard` /
+  route, metres), `eta_s` (only while inbound: remaining route at 80 % of road speed), `engine` (review: false in a
+  bay, parked at home, or on silent watch). `squad_aboard` /
   `squad_loading` are squad ids, **-1 = none**. A vehicle holding after `move` / `guard` reports state `"parked"`
   when it stands still. `ammo_ok` = the store holds at least one shot for its main weapon; `fuel_ok` = fuel > 0.
 - `get_cell_info` on a garage / hangar adds `bays: [{vehicle (id parked inside, -1 none), vehicle_id (id assigned to
@@ -1590,7 +1591,9 @@ What the 3f C++ slice does differently from or on top of the contract above. Num
   `get_roads_version()`, debug `debug_spawn_vehicle(kind, pos: Vector3) -> id` (debug builds; spawns a crewed vehicle
   that holds where it stands).
 - `get_requisitions()` vehicle entries carry `crew`, `beds` (= crew, beds needed) and `bay` ("M"|"L"); `soldiers` is
-  the crew count too.
+  the crew count too. Extra vehicle reason `ERR_NO_ROUTE` (review): the base has a gate but no drivable way leads
+  from the convoy entry to a vehicle building's apron or the parking spot by the post (`ERR_NO_GATE` stays for a
+  walled base with no gate at all).
 - Tracers: `ShotEvent::Vehicle` (source 3, `turret` = vehicle id, `tier` = weapon 0 .50 cal, 1 30 mm, 2 120 mm,
   3 coax). Tank shells draw as a thick tracer (kind 3).
 
@@ -1614,11 +1617,26 @@ What the 3f C++ slice does differently from or on top of the contract above. Num
 - The requisition queue entry is removed when the convoy arrives (not at departure), so convoys hold queue places.
 - Extra order reasons: `ERR_DESTROYED`, `ERR_INBOUND`, `ERR_EMPTY` (unload with nobody aboard), `ERR_UNKNOWN_VEHICLE`,
   `ERR_UNKNOWN_SQUAD`, `ERR_UNKNOWN_ORDER`, `ERR_OFF_MAP`, `ERR_GAME_OVER`; squad orders get `ERR_ABOARD` while the
-  squad is in an APC. `ERR_UNREACHABLE` keeps its 3d text key (the UI may show its own vehicle text).
+  squad is in an APC. **No route is `ERR_NO_ROUTE`** for vehicles (review; was `ERR_UNREACHABLE`, which keeps the
+  soldiers' walkway text). EN + NL strings in the `_BLOCK_STEP_3F_CORE` block.
 - Headlights are a light attractor only at night; they lure walkers within 25 m towards the vehicle. Vision is a disc
   (40 m day, 25 m night, 45 m with lights), not offset ahead.
 - `vehicle_order_done` keys: `"move"`, `"sortie"` (sent when it is parked back home), `"return"`, `"load"`, `"unload"`.
-- A `return` with no reachable bay parks where it stops; an unreachable `patrol` leg turns into a hold.
+- A `return` (and a convoy) with no route drives to the reachable cell nearest its bay / parking spot and parks there
+  with `unreachable` set (engine off); it tries again whenever structures or mines change (e.g. a gate is built) and
+  then drives home without a second `"return"` done. An unreachable `patrol` leg turns into a hold. Convoy entry: the
+  edge cell is picked on ground connected to the post (not across a river without a bridge).
+- **Silent watch** (review): a vehicle standing still with nothing to shoot and nowhere to go switches its engine
+  off after `VEH_ENGINE_OFF_S` = 10 s: no idle noise and no idle fuel. It restarts to drive or fire (the turret
+  still tracks). In a bay and parked at home the engine is always off. Before, four vehicles holding outside the
+  walls added +48 noise all night (8 + 10 + 12 + 18); now only for the first 10 s after they stop.
+- APC (review): a load order whose squad is lost on the way, gets another squad order, or is sent to a second APC
+  stops waiting (the APC holds); soldiers who had already climbed in get out beside it. If the APC is destroyed,
+  soldiers already inside are lost with it (those still walking are not). Unloading in a bay puts the squad out on
+  the apron.
+- Stuck handling (review): no progress along the route for 3 s (other vehicles, separation) counts as arrived when
+  within about two hull lengths of the goal; otherwise it re-plans, and after 3 re-plans without progress it holds
+  (`unreachable`). Separation never pushes a vehicle into a gate that is not open.
 - Separate RNG stream for vehicles (seeded from the game seed), so 3f does not shift earlier random sequences.
 
 **Rendering (placeholders)**
@@ -1632,5 +1650,23 @@ What the 3f C++ slice does differently from or on top of the contract above. Num
   separate impact flash or crew figures yet. Turret pivot heights: `vehicle_turret_height()` in `dp_world.h`.
 - The selected vehicle's route / patrol / guard markers are drawn by the UI, not the C++ renderer.
 
-**Performance** (`core_bench 30`, this container): detect scenario mean 0.92 ms (unchanged); vehicles scenario with
-8 vehicles fighting mean 0.98 ms, p95 1.20 ms (0.88 ms with `NOVEH=1`); an A* order costs ~0.34 ms.
+**Routing performance** (review)
+- Cached grids: the terrain part of the vehicle cell cost (keyed on `roads_version` + `trees_version`), the full cost
+  and 4-connected components (also keyed on `structures_version` + mines version), rebuilt lazily on the next route
+  request (~0.5-0.9 ms). A goal in another component is refused without a search (a walled pocket used to flood the
+  map: 10 ms, now < 0.01 ms). Tests that edit the terrain directly call `invalidate_vehicle_grid()` (or
+  `rebuild_flow()`, which does it).
+- A* heuristic weight `VEH_ASTAR_W` = 1.2 (routes at most 20 % costlier than the best; roads are still taken):
+  about half the cells searched. `order_vehicle` reuses `check_vehicle_order`'s search (one search per order, not
+  two).
+- Re-plans started by the update (blocked route, stuck, patrol leg, return, guard drift) are capped at
+  `VEH_REPLANS_PER_STEP` = 1 per substep; the rest wait a substep (the vehicle keeps driving and never enters a
+  blocked cell). A wall line cutting 8 routes: was 8 searches in one substep (21 ms), now 1 per substep.
+- `astar_runs()` counts searches (tests / bench).
+
+**Performance** (`core_bench 30 vehicles`, this container, shared CPU): vehicles scenario with 8 vehicles fighting mean
+0.96-0.99 ms, p95 1.15-1.20 ms (0.87 ms with `NOVEH=1`; before the review 0.98-1.04 ms in the same session). The 4-7 ms
+max is periodic (about every 3 s) and also there with `NOVEH=1`: not vehicle work (that scenario does no re-plans).
+A* order ~0.25 ms (was ~0.34 ms, two searches); long route across the map ~2.5 ms (was 5 ms); walled pocket < 0.01 ms
+(was 10 ms); re-plan storm: 1 search per substep (was 8 in one). The bench prints these routing cases after the main
+run (`VEHDBG=1` lists slow substeps and their searches).
