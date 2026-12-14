@@ -745,6 +745,10 @@ public:
 	// Survivor paths. Cells survivors may walk on: open ground, fields and own gates (open or
 	// closed); not water, houses or any other structure.
 	bool survivor_walkable(int cell) const;
+	// Step 3d: the base side of the perimeter: cells reachable from the command post door without
+	// passing a gate or wall (the soldier field). With no closed ring everything open is base side.
+	// Valid after the soldier field was refreshed (update step, check_order, troop dispatch).
+	bool base_side(int cell) const;
 	// Shared distance field from the command post door over survivor-walkable cells, covering the
 	// structures' bounding box + FRIENDLY_MARGIN. Rebuilt lazily when structures change.
 	const FlowField &friendly_field() {
@@ -871,8 +875,20 @@ private:
 	void noise_parts_3d(float &rifles, float &ciws) const;
 	void ensure_friendly();
 	void rebuild_friendly();
-	int friendly_entry(int cell, int radius) const;
+	void find_door(const std::vector<float> &cost, std::vector<FlowGoal> &goals) const;
+	int field_entry(const FlowField &f, int cell, int radius) const;
+	int path_entry_radius(int cell) const;
+	bool append_route(const FlowField &f, int s, int t, std::vector<int> &out);
+	bool begin_path(PathAgent &a, int &sc, int &tc) const;
+	void finish_path(PathAgent &a, int sc, int tc, int t) const;
 	void plan_survivor_path(PathAgent &sv);
+	// Step 3d soldier routing: the soldier field (gates closed) over the friendly window.
+	void ensure_soldier_field();
+	void plan_soldier_path(PathAgent &so);
+	bool soldier_can_reach_base(int cell) const;
+	bool walkway_reachable(int cell) const;
+	Vec2 troop_landing(bool *on_helipad, bool *hover, float *yaw);
+	bool find_landing_zone(bool base_only, Vec2 &at, float &yaw) const;
 	void refresh_farm_boost();
 	void update_power(float game_hours);
 	void rebuild_power_nodes();
@@ -1018,6 +1034,15 @@ private:
 	std::vector<float> friendly_cost_;
 	std::vector<uint8_t> friendly_diag_;
 	std::vector<FlowGoal> friendly_goals_;
+	int friendly_window_w_ = 0, friendly_window_h_ = 0;
+	// Step 3d soldier field: friendly window, gates impassable (see ensure_soldier_field).
+	FlowField soldier_;
+	uint32_t soldier_seq_ = ~0u; // friendly_seq_ it was built for
+	bool soldier_ok_ = false; // a door cell was found
+	bool soldier_open_ = false; // reaches the window edge: no closed ring round the base
+	std::vector<float> soldier_cost_;
+	std::vector<uint8_t> soldier_diag_;
+	std::vector<FlowGoal> soldier_goals_;
 	std::vector<int32_t> chain_; // path planning scratch
 	std::vector<uint32_t> chain_mark_;
 	std::vector<int32_t> chain_pos_;

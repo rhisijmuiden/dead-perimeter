@@ -173,13 +173,13 @@ void Game::start_troop_flight() {
 	SupplyFlight f;
 	f.phase = 1;
 	f.from = supply_entry_;
-	f.landing = supply_landing(&f.on_helipad, &f.crate, &f.landing_yaw);
+	f.landing = troop_landing(&f.on_helipad, &f.crate, &f.landing_yaw);
 	f.x = f.from.x;
 	f.y = f.from.y;
 	f.alt = SUPPLY_CRUISE_ALT;
 	f.yaw = yaw_of(f.landing.x - f.from.x, f.landing.y - f.from.y);
 	if (f.crate) {
-		f.landing_yaw = f.yaw; // no landing zone: hovers over the post and the squad fast-ropes down
+		f.landing_yaw = f.yaw; // no landing zone on the base side: hovers by the post door, the squad fast-ropes down
 	}
 	troop_ = f;
 	troop_kind_ = req_queue_.front();
@@ -188,6 +188,32 @@ void Game::start_troop_flight() {
 	e.key = REQS[troop_kind_].id;
 	e.f = TROOP_LEG_S;
 	events.push_back(e);
+}
+
+// Where the troop helicopter sets the squad down: the roof pad, else the nearest landing zone on the
+// base side of the perimeter (never outside a closed ring: the squad could not get in), else it
+// hovers over the command post door (a base-side cell next to the post) and the squad fast-ropes
+// down (*hover set).
+Vec2 Game::troop_landing(bool *on_helipad, bool *hover, float *yaw) {
+	ensure_soldier_field();
+	bool pad = false, crate = false;
+	float y = 0.0f;
+	Vec2 at = supply_landing(&pad, &crate, &y);
+	const int cell = static_cast<int>(at.y / CELL) * terrain.w + static_cast<int>(at.x / CELL);
+	if (!pad && (crate || !base_side(cell))) {
+		crate = !find_landing_zone(true, at, y);
+		if (crate) {
+			at = cp_center();
+			if (soldier_ok_) {
+				const int g = friendly_global(soldier_goals_[0].cell);
+				at = cell_center(g % terrain.w, g / terrain.w);
+			}
+		}
+	}
+	*on_helipad = pad;
+	*hover = crate;
+	*yaw = y;
+	return at;
 }
 
 void Game::update_troops(float dt) {
@@ -225,7 +251,8 @@ void Game::deliver_squad() {
 	q.name = std::string(k == 1 ? "Sniper Team " : "Rifle Squad ") + std::to_string(q.number);
 	q.order = SquadOrder::Return; // default after arrival
 	const Vec2 at = troop_.landing;
-	const float side = troop_.on_helipad ? 0.0f : 3.0f; // beside the door (right side of the airframe)
+	// Beside the door (right side of the airframe); straight down on the pad or on the ropes.
+	const float side = troop_.on_helipad || troop_.crate ? 0.0f : 3.0f;
 	const float bx = at.x + std::cos(troop_.yaw) * side, by = at.y - std::sin(troop_.yaw) * side;
 	for (int i = 0; i < REQS[k].soldiers; ++i) {
 		Soldier so;
@@ -416,12 +443,32 @@ OrderCheck Game::check_order(int squad_id, const std::string &order, CellPos fro
 		r.valid = true;
 		return r;
 	}
+	if (order != "man_wall" && order != "guard") {
+		r.reason = "ERR_UNKNOWN_ORDER";
+		return r;
+	}
+	if (!in_bounds(from)) {
+		r.reason = "ERR_OFF_MAP";
+		return r;
+	}
+	// Soldiers route on the base side only (soldier field, gates closed). Refresh that cache here so
+	// the answer matches what the soldiers will do (logically const: a lazily rebuilt cache).
+	const_cast<Game *>(this)->ensure_soldier_field();
+	// A squad that cannot get to the base side at all (outside a closed ring, no gate) is cut off:
+	// say so instead of accepting an order nobody can carry out.
+	bool reach = false;
+	for (const Soldier &so : squad(squad_id)->soldiers) {
+		const int cx = std::max(0, std::min(terrain.w - 1, static_cast<int>(so.x / CELL)));
+		const int cy = std::max(0, std::min(terrain.h - 1, static_cast<int>(so.y / CELL)));
+		reach = reach || so.on_cell >= 0 || soldier_can_reach_base(cy * terrain.w + cx);
+	}
+	if (!reach) {
+		r.reason = "ERR_SQUAD_CUT_OFF";
+		return r;
+	}
 	if (order == "man_wall") {
-		if (!in_bounds(from)) {
-			r.reason = "ERR_OFF_MAP";
-			return r;
-		}
 		std::vector<CellPos> line;
+		bool any_walkway = false;
 		line_cells(from, to, line);
 		for (const CellPos &c : line) {
 			if (!in_bounds(c)) {
@@ -429,35 +476,42 @@ OrderCheck Game::check_order(int squad_id, const std::string &order, CellPos fro
 			}
 			r.cells.push_back(c);
 			if (walkway_cell(cell_index(c))) {
-				r.walkway.push_back(c);
+				any_walkway = true;
+				if (walkway_reachable(cell_index(c))) {
+					r.walkway.push_back(c);
+				}
 			}
 		}
 		if (r.walkway.empty()) {
-			r.reason = "ERR_NO_WALKWAY";
+			// Walkway only on the far side of a closed ring (or none at all).
+			r.reason = any_walkway ? "ERR_UNREACHABLE" : "ERR_NO_WALKWAY";
 			return r;
 		}
 		r.valid = true;
 		return r;
 	}
-	if (order == "guard") {
-		if (!in_bounds(from)) {
-			r.reason = "ERR_OFF_MAP";
-			return r;
-		}
-		for (int oy = -GUARD_RADIUS; oy <= GUARD_RADIUS && !r.valid; ++oy) {
-			for (int ox = -GUARD_RADIUS; ox <= GUARD_RADIUS && !r.valid; ++ox) {
-				const CellPos c{ from.x + ox, from.y + oy };
-				r.valid = in_bounds(c) && ox * ox + oy * oy <= GUARD_RADIUS * GUARD_RADIUS && survivor_walkable(cell_index(c));
+	// guard: some open ground within GUARD_RADIUS, on the base side.
+	bool ground = false;
+	for (int oy = -GUARD_RADIUS; oy <= GUARD_RADIUS && !r.valid; ++oy) {
+		for (int ox = -GUARD_RADIUS; ox <= GUARD_RADIUS && !r.valid; ++ox) {
+			const CellPos c{ from.x + ox, from.y + oy };
+			if (in_bounds(c) && ox * ox + oy * oy <= GUARD_RADIUS * GUARD_RADIUS && survivor_walkable(cell_index(c))) {
+				ground = true;
+				r.valid = base_side(cell_index(c));
 			}
 		}
-		if (!r.valid) {
-			r.reason = "ERR_NO_GROUND";
-		}
-		r.cells.push_back(from);
-		return r;
 	}
-	r.reason = "ERR_UNKNOWN_ORDER";
+	if (!r.valid) {
+		r.reason = ground ? "ERR_OUTSIDE_PERIMETER" : "ERR_NO_GROUND";
+	}
+	r.cells.push_back(from);
 	return r;
+}
+
+// A walkway cell soldiers can climb onto from the base side (a base-side cell within reach of its
+// foot). The soldier field must be current.
+bool Game::walkway_reachable(int cell) const {
+	return soldier_ok_ && field_entry(soldier_, cell, path_entry_radius(cell)) >= 0;
 }
 
 bool Game::order_squad(int squad_id, const std::string &order, CellPos from, CellPos to) {
@@ -503,7 +557,7 @@ bool Game::order_squad(int squad_id, const std::string &order, CellPos from, Cel
 			for (int oy = -GUARD_RADIUS; oy <= GUARD_RADIUS; ++oy) {
 				for (int ox = -GUARD_RADIUS; ox <= GUARD_RADIUS; ++ox) {
 					const CellPos c{ from.x + ox, from.y + oy };
-					if (!in_bounds(c) || ox * ox + oy * oy > GUARD_RADIUS * GUARD_RADIUS || !survivor_walkable(cell_index(c))) {
+					if (!in_bounds(c) || ox * ox + oy * oy > GUARD_RADIUS * GUARD_RADIUS || !survivor_walkable(cell_index(c)) || !base_side(cell_index(c))) {
 						continue;
 					}
 					const int d = (c.x - wx) * (c.x - wx) + (c.y - wy) * (c.y - wy);
@@ -534,7 +588,7 @@ void Game::layout_squad(Squad &q) {
 	int run = -1, prev = -1;
 	for (const CellPos &c : q.order_cells) {
 		const int idx = cell_index(c);
-		if (!walkway_cell(idx)) {
+		if (!walkway_cell(idx) || !walkway_reachable(idx)) {
 			prev = -1;
 			continue;
 		}
@@ -703,7 +757,7 @@ void Game::update_soldier(Squad &q, Soldier &so, size_t k, float dt, bool night)
 			so.ty = ty;
 		}
 		if (so.tx != so.path_tx || so.ty != so.path_ty || so.path_ver != friendly_seq_) {
-			plan_survivor_path(so);
+			plan_soldier_path(so); // base side only: never out through a gate
 		}
 		float d = 0.0f;
 		walk_agent(so, SOLDIER_WALK, dt, d);
@@ -969,7 +1023,7 @@ void Game::update_soldiers(float dt) {
 		}
 		return;
 	}
-	ensure_friendly();
+	ensure_soldier_field();
 	const bool night = clock.is_night();
 	for (Squad &q : squads_) {
 		if (q.order == SquadOrder::ManWall && (q.layout_ver != structures_version || q.layout_tier_ver != walls_tier_version)) {

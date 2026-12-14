@@ -1045,6 +1045,11 @@ Numbers live in `src/core/game.h` (step 3d block); requisitions, squads, automat
   (`eta_s` = 20). The squad is put down at touchdown beside the door: `squad_arrived(squad_id)`. Noise: the troop
   helicopter adds another 40 to the `"helicopter"` noise source (both helicopters: 80) and is an attractor like the
   supply one. Both helicopters may use the same landing zone at the same time (no deconfliction yet).
+  **Base side only** (playtest fix): the troop landing must be on the **base side** of the perimeter
+  (`Game::base_side`: reachable from the post door without passing a wall or gate). If the supply heli's zone is
+  not, the nearest base-side zone is used (`find_landing_zone(base_only)`); with none the troop heli hovers over
+  the post door cell and the squad fast-ropes straight down (`troop_flight.crate`, no door offset). The supply heli
+  itself is unchanged (survivors use gates).
   **`get_state.troop_flight`** = `{inbound: bool, phase: "idle"/"inbound"/"landed"/"outbound", id: requisition id
   in the air or "", eta_s: game s to touchdown (0 unless inbound), landing: Vector3, landing_yaw}`.
 - **Squads:** `get_squads()` entries `{id, kind: "rifle_squad"/"sniper_team", name ("Rifle Squad 1" / "Sniper Team
@@ -1055,19 +1060,28 @@ Numbers live in `src/core/game.h` (step 3d block); requisitions, squads, automat
 - **Orders:** `order_squad(id, order, from := (0,0), to := (0,0)) -> bool`. New **`preview_squad_order(id, order,
   from, to) -> {valid, reason, cells, walkway}`** for the "Man wall" tool (`cells` = the snapped line on the map,
   stopping at the map edge; `walkway` = the cells that count). Reasons: `ERR_GAME_OVER`, **`ERR_UNKNOWN_SQUAD`**,
-  **`ERR_UNKNOWN_ORDER`**, `ERR_OFF_MAP` (`from` off the map), `ERR_NO_WALKWAY`, **`ERR_NO_GROUND`** (guard: no
-  walkable cell within 4 cells). Walkway cells: walls of tier 4/6/7 and wall-mounted MG towers (a CIWS cell does not
+  **`ERR_UNKNOWN_ORDER`**, `ERR_OFF_MAP` (`from` off the map), **`ERR_SQUAD_CUT_OFF`** (no soldier of the squad
+  can get to the base side, e.g. outside a closed ring with no gate), `ERR_NO_WALKWAY`, **`ERR_UNREACHABLE`**
+  (walkway cells on the line, but none climbable from the base side; such cells are left out of `walkway`),
+  **`ERR_NO_GROUND`** (guard: no walkable cell within 4 cells), **`ERR_OUTSIDE_PERIMETER`** (guard: walkable cells,
+  but none on the base side). Walkway cells: walls of tier 4/6/7 and wall-mounted MG towers (a CIWS cell does not
   count). `return` ignores the cells.
   - `man_wall`: the walkway cells are split into runs of adjacent cells; soldier k of n gets stretch
     `[k·m/n, (k+1)·m/n − 1]` (clipped to one run; more soldiers than cells share cells). A soldier walks on the
-    friendly field to the foot of its first cell, climbs straight onto it and then patrols its stretch cell by cell at
+    **soldier field** to the foot of its first cell (on the base side: a corner cell is mounted from the diagonal
+    inside cell), climbs straight onto it and then patrols its stretch cell by cell at
     0.6 × walking pace, pausing 2.5 s at each end and standing still while it has a target. On a wall it **only
     stands on walkway cells** of its stretch. When the section changes (cells destroyed, demolished, rebuilt, or a
     wall tier upgrade that adds or takes away a walkway, e.g. 3 → 4 or 4 → 5) the squad re-spreads; with no walkway
     left it gets `return`. Soldiers on a demolished cell step down (not lost). Re-mounting a manned cell in place
     keeps them on it while it stays a walkway: an MG tower put on the wall cell, or a wall-mounted MG demolished back
     to a tier 4/6/7 wall (a CIWS on the cell, a gate or a low wall: they step down).
-  - `guard`: spots spread about 2 cells round `from`, each the nearest walkable cell within 4 cells.
+  - `guard`: spots spread about 2 cells round `from`, each the nearest walkable base-side cell within 4 cells.
+  - **Soldier routing** (playtest fix): soldiers path on the *soldier field*, a second Dijkstra over the friendly
+    window with **gates impassable** (built lazily once per friendly rebuild while squads/requisitions exist), so
+    with a closed ring no soldier route leaves the inside, not even through an own gate. A soldier that is not on
+    the base side follows the friendly field (through a gate) until it is; a target off the base side (a bed
+    outside the walls, `return`) falls back to the friendly field.
   - `return`: by day soldiers wait in front (south side) of their bed building, at night they sleep in it (hidden,
     safe from bites). In reserve and while walking to a post soldiers do not fire.
 - **Line of sight / fire:** ground soldiers trace a grid DDA between their cell and the target's (end cells never

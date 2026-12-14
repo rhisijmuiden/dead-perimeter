@@ -216,6 +216,99 @@ void Game::update_hq(float game_hours) {
 
 // ---------------------------------------------------------------- supplies
 
+// Nearest landing zone round the post (see supply_landing); base_only: its centre must be on the
+// base side of the perimeter (step 3d troop flights; the soldier field must be current). False when
+// there is none.
+bool Game::find_landing_zone(bool base_only, Vec2 &at, float &yaw) const {
+	const Vec2 cp = cp_center();
+	// Nearest landing zone: free open ground (grass, sand or road; no trees, water, houses or
+	// structures) whose centre is within SUPPLY_ZONE_RANGE cells of the post's centre.
+	// Airframe (render): rotor disc r 4.9 m, nose 4 m ahead, tail boom + tail rotor 9 m
+	// behind. So no structure within SUPPLY_ZONE_CLEAR cells all round (7x7: rotor, nose),
+	// open ground within SUPPLY_ZONE_OPEN cells (5x5), and one of eight headings whose tail
+	// strip (4 m wide, SUPPLY_ZONE_TAIL cells = 10 m long) is free of structures, trees and
+	// houses. The tail points toward the most open of those sides.
+	const int pcx = static_cast<int>(cp.x / CELL), pcy = static_cast<int>(cp.y / CELL);
+	const float range = static_cast<float>(SUPPLY_ZONE_RANGE) * CELL;
+	const float tail_len = static_cast<float>(SUPPLY_ZONE_TAIL) * CELL;
+	const float look_len = 2.0f * tail_len; // openness is measured this far out
+	const Vec2 to_entry{ supply_entry_.x - cp.x, supply_entry_.y - cp.y };
+	const float te_len = std::sqrt(to_entry.x * to_entry.x + to_entry.y * to_entry.y);
+	// Free length behind (x, y) along direction (dx, dy), up to look_len (0 when blocked at once).
+	auto free_len = [&](const Vec2 &c, float dx, float dy) {
+		// Stabiliser span 2.2 m: sample 2 m to each side (1 m apart, so no 2 m cell slips between).
+		const float side[5] = { -2.0f, -1.0f, 0.0f, 1.0f, 2.0f };
+		for (float d = 0.0f; d <= look_len; d += 0.5f) {
+			for (const float o : side) {
+				const float px = c.x + dx * d - dy * o, py = c.y + dy * d + dx * o;
+				const CellPos n{ static_cast<int>(std::floor(px / CELL)), static_cast<int>(std::floor(py / CELL)) };
+				if (!in_bounds(n) || struct_at[static_cast<size_t>(cell_index(n))] >= 0) {
+					return d;
+				}
+				const Terrain t = terrain.at(n.x, n.y);
+				if (t == Terrain::Forest || t == Terrain::House) {
+					return d;
+				}
+			}
+		}
+		return look_len;
+	};
+	bool found = false;
+	float best = 0.0f;
+	for (int cy = pcy - SUPPLY_ZONE_RANGE; cy <= pcy + SUPPLY_ZONE_RANGE; ++cy) {
+		for (int cx = pcx - SUPPLY_ZONE_RANGE; cx <= pcx + SUPPLY_ZONE_RANGE; ++cx) {
+			const Vec2 c = cell_center(cx, cy);
+			const float d2 = (c.x - cp.x) * (c.x - cp.x) + (c.y - cp.y) * (c.y - cp.y);
+			if (d2 > range * range || (found && d2 >= best)) {
+				continue;
+			}
+			bool ok = true;
+			for (int oy = -SUPPLY_ZONE_CLEAR; oy <= SUPPLY_ZONE_CLEAR && ok; ++oy) {
+				for (int ox = -SUPPLY_ZONE_CLEAR; ox <= SUPPLY_ZONE_CLEAR && ok; ++ox) {
+					const CellPos n{ cx + ox, cy + oy };
+					if (!in_bounds(n) || struct_at[static_cast<size_t>(cell_index(n))] >= 0) {
+						ok = false;
+						break;
+					}
+					if (std::abs(ox) <= SUPPLY_ZONE_OPEN && std::abs(oy) <= SUPPLY_ZONE_OPEN) {
+						const Terrain t = terrain.at(n.x, n.y);
+						ok = t == Terrain::Grass || t == Terrain::Sand || t == Terrain::Road;
+					}
+				}
+			}
+			if (!ok || (base_only && !base_side(cy * terrain.w + cx))) {
+				continue;
+			}
+			// Tail heading: the most open side; ties go to the side the flight comes from
+			// (least turning on the way in).
+			float best_score = -1.0f, tail_x = 0.0f, tail_y = 0.0f;
+			for (int k = 0; k < 8; ++k) {
+				const float a = static_cast<float>(k) * PI * 0.25f;
+				const float dx = std::cos(a), dy = std::sin(a);
+				const float fl = free_len(c, dx, dy);
+				if (fl < tail_len) {
+					continue;
+				}
+				const float toward = te_len > 0.0f ? (dx * to_entry.x + dy * to_entry.y) / te_len : 0.0f;
+				const float score = fl + 0.25f * toward;
+				if (score > best_score) {
+					best_score = score;
+					tail_x = dx;
+					tail_y = dy;
+				}
+			}
+			if (best_score < 0.0f) {
+				continue;
+			}
+			found = true;
+			best = d2;
+			at = c;
+			yaw = yaw_of(-tail_x, -tail_y); // nose opposite the tail
+		}
+	}
+	return found;
+}
+
 Vec2 Game::supply_landing(bool *on_helipad, bool *crate, float *yaw) const {
 	if (landing_version_ != structures_version) {
 		landing_version_ = structures_version;
@@ -230,96 +323,9 @@ Vec2 Game::supply_landing(bool *on_helipad, bool *crate, float *yaw) const {
 			// (-x, -y; render), 5.4 m from the pad centre. The tail (9 m) points south-east, away
 			// from it; nose (4 m) and rotor disc (4.9 m) stay short of the mast.
 			landing_yaw_ = yaw_of(-1.0f, -1.0f);
-		} else {
-			// Nearest landing zone: free open ground (grass, sand or road; no trees, water, houses or
-			// structures) whose centre is within SUPPLY_ZONE_RANGE cells of the post's centre.
-			// Airframe (render): rotor disc r 4.9 m, nose 4 m ahead, tail boom + tail rotor 9 m
-			// behind. So no structure within SUPPLY_ZONE_CLEAR cells all round (7x7: rotor, nose),
-			// open ground within SUPPLY_ZONE_OPEN cells (5x5), and one of eight headings whose tail
-			// strip (4 m wide, SUPPLY_ZONE_TAIL cells = 10 m long) is free of structures, trees and
-			// houses. The tail points toward the most open of those sides.
-			const int pcx = static_cast<int>(cp.x / CELL), pcy = static_cast<int>(cp.y / CELL);
-			const float range = static_cast<float>(SUPPLY_ZONE_RANGE) * CELL;
-			const float tail_len = static_cast<float>(SUPPLY_ZONE_TAIL) * CELL;
-			const float look_len = 2.0f * tail_len; // openness is measured this far out
-			const Vec2 to_entry{ supply_entry_.x - cp.x, supply_entry_.y - cp.y };
-			const float te_len = std::sqrt(to_entry.x * to_entry.x + to_entry.y * to_entry.y);
-			// Free length behind (x, y) along direction (dx, dy), up to look_len (0 when blocked at once).
-			auto free_len = [&](const Vec2 &c, float dx, float dy) {
-				// Stabiliser span 2.2 m: sample 2 m to each side (1 m apart, so no 2 m cell slips between).
-				const float side[5] = { -2.0f, -1.0f, 0.0f, 1.0f, 2.0f };
-				for (float d = 0.0f; d <= look_len; d += 0.5f) {
-					for (const float o : side) {
-						const float px = c.x + dx * d - dy * o, py = c.y + dy * d + dx * o;
-						const CellPos n{ static_cast<int>(std::floor(px / CELL)), static_cast<int>(std::floor(py / CELL)) };
-						if (!in_bounds(n) || struct_at[static_cast<size_t>(cell_index(n))] >= 0) {
-							return d;
-						}
-						const Terrain t = terrain.at(n.x, n.y);
-						if (t == Terrain::Forest || t == Terrain::House) {
-							return d;
-						}
-					}
-				}
-				return look_len;
-			};
-			bool found = false;
-			float best = 0.0f;
-			for (int cy = pcy - SUPPLY_ZONE_RANGE; cy <= pcy + SUPPLY_ZONE_RANGE; ++cy) {
-				for (int cx = pcx - SUPPLY_ZONE_RANGE; cx <= pcx + SUPPLY_ZONE_RANGE; ++cx) {
-					const Vec2 c = cell_center(cx, cy);
-					const float d2 = (c.x - cp.x) * (c.x - cp.x) + (c.y - cp.y) * (c.y - cp.y);
-					if (d2 > range * range || (found && d2 >= best)) {
-						continue;
-					}
-					bool ok = true;
-					for (int oy = -SUPPLY_ZONE_CLEAR; oy <= SUPPLY_ZONE_CLEAR && ok; ++oy) {
-						for (int ox = -SUPPLY_ZONE_CLEAR; ox <= SUPPLY_ZONE_CLEAR && ok; ++ox) {
-							const CellPos n{ cx + ox, cy + oy };
-							if (!in_bounds(n) || struct_at[static_cast<size_t>(cell_index(n))] >= 0) {
-								ok = false;
-								break;
-							}
-							if (std::abs(ox) <= SUPPLY_ZONE_OPEN && std::abs(oy) <= SUPPLY_ZONE_OPEN) {
-								const Terrain t = terrain.at(n.x, n.y);
-								ok = t == Terrain::Grass || t == Terrain::Sand || t == Terrain::Road;
-							}
-						}
-					}
-					if (!ok) {
-						continue;
-					}
-					// Tail heading: the most open side; ties go to the side the flight comes from
-					// (least turning on the way in).
-					float best_score = -1.0f, tail_x = 0.0f, tail_y = 0.0f;
-					for (int k = 0; k < 8; ++k) {
-						const float a = static_cast<float>(k) * PI * 0.25f;
-						const float dx = std::cos(a), dy = std::sin(a);
-						const float fl = free_len(c, dx, dy);
-						if (fl < tail_len) {
-							continue;
-						}
-						const float toward = te_len > 0.0f ? (dx * to_entry.x + dy * to_entry.y) / te_len : 0.0f;
-						const float score = fl + 0.25f * toward;
-						if (score > best_score) {
-							best_score = score;
-							tail_x = dx;
-							tail_y = dy;
-						}
-					}
-					if (best_score < 0.0f) {
-						continue;
-					}
-					found = true;
-					best = d2;
-					landing_cache_ = c;
-					landing_yaw_ = yaw_of(-tail_x, -tail_y); // nose opposite the tail
-				}
-			}
-			if (!found) {
-				landing_cache_ = cp; // drops a crate on the post
-				landing_crate_ = true;
-			}
+		} else if (!find_landing_zone(false, landing_cache_, landing_yaw_)) {
+			landing_cache_ = cp; // drops a crate on the post
+			landing_crate_ = true;
 		}
 	}
 	if (on_helipad) {

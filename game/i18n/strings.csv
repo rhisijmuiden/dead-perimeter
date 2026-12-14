@@ -600,6 +600,9 @@ TIP_WALKWAY_CELLS_SKIP,{n} walkway cells · {skip} skipped,{n} vakken met looppa
 ERR_NO_WALKWAY,"No walkway here. Soldiers need tier 4, 6 or 7 walls or an MG tower on the wall.","Geen looppad hier. Soldaten hebben muren van tier 4, 6 of 7 of een MG-toren op de muur nodig."
 ERR_GUARD_OPEN_GROUND,Pick open ground to guard.,Kies open grond om te bewaken.
 ERR_NO_GROUND,No walkable ground near here to guard.,Hier in de buurt is geen begaanbare grond om te bewaken.
+ERR_UNREACHABLE,Soldiers cannot reach that walkway from inside the walls.,Soldaten kunnen dat looppad niet bereiken vanaf binnen de muren.
+ERR_OUTSIDE_PERIMETER,That spot is outside the walls. Soldiers stay inside the perimeter.,Die plek ligt buiten de muren. Soldaten blijven binnen de verdedigingslinie.
+ERR_SQUAD_CUT_OFF,This squad is cut off outside the walls. Build a gate so they can get in.,Deze eenheid is buiten de muren afgesneden. Bouw een poort zodat ze naar binnen kunnen.
 ERR_UNKNOWN_SQUAD,That squad no longer exists.,Die groep bestaat niet meer.
 ERR_UNKNOWN_ORDER,Unknown order.,Onbekend bevel.
 ERR_NOT_TURRET,Only an MG tower can be made automatic.,Alleen een MG-toren kan automatisch worden.

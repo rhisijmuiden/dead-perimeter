@@ -1024,3 +1024,135 @@ TEST_CASE("rifles: an idle soldier looks for targets every 0.5-0.65 s and engage
 	CHECK(all);
 	CHECK(frames <= 20); // within 0.65 s
 }
+
+// ---------------------------------------------------------------- base side (playtest fixes)
+
+namespace {
+
+// A closed square ring of tier-4 walls (walkway) at offset r round the post: cells cp-r .. cp+r.
+void build_ring(Game &g, CellPos cp, int r) {
+	g.complete_research_now("wall_t4");
+	REQUIRE(g.build_wall_line({ cp.x - r, cp.y - r }, { cp.x + r, cp.y - r }, 4) > 0);
+	REQUIRE(g.build_wall_line({ cp.x + r, cp.y - r + 1 }, { cp.x + r, cp.y + r }, 4) > 0);
+	REQUIRE(g.build_wall_line({ cp.x + r - 1, cp.y + r }, { cp.x - r, cp.y + r }, 4) > 0);
+	REQUIRE(g.build_wall_line({ cp.x - r, cp.y + r - 1 }, { cp.x - r, cp.y - r + 1 }, 4) > 0);
+}
+
+int cell_of(const Game &g, float x, float y) {
+	return static_cast<int>(y / CELL) * g.terrain.w + static_cast<int>(x / CELL);
+}
+
+} // namespace
+
+TEST_CASE("troop helicopter: with no landing zone inside a closed ring it fast-ropes the squad down by the post door") {
+	Game g;
+	const CellPos cp = setup(g);
+	g.complete_research_now("barracks");
+	REQUIRE(g.place("barracks", { cp.x - 4, cp.y + 3 }, 0));
+	build_ring(g, cp, 6); // interior too small for a landing zone (the post fills the middle)
+	run(g, 0.1f);
+	// The supply helicopter's nearest zone lies outside the ring (the old troop landing spot).
+	const Vec2 out = g.supply_landing();
+	g.debug_add_cp(1000.0f);
+	REQUIRE(g.requisition("rifle_squad"));
+	CHECK_FALSE(g.base_side(cell_of(g, out.x, out.y)));
+	const SupplyFlight &f = g.troop_flight();
+	CHECK(f.crate); // hovers, the squad fast-ropes down
+	CHECK(g.base_side(cell_of(g, f.landing.x, f.landing.y)));
+	CHECK(f.landing.x == doctest::Approx(cell_center(cp.x, cp.y + 2).x)); // the post door (south side)
+	CHECK(f.landing.y == doctest::Approx(cell_center(cp.x, cp.y + 2).y));
+	std::vector<GameEvent> evs = run(g, 20.5f);
+	REQUIRE(count(evs, GameEvent::SquadArrived) == 1);
+	const int id = g.squads()[0].id;
+	for (const Soldier &so : g.squad(id)->soldiers) {
+		CHECK(g.base_side(cell_of(g, so.x, so.y)));
+	}
+	// They can man the ring and get there.
+	REQUIRE(g.order_squad(id, "man_wall", { cp.x - 6, cp.y - 6 }, { cp.x + 6, cp.y - 6 }));
+	run(g, 40.0f);
+	for (const Soldier &so : g.squad(id)->soldiers) {
+		CHECK(so.on_cell >= 0);
+	}
+}
+
+TEST_CASE("troop helicopter: a landing zone inside a large ring is used even when one outside is as near") {
+	Game g;
+	const CellPos cp = setup(g);
+	build_ring(g, cp, 13);
+	g.complete_research_now("barracks");
+	REQUIRE(g.place("barracks", { cp.x - 4, cp.y + 3 }, 0));
+	g.debug_add_cp(1000.0f);
+	REQUIRE(g.requisition("rifle_squad"));
+	const SupplyFlight &f = g.troop_flight();
+	CHECK_FALSE(f.crate);
+	CHECK(g.base_side(cell_of(g, f.landing.x, f.landing.y)));
+	run(g, 20.5f);
+	REQUIRE(g.squads().size() == 1);
+	for (const Soldier &so : g.squads()[0].soldiers) {
+		CHECK(g.base_side(cell_of(g, so.x, so.y)));
+	}
+}
+
+TEST_CASE("orders: a squad outside a closed ring is cut off; outside guard points and unreachable walkways are refused") {
+	Game g;
+	const CellPos cp = setup(g);
+	build_ring(g, cp, 6);
+	REQUIRE(g.build_wall_line({ cp.x - 4, cp.y - 12 }, { cp.x + 4, cp.y - 12 }, 4) == 9); // outside the ring
+	const int out = g.debug_spawn_squad(SquadKind::Rifle, (cp.x + 0.5f) * CELL, (cp.y + 10.5f) * CELL);
+	const int in = g.debug_spawn_squad(SquadKind::Rifle, (cp.x + 0.5f) * CELL, (cp.y + 3.5f) * CELL);
+	run(g, 0.1f);
+	CHECK(g.check_order(out, "man_wall", { cp.x - 6, cp.y - 6 }, { cp.x + 6, cp.y - 6 }).reason == "ERR_SQUAD_CUT_OFF");
+	CHECK(g.check_order(out, "guard", { cp.x - 2, cp.y - 2 }, { 0, 0 }).reason == "ERR_SQUAD_CUT_OFF");
+	CHECK_FALSE(g.order_squad(out, "man_wall", { cp.x - 6, cp.y - 6 }, { cp.x + 6, cp.y - 6 }));
+	CHECK(g.order_squad(out, "return", { 0, 0 }, { 0, 0 }));
+	// The squad inside: the ring is fine, the outer wall and ground outside are not.
+	CHECK(g.check_order(in, "man_wall", { cp.x - 6, cp.y - 6 }, { cp.x + 6, cp.y - 6 }).valid);
+	OrderCheck c = g.check_order(in, "man_wall", { cp.x - 4, cp.y - 12 }, { cp.x + 4, cp.y - 12 });
+	CHECK_FALSE(c.valid);
+	CHECK(c.reason == "ERR_UNREACHABLE");
+	CHECK(g.check_order(in, "guard", { cp.x, cp.y + 14 }, { 0, 0 }).reason == "ERR_OUTSIDE_PERIMETER");
+	CHECK(g.check_order(in, "guard", { cp.x - 3, cp.y - 3 }, { 0, 0 }).valid);
+	// A line across the ring wall and the outer wall: only the reachable (ring) cells are walkway.
+	c = g.check_order(in, "man_wall", { cp.x, cp.y - 4 }, { cp.x, cp.y - 13 });
+	CHECK(c.valid);
+	REQUIRE(c.walkway.size() == 1);
+	CHECK(c.walkway[0].y == cp.y - 6);
+	// With a gate in the ring the outside squad can come in (through the gate) and man the wall.
+	REQUIRE(g.place("gate", { cp.x, cp.y + 6 }, 0));
+	run(g, 0.1f);
+	REQUIRE(g.order_squad(out, "man_wall", { cp.x - 6, cp.y - 6 }, { cp.x + 6, cp.y - 6 }));
+	run(g, 60.0f);
+	for (const Soldier &so : g.squad(out)->soldiers) {
+		CHECK(so.on_cell >= 0);
+	}
+}
+
+TEST_CASE("patrol: soldiers never leave the base side through a gate on the way to a corner post") {
+	Game g;
+	const CellPos cp = setup(g);
+	build_ring(g, cp, 6);
+	REQUIRE(g.place("gate", { cp.x - 5, cp.y - 6 }, 0)); // next to the north-west corner
+	const int id = g.debug_spawn_squad(SquadKind::Rifle, (cp.x + 0.5f) * CELL, (cp.y + 3.5f) * CELL);
+	REQUIRE(g.order_squad(id, "man_wall", { cp.x - 6, cp.y - 6 }, { cp.x + 6, cp.y - 6 }));
+	const int corner = g.cell_index({ cp.x - 6, cp.y - 6 });
+	REQUIRE(g.squad(id)->walk_cells.front() == corner); // soldier 0's stretch starts at the corner
+	for (int i = 0; i < 40 * 30; ++i) {
+		g.step(1.0f / 30.0f);
+		g.horde.clear();
+		g.events.clear();
+		for (const Soldier &so : g.squad(id)->soldiers) {
+			const int c = cell_of(g, so.x, so.y);
+			if (so.on_cell >= 0) {
+				continue;
+			}
+			// On the ground: always a base-side cell (climbing: the foot cell or the wall cell itself).
+			const bool wall = std::find(g.squad(id)->walk_cells.begin(), g.squad(id)->walk_cells.end(), c) != g.squad(id)->walk_cells.end();
+			REQUIRE((g.base_side(c) || (so.climbing && wall)));
+		}
+	}
+	for (const Soldier &so : g.squad(id)->soldiers) {
+		CHECK(so.on_cell >= 0);
+	}
+	// Survivors still walk through own gates (friendly field unchanged).
+	CHECK(g.survivor_walkable(g.cell_index({ cp.x - 5, cp.y - 6 })));
+}
