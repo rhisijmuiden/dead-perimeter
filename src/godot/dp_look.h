@@ -61,6 +61,7 @@ private:
 		MultiMeshInstance3D *grass = nullptr, *bush = nullptr, *rock = nullptr;
 		MultiMeshInstance3D *tree[TREE_VARIANTS] = {};
 		MultiMeshInstance3D *tree_shadow[2] = {}; // pine, broadleaf proxies (shadow only)
+		MultiMeshInstance3D *tree_lod[2] = {}; // pine, broadleaf far LODs
 	};
 
 	void build_grass(const dp::Game &g);
@@ -68,6 +69,7 @@ private:
 	MultiMeshInstance3D *make_batch(Node3D *parent, const Ref<Mesh> &mesh, const PackedFloat32Array &buf, int count,
 			bool colors, int cx, int cy, bool shadow_only, bool cast_shadow, MultiMeshInstance3D *reuse);
 	void apply_grass_uniforms();
+	void apply_ranges();
 	static Ref<ImageTexture> flat_heights();
 
 	bool inited_ = false;
@@ -79,7 +81,7 @@ private:
 	PackedByteArray splat_bytes_;
 	Ref<ImageTexture> splat_tex_, height_tex_, noise_tex_;
 	Ref<ShaderMaterial> m_terrain_, m_water_, m_grass_, m_bush_, m_rock_, m_tree_, m_grime_;
-	Ref<ArrayMesh> grass_mesh_, bush_mesh_, rock_mesh_, tree_mesh_[TREE_VARIANTS], tree_proxy_[2];
+	Ref<ArrayMesh> grass_mesh_, bush_mesh_, rock_mesh_, tree_mesh_[TREE_VARIANTS], tree_proxy_[2], tree_lod_[2];
 	FogVolume *fog_ = nullptr;
 	Ref<FogMaterial> fog_mat_;
 	// Last values sent (update_lighting writes only changes).

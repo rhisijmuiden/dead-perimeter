@@ -653,6 +653,57 @@ Ref<ArrayMesh> make_broadleaf(int variant, const Ref<Material> &mat) {
 	return mb.build(mat);
 }
 
+// Far LODs (one per tree type, beyond the preset's tree_lod distance): a two-cone pine and a
+// single lumpy crown on a stub, same colours and proportions as the full models.
+Ref<ArrayMesh> make_pine_lod(const Ref<Material> &mat) {
+	MB mb;
+	const float h = 6.8f, R = 1.85f;
+	const Color dark = lin(0x22301F), mid = lin(0x35492B), tip = lin(0x5A7142);
+	const int n = 8;
+	const float y0s[2] = { h * 0.15f, h * 0.48f }, tops[2] = { h * 0.68f, h }, rs[2] = { R, R * 0.62f };
+	for (int l = 0; l < 2; ++l) {
+		const int ring = static_cast<int>(mb.v.size());
+		for (int i = 0; i < n; ++i) {
+			const float a = static_cast<float>(i) / n * 6.2831853f + static_cast<float>(l) * 0.4f;
+			const Vector3 d(std::cos(a), 0, std::sin(a));
+			Color c = dark;
+			c.a = std::pow(y0s[l] / h, 1.5f);
+			mb.add(d * rs[l] + Vector3(0, y0s[l] - rs[l] * 0.2f, 0), (d * (tops[l] - y0s[l]) + Vector3(0, rs[l] * 1.6f, 0)).normalized(), c);
+		}
+		Color ct = mid.lerp(tip, l ? 1.0f : 0.5f);
+		ct.a = std::pow(tops[l] / h, 1.5f);
+		const int apex = mb.add(Vector3(0, tops[l], 0), Vector3(0, 1, 0), ct);
+		Color cu = scale_rgb(dark, 0.6f);
+		cu.a = 0.0f;
+		const int under = mb.add(Vector3(0, y0s[l] + 0.3f, 0), Vector3(0, -1, 0), cu);
+		for (int i = 0; i < n; ++i) {
+			const int k = (i + 1) % n;
+			mb.tri(ring + i, ring + k, apex, mb.n[ring + i] + mb.n[ring + k]);
+			mb.tri(ring + i, ring + k, under, Vector3(0, -1, 0));
+		}
+	}
+	return mb.build(mat);
+}
+
+Ref<ArrayMesh> make_broad_lod(const Ref<Material> &mat) {
+	MB mb;
+	const float h = 6.9f, R = 2.25f;
+	const Color top = lin(0x4A5F33), low = lin(0x2A371F);
+	const Vector3 crown(0.0f, h * 0.66f, 0.0f);
+	auto col = [&](const Vector3 &u) {
+		const float k = std::clamp(u.y * 0.5f + 0.5f, 0.0f, 1.0f);
+		return low.lerp(top, k * k);
+	};
+	auto sway = [h](float y) { return std::pow(std::clamp(y / h, 0.0f, 1.0f), 1.5f); };
+	// Four faceted lumps (20 tris each) instead of one smooth ball: reads as a crown, not a sphere.
+	const Vector3 offs[4] = { Vector3(0, 0.25f, 0), Vector3(0.55f, -0.1f, 0.2f), Vector3(-0.35f, -0.05f, 0.45f), Vector3(-0.2f, -0.1f, -0.55f) };
+	for (int b = 0; b < 4; ++b) {
+		const float rr = R * (b == 0 ? 0.62f : 0.5f);
+		blob(mb, crown + offs[b] * R, Vector3(rr, rr * 0.8f, rr), 0.3f, 4242u + static_cast<uint32_t>(b) * 7u, 0, crown, col, sway);
+	}
+	return mb.build(mat);
+}
+
 // Shadow proxies (cast only): one cone for pines, one squashed ball for broadleaves.
 Ref<ArrayMesh> make_pine_proxy() {
 	MB mb;
@@ -784,17 +835,18 @@ struct Preset {
 	int msaa; // Viewport::MSAA
 	bool fxaa;
 	float scale3d;
+	float tree_lod; // m from the camera to a chunk centre where trees switch to the far LOD
 };
 
 const Preset PRESETS[4] = {
 	// Low: sparse short-range grass, no volumetrics/SSAO, 2 shadow splits, FSR at 77 %.
-	{ 3.0f, 50.0f, 70.0f, 80.0f, 110.0f, false, 64, 64, false, 0, false, 90.0f, false, 2048, 1, 0, true, 0.77f },
+	{ 3.0f, 50.0f, 70.0f, 80.0f, 110.0f, false, 64, 64, false, 0, false, 90.0f, false, 2048, 1, 0, true, 0.77f, 75.0f },
 	// Medium: half-density grass, lighter fog volume, half-size SSAO, FXAA.
-	{ 5.0f, 80.0f, 105.0f, 120.0f, 160.0f, true, 64, 64, true, 1, false, 115.0f, true, 4096, 2, 0, true, 1.0f },
+	{ 5.0f, 80.0f, 105.0f, 120.0f, 160.0f, true, 64, 64, true, 1, false, 115.0f, true, 4096, 2, 0, true, 1.0f, 95.0f },
 	// High (default, 1080p / RTX 3060): full grass, fog volume, SSAO + SSIL, MSAA 2x.
-	{ 8.0f, 110.0f, 145.0f, 170.0f, 220.0f, true, 64, 96, true, 2, true, 135.0f, true, 4096, 2, 1, false, 1.0f },
+	{ 8.0f, 110.0f, 145.0f, 170.0f, 220.0f, true, 64, 96, true, 2, true, 135.0f, true, 4096, 2, 1, false, 1.0f, 120.0f },
 	// Ultra: dense long-range grass, finer fog, high SSAO/SSIL, 8k shadow atlas, MSAA 4x.
-	{ 12.0f, 160.0f, 210.0f, 230.0f, 300.0f, true, 96, 128, true, 3, true, 170.0f, true, 8192, 3, 2, false, 1.0f },
+	{ 12.0f, 160.0f, 210.0f, 230.0f, 300.0f, true, 96, 128, true, 3, true, 170.0f, true, 8192, 3, 2, false, 1.0f, 170.0f },
 };
 
 bool forward_plus() {
@@ -847,6 +899,8 @@ void DPLook::init() {
 	for (int v = 0; v < BROAD_VARIANTS; ++v) {
 		tree_mesh_[PINE_VARIANTS + v] = make_broadleaf(v, m_tree_);
 	}
+	tree_lod_[0] = make_pine_lod(m_tree_);
+	tree_lod_[1] = make_broad_lod(m_tree_);
 	tree_proxy_[0] = make_pine_proxy();
 	tree_proxy_[1] = make_broad_proxy();
 }
@@ -1115,17 +1169,9 @@ void DPLook::build_grass(const dp::Game &g) {
 			ch.bush = upload(bush, bush_mesh_, ch.bush);
 			ch.rock = upload(rock, rock_mesh_, ch.rock);
 			grass_instances_ += static_cast<int>(grass.size() / 12);
-			// Whole far chunks drop out before the vertex shader runs (fade_end + half a chunk diagonal).
-			if (ch.grass) {
-				ch.grass->set_visibility_range_end(q.grass_fade1 + 48.0f);
-			}
-			for (MultiMeshInstance3D *mi : { ch.bush, ch.rock }) {
-				if (mi) {
-					mi->set_visibility_range_end(q.clutter_fade1 + 48.0f);
-				}
-			}
 		}
 	}
+	apply_ranges();
 	apply_grass_uniforms();
 }
 
@@ -1145,7 +1191,7 @@ void DPLook::rebuild_trees(const dp::Game &g) {
 	}
 	const std::vector<dp::Tree> &trees = g.terrain.trees;
 	const size_t nch = chunks_.size();
-	std::vector<std::vector<float>> per(nch * TREE_VARIANTS), shadow(nch * 2);
+	std::vector<std::vector<float>> per(nch * TREE_VARIANTS), shadow(nch * 2), lod(nch * 2);
 	tree_instances_ = 0;
 	for (size_t k = 0; k < trees.size(); ++k) {
 		const dp::Tree &tr = trees[k];
@@ -1176,6 +1222,8 @@ void DPLook::rebuild_trees(const dp::Game &g) {
 		dst.insert(dst.end(), xf, xf + 16);
 		std::vector<float> &sd = shadow[ci * 2 + (broad ? 1 : 0)];
 		sd.insert(sd.end(), xf, xf + 12);
+		std::vector<float> &ld = lod[ci * 2 + (broad ? 1 : 0)];
+		ld.insert(ld.end(), xf, xf + 16);
 		++tree_instances_;
 	}
 	for (int cy = 0; cy < chunks_y_; ++cy) {
@@ -1199,6 +1247,40 @@ void DPLook::rebuild_trees(const dp::Game &g) {
 					std::copy(src.begin(), src.end(), buf.ptrw());
 				}
 				ch.tree_shadow[k] = make_batch(parent_, tree_proxy_[k], buf, static_cast<int>(src.size() / 12), false, cx, cy, true, true, ch.tree_shadow[k]);
+				std::vector<float> &lsrc = lod[ci * 2 + static_cast<size_t>(k)];
+				PackedFloat32Array lbuf;
+				lbuf.resize(static_cast<int64_t>(lsrc.size()));
+				if (!lsrc.empty()) {
+					std::copy(lsrc.begin(), lsrc.end(), lbuf.ptrw());
+				}
+				ch.tree_lod[k] = make_batch(parent_, tree_lod_[k], lbuf, static_cast<int>(lsrc.size() / 16), true, cx, cy, false, false, ch.tree_lod[k]);
+			}
+		}
+	}
+	apply_ranges();
+}
+
+void DPLook::apply_ranges() {
+	// Whole chunks swap between the full tree models and the far LODs at the chunk centre's
+	// distance; grass chunks drop out once even their nearest corner is past the fade end.
+	const Preset &q = PRESETS[quality_];
+	for (Chunk &ch : chunks_) {
+		for (MultiMeshInstance3D *mi : ch.tree) {
+			if (mi) {
+				mi->set_visibility_range_end(q.tree_lod);
+			}
+		}
+		for (MultiMeshInstance3D *mi : ch.tree_lod) {
+			if (mi) {
+				mi->set_visibility_range_begin(q.tree_lod);
+			}
+		}
+		if (ch.grass) {
+			ch.grass->set_visibility_range_end(q.grass_fade1 + 32.0f);
+		}
+		for (MultiMeshInstance3D *mi : { ch.bush, ch.rock }) {
+			if (mi) {
+				mi->set_visibility_range_end(q.clutter_fade1 + 32.0f);
 			}
 		}
 	}
@@ -1314,6 +1396,7 @@ void DPLook::set_quality(int q, const dp::Game *g, Environment *env, Directional
 	if (changed && parent_ && g) {
 		build_grass(*g); // density per cell changed
 	}
+	apply_ranges();
 	apply_grass_uniforms();
 }
 

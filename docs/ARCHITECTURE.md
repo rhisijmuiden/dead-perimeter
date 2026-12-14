@@ -1464,6 +1464,8 @@ gameplay state; `dp_world_render.cpp` only calls into it (`build_static_world`, 
   variants (lumpy blob crowns, limbs), vertex-coloured, per-instance tint, wind sway in the vertex shader
   (`COLOR.a` = sway weight). Visible meshes cast no shadow; per-chunk shadow-only proxies (7-tri cone,
   20-tri ball) do. Built from `terrain.trees` (alive only) on `trees_version`; same data as before.
+  Far LOD per chunk (two-cone pine ~32 tris, four faceted lumps ~80 tris): chunks whose centre is
+  further than the preset's tree LOD distance (75 / 95 / 120 / 170 m) draw the LOD instead.
 - **Water**: depth from a 257x257 corner-height texture (both renderers, no depth texture): murky
   shallows to dark deep, scrolling detail normals (sun/moon glint), fresnel, fake sky reflection
   (`sky_col` follows the background colour), breathing foam line at the shore.
@@ -1488,6 +1490,7 @@ setting changes (pause menu and main menu: "Graphics" segmented control). Safe t
 | Grass tufts / grass cell | 3 | 5 | 8 | 12 |
 | Grass fade (m from camera) | 50-70 | 80-105 | 110-145 | 160-210 |
 | Bush/rock fade (m) | 80-110 | 120-160 | 170-220 | 230-300 |
+| Tree far LOD from (m) | 75 | 95 | 120 | 170 |
 | Night fog volume (froxels) | off | 64 x 64 | 64 x 96 | 96 x 128 |
 | SSAO / SSIL | off / off | low, half size / off | medium / low, half | high / medium |
 | Sun shadows | 2 splits, 90 m, 2k atlas | 4 splits, 115 m, 4k | 4 splits, 135 m, 4k | 4 splits, 170 m, 8k |
@@ -1495,5 +1498,10 @@ setting changes (pause menu and main menu: "Graphics" segmented control). Safe t
 
 FSR, SSIL and the fog volume apply in Forward+ only. `set_graphics_quality` also carries the hook for the
 FX layer's `set_quality(int)` (comment `// FX quality hook` in `dp_world.cpp`).
+Measured (seed 4242, 1080p, Compatibility renderer counts, start view): before this change 70 draw calls,
+1.67M visible + 6.6M shadow primitives (trees drawn and shadowed over the whole map); High now ~200-270 draw
+calls, 1.7-2.3M visible + 0.63-0.70M shadow primitives over zoom 75-170 m; Low 0.5-0.8M + 0.3M, Ultra
+3.3-4.4M + 0.7-0.8M. Build cost: grass/clutter for a new map ~60 ms (High), noise texture once ~120 ms,
+worn-ground refresh on a structure change ~1 ms.
 `debug_render_stats()` adds `grass_instances`, `tree_instances`, `graphics_quality`, `draw_calls`,
 `primitives`, `objects`, `video_mem` and `fps`.
