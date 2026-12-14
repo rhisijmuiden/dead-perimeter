@@ -227,8 +227,10 @@ private:
 		OmniLight3D *alert_light = nullptr;
 		MeshInstance3D *alert_lamp = nullptr;
 		Node3D *ciws_barrels = nullptr;
+		Node3D *ciws_elev = nullptr; // CIWS: elevation (pitch) node carrying cluster + dome
 		Ref<StandardMaterial3D> heat_mat;
 		float barrel_spin = 0.0f;
+		float ciws_pitch = 0.0f;
 		int heat_state = -1;
 	};
 
@@ -238,6 +240,10 @@ private:
 		float length = 0.0f;
 		float travelled = 0.0f;
 		float streak = 7.0f; // step 3d: rifle tracers are shorter
+		// Step 3d (update_tracers): origin moved onto the rifle muzzle / CIWS barrel tip once;
+		// kind 0 MG, 1 CIWS, 2 rifle (thickness).
+		bool snapped = false;
+		uint8_t kind = 0;
 	};
 
 	// Simulation
@@ -361,12 +367,21 @@ private:
 	void update_hq_visual(StructVisual &v, const dp::Structure &s, float real_dt, bool night);
 	void add_damage_overlays(StructVisual &v, Node3D *root, float hx, float hz, float h, uint32_t seed, const Color &debris);
 	void update_damage(StructVisual &v, const dp::Structure &s);
-	// Step 3d placeholders (dp_world_render.cpp, section "step 3d placeholders" at the end; DesignPiet
-	// replaces these).
-	MMBatch soldiers_mm_;
+	// Step 3d models (dp_world_render.cpp, section "step 3d models" at the end).
+	MMBatch soldiers_mm_, snipers_mm_, soldier_flash_mm_;
+	Ref<ShaderMaterial> m_soldier_;
+	// Rifle muzzles drawn this frame (core position -> world muzzle), so rifle tracers start there.
+	struct SoldierMuzzle {
+		float cx = 0.0f, cy = 0.0f;
+		Vector3 p;
+	};
+	std::vector<SoldierMuzzle> soldier_muzzles_;
 	Node3D *troop_heli_ = nullptr;
 	Node3D *troop_rotor_ = nullptr, *troop_tail_rotor_ = nullptr;
-	float troop_spin_ = 0.0f;
+	MeshInstance3D *troop_beacon_ = nullptr;
+	MeshInstance3D *troop_dust_[HELI_DUST_RINGS] = {};
+	Ref<StandardMaterial3D> m_troop_dust_[HELI_DUST_RINGS];
+	float troop_spin_ = 0.0f, troop_dust_t_ = 0.0f;
 	void build_soldiers();
 	void update_soldiers(float real_dt);
 	float soldier_muzzle_height(int tier, bool on_mg) const; // above the cell's ground
@@ -375,6 +390,7 @@ private:
 	void update_auto_marker(StructVisual &v, const dp::Structure &s);
 	void build_troop_heli();
 	void update_troop_heli(float real_dt);
+	void snap_new_tracers();
 };
 
 } // namespace godot

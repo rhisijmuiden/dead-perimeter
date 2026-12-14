@@ -1127,15 +1127,20 @@ Numbers live in `src/core/game.h` (step 3d block); requisitions, squads, automat
   `ERR_UNKNOWN_SQUAD`, `ERR_UNKNOWN_ORDER`, `ERR_NOT_TURRET`, `ERR_ALREADY_AUTOMATIC`, `ERR_WALL_TOO_LOW`; noise
   kinds `"rifles"`, `"ciws"`; research ids `sniper_training`, `auto_turret`, `ciws`; structure kind `"ciws"`; turret
   modes `auto`, `horde_alert`, `last_line`, `hold`.
-- **Render (placeholders, `dp_world_render.cpp`, section "step 3d placeholders" at the end):** `build_soldiers` /
-  `update_soldiers` (second MultiMesh with the survivor mesh and shader, olive; snipers lighter; aiming pose while
-  firing; on a walkway at deck height 2.3 / 2.45 / 5.0 m for tier 4 / 6 / 7, MG deck height on a wall MG, shifted
-  0.6 m towards the post and spread sideways when sharing a cell; hidden in bed), rifle tracers through the MG tracer
-  batch (`Tracer::streak` 2.5 m, from chest height; `ShotEvent::source/tier/on_mg`), `make_ciws_visual` /
-  `update_ciws_visual` (pedestal or wall plinth, mount box, white dome, 6-barrel cluster spinning with `spin` and
-  glowing with `heat`, flash), `update_auto_marker` (sensor box + amber lamp/light on an automatic MG, blinking while
-  alerted), `build_troop_heli` / `update_troop_heli` (supply helicopter airframe, no pallet or dust).
-  `ciws_barrel_height(on_wall, tier)` (dp_world.h) is used by tracers and arcs. DesignPiet replaces these functions.
+- **Render (`dp_world_render.cpp`, section "step 3d models" at the end; DesignPiet):** soldiers are two MultiMeshes
+  (rifleman: helmet, plate carrier, backpack, carbine; sniper: boonie hat, long scoped rifle) with `SOLDIER_SHADER`:
+  legs swing with the walk phase, arms + rifle are one rigid piece turned about the shoulder line (carried low on
+  patrol, shouldered and pitched at the target while firing), facing `heading`. On a walkway they stand on the boards
+  inside the wall line (deck 2.3 / 2.47 / 4.42 m for tier 4 / 6 / 7, inset along the wall's inward normal), on an MG
+  deck beside the gun; while climbing they rise onto the deck with progress. Muzzle flashes: a third MultiMesh.
+  `snap_new_tracers()` moves each new rifle tracer's origin (core: the soldier's position) onto the drawn muzzle and
+  each CIWS tracer's onto the barrel tip (1.6 m ahead of the elevation pivot) and adds two trailing rounds per CIWS
+  tracer (stream); rifle tracers are thinner. CIWS: fixed support (concrete pedestal / steel stand straddling the
+  T-wall / base plate on the tier 7 wall), white base drum, mount (yaw, clamped to the arc), elevation node (pitched at
+  the target) with housing, ammo drum, radar dome and the 6-barrel cluster (spins with `spin`, glows red-orange with
+  `heat`), flash + light at the tip. A wall CIWS keeps drawing its wall (like a wall MG). Automatic MG: sensor head
+  (camera housing, lens, antenna) with an amber beacon that blinks with an amber light while `alerted`; searchlight
+  dark in `hold`. Troop helicopter: supply airframe, beacon, rotor disc and dust rings, no pallet.
 - **Bench (`core_bench`, 60 s):** 6 rifle squads manning a tier 7 ring + 4 powered wall CIWS vs 3,000 walkers topped
   up every step: mean 0.56 ms, p95 0.73 ms per 1/30 s step (the plain 2,000 / 5,000 walker sieges: 0.25 / 0.68 ms).
   After the DevPiet review (`core_bench 60 defence` runs only these): the same scenario 0.58 / 0.75 ms (unchanged;
