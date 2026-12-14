@@ -1890,7 +1890,8 @@ camera focus).
   Damaged-structure fires check only the non-wall structures (index list cached per
   `structures_version`). Dev kinds for `debug_fx`: `minefield`, `time_skip` (pos.x seconds).
 - Lighting (polish round): the puff shader is lit (custom `light()`: wrapped diffuse plus forward
-  scattering, no specular, no received shadows), so smoke, dust and the fireball's soot take the
+  scattering, each light capped so a blast's own flash light cannot wash its soot out; no specular,
+  no received shadows), so smoke, dust and the fireball's soot take the
   moon, lamps, searchlights and the pooled fx lights in both renderers; glowing parts (fireball,
   flash, flames, blood mist, fire-smoke under-glow) go through `EMISSION`. ALBEDO/EMISSION are
   written premultiplied (blend_premul_alpha). Uniform `night` (1 - daylight, from `update`) raises

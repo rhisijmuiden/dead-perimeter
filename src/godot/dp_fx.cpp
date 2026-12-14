@@ -192,9 +192,9 @@ void fragment() {
 		float cool = smoothstep(0.25, 0.8, 1.0 - T);
 		float sm = m * mix(0.3, 0.85, cool) * (1.0 - smoothstep(0.55, 1.0, f));
 		nv = puff_normal(p, n, n2);
-		alb = mix(vec3(0.012, 0.011, 0.01), vec3(0.03, 0.027, 0.024), n) * smoke_gain * sm;
+		alb = mix(vec3(0.012, 0.011, 0.01), vec3(0.03, 0.027, 0.024), n) * mix(0.8, 2.5, night) * sm;
 		// Energy drops with temperature, so the late orange phase stays below the glow threshold.
-		col = hot(heat) * heat * m * (0.6 + 3.4 * T * T) * tint;
+		col = hot(heat) * heat * m * (0.8 + 3.6 * T * T) * tint;
 		a = sm * (1.0 - heat * 0.6);
 	} else if (ty == 1 || ty == 7) {
 		// Thick black smoke (explosions, fire columns): dense soft core, thin ragged edges, thinning
@@ -282,7 +282,11 @@ void fragment() {
 void light() {
 	float wrap = clamp((dot(NORMAL, LIGHT) + 0.75) / 1.75, 0.0, 1.0);
 	float fwd = pow(clamp(dot(-LIGHT, VIEW), 0.0, 1.0), 6.0) * 0.8;
-	DIFFUSE_LIGHT += LIGHT_COLOR * ATTENUATION * (wrap + fwd) * LIGHT_NORM;
+	// Each light is capped: a blast's own flash light (energy ~25 a few metres away) otherwise turns
+	// its soot and dust pale pink and drowns the fireball; searchlights and lamps stay well below.
+	vec3 l = LIGHT_COLOR * ATTENUATION * LIGHT_NORM;
+	l *= min(1.0, 1.6 / max(max(l.r, l.g), max(l.b, 0.001)));
+	DIFFUSE_LIGHT += l * (wrap + fwd);
 }
 )";
 
