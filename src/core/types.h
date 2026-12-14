@@ -38,6 +38,10 @@ enum class Kind : uint8_t {
 	Barracks,
 	// Step 3d defence (docs/ARCHITECTURE.md "Step 3d contract").
 	Ciws,
+	// Step 3e detection (docs/ARCHITECTURE.md "Step 3e contract").
+	MotionSensor,
+	DroneStation,
+	RadarTower,
 	Count
 };
 

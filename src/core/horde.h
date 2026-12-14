@@ -19,6 +19,8 @@ struct Horde {
 	std::vector<uint8_t> alive;
 	std::vector<uint8_t> attacking;
 	std::vector<uint32_t> look; // colour seed for rendering
+	// Step 3e: roaming horde group (Game roam slot + 1), 0 = a normal walker (flow field).
+	std::vector<uint8_t> roam;
 	std::vector<int32_t> free_slots;
 	int alive_count = 0;
 	// Slots killed since the owner last cleared this (Game turns them into bodies each substep; the

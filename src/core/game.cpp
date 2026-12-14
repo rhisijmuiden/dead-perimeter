@@ -50,6 +50,13 @@ KindInfo kind_info(Kind k) {
 		// Step 3d
 		case Kind::Ciws:
 			return { 250, 400.0f, "ciws" };
+		// Step 3e
+		case Kind::MotionSensor:
+			return { 15, 40.0f, "motion_sensor" };
+		case Kind::DroneStation:
+			return { 80, 150.0f, "drone_station", 2, 2 };
+		case Kind::RadarTower:
+			return { 120, 200.0f, "radar_tower", 2, 2 };
 		default:
 			return { 0, 0.0f, "" };
 	}
@@ -154,7 +161,11 @@ bool blocks_movement(Kind k, const Structure &s) {
 		case Kind::Battery:
 		case Kind::ResearchTent:
 		case Kind::Barracks:
+		case Kind::DroneStation: // step 3e
+		case Kind::RadarTower:
 			return true;
+		case Kind::MotionSensor: // a post on open ground is walked past; on a wall it is the wall
+			return s.on_wall;
 		default:
 			return false;
 	}
@@ -177,6 +188,9 @@ bool has_hp_cost(Kind k) {
 		case Kind::Battery:
 		case Kind::ResearchTent:
 		case Kind::Barracks:
+		case Kind::DroneStation:
+		case Kind::RadarTower:
+		case Kind::MotionSensor:
 			return true;
 		default:
 			return false;
@@ -184,7 +198,7 @@ bool has_hp_cost(Kind k) {
 }
 
 // A turret mounted on a wall cell (MG tower or CIWS): it keeps blocking the cell and counts as wall.
-bool wall_mount(const Structure &s) { return (s.kind == Kind::MgNest || s.kind == Kind::Ciws) && s.on_wall; }
+bool wall_mount(const Structure &s) { return is_wall_mount(s); }
 
 bool is_storage(Kind k) { return k == Kind::Warehouse || k == Kind::WaterTower; }
 
@@ -243,6 +257,7 @@ void Game::new_game(uint64_t p_seed) {
 	reset_research();
 	reset_hq();
 	reset_defence();
+	reset_detect(); // step 3e (own RNG stream: nothing above or below shifts)
 	place_command_post();
 	find_supply_entry();
 	reset_economy();
@@ -339,7 +354,7 @@ bool Game::cell_buildable(CellPos c) const {
 	if (t == Terrain::Water || t == Terrain::House) {
 		return false;
 	}
-	return struct_at[i] < 0;
+	return struct_at[i] < 0 && (mines_.empty() || mines_[i] == 0); // step 3e: clear mines first
 }
 
 int Game::add_structure(Kind k, CellPos c, int rotation) {
@@ -362,6 +377,10 @@ int Game::add_structure(Kind k, CellPos c, int rotation) {
 		s.mg.reset(p.x, p.y, rotation_to_yaw(s.rotation));
 	} else if (k == Kind::Ciws) {
 		ciws_setup(s);
+	} else if (k == Kind::DroneStation) {
+		const Vec2 p = s.center(); // step 3e: the drone sits on its pad
+		s.drone.x = p.x;
+		s.drone.y = p.y;
 	}
 	// Reuse a dead slot.
 	int idx = -1;
@@ -619,9 +638,13 @@ PlaceCheck Game::can_place(const std::string &kind_name, CellPos cell, int rotat
 				return r;
 			}
 			const Structure *s = structure_at(cell);
+			if (!s && mine_at(cell_index(cell)) != 0) {
+				r.reason = "ERR_NOT_BUILDABLE"; // step 3e: a mine cell (armed or spent) is cleared first
+				return r;
+			}
 			// An MG tower may be mounted on a wall cell (the wall stays part of it); a CIWS too, on a
-			// tier 6 or 7 wall only (step 3d).
-			if (s && !((k == Kind::MgNest || k == Kind::Ciws) && s->kind == Kind::Wall)) {
+			// tier 6 or 7 wall only (step 3d); a motion sensor on any wall (step 3e).
+			if (s && !((k == Kind::MgNest || k == Kind::Ciws || k == Kind::MotionSensor) && s->kind == Kind::Wall)) {
 				r.reason = "ERR_OCCUPIED";
 				return r;
 			}
@@ -630,6 +653,10 @@ PlaceCheck Game::can_place(const std::string &kind_name, CellPos cell, int rotat
 				return r;
 			}
 		}
+	}
+	if (k == Kind::RadarTower && radar_towers() >= RADAR_MAX) {
+		r.reason = "ERR_LIMIT_REACHED"; // step 3e: max 2 radar towers
+		return r;
 	}
 	if (materials < r.cost) {
 		r.reason = "ERR_NO_MATERIALS";
@@ -648,7 +675,7 @@ bool Game::place(const std::string &kind_name, CellPos cell, int rotation) {
 	float wall_hp = -1.0f, wall_max = 0.0f;
 	int wall_tier = 1;
 	std::vector<std::pair<size_t, size_t>> on_cell; // step 3d: soldiers on that wall cell
-	if (k == Kind::Gate || k == Kind::MgNest || k == Kind::Ciws) {
+	if (k == Kind::Gate || k == Kind::MgNest || k == Kind::Ciws || k == Kind::MotionSensor) {
 		const int32_t wi = struct_at[static_cast<size_t>(cell_index(cell))];
 		if (wi >= 0) {
 			if (k != Kind::Gate) {
@@ -665,7 +692,7 @@ bool Game::place(const std::string &kind_name, CellPos cell, int rotation) {
 	}
 	const int idx = add_structure(k, cell, rotation);
 	Structure &s = structures[static_cast<size_t>(idx)];
-	if ((k == Kind::MgNest || k == Kind::Ciws) && wall_hp >= 0.0f) {
+	if ((k == Kind::MgNest || k == Kind::Ciws || k == Kind::MotionSensor) && wall_hp >= 0.0f) {
 		s.on_wall = true;
 		s.tier = wall_tier; // the wall keeps its tier under the MG (and when the MG is demolished)
 		s.max_hp += wall_max;
@@ -857,7 +884,8 @@ void Game::rebuild_power_nodes() {
 			n.source_active = true;
 		} else if (s.kind == Kind::Pole) {
 			n.role = PowerRole::Pole;
-		} else if (s.kind == Kind::MgNest || s.kind == Kind::Gate || s.kind == Kind::WaterPump || s.kind == Kind::Barracks || s.kind == Kind::Ciws) {
+		} else if (s.kind == Kind::MgNest || s.kind == Kind::Gate || s.kind == Kind::WaterPump || s.kind == Kind::Barracks || s.kind == Kind::Ciws ||
+				s.kind == Kind::MotionSensor || s.kind == Kind::DroneStation || s.kind == Kind::RadarTower) {
 			n.role = PowerRole::Consumer;
 		} else {
 			continue;
@@ -916,6 +944,13 @@ void Game::update_power(float game_hours) {
 				return s.jobs_filled > 0 ? WATER_PUMP_KW : 0.0f; // only draws while staffed
 			case Kind::Barracks:
 				return night ? BARRACKS_KW : 0.0f; // lights
+			// Step 3e
+			case Kind::MotionSensor:
+				return SENSOR_KW;
+			case Kind::DroneStation: // only while the docked drone charges
+				return (s.drone.state == DroneMode::Charging || (s.drone.state == DroneMode::Docked && s.drone.battery < 1.0f)) ? DRONE_STATION_KW : 0.0f;
+			case Kind::RadarTower:
+				return RADAR_KW;
 			default:
 				return 0.0f;
 		}
@@ -960,7 +995,8 @@ void Game::update_power(float game_hours) {
 	// Serve consumers.
 	float unmet = 0.0f;
 	for (Structure &s : structures) {
-		if (s.kind != Kind::MgNest && s.kind != Kind::Gate && s.kind != Kind::WaterPump && s.kind != Kind::Barracks && s.kind != Kind::Ciws) {
+		if (s.kind != Kind::MgNest && s.kind != Kind::Gate && s.kind != Kind::WaterPump && s.kind != Kind::Barracks && s.kind != Kind::Ciws &&
+				s.kind != Kind::MotionSensor && s.kind != Kind::DroneStation && s.kind != Kind::RadarTower) {
 			continue;
 		}
 		const float need = need_of(s);
@@ -1279,6 +1315,12 @@ void Game::update_horde(float dt) {
 	if (supply_.phase > 0) {
 		attractors_.push_back(Vec2{ supply_.x, supply_.y });
 	}
+	// Step 3e: a mine blast draws walkers for a few seconds.
+	for (const MineBlast &b : blasts_) {
+		if (b.t < MINE_LURE_S) {
+			attractors_.push_back(Vec2{ b.x, b.y });
+		}
+	}
 
 	const size_t cap = horde.capacity();
 	for (size_t i = 0; i < cap; ++i) {
@@ -1292,6 +1334,45 @@ void Game::update_horde(float dt) {
 		}
 		const float px = horde.x[i], py = horde.y[i];
 		const int cur = cell_of(px, py);
+		// Step 3e roaming horde: walks its group's slow random route instead of the flow field, until
+		// something loud nearby (an attractor) pulls it in: then it is a normal walker.
+		if (any_roam_ && horde.roam[i]) {
+			const int g = horde.roam[i] - 1;
+			RoamGroup &rg = roam_[g];
+			if (!rg.active || rg.wp >= rg.waypoints.size() || attractor_near(px, py)) {
+				horde.roam[i] = 0;
+			} else {
+				rg.sx += px;
+				rg.sy += py;
+				++rg.n;
+				// Own point around the waypoint (from the look seed), so the group does not pile up.
+				const uint32_t lk = horde.look[i] * 2654435761u;
+				const float ang = static_cast<float>(lk & 0xFFFFu) / 65536.0f * 2.0f * PI;
+				const float rad = static_cast<float>((lk >> 16) & 0xFFFFu) / 65536.0f * ROAM_SPREAD_M;
+				const Vec2 &w0 = rg.waypoints[rg.wp];
+				const float rx = w0.x + std::cos(ang) * rad - px, ry = w0.y + std::sin(ang) * rad - py;
+				const float rd = std::sqrt(rx * rx + ry * ry);
+				if (rd > 0.3f) {
+					const float st = std::min(ROAM_SPEED * horde.speed_mul[i] * dt, rd);
+					float nx = clampf(px + rx / rd * st, 0.01f, max_x), ny = clampf(py + ry / rd * st, 0.01f, max_y);
+					if (!can_step(cur, cell_of(nx, ny))) {
+						if (can_step(cur, cell_of(nx, py))) {
+							ny = py;
+						} else if (can_step(cur, cell_of(px, ny))) {
+							nx = px;
+						} else {
+							nx = px;
+							ny = py;
+						}
+					}
+					horde.x[i] = nx;
+					horde.y[i] = ny;
+					horde.heading[i] = yaw_of(rx, ry);
+					horde.anim[i] += st * 2.2f;
+				}
+				continue;
+			}
+		}
 		const int nxt = flow.next(cur);
 		if (nxt < 0) {
 			continue; // unreachable or standing on a goal
@@ -1568,6 +1649,7 @@ void Game::on_dusk() {
 		rebuild_flow();
 	}
 	spawn_night_horde(n);
+	detect_dusk(); // step 3e: roaming walkers near the base join the siege
 	GameEvent e;
 	e.type = GameEvent::NightStarted;
 	e.a = clock.day;
@@ -1579,6 +1661,7 @@ void Game::on_dawn() {
 	research_dawn(); // points for the night (uses walls_breached before anything resets it)
 	economy_dawn();
 	defence_dawn();
+	detect_dawn(); // step 3e: today's roaming horde time (own RNG stream)
 	wanderer_times_.clear();
 	const int n = rng_.range_i(2, 6);
 	for (int i = 0; i < n; ++i) {
@@ -1736,6 +1819,10 @@ void Game::substep(float dt) {
 		add_kills(r.kills);
 	}
 	update_soldiers(dt); // step 3d: squads fire and walkers bite soldiers on the ground
+	update_detect(dt); // step 3e: fog of war, sensors, drones, radar, mines, aerostat, roaming horde
+	if (game_over) {
+		return;
+	}
 	if (ammo <= 0 && !out_of_ammo_sent_) {
 		out_of_ammo_sent_ = true;
 		GameEvent e;
@@ -1749,11 +1836,12 @@ void Game::substep(float dt) {
 	// Noise.
 	construction_ = std::max(0.0f, construction_ - dt / 15.0f);
 	// Same sum, in the same order, as over noise_sources(), without building the list every substep.
-	float gen, mg, wind, heli, build, rifles, ciws;
+	float gen, mg, wind, heli, build, rifles, ciws, drones, mines;
 	noise_parts(gen, mg, wind, heli, build);
 	noise_parts_3d(rifles, ciws);
+	noise_parts_3e(drones, mines);
 	float target = 0.0f;
-	for (const float a : { gen, mg, wind, heli, build, rifles, ciws }) {
+	for (const float a : { gen, mg, wind, heli, build, rifles, ciws, drones, mines }) {
 		if (a > 0.0f) {
 			target += a;
 		}
@@ -1802,6 +1890,14 @@ std::vector<NoiseSourceInfo> Game::noise_sources() const {
 	}
 	if (ciws > 0.0f) {
 		out.push_back({ "ciws", ciws });
+	}
+	float drones, mines;
+	noise_parts_3e(drones, mines);
+	if (drones > 0.0f) {
+		out.push_back({ "drones", drones });
+	}
+	if (mines > 0.0f) {
+		out.push_back({ "mines", mines });
 	}
 	return out;
 }

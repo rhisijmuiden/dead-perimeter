@@ -32,6 +32,12 @@ const ResearchInfo NODES[RESEARCH_COUNT] = {
 	{ "self_sufficiency", "economy", 30, 4.0f, -1, "field,farmhouse" },
 	{ "irrigation", "economy", 25, 3.0f, R(Research::GroundwaterPumps), "", R(Research::SelfSufficiency) },
 	{ "large_storage", "economy", 30, 4.0f, -1, "" },
+	{ "motion_sensors", "intel", 20, 2.0f, -1, "motion_sensor" }, // step 3e
+	{ "minefields", "intel", 30, 3.0f, -1, "minefield" },
+	{ "drones", "intel", 35, 3.0f, R(Research::MotionSensors), "drone_station" },
+	{ "radar", "intel", 50, 4.0f, R(Research::MotionSensors), "radar_tower" },
+	{ "radar_range", "intel", 40, 3.0f, R(Research::Radar), "" },
+	{ "aerostat", "intel", 60, 5.0f, R(Research::Radar), "aerostat" },
 };
 const ResearchInfo NO_NODE = { "", "", 0, 0.0f, -1, "" };
 
@@ -92,6 +98,12 @@ int research_for_kind(Kind k) {
 			return static_cast<int>(Research::Barracks);
 		case Kind::Ciws:
 			return static_cast<int>(Research::Ciws);
+		case Kind::MotionSensor:
+			return static_cast<int>(Research::MotionSensors);
+		case Kind::DroneStation:
+			return static_cast<int>(Research::Drones);
+		case Kind::RadarTower:
+			return static_cast<int>(Research::Radar);
 		default:
 			return -1;
 	}
@@ -550,7 +562,7 @@ WallPreview Game::preview_upgrade_loop(CellPos cell, int tier) const {
 	std::vector<CellPos> run = std::move(loop_run_);
 	run.clear();
 	auto conducts = [&](const Structure *s) {
-		return s && (s->kind == Kind::Wall || s->kind == Kind::Gate || ((s->kind == Kind::MgNest || s->kind == Kind::Ciws) && s->on_wall));
+		return s && (s->kind == Kind::Wall || s->kind == Kind::Gate || is_wall_mount(*s));
 	};
 	if (conducts(structure_at(cell))) {
 		// Depth first along the wall from `cell` (orthogonal neighbours tried first), so the order runs

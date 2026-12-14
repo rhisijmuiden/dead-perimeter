@@ -15,6 +15,7 @@ void Horde::clear() {
 	alive.clear();
 	attacking.clear();
 	look.clear();
+	roam.clear();
 	free_slots.clear();
 	killed.clear();
 	bucket_start.clear();
@@ -40,6 +41,7 @@ int Horde::spawn(float px, float py, float spd, uint32_t look_seed) {
 		alive.push_back(0);
 		attacking.push_back(0);
 		look.push_back(0);
+		roam.push_back(0);
 	}
 	const size_t s = static_cast<size_t>(i);
 	x[s] = px;
@@ -51,6 +53,7 @@ int Horde::spawn(float px, float py, float spd, uint32_t look_seed) {
 	alive[s] = 1;
 	attacking[s] = 0;
 	look[s] = look_seed;
+	roam[s] = 0;
 	++alive_count;
 	hash_valid_ = false; // not in the hash until the next build_hash()
 	return i;

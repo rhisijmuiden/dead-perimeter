@@ -18,6 +18,9 @@
 //     repeated, so the body/decal ring buffers stay full), preview_upgrade_loop over a 4096-cell
 //     wall block, and the supply landing-zone search (worst case: no free 3x3 within range).
 //   - defence (step 3d): 6 rifle squads manning a tier 7 ring plus 4 CIWS against 3,000 walkers.
+//   - detection (step 3e): the 6-MG base with fog of war, 6 motion sensors (4 on the wall), 2 drone
+//     stations (auto-investigate), 2 radar towers, 300 mines outside the ring and an aerostat, vs
+//     5,000 walkers topped up every step (`core_bench 60 detect` runs only this one).
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -628,6 +631,91 @@ void bench_defence(float seconds, int n = 3000, int n_squads = 6, int n_ciws = 4
 }
 // BENCH_DEFENCE_END
 
+// BENCH_DETECT_BEGIN (step 3e)
+void bench_detect(float seconds, int n = 5000) {
+	Game g;
+	g.new_game(42);
+	const CellPos cp = g.command_post_cell();
+	grass(g, cp.x - 40, cp.y - 40, cp.x + 40, cp.y + 40);
+	g.rebuild_flow();
+	build_base(g);
+	g.complete_research_now("aerostat");
+	g.complete_research_now("drones");
+	g.complete_research_now("minefields");
+	g.complete_research_now("radar_range");
+	g.set_auto_repair(false);
+	const int r = 12;
+	const int x0 = cp.x - r, x1 = cp.x + r + 1, y0 = cp.y - r, y1 = cp.y + r + 1;
+	int placed = 0, wanted = 0;
+	auto put = [&](const char *kind, int x, int y) {
+		++wanted;
+		placed += g.place(kind, { x, y }, 0) ? 1 : 0;
+	};
+	put("motion_sensor", x0, cp.y + 4); // on the wall
+	put("motion_sensor", x1, cp.y - 4);
+	put("motion_sensor", cp.x + 4, y0);
+	put("motion_sensor", cp.x - 4, y1);
+	put("motion_sensor", cp.x - 20, cp.y - 20); // out in the field
+	put("motion_sensor", cp.x + 20, cp.y + 20);
+	put("drone_station", cp.x + 5, cp.y + 7);
+	put("drone_station", cp.x - 7, cp.y + 7);
+	put("radar_tower", cp.x + 7, cp.y - 9);
+	put("radar_tower", cp.x - 9, cp.y - 9);
+	put("pole", cp.x + 8, cp.y + 2);
+	put("pole", cp.x - 8, cp.y + 2);
+	put("pole", cp.x + 2, cp.y + 8);
+	put("pole", cp.x - 2, cp.y - 8);
+	put("generator", cp.x + 3, cp.y + 3);
+	int mines = 0;
+	mines += g.place_mines({ x0 - 12, y0 - 2 }, { x0 - 3, y0 + 9 }); // 10 x 12
+	mines += g.place_mines({ x1 + 3, y1 - 9 }, { x1 + 12, y1 + 2 });
+	mines += g.place_mines({ x0, y1 + 3 }, { x0 + 9, y1 + 10 }); // 10 x 8
+	g.debug_spawn_aerostat(cell_center(cp.x, cp.y).x, cell_center(cp.x, cp.y).y);
+	g.move_aerostat(cell_center(cp.x, cp.y).x + 60.0f, cell_center(cp.x, cp.y).y);
+	g.ammo = 100000000;
+	g.fuel = 100000.0f;
+	for (int s = 0; s < 30 * 20; ++s) { // the aerostat inflates and rises
+		g.step(1.0f / 30.0f);
+	}
+	g.events.clear();
+	Rng rng(5005u);
+	spawn_ring(g, rng, std::max(0, n - g.horde.alive_count));
+	const int steps = static_cast<int>(seconds * 30.0f);
+	std::vector<double> times;
+	times.reserve(static_cast<size_t>(steps));
+	int alerts = 0, blasts = 0, reports = 0;
+	for (int s = 0; s < steps && !g.game_over; ++s) {
+		const Clock::time_point t0 = Clock::now();
+		g.step(1.0f / 30.0f);
+		times.push_back(ms_since(t0));
+		for (const GameEvent &e : g.events) {
+			alerts += e.type == GameEvent::SensorAlert ? 1 : 0;
+			blasts += e.type == GameEvent::MineBlast ? 1 : 0;
+			reports += e.type == GameEvent::DroneReport ? 1 : 0;
+		}
+		g.events.clear();
+		g.shots.clear();
+		spawn_ring(g, rng, n - g.horde.alive_count);
+		repair(g);
+	}
+	double sum = 0.0;
+	for (double t : times) {
+		sum += t;
+	}
+	std::printf("detect fog+6 sensors+2 drones+2 radars+%d mines+aerostat %d : mean %7.3f  p95 %7.3f  max %7.3f ms | seen %d, "
+				"contacts %zu, alerts %d, blasts %d, drone reports %d, armed left %d, placed %d/%d\n",
+			mines, n, sum / static_cast<double>(std::max<size_t>(1, times.size())), percentile(times, 0.95), percentile(times, 1.0), g.seen_walkers(),
+			g.contacts().size(), alerts, blasts, reports, g.mines_armed(), placed, wanted);
+	// Visibility rebuild alone (runs every 0.25 s).
+	const int reps = 200;
+	const Clock::time_point t0 = Clock::now();
+	for (int i = 0; i < reps; ++i) {
+		g.rebuild_visibility();
+	}
+	std::printf("  rebuild_visibility            : %8.4f ms (avg of %d, %zu structures)\n", ms_since(t0) / reps, reps, g.structures.size());
+}
+// BENCH_DETECT_END
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -636,6 +724,10 @@ int main(int argc, char **argv) {
 	if (argc > 2 && std::string(argv[2]) == "defence") { // only the step 3d scenarios
 		bench_defence(seconds);
 		bench_defence(seconds, 5000, 8, 6);
+		return 0;
+	}
+	if (argc > 2 && std::string(argv[2]) == "detect") { // only the step 3e scenario
+		bench_detect(seconds);
 		return 0;
 	}
 	bench_flow();
@@ -653,5 +745,6 @@ int main(int argc, char **argv) {
 	bench_hq(seconds);
 	bench_defence(seconds);
 	bench_defence(seconds, 5000, 8, 6);
+	bench_detect(seconds);
 	return 0;
 }
