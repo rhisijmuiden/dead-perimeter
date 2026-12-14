@@ -707,6 +707,11 @@ void DPFx::put(Ring &r, int i, const Vector3 &o, const Vector3 &vel, float t0, f
 	if (!r.all_dirty) {
 		r.dirty.push_back(i);
 	}
+	if (!r.shown) {
+		// Spawned into a hidden pool (e.g. from a script after this frame's update): draw it this frame.
+		r.shown = true;
+		r.inst->set_visible(true);
+	}
 }
 
 void DPFx::flush_ring(Ring &r) {
@@ -1115,19 +1120,12 @@ void DPFx::update(float dt, const Vector3 &cam, const Vector3 &focus, float dayl
 			r->inst->set_visible(show);
 		}
 	}
-	// fx_time only where something is drawn; wind/ambient only when they change.
-	if (puffs_.shown || fire_puffs_.shown) {
-		m_puff_->set_shader_parameter(sn_fx_time_, time_);
-	}
-	if (sparks_.shown || fire_sparks_.shown) {
-		m_spark_->set_shader_parameter(sn_fx_time_, time_);
-	}
-	if (chunks_.shown || casings_.shown) {
-		m_chunk_->set_shader_parameter(sn_fx_time_, time_);
-	}
-	if (decals_.shown) {
-		m_decal_->set_shader_parameter(sn_fx_time_, time_);
-	}
+	// The clock every frame (a hidden pool can be shown by a spawn before the next update);
+	// wind/ambient only when they change.
+	m_puff_->set_shader_parameter(sn_fx_time_, time_);
+	m_spark_->set_shader_parameter(sn_fx_time_, time_);
+	m_chunk_->set_shader_parameter(sn_fx_time_, time_);
+	m_decal_->set_shader_parameter(sn_fx_time_, time_);
 	if (!wind.is_equal_approx(sent_wind_)) {
 		sent_wind_ = wind;
 		m_puff_->set_shader_parameter(sn_wind_, wind);
