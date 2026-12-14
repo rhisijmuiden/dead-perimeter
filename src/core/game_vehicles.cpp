@@ -1577,8 +1577,36 @@ void Game::update_vehicle(Vehicle &v, float dt, float game_hours, bool night) {
 	}
 }
 
+// Order retry round: a move / sortie / patrol that gave up (arrived, unreachable) while its target is still
+// reachable on the map (only other vehicles made it give up: a crowd at a gate) plans again every
+// VEH_RETURN_RETRY_S. True while it is in that state (gave up, but the way is open).
+bool Game::vehicle_order_retry(Vehicle &v, float dt) {
+	if (!v.arrived || !v.unreachable || v.in_bay) {
+		v.retry_t = 0.0f;
+		return false;
+	}
+	const Vec2 p = v.order == VehOrder::Patrol && v.patrol_leg != 0 ? v.b : v.a;
+	if (!veh_reachable(veh_route_start(v), p, veh_wide(v.kind))) {
+		v.retry_t = 0.0f;
+		return false; // a real no-route: it holds
+	}
+	v.retry_t += dt;
+	if (v.retry_t >= VEH_RETURN_RETRY_S && vehicle_replan_ok()) {
+		v.retry_t = 0.0f;
+		vehicle_set_goal(v, p.x, p.y, false); // fresh rounds (vehicle_set_goal resets them)
+	}
+	return true;
+}
+
 // Order logic: where the vehicle should be going now.
 void Game::vehicle_goal(Vehicle &v, float dt) {
+	if (v.order == VehOrder::Move || v.order == VehOrder::Sortie || v.order == VehOrder::Patrol) {
+		if (vehicle_order_retry(v, dt) && v.order != VehOrder::Move) {
+			return; // sortie: no quiet wait short of its target; patrol: keeps patrolling
+		}
+	} else {
+		v.retry_t = 0.0f;
+	}
 	switch (v.order) {
 		case VehOrder::Return: {
 			if (v.arrived && (v.has_goal || !v.done_sent)) {

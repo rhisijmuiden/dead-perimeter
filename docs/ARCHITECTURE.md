@@ -1842,3 +1842,18 @@ re-keyed to the gate's anchor cell each substep (a vehicle gate built over a nor
   one at a time in line, slower but not jamming in the gateway; not measured on the GPU maps. Not done: claiming
   the lane by distance to the gate itself rather than the wall line, and caching `bay_exit_cell` (preview only).
 - Performance: `core_bench 30 vehicles` mean 0.97 ms, p95 1.19 ms (baseline 0.98 / 1.19).
+
+**Order retry (3f, GPU recheck of 4cb562b)** (test "order retry: ..." in `tests/core/test_vehicles_playtest.cpp`)
+- Symptom: all 8 vehicles ordered out at once (sortie / move): in 9 of 35 runs one was still inside the walls after
+  4 min, unreachable (it gave up in the crowd at the vehicle gate); a new order fixed it.
+- `Game::vehicle_order_retry`: a move / sortie / patrol that gave up (arrived + `unreachable`, not in a bay) while its
+  target (patrol: the current leg's end) is still reachable on the static grid from where it stands
+  (`veh_reachable` from `veh_route_start`) plans again every `VEH_RETURN_RETRY_S` 10 s (`Vehicle::retry_t`), with
+  fresh block rounds. A real no-route (target not reachable on the map) still holds as before. Meanwhile a sortie
+  does not start its quiet wait (so it does not turn home short of its target) and a patrol is not turned into a
+  hold. Guard already re-plans whenever it is off its post.
+- Result: 8 vehicles (2 garages + 2 hangars, one vehicle gate) ordered out at once on sortie and on move are all
+  beyond the wall within 180 s at dt 1/30, 1/60 and 0.1, with targets 6 m apart just beyond the wall (fails without
+  the retry) and spread further out.
+- Limits: 10 vehicles through one gate fill all targets in about 4 of 10 GPU rounds (lead: minor, left as is).
+- Performance: `core_bench 30 vehicles` mean 1.00 ms, p95 1.21 ms.

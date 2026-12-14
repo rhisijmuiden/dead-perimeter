@@ -379,7 +379,7 @@ constexpr float VEH_LANE_FAIR_S = 12.0f;
 // (on its way in) or on the apron in front, and the order goes on from there.
 constexpr float VEH_BAY_STUCK_S = 4.0f;
 // Bay fix round: a return that gave up short of home because of other vehicles (its way is open) tries again
-// this often while it stands there.
+// this often while it stands there; order retry round: move / sortie / patrol too (vehicle_order_retry).
 constexpr float VEH_RETURN_RETRY_S = 10.0f;
 constexpr float VEH_BLOCK_REPLAN_S = 2.5f; // blocked by another vehicle this long: re-plan around it (its cells penalised)
 constexpr float VEH_BLOCK_BACK_S = 4.5f; // ... this long: the lower-priority one backs off / steps aside
@@ -794,6 +794,7 @@ struct Vehicle {
 	// (the neighbour bay's longer hull no longer blocks it in the doorway). Set each substep.
 	bool bay_lane = false;
 	float inside_t = 0.0f; // seconds standing still inside a garage / hangar footprint, not in its bay
+	float retry_t = 0.0f; // order retry round: seconds since it gave up (arrived + unreachable)
 	float vx = 0.0f, vy = 0.0f; // m/s actually driven last substep (others read it to yield / follow)
 	bool alive() const { return state != VehState::Destroyed; }
 };
@@ -1421,6 +1422,7 @@ private:
 	void vehicle_parked(Vehicle &v);
 	void vehicle_bay_unstick(Vehicle &v, float dt);
 	bool veh_return_open(const Vehicle &v) const;
+	bool vehicle_order_retry(Vehicle &v, float dt);
 	void vehicle_pick_bay(Vehicle &v);
 	void vehicles_building_lost(int idx);
 	void vehicle_squads(float dt);

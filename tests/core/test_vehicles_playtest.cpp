@@ -1086,3 +1086,71 @@ TEST_CASE("bay fix: a vehicle inside a garage but not in a bay drives out on a n
 	runp(g, VEH_BAY_STUCK_S + 2.0f);
 	CHECK(g.bay_building_at(g.vehicle(c)->x, g.vehicle(c)->y) < 0);
 }
+
+// Order retry round (GPU recheck of 4cb562b): all 8 vehicles ordered out at once from 2 garages + 2 hangars
+// through one vehicle gate; in 9 of 35 runs one was still inside the walls after 4 min, unreachable (it had
+// given up in the crowd at the gate). Now a move / sortie / patrol that gave up while its target is still
+// reachable on the map plans again every VEH_RETURN_RETRY_S, and all 8 get out.
+TEST_CASE("order retry: eight vehicles ordered out of their bays at once all get out through one vehicle gate") {
+	for (const float dt : { 1.0f / 30.0f, 1.0f / 60.0f, 0.1f }) {
+		// Targets 6 m apart just 12 m beyond the wall (the crowd at the gate made some give up: fails without
+		// the retry), and spread out further on.
+		for (const auto &layout : { std::pair<int, int>{ 3, 6 }, std::pair<int, int>{ 6, 18 } })
+		for (const char *order : { "sortie", "move" }) {
+			const int sp = layout.first, dy = layout.second;
+			CAPTURE(dt);
+			CAPTURE(sp);
+			CAPTURE(order);
+			Game g;
+			const CellPos cp = setupp(g);
+			g.complete_research_now("heavy_armour");
+			const int ry = cp.y + 14;
+			REQUIRE(g.place_road({ cp.x - 14, ry }, { cp.x + 16, ry }, "path") > 0);
+			REQUIRE(g.place("garage", { cp.x - 12, ry + 2 }, 0));
+			REQUIRE(g.place("garage", { cp.x - 6, ry + 2 }, 0));
+			REQUIRE(g.place("heavy_hangar", { cp.x, ry + 2 }, 0));
+			REQUIRE(g.place("heavy_hangar", { cp.x + 7, ry + 2 }, 0));
+			ring(g, cp, 24);
+			REQUIRE(g.place("vehicle_gate", { cp.x, cp.y - 24 }, 0));
+			const VehicleKind kinds[8] = { VehicleKind::Patrol4x4, VehicleKind::Mrap, VehicleKind::Apc, VehicleKind::Mrap, VehicleKind::Mbt,
+				VehicleKind::Mbt, VehicleKind::Apc, VehicleKind::Mbt };
+			std::vector<int> ids;
+			for (int i = 0; i < 8; ++i) {
+				const Vec2 p = cell_center(cp.x - 14 + i * 4, ry - 8);
+				ids.push_back(g.debug_spawn_vehicle(kinds[i], p.x, p.y));
+				REQUIRE(g.order_vehicle(ids.back(), "return", {}, {}));
+			}
+			runp(g, 120.0f);
+			for (const int id : ids) {
+				REQUIRE(g.vehicle(id)->in_bay);
+			}
+			g.fuel = g.fuel_cap();
+			g.ammo = g.ammo_cap();
+			std::vector<Vec2> tgts;
+			for (int i = 0; i < 8; ++i) {
+				tgts.push_back(cell_center(cp.x - (3 * sp) / 2 + (i % 4) * sp, cp.y - 24 - dy - (i / 4) * sp));
+				REQUIRE(g.order_vehicle(ids[static_cast<size_t>(i)], order, tgts.back(), {}));
+			}
+			// Out = beyond the ring (north of the wall line), within 180 s.
+			const float wall_y = static_cast<float>(cp.y - 24) * CELL;
+			float t = 0.0f;
+			bool out = false;
+			while (t < 180.0f && !out) {
+				g.step(dt);
+				g.horde.clear();
+				g.events.clear();
+				t += dt;
+				out = true;
+				for (const Vehicle &v : g.vehicles()) {
+					out = out && v.y < wall_y - 2.0f;
+				}
+			}
+			CHECK(out);
+			for (size_t i = 0; i < ids.size(); ++i) {
+				CAPTURE(i);
+				const Vehicle &v = *g.vehicle(ids[i]);
+				CHECK(v.y < wall_y - 2.0f);
+			}
+		}
+	}
+}
