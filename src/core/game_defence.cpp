@@ -1147,7 +1147,7 @@ void Game::soldiers_lost_with(int idx, bool destroyed) {
 				}
 			}
 			if (so.home == idx) {
-				lost = lost || (destroyed && so.inside);
+				lost = lost || (destroyed && so.inside && !so.aboard); // step 3f: riding in an APC, not in bed
 				so.home = -1;
 			}
 			if (lost) {

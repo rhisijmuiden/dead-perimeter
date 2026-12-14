@@ -1633,7 +1633,8 @@ What the 3f C++ slice does differently from or on top of the contract above. Num
 - APC (review): a load order whose squad is lost on the way, gets another squad order, or is sent to a second APC
   stops waiting (the APC holds); soldiers who had already climbed in get out beside it. If the APC is destroyed,
   soldiers already inside are lost with it (those still walking are not). Unloading in a bay puts the squad out on
-  the apron.
+  the apron. Soldiers aboard are not in their bed building: losing that tent / barracks only takes their bed
+  (SecPiet).
 - Stuck handling (review): no progress along the route for 3 s (other vehicles, separation) counts as arrived when
   within about two hull lengths of the goal; otherwise it re-plans, and after 3 re-plans without progress it holds
   (`unreachable`). Separation never pushes a vehicle into a gate that is not open.
