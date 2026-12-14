@@ -63,6 +63,10 @@ int count_estimate(int n) {
 	return 100;
 }
 
+float contact_radius(int count) {
+	return std::clamp(4.0f + std::sqrt(static_cast<float>(std::max(count, 1))) * 1.6f, CONTACT_RING_MIN, CONTACT_RING_MAX);
+}
+
 namespace {
 
 float dist(float ax, float ay, float bx, float by) {
@@ -87,11 +91,13 @@ void Game::reset_detect() {
 	next_contact_id_ = 1;
 	contact_timer_ = 0.0f;
 	clusters_.clear();
+	groups_.clear();
 	clusters_fresh_ = false;
 	seen_groups_.clear();
 	seen_group_counts_.clear();
 	seen_group_roam_.clear();
 	drone_alerts_.clear();
+	drone_alert_serial_ = 0;
 	drone_handled_.clear();
 	mines_.assign(static_cast<size_t>(terrain.w * terrain.h), 0);
 	mines_armed_ = mines_spent_ = 0;
@@ -326,20 +332,129 @@ void Game::cluster_walkers() {
 	}
 }
 
+// Greedy ring merge over clusters_ (largest first): a group absorbs every other group whose ring
+// overlaps its own (centres closer than r1 + r2, radii from the rounded counts), summing counts, as
+// long as all member centres stay within CONTACT_RING_MAX of the merged centroid. O(groups^2) once
+// per contact scan; a few hundred groups at most.
+void Game::merge_groups() {
+	groups_.clear();
+	const size_t n = clusters_.size();
+	group_order_.resize(n);
+	for (size_t i = 0; i < n; ++i) {
+		group_order_[i] = static_cast<int32_t>(i);
+	}
+	std::sort(group_order_.begin(), group_order_.end(), [&](int32_t a, int32_t b) {
+		const int ca = clusters_[static_cast<size_t>(a)].count, cb = clusters_[static_cast<size_t>(b)].count;
+		return ca != cb ? ca > cb : a < b;
+	});
+	group_taken_.assign(n, 0);
+	const float reach = 2.0f * CONTACT_RING_MAX, span2 = CONTACT_RING_MAX * CONTACT_RING_MAX;
+	for (size_t oi = 0; oi < n; ++oi) {
+		const size_t i = static_cast<size_t>(group_order_[oi]);
+		if (group_taken_[i]) {
+			continue;
+		}
+		group_taken_[i] = 1;
+		Cluster g = clusters_[i];
+		group_members_.clear();
+		group_members_.push_back(static_cast<int32_t>(i));
+		for (bool grew = true; grew;) {
+			grew = false;
+			const float rg = contact_radius(count_estimate(g.count));
+			for (size_t oj = oi + 1; oj < n; ++oj) {
+				const size_t j = static_cast<size_t>(group_order_[oj]);
+				if (group_taken_[j]) {
+					continue;
+				}
+				const Cluster &c = clusters_[j];
+				const float dx = c.x - g.x, dy = c.y - g.y;
+				if (std::fabs(dx) >= reach || std::fabs(dy) >= reach) {
+					continue;
+				}
+				const float rr = rg + contact_radius(count_estimate(c.count));
+				if (dx * dx + dy * dy >= rr * rr) {
+					continue;
+				}
+				const float tot = static_cast<float>(g.count + c.count);
+				const float nx = (g.x * static_cast<float>(g.count) + c.x * static_cast<float>(c.count)) / tot;
+				const float ny = (g.y * static_cast<float>(g.count) + c.y * static_cast<float>(c.count)) / tot;
+				bool ok = (c.x - nx) * (c.x - nx) + (c.y - ny) * (c.y - ny) <= span2;
+				for (size_t k = 0; ok && k < group_members_.size(); ++k) {
+					const Cluster &m = clusters_[static_cast<size_t>(group_members_[k])];
+					ok = (m.x - nx) * (m.x - nx) + (m.y - ny) * (m.y - ny) <= span2;
+				}
+				if (!ok) {
+					continue;
+				}
+				group_taken_[j] = 1;
+				group_members_.push_back(static_cast<int32_t>(j));
+				g.x = nx;
+				g.y = ny;
+				g.count += c.count;
+				g.seen += c.seen;
+				g.roaming += c.roaming;
+				grew = true;
+				break; // the radius changed: rescan with the new one
+			}
+		}
+		groups_.push_back(g);
+	}
+}
+
+// At least half of a merged group near the contact is lit (last_seen: never).
+bool Game::contact_in_sight(const Contact &c) const {
+	if (c.source == ContactSource::LastSeen) {
+		return false;
+	}
+	const float r = std::max(CONTACT_MERGE_M, contact_radius(c.count));
+	for (const Cluster &g : groups_) {
+		if (g.seen * 2 >= g.count && dist(g.x, g.y, c.x, c.y) < r) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// A walker group (last contact scan) has its centroid within r of (x, y).
+bool Game::walkers_near(float x, float y, float r) const {
+	const float r2 = r * r;
+	for (const Cluster &g : clusters_) {
+		const float dx = g.x - x, dy = g.y - y;
+		if (dx * dx + dy * dy <= r2) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// A report within CONTACT_MERGE_M of a contact of the same source, or whose ring overlaps it, refreshes
+// the nearest such contact (same id, age 0, the new position and count) instead of stacking a second ring.
 void Game::add_contact(ContactSource src, float x, float y, int count, bool roaming) {
 	const int est = count_estimate(count);
 	if (est <= 0) {
 		return;
 	}
+	const float r = contact_radius(est);
+	Contact *hit = nullptr;
+	float hit_d = 1e30f;
 	for (Contact &c : contacts_) {
-		if (c.source == src && dist(c.x, c.y, x, y) < CONTACT_MERGE_M) {
-			c.x = x;
-			c.y = y;
-			c.count = est;
-			c.age = 0.0f;
-			c.roaming = c.roaming || roaming;
-			return;
+		if (c.source != src) {
+			continue;
 		}
+		const float d = dist(c.x, c.y, x, y);
+		if ((d < CONTACT_MERGE_M || d < r + contact_radius(c.count)) && d < hit_d) {
+			hit = &c;
+			hit_d = d;
+		}
+	}
+	if (hit) {
+		hit->x = x;
+		hit->y = y;
+		hit->count = est;
+		hit->age = 0.0f;
+		hit->roaming = hit->roaming || roaming;
+		hit->in_sight = contact_in_sight(*hit);
+		return;
 	}
 	if (contacts_.size() >= static_cast<size_t>(CONTACT_MAX)) {
 		// Full: the oldest goes.
@@ -358,6 +473,7 @@ void Game::add_contact(ContactSource src, float x, float y, int count, bool roam
 	c.count = est;
 	c.source = src;
 	c.roaming = roaming;
+	c.in_sight = contact_in_sight(c);
 	contacts_.push_back(c);
 }
 
@@ -385,13 +501,14 @@ void Game::update_contacts(float dt) {
 	}
 	contact_timer_ = CONTACT_SCAN_S;
 	cluster_walkers();
+	merge_groups();
 	thread_local std::vector<Vec2> now;
 	thread_local std::vector<int> now_count;
 	thread_local std::vector<uint8_t> now_roam;
 	now.clear();
 	now_count.clear();
 	now_roam.clear();
-	for (const Cluster &c : clusters_) {
+	for (const Cluster &c : groups_) {
 		if (c.seen > 0) {
 			now.push_back(Vec2{ c.x, c.y });
 			now_count.push_back(c.count);
@@ -430,6 +547,39 @@ void Game::update_contacts(float dt) {
 	contacts_.erase(std::remove_if(contacts_.begin(), contacts_.end(),
 							[&](const Contact &c) { return c.source == ContactSource::LastSeen && c.age > 0.0f && near_now(c.x, c.y); }),
 			contacts_.end());
+	// Stale (not last_seen): the spot is observed (lit, or in a powered sensor's disc) and no group is
+	// there any more (wiped out or moved on). Survivors get their in_sight flag refreshed.
+	thread_local std::vector<Vec2> sensors;
+	sensors.clear();
+	for (const Structure &s : structures) {
+		if (s.kind == Kind::MotionSensor && s.powered) {
+			sensors.push_back(s.center());
+		}
+	}
+	const float sr2 = SENSOR_RANGE * SENSOR_RANGE;
+	size_t kept = 0;
+	for (size_t i = 0; i < contacts_.size(); ++i) {
+		Contact &c = contacts_[i];
+		bool observed = false;
+		// last_seen keeps its own rules: it marks where a group went into the fog (usually at the edge of
+		// vision), so an empty, lit centre is expected.
+		if (c.source != ContactSource::LastSeen && c.age >= CONTACT_STALE_GRACE_S) {
+			observed = point_seen(c.x, c.y);
+			for (size_t k = 0; !observed && k < sensors.size(); ++k) {
+				const float dx = sensors[k].x - c.x, dy = sensors[k].y - c.y;
+				observed = dx * dx + dy * dy <= sr2;
+			}
+		}
+		if (observed && !walkers_near(c.x, c.y, CONTACT_GONE_M)) {
+			continue;
+		}
+		c.in_sight = contact_in_sight(c);
+		if (kept != i) {
+			contacts_[kept] = c;
+		}
+		++kept;
+	}
+	contacts_.resize(kept);
 	seen_groups_.swap(now);
 	seen_group_counts_.swap(now_count);
 	seen_group_roam_.swap(now_roam);
@@ -529,6 +679,9 @@ void Game::add_drone_alert(float x, float y, int kind) {
 			a.y = y;
 			a.age = 0.0f;
 			a.kind = std::min(a.kind, kind); // a sensor or mine alert is not demoted to a radar one
+			if (kind != 2) {
+				a.serial = ++drone_alert_serial_; // a fresh sensor / mine event is news (radar re-sweeps are not)
+			}
 			return;
 		}
 	}
@@ -539,6 +692,7 @@ void Game::add_drone_alert(float x, float y, int kind) {
 	a.x = x;
 	a.y = y;
 	a.kind = kind;
+	a.serial = ++drone_alert_serial_;
 	drone_alerts_.push_back(a);
 }
 
@@ -557,13 +711,17 @@ void Game::drone_takes_alerts(Structure &s) {
 	if (!d.auto_investigate || (!d.flying() && d.battery < DRONE_MIN_CHARGE)) {
 		return;
 	}
+	// Recalled: stays on the pad until full, then only takes alerts raised after the recall.
+	if (d.recalled && (d.flying() || d.battery < 1.0f)) {
+		return;
+	}
 	const Vec2 home = s.center();
 	const float flight_s = d.battery * DRONE_ENDURANCE_S;
 	int best = -1;
 	float best_d = 1e30f;
 	for (size_t i = 0; i < drone_alerts_.size(); ++i) {
 		const DroneAlert &a = drone_alerts_[i];
-		if (a.taken || (a.kind == 2 && !d.auto_radar)) {
+		if (a.taken || (a.kind == 2 && !d.auto_radar) || (d.recalled && a.serial <= d.recall_serial)) {
 			continue;
 		}
 		const float out = dist(d.x, d.y, a.x, a.y);
@@ -577,6 +735,7 @@ void Game::drone_takes_alerts(Structure &s) {
 		return;
 	}
 	drone_alerts_[static_cast<size_t>(best)].taken = true;
+	d.recalled = false;
 	d.tx = drone_alerts_[static_cast<size_t>(best)].x;
 	d.ty = drone_alerts_[static_cast<size_t>(best)].y;
 	d.hover = DRONE_HOVER_S;
@@ -627,6 +786,7 @@ bool Game::drone_investigate(CellPos station, float x, float y, std::string *rea
 	d.ty = y;
 	d.hover = DRONE_HOVER_S;
 	d.state = DroneMode::Outbound;
+	d.recalled = false;
 	return true;
 }
 
@@ -643,6 +803,8 @@ bool Game::drone_recall(CellPos station) {
 		return false;
 	}
 	d.state = DroneMode::Returning;
+	d.recalled = true;
+	d.recall_serial = drone_alert_serial_;
 	return true;
 }
 
@@ -654,7 +816,11 @@ bool Game::set_drone_auto(CellPos station, bool on) {
 	if (si < 0 || structures[static_cast<size_t>(si)].kind != Kind::DroneStation) {
 		return false;
 	}
-	structures[static_cast<size_t>(si)].drone.auto_investigate = on;
+	DroneState &d = structures[static_cast<size_t>(si)].drone;
+	if (on && !d.auto_investigate) {
+		d.recalled = false; // switching auto back on is a fresh go-ahead
+	}
+	d.auto_investigate = on;
 	return true;
 }
 
@@ -855,17 +1021,17 @@ void Game::update_radar(float dt) {
 		s.dish = wrap_angle(s.dish - turn);
 		s.sweep = std::fmod(s.sweep + dt, RADAR_SWEEP_S);
 		const Vec2 c = s.center();
-		for (const Cluster &g : clusters_) {
-			const float dx = g.x - c.x, dy = g.y - c.y;
-			if (dx * dx + dy * dy > r2) {
-				continue;
-			}
-			// Passed this substep: the bearing lies in (dish, from], measured clockwise from `from`.
+		// Passed this substep: the bearing lies in (dish, from], measured clockwise from `from`.
+		auto passed = [&](float dx, float dy) {
 			float off = wrap_angle(from - yaw_of(dx, dy));
 			if (off < 0.0f) {
 				off += 2.0f * PI;
 			}
-			if (off >= turn) {
+			return off < turn;
+		};
+		for (const Cluster &g : groups_) {
+			const float dx = g.x - c.x, dy = g.y - c.y;
+			if (dx * dx + dy * dy > r2 || !passed(dx, dy)) {
 				continue;
 			}
 			add_contact(ContactSource::Radar, g.x, g.y, g.count, g.roaming > 0);
@@ -873,6 +1039,16 @@ void Game::update_radar(float dt) {
 				add_drone_alert(g.x, g.y, 2);
 			}
 		}
+		// A radar contact the dish passes with no group left there goes (a group killed or gone).
+		contacts_.erase(std::remove_if(contacts_.begin(), contacts_.end(),
+								[&](const Contact &k) {
+									if (k.source != ContactSource::Radar || k.age <= 0.0f) {
+										return false;
+									}
+									const float dx = k.x - c.x, dy = k.y - c.y;
+									return dx * dx + dy * dy <= r2 && passed(dx, dy) && !walkers_near(k.x, k.y, CONTACT_GONE_M);
+								}),
+				contacts_.end());
 	}
 }
 

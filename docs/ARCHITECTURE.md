@@ -1340,6 +1340,25 @@ Numbers live in `src/core/game.h` (step 3e block); everything else is in `src/co
   that leaves vision becomes `last_seen` at its last centroid, but only while unseen walkers are still within 30 m
   of it (a group wiped out in plain view leaves no contact); `count_est` is the smaller of the two counts. Extra key **`roaming: bool`** (the group holds walkers
   of a roaming horde). Sensor contacts sit at the centroid of the walkers in the disc (not the sensor).
+- **Contacts, playtest fixes (GPU playtest after PR #12):**
+  - **`in_sight: bool`** on every contact (`get_contacts()` and `dp::Contact::in_sight` for the renderer): at least
+    half the walkers of a group near the contact (within max(15 m, ring radius)) are lit in the visibility grid.
+    Re-checked every 1 s contact scan and on every refresh; always `false` for `last_seen`. With fog off every
+    live contact is in sight. The renderer draws no ring for in-sight contacts (the walkers show).
+  - **`radius_m: float`** on every contact: the ring radius, `dp::contact_radius(count_est)` =
+    clamp(4 + sqrt(count_est) * 1.6, 5, 22) m, the formula of `contacts_list.gd _ring_radius`.
+  - **Ring merge:** after clustering, groups whose rings overlap (centres closer than r1 + r2) are merged greedily,
+    largest first, counts summed and re-rounded, centroid weighted by count. A merge is refused when any member
+    group's centre would end up more than 22 m (`CONTACT_RING_MAX`) from the merged centroid, so a siege ring
+    does not chain into one blob at the base centre. Radar reports, `last_seen` tracking and `in_sight` use the
+    merged groups. A new report of the same source within 15 m **or whose ring overlaps** an existing contact
+    refreshes the nearest one (same `id`, new position and count) instead of adding a second ring. The 64 cap
+    stays. Bench `detect`: 7 contacts at the end instead of 16, step mean unchanged (~0.91 ms).
+  - **Stale contacts:** a radar contact goes when the dish passes its bearing and no walker group (last 1 s scan)
+    has its centroid within 30 m of it, i.e. at most one scan + one rotation (~5 s) after the group is wiped
+    out, not after 60 s. Any other live contact (radar, sensor, mine, drone; at least 2 s old) goes at the next
+    1 s scan when its centre is lit or inside a powered motion sensor's 18 m disc and no group is within 30 m.
+    `last_seen` keeps its own rules (it marks where a group slipped into the fog, so a lit empty centre is normal).
 - **Intel branch:** the research tree has **26 nodes**; the six intel nodes follow `large_storage` in the order of
   the contract table. `minefields` unlocks `["minefield"]` (a tool id, not a kind), `aerostat` unlocks `["aerostat"]`
   (a requisition id), `radar_range` unlocks nothing.
@@ -1360,6 +1379,14 @@ Numbers live in `src/core/game.h` (step 3e block); everything else is in `src/co
   hovering over, or reported on in the last 30 s, is dropped. Alerts (sensor, blast, radar with `auto_radar`) wait
   90 s for a drone and alerts within 15 m merge. Auto-investigate trips also budget the 20 s hover. Lure: walkers within 15 m of a flying drone
   drift toward its ground point at 0.3 m/s. Drone station cell info: `drone_state, battery, auto, auto_radar`.
+- **Drone recall (playtest fix):** `drone_recall` marks the drone **`recalled`** (new `get_drones()` key, bool):
+  it flies home, lands and stays on the pad until it is **fully charged and an alert raised after the recall**
+  arrives; alerts queued before the recall are skipped by this drone (other drones still take them). A new
+  alert = a new sensor / mine / radar alert entry, or a fresh sensor or mine event merging into a queued one; a
+  radar re-sweep of the same group is not new. Taking an alert, a manual `drone_investigate` or switching
+  `set_drone_auto` from off to on clears the flag. Chosen over "hold auto for 60 s" because it follows the
+  player's intent (stop chasing these) without a timer that relaunches the drone at a stale alert. A recall of
+  a drone that is not flying still answers `false` and changes nothing.
 - **Radar:** a third tower answers `ERR_LIMIT_REACHED` (new key). Cell info adds `contacts_in_range` (radar contacts
   within its range). The sweep is a 4 s rotation; a group is reported when the dish passes its bearing
   (groups from the last 1 s contact scan), so blips appear around the dish, not all at once.

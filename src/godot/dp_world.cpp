@@ -1037,6 +1037,8 @@ Array DPWorld::get_contacts() const {
 		d["source"] = String(dp::contact_source_name(c.source));
 		d["age_s"] = static_cast<double>(c.age);
 		d["roaming"] = c.roaming;
+		d["in_sight"] = c.in_sight;
+		d["radius_m"] = static_cast<double>(dp::contact_radius(c.count));
 		out.push_back(d);
 	}
 	return out;
@@ -1061,6 +1063,7 @@ Array DPWorld::get_drones() const {
 		d["target"] = Vector2(dr.tx, dr.ty);
 		d["auto"] = dr.auto_investigate;
 		d["auto_radar"] = dr.auto_radar;
+		d["recalled"] = dr.recalled;
 		d["powered"] = s.powered;
 		out.push_back(d);
 	}

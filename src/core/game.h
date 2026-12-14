@@ -256,6 +256,15 @@ constexpr float CONTACT_SCAN_S = 1.0f; // groups re-clustered this often (last_s
 // group wiped out in view leaves nothing).
 constexpr float CONTACT_GONE_M = 30.0f;
 constexpr int CONTACT_MAX = 64;
+// Ring radius of a contact (renderer and HUD): clamp(4 + sqrt(count) * 1.6, 5, 22) m. Groups whose rings
+// overlap (centres closer than r1 + r2) are merged into one contact, as long as every member group's
+// centre stays within CONTACT_RING_MAX of the merged centroid (a siege ring does not collapse into one
+// blob at the base centre).
+constexpr float CONTACT_RING_MIN = 5.0f, CONTACT_RING_MAX = 22.0f;
+// Stale contacts (not last_seen): a contact whose spot is observed (in vision or in a powered sensor's
+// disc, at least CONTACT_STALE_GRACE_S old; for radar contacts also the dish passing its bearing) with no
+// walker group within CONTACT_GONE_M is dropped.
+constexpr float CONTACT_STALE_GRACE_S = 2.0f;
 // Motion sensor.
 constexpr float SENSOR_KW = 0.2f;
 constexpr float SENSOR_COOLDOWN = 30.0f;
@@ -521,6 +530,10 @@ struct DroneState {
 	float hover = 0.0f; // seconds still to hover on station
 	bool auto_investigate = true;
 	bool auto_radar = false;
+	// drone_recall: stays docked until fully charged and a drone alert newer than the recall arrives
+	// (alerts queued before the recall are skipped by this drone). Cleared when it takes off.
+	bool recalled = false;
+	uint32_t recall_serial = 0; // drone_alert_serial_ at the recall
 	bool flying() const { return state == DroneMode::Outbound || state == DroneMode::OnStation || state == DroneMode::Returning; }
 };
 // Step 3e contacts (blips): radar sweeps, sensor alerts, mine blasts, drone reports, stale sightings.
@@ -533,9 +546,14 @@ struct Contact {
 	ContactSource source = ContactSource::Radar;
 	float age = 0.0f; // seconds
 	bool roaming = false; // the group holds walkers of a roaming horde
+	// At least half the group's walkers are lit in the visibility grid (re-checked every contact scan;
+	// always false for last_seen). The renderer draws no ring for these: the walkers themselves show.
+	bool in_sight = false;
 };
 // Rounded walker count for contacts and reports: 5, 10, 25, 50 or 100 (100+).
 int count_estimate(int n);
+// Ring radius in metres for a (rounded) contact count: clamp(4 + sqrt(n) * 1.6, 5, 22).
+float contact_radius(int count);
 // Step 3e recon aerostat.
 struct AerostatState {
 	bool present = false;
@@ -1094,6 +1112,9 @@ private:
 	float drone_trip_s(const DroneState &d, Vec2 home, float x, float y, bool hover) const;
 	bool drone_spot_handled(float x, float y) const;
 	void cluster_walkers();
+	void merge_groups();
+	bool contact_in_sight(const Contact &c) const;
+	bool walkers_near(float x, float y, float r) const;
 	void spawn_roaming(int n);
 	void detect_dusk();
 	void detect_dawn();
@@ -1317,6 +1338,10 @@ private:
 		int count = 0, seen = 0, roaming = 0;
 	};
 	std::vector<Cluster> clusters_; // groups found by the last cluster_walkers()
+	// clusters_ merged where their rings overlap (merge_groups): what radar, last_seen and in_sight use.
+	std::vector<Cluster> groups_;
+	std::vector<int32_t> group_order_, group_members_;
+	std::vector<uint8_t> group_taken_;
 	std::vector<int32_t> bin_count_, bin_seen_, bin_roam_, bin_label_, bin_stack_;
 	std::vector<float> bin_sx_, bin_sy_;
 	int bin_w_ = 0, bin_h_ = 0;
@@ -1328,8 +1353,10 @@ private:
 		float age = 0.0f;
 		int kind = 0; // 0 sensor, 1 mine, 2 radar
 		bool taken = false;
+		uint32_t serial = 0; // drone_alert_serial_ when the alert was first raised (merges keep it)
 	};
 	std::vector<DroneAlert> drone_alerts_;
+	uint32_t drone_alert_serial_ = 0;
 	struct DroneHandled {
 		float x = 0.0f, y = 0.0f;
 		float age = 0.0f;

@@ -101,6 +101,8 @@ int contacts_of(const Game &g, ContactSource s) {
 
 Vec2 centre(CellPos c) { return cell_center(c.x, c.y); }
 
+float dist_xy(float ax, float ay, float bx, float by) { return std::hypot(ax - bx, ay - by); }
+
 } // namespace
 
 // ---------------------------------------------------------------- research + catalogue
@@ -956,4 +958,195 @@ TEST_CASE("radar: a group is reported when the dish passes its bearing") {
 	// Opposite bearings: half a rotation apart.
 	CHECK(std::abs(std::abs(t_west - t_east) - static_cast<int>(RADAR_SWEEP_S * 30.0f / 2.0f)) <= 2);
 	CHECK(std::fabs(wrap_angle(dish_west - yaw_of(-100.0f, 0.5f))) < 0.1f);
+}
+
+// ---------------------------------------------------------------- playtest fixes (3e)
+
+TEST_CASE("contacts: in_sight for a group in vision, not for one in the fog; fog off sees all") {
+	Game g;
+	const CellPos cp = setup(g);
+	g.complete_research_now("radar");
+	const CellPos rt{ cp.x + 6, cp.y + 6 };
+	REQUIRE(g.place("generator", { cp.x + 4, cp.y + 6 }, 0));
+	REQUIRE(g.place("radar_tower", rt, 0));
+	const Vec2 rc = at(g, rt).center();
+	for (int i = 0; i < 10; ++i) {
+		frozen(g, rc.x + 8.0f + static_cast<float>(i % 5) * 0.5f, rc.y + static_cast<float>(i / 5) * 0.5f); // by the tower
+		frozen(g, rc.x - 100.0f + static_cast<float>(i % 5) * 0.5f, rc.y + static_cast<float>(i / 5) * 0.5f); // in the fog
+	}
+	run(g, 5.5f);
+	REQUIRE(contacts_of(g, ContactSource::Radar) == 2);
+	for (const Contact &c : g.contacts()) {
+		if (c.source == ContactSource::Radar) {
+			CHECK(c.in_sight == (c.x > rc.x));
+		}
+	}
+	CHECK(contact_radius(0) == doctest::Approx(5.6f));
+	CHECK(contact_radius(5) == doctest::Approx(4.0f + std::sqrt(5.0f) * 1.6f));
+	CHECK(contact_radius(25) == doctest::Approx(12.0f));
+	CHECK(contact_radius(100) == doctest::Approx(20.0f));
+	CHECK(contact_radius(1000) == doctest::Approx(CONTACT_RING_MAX));
+	g.set_fog_of_war(false);
+	run(g, 1.1f);
+	for (const Contact &c : g.contacts()) {
+		CHECK(c.in_sight);
+	}
+}
+
+TEST_CASE("contacts: groups with overlapping rings become one contact (counts summed); a siege ring does not collapse") {
+	Game g;
+	const CellPos cp = setup(g);
+	g.complete_research_now("radar");
+	const CellPos rt{ cp.x + 6, cp.y + 6 };
+	REQUIRE(g.place("generator", { cp.x + 4, cp.y + 6 }, 0));
+	REQUIRE(g.place("radar_tower", rt, 0));
+	const Vec2 rc = at(g, rt).center();
+	// Two groups of 20 (rings of 12 m each), 22 m apart and two contact bins apart: separate groups
+	// for the clustering, but their rings overlap, so one contact of ~50.
+	const float bx = std::floor((rc.x - 100.0f) / CONTACT_CLUSTER_M) * CONTACT_CLUSTER_M + CONTACT_CLUSTER_M * 0.5f;
+	const float by = std::floor(rc.y / CONTACT_CLUSTER_M) * CONTACT_CLUSTER_M + CONTACT_CLUSTER_M * 0.5f;
+	for (int i = 0; i < 20; ++i) {
+		const float ox = static_cast<float>(i % 5) * 0.2f - 0.4f, oy = static_cast<float>(i / 5) * 0.2f - 0.4f;
+		frozen(g, bx + ox, by + oy);
+		frozen(g, bx + 22.0f + ox, by + oy);
+	}
+	run(g, 5.5f);
+	REQUIRE(contacts_of(g, ContactSource::Radar) == 1);
+	const Contact &m = g.contacts().back();
+	CHECK(m.count == 50);
+	CHECK(m.x == doctest::Approx(bx + 11.0f).epsilon(0.01));
+
+	// A ring of 16 groups of 30 (radius 60 m): neighbours overlap, but every merged contact
+	// keeps its member centres within 22 m, so the contacts stay on the ring (none in the middle).
+	Game h;
+	const CellPos cp2 = setup(h);
+	h.complete_research_now("radar");
+	REQUIRE(h.place("generator", { cp2.x + 4, cp2.y + 6 }, 0));
+	REQUIRE(h.place("radar_tower", { cp2.x + 6, cp2.y + 6 }, 0));
+	const Vec2 rc2 = at(h, { cp2.x + 6, cp2.y + 6 }).center();
+	const Vec2 mid{ rc2.x - 80.0f, rc2.y }; // the whole ring within the 150 m radar range
+	for (int k = 0; k < 16; ++k) {
+		const float a = static_cast<float>(k) * 2.0f * PI / 16.0f;
+		for (int i = 0; i < 30; ++i) {
+			frozen(h, mid.x + std::cos(a) * 60.0f + static_cast<float>(i % 6) * 0.3f, mid.y + std::sin(a) * 60.0f + static_cast<float>(i / 6) * 0.3f);
+		}
+	}
+	run(h, 5.5f);
+	const int n = contacts_of(h, ContactSource::Radar);
+	CHECK(n >= 4);
+	CHECK(n < 16);
+	int merged = 0;
+	for (const Contact &c : h.contacts()) {
+		if (c.source == ContactSource::Radar) {
+			CHECK(dist_xy(c.x, c.y, mid.x, mid.y) > 38.0f);
+			merged += c.count >= 50 ? 1 : 0; // two groups of 30 summed
+		}
+	}
+	CHECK(merged >= 2);
+}
+
+TEST_CASE("contacts: a radar contact goes at the next sweep once its group is dead; sensor contacts too") {
+	Game g;
+	const CellPos cp = setup(g);
+	g.complete_research_now("radar");
+	const CellPos rt{ cp.x + 6, cp.y + 6 };
+	REQUIRE(g.place("generator", { cp.x + 4, cp.y + 6 }, 0));
+	REQUIRE(g.place("radar_tower", rt, 0));
+	const Vec2 rc = at(g, rt).center();
+	std::vector<int> ids;
+	for (int i = 0; i < 20; ++i) {
+		ids.push_back(frozen(g, rc.x - 100.0f + static_cast<float>(i % 5), rc.y + static_cast<float>(i / 5)));
+	}
+	run(g, 4.5f);
+	REQUIRE(contacts_of(g, ContactSource::Radar) == 1);
+	for (const int i : ids) {
+		g.horde.kill(i);
+	}
+	// One contact scan (1 s) plus one rotation (4 s), not the 60 s contact life.
+	run(g, 5.5f);
+	CHECK(contacts_of(g, ContactSource::Radar) == 0);
+	// A live group keeps its contact.
+	for (int i = 0; i < 20; ++i) {
+		frozen(g, rc.x - 100.0f + static_cast<float>(i % 5), rc.y + static_cast<float>(i / 5));
+	}
+	run(g, 12.0f);
+	CHECK(contacts_of(g, ContactSource::Radar) == 1);
+
+	// Sensor contact: the sensor's own disc reads empty once the walkers are dead.
+	g.complete_research_now("motion_sensors");
+	const CellPos sc{ cp.x, cp.y + 40 }; // 80 m south: far from the radar group
+	REQUIRE(g.place("generator", { sc.x + 2, sc.y }, 0));
+	REQUIRE(g.place("motion_sensor", sc, 0));
+	run(g, 0.5f);
+	ids.clear();
+	for (int i = 0; i < 6; ++i) {
+		ids.push_back(frozen(g, centre(sc).x + 6.0f + static_cast<float>(i), centre(sc).y));
+	}
+	run(g, 0.5f);
+	REQUIRE(contacts_of(g, ContactSource::Sensor) == 1);
+	run(g, 3.0f);
+	CHECK(contacts_of(g, ContactSource::Sensor) == 1); // still there: kept
+	for (const int i : ids) {
+		g.horde.kill(i);
+	}
+	run(g, 2.5f);
+	CHECK(contacts_of(g, ContactSource::Sensor) == 0);
+}
+
+TEST_CASE("drone: recall with auto-investigate on stays docked until full and a new alert arrives") {
+	Game g;
+	const CellPos cp = setup(g);
+	g.complete_research_now("drones");
+	g.complete_research_now("minefields");
+	const CellPos st{ cp.x + 6, cp.y + 6 };
+	REQUIRE(g.place("generator", { cp.x + 4, cp.y + 6 }, 0));
+	REQUIRE(g.place("drone_station", st, 0));
+	const CellPos sa{ cp.x + 40, cp.y }, sb{ cp.x - 40, cp.y };
+	for (const CellPos &sc : { sa, sb }) {
+		REQUIRE(g.place("generator", { sc.x, sc.y + 2 }, 0));
+		REQUIRE(g.place("motion_sensor", sc, 0));
+	}
+	const CellPos mine{ cp.x, cp.y + 40 };
+	REQUIRE(g.place_mines(mine, mine) == 1);
+	run(g, 0.5f);
+	for (int i = 0; i < 6; ++i) {
+		frozen(g, centre(sa).x + 6.0f + static_cast<float>(i), centre(sa).y);
+	}
+	std::vector<GameEvent> evs = run(g, 0.5f);
+	REQUIRE(count(evs, GameEvent::SensorAlert) == 1);
+	const DroneState &d = at(g, st).drone;
+	REQUIRE(d.state == DroneMode::Outbound);
+	// A second alert queues while the drone is out.
+	for (int i = 0; i < 6; ++i) {
+		frozen(g, centre(sb).x - 6.0f - static_cast<float>(i), centre(sb).y);
+	}
+	evs = run(g, 0.5f);
+	REQUIRE(count(evs, GameEvent::SensorAlert) == 1);
+	CHECK(g.drone_recall(st));
+	CHECK(d.recalled);
+	CHECK(d.state == DroneMode::Returning);
+	// Home, recharged, and the queued alert (still within its 90 s) is not taken.
+	for (int k = 0; k < 30 * 40; ++k) {
+		g.step(1.0f / 30.0f);
+		g.events.clear();
+		REQUIRE_FALSE(d.state == DroneMode::Outbound);
+	}
+	CHECK(d.state == DroneMode::Docked);
+	CHECK(d.battery == doctest::Approx(1.0f));
+	CHECK(d.recalled);
+	// A new alert (a mine blast) sends it out again, to the new spot.
+	frozen(g, centre(mine).x, centre(mine).y);
+	evs = run(g, 0.5f);
+	REQUIRE(count(evs, GameEvent::MineBlast) == 1);
+	CHECK(d.state == DroneMode::Outbound);
+	CHECK_FALSE(d.recalled);
+	CHECK(dist_xy(d.tx, d.ty, centre(mine).x, centre(mine).y) < 1.0f);
+	// A manual order also clears the hold; recall while charging (not flying) is refused.
+	CHECK(g.drone_recall(st));
+	run(g, 15.0f);
+	REQUIRE_FALSE(d.flying());
+	CHECK_FALSE(g.drone_recall(st));
+	at_mut(g, st).drone.battery = 1.0f;
+	REQUIRE(g.drone_investigate(st, d.x + 30.0f, d.y));
+	CHECK_FALSE(d.recalled);
 }
