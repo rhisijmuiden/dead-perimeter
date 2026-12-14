@@ -2273,6 +2273,7 @@ void DPWorld::update_lighting() {
 	// Daylight factor: 0 at night, 1 by day, smooth dawn/dusk.
 	const float f = std::min(sstep(5.5f * 60.0f, 7.0f * 60.0f, m), 1.0f - sstep(19.0f * 60.0f, 20.5f * 60.0f, m));
 	const float dusk = 4.0f * f * (1.0f - f);
+	daylight_ = f;
 	// Sun arc by day, a fixed high moon by night; blend the two by the daylight factor so the key
 	// light never grazes the horizon (which made dusk pitch black) and shadows swing smoothly.
 	const Vector3 moon_rot(-0.85f, 2.4f, 0);
@@ -4398,7 +4399,7 @@ const Color K_RADAR_STEEL = hex(0x6B716C);
 const Color K_RADAR_PANEL = hex(0xAEB2AB);
 const Color K_ENVELOPE = hex(0xCDCFC8);
 const Color K_ENVELOPE_DK = hex(0xA9ACA5);
-const Color K_MINE_SOIL = hex(0x454A2C); // a shade off the grass: disturbed, not painted
+const Color K_MINE_SOIL = hex(0x4A4F30); // barely off the grass: disturbed, not painted (playtest: read from afar)
 const Color K_CRATER = hex(0x201E1A);
 const Color K_CRATER_PIT = hex(0x141311);
 const Color K_CRATER_RIM = hex(0x5A4D37);
@@ -4415,7 +4416,8 @@ constexpr float AEROSTAT_R = 4.0f; // hull radius (25 m long)
 constexpr float RADAR_H = 12.0f;
 constexpr float SWEEP_RADIUS = 26.0f; // ground sweep wedge: near the tower only
 constexpr float SWEEP_ARC = 0.9f; // radians trailing the beam
-constexpr int DUST_PER_BLAST = 7;
+constexpr int DUST_PER_BLAST = 6;
+constexpr int DUST_MAX = 42; // big, alpha-blended billboards: cap the overdraw when a field goes off
 constexpr float DUST_LIFE = 3.2f;
 constexpr float FLASH_LIFE = 0.35f;
 
@@ -4643,10 +4645,10 @@ Ref<ArrayMesh> make_ring_mesh(int dashes, float width, const Ref<Material> &mat)
 Ref<ArrayMesh> make_mine_patch_mesh(const Ref<Material> &mat) {
 	MeshBuilder mb;
 	blob(mb, Vector3(0, 0.02f, 0), 0.4f, 9, 0.25f, 11u, K_MINE_SOIL);
-	blob(mb, Vector3(0.05f, 0.03f, -0.03f), 0.09f, 7, 0.1f, 23u, hex(0x34372C)); // pressure plate
+	blob(mb, Vector3(0.05f, 0.03f, -0.03f), 0.09f, 7, 0.1f, 23u, hex(0x3F422E)); // pressure plate
 	for (int i = 0; i < 3; ++i) { // soil clods
 		const float a = 1.3f + 2.1f * i, r = 0.3f + 0.08f * i;
-		ybox(mb, Vector3(std::cos(a) * r, 0.0f, std::sin(a) * r), Vector2(0.045f, 0.035f), Vector2(0.03f, 0.02f), 0.04f, a, hex(0x3F4229));
+		ybox(mb, Vector3(std::cos(a) * r, 0.0f, std::sin(a) * r), Vector2(0.045f, 0.035f), Vector2(0.03f, 0.02f), 0.03f, a, hex(0x45492D));
 	}
 	return mb.build(mat);
 }
@@ -4694,6 +4696,30 @@ float aerostat_radius(float u) { // u: 0 nose .. 1 tail
 	const float k = 4.0f * u * (1.0f - u);
 	return AEROSTAT_R * std::pow(std::max(k, 0.0f), 0.42f) * (1.0f - 0.18f * u);
 }
+
+// Aerostat hull: the vertex-coloured model look plus a screen-door dither (opaque pass, works the
+// same in Forward+ and Compatibility, where GeometryInstance3D transparency does not show).
+// `fade` 0 = solid .. 1 = gone; also dithers away when the camera is right next to it.
+const char *AEROSTAT_SHADER = R"(
+shader_type spatial;
+render_mode cull_back;
+uniform float fade = 0.0;
+uniform float near_a = 8.0;
+uniform float near_b = 24.0;
+void fragment() {
+	vec3 c = COLOR.rgb;
+	ALBEDO = mix(pow((c + 0.055) / 1.055, vec3(2.4)), c / 12.92, step(c, vec3(0.04045)));
+	ROUGHNESS = 0.92;
+	float a = clamp((length(VERTEX) - near_a) / (near_b - near_a), 0.0, 1.0) * (1.0 - fade);
+	ivec2 p = ivec2(FRAGCOORD.xy) % 4;
+	int i = p.x + p.y * 4;
+	// 4x4 Bayer matrix.
+	float b[16] = float[16](0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);
+	if (a < (b[i] + 0.5) / 16.0) {
+		discard;
+	}
+}
+)";
 
 Ref<ArrayMesh> make_aerostat_mesh(const Ref<Material> &mat) {
 	MeshBuilder mb;
@@ -4782,8 +4808,10 @@ void DPWorld::make_sensor_visual(StructVisual &v, Node3D *root, const dp::Struct
 	mb.block(Vector3(0, top + 0.05f, 0.13f), Vector2(0.08f, 0.012f), Vector2(0.08f, 0.012f), 0.1f, Vector3(), hex(0x1A1C1E), Vector2()); // lens window
 	add_built(root, mb, m_model_);
 	v.led_mat = glow_mat(K_LED_IDLE, 1.2f);
-	add_mesh(root, box(Vector3(0.1f, 0.08f, 0.05f), v.led_mat), Vector3(0.08f, top + 0.17f, 0.14f));
-	add_mesh(root, box(Vector3(0.11f, 0.05f, 0.11f), v.led_mat), Vector3(0.0f, top + 0.37f, 0.0f)); // on the dome: reads from above
+	// LEDs cast no shadow (4 shadow-split draws each for a 10 cm box).
+	add_mesh(root, box(Vector3(0.1f, 0.08f, 0.05f), v.led_mat), Vector3(0.08f, top + 0.17f, 0.14f))->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+	add_mesh(root, box(Vector3(0.11f, 0.05f, 0.11f), v.led_mat), Vector3(0.0f, top + 0.37f, 0.0f)) // on the dome: reads from above
+			->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
 	v.led_state = -1;
 }
 
@@ -4846,8 +4874,9 @@ void DPWorld::make_drone_station_visual(StructVisual &v, Node3D *root, const dp:
 	tube(mb, Vector3(hi.x - 0.12f, hi.y + 0.1f, lo.z + 0.1f), Vector3(hi.x - 0.12f, hi.y + 1.5f, lo.z + 0.1f), 0.015f, K_STEEL); // antenna
 	add_built(root, mb, m_model_);
 	v.led_mat = glow_mat(K_LED_IDLE, 1.0f);
-	add_mesh(root, box(Vector3(0.14f, 0.1f, 0.05f), v.led_mat), Vector3(lo.x + 0.6f, hi.y - 0.2f, hi.z + 0.04f));
-	add_mesh(root, box(Vector3(0.06f, 0.05f, 0.06f), v.led_mat), Vector3(hi.x - 0.12f, hi.y + 1.53f, lo.z + 0.1f)); // antenna tip
+	add_mesh(root, box(Vector3(0.14f, 0.1f, 0.05f), v.led_mat), Vector3(lo.x + 0.6f, hi.y - 0.2f, hi.z + 0.04f))->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+	add_mesh(root, box(Vector3(0.06f, 0.05f, 0.06f), v.led_mat), Vector3(hi.x - 0.12f, hi.y + 1.53f, lo.z + 0.1f)) // antenna tip
+			->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
 	v.led_state = -1;
 }
 
@@ -5002,7 +5031,11 @@ void DPWorld::make_radar_visual(StructVisual &v, Node3D *root, const dp::Structu
 	Node3D *sweep = memnew(Node3D);
 	sweep->set_position(Vector3(0, gmax - g0 + 0.25f, 0));
 	root->add_child(sweep);
-	MeshInstance3D *wedge = add_mesh(sweep, cm.build(m_ring_), Vector3());
+	if (m_sweep_.is_null()) {
+		m_sweep_ = overlay_mat(false);
+		m_sweep_->set_render_priority(-8);
+	}
+	MeshInstance3D *wedge = add_mesh(sweep, cm.build(m_sweep_), Vector3());
 	wedge->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
 	sweep->set_visible(false);
 	v.sweep = sweep;
@@ -5016,8 +5049,11 @@ void DPWorld::update_radar_visual(StructVisual &v, const dp::Structure &s, bool 
 			v.sweep->set_rotation(Vector3(0, s.dish, 0));
 		}
 	}
-	if (v.sweep && v.sweep->is_visible() != s.powered) {
-		v.sweep->set_visible(s.powered);
+	// The wedge only reads in the dark; by day it was a faint smear (and extra overdraw), so it
+	// shows from dusk to dawn.
+	const bool sweep_on = s.powered && daylight_ < 0.6f;
+	if (v.sweep && v.sweep->is_visible() != sweep_on) {
+		v.sweep->set_visible(sweep_on);
 	}
 	const bool blink = night && std::fmod(anim_time_ + static_cast<float>(s.x) * 0.13f, 1.6f) < 0.3f;
 	if (v.beacon_mesh && v.beacon_mesh->is_visible() != blink) {
@@ -5028,6 +5064,12 @@ void DPWorld::update_radar_visual(StructVisual &v, const dp::Structure &s, bool 
 // ---------------------------------------------------------------- 3e batches
 
 void DPWorld::build_detect() {
+	if (m_sweep_.is_null()) {
+		// Radar ground sweep: drawn before every other transparent (smoke, dust, rings), so the
+		// generator's smoke drawn over it is never tinted by the wedge.
+		m_sweep_ = overlay_mat(false);
+		m_sweep_->set_render_priority(-8);
+	}
 	if (m_ring_.is_null()) {
 		m_ring_ = overlay_mat(false);
 		m_ring_->set_render_priority(2);
@@ -5052,13 +5094,16 @@ void DPWorld::build_detect() {
 	Ref<StandardMaterial3D> ir = make_mat(K_LED_ALERT, 1.0f);
 	ir->set_shading_mode(BaseMaterial3D::SHADING_MODE_UNSHADED);
 	drone_ir_mm_.init(content_, box(Vector3(0.09f, 0.07f, 0.09f), ir), false, false, 8, true, false);
-	// Mines: soil patches fade out when zoomed far out (subtle); craters always show.
-	mines_armed_mm_.init(content_, make_mine_patch_mesh(model_mat(125.0f, 95.0f)), false, false, 64, false, false);
+	// Mines: soil patches only at close zoom (solid within ~40 m of the camera, gone by ~62 m; the
+	// default view is ~75 m out). The minefield tool draws its own markers on every mine, so the
+	// field reads when you work on it, not from across the map. Craters always show.
+	mines_armed_mm_.init(content_, make_mine_patch_mesh(model_mat(62.0f, 40.0f)), false, false, 64, false, false);
 	mines_spent_mm_.init(content_, make_crater_mesh(m_model_), false, false, 64, false, false);
 	seen_mines_ = 0xFFFFFFFFu;
 	// Contacts.
-	contacts_mm_.init(content_, make_ring_mesh(0, 0.055f, m_ring_), true, false, 32, true, false);
-	contacts_dash_mm_.init(content_, make_ring_mesh(18, 0.05f, m_ring_), true, false, 16, true, false);
+	// Thin rings (2.5 % of the radius: 0.12 m on a small group, 0.55 m on the biggest).
+	contacts_mm_.init(content_, make_ring_mesh(0, 0.025f, m_ring_), true, false, 32, true, false);
+	contacts_dash_mm_.init(content_, make_ring_mesh(18, 0.025f, m_ring_), true, false, 16, true, false);
 	MeshBuilder badge;
 	sector(badge, Vector3(), 0.0f, 1.0f, 0.0f, 2.0f * dp::PI, 18, Color(1, 1, 1));
 	sector(badge, Vector3(0, 0.001f, 0), 0.86f, 1.0f, 0.0f, 2.0f * dp::PI, 18, Color(1, 1, 1));
@@ -5089,7 +5134,12 @@ void DPWorld::build_detect() {
 	content_->add_child(aerostat_);
 	aerostat_body_ = memnew(Node3D);
 	aerostat_->add_child(aerostat_body_);
-	MeshInstance3D *hull = add_mesh(aerostat_body_, make_aerostat_mesh(model_mat(8.0f, 24.0f)), Vector3());
+	aerostat_mat_ = shader_mat(AEROSTAT_SHADER);
+	aerostat_tr_ = -1.0f;
+	MeshInstance3D *hull = add_mesh(aerostat_body_, make_aerostat_mesh(aerostat_mat_), Vector3());
+	aerostat_hull_ = hull;
+	hull->set_name("AerostatHull");
+	aerostat_fade_ = 0.0f;
 	hull->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF); // blob shadow instead (readable, no shadow-map smear)
 	aerostat_strobe_ = add_mesh(aerostat_body_, box(Vector3(0.3f, 0.2f, 0.3f), glow_mat(hex(0xFFFFFF), 6.0f)), Vector3(0, AEROSTAT_R * 0.98f, -2.0f));
 	aerostat_strobe_->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
@@ -5103,8 +5153,10 @@ void DPWorld::update_detect_visuals(float real_dt) {
 	// Camera: screen-up on the ground (badges sit at the top of their ring) and the billboard basis.
 	Basis cam_basis;
 	Vector3 fwd(0, 0, -1);
+	Camera3D *cam = nullptr;
 	if (Viewport *vp = get_viewport()) {
-		if (Camera3D *cam = vp->get_camera_3d()) {
+		cam = vp->get_camera_3d();
+		if (cam) {
 			cam_basis = cam->get_global_transform().basis;
 			Vector3 f = -cam_basis.get_column(2);
 			f.y = 0.0f;
@@ -5154,12 +5206,14 @@ void DPWorld::update_detect_visuals(float real_dt) {
 			put_yaw(pi + kir * drone_ir_mm_.stride(), d.yaw, on ? Vector3(1, 1, 1) : Vector3(0, 0, 0), at);
 			++kir;
 		}
-		// Shadow: sharp under a docked drone, wider and fainter with height.
+		// Blob shadow: only when the sun's real shadow is weak (night, dusk). By day the drone casts
+		// a real shadow and the blob made a second one.
 		const float h01 = std::clamp(alt / 10.0f, 0.0f, 1.0f);
+		const float blob = std::clamp((0.75f - daylight_) / 0.5f, 0.0f, 1.0f);
 		float *q = ps + k * drone_shadow_mm_.stride();
 		const float sr = 0.75f + 0.5f * h01;
 		put_yaw(q, d.yaw, Vector3(sr, 1.0f, sr), Vector3(d.x, g + 0.06f + (fly ? 0.0f : 0.12f), d.y));
-		put_color(q, Color(1.0f, 1.0f, 1.0f, fly ? 1.0f - 0.45f * h01 : 0.0f));
+		put_color(q, Color(1.0f, 1.0f, 1.0f, fly ? (1.0f - 0.45f * h01) * blob : 0.0f));
 		++k;
 	}
 	drone_ir_mm_.count = kir;
@@ -5200,11 +5254,19 @@ void DPWorld::update_detect_visuals(float real_dt) {
 		mines_spent_mm_.end();
 	}
 
-	// ---- Contacts: live = Sodium ring (Flare for a roaming horde) + an expanding ping, a dark
-	// badge with the source glyph at the top of the ring; last seen = dashed grey ring, fading.
+	// ---- Contacts: live = thin Sodium ring (Flare for a roaming horde) + a faint expanding ping, a
+	// dark badge with the source glyph at the top of the ring; last seen = dashed grey ring, fading.
+	// Contacts in sight get no ring: the walkers themselves are on screen (playtest: 60+ wide rings
+	// covered the fort in a big attack). Each ring floats just above the highest ground under it so
+	// it never sinks into a hillside.
 	const std::vector<dp::Contact> &cs = game_.contacts();
+	// The core's verdict (at least half the group lit; never for last_seen).
+	auto in_sight = [](const dp::Contact &c) { return c.in_sight; };
 	int nlive = 0, nstale = 0, nglyph[CONTACT_GLYPHS] = { 0, 0, 0, 0 };
 	for (const dp::Contact &c : cs) {
+		if (in_sight(c)) {
+			continue;
+		}
 		if (c.source == dp::ContactSource::LastSeen) {
 			++nstale;
 		} else {
@@ -5222,37 +5284,49 @@ void DPWorld::update_detect_visuals(float real_dt) {
 	}
 	int kl = 0, ks = 0;
 	for (const dp::Contact &c : cs) {
-		// Same radius as the HUD's hover ring (contacts_list.gd _ring_radius).
-		const float radius = std::clamp(4.0f + std::sqrt(static_cast<float>(std::max(c.count, 1))) * 1.6f, 5.0f, 22.0f);
+		if (in_sight(c)) {
+			continue;
+		}
+		// Same radius as the HUD's hover ring (get_contacts radius_m).
+		const float radius = dp::contact_radius(c.count);
 		const bool stale = c.source == dp::ContactSource::LastSeen;
 		const float life = c.source == dp::ContactSource::Radar ? dp::CONTACT_RADAR_LIFE : dp::CONTACT_LIFE;
 		const float fade = std::clamp((life - c.age) / std::min(10.0f, life * 0.5f), 0.0f, 1.0f) * std::clamp(c.age / 0.4f + 0.2f, 0.0f, 1.0f);
-		const Vector3 centre = world_pos(c.x, c.y, 0.3f);
+		// Drape: the highest ground on the rim and halfway in (12 + 6 samples), plus a little.
+		float gmax = ground(c.x, c.y);
+		for (int i = 0; i < 12; ++i) {
+			const float a = 2.0f * dp::PI * i / 12.0f, ca = std::cos(a), sa = std::sin(a);
+			gmax = std::max(gmax, ground(c.x + ca * radius, c.y + sa * radius));
+			if ((i & 1) == 0) {
+				gmax = std::max(gmax, ground(c.x + ca * radius * 0.5f, c.y + sa * radius * 0.5f));
+			}
+		}
+		const Vector3 centre(c.x, gmax + 0.3f, c.y);
 		if (stale) {
 			float *q = pd + ks * contacts_dash_mm_.stride();
 			put_yaw(q, anim_time_ * 0.05f + static_cast<float>(c.id), Vector3(radius, 1.0f, radius), centre);
 			Color col = K_LAST_SEEN;
-			col.a = 0.6f * fade;
+			col.a = 0.45f * fade;
 			put_color(q, col);
 			++ks;
 			continue;
 		}
 		const Color base = c.roaming ? K_ROAMING : K_CONTACT;
-		const float pulse = 0.96f + 0.04f * std::sin(anim_time_ * 4.0f + static_cast<float>(c.id));
+		const float pulse = 0.97f + 0.03f * std::sin(anim_time_ * 4.0f + static_cast<float>(c.id));
 		float *q = pc + (kl * 2) * contacts_mm_.stride();
 		put_yaw(q, 0.0f, Vector3(radius * pulse, 1.0f, radius * pulse), centre);
-		put_color(q, Color(base.r, base.g, base.b, 0.78f * fade));
+		put_color(q, Color(base.r, base.g, base.b, 0.6f * fade));
 		const float ping = std::fmod(anim_time_ * 0.55f + static_cast<float>(c.id) * 0.37f, 1.0f);
 		q = pc + (kl * 2 + 1) * contacts_mm_.stride();
-		const float pr2 = radius * (0.35f + 0.75f * ping);
+		const float pr2 = radius * (0.4f + 0.6f * ping);
 		put_yaw(q, 0.0f, Vector3(pr2, 1.0f, pr2), centre);
-		put_color(q, Color(base.r, base.g, base.b, 0.32f * (1.0f - ping) * fade));
+		put_color(q, Color(base.r, base.g, base.b, 0.18f * (1.0f - ping) * fade));
 		// Badge at the ring's top (screen-up), clamped to a readable size.
-		const float bs = 1.35f;
+		const float bs = 1.2f;
 		const Vector3 at = centre + fwd * radius + Vector3(0, 0.02f, 0);
 		q = pbg + kl * contact_badge_mm_.stride();
 		put_yaw(q, 0.0f, Vector3(bs, 1.0f, bs), at);
-		put_color(q, Color(K_BLACKOUT.r, K_BLACKOUT.g, K_BLACKOUT.b, 0.82f * fade));
+		put_color(q, Color(K_BLACKOUT.r, K_BLACKOUT.g, K_BLACKOUT.b, 0.78f * fade));
 		const int gi = std::min(static_cast<int>(c.source), CONTACT_GLYPHS - 1);
 		q = pg[gi] + kg[gi] * contact_glyph_mm_[gi].stride();
 		put_yaw(q, glyph_yaw, Vector3(bs * 0.72f, 1.0f, bs * 0.72f), at + Vector3(0, 0.03f, 0));
@@ -5270,17 +5344,19 @@ void DPWorld::update_detect_visuals(float real_dt) {
 	// ---- Blasts: quick additive fireball, one shared flash light, pooled dust puffs that rise,
 	// spread and thin out. Per-blast variation from its position (the core reorders the list).
 	const std::vector<dp::MineBlast> &bl = game_.mine_blasts();
-	int nb = 0, np = 0;
+	int nb = 0, nact = 0;
 	float newest = 1e9f;
 	const dp::MineBlast *nb_blast = nullptr;
 	for (const dp::MineBlast &b : bl) {
 		nb += b.t < FLASH_LIFE ? 1 : 0;
-		np += b.t < DUST_LIFE ? DUST_PER_BLAST : 0;
+		nact += b.t < DUST_LIFE ? 1 : 0;
 		if (b.t < newest) {
 			newest = b.t;
 			nb_blast = &b;
 		}
 	}
+	const int per = std::clamp(DUST_MAX / std::max(nact, 1), 2, DUST_PER_BLAST);
+	const int np = std::min(nact * per, std::max(DUST_MAX, nact * 2));
 	float *pf = blast_mm_.begin(nb);
 	float *pp = dust_mm_.begin(np);
 	int kf = 0, kp = 0;
@@ -5301,7 +5377,7 @@ void DPWorld::update_detect_visuals(float real_dt) {
 		const float f = b.t / DUST_LIFE;
 		const float e = 1.0f - (1.0f - f) * (1.0f - f);
 		const float g = ground(b.x, b.y);
-		for (int i = 0; i < DUST_PER_BLAST; ++i) {
+		for (int i = 0; i < per && kp < np; ++i) {
 			const float a = hash01(h + static_cast<uint32_t>(i) * 31u) * 6.2832f;
 			const float spread = 0.6f + 2.6f * hash01(h + static_cast<uint32_t>(i) * 31u + 1u);
 			const float rise = 0.8f + 2.8f * hash01(h + static_cast<uint32_t>(i) * 31u + 2u);
@@ -5348,6 +5424,36 @@ void DPWorld::update_detect_visuals(float real_dt) {
 		aerostat_shadow_->set_rotation(Vector3(0, a.yaw, 0));
 		// Fainter the higher it floats, and only a hint at night (no sun to cast it).
 		aerostat_shadow_->set_transparency(game_.clock.is_night() ? 0.85f : 0.35f + 0.4f * h01);
+		// See-through when it hangs over what you are looking at: the hull's screen footprint over
+		// the screen centre (camera focus) or over the command post, or the camera close to it.
+		// Smoothed so it eases in and out instead of popping.
+		float want = 0.0f;
+		if (cam && aerostat_hull_) {
+			const Vector3 hp = aerostat_->get_global_position();
+			const Vector3 cp = cam->get_global_position();
+			if (!cam->is_position_behind(hp)) {
+				const Vector2 vs = cam->get_viewport()->get_visible_rect().size;
+				const Vector2 sp = cam->unproject_position(hp);
+				const Vector3 right = cam_basis.get_column(0).normalized();
+				const float r_px = std::max(8.0f, (cam->unproject_position(hp + right * (12.5f * sc)) - sp).length());
+				const float soft = 0.18f * vs.y;
+				auto cover = [&](const Vector2 &target) { return 1.0f - std::clamp((sp.distance_to(target) - r_px * 0.8f) / soft, 0.0f, 1.0f); };
+				want = cover(vs * 0.5f);
+				const dp::CellPos cpc = game_.command_post_cell();
+				const dp::Vec2 cpw = dp::cell_center(cpc.x, cpc.y);
+				const Vector3 base = world_pos(cpw.x + dp::CELL * 0.5f, cpw.y + dp::CELL * 0.5f, 0.0f);
+				if (!cam->is_position_behind(base)) {
+					want = std::max(want, cover(cam->unproject_position(base)));
+				}
+			}
+			want = std::max(want, 1.0f - std::clamp((cp.distance_to(hp) - 22.0f) / 25.0f, 0.0f, 1.0f));
+		}
+		aerostat_fade_ += (want - aerostat_fade_) * std::min(1.0f, real_dt * 4.0f);
+		const float tr = aerostat_fade_ < 0.02f ? 0.0f : 0.65f * aerostat_fade_;
+		if (aerostat_mat_.is_valid() && std::fabs(aerostat_tr_ - tr) > 0.01f) {
+			aerostat_tr_ = tr;
+			aerostat_mat_->set_shader_parameter("fade", tr);
+		}
 		const bool strobe = std::fmod(anim_time_, 1.5f) < 0.09f && sc > 0.9f;
 		if (aerostat_strobe_->is_visible() != strobe) {
 			aerostat_strobe_->set_visible(strobe);

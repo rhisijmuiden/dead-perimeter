@@ -2,7 +2,8 @@ extends PanelContainer
 ## Contacts list (step 3e): a small collapsible plate under the alerts. One row per contact
 ## from DPWorld.get_contacts(): source icon, estimated count, source, bearing and distance from
 ## the command post, and age. Click a row = jump the camera there; hover = ring on the map.
-## Fresh contacts sit on top; stale ones (last seen) fade.
+## Fresh contacts sit on top; stale ones (last seen) fade. Contacts already in sight (the
+## core's `in_sight`; the map draws no ring for them) sink below the others, dimmed.
 
 signal jump(pos: Vector3)
 signal hover(pos: Vector3, radius: float)  # radius < 0 = hover ended
@@ -77,8 +78,12 @@ func _ready() -> void:
 func refresh(contacts: Array, origin: Vector3, max_rows := MAX_ROWS) -> void:
 	_max_rows = clampi(max_rows, 0, MAX_ROWS)
 	var list := contacts.duplicate()
-	# Fresh first; last-seen contacts after live ones.
+	# Out-of-sight first (those are what the list is for), then fresh before last-seen.
 	list.sort_custom(func(a, b) -> bool:
+		var sa := bool(a.get("in_sight", false))
+		var sb := bool(b.get("in_sight", false))
+		if sa != sb:
+			return sb
 		var la := str(a.get("source", "")) == "last_seen"
 		var lb := str(b.get("source", "")) == "last_seen"
 		if la != lb:
@@ -116,10 +121,10 @@ func refresh(contacts: Array, origin: Vector3, max_rows := MAX_ROWS) -> void:
 				else tr("CONTACT_AGE_M").format({"m": Settings.fmt_int(floori(age / 60.0))})
 		# Old contacts fade out over their last 10 s (30 s life, 60 s for radar).
 		var ttl := 60.0 if src == "radar" else 30.0
-		b.modulate.a = clampf((ttl - age) / 10.0, 0.45, 1.0)
+		b.modulate.a = clampf((ttl - age) / 10.0, 0.45, 1.0) * (0.5 if bool(c.get("in_sight", false)) else 1.0)
 		b.tooltip_text = tr("CONTACT_ROW_TIP") if not roaming else "%s\n%s" % [tr("CONTACT_ROW_TIP"), tr("CONTACT_ROAMING_TIP")]
 		b.set_meta("pos", p)
-		b.set_meta("radius", _ring_radius(est))
+		b.set_meta("radius", float(c.get("radius_m", _ring_radius(est))))
 	_more.visible = expanded and list.size() > n and _max_rows > 0
 	_more.text = tr("CONTACTS_MORE").format({"n": list.size() - n})
 	_apply_expanded()
@@ -134,7 +139,7 @@ func _apply_expanded() -> void:
 	reset_size()
 
 
-## Ring radius on the map for a group of about `n` walkers (same scale as the contact rings).
+## Fallback ring radius (core dp::contact_radius, sent as radius_m) for a group of about `n` walkers.
 static func _ring_radius(n: int) -> float:
 	return clampf(4.0 + sqrt(float(maxi(n, 1))) * 1.6, 5.0, 22.0)
 

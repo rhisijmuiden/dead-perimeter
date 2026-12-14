@@ -849,3 +849,14 @@ CMD_WHY_AEROSTAT_QUEUED,One is already on its way (max 1).,Er is er al een onder
 CMD_AEROSTAT_INFLATING_P,Inflating at the landing point: {p}%,Wordt gevuld bij de landingsplek: {p}%
 CMD_AEROSTAT_CLIMBING,Climbing: {m} of 120 m,Stijgt: {m} van 120 m
 ALERT_MINE_TITLE_MULTI,{b} mines went off: {n} killed,{b} mijnen ontploft: {n} gedood
+CONFIRM_QUIT_TITLE,Quit to desktop?,Afsluiten?
+CONFIRM_QUIT_BODY_GAME,This game is not saved. Quit now and the base is lost.,"Dit spel wordt niet bewaard. Sluit je nu af, dan is de basis verloren."
+CONFIRM_QUIT_BODY_MENU,Dead Perimeter closes.,Dead Perimeter wordt afgesloten.
+CONFIRM_QUIT,Quit,Afsluiten
+CONFIRM_MENU_TITLE,Leave this game?,Dit spel verlaten?
+CONFIRM_MENU_BODY,This game is not saved. Back to the main menu and the base is lost.,"Dit spel wordt niet bewaard. Terug naar het hoofdmenu, dan is de basis verloren."
+CONFIRM_MENU,Leave game,Spel verlaten
+CONFIRM_STAY,Keep playing,Verder spelen
+CONFIRM_CANCEL,Cancel,Annuleren
+DRONE_RECALLED,recalled,teruggeroepen
+SEL_DRONE_RECALLED_NOTE,Recalled: waits on the pad for a full charge and a new alert. Send it to fly now.,Teruggeroepen: wacht op het platform tot de accu vol is en er een nieuw alarm komt. Stuur hem uit om nu te vliegen.

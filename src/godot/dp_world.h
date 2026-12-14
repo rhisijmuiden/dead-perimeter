@@ -449,9 +449,14 @@ private:
 	Node3D *aerostat_body_ = nullptr;
 	MeshInstance3D *aerostat_shadow_ = nullptr;
 	MeshInstance3D *aerostat_strobe_ = nullptr;
+	MeshInstance3D *aerostat_hull_ = nullptr;
+	Ref<ShaderMaterial> aerostat_mat_;
+	float aerostat_tr_ = -1.0f; // last `fade` sent to the hull shader
+	float aerostat_fade_ = 0.0f; // 0 solid .. 1 most see-through (over the base / camera focus / close)
+	float daylight_ = 1.0f; // 0 night .. 1 day (update_lighting), for day-only visuals
 	uint32_t seen_mines_ = 0xFFFFFFFFu;
 	float drone_spin_ = 0.0f;
-	Ref<StandardMaterial3D> m_ring_, m_blast_, m_shadow_, m_glyph_, m_dust_puff_;
+	Ref<StandardMaterial3D> m_ring_, m_blast_, m_shadow_, m_glyph_, m_dust_puff_, m_sweep_;
 	void build_detect();
 	void update_detect_visuals(float real_dt);
 	void make_sensor_visual(StructVisual &v, Node3D *root, const dp::Structure &s);

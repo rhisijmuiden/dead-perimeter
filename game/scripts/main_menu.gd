@@ -4,10 +4,12 @@ extends Control
 const T := preload("res://ui/tokens.gd")
 const Backdrop := preload("res://ui/menu_backdrop.gd")
 const InfoScene := preload("res://ui/info_screen.tscn")
+const ConfirmDialog := preload("res://ui/confirm_dialog.gd")
 
 var _seed: LineEdit
 var _lang: HBoxContainer
 var _info: Control
+var _confirm: Control
 var _version: Label
 var _fog: CheckButton
 var _fog_note: Label
@@ -80,7 +82,7 @@ func _ready() -> void:
 	fog_row.add_child(_fog_note)
 	col.add_child(UIKit.margin(fog_row, 0, 14, 0, 36))
 
-	for pair in [["MENU_INFO", _open_info], ["MENU_QUIT", func() -> void: get_tree().quit()]]:
+	for pair in [["MENU_INFO", _open_info], ["MENU_QUIT", _ask_quit]]:
 		var b := UIKit.button(pair[0], "ButtonMenu")
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		b.custom_minimum_size = Vector2(380, 0)
@@ -109,6 +111,8 @@ func _ready() -> void:
 
 	_info = InfoScene.instantiate()
 	add_child(_info)
+	_confirm = ConfirmDialog.new()
+	add_child(_confirm)
 	Settings.locale_changed.connect(func(_l: String) -> void: _refresh())
 	_refresh()
 	start.grab_focus.call_deferred()
@@ -134,6 +138,11 @@ func _on_seed_changed(t: String) -> void:
 
 func _open_info() -> void:
 	_info.open()
+
+
+func _ask_quit() -> void:
+	_confirm.ask("close", "CONFIRM_QUIT_TITLE", "CONFIRM_QUIT_BODY_MENU", "CONFIRM_QUIT", "CONFIRM_CANCEL",
+			func() -> void: get_tree().quit())
 
 
 func _start_game() -> void:

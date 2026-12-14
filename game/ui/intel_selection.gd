@@ -129,8 +129,12 @@ func _refresh_drone(info: Dictionary, status: Label) -> void:
 	var st := str(_drone.get("state", "docked"))
 	var bat := clampf(float(_drone.get("battery", 0.0)), 0.0, 1.0)
 	var flying := st in ["outbound", "on_station", "returning"]
+	# Recalled: holds on the pad until fully charged and a newer alert comes in (core 3e).
+	var recalled := has and not flying and bool(_drone.get("recalled", false))
 	var v: Label = _rows.drone_state
 	v.text = tr(Catalog.DRONE_STATES.get(st, "DRONE_DOCKED")) if has else tr("SEL_DRONE_NONE")
+	if recalled:
+		v.text = "%s · %s" % [v.text, tr("DRONE_RECALLED")]
 	var col := T.OK
 	match st:
 		"charging": col = T.ACCENT
@@ -168,6 +172,8 @@ func _refresh_drone(info: Dictionary, status: Label) -> void:
 	elif has and low:
 		note.text = tr("SEL_DRONE_NEEDS_CHARGE").format({"p": roundi(bat * 100.0)})
 		ncol = T.DANGER
+	elif recalled:
+		note.text = tr("SEL_DRONE_RECALLED_NOTE")
 	elif flying:
 		var t: Vector2 = _drone.get("target", Vector2.ZERO)
 		var home: Vector3 = build.footprint_centre(info)

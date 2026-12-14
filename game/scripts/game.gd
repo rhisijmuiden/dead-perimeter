@@ -4,6 +4,7 @@ extends Node3D
 ## keys: Esc (cancel / pause menu), Space (pause), F1-F3 (speed), F9 (skip to night).
 
 const STUB := "res://scripts/dev/dpworld_stub.gd"
+const ConfirmDialog := preload("res://ui/confirm_dialog.gd")
 
 @onready var rig: Node3D = $CameraRig
 @onready var build: Node3D = $BuildController
@@ -16,6 +17,7 @@ var world: Node3D
 var _speed := 1.0       # last non-zero speed, restored when unpausing
 var _paused := false
 var _menu_open := false
+var confirm: Control  # yes/no over the pause menu (quit, leave game)
 
 
 func _ready() -> void:
@@ -34,8 +36,18 @@ func _ready() -> void:
 
 	pause_menu.resume_requested.connect(_close_pause_menu)
 	pause_menu.info_requested.connect(func() -> void: info_screen.open())
-	pause_menu.main_menu_requested.connect(_to_main_menu)
-	pause_menu.quit_requested.connect(func() -> void: get_tree().quit())
+	# Leaving a running game always asks first (one stray click used to drop the whole base).
+	confirm = ConfirmDialog.new()
+	confirm.name = "Confirm"
+	$UI.add_child(confirm)
+	confirm.closed.connect(func() -> void:
+		if pause_menu.visible:
+			pause_menu._focus_first())
+	pause_menu.main_menu_requested.connect(func() -> void:
+		confirm.ask("return", "CONFIRM_MENU_TITLE", "CONFIRM_MENU_BODY", "CONFIRM_MENU", "CONFIRM_STAY", _to_main_menu))
+	pause_menu.quit_requested.connect(func() -> void:
+		confirm.ask("close", "CONFIRM_QUIT_TITLE", "CONFIRM_QUIT_BODY_GAME", "CONFIRM_QUIT", "CONFIRM_STAY",
+				func() -> void: get_tree().quit()))
 	info_screen.closed.connect(func() -> void:
 		if pause_menu.visible:
 			pause_menu._focus_first())
@@ -100,7 +112,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event.is_action_pressed("cancel"):
 		get_viewport().set_input_as_handled()
-		if info_screen.visible:
+		if confirm.visible:
+			confirm.close()
+		elif info_screen.visible:
 			info_screen.close()
 		elif pause_menu.visible:
 			pause_menu.close()
