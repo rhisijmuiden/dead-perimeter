@@ -103,6 +103,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			pause_menu.close()
 		elif hud.close_research_panel():
 			pass
+		elif build.tool in ["man_wall", "guard"] and build.cancel():
+			pass  # a squad order tool first, then the command panel it came from
+		elif hud.close_command_panel():
+			pass
 		elif hud.close_base_panel():
 			pass
 		elif not build.cancel():

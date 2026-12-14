@@ -367,7 +367,7 @@ RESEARCH_TITLE,Research,Onderzoek
 RESEARCH_POINTS,Research points,Onderzoekspunten
 COMMAND_POINTS,Command points,Commandopunten
 TIP_RP,Research points pay for research. You earn them at dawn after every night and for every walker down.,Met onderzoekspunten betaal je onderzoek. Je krijgt ze bij zonsopgang na elke nacht en voor elke neergehaalde loper.
-TIP_CP,Command points come with research points. High Command requisitions arrive in a later build.,Commandopunten krijg je samen met onderzoekspunten. Aanvragen bij het opperbevel komen in een latere versie.
+TIP_CP,Command points come with research points. Spend them on requisitions in the command panel (C).,Commandopunten krijg je samen met onderzoekspunten. Besteed ze aan aanvragen in het commandopaneel (C).
 RESEARCH_RESEARCHERS,Researchers,Onderzoekers
 RESEARCH_SPEED,Speed,Tempo
 RESEARCH_SPEED_TOOLTIP,"Research hours per in-game hour, all tents together. A novice gives ×1.0, a specialist ×1.5, an expert ×2.0.","Onderzoeksuren per speluur, alle tenten samen. Een beginner geeft ×1,0, een specialist ×1,5, een expert ×2,0."
@@ -469,7 +469,7 @@ DURATION_HM,{h}h {m}m,{h}u {m}m
 DURATION_M,{m} min,{m} min
 SEL_UPGRADE_COST_SHORT,{n} connected cells · {cost} materials. Need {short} more.,{n} aaneengesloten vakken · {cost} materiaal. Je komt er {short} tekort.
 STRUCT_BARRACKS,Barracks,Barak
-HINT_BARRACKS,3×2. Sleeps 8. Lit at night (2 kW). Soldiers will live here later.,3×2. Slaapplek voor 8. 's Nachts verlicht (2 kW). Later wonen hier soldaten.
+HINT_BARRACKS,"3×2. Sleeps 8, soldiers first. Lit at night (2 kW).","3×2. Slaapplek voor 8, eerst voor soldaten. 's Nachts verlicht (2 kW)."
 SEL_NOTE_BARRACKS,Beds for 8 survivors. The lights draw 2 kW at night.,Bedden voor 8 overlevenden. De verlichting gebruikt 's nachts 2 kW.
 STRUCT_HQ_BUNKER,HQ bunker,HQ-bunker
 HINT_HQ_BUNKER,"Move the 4×4 footprint so it covers the command post, then click. Esc cancels.",Schuif de 4×4 plattegrond over de commandopost en klik. Esc annuleert.
@@ -532,3 +532,137 @@ ALERT_SUPPLY_PART_FUEL,+{n} L fuel,+{n} L brandstof
 ALERT_SUPPLY_LIST_1,{a},{a}
 ALERT_SUPPLY_LIST_2,{a} · {b},{a} · {b}
 ALERT_SUPPLY_LIST_3,{a} · {b} · {c},{a} · {b} · {c}
+CMD_TITLE,Command,Commando
+CMD_CLOSE_TOOLTIP,Close the command panel (C or Esc),Sluit het commandopaneel (C of Esc)
+CMD_POINTS,Command points,Commandopunten
+CMD_SOLDIERS,Soldiers,Soldaten
+CMD_FREE_BEDS,Free beds,Vrije bedden
+TIP_CP_CMD,"Command points come in at dawn and for kills, together with research points. Spend them here on requisitions.","Commandopunten krijg je bij zonsopgang en voor doden, samen met onderzoekspunten. Hier besteed je ze aan aanvragen."
+TIP_FREE_BEDS,"Every soldier needs a bed. Survivors and soldiers share them: barracks first, then tents and the post.","Elke soldaat heeft een bed nodig. Overlevenden en soldaten delen ze: eerst de barakken, dan tenten en de post."
+CMD_REQUISITIONS,Requisitions,Aanvragen
+CMD_REQUISITIONS_SUB,High Command · paid in CP,Opperbevel · betaald in CP
+REQ_RIFLE_SQUAD,Rifle squad,Geweergroep
+REQ_SNIPER_TEAM,Sniper team,Sluipschuttersteam
+CMD_SOLDIERS_N,{n} soldiers,{n} soldaten
+CMD_ETA_S,{s} s,{s} s
+CMD_REQUEST,Request,Aanvragen
+CMD_REQUEST_TIP,Request a {name}: {n} soldiers for {cost} CP. A troop helicopter brings them (loud).,Vraag een {name} aan: {n} soldaten voor {cost} CP. Een troepenhelikopter brengt ze (luid).
+CMD_WHY_RESEARCH,Research {name} first.,Onderzoek eerst {name}.
+CMD_WHY_CP,Not enough CP. Need {n} more.,Niet genoeg CP. Je komt er {n} tekort.
+CMD_WHY_BEDS,"Needs {n} free beds, {free} free. Build barracks or tents.","Heeft {n} vrije bedden nodig, {free} vrij. Bouw barakken of tenten."
+CMD_OPEN_RESEARCH,Research,Onderzoek
+ERR_NO_CP,Not enough command points.,Niet genoeg commandopunten.
+ERR_NO_BEDS,No free beds for the soldiers.,Geen vrije bedden voor de soldaten.
+ERR_QUEUE_FULL,The helicopter queue is full (4).,De helikopterwachtrij is vol (4).
+ERR_REQUISITION_FAILED,High Command turned the request down.,Het opperbevel wijst de aanvraag af.
+TOAST_REQUISITIONED,{name} requested. {n} CP paid.,{name} aangevraagd. {n} CP betaald.
+CMD_INBOUND,Inbound: {name},Onderweg: {name}
+CMD_LANDS_IN,lands in {s} s,landt over {s} s
+CMD_HELI_BUSY,Helicopter on the ground or returning,Helikopter staat aan de grond of keert terug
+CMD_QUEUE_COUNT,{n}/{max} in the queue,{n}/{max} in de wachtrij
+CMD_QUEUE_NEXT,Then: {list} · {n}/{max} in the queue,Daarna: {list} · {n}/{max} in de wachtrij
+CMD_SQUADS,Squads,Groepen
+CMD_NO_SQUADS,No squads yet. Request a rifle squad: it lands by helicopter about 20 seconds later.,Nog geen groepen. Vraag een geweergroep aan: die landt zo'n 20 seconden later per helikopter.
+CMD_UNAVAILABLE,Squads and requisitions come in a later build.,Groepen en aanvragen komen in een latere versie.
+SQUAD_NAME_RIFLE_SQUAD,Rifle squad {n},Geweergroep {n}
+SQUAD_NAME_SNIPER_TEAM,Sniper team {n},Sluipschuttersteam {n}
+XP_GREEN,Green,Groen
+XP_REGULAR,Regular,Geoefend
+XP_VETERAN,Veteran,Veteraan
+XP_ELITE,Elite,Elite
+CMD_SQUAD_TIP,{xp} · {kills} kills. Click to select and show the squad.,{xp} · {kills} gedood. Klik om de groep te kiezen en te tonen.
+CMD_ORDER_WALL,On the wall · {n} cells,Op de muur · {n} vakken
+CMD_ORDER_GUARD,"Guarding {x}, {y}","Bewaakt {x}, {y}"
+CMD_ORDER_RESERVE,In reserve at the barracks,In reserve bij de barakken
+SOLDIER_STATE_PATROL,Patrolling,Patrouilleert
+SOLDIER_STATE_FIRING,Firing,Vuurt
+SOLDIER_STATE_MOVING,Moving,Onderweg
+SOLDIER_STATE_GUARD,On guard,Op wacht
+SOLDIER_STATE_RESERVE,Resting,Rust
+SOLDIER_STATE_IDLE,Waiting,Wacht
+SOLDIER_STATE_SLEEPING,Asleep,Slaapt
+CMD_ORDERS,Orders,Bevelen
+ORDER_MAN_WALL,Man wall,Muur bemannen
+ORDER_GUARD,Guard here,Hier bewaken
+ORDER_RETURN,Return,Terug
+CMD_HINT_PICK,Man wall: drag along a wall with a walkway. Guard here: click open ground. Return: back to the barracks.,Muur bemannen: sleep langs een muur met een looppad. Hier bewaken: klik op open grond. Terug: naar de barakken.
+CMD_HINT_MAN_WALL,"Drag along a wall. Orange cells have a walkway (tier 4, 6, 7 or an MG tower on the wall); red cells are skipped. Right-click cancels.","Sleep langs een muur. Oranje vakken hebben een looppad (tier 4, 6, 7 of een MG-toren op de muur); rode vakken worden overgeslagen. Rechtsklik annuleert."
+CMD_HINT_GUARD,Click open ground. The squad holds within 8 m of that spot. Right-click cancels.,Klik op open grond. De groep houdt stand binnen 8 m van die plek. Rechtsklik annuleert.
+TOOL_MAN_WALL,Man wall,Muur bemannen
+TOOL_GUARD,Guard here,Hier bewaken
+HINT_MAN_WALL,Drag along a wall with a walkway to man it.,Sleep langs een muur met een looppad om hem te bemannen.
+HINT_GUARD,Click open ground for the squad to hold.,Klik op open grond die de groep moet vasthouden.
+TIP_ORDER_MAN_WALL,{name}: man wall,{name}: muur bemannen
+TIP_ORDER_GUARD,{name}: guard here,{name}: hier bewaken
+TIP_WALKWAY_CELLS,{n} walkway cells,{n} vakken met looppad
+TIP_WALKWAY_CELLS_ONE,1 walkway cell,1 vak met looppad
+TIP_WALKWAY_CELLS_SKIP,{n} walkway cells · {skip} skipped,{n} vakken met looppad · {skip} overgeslagen
+ERR_NO_WALKWAY,"No walkway here. Soldiers need tier 4, 6 or 7 walls or an MG tower on the wall.","Geen looppad hier. Soldaten hebben muren van tier 4, 6 of 7 of een MG-toren op de muur nodig."
+ERR_GUARD_OPEN_GROUND,Pick open ground to guard.,Kies open grond om te bewaken.
+ERR_NO_GROUND,No walkable ground near here to guard.,Hier in de buurt is geen begaanbare grond om te bewaken.
+ERR_UNKNOWN_SQUAD,That squad no longer exists.,Die groep bestaat niet meer.
+ERR_UNKNOWN_ORDER,Unknown order.,Onbekend bevel.
+ERR_NOT_TURRET,Only an MG tower can be made automatic.,Alleen een MG-toren kan automatisch worden.
+ERR_ALREADY_AUTOMATIC,This tower is already automatic.,Deze toren is al automatisch.
+TOAST_ORDER_MAN_WALL,{name} mans {n} wall cells.,{name} bemant {n} muurvakken.
+TOAST_ORDER_GUARD,{name} holds this spot.,{name} houdt deze plek vast.
+TOAST_ORDER_RETURN,{name} returns to the barracks.,{name} keert terug naar de barakken.
+TIP_POINTS_CP,"{cp} command points (CP), {n} squads. Click or press C to open command: requisitions and squad orders.","{cp} commandopunten (CP), {n} groepen. Klik of druk op C om commando te openen: aanvragen en bevelen."
+STRUCT_CIWS,CIWS,CIWS
+STRUCT_AUTO_TURRET,Automatic turret,Automatische toren
+HINT_CIWS,"Rotary cannon. On open ground (360°) or a tier 6/7 wall (240°, facing out). 60 m, needs 8 kW. Very loud, eats ammo.","Snelvuurkanon. Op open grond (360°) of een muur van tier 6/7 (240°, naar buiten). 60 m, heeft 8 kW nodig. Erg luid, vreet munitie."
+SEL_NOTE_CIWS,Fires 50 rounds a second at the densest group within 60 m. Overheats after 8 s of fire and cools for 5 s. Without power it does not fire.,Vuurt 50 kogels per seconde op de dichtste groep binnen 60 m. Raakt na 8 s vuren oververhit en koelt 5 s af. Zonder stroom vuurt hij niet.
+SEL_NOTE_AUTO_TURRET,No gunner needed. Fires on its own with 1 kW of power; raises an alert and waits 2 s before the first burst.,Geen schutter nodig. Vuurt zelf met 1 kW stroom; slaat alarm en wacht 2 s voor het eerste salvo.
+ERR_WALL_TOO_LOW,This wall is too low for a CIWS. It needs tier 6 or 7.,Deze muur is te laag voor een CIWS. Hij moet tier 6 of 7 zijn.
+SEL_MAKE_AUTOMATIC,Make automatic,Automatisch maken
+SEL_AUTO_LOCKED_TIP,Open the research panel on Automatic turrets,Open het onderzoekspaneel bij Automatische torens
+SEL_AUTO_NEEDS,Research {name} first ({rp} RP). Click to open research.,Onderzoek eerst {name} ({rp} OP). Klik om onderzoek te openen.
+SEL_AUTO_FACTS,"{cost} materials · needs {kw} kW · no gunner · −5 points hit chance, 2 s alert before it fires.","{cost} materiaal · heeft {kw} kW nodig · geen schutter · −5 procentpunt trefkans, 2 s alarm voor hij vuurt."
+SEL_AUTO_FACTS_SHORT,{cost} materials. Need {short} more.,{cost} materiaal. Je komt er {short} tekort.
+SEL_FIRE_MODE,Fire mode,Vuurmodus
+MODE_AUTO,Auto,Automatisch
+MODE_HORDE_ALERT,Horde alert,Horde-alarm
+MODE_LAST_LINE,Last line,Laatste linie
+MODE_HOLD,Hold fire,Niet vuren
+MODE_AUTO_DESC,Fires at every walker in range.,Vuurt op elke loper binnen bereik.
+MODE_HORDE_ALERT_DESC,Fires only when 15 or more walkers are in range. Quieter on calm nights.,Vuurt alleen bij 15 of meer lopers binnen bereik. Stiller in rustige nachten.
+MODE_LAST_LINE_DESC,Fires only when a wall cell in range is below 50 % HP.,Vuurt alleen als een muurvak binnen bereik onder 50 % HP zit.
+MODE_HOLD_DESC,"Never fires and draws no power. Silent, saves ammo.","Vuurt nooit en gebruikt geen stroom. Stil, spaart munitie."
+SEL_HEAT,Barrel heat,Loophitte
+SEL_SPIN,Spin,Toerental
+SEL_SPIN_READY,Ready,Gereed
+SEL_OVERHEATED,Overheated: cooling down for 5 s.,Oververhit: koelt 5 s af.
+SEL_UNPOWERED_NO_FIRE,No power: not firing,Geen stroom: vuurt niet
+SEL_HOLDING_FIRE,Holding fire,Vuurt niet
+TOAST_TURRET_AUTO,Turret made automatic. {n} materials used.,Toren automatisch gemaakt. {n} materiaal gebruikt.
+TOAST_TURRET_MODE,Fire mode: {mode},Vuurmodus: {mode}
+RESEARCH_SNIPER_TRAINING,Sniper training,Training sluipschutters
+RESEARCH_SNIPER_TRAINING_DESC,"High Command can send sniper teams: 80 m range, picks off walkers that attack the walls.","Het opperbevel kan sluipschutters sturen: 80 m bereik, schiet lopers neer die de muren aanvallen."
+RESEARCH_AUTO_TURRET,Automatic turrets,Automatische torens
+RESEARCH_AUTO_TURRET_DESC,"MG towers can be made automatic: no gunner, 1 kW of power, slightly less accurate.","MG-torens kunnen automatisch worden: geen schutter, 1 kW stroom, iets minder trefzeker."
+RESEARCH_CIWS,CIWS,CIWS
+RESEARCH_CIWS_DESC,"Rotary cannon for open ground or tier 6/7 walls. Tears groups apart, very loud.","Snelvuurkanon voor open grond of muren van tier 6/7. Scheurt groepen uiteen, erg luid."
+RESEARCH_ALSO_NEEDS,Also needs: {name},Vereist ook: {name}
+ALERT_REQ_INBOUND_TITLE,{name} inbound,{name} onderweg
+ALERT_REQ_INBOUND_BODY,Troop helicopter lands in {s} s. Noise! The rotors draw walkers.,Troepenhelikopter landt over {s} s. Lawaai! De rotors lokken lopers.
+ALERT_SQUAD_ARRIVED_TITLE,{name} has landed,{name} is geland
+ALERT_SQUAD_ARRIVED_BODY,{n} soldiers in reserve. Give them an order.,{n} soldaten in reserve. Geef ze een bevel.
+ALERT_SQUAD_PROMOTED_TITLE,{name} promoted,{name} bevorderd
+ALERT_SQUAD_PROMOTED_BODY,Now {level}: better aim on the walls.,Nu {level}: beter gericht vanaf de muur.
+SEL_ALERTED,Target spotted · fires in 2 s,Doel gezien · vuurt over 2 s
+ALERT_ORDERS,Orders,Bevelen
+ALERT_SOLDIER_LOST_TITLE,Soldier lost: {name},Soldaat verloren: {name}
+ALERT_SOLDIER_LOST_BODY,{squad}: {n} soldiers left.,{squad}: nog {n} soldaten.
+ALERT_SOLDIER_LOST_BODY_ONE,{squad}: 1 soldier left.,{squad}: nog 1 soldaat.
+ALERT_SOLDIER_LOST_GONE,The whole squad is gone.,De hele groep is weg.
+ALERT_TURRET_TITLE,{name}: walkers spotted,{name}: lopers gezien
+ALERT_TURRET_BODY,"At {x}, {y}. Opens fire in 2 s.","Bij {x}, {y}. Opent het vuur over 2 s."
+BASE_SOLDIERS,Soldiers,Soldaten
+BASE_BEDS_SHARED,Beds in use,Bedden in gebruik
+BASE_BEDS_USED,{n} / {cap},{n} / {cap}
+BASE_BEDS_LEG_SURVIVORS,{n} survivors,{n} overlevenden
+BASE_BEDS_LEG_SOLDIERS,{n} soldiers,{n} soldaten
+BASE_BEDS_LEG_FREE,{n} free,{n} vrij
+TIP_SURVIVORS_SOLDIERS,{n} survivors and {s} soldiers share {cap} beds. {idle} without work. Open the base panel with B.,{n} overlevenden en {s} soldaten delen {cap} bedden. {idle} zonder werk. Open het basispaneel met B.
+NOISE_SRC_RIFLES,Rifles,Geweren
+NOISE_SRC_CIWS,CIWS,CIWS
