@@ -14,6 +14,8 @@ signal selection_changed(cell: Vector2i, info: Dictionary)
 signal action_result(result: Dictionary)
 ## Emitted when the wall tier picked for the wall / upgrade tool changes (-1 = best researched).
 signal tier_changed(tier: int)
+## Step 3d: a squad was selected (-1 = none), from the command panel or by clicking a soldier.
+signal squad_selected(id: int)
 
 const T := preload("res://ui/tokens.gd")
 const Catalog := preload("res://scripts/build_catalog.gd")
@@ -35,6 +37,10 @@ var wall_tier := -1
 ## would order), with their colour. Cleared by the HUD.
 var highlight_cells: Array = []
 var highlight_color := Color.WHITE
+## Step 3d: the squad the order tools act on (-1 = none) and the last get_squads() answer.
+var selected_squad := -1
+var squads: Array = []
+const SOLDIER_PICK_PX := 22.0
 
 ## Last known gate states (cell -> open). get_cell_info has no "open" key yet; a new gate
 ## starts closed and toggle_gate() returns the new state.
@@ -70,6 +76,8 @@ func set_tool(t: String) -> void:
 		t = ""
 	tool = t
 	_drag_from = Vector2i(-1, -1)
+	if tool != "" and not (tool in Catalog.SQUAD_TOOLS):
+		select_squad(-1)
 	if tool != "":
 		select(Vector2i(-1, -1))
 		var cat := Catalog.category_of(tool)
@@ -99,7 +107,40 @@ func pick_slot(slot: int) -> void:
 		set_tool(tools[slot - 1])
 
 
+## Step 3d: selects a squad for orders (-1 = none). A squad and a structure are never selected
+## together.
+func select_squad(id: int) -> void:
+	if id >= 0 and selected.x >= 0:
+		select(Vector2i(-1, -1))
+	if id < 0 and tool in Catalog.SQUAD_TOOLS:
+		tool = ""
+		_drag_from = Vector2i(-1, -1)
+		tool_changed.emit(tool)
+	if id == selected_squad:
+		return
+	selected_squad = id
+	squad_selected.emit(id)
+
+
+## Starts a squad order tool ("man_wall", "guard") for squad `id`.
+func start_squad_tool(t: String, id: int) -> void:
+	select_squad(id)
+	if tool == t:
+		set_tool("")
+		return
+	set_tool(t)
+
+
+func squad(id: int) -> Dictionary:
+	for sq in squads:
+		if int(sq.get("id", -1)) == id:
+			return sq
+	return {}
+
+
 func select(cell: Vector2i) -> void:
+	if cell.x >= 0 and selected_squad >= 0:
+		select_squad(-1)
 	selected = cell
 	var info := {}
 	if cell.x >= 0:
@@ -132,7 +173,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event.is_action_pressed("place_rotate", true):
 		var dir := -1 if Input.is_key_pressed(KEY_SHIFT) else 1
-		if tool in Catalog.LINE_TOOLS:
+		if tool in Catalog.SQUAD_TOOLS or tool == "ciws":
+			pass  # orders and the CIWS have no rotation
+		elif tool in Catalog.LINE_TOOLS:
 			cycle_tier(dir)  # walls have no rotation: R picks the tier instead
 		elif tool == "" and selected.x >= 0:
 			rotate_selected(dir)
@@ -150,6 +193,8 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event.is_action_pressed("build_secondary"):
 		if tool != "":
 			set_tool("")
+		elif selected_squad >= 0:
+			select_squad(-1)
 		else:
 			select(Vector2i(-1, -1))
 	elif event.is_action_pressed("build_primary"):
@@ -228,6 +273,9 @@ func cancel() -> bool:
 	if tool != "":
 		set_tool("")
 		return true
+	if selected_squad >= 0:
+		select_squad(-1)
+		return true
 	if selected.x >= 0:
 		select(Vector2i(-1, -1))
 		return true
@@ -235,13 +283,20 @@ func cancel() -> bool:
 
 
 func _on_primary_pressed() -> void:
+	if tool == "":
+		var sid := soldier_at(get_viewport().get_mouse_position())
+		if sid >= 0:
+			select_squad(sid)
+			return
 	if _hover.x < 0:
 		return
 	match tool:
 		"":
 			select(_hover)
-		"wall", "upgrade":
+		"wall", "upgrade", "man_wall":
 			_drag_from = _hover
+		"guard":
+			_order_guard()
 		"hq_bunker":
 			_place_hq()
 		"demolish":
@@ -264,6 +319,10 @@ func _on_primary_pressed() -> void:
 
 
 func _on_primary_released() -> void:
+	if tool == "man_wall" and _drag_from.x >= 0:
+		_order_man_wall(_drag_from, _hover if _hover.x >= 0 else _drag_from)
+		_drag_from = Vector2i(-1, -1)
+		return
 	if not (tool in Catalog.LINE_TOOLS) or _drag_from.x < 0:
 		return
 	var to := _hover if _hover.x >= 0 else _drag_from
@@ -286,6 +345,102 @@ func _on_primary_released() -> void:
 	else:
 		action_result.emit({"ok": false, "key": _wall_reason(p), "requires": "wall_t%d" % tier})
 	_drag_from = Vector2i(-1, -1)
+
+
+# --- Step 3d: squad orders --------------------------------------------------------
+
+## The snapped line from→to split into cells a squad can man (a walkway: tier 4, 6, 7, or a
+## wall-mounted MG tower) and cells it cannot, plus the core's reason when the order would fail.
+## Uses DPWorld.preview_squad_order; without it (older stub) the man_wall rule is mirrored here.
+func man_wall_preview(from: Vector2i, to: Vector2i) -> Dictionary:
+	var ok: Array = []
+	var bad: Array = []
+	if world.has_method("preview_squad_order") and selected_squad >= 0:
+		var p: Dictionary = world.call("preview_squad_order", selected_squad, "man_wall", from, to)
+		var walk := {}
+		for v in p.get("walkway", PackedVector2Array()):
+			walk[Vector2i(v)] = true
+			ok.append(Vector2i(v))
+		for v in p.get("cells", PackedVector2Array()):
+			if not walk.has(Vector2i(v)):
+				bad.append(Vector2i(v))
+		var why := str(p.get("reason", ""))
+		if not bool(p.get("valid", false)) and why == "":
+			why = "ERR_NO_WALKWAY"
+		return {"ok": ok, "bad": bad, "reason": why}
+	for c in _snap_line(from, to):
+		var info: Dictionary = world.call("get_cell_info", c)
+		var k := str(info.get("structure", ""))
+		if (k == "wall" and bool(info.get("walkway", false))) or (k == "mg_nest" and bool(info.get("on_wall", false))):
+			ok.append(c)
+		else:
+			bad.append(c)
+	return {"ok": ok, "bad": bad, "reason": "" if not ok.is_empty() else "ERR_NO_WALKWAY"}
+
+
+func _order_man_wall(from: Vector2i, to: Vector2i) -> void:
+	var p := man_wall_preview(from, to)
+	var sq := squad(selected_squad)
+	if p.reason != "":
+		action_result.emit({"ok": false, "key": p.reason})
+		return
+	if world.call("order_squad", selected_squad, "man_wall", from, to):
+		action_result.emit({"ok": true, "key": "TOAST_ORDER_MAN_WALL", "n": p.ok.size(), "squad": sq})
+		set_tool("")
+	else:
+		action_result.emit({"ok": false, "key": "ERR_NO_WALKWAY"})
+
+
+## Why a guard order at `cell` would fail ("" when it is fine). The core answers through
+## preview_squad_order (ERR_NO_GROUND: no walkable cell within 4); the older stub rule is
+## "open ground only".
+func guard_reason(cell: Vector2i) -> String:
+	if cell.x < 0:
+		return "ERR_OFF_MAP"
+	if world.has_method("preview_squad_order") and selected_squad >= 0:
+		var p: Dictionary = world.call("preview_squad_order", selected_squad, "guard", cell, cell)
+		if bool(p.get("valid", false)):
+			return ""
+		return str(p.get("reason", "ERR_NO_GROUND"))
+	var info: Dictionary = world.call("get_cell_info", cell)
+	var open := bool(info.get("buildable", false)) and str(info.get("structure", "")) == ""
+	return "" if open else "ERR_GUARD_OPEN_GROUND"
+
+
+func _order_guard() -> void:
+	var sq := squad(selected_squad)
+	var why := guard_reason(_hover)
+	if why != "":
+		action_result.emit({"ok": false, "key": why})
+		return
+	if world.call("order_squad", selected_squad, "guard", _hover, _hover):
+		action_result.emit({"ok": true, "key": "TOAST_ORDER_GUARD", "squad": sq})
+		set_tool("")
+	else:
+		action_result.emit({"ok": false, "key": "ERR_NO_GROUND"})
+
+
+## Squad id of the soldier under the screen point (nearest within SOLDIER_PICK_PX), or -1.
+## Needs a `pos` per soldier in get_squads() (see the 3d contract gaps); without it soldiers
+## cannot be clicked and the panel is the only way to pick a squad.
+func soldier_at(screen: Vector2) -> int:
+	var cam := get_viewport().get_camera_3d()
+	if cam == null:
+		return -1
+	var best := -1
+	var best_d := SOLDIER_PICK_PX
+	for sq in squads:
+		for so in sq.get("soldiers", []):
+			if not (so is Dictionary) or not so.has("pos"):
+				continue
+			var p: Vector3 = so.pos
+			if cam.is_position_behind(p):
+				continue
+			var d := cam.unproject_position(p + Vector3(0, 0.9, 0)).distance_to(screen)
+			if d < best_d:
+				best_d = d
+				best = int(sq.get("id", -1))
+	return best
 
 
 ## Step 3c: the HQ bunker footprint (4×4) must contain the 2×2 command post, so the ghost
@@ -344,7 +499,12 @@ func _process(_delta: float) -> void:
 		var p = rig.ground_point(vp.get_mouse_position())
 		if p != null:
 			_hover = world.call("world_to_cell", p)
+	squads = world.call("get_squads") if world.has_method("get_squads") else []
+	if selected_squad >= 0 and squad(selected_squad).is_empty():
+		select_squad(-1)  # the squad is gone (all soldiers lost)
 	_mesh.clear_surfaces()
+	if selected_squad >= 0:
+		_draw_squad(squad(selected_squad))
 	if not highlight_cells.is_empty():
 		_cells_fill(highlight_cells, Color(highlight_color, 0.42))
 	_draw_preview()
@@ -356,6 +516,11 @@ func _process(_delta: float) -> void:
 
 func _draw_preview() -> void:
 	if tool == "":
+		var hs := soldier_at(get_viewport().get_mouse_position()) if not squads.is_empty() and not hud_blocking \
+				and get_viewport().gui_get_hovered_control() == null else -1
+		if hs >= 0:
+			_draw_soldiers(squad(hs), Color(T.TEXT, 0.8))
+			return
 		if _hover.x >= 0:
 			var info: Dictionary = world.call("get_cell_info", _hover)
 			if str(info.get("structure", "")) != "":
@@ -366,6 +531,26 @@ func _draw_preview() -> void:
 		return
 	var info := {"tool": tool, "rotation": rotation_step}
 	match tool:
+		"man_wall":
+			var from := _drag_from if _drag_from.x >= 0 else _hover
+			var to := _hover if _hover.x >= 0 else from
+			var p := man_wall_preview(from, to)
+			# Walkway cells in Sodium (where the squad will stand), the rest of the line in Flare.
+			_cells_fill(p.bad, Color(T.DANGER, 0.45))
+			_cells_fill(p.ok, Color(T.ACCENT, 0.55))
+			_walkway_ticks(p.ok)
+			var valid: bool = p.reason == ""
+			info.merge({"valid": valid, "cost": 0, "count": p.ok.size(), "bad": p.bad.size(),
+					"reason": p.reason, "squad": squad(selected_squad)})
+		"guard":
+			var why := guard_reason(_hover)
+			var valid := why == ""
+			var w: Vector3 = world.call("cell_to_world", _hover)
+			_cells_fill([_hover], _tint(valid, 0.5))
+			_ring(w, Catalog.GUARD_RADIUS * CELL_M, _tint(valid, 0.9))
+			_disc(w, Catalog.GUARD_RADIUS * CELL_M, _tint(valid, 0.10))
+			info.merge({"valid": valid, "cost": 0, "count": 1, "reason": why,
+					"squad": squad(selected_squad)})
 		"wall":
 			var from := _drag_from if _drag_from.x >= 0 else _hover
 			var to := _hover if _hover.x >= 0 else from
@@ -430,9 +615,12 @@ func _draw_preview() -> void:
 			var valid: bool = r.get("valid", false)
 			info.requires = str(r.get("requires", ""))
 			_cells_fill([_hover], _tint(valid))
-			_direction_tick(_hover, rotation_step, _tint(valid, 0.95))
+			if tool != "ciws":  # 360° / outward on a wall: no rotation to show
+				_direction_tick(_hover, rotation_step, _tint(valid, 0.95))
 			if tool == "mg_nest":
 				_draw_arc(world.call("get_mg_arc_preview", _hover, rotation_step), valid)
+			elif tool == "ciws":
+				_draw_arc(ciws_arc_preview(_hover), valid)
 			elif tool in ["pole", "generator", "windmill", "battery", "water_pump"]:
 				_ring(world.call("cell_to_world", _hover), POLE_REACH_M, Color(T.ACCENT, 0.7))
 			info.merge({"valid": valid, "cost": int(r.get("cost", 0)), "count": 1, "reason": str(r.get("reason", ""))})
@@ -446,8 +634,82 @@ func _draw_selection() -> void:
 		select(Vector2i(-1, -1))
 		return
 	_cells_outline(_result_cells(info, [selected]), T.ACCENT)
-	if kind == "mg_nest":
-		_draw_arc(world.call("get_mg_arc", selected), true)
+	if kind == "mg_nest" or kind == "ciws":
+		var arc: Dictionary = world.call("get_mg_arc", selected)
+		if arc.is_empty() and kind == "ciws":
+			arc = ciws_arc_preview(selected, true)
+		_draw_arc(arc, true)
+
+
+## CIWS field of fire for the placement preview (step 3d: 360° as a tower, 240° centred
+## outward on a tier 6/7 wall, 60 m). The contract has no arc query for the CIWS yet: use the
+## core's when it offers one, else work it out here (outward = away from the command post).
+func ciws_arc_preview(cell: Vector2i, placed := false) -> Dictionary:
+	if world.has_method("get_ciws_arc_preview"):
+		return world.call("get_ciws_arc_preview", cell)
+	var info: Dictionary = world.call("get_cell_info", cell)
+	var on_wall := bool(info.get("on_wall", false)) if placed else str(info.get("structure", "")) == "wall"
+	var o: Vector3 = world.call("cell_to_world", cell)
+	var cp: Vector2i = world.call("get_command_post_cell") if world.has_method("get_command_post_cell") else cell
+	var out := o - (world.call("cell_to_world", cp) as Vector3)
+	return {"origin": o + Vector3(0, 3.0, 0), "yaw_center": atan2(-out.x, -out.z),
+		"half_arc": deg_to_rad(120.0) if on_wall else PI, "range": Catalog.CIWS_RANGE_M}
+
+
+## Selected squad in the world: its wall section (man_wall) or guard area, and a ring at
+## each soldier, so "where are they and what do they hold" reads without the panel.
+func _draw_squad(sq: Dictionary) -> void:
+	if sq.is_empty():
+		return
+	var order := str(sq.get("order", ""))
+	var cells: Array = []
+	for v in sq.get("order_cells", []):
+		cells.append(Vector2i(v))
+	if order == "man_wall" and not cells.is_empty():
+		_cells_fill(cells, Color(T.ACCENT, 0.30))
+		_walkway_ticks(cells)
+	elif order == "guard" and not cells.is_empty():
+		var w: Vector3 = world.call("cell_to_world", cells[0])
+		_disc(w, Catalog.GUARD_RADIUS * CELL_M, Color(T.ACCENT, 0.10))
+		_ring(w, Catalog.GUARD_RADIUS * CELL_M, Color(T.ACCENT, 0.85))
+	_draw_soldiers(sq, T.ACCENT)
+
+
+func _draw_soldiers(sq: Dictionary, col: Color) -> void:
+	for so in sq.get("soldiers", []):
+		if so is Dictionary and so.has("pos"):
+			var p: Vector3 = so.pos
+			_ring(p + Vector3(0, 0.05, 0), 0.75, col, 16)
+			# HP tick under the ring: Flare when hurt, so a wounded soldier stands out.
+			if float(so.get("hp", 100.0)) < 50.0:
+				_ring(p + Vector3(0, 0.05, 0), 0.5, T.DANGER, 12)
+
+
+## Small chevrons along a wall section that point at the walkway: "soldiers stand here".
+func _walkway_ticks(cells: Array) -> void:
+	if cells.is_empty():
+		return
+	_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+	_mesh.surface_set_color(Color(T.ON_ACCENT, 0.85))
+	for c in cells:
+		var w: Vector3 = world.call("cell_to_world", c)
+		w.y += 0.2
+		for v in [w + Vector3(0, 0, -0.32), w + Vector3(0.28, 0, 0.16), w + Vector3(-0.28, 0, 0.16)]:
+			_mesh.surface_add_vertex(v)
+	_mesh.surface_end()
+
+
+func _disc(centre: Vector3, radius: float, col: Color) -> void:
+	_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+	_mesh.surface_set_color(col)
+	var c := centre + Vector3(0, 0.13, 0)
+	for i in 48:
+		var a0 := TAU * i / 48.0
+		var a1 := TAU * (i + 1) / 48.0
+		_mesh.surface_add_vertex(c)
+		_mesh.surface_add_vertex(c + Vector3(cos(a0) * radius, 0, sin(a0) * radius))
+		_mesh.surface_add_vertex(c + Vector3(cos(a1) * radius, 0, sin(a1) * radius))
+	_mesh.surface_end()
 
 
 static func _hq_cells(at: Vector2i) -> Array:
@@ -653,9 +915,9 @@ func _draw_arc(arc: Dictionary, valid: bool) -> void:
 	var c := Vector3(o.x, y, o.z)
 	_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
 	for i in steps:
-		_mesh.surface_set_color(Color(col, 0.16))
+		_mesh.surface_set_color(Color(col, 0.24))
 		_mesh.surface_add_vertex(c)
-		_mesh.surface_set_color(Color(col, 0.05))
+		_mesh.surface_set_color(Color(col, 0.10))
 		_mesh.surface_add_vertex(pts[i])
 		_mesh.surface_add_vertex(pts[i + 1])
 	_mesh.surface_end()
@@ -668,11 +930,11 @@ func _draw_arc(arc: Dictionary, valid: bool) -> void:
 	_mesh.surface_end()
 
 
-func _ring(centre: Vector3, radius: float, col: Color) -> void:
+func _ring(centre: Vector3, radius: float, col: Color, segments := 48) -> void:
 	_mesh.surface_begin(Mesh.PRIMITIVE_LINE_STRIP)
 	_mesh.surface_set_color(col)
-	for i in 49:
-		var a := TAU * i / 48.0
+	for i in segments + 1:
+		var a := TAU * i / float(segments)
 		_mesh.surface_add_vertex(centre + Vector3(cos(a) * radius, 0.15, sin(a) * radius))
 	_mesh.surface_end()
 

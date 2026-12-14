@@ -18,6 +18,8 @@ const KEYS := {
 	"build_slot_5": [KEY_5],
 	"build_category_next": [KEY_TAB],
 	"toggle_base_panel": [KEY_B],
+	"toggle_research_panel": [KEY_T],
+	"toggle_command_panel": [KEY_C],
 	"tool_demolish": [KEY_X],
 	"place_rotate": [KEY_R],
 	"cancel": [KEY_ESCAPE],

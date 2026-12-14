@@ -39,6 +39,7 @@ var _hover_id := ""
 var _later: Label
 var _state := {}
 var _chip_width := 250
+var _max_rows := 1
 
 
 ## One branch column: cards placed on a lane/row grid, prerequisite lines drawn behind them.
@@ -264,6 +265,18 @@ func _rebuild_if_needed() -> void:
 		c.queue_free()
 	_cards.clear()
 	_branch_boxes.clear()
+	# Every column may use as many rows as the tallest prerequisite chain (construction: T2..T7),
+	# so childless root nodes fill holes instead of widening their column (step 3d added a third
+	# child to MG drill; four economy lanes plus three defence lanes no longer fit 1920 px).
+	_max_rows = 1
+	for b in Catalog.BRANCHES:
+		var bn: Array = []
+		for n in _tree:
+			if str(n.get("branch", "")) == b[0]:
+				bn.append(n)
+		var d := _depths(bn)
+		for id in d:
+			_max_rows = maxi(_max_rows, int(d[id]) + 1)
 	for b in Catalog.BRANCHES:
 		var nodes: Array = []
 		for n in _tree:
@@ -289,8 +302,18 @@ func _build_branch(b: Array, nodes: Array) -> Control:
 	head.add_child(UIKit.label(b[1], "HudStrong", T.TEXT_MUTED))
 	col.add_child(head)
 	# Grid placement: row = depth (longest prerequisite chain inside the branch), lane =
-	# the parent's lane when free, else the next free lane to the right.
+	# the parent's lane when free, else the next free lane to the right. Leaf roots (no
+	# prerequisite and nothing that needs them in this branch) are placed last, into the first
+	# free slot that no prerequisite line runs through.
 	nodes = _order_for_layout(nodes)
+	var in_branch := {}
+	var has_child := {}
+	for n in nodes:
+		in_branch[str(n.get("id", ""))] = true
+	for n in nodes:
+		for r in n.get("requires", []):
+			has_child[str(r)] = true
+	var leaves: Array = []
 	var depth := {}
 	var lane := {}
 	var taken := {}
@@ -298,6 +321,13 @@ func _build_branch(b: Array, nodes: Array) -> Control:
 	var rows := 1
 	for n in nodes:
 		var id := str(n.get("id", ""))
+		var root := true
+		for r in n.get("requires", []):
+			if in_branch.has(str(r)):
+				root = false
+		if root and not has_child.has(id) and nodes.size() > 1:
+			leaves.append(n)
+			continue
 		var d := 0
 		var parent_lane := 0
 		for r in n.get("requires", []):
@@ -313,6 +343,34 @@ func _build_branch(b: Array, nodes: Array) -> Control:
 		lane[id] = l
 		lanes = maxi(lanes, l + 1)
 		rows = maxi(rows, d + 1)
+	# Slots a prerequisite line runs through: the parent's lane between parent and child row.
+	var crossed := {}
+	for n in nodes:
+		var id := str(n.get("id", ""))
+		if not depth.has(id):
+			continue
+		for r in n.get("requires", []):
+			if depth.has(str(r)):
+				for row in range(int(depth[r]) + 1, int(depth[id])):
+					crossed[Vector2i(int(lane[r]), row)] = true
+	for n in leaves:
+		var id := str(n.get("id", ""))
+		var spot := Vector2i(-1, -1)
+		for row in maxi(rows, _max_rows):
+			for l in lanes:
+				var c := Vector2i(l, row)
+				if not taken.has(c) and not crossed.has(c):
+					spot = c
+					break
+			if spot.x >= 0:
+				break
+		if spot.x < 0:
+			spot = Vector2i(lanes, 0)
+		taken[spot] = true
+		depth[id] = spot.y
+		lane[id] = spot.x
+		lanes = maxi(lanes, spot.x + 1)
+		rows = maxi(rows, spot.y + 1)
 	var area := Branch.new()
 	area.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	area.custom_minimum_size = Vector2(lanes * CARD.x + (lanes - 1) * LANE_GAP, rows * CARD.y + (rows - 1) * ROW_GAP)
@@ -320,7 +378,11 @@ func _build_branch(b: Array, nodes: Array) -> Control:
 	for n in nodes:
 		var id := str(n.get("id", ""))
 		var pos := Vector2(int(lane[id]) * (CARD.x + LANE_GAP), int(depth[id]) * (CARD.y + ROW_GAP))
-		var card := _build_card(n)
+		var ext: Array = []
+		for r in n.get("requires", []):
+			if not in_branch.has(str(r)):
+				ext.append(str(r))
+		var card := _build_card(n, ext)
 		card.position = pos
 		card.size = CARD
 		area.add_child(card)
@@ -333,6 +395,18 @@ func _build_branch(b: Array, nodes: Array) -> Control:
 	col.add_child(area)
 	_branch_boxes[b[0]] = area
 	return col
+
+
+## Longest in-branch prerequisite chain per node (row index), for the shared row budget.
+static func _depths(nodes: Array) -> Dictionary:
+	var depth := {}
+	for n in nodes:
+		var d := 0
+		for r in n.get("requires", []):
+			if depth.has(str(r)):
+				d = maxi(d, int(depth[str(r)]) + 1)
+		depth[str(n.get("id", ""))] = d
+	return depth
 
 
 ## Tree order, except that the prerequisites of a node with two of them (irrigation: self-
@@ -368,7 +442,7 @@ static func _order_for_layout(nodes: Array) -> Array:
 	return out
 
 
-func _build_card(n: Dictionary) -> Button:
+func _build_card(n: Dictionary, ext: Array = []) -> Button:
 	var id := str(n.get("id", ""))
 	var b := Button.new()
 	b.toggle_mode = false
@@ -411,6 +485,15 @@ func _build_card(n: Dictionary) -> Button:
 	name.max_lines_visible = 2
 	name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top.add_child(name)
+	# A prerequisite from another branch (step 3d: CIWS needs T6 walls): a small chip, since no
+	# line can reach across the columns.
+	for r in ext:
+		var rt := _tier_of(str(r))
+		var chip: Control = _tier_chip(rt) if rt > 0 else UIKit.icon(Catalog.research_icon(str(r)), 14, T.TEXT_MUTED)
+		chip.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+		chip.mouse_filter = Control.MOUSE_FILTER_PASS
+		chip.tooltip_text = tr("RESEARCH_ALSO_NEEDS").format({"name": tr(Catalog.research_name_key(str(r)))})
+		top.add_child(chip)
 	var lock := UIKit.icon("lock", 14, T.TEXT_MUTED)
 	lock.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	top.add_child(lock)
@@ -816,6 +899,8 @@ func _refresh_detail() -> void:
 			unl.append(tr(Catalog.tier_name_key(_tier_of(us))))
 		elif Catalog.KINDS.has(us):
 			unl.append(tr(Catalog.name_key(us)))
+		elif Catalog.REQUISITIONS.has(us):
+			unl.append(tr(Catalog.REQUISITIONS[us][0]))  # a requisition (sniper_team), not a build kind
 	if id == "hq_bunker" and unl.is_empty():
 		unl.append(tr("RESEARCH_UNLOCKS_HQ"))  # not a build kind: the command post upgrade
 	var f2 := PackedStringArray()

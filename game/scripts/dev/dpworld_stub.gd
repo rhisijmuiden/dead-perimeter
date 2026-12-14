@@ -26,15 +26,21 @@ signal researcher_promoted(name: String, skill: int)
 signal hq_completed()
 signal supply_inbound(eta_seconds: float)
 signal supply_delivered(food: float, ammo: int, fuel: float)
+# Step 3d (squads on the walls, requisitions, automatic turrets, CIWS).
+signal requisition_inbound(id: String, eta_s: float)
+signal squad_arrived(squad_id: int)
+signal soldier_lost(squad_id: int, name: String)
+signal turret_alert(cell: Vector2i)
+signal squad_promoted(squad_id: int, experience: int)
 
 const MAP := Vector2i(256, 256)
 const CELL := 2.0
 const COSTS := {"wall": 5, "gate": 20, "mg_nest": 80, "generator": 60, "pole": 4,
 	"field": 15, "farmhouse": 60, "hand_pump": 20, "water_pump": 50, "warehouse": 80,
-	"water_tower": 60, "tent": 25, "windmill": 70, "battery": 60, "research_tent": 40, "barracks": 120}
+	"water_tower": 60, "tent": 25, "windmill": 70, "battery": 60, "research_tent": 40, "barracks": 120, "ciws": 250}
 const MAX_HP := {"wall": 100.0, "gate": 150.0, "mg_nest": 200.0, "generator": 120.0, "pole": 40.0, "command_post": 1500.0,
 	"field": 60.0, "farmhouse": 200.0, "hand_pump": 80.0, "water_pump": 120.0, "warehouse": 300.0,
-	"water_tower": 200.0, "tent": 80.0, "windmill": 120.0, "battery": 100.0, "research_tent": 100.0, "barracks": 400.0}
+	"water_tower": 200.0, "tent": 80.0, "windmill": 120.0, "battery": 100.0, "research_tent": 100.0, "barracks": 400.0, "ciws": 400.0}
 ## Step 3a footprints (unrotated w x h). Rotation quarter = rotation / 2; odd quarters swap w and h.
 ## The anchor cell passed to place/can_place is the top-left of the rotated footprint.
 const SIZES := {"field": Vector2i(3, 3), "farmhouse": Vector2i(2, 2), "warehouse": Vector2i(3, 2),
@@ -62,6 +68,9 @@ const TREE := [
 	["searchlight_optics", "defence", 25, 3, ["mg_drill"], []],
 	["fast_traverse", "defence", 30, 3, ["mg_drill"], []],
 	["barracks", "defence", 25, 3, [], ["barracks"]],
+	["sniper_training", "defence", 25, 3, ["mg_drill"], ["sniper_team"]],
+	["auto_turret", "defence", 40, 4, ["fast_traverse"], []],
+	["ciws", "defence", 90, 6, ["auto_turret", "wall_t6"], ["ciws"]],
 	["groundwater_pumps", "economy", 15, 2, [], ["water_pump"]],
 	["battery_banks", "economy", 20, 3, [], ["battery"]],
 	["self_sufficiency", "economy", 30, 4, [], ["field", "farmhouse"]],
@@ -142,6 +151,22 @@ var _supply_done_day := 0
 var _supply_warned_day := 0
 var _flight := -1.0                    # real seconds into the 3 x 20 s show flight, -1 none
 var _flight_delivered := false
+# Step 3d state.
+const REQUISITIONS := {"rifle_squad": {"cost": 40, "soldiers": 4, "requires": ""},
+		"sniper_team": {"cost": 60, "soldiers": 2, "requires": "sniper_training"}}
+const TROOP_LEG_S := 20.0        # inbound / on the ground / outbound, like the supply flight
+const REQ_QUEUE_MAX := 4
+const TURRET_UPGRADE_COST := 60
+const XP_KILLS := [0, 25, 75, 150]
+var _squads: Array = []          # [{id, kind, name, soldiers: [{name, hp, state, pos}], order, order_cells, order_from, experience, kills}]
+var _next_squad_id := 1
+var _squad_numbers := {}         # kind -> last number handed out
+var _req_queue: Array[String] = []   # first entry is in the air while _troop_t >= 0
+var _troop_t := -1.0
+var _troop_landed := false
+var _soldier_root: Node3D
+var _ciws_fire := 0.0
+var _alert_cooldown := {}        # cell -> seconds until the next turret_alert
 
 var _sun: DirectionalLight3D
 var _env: Environment
@@ -203,6 +228,7 @@ func new_game(seed: int) -> void:
 	_supply_warned_day = 0
 	_flight = -1.0
 	_flight_delivered = false
+	_reset_3d()
 	_food = 40.0
 	_water = 40.0
 	_morale = 70.0
@@ -277,8 +303,26 @@ func get_cell_info(cell: Vector2i) -> Dictionary:
 		"windmill": out.production = 8.0 * pow(_wind, 1.5)
 		"tent": out.housing = 4
 		"barracks": out.housing = 8
+		"mg_nest":
+			out.automatic = bool(s.get("automatic", false))
+			if out.automatic:
+				out.mode = str(s.get("mode", "auto"))
+				out.alerted = float(_alert_cooldown.get(cell, 0.0)) > 28.0
+				out.jobs = 0
+				out.jobs_filled = 0
+			if out.on_wall:
+				_wall_keys(out, int(s.get("tier", 1)))
+		"ciws":
+			out.mode = str(s.get("mode", "auto"))
+			out.heat = float(s.get("heat", 0.0))
+			out.spin = float(s.get("spin", 0.0))
+			out.automatic = true
+			out.overheated = out.heat >= 0.99
+			if out.on_wall:
+				_wall_keys(out, int(s.get("tier", 6)))
 		"wall":
 			out.tier = int(s.get("tier", 1))
+			_wall_keys(out, int(out.tier))
 			var up := _upgrade_entry(anchor)
 			out.upgrading = not up.is_empty()
 			out.upgrade_progress = float(up.get("progress", 0.0))
@@ -386,6 +430,9 @@ func can_place(kind: String, cell: Vector2i, rotation: int) -> Dictionary:
 	if kind == "gate":
 		if info.structure != "wall":
 			reason = "ERR_GATE_NEEDS_WALL"
+	elif kind == "ciws" and info.structure == "wall":
+		if int(info.get("tier", 1)) < 6:
+			reason = "ERR_WALL_TOO_LOW"  # a CIWS goes on tier 6/7 walls or on open ground
 	elif not info.buildable:
 		reason = "ERR_NOT_BUILDABLE"
 	elif info.structure != "" and not (kind == "mg_nest" and info.structure == "wall"):
@@ -399,14 +446,18 @@ func place(kind: String, cell: Vector2i, rotation: int) -> bool:
 	var r := can_place(kind, cell, rotation)
 	if not r.valid:
 		return false
-	var on_wall: bool = kind == "mg_nest" and get_cell_info(cell).structure == "wall"
+	var under := get_cell_info(cell)
+	var on_wall: bool = kind in ["mg_nest", "ciws"] and under.structure == "wall"
+	var wall_tier := int(under.get("tier", 1))
 	if kind == "gate" or on_wall:
 		_remove_structure(cell)
-	_add_structure(kind, cell, rotation)
+	_add_structure(kind, cell, rotation, wall_tier if on_wall else 1)
 	_assign_jobs()
 	if on_wall:
 		_structures[cell].on_wall = true
-		_structures[cell].max_hp += float(MAX_HP.get("wall", 200.0))
+		_structures[cell].max_hp += WALL_HP[clampi(wall_tier, 1, 7)]
+		_structures[cell].hp += float(under.get("hp", 0.0))
+		(_structures[cell].node as Node3D).position.y += 0.9 + 0.25 * wall_tier
 	_materials -= int(r.cost)
 	_recompute_power()
 	return true
@@ -418,12 +469,13 @@ func demolish(cell: Vector2i) -> bool:
 		return false
 	var kind: String = _structures[cell].kind
 	var on_wall: bool = _structures[cell].get("on_wall", false)
+	var tier_under := int(_structures[cell].get("tier", 1))
 	var paid: int = WALL_COST[int(_structures[cell].get("tier", 1))] if kind == "wall" else int(COSTS.get(kind, 0))
 	_materials += int(paid * 0.5)
 	_drop_upgrade(cell, false)
 	_remove_structure(cell)
 	if on_wall:
-		_add_structure("wall", cell, 0)  # the wall under a wall-mounted MG stays
+		_add_structure("wall", cell, 0, tier_under)  # the wall under a wall-mounted MG / CIWS stays
 	_recompute_power()
 	_assign_jobs()
 	return true
@@ -483,9 +535,27 @@ func get_power_links() -> Array:
 
 func get_mg_arc(cell: Vector2i) -> Dictionary:
 	var rot: int = _structures.get(cell, {}).get("rot", 0)
-	if _structures.get(cell, {}).get("kind", "") != "mg_nest":
+	var kind := str(_structures.get(cell, {}).get("kind", ""))
+	if kind == "ciws":
+		return _ciws_arc(cell, bool(_structures[cell].get("on_wall", false)))
+	if kind != "mg_nest":
 		return {}
 	return get_mg_arc_preview(cell, rot)
+
+
+## Step 3d (stub reading, see the UI report's contract gaps): CIWS arc. Tower 360°, wall 240°
+## centred outward (away from the command post), range 60 m.
+func _ciws_arc(cell: Vector2i, on_wall: bool) -> Dictionary:
+	var out := cell_to_world(cell) - cell_to_world(_cp)
+	var yaw := atan2(-out.x, -out.z)  # yaw convention: direction = (-sin, 0, -cos)
+	return {"origin": cell_to_world(cell) + Vector3(0, 3.0, 0), "yaw_center": yaw,
+		"half_arc": deg_to_rad(120.0) if on_wall else PI, "range": 60.0}
+
+
+## Stub helper for the CIWS placement preview (not in the 3d contract; see contract gaps).
+func get_ciws_arc_preview(cell: Vector2i) -> Dictionary:
+	var info := get_cell_info(cell)
+	return _ciws_arc(cell, str(info.get("structure", "")) == "wall")
 
 
 func get_mg_arc_preview(cell: Vector2i, rotation: int) -> Dictionary:
@@ -515,8 +585,12 @@ func get_state() -> Dictionary:
 		sources.append({"kind": "mg_nest", "amount": 25.0 * minf(1.0, _mg_heat)})
 	if not _is_night:
 		sources.append({"kind": "construction", "amount": 6.0})
-	if _flight >= 0.0:
+	if _flight >= 0.0 or _troop_t >= 0.0:
 		sources.append({"kind": "helicopter", "amount": 40.0})
+	if _is_night and _squads_on_duty() > 0 and not _zombies.is_empty():
+		sources.append({"kind": "rifles", "amount": 4.0 * _squads_on_duty()})
+	if _ciws_fire > 0.2:
+		sources.append({"kind": "ciws", "amount": 45.0})
 	var demand := _demand()
 	var night := _day
 	var horde := maxi(8, roundi((10.0 + 1.2 * _noise) * (1.0 + 0.35 * (night - 1))))
@@ -581,6 +655,12 @@ func get_state() -> Dictionary:
 		"bodies": mini(600, _killed),
 		"housing": {"post": 8 if _hq_stage == 2 else 4, "tents": 4 * _cells_of("tent").size(),
 				"barracks": 8 * _cells_of("barracks").size()},
+		# Step 3d.
+		"soldiers": _soldier_count(),
+		"free_beds": _free_beds(),
+		"squads": _squads.size(),
+		"requisition_queue": PackedStringArray(_req_queue),
+		"troop_flight": _troop_state(),
 	}
 
 
@@ -636,6 +716,7 @@ func _process(delta: float) -> void:
 	_tick_upgrades(hours)
 	_tick_hq(hours)
 	_tick_supply(prev, m, dt)
+	_tick_3d(dt)
 	if not _cells_of("generator").is_empty() and _fuel > 0.0:
 		_fuel = maxf(0.0, _fuel - 4.0 * hours)
 		if _fuel == 0.0 and not _fuel_warned:
@@ -912,6 +993,10 @@ func _add_structure(kind: String, cell: Vector2i, rot: int, tier := 1) -> void:
 		"hand_pump", "water_pump":
 			size = Vector3(0.8, 1.2, 0.8)
 			col = Color("#4f6f80")
+		"ciws":
+			size = Vector3(1.6, 1.6, 1.6)
+			col = Color("#c9ccc8")
+			y = 0.8
 	var n := _box_node(size, col)
 	n.position = cell_to_world(cell) + Vector3(0, y, 0)
 	_structure_root.add_child(n)
@@ -948,6 +1033,10 @@ func _add_structure(kind: String, cell: Vector2i, rot: int, tier := 1) -> void:
 	var hp: float = WALL_HP[clampi(tier, 1, 7)] if kind == "wall" else float(MAX_HP.get(kind, 100.0))
 	_structures[cell] = {"kind": kind, "hp": hp * _rng.randf_range(0.6, 1.0), "max_hp": hp,
 			"rot": rot, "open": false, "powered": false, "node": n, "tier": tier}
+	if kind == "ciws":
+		_structures[cell].mode = "auto"
+		_structures[cell].heat = 0.0
+		_structures[cell].spin = 0.0
 
 
 func _remove_structure(cell: Vector2i) -> void:
@@ -963,7 +1052,7 @@ func _remove_structure(cell: Vector2i) -> void:
 func _recompute_power() -> void:
 	var on := not _cells_of("generator").is_empty() and _fuel > 0.0
 	for c in _structures:
-		_structures[c].powered = on and _structures[c].kind in ["mg_nest", "gate", "pole", "generator", "barracks"]
+		_structures[c].powered = on and _structures[c].kind in ["mg_nest", "gate", "pole", "generator", "barracks", "ciws"]
 
 
 func _cells_of(kind: String) -> Array[Vector2i]:
@@ -1116,6 +1205,8 @@ func _assign_jobs() -> void:
 			var kind: String = "command_post" if not _structures.has(a) else _structures[a].kind
 			if JOB_CATEGORY.get(kind, "") != cat:
 				continue
+			if kind == "mg_nest" and bool(_structures[a].get("automatic", false)):
+				continue  # step 3d: automatic turrets need no gunner
 			for i in (4 if kind == "command_post" else int(JOBS[kind])):
 				if free.is_empty():
 					return
@@ -1582,6 +1673,11 @@ func debug_emit(sig: String, a: Variant = null, b: Variant = null, c: Variant = 
 		"hq_completed": hq_completed.emit()
 		"supply_inbound": supply_inbound.emit(float(a))
 		"supply_delivered": supply_delivered.emit(float(a), int(b), float(c))
+		"requisition_inbound": requisition_inbound.emit(str(a), float(b))
+		"squad_arrived": squad_arrived.emit(int(a))
+		"soldier_lost": soldier_lost.emit(int(a), str(b))
+		"turret_alert": turret_alert.emit(Vector2i(a))
+		"squad_promoted": squad_promoted.emit(int(a), int(b))
 
 
 func debug_set_skill(index: int, skill: int, hours := 0.0) -> void:
@@ -1766,3 +1862,390 @@ func debug_hq(stage: int, progress := 0.0) -> void:
 ## Dev helper: set the clock (minutes since midnight), e.g. 9:29 to watch a delivery.
 func debug_set_minutes(m: float) -> void:
 	_minutes = m
+
+
+# --- Step 3d: requisitions, squads, automatic turrets, CIWS (fake) ---------------
+
+func _reset_3d() -> void:
+	_squads.clear()
+	_next_squad_id = 1
+	_squad_numbers.clear()
+	_req_queue.clear()
+	_troop_t = -1.0
+	_troop_landed = false
+	_ciws_fire = 0.0
+	_alert_cooldown.clear()
+	if _soldier_root == null:
+		_soldier_root = Node3D.new()
+		_soldier_root.name = "Soldiers"
+		add_child(_soldier_root)
+	for c in _soldier_root.get_children():
+		c.queue_free()
+
+
+## Wall keys a wall cell (or a wall-mounted MG / CIWS) reports: tier, solid, walkway.
+func _wall_keys(out: Dictionary, tier: int) -> void:
+	out.tier = tier
+	out.solid = WALL_SOLID[clampi(tier, 1, 7)]
+	out.walkway = tier in [4, 6, 7]
+
+
+func _soldier_count() -> int:
+	var n := 0
+	for sq in _squads:
+		n += (sq.soldiers as Array).size()
+	return n
+
+
+func _squads_on_duty() -> int:
+	var n := 0
+	for sq in _squads:
+		if str(sq.order) != "return":
+			n += 1
+	return n
+
+
+## Beds free for soldiers: every soldier (also those still in the queue) takes one bed.
+func _free_beds() -> int:
+	var queued := 0
+	for id in _req_queue:
+		queued += int(REQUISITIONS[id].soldiers)
+	return _housing() - _survivors.size() - _soldier_count() - queued
+
+
+func get_requisitions() -> Array:
+	var out := []
+	for id in REQUISITIONS:
+		var r: Dictionary = REQUISITIONS[id]
+		var reason := ""
+		if _game_over:
+			reason = "ERR_GAME_OVER"
+		elif r.requires != "" and not _done.has(r.requires):
+			reason = "ERR_NOT_RESEARCHED"
+		elif _req_queue.size() >= REQ_QUEUE_MAX:
+			reason = "ERR_QUEUE_FULL"
+		elif _free_beds() < int(r.soldiers):
+			reason = "ERR_NO_BEDS"
+		elif _cpts < float(r.cost):
+			reason = "ERR_NO_CP"
+		var e := {"id": id, "cost": r.cost, "soldiers": r.soldiers, "beds": r.soldiers,
+			"available": reason == "", "reason": reason}
+		if reason == "ERR_NOT_RESEARCHED":
+			e.requires = r.requires
+		out.append(e)
+	return out
+
+
+func requisition(id: String) -> bool:
+	for r in get_requisitions():
+		if r.id == id:
+			if not r.available:
+				return false
+			_cpts -= float(r.cost)
+			_req_queue.append(id)
+			if _troop_t < 0.0:
+				_start_troop_flight()
+			return true
+	return false
+
+
+func _start_troop_flight() -> void:
+	if _req_queue.is_empty():
+		return
+	_troop_t = 0.0
+	_troop_landed = false
+	requisition_inbound.emit(_req_queue[0], TROOP_LEG_S)
+
+
+## Like get_state.supply: phase idle / inbound / landed / outbound, plus the order in the air.
+func _troop_state() -> Dictionary:
+	var phase := "idle"
+	if _troop_t >= 0.0:
+		phase = "inbound" if _troop_t < TROOP_LEG_S else ("landed" if _troop_t < 2.0 * TROOP_LEG_S else "outbound")
+	return {"phase": phase, "inbound": _troop_t >= 0.0, "id": _req_queue[0] if (_troop_t >= 0.0 and not _troop_landed and not _req_queue.is_empty()) else "",
+		"eta_s": maxf(0.0, TROOP_LEG_S - _troop_t) if (_troop_t >= 0.0 and not _troop_landed) else 0.0,
+		"landing": cell_to_world(_cp + Vector2i(6, -2)), "landing_yaw": 0.0}
+
+
+func get_squads() -> Array:
+	var out := []
+	for sq in _squads:
+		var d: Dictionary = sq.duplicate(true)
+		var cells := PackedVector2Array()
+		for c in sq.order_cells:
+			cells.append(Vector2(c))
+		d.order_cells = cells
+		d.erase("order_from")
+		out.append(d)
+	return out
+
+
+## Contract: {valid, reason, cells (the snapped line), walkway (the cells that count)}.
+func preview_squad_order(id: int, order: String, from := Vector2i(), to := Vector2i()) -> Dictionary:
+	var out := {"valid": false, "reason": "", "cells": PackedVector2Array(), "walkway": PackedVector2Array()}
+	if _game_over:
+		out.reason = "ERR_GAME_OVER"
+	elif _squad(id).is_empty():
+		out.reason = "ERR_UNKNOWN_SQUAD"
+	elif not (order in ["man_wall", "guard", "return"]):
+		out.reason = "ERR_UNKNOWN_ORDER"
+	elif order != "return" and not _in_map(from):
+		out.reason = "ERR_OFF_MAP"
+	elif order == "man_wall":
+		for c in _line(from, to):
+			if not _in_map(c):
+				break
+			out.cells.append(Vector2(c))
+			var info := get_cell_info(c)
+			var k := str(info.structure)
+			if (k == "wall" and bool(info.get("walkway", false))) or (k == "mg_nest" and bool(info.get("on_wall", false))):
+				out.walkway.append(Vector2(c))
+		if out.walkway.is_empty():
+			out.reason = "ERR_NO_WALKWAY"
+	elif order == "guard":
+		out.cells.append(Vector2(from))
+		var any := false
+		for dy in range(-4, 5):
+			for dx in range(-4, 5):
+				var info := get_cell_info(from + Vector2i(dx, dy))
+				if info.buildable and str(info.structure) == "":
+					any = true
+		if not any:
+			out.reason = "ERR_NO_GROUND"
+	out.valid = out.reason == ""
+	return out
+
+
+func _in_map(c: Vector2i) -> bool:
+	return c.x >= 0 and c.y >= 0 and c.x < MAP.x and c.y < MAP.y
+
+
+func order_squad(id: int, order: String, from := Vector2i(), to := Vector2i()) -> bool:
+	var sq := _squad(id)
+	var pv := preview_squad_order(id, order, from, to)
+	if not pv.valid:
+		return false
+	match order:
+		"man_wall":
+			var cells: Array[Vector2i] = []
+			for v in pv.walkway:
+				cells.append(Vector2i(v))
+			sq.order_cells = cells
+		"guard":
+			sq.order_cells = [from]
+		"return":
+			sq.order_cells = []
+	sq.order = order
+	sq.order_from = from
+	for s in sq.soldiers:
+		s.state = "moving"
+	return true
+
+
+func _squad(id: int) -> Dictionary:
+	for sq in _squads:
+		if int(sq.id) == id:
+			return sq
+	return {}
+
+
+func _add_squad(kind: String) -> Dictionary:
+	var n := int(_squad_numbers.get(kind, 0)) + 1
+	_squad_numbers[kind] = n
+	var soldiers := []
+	for i in int(REQUISITIONS[kind].soldiers):
+		soldiers.append({"name": "%s %s" % [FIRST[_rng.randi() % FIRST.size()], LAST[_rng.randi() % LAST.size()]],
+			"hp": 100.0, "state": "reserve", "on_wall": false, "pos": cell_to_world(_cp) + Vector3(2 + i, 0, 6)})
+	var sq := {"id": _next_squad_id, "kind": kind, "number": n,
+		"name": ("Rifle Squad %d" if kind == "rifle_squad" else "Sniper Team %d") % n,
+		"soldiers": soldiers, "order": "return", "order_cells": [], "order_from": Vector2i(-1, -1),
+		"experience": 0, "kills": 0}
+	_next_squad_id += 1
+	_squads.append(sq)
+	return sq
+
+
+func can_upgrade_turret(cell: Vector2i) -> Dictionary:
+	var s: Dictionary = _structures.get(cell, {})
+	var out := {"valid": false, "cost": TURRET_UPGRADE_COST, "reason": ""}
+	if _game_over:
+		out.reason = "ERR_GAME_OVER"
+	elif not _in_map(cell):
+		out.reason = "ERR_OFF_MAP"
+	elif str(s.get("kind", "")) != "mg_nest":
+		out.reason = "ERR_NOT_TURRET"
+	elif bool(s.get("automatic", false)):
+		out.reason = "ERR_ALREADY_AUTOMATIC"
+	elif not _done.has("auto_turret"):
+		out.reason = "ERR_NOT_RESEARCHED"
+		out.requires = "auto_turret"
+	elif _materials < TURRET_UPGRADE_COST:
+		out.reason = "ERR_NO_MATERIALS"
+	out.valid = out.reason == ""
+	return out
+
+
+func upgrade_turret(cell: Vector2i) -> bool:
+	var s: Dictionary = _structures.get(cell, {})
+	if not can_upgrade_turret(cell).valid:
+		return false
+	_materials -= TURRET_UPGRADE_COST
+	s.automatic = true
+	s.mode = "auto"
+	_assign_jobs()
+	return true
+
+
+func set_turret_mode(cell: Vector2i, mode: String) -> bool:
+	var s: Dictionary = _structures.get(cell, {})
+	var k := str(s.get("kind", ""))
+	if not (mode in ["auto", "horde_alert", "last_line", "hold"]):
+		return false
+	if k == "ciws" or (k == "mg_nest" and bool(s.get("automatic", false))):
+		s.mode = mode
+		_recompute_power()
+		return true
+	return false
+
+
+func _tick_3d(dt: float) -> void:
+	# Troop helicopter: 20 s in, 20 s on the ground (the squad steps off at touchdown), 20 s out.
+	if _troop_t >= 0.0:
+		_troop_t += dt
+		if not _troop_landed and _troop_t >= TROOP_LEG_S:
+			_troop_landed = true
+			var sq := _add_squad(_req_queue[0])
+			_req_queue.remove_at(0)
+			squad_arrived.emit(int(sq.id))
+		if _troop_t >= 3.0 * TROOP_LEG_S:
+			_troop_t = -1.0
+			_start_troop_flight()
+	# CIWS: spin up and heat while the dead are close at night (fake).
+	var near := _is_night and not _zombies.is_empty()
+	_ciws_fire = 0.0
+	for c in _cells_of("ciws"):
+		var s: Dictionary = _structures[c]
+		if bool(s.get("debug_hold", false)):
+			continue
+		var firing: bool = near and str(s.mode) != "hold" and bool(s.powered)
+		s.spin = clampf(float(s.spin) + (dt if firing else -dt * 0.5), 0.0, 1.0)
+		s.heat = clampf(float(s.heat) + (dt / 8.0 if firing and float(s.spin) >= 1.0 else -dt / 5.0), 0.0, 1.0)
+		if firing and float(s.spin) >= 1.0:
+			_ciws_fire = 1.0
+	# Automatic turrets: one alert per turret per 30 s when walkers show up.
+	for c in _alert_cooldown.keys():
+		_alert_cooldown[c] = float(_alert_cooldown[c]) - dt
+	if near:
+		for c in _cells_of("mg_nest"):
+			if bool(_structures[c].get("automatic", false)) and float(_alert_cooldown.get(c, 0.0)) <= 0.0:
+				_alert_cooldown[c] = 30.0
+				turret_alert.emit(c)
+	_update_soldiers(dt)
+
+
+func _update_soldiers(_dt: float) -> void:
+	if _soldier_root == null:
+		return
+	var t := Time.get_ticks_msec() / 1000.0
+	var want := _soldier_count()
+	while _soldier_root.get_child_count() < want:
+		var m := _box_node(Vector3(0.5, 1.7, 0.5), Color("#56603f"))
+		_soldier_root.add_child(m)
+	var i := 0
+	var barracks := _cells_of("barracks")
+	var home := cell_to_world(barracks[0] if not barracks.is_empty() else _cp + Vector2i(0, 3))
+	for sq in _squads:
+		var cells: Array = sq.order_cells
+		var n := (sq.soldiers as Array).size()
+		for j in n:
+			var s: Dictionary = sq.soldiers[j]
+			var pos: Vector3
+			var y := 0.85
+			match str(sq.order):
+				"man_wall":
+					# Spread over the section and walk a little back and forth (patrol).
+					var f := (float(j) + 0.5) / float(n) * float(cells.size())
+					f = clampf(f + 0.6 * sin(t * 0.5 + j), 0.0, float(cells.size()) - 0.01)
+					var c: Vector2i = cells[int(f)]
+					pos = cell_to_world(c)
+					y += 0.9 + 0.25 * int(_structures.get(c, {}).get("tier", 4))
+					s.state = "firing" if (_is_night and not _zombies.is_empty() and j % 2 == 0) else "patrol"
+					s.on_wall = true
+				"guard":
+					var a := TAU * float(j) / float(n)
+					pos = cell_to_world(sq.order_from) + Vector3(cos(a), 0, sin(a)) * 3.0
+					s.state = "firing" if (_is_night and not _zombies.is_empty()) else "guard"
+					s.on_wall = false
+				_:
+					pos = home + Vector3(j * 1.0 - n * 0.5, 0, 3.5)
+					s.state = "reserve"
+					s.on_wall = false
+			s.pos = pos
+			var node := _soldier_root.get_child(i) as Node3D
+			node.visible = true
+			node.position = pos + Vector3(0, y, 0)
+			i += 1
+	while i < _soldier_root.get_child_count():
+		(_soldier_root.get_child(i) as Node3D).visible = false
+		i += 1
+
+
+## Dev helpers (not in the contract), for screenshot demos.
+func debug_add_squad(kind: String, order := "return", from := Vector2i(-1, -1), to := Vector2i(-1, -1)) -> int:
+	var sq := _add_squad(kind)
+	if order != "return":
+		order_squad(int(sq.id), order, from, to)
+	_update_soldiers(0.0)
+	return int(sq.id)
+
+
+func debug_squad(id: int, experience: int, kills: int, hp: Array = []) -> void:
+	var sq := _squad(id)
+	if sq.is_empty():
+		return
+	var promoted := clampi(experience, 0, 3) > int(sq.experience)
+	sq.experience = clampi(experience, 0, 3)
+	sq.kills = kills
+	for i in mini(hp.size(), (sq.soldiers as Array).size()):
+		sq.soldiers[i].hp = float(hp[i])
+	if promoted:
+		squad_promoted.emit(id, int(sq.experience))
+
+
+func debug_lose_soldier(id: int, index := 0) -> void:
+	var sq := _squad(id)
+	if sq.is_empty() or index >= (sq.soldiers as Array).size():
+		return
+	var name := str(sq.soldiers[index].name)
+	(sq.soldiers as Array).remove_at(index)
+	soldier_lost.emit(id, name)
+	if (sq.soldiers as Array).is_empty():
+		_squads.erase(sq)
+
+
+func debug_turret(cell: Vector2i, heat: float, spin: float) -> void:
+	var s: Dictionary = _structures.get(cell, {})
+	if s.is_empty():
+		return
+	s.heat = heat
+	s.spin = spin
+	s.debug_hold = true
+
+
+func debug_place(kind: String, cell: Vector2i, rot := 0) -> bool:
+	_materials += int(COSTS.get(kind, 0))
+	for n in TREE:
+		if kind in n[5]:
+			debug_complete_research(n[0])
+	return place(kind, cell, rot)
+
+
+func debug_automatic(cell: Vector2i) -> bool:
+	debug_complete_research("auto_turret")
+	_materials += TURRET_UPGRADE_COST
+	return upgrade_turret(cell)
+
+
+func debug_wall_tier_line(from: Vector2i, to: Vector2i, tier: int) -> void:
+	for c in _line(from, to):
+		debug_set_wall_tier(c, tier)

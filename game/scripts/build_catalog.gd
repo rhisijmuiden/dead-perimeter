@@ -6,7 +6,7 @@ class_name BuildCatalog
 
 const CATEGORIES := [
 	# [id, name key, icon, tools in slot order]
-	["defence", "CAT_DEFENCE", "shield", ["wall", "gate", "mg_nest", "upgrade"]],
+	["defence", "CAT_DEFENCE", "shield", ["wall", "gate", "mg_nest", "upgrade", "ciws"]],
 	["power", "CAT_POWER", "power", ["generator", "pole", "windmill", "battery"]],
 	["food", "CAT_FOOD_WATER", "food", ["field", "farmhouse", "hand_pump", "water_pump", "water_tower"]],
 	["base", "CAT_BASE", "house", ["tent", "warehouse", "research_tent", "barracks"]],
@@ -30,11 +30,15 @@ const KINDS := {
 	"warehouse": ["STRUCT_WAREHOUSE", "warehouse", 80],
 	"research_tent": ["STRUCT_RESEARCH_TENT", "research_tent", 40],
 	"barracks": ["STRUCT_BARRACKS", "barracks", 120],
+	"ciws": ["STRUCT_CIWS", "ciws", 250],
 	# Not a structure: the wall upgrade tool (drag along a wall, step 3b).
 	"upgrade": ["TOOL_UPGRADE", "upgrade", 0],
 	"command_post": ["STRUCT_COMMAND_POST", "flag", 0],
 	# Not a build-bar kind: the command post upgrade (step 3c), placed from the post's selection.
 	"hq_bunker": ["STRUCT_HQ_BUNKER", "bunker", 300],
+	# Not build-bar kinds: squad order tools (step 3d), started from the command panel.
+	"man_wall": ["TOOL_MAN_WALL", "man_wall", 0],
+	"guard": ["TOOL_GUARD", "guard", 0],
 }
 
 ## Step 3c HQ bunker (command post upgrade): footprint, cost and build time (contract values;
@@ -57,6 +61,8 @@ const SIZES := {
 
 ## Tools that drag a line over the grid instead of placing one structure.
 const LINE_TOOLS := ["wall", "upgrade"]
+## Squad order tools (step 3d): not build tools, they order the selected squad.
+const SQUAD_TOOLS := ["man_wall", "guard"]
 
 ## Wall tiers (step 3b contract), index = tier: [name key, max HP, cost per cell, preview colour].
 ## The colours are the main body tones of the 3D tier meshes (src/godot/dp_walls.cpp: grey
@@ -89,7 +95,35 @@ const RESEARCH_ICONS := {
 	"fast_traverse": "rotate", "groundwater_pumps": "water_pump", "battery_banks": "battery",
 	"irrigation": "field", "large_storage": "warehouse",
 	"hq_bunker": "bunker", "barracks": "barracks", "self_sufficiency": "farmhouse",
+	"sniper_training": "sniper", "auto_turret": "auto_turret", "ciws": "ciws",
 }
+
+## Step 3d requisitions (High Command, paid in CP): id -> [name key, icon, CP cost, soldiers,
+## research node]. Live cost and availability come from DPWorld.get_requisitions().
+const REQUISITIONS := {
+	"rifle_squad": ["REQ_RIFLE_SQUAD", "squad", 40, 4, ""],
+	"sniper_team": ["REQ_SNIPER_TEAM", "sniper", 60, 2, "sniper_training"],
+}
+## Troop helicopter flight time at x1 (contract: ETA 20 s).
+const TROOP_ETA_S := 20
+## Squad experience levels (get_squads().experience 0..3).
+const EXPERIENCE := ["XP_GREEN", "XP_REGULAR", "XP_VETERAN", "XP_ELITE"]
+## Squad orders: order -> [label key, icon].
+const SQUAD_ORDERS := {
+	"man_wall": ["ORDER_MAN_WALL", "man_wall"],
+	"guard": ["ORDER_GUARD", "guard"],
+	"return": ["ORDER_RETURN", "return"],
+}
+## Turret modes for automatic MG towers and the CIWS (set_turret_mode), in button order.
+const TURRET_MODES := ["auto", "horde_alert", "last_line", "hold"]
+## MG tower → automatic turret (upgrade_turret): materials and power (contract values).
+const TURRET_UPGRADE_COST := 60
+const TURRET_POWER_KW := 1
+## Guard radius in cells (order "guard").
+const GUARD_RADIUS := 4
+## CIWS facts for the tile and selection (contract values).
+const CIWS_RANGE_M := 60.0
+const CIWS_POWER_KW := 8
 
 ## Researcher skill levels (get_survivors().skill): name key per level.
 const SKILLS := ["SKILL_NOVICE", "SKILL_SPECIALIST", "SKILL_EXPERT"]
@@ -179,3 +213,18 @@ static func research_icon(id: String) -> String:
 
 static func research_name_key(id: String) -> String:
 	return "RESEARCH_" + id.to_upper()
+
+
+## Localised squad name: get_squads().name is built by the core in English ("Rifle Squad 1"),
+## so the UI takes the trailing number and its own name for the kind.
+static func squad_name(sq: Dictionary) -> String:
+	var kind := str(sq.get("kind", ""))
+	var raw := str(sq.get("name", ""))
+	var num := str(sq.get("number", ""))
+	var parts := raw.split(" ")
+	if num == "" and not parts.is_empty() and parts[-1].is_valid_int():
+		num = parts[-1]
+	var key := "SQUAD_NAME_" + kind.to_upper()
+	if TranslationServer.translate(key) == key:
+		return raw
+	return String(TranslationServer.translate(key)).format({"n": num if num != "" else str(sq.get("id", ""))})
