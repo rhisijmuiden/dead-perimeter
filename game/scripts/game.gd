@@ -36,6 +36,7 @@ func _ready() -> void:
 	hud.speed_requested.connect(_set_speed)
 	if world.has_signal("game_over"):
 		world.connect("game_over", _on_game_over)
+	Settings.graphics_quality_changed.connect(func(_q: int) -> void: _apply_graphics())
 
 	pause_menu.resume_requested.connect(_close_pause_menu)
 	pause_menu.info_requested.connect(func() -> void: info_screen.open())
@@ -79,6 +80,7 @@ func _start(seed: int) -> void:
 	build.set_tool("")
 	build.select(Vector2i(-1, -1))
 	world.call("new_game", seed)
+	_apply_graphics()
 	# Step 3e: the New-game "Fog of war" toggle (default on).
 	if world.has_method("set_fog_of_war"):
 		world.call("set_fog_of_war", Settings.fog_of_war)
@@ -86,6 +88,12 @@ func _start(seed: int) -> void:
 	_speed = 1.0
 	world.call("set_time_scale", 1.0)
 	_focus_command_post()
+
+
+## Graphics preset from Settings (grass density, fog volume, SSAO/SSIL, shadows, AA).
+func _apply_graphics() -> void:
+	if world.has_method("set_graphics_quality"):
+		world.call("set_graphics_quality", Settings.graphics_quality)
 
 
 func _focus_command_post() -> void:

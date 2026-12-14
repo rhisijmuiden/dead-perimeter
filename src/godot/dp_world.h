@@ -30,6 +30,7 @@
 #include "core/game.h"
 #include <type_traits>
 #include "dp_fx.h"
+#include "dp_look.h"
 #include "dp_walls.h"
 
 namespace godot {
@@ -261,6 +262,9 @@ public:
 	Dictionary get_fx_stats() const;
 	void fx_explosion(const Vector3 &pos, double size);
 	bool debug_fx(const String &kind, const Vector3 &pos);
+	// Graphics preset 0 Low, 1 Medium, 2 High (default), 3 Ultra (dp_look.cpp; docs/ARCHITECTURE.md).
+	void set_graphics_quality(int quality);
+	int get_graphics_quality() const;
 
 protected:
 	static void _bind_methods();
@@ -360,7 +364,7 @@ private:
 	WorldEnvironment *world_env_ = nullptr;
 	Ref<Environment> env_;
 	MMBatch zombies_;
-	MMBatch tree_crowns_, tree_trunks_;
+	DPLook look_; // ground, grass, trees, water, night fog, graphics presets (dp_look.cpp)
 	// Walls: per tier (index 1..7) one batch for orthogonal half-links, one for diagonal half-links
 	// and one for the post/column at each cell centre; plus the upgrade scaffolds (by height).
 	static constexpr int WALL_TIER_COUNT = 7;
