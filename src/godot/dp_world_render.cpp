@@ -693,7 +693,13 @@ void DPWorld::build_materials() {
 	m_smoke_->set_transparency(BaseMaterial3D::TRANSPARENCY_ALPHA);
 	m_smoke_->set_texture(BaseMaterial3D::TEXTURE_ALBEDO, make_puff_texture());
 	m_smoke_->set_depth_draw_mode(BaseMaterial3D::DEPTH_DRAW_DISABLED);
-	m_smoke_->set_shading_mode(BaseMaterial3D::SHADING_MODE_UNSHADED);
+	// Lit (wrapped diffuse, no specular, no received shadows): black soot by day, dark blue-grey under
+	// the moon and bright where a lamp or searchlight hits it (albedo gain per time of day in
+	// update_lighting), instead of an unshaded black hole at night.
+	m_smoke_->set_shading_mode(BaseMaterial3D::SHADING_MODE_PER_PIXEL);
+	m_smoke_->set_diffuse_mode(BaseMaterial3D::DIFFUSE_LAMBERT_WRAP);
+	m_smoke_->set_specular_mode(BaseMaterial3D::SPECULAR_DISABLED);
+	m_smoke_->set_flag(BaseMaterial3D::FLAG_DONT_RECEIVE_SHADOWS, true);
 	m_smoke_->set_flag(BaseMaterial3D::FLAG_ALBEDO_FROM_VERTEX_COLOR, true);
 	m_smoke_->set_flag(BaseMaterial3D::FLAG_DISABLE_FOG, true); // fog lit it up grey; diesel soot stays black
 	m_smoke_->set_billboard_mode(BaseMaterial3D::BILLBOARD_PARTICLES);
@@ -1526,9 +1532,9 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 			ramp.instantiate();
 			ramp->set_color(0, Color(0.015f, 0.015f, 0.015f, 0.0f));
 			ramp->set_color(1, Color(0.05f, 0.05f, 0.05f, 0.0f));
-			ramp->add_point(0.06f, Color(0.012f, 0.012f, 0.012f, 0.96f));
-			ramp->add_point(0.4f, Color(0.025f, 0.025f, 0.025f, 0.82f));
-			ramp->add_point(0.75f, Color(0.04f, 0.04f, 0.04f, 0.45f));
+			ramp->add_point(0.06f, Color(0.012f, 0.012f, 0.012f, 0.88f));
+			ramp->add_point(0.4f, Color(0.025f, 0.025f, 0.025f, 0.62f));
+			ramp->add_point(0.75f, Color(0.04f, 0.04f, 0.04f, 0.3f));
 			smoke->set_color_ramp(ramp);
 			Ref<QuadMesh> quad;
 			quad.instantiate();
@@ -2331,6 +2337,14 @@ void DPWorld::update_lighting() {
 		m_soldier_->set_shader_parameter("night", 1.0f - f);
 	}
 	env_->set_fog_light_color(sky);
+	if (m_smoke_.is_valid()) {
+		// Soot scatters more than its day look: x5 albedo at night so the moon and lamps show it.
+		const float gain = 1.0f + 4.0f * (1.0f - f);
+		if (std::fabs(gain - smoke_gain_) > 0.02f) {
+			smoke_gain_ = gain;
+			m_smoke_->set_albedo(Color(gain, gain, gain).linear_to_srgb());
+		}
+	}
 	look_.update_lighting(game_, env_.ptr(), sun_, f, dusk);
 }
 

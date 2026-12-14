@@ -152,6 +152,7 @@ private:
 	int flush_instance_writes_ = 0, flush_buffer_uploads_ = 0; // stats
 	Vector3 sent_wind_ = Vector3(1e9f, 0, 0), sent_amb_ = Vector3(-1, -1, -1); // last values sent to the shaders
 	Vector3 last_wind_, last_amb_ = Vector3(1, 1, 1);
+	float sent_day_ = -1.0f; // last daylight sent to the puff shader (`night`)
 
 	Ring puffs_, sparks_, chunks_, casings_, decals_, fire_puffs_, fire_sparks_;
 	static constexpr int RING_COUNT = 7;

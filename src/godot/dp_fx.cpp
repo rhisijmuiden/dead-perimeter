@@ -87,15 +87,22 @@ const AABB FX_AABB(Vector3(-50, -50, -50), Vector3(dp::MAP_W *dp::CELL + 100, 20
 	"	return mix(c, vec3(1.0, 0.97, 0.86), smoothstep(0.82, 1.0, h));\n"                        \
 	"}\n"
 
+// Puffs are lit (custom light(): wrapped diffuse plus forward scattering), so smoke takes the moon,
+// lamps, searchlights and the fx lights in Forward+ and Compatibility alike. Everything that glows
+// (fireball, flash, flames, blood mist) goes through EMISSION and is unaffected by the lights.
+// ALBEDO and EMISSION are written premultiplied by alpha (lighting is linear in albedo), matching
+// blend_premul_alpha.
 const char *PUFF_SHADER = "shader_type spatial;\n"
-						  "render_mode unshaded, blend_premul_alpha, depth_draw_never, cull_disabled, shadows_disabled, skip_vertex_transform, fog_disabled;\n" FX_COMMON R"(
+						  "render_mode blend_premul_alpha, depth_draw_never, cull_disabled, shadows_disabled, skip_vertex_transform, fog_disabled, specular_disabled;\n" FX_COMMON R"(
 uniform sampler2D noise_tex : filter_linear_mipmap, repeat_enable;
+uniform float night = 0.0; // 0 day .. 1 night
 #ifdef SOFT_PARTICLES
 uniform sampler2D depth_tex : hint_depth_texture, filter_nearest;
 #endif
 varying vec4 v_a; // age01, type, seed, age (s)
 varying float v_env;
 varying vec4 v_col;
+varying vec2 v_rot; // billboard spin (cos, sin)
 
 void vertex() {
 	vec3 o = MODEL_MATRIX[3].xyz;
@@ -127,22 +134,33 @@ void vertex() {
 	v_a = vec4(f, float(ty), seed, age);
 	v_env = env;
 	v_col = COLOR;
+	v_rot = vec2(1.0, 0.0);
+	NORMAL = vec3(0.0, 0.0, 1.0);
 	if (!alive || sz <= 0.0) {
 		VERTEX = vec3(0.0);
 	} else if (ty == 5) {
 		// Shock ring: flat on the ground, expanding fast then slowing.
 		float r = sz * (0.15 + 0.85 * (1.0 - pow(1.0 - f, 3.0)));
 		VERTEX = (VIEW_MATRIX * vec4(o + vec3(VERTEX.x, 0.0, VERTEX.y) * (2.0 * r), 1.0)).xyz;
+		NORMAL = normalize(mat3(VIEW_MATRIX) * vec3(0.0, 1.0, 0.0));
 	} else {
 		vec2 q = VERTEX.xy;
 		if (ty == 6) {
 			q = (q + vec2(0.0, 0.42)) * vec2(1.0, 1.75); // flame: base at the particle, tall
 		} else {
 			float a = seed * 6.2832 + age * (fract(seed * 3.7) - 0.5) * 0.8;
-			q = mat2(vec2(cos(a), sin(a)), vec2(-sin(a), cos(a))) * q;
+			v_rot = vec2(cos(a), sin(a));
+			q = mat2(vec2(v_rot.x, v_rot.y), vec2(-v_rot.y, v_rot.x)) * q;
 		}
 		VERTEX = (VIEW_MATRIX * vec4(pos, 1.0)).xyz + vec3(q * sz, 0.0);
 	}
+}
+
+// View-space normal of a lumpy ball seen face on: the puff reads as a volume lit from one side.
+vec3 puff_normal(vec2 p, float n, float n2) {
+	vec2 q = mat2(vec2(v_rot.x, v_rot.y), vec2(-v_rot.y, v_rot.x)) * vec2(p.x, -p.y);
+	q += vec2(n - 0.5, n2 - 0.5) * 0.9;
+	return normalize(vec3(q * 0.85, 0.7));
 }
 
 void fragment() {
@@ -154,42 +172,66 @@ void fragment() {
 	float n = texture(noise_tex, nuv + vec2(0.0, age * 0.12)).r;
 	float n2 = texture(noise_tex, nuv * 2.3 - vec2(age * 0.07, 0.0)).g;
 	vec3 tint = v_col.rgb;
-	vec3 col = vec3(0.0);
+	vec3 alb = vec3(0.0); // lit part (premultiplied)
+	vec3 col = vec3(0.0); // emitted part (premultiplied)
 	float a = 0.0;
+	vec3 nv = vec3(0.0, 0.0, 1.0);
+	// Soot scatters more light than its daytime look suggests: at night the smoke must read
+	// dark blue-grey under the moon and catch the searchlights, never a black hole.
+	float smoke_gain = mix(0.8, 4.5, night);
+	// Dust is light brown: lit it would glare, so it is held a little below its tint.
+	float dust_gain = mix(0.62, 0.55, night);
 	if (ty == 0) {
-		// Fireball: hot white-yellow core -> orange -> dark, noisy edge; cools into black smoke.
+		// Fireball: a white-hot core only for the first ~0.1 s, yellow-orange to ~0.4 s, deep
+		// orange-red to ~1 s, then soot. Temperature falls with age (not with life), so big blasts
+		// never sit white.
+		float T = exp(-age * 1.5);
 		float m = smoothstep(0.0, 0.45, 1.0 - r * 1.05 + (n - 0.5) * 0.9 + (n2 - 0.5) * 0.35);
-		float cool = smoothstep(0.04, 0.5, f);
-		float heat = clamp((1.0 - cool) * (1.25 - r + (n2 - 0.5) * 0.9), 0.0, 1.0);
-		float sm = m * mix(0.35, 0.9, cool) * (1.0 - smoothstep(0.55, 1.0, f));
-		vec3 smoke = mix(vec3(0.008, 0.007, 0.006), vec3(0.03, 0.025, 0.02), n) * ambient;
-		col = smoke * sm + hot(heat) * heat * m * 5.0 * tint;
+		float core = clamp(1.15 - r * 1.1 + (n2 - 0.5) * 0.8, 0.0, 1.0);
+		float heat = clamp(T * (0.4 + 0.55 * core), 0.0, 1.0);
+		float cool = smoothstep(0.25, 0.8, 1.0 - T);
+		float sm = m * mix(0.3, 0.85, cool) * (1.0 - smoothstep(0.55, 1.0, f));
+		nv = puff_normal(p, n, n2);
+		alb = mix(vec3(0.012, 0.011, 0.01), vec3(0.03, 0.027, 0.024), n) * smoke_gain * sm;
+		// Energy drops with temperature, so the late orange phase stays below the glow threshold.
+		col = hot(heat) * heat * m * (0.6 + 3.4 * T * T) * tint;
 		a = sm * (1.0 - heat * 0.6);
 	} else if (ty == 1 || ty == 7) {
-		// Thick black smoke (explosions, fire columns); fire smoke glows from below near the flames.
-		float m = smoothstep(0.0, 0.55, 1.0 - r + (n - 0.5) * 0.85 + (n2 - 0.5) * 0.3);
-		float fade = smoothstep(0.0, 0.12, f) * (1.0 - smoothstep(0.45, 1.0, f));
+		// Thick black smoke (explosions, fire columns): dense soft core, thin ragged edges, thinning
+		// as it rises and ages; fire smoke glows from below near the flames.
+		float e = 1.0 - r + (n - 0.5) * 0.85 + (n2 - 0.5) * 0.35;
+		float m = smoothstep(0.0, 0.75, e);
+		m *= 1.6 - 0.6 * m; // dense core, soft ragged rim
+		float fade = smoothstep(0.0, 0.12, f) * (1.0 - smoothstep(0.4, 1.0, f));
 		if (ty == 7) { fade *= mix(0.4, 1.0, v_env); }
-		a = m * fade * v_col.a;
-		col = tint * mix(0.6, 1.25, n) * ambient * a;
-		if (ty == 7) { col += vec3(1.0, 0.35, 0.08) * 1.4 * (1.0 - smoothstep(0.0, 0.22, f)) * v_env * m * max(0.0, 1.0 - r); }
+		a = m * fade * mix(1.0, 0.5, f) * v_col.a;
+		nv = puff_normal(p, n, n2);
+		alb = tint * mix(0.7, 1.2, n) * smoke_gain * a;
+		if (ty == 7) {
+			vec3 nw = (INV_VIEW_MATRIX * vec4(nv, 0.0)).xyz;
+			float below = 0.5 + 0.7 * clamp(-nw.y, 0.0, 1.0);
+			col = vec3(1.0, 0.35, 0.08) * 1.3 * (1.0 - smoothstep(0.0, 0.25, f)) * v_env * m * below * max(0.0, 1.0 - r);
+		}
 	} else if (ty == 2 || ty == 8) {
 		float m = smoothstep(0.0, 0.5, 1.0 - r + (n - 0.5) * 0.8);
 		float fade = smoothstep(0.0, 0.06, f) * (1.0 - smoothstep(0.3, 1.0, f));
 		a = m * fade * v_col.a;
-		col = tint * mix(0.75, 1.15, n2) * ambient * a;
+		nv = puff_normal(p, n, n2);
+		alb = tint * mix(0.75, 1.15, n2) * dust_gain * a;
 	} else if (ty == 3) {
 		float m = smoothstep(0.0, 0.5, 1.0 - r + (n - 0.5) * 0.9);
 		a = m * (1.0 - f) * (1.0 - f) * 0.85;
 		col = vec3(0.42, 0.03, 0.02) * mix(0.7, 1.0, ambient.r) * a;
 	} else if (ty == 4) {
 		float h = exp(-r * r * 5.0) * (1.0 - f);
-		col = hot(1.0) * h * 7.0 * tint;
+		col = hot(1.0) * h * 6.0 * tint;
 	} else if (ty == 5) {
 		float band = exp(-pow((r - 0.82) / 0.1, 2.0)) + 0.35 * exp(-pow((r - 0.55) / 0.25, 2.0)) * (1.0 - f);
 		band *= (0.6 + 0.8 * n) * pow(1.0 - f, 1.6) * step(r, 1.0);
 		a = clamp(band * 0.55 * v_col.a, 0.0, 1.0);
-		col = tint * ambient * a + hot(0.6) * band * max(0.0, 1.0 - f * 6.0) * 0.8;
+		nv = NORMAL;
+		alb = tint * dust_gain * a;
+		col = hot(0.6) * band * max(0.0, 1.0 - f * 6.0) * 0.8;
 	} else {
 		// Flame tongue: noise scrolled upwards bends and tears a teardrop; hot at the base.
 		float y = 1.0 - UV.y;
@@ -218,11 +260,29 @@ void fragment() {
 		vec4 vpos = INV_PROJECTION_MATRIX * vec4(ndc, 1.0);
 		float s = clamp((VERTEX.z - vpos.z / vpos.w) / 0.8, 0.0, 1.0);
 		col *= s;
+		alb *= s;
 		a *= s;
 	}
 #endif
-	ALBEDO = col;
+	NORMAL = nv;
+	ALBEDO = alb;
+	EMISSION = col;
 	ALPHA = clamp(a, 0.0, 1.0);
+}
+
+// Forward+ passes LIGHT_COLOR with the PI factor of its BRDFs; Compatibility does not.
+#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
+#define LIGHT_NORM 1.0
+#else
+#define LIGHT_NORM (1.0 / PI)
+#endif
+
+// Smoke is a volume, not a surface: wrapped diffuse (light reaches round the far side) plus
+// forward scattering when the light is behind the puff (searchlight beams through smoke).
+void light() {
+	float wrap = clamp((dot(NORMAL, LIGHT) + 0.75) / 1.75, 0.0, 1.0);
+	float fwd = pow(clamp(dot(-LIGHT, VIEW), 0.0, 1.0), 6.0) * 0.8;
+	DIFFUSE_LIGHT += LIGHT_COLOR * ATTENUATION * (wrap + fwd) * LIGHT_NORM;
 }
 )";
 
@@ -650,6 +710,7 @@ void DPFx::set_quality(int q) {
 			sent_amb_ = Vector3(-1, -1, -1);
 			m_puff_->set_shader_parameter(sn_wind_, last_wind_);
 			m_puff_->set_shader_parameter(sn_ambient_, last_amb_);
+			sent_day_ = -1.0f;
 		}
 		m_puff_->set_shader_parameter(sn_density_, Q_DENSITY[quality_]);
 		m_spark_->set_shader_parameter(sn_density_, Q_DENSITY[quality_]);
@@ -760,6 +821,22 @@ void DPFx::explosion(const Vector3 &pos, float size) {
 	auto count = [&](float n) { return std::max(1, static_cast<int>(std::lround(n * m))); };
 
 	emit(puffs_, base + up * (0.6f * s), Vector3(), t, 0.14f, 3.2f * s, P_FLASH, rnd(), 0.0f, Color(1, 1, 1, 1));
+	// Shockwave along the ground: ring plus dust pushed outwards.
+	emit(puffs_, Vector3(base.x, g + 0.15f, base.z), Vector3(), t, 0.5f + 0.1f * s, 5.5f * s, P_SHOCK, rnd(), 0.0f, Color(0.5f, 0.45f, 0.36f, 1.0f));
+	for (int i = 0, n = count(8.0f + 6.0f * s); i < n; ++i) {
+		const float a = 6.2832f * i / n + rnd(0.0f, 0.4f);
+		const Vector3 vel = Vector3(std::cos(a), 0.12f, std::sin(a)) * rnd(7.0f, 12.0f) * rs;
+		const float sh = rnd(0.85f, 1.1f);
+		emit(puffs_, Vector3(base.x, g + 0.4f, base.z), vel, t + rnd(0.0f, 0.05f), rnd(1.5f, 2.6f), rnd(1.0f, 1.6f) * rs, P_DUST, rnd(), 0.0f,
+				Color(0.46f * sh, 0.41f * sh, 0.33f * sh, 0.75f));
+	}
+	// Dirt thrown straight up.
+	for (int i = 0, n = count(4.0f + 4.0f * s); i < n; ++i) {
+		const Vector3 vel = Vector3(rnd(-2.0f, 2.0f), rnd(6.0f, 11.0f), rnd(-2.0f, 2.0f)) * rs;
+		emit(puffs_, base + up * 0.3f, vel, t, rnd(0.9f, 1.5f), rnd(0.6f, 1.0f) * rs, P_DIRT, rnd(), 0.0f, Color(0.3f, 0.25f, 0.18f, 0.9f));
+	}
+	// Fireball after the dust and dirt (instances draw in spawn order, so it sits on top of them),
+	// then the smoke that rises out of it.
 	for (int i = 0, n = count((6.0f + 8.0f * s) * fire_k); i < n; ++i) {
 		Vector3 d = rnd_dir(-0.3f);
 		d.y = std::fabs(d.y) * 0.8f + 0.2f;
@@ -774,20 +851,6 @@ void DPFx::explosion(const Vector3 &pos, float size) {
 		const float sh = rnd(0.1f, 0.17f);
 		emit(puffs_, o, vel, t + rnd(0.15f, 0.7f), rnd(6.0f, 10.0f) * std::pow(s, 0.3f), rnd(1.6f, 2.4f) * s, P_SMOKE, rnd(), 0.0f,
 				Color(sh, sh * 0.93f, sh * 0.86f, 0.92f * (0.5f + 0.5f * fire_k)));
-	}
-	// Shockwave along the ground: ring plus dust pushed outwards.
-	emit(puffs_, Vector3(base.x, g + 0.15f, base.z), Vector3(), t, 0.5f + 0.1f * s, 5.5f * s, P_SHOCK, rnd(), 0.0f, Color(0.5f, 0.45f, 0.36f, 1.0f));
-	for (int i = 0, n = count(8.0f + 6.0f * s); i < n; ++i) {
-		const float a = 6.2832f * i / n + rnd(0.0f, 0.4f);
-		const Vector3 vel = Vector3(std::cos(a), 0.12f, std::sin(a)) * rnd(7.0f, 12.0f) * rs;
-		const float sh = rnd(0.85f, 1.1f);
-		emit(puffs_, Vector3(base.x, g + 0.4f, base.z), vel, t + rnd(0.0f, 0.05f), rnd(1.5f, 2.6f), rnd(1.0f, 1.6f) * rs, P_DUST, rnd(), 0.0f,
-				Color(0.46f * sh, 0.41f * sh, 0.33f * sh, 0.75f));
-	}
-	// Dirt thrown straight up.
-	for (int i = 0, n = count(4.0f + 4.0f * s); i < n; ++i) {
-		const Vector3 vel = Vector3(rnd(-2.0f, 2.0f), rnd(6.0f, 11.0f), rnd(-2.0f, 2.0f)) * rs;
-		emit(puffs_, base + up * 0.3f, vel, t, rnd(0.9f, 1.5f), rnd(0.6f, 1.0f) * rs, P_DIRT, rnd(), 0.0f, Color(0.3f, 0.25f, 0.18f, 0.9f));
 	}
 	// Debris and clods on ballistic arcs (lit, bounce once).
 	for (int i = 0, n = count(8.0f + 10.0f * s); i < n; ++i) {
@@ -1135,6 +1198,10 @@ void DPFx::update(float dt, const Vector3 &cam, const Vector3 &focus, float dayl
 		sent_amb_ = amb;
 		m_puff_->set_shader_parameter(sn_ambient_, amb);
 		m_spark_->set_shader_parameter(sn_ambient_, amb);
+	}
+	if (std::fabs(day - sent_day_) > 0.005f) {
+		sent_day_ = day;
+		m_puff_->set_shader_parameter("night", 1.0f - day);
 	}
 	update_lights();
 	shake_ = std::max(0.0f, shake_ - std::max(0.0f, dt) * 0.8f);
