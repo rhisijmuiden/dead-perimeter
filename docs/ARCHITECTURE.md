@@ -1799,3 +1799,46 @@ lanes: ..." in `tests/core/test_vehicles_playtest.cpp`)
   up. Limits: packed tighter than a tank length (6 m apart) the waiting row can wall off the exit and some still give
   up at large steps.
 - Performance: `core_bench 30 vehicles` mean 0.98-1.04 ms, p95 1.18-1.43 ms (5 runs).
+
+**SecPiet gate-lane review (5edd543, cherry-picked)** (tests in `tests/core/test_gate_lanes.cpp`): the lane holder
+never queues behind a waiter (only a vehicle without the lane does); lane keys (`lane_cell` / `lane_wait_cell`) are
+re-keyed to the gate's anchor cell each substep (a vehicle gate built over a normal gate in use).
+
+**Bay fix (3f, GPU check of 2d84cd7)** (tests "bay fix: ..." in `tests/core/test_vehicles_playtest.cpp`)
+- Symptom: after a few sorties with 8 vehicles, one stood inside its own garage / hangar between the bays (not in a
+  bay), unreachable, wearing on the "apron", holding the bays; a new order failed; the others queued at the gate.
+- **Route start inside a building.** `Game::veh_route_start(v, &first)`: a vehicle in its bay, or standing anywhere
+  inside a garage / hangar footprint (`bay_building_at`), starts its route at that bay's apron cell (its own bay,
+  else the nearest one, `nearest_bay`) and drives straight out first. Used by `vehicle_set_goal`,
+  `check_vehicle_order` (orders from inside work again) and `vehicle_pick_bay` (it no longer loses its bay, home -1,
+  because its cell had no routing component). In `vehicle_drive` a vehicle inside any garage / hangar may drive
+  through that building's cells.
+- **Bay lane.** `Vehicle::bay_lane` (set each substep): inside a garage / hangar footprint, or on the two cells in
+  front of its own bay door while driving in (`goal_in_bay`) or just out (`path_i` 0). On a bay lane the vehicle
+  ignores other hulls (pose check, blocker sweep, passing, waypoint occupancy) and no pair with it is pushed apart in
+  `vehicle_separation`; the others still yield to it. So the neighbour bay's longer hull can no longer block or push
+  it off its straight lane.
+- **Recovery.** `vehicle_bay_unstick`: standing still (< 0.2 m/s) inside a garage / hangar footprint, not in a bay,
+  for `VEH_BAY_STUCK_S` 4 s: a return to that building is put in its bay (reported parked); anything else is put on
+  the apron point in front and its order (move / sortie / guard / patrol target) is planned again from there (a
+  hold stays held on the apron). Not triggered in the regression runs; a safety net.
+- **Return retry.** A return that gave up short of home (`unreachable`, parked) also tries again every
+  `VEH_RETURN_RETRY_S` 10 s while its bay is reachable on the map (`veh_return_open`): only vehicles made it give up.
+- **Gate lane, in line.** The same direction enters a held lane only a hull length behind the last user not yet
+  across the gate line (`dn > last + 2*bound + 2`, `GateLane::last`): side by side, two tanks made for the one middle
+  cell of a vehicle gate together and gave up there. The waiter nearest the gate line claims first
+  (`GateLane::near`); a free lane goes to the side that waited longest as a side (not just the vehicle). A lane
+  holder behind another holder of its own direction further across the gate line, and ahead of it on its way,
+  follows it (no steering, no block escalation). Same-direction waiters behind a held lane stop at half the
+  holding distance.
+- Result: 8 vehicles (patrol, 2 MRAP, 2 APC, 3 MBT) with matching bays in 2 garages + 2 hangars behind a ring with
+  one vehicle gate, sortie out and back: all in their own bays after every round, none ever unreachable, at dt 1/30,
+  1/60 and 0.1 (test: 4 rounds; checked to 8 rounds, ~110-150 s per round incl. the 20 s quiet wait). Without the
+  in-line rule the test fails (unreachable at the gate); without the route-start fix an order from inside a garage
+  is refused.
+- Limits: the lead's exact "pushed between the bays" case was not reproduced in core (a garage / hangar exit-and-
+  return sweep passes with or without the bay lane); the bay lane, route start and recovery cover it defensively.
+  10 vehicles through one gate: the twelve-vehicle swap test still passes (8 m apart); a dense crowd is now served
+  one at a time in line, slower but not jamming in the gateway; not measured on the GPU maps. Not done: claiming
+  the lane by distance to the gate itself rather than the wall line, and caching `bay_exit_cell` (preview only).
+- Performance: `core_bench 30 vehicles` mean 0.97 ms, p95 1.19 ms (baseline 0.98 / 1.19).

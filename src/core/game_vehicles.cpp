@@ -372,6 +372,64 @@ bool Game::bay_exit_cell(int cell) const {
 	return false;
 }
 
+int Game::bay_building_at(float x, float y) const {
+	if (!(x >= 0.0f && y >= 0.0f && x < static_cast<float>(terrain.w) * CELL && y < static_cast<float>(terrain.h) * CELL)) {
+		return -1;
+	}
+	const int32_t si = struct_at[static_cast<size_t>(static_cast<int>(y / CELL) * terrain.w + static_cast<int>(x / CELL))];
+	if (si < 0) {
+		return -1;
+	}
+	const Kind k = structures[static_cast<size_t>(si)].kind;
+	return k == Kind::Garage || k == Kind::HeavyHangar ? si : -1;
+}
+
+int Game::nearest_bay(const Structure &s, float x, float y) const {
+	int best = 0;
+	float best_d = 1e30f;
+	for (int b = 0; b < VEH_BAYS; ++b) {
+		const Vec2 p = bay_point(s, b);
+		const float d = (p.x - x) * (p.x - x) + (p.y - y) * (p.y - y);
+		if (d < best_d) {
+			best_d = d;
+			best = b;
+		}
+	}
+	return best;
+}
+
+// Bay fix: a vehicle standing inside a garage / hangar footprint without being parked in its bay (pushed
+// there, or a new order came on its way in) used to get no route at all (its cell and every neighbour are
+// building): unreachable, losing condition on the "apron", the bays still held. Now it drives straight out
+// like one in its bay.
+Vec2 Game::veh_route_start(const Vehicle &v, int *first) const {
+	if (first) {
+		*first = -1;
+	}
+	int si = -1, bay = -1;
+	if (v.in_bay && v.home >= 0 && v.home < static_cast<int>(structures.size()) && structures[static_cast<size_t>(v.home)].alive()) {
+		si = v.home;
+		bay = v.bay;
+	} else {
+		si = bay_building_at(v.x, v.y);
+		if (si >= 0) {
+			bay = si == v.home && v.bay >= 0 ? v.bay : nearest_bay(structures[static_cast<size_t>(si)], v.x, v.y);
+		}
+	}
+	if (si < 0) {
+		return Vec2{ v.x, v.y };
+	}
+	const Structure &s = structures[static_cast<size_t>(si)];
+	const int ac = bay_apron_cell(s, bay);
+	if (ac >= 0 && veh_cell_cost(ac, -1, veh_wide(v.kind)) >= 0.0f) {
+		if (first) {
+			*first = ac;
+		}
+		return cell_center(ac % terrain.w, ac / terrain.w);
+	}
+	return apron_point(s, bay);
+}
+
 bool Game::vehicle_exit_ok(const Structure &s) const {
 	ensure_vehicle_grid();
 	const Vec2 park = post_parking_point();
@@ -441,7 +499,7 @@ void Game::vehicle_pick_bay(Vehicle &v) {
 		return false;
 	};
 	const bool wide = veh_wide(v.kind);
-	const Vec2 from{ v.x, v.y };
+	const Vec2 from = veh_route_start(v); // bay fix: from inside a garage / hangar, its apron
 	const bool in_own_bay = v.in_bay && v.home >= 0;
 	if (v.home >= 0 && v.home < static_cast<int>(structures.size()) && v.bay >= 0 && bay_fits(structures[static_cast<size_t>(v.home)], v.kind) &&
 			!taken(v.home, v.bay) && (in_own_bay || bay_reachable(from, structures[static_cast<size_t>(v.home)], v.bay, wide))) {
@@ -912,23 +970,16 @@ bool Game::vehicle_set_goal(Vehicle &v, float x, float y, bool in_bay, const Veh
 	v.arrived = false;
 	const bool wide = veh_wide(v.kind);
 	const bool home_ok = v.home >= 0 && v.home < static_cast<int>(structures.size()) && structures[static_cast<size_t>(v.home)].alive();
-	float sx = v.x, sy = v.y;
-	if (v.in_bay && home_ok) {
-		if (in_bay && std::fabs(x - v.x) < 0.1f && std::fabs(y - v.y) < 0.1f) {
-			return true; // already parked there
-		}
-		// Straight out of the doors to the apron cell (2 cells out), then the route.
-		const int ac = bay_apron_cell(structures[static_cast<size_t>(v.home)], v.bay);
-		if (ac >= 0 && veh_cell_cost(ac, -1, wide) >= 0.0f) {
-			const Vec2 ap = cell_center(ac % terrain.w, ac / terrain.w);
-			sx = ap.x;
-			sy = ap.y;
-			v.path.push_back(ac);
-		} else {
-			const Vec2 ap = apron_point(structures[static_cast<size_t>(v.home)], v.bay);
-			sx = ap.x;
-			sy = ap.y;
-		}
+	if (v.in_bay && home_ok && in_bay && std::fabs(x - v.x) < 0.1f && std::fabs(y - v.y) < 0.1f) {
+		return true; // already parked there
+	}
+	// In its bay (or anywhere inside a garage / hangar, bay fix): straight out of the doors to the apron cell
+	// (2 cells out), then the route.
+	int first = -1;
+	const Vec2 st = veh_route_start(v, &first);
+	const float sx = st.x, sy = st.y;
+	if (first >= 0) {
+		v.path.push_back(first);
 	}
 	int goal = -1;
 	if (in_bay && home_ok) {
@@ -1162,12 +1213,8 @@ VehicleOrderCheck Game::check_vehicle_order(int id, const std::string &order, Ve
 		r.reason = "ERR_OFF_MAP";
 		return r;
 	}
-	float sx = v->x, sy = v->y;
-	if (v->in_bay && v->home >= 0 && v->home < static_cast<int>(structures.size())) {
-		const Vec2 ap = apron_point(structures[static_cast<size_t>(v->home)], v->bay);
-		sx = ap.x;
-		sy = ap.y;
-	}
+	const Vec2 st = veh_route_start(*v); // in a bay / inside a garage or hangar: from its apron (bay fix)
+	const float sx = st.x, sy = st.y;
 	std::vector<int32_t> route;
 	const bool wide = veh_wide(v->kind);
 	// Playtest: an APC / tank whose only way runs through a normal gate (too narrow): its own reason.
@@ -1388,15 +1435,36 @@ void Game::update_vehicles(float dt, float game_hours) {
 		if (v.lane_wait_cell < 0) {
 			v.lane_wait_t = 0.0f;
 		}
+		// Bay fix: on its bay lane (see Vehicle::bay_lane).
+		v.bay_lane = false;
+		if (moving) {
+			if (bay_building_at(v.x, v.y) >= 0) {
+				v.bay_lane = true;
+			} else if (v.home >= 0 && v.bay >= 0 && v.home < static_cast<int>(structures.size()) && (v.goal_in_bay || v.path_i == 0)) {
+				const int c = static_cast<int>(v.y / CELL) * terrain.w + static_cast<int>(v.x / CELL);
+				const Structure &hs = structures[static_cast<size_t>(v.home)];
+				v.bay_lane = c == bay_front_cell(hs, v.bay, 1, terrain.w, terrain.h) || c == bay_front_cell(hs, v.bay, 2, terrain.w, terrain.h);
+			}
+		}
 		if (v.lane_cell >= 0) {
 			GateLane &l = gate_lane(v.lane_cell);
 			++l.users;
 			l.dir = v.lane_side;
+			const Structure &gs = structures[static_cast<size_t>(struct_at[static_cast<size_t>(v.lane_cell)])];
+			const Vec2 c = gs.center(), f = yaw_dir(gs.gate_yaw);
+			const float d = (v.x - c.x) * -f.y + (v.y - c.y) * f.x;
+			if ((d >= 0.0f ? 1 : -1) == v.lane_side) {
+				l.last = std::max(l.last, std::fabs(d));
+			}
 		}
 		if (v.lane_wait_cell >= 0) {
 			GateLane &l = gate_lane(v.lane_wait_cell);
 			float &w = l.wait[v.lane_side > 0 ? 1 : 0];
 			w = std::max(w, v.lane_wait_t);
+			const Structure &gs = structures[static_cast<size_t>(struct_at[static_cast<size_t>(v.lane_wait_cell)])];
+			const Vec2 c = gs.center(), f = yaw_dir(gs.gate_yaw);
+			float &nr = l.near[v.lane_side > 0 ? 1 : 0];
+			nr = std::min(nr, std::fabs((v.x - c.x) * -f.y + (v.y - c.y) * f.x));
 		}
 	}
 	for (size_t i = 0; i < vehicles_.size(); ++i) {
@@ -1441,6 +1509,7 @@ void Game::update_vehicle(Vehicle &v, float dt, float game_hours, bool night) {
 	v.gun_flash = std::max(0.0f, v.gun_flash - dt);
 	v.impact_t += dt;
 	v.firing = std::max(0.0f, v.firing - dt * 0.5f);
+	vehicle_bay_unstick(v, dt);
 	vehicle_goal(v, dt);
 	vehicle_drive(v, dt, night);
 	if (!v.in_bay) {
@@ -1520,7 +1589,11 @@ void Game::vehicle_goal(Vehicle &v, float dt) {
 			bool retry = false;
 			if (v.in_bay || v.arrived) {
 				// Parked short of home (no route): try again once structures or mines changed.
-				retry = v.arrived && !v.in_bay && v.unreachable && (v.path_struct_ver != structures_version || v.path_mines_ver != mines_version_);
+				// Bay fix round: or after VEH_RETURN_RETRY_S when the way home is open and only other vehicles
+				// made it give up (a crowd at a gate: it stood outside for good).
+				retry = v.arrived && !v.in_bay && v.unreachable &&
+						(v.path_struct_ver != structures_version || v.path_mines_ver != mines_version_ ||
+								(v.still_t > VEH_RETURN_RETRY_S && std::fmod(v.still_t, VEH_RETURN_RETRY_S) < dt && veh_return_open(v)));
 				if (!retry) {
 					return;
 				}
@@ -1635,6 +1708,86 @@ void Game::vehicle_parked(Vehicle &v) {
 	events.push_back(e);
 }
 
+// Bay fix round: its bay (or else any bay / the post) can be reached from where it stands, by the map alone.
+bool Game::veh_return_open(const Vehicle &v) const {
+	const bool wide = veh_wide(v.kind);
+	const Vec2 from = veh_route_start(v);
+	if (v.home >= 0 && v.home < static_cast<int>(structures.size()) && structures[static_cast<size_t>(v.home)].alive()) {
+		return bay_reachable(from, structures[static_cast<size_t>(v.home)], v.bay < 0 ? 0 : v.bay, wide);
+	}
+	return veh_reachable(from, post_parking_point(), wide);
+}
+
+// Bay fix: a vehicle standing still inside a garage / hangar footprint, not parked in its bay, for
+// VEH_BAY_STUCK_S (it used to stay there for good: unreachable, holding the bays, wearing on the "apron"):
+// on its way into its own bay it is put in the bay; otherwise on the apron in front, and its order plans on
+// from there.
+void Game::vehicle_bay_unstick(Vehicle &v, float dt) {
+	const int si = v.in_bay || v.inbound ? -1 : bay_building_at(v.x, v.y);
+	if (si < 0 || v.speed > 0.2f) {
+		v.inside_t = 0.0f;
+		return;
+	}
+	v.inside_t += dt;
+	if (v.inside_t < VEH_BAY_STUCK_S) {
+		return;
+	}
+	v.inside_t = 0.0f;
+	const Structure &s = structures[static_cast<size_t>(si)];
+	v.path.clear();
+	v.path_i = 0;
+	v.speed = 0.0f;
+	v.back_t = 0.0f;
+	v.blocker = 0;
+	v.block_t = 0.0f;
+	v.block_stage = 0;
+	v.pass_id = 0;
+	v.unreachable = false;
+	v.lane_cell = v.lane_wait_cell = -1;
+	if (si == v.home && v.bay >= 0 && v.order == VehOrder::Return) {
+		float yaw = v.yaw;
+		const Vec2 bp = bay_point(s, v.bay, &yaw);
+		v.x = bp.x;
+		v.y = bp.y;
+		v.yaw = yaw;
+		v.in_bay = true;
+		v.on_apron = false;
+		v.arrived = true;
+		v.has_goal = true; // vehicle_goal reports it parked
+		return;
+	}
+	float yaw = v.yaw;
+	const int bay = si == v.home && v.bay >= 0 ? v.bay : nearest_bay(s, v.x, v.y);
+	bay_point(s, bay, &yaw);
+	const Vec2 ap = apron_point(s, bay);
+	v.x = ap.x;
+	v.y = ap.y;
+	v.yaw = yaw;
+	v.arrived = false;
+	switch (v.order) {
+		case VehOrder::Return:
+			v.has_goal = false; // picks its bay again from here
+			v.on_apron = false;
+			break;
+		case VehOrder::Move:
+		case VehOrder::Sortie:
+		case VehOrder::Guard:
+		case VehOrder::Patrol: {
+			const Vec2 p = v.order == VehOrder::Patrol && v.patrol_leg != 0 ? v.b : v.a;
+			if (v.order == VehOrder::Sortie || v.has_goal || v.order == VehOrder::Patrol) {
+				vehicle_set_goal(v, p.x, p.y, false, nullptr, true);
+			} else {
+				v.arrived = true; // a hold: holds on the apron
+			}
+			break;
+		}
+		case VehOrder::Load:
+			v.has_goal = false;
+			v.arrived = true;
+			break;
+	}
+}
+
 int Game::veh_priority(const Vehicle &v) const { return vehicle_info(v.kind).cls * 100000 - v.id; } // heavier first, then older
 
 // A vehicle standing at a gate lane's holding line counts as stationary for the others (they drive round it,
@@ -1700,6 +1853,7 @@ void Game::vehicle_drive(Vehicle &v, float dt, bool night) {
 		}
 	}
 	const float map_w = static_cast<float>(W) * CELL, map_h = static_cast<float>(terrain.h) * CELL;
+	const int inside = bay_building_at(v.x, v.y); // bay fix: inside any garage / hangar it may drive out
 	auto ok_cell = [&](float px, float py) {
 		if (!(px >= 0.0f && py >= 0.0f && px < map_w && py < map_h)) {
 			return false; // SecPiet 3f: cell_of clamps, so steering / backing off used to drive off the map edge
@@ -1712,7 +1866,7 @@ void Game::vehicle_drive(Vehicle &v, float dt, bool night) {
 		if (si >= 0 && is_gate(structures[static_cast<size_t>(si)].kind) && structures[static_cast<size_t>(si)].gate_t < 0.9f) {
 			return false; // the gate is still opening
 		}
-		return veh_cell_cost(c, own, wide) >= 0.0f;
+		return veh_cell_cost(c, own, wide) >= 0.0f || (inside >= 0 && struct_at[static_cast<size_t>(c)] == inside);
 	};
 	// Playtest: hard non-overlap. Hull fix: hulls are capsules (vehicle_hull). A pose (position and yaw) may
 	// not make the hull overlap another one, unless they already overlap and it does not overlap more
@@ -1724,8 +1878,8 @@ void Game::vehicle_drive(Vehicle &v, float dt, bool night) {
 		bool have_cur = false;
 		HullCapsule cur_hull;
 		for (const Vehicle &o : vehicles_) {
-			if (&o == &v || !o.alive() || o.in_bay) {
-				continue;
+			if (&o == &v || !o.alive() || o.in_bay || v.bay_lane) {
+				continue; // bay fix: on its bay lane it drives through
 			}
 			const float reach = bound + vehicle_bound_r(o.kind);
 			if (std::fabs(o.x - px) >= reach || std::fabs(o.y - py) >= reach) {
@@ -1816,7 +1970,7 @@ void Game::vehicle_drive(Vehicle &v, float dt, bool night) {
 	// Next waypoint. Playtest: a waypoint under a stationary vehicle is skipped (the next one leads around).
 	auto occupied = [&](Vec2 p) {
 		for (const Vehicle &o : vehicles_) {
-			if (&o != &v && o.alive() && !o.in_bay && !veh_moving(o) && std::hypot(p.x - o.x, p.y - o.y) < vehicle_bound_r(o.kind) + 0.5f &&
+			if (&o != &v && o.alive() && !o.in_bay && !v.bay_lane && !veh_moving(o) && std::hypot(p.x - o.x, p.y - o.y) < vehicle_bound_r(o.kind) + 0.5f &&
 					hull_point_clearance(vehicle_hull(o), p.x, p.y) < 0.5f) {
 				return true;
 			}
@@ -1919,13 +2073,22 @@ void Game::vehicle_drive(Vehicle &v, float dt, bool night) {
 			if (dn < bound + VEH_LANE_CLAIM_M) {
 				GateLane &l = gate_lane(gc);
 				const float other = l.wait[side > 0 ? 0 : 1];
-				const bool enter = l.users == 0 ? other <= v.lane_wait_t + 0.5f : (l.dir == side && other < VEH_LANE_FAIR_S);
+				// Bay fix round: the same way only in line, a hull length behind the last one not yet across the
+				// gate line (side by side they made for the one middle cell together and gave up there). And the
+				// one nearest the gate line first (one further back took the lane over the head of those waiting
+				// in front of it, and stood behind them for good); the side that waited longest (as a side: its
+				// first in line may not be the one that waited longest) goes when the lane is free.
+				const bool first = dn <= l.near[side > 0 ? 1 : 0] + 0.5f;
+				const bool in_line = l.last < 0.0f || dn > l.last + 2.0f * bound + 2.0f;
+				const bool enter = first &&
+						(l.users == 0 ? other <= std::max(v.lane_wait_t, l.wait[side > 0 ? 1 : 0]) + 0.5f : (l.dir == side && in_line && other < VEH_LANE_FAIR_S));
 				if (enter) {
 					v.lane_cell = gc;
 					v.lane_side = side;
 					v.lane_wait_cell = -1;
 					v.lane_wait_t = 0.0f;
 					++l.users;
+					l.last = std::max(l.last, dn);
 					l.dir = side;
 				} else {
 					v.lane_wait_cell = gc;
@@ -1934,7 +2097,9 @@ void Game::vehicle_drive(Vehicle &v, float dt, bool night) {
 					float &w = l.wait[side > 0 ? 1 : 0];
 					w = std::max(w, v.lane_wait_t);
 					lane_hold = true;
-					sp = std::min(sp, std::max(0.0f, (dn - bound - VEH_LANE_HOLD_M) / VEH_LOOK_S));
+					// Behind one going the same way: closer up (half the holding distance).
+					const float hold = l.users > 0 && l.dir == side ? VEH_LANE_HOLD_M * 0.5f : VEH_LANE_HOLD_M;
+					sp = std::min(sp, std::max(0.0f, (dn - bound - hold) / VEH_LOOK_S));
 				}
 			} else {
 				v.lane_wait_cell = -1;
@@ -1975,6 +2140,29 @@ void Game::vehicle_drive(Vehicle &v, float dt, bool night) {
 		return false;
 	};
 	const float sp_free = sp;
+	// Queued in line for the gate lane ahead: without the lane, behind one waiting for it (SecPiet: the lane
+	// holder never queues behind a waiter, it steers round / re-plans / backs off as usual). Bay fix round:
+	// holding the lane, behind one of its own direction in the lane further across the gate line (two side
+	// by side coming out of the gateway turned into each other's way and gave up there).
+	auto queued_behind = [&](const Vehicle &o) {
+		if (lane_ahead < 0) {
+			return false;
+		}
+		if (v.lane_cell != lane_ahead) {
+			return o.lane_wait_cell == lane_ahead;
+		}
+		if (o.lane_cell != lane_ahead || o.lane_side != v.lane_side) {
+			return false;
+		}
+		const Structure &gs = structures[static_cast<size_t>(struct_at[static_cast<size_t>(lane_ahead)])];
+		const Vec2 c = gs.center(), f = yaw_dir(gs.gate_yaw);
+		const float across_v = -static_cast<float>(v.lane_side) * ((v.x - c.x) * -f.y + (v.y - c.y) * f.x);
+		const float across_o = -static_cast<float>(o.lane_side) * ((o.x - c.x) * -f.y + (o.y - c.y) * f.x);
+		// ... and ahead of it on its way (one beside it, both making for the middle cell, it steers round).
+		const float ox = o.x - v.x, oy = o.y - v.y;
+		const float ahead = dist > 1e-4f ? (ox * dx + oy * dy) / dist : 0.0f, lat = dist > 1e-4f ? std::fabs(ox * dy - oy * dx) / dist : 1e9f;
+		return across_o > across_v + 0.5f && ahead > 0.0f && lat < ra + vehicle_info(o.kind).beam * 0.5f + VEH_GAP;
+	};
 	// Playtest: vehicle-vehicle avoidance. The nearest vehicle in its way (ahead, within hull + gap + a
 	// short look ahead, and not passing clear to the side): follow one driving away along the same way;
 	// otherwise brake to stop short of it and steer past (the lower-priority / smaller vehicle steers, the
@@ -2053,7 +2241,7 @@ void Game::vehicle_drive(Vehicle &v, float dt, bool night) {
 	float blk_free = 1e30f, blk_rr = 0.0f;
 	HullCapsule blk_hull;
 	for (const Vehicle &o : vehicles_) {
-		if (&o == &v || !o.alive() || o.in_bay) {
+		if (&o == &v || !o.alive() || o.in_bay || v.bay_lane) {
 			continue;
 		}
 		const float ox = o.x - v.x, oy = o.y - v.y;
@@ -2076,7 +2264,7 @@ void Game::vehicle_drive(Vehicle &v, float dt, bool night) {
 	const Vehicle *pass = nullptr;
 	if (v.pass_id != 0) {
 		const Vehicle *p = vehicle(v.pass_id);
-		bool keep = p && p->alive() && !p->in_bay && dist > 1e-4f;
+		bool keep = p && p->alive() && !p->in_bay && !v.bay_lane && dist > 1e-4f;
 		if (keep) {
 			const HullCapsule pc = vehicle_hull(*p);
 			const float ea = (pc.ax - v.x) * ux + (pc.ay - v.y) * uy, eb = (pc.bx - v.x) * ux + (pc.by - v.y) * uy;
@@ -2112,7 +2300,7 @@ void Game::vehicle_drive(Vehicle &v, float dt, bool night) {
 			// the other one too once it has waited a moment, both always for a stationary one.
 			const bool head_on = veh_moving(*blk) && closing > 0.5f;
 			// Queued behind one waiting for the same gate lane: wait in line, no steering round it.
-			const bool queued = lane_ahead >= 0 && v.lane_cell < 0 && blk->lane_wait_cell == lane_ahead;
+			const bool queued = queued_behind(*blk);
 			const bool may_steer = !queued && (pass || !veh_moving(*blk) || head_on || veh_priority(v) < veh_priority(*blk) || v.block_t > 0.6f);
 			if (may_steer) {
 				const float rx = -uy, ry = ux; // right of the travel direction
@@ -2278,7 +2466,7 @@ void Game::vehicle_drive(Vehicle &v, float dt, bool night) {
 	// one at once) re-plan around it, then back off / step aside and re-plan; after VEH_STUCK_TRIES rounds it
 	// holds (unreachable). Next to its goal, a stationary vehicle there just means "arrived".
 	// Waiting for a gate lane (at the holding line, or in line behind one there) is not being held up.
-	if (lane_hold || (blk && lane_ahead >= 0 && v.lane_cell < 0 && blk->lane_wait_cell == lane_ahead)) {
+	if (lane_hold || (blk && queued_behind(*blk))) {
 		v.blocker = 0;
 		v.block_t = 0.0f;
 		v.block_stage = 0;
@@ -2533,8 +2721,8 @@ void Game::vehicle_separation(float dt) {
 		}
 		for (size_t j = i + 1; j < n; ++j) {
 			Vehicle &b = vehicles_[j];
-			if (!b.alive() || b.in_bay) {
-				continue;
+			if (!b.alive() || b.in_bay || a.bay_lane || b.bay_lane) {
+				continue; // bay fix: no pushing on a bay lane (it pushed vehicles off it, inside the building)
 			}
 			const float reach = vehicle_bound_r(a.kind) + vehicle_bound_r(b.kind);
 			if (std::fabs(b.x - a.x) >= reach || std::fabs(b.y - a.y) >= reach) {

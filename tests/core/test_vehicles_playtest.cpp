@@ -979,3 +979,110 @@ TEST_CASE("gate lanes: twelve vehicles swapping sides through one vehicle gate t
 		}
 	}
 }
+// Bay fix (GPU check of 2d84cd7): after a few sorties with 8 vehicles one stood still inside its own garage
+// / hangar between the bays (pushed off its bay lane by the neighbour bay's longer hull), unreachable, losing
+// condition, holding the bays; the others queued for the one vehicle gate until they gave up. Now: no
+// vehicle-vehicle collision on a bay lane, a route starts from inside a garage / hangar, the gate lane is
+// taken in line, and every sortie ends with all 8 in their bays, none ever unreachable.
+TEST_CASE("bay fix: eight vehicles with matching bays sortie out through one vehicle gate and back four times") {
+	for (const float dt : { 1.0f / 30.0f, 1.0f / 60.0f, 0.1f }) {
+		CAPTURE(dt);
+		Game g;
+		const CellPos cp = setupp(g);
+		g.complete_research_now("heavy_armour");
+		// Two garages and two hangars in a row, doors north onto one road; a ring with one vehicle gate.
+		const int ry = cp.y + 14;
+		REQUIRE(g.place_road({ cp.x - 14, ry }, { cp.x + 16, ry }, "path") > 0);
+		REQUIRE(g.place("garage", { cp.x - 12, ry + 2 }, 0));
+		REQUIRE(g.place("garage", { cp.x - 6, ry + 2 }, 0));
+		REQUIRE(g.place("heavy_hangar", { cp.x, ry + 2 }, 0));
+		REQUIRE(g.place("heavy_hangar", { cp.x + 7, ry + 2 }, 0));
+		ring(g, cp, 24);
+		REQUIRE(g.place("vehicle_gate", { cp.x, cp.y - 24 }, 0));
+		const VehicleKind kinds[8] = { VehicleKind::Patrol4x4, VehicleKind::Mrap, VehicleKind::Apc, VehicleKind::Mrap, VehicleKind::Mbt,
+			VehicleKind::Mbt, VehicleKind::Apc, VehicleKind::Mbt };
+		std::vector<int> ids;
+		for (int i = 0; i < 8; ++i) {
+			const Vec2 p = cell_center(cp.x - 14 + i * 4, ry - 8);
+			ids.push_back(g.debug_spawn_vehicle(kinds[i], p.x, p.y));
+			REQUIRE(g.order_vehicle(ids.back(), "return", {}, {}));
+		}
+		bool ever_unreachable = false;
+		auto all_home = [&](float limit) {
+			for (float t = 0.0f; t < limit; t += dt) {
+				g.step(dt);
+				g.horde.clear();
+				g.events.clear();
+				bool ok = true;
+				for (const Vehicle &v : g.vehicles()) {
+					ok = ok && v.in_bay;
+					ever_unreachable = ever_unreachable || v.unreachable;
+				}
+				if (ok) {
+					return true;
+				}
+			}
+			return false;
+		};
+		REQUIRE(all_home(120.0f));
+		std::vector<std::pair<int, int>> bays;
+		for (const int id : ids) {
+			bays.emplace_back(g.vehicle(id)->home, g.vehicle(id)->bay);
+			CHECK(bays.back().second >= 0); // 8 bays for 8 vehicles: every one has its own
+		}
+		for (int round = 0; round < 4; ++round) {
+			CAPTURE(round);
+			g.fuel = g.fuel_cap(); // no "low" return
+			g.ammo = g.ammo_cap();
+			for (int i = 0; i < 8; ++i) {
+				const Vec2 tgt = cell_center(cp.x - 6 + (i % 4) * 4 + round * 3, cp.y - 45 - (i / 4) * 4);
+				REQUIRE(g.order_vehicle(ids[static_cast<size_t>(i)], "sortie", tgt, {}));
+			}
+			runp(g, 2.0f); // all out of their bays
+			CHECK(all_home(200.0f));
+			CHECK_FALSE(ever_unreachable);
+			for (size_t i = 0; i < ids.size(); ++i) {
+				const Vehicle &v = *g.vehicle(ids[i]);
+				CHECK(v.in_bay);
+				CHECK(v.home == bays[i].first); // the same bays every time
+				CHECK(v.bay == bays[i].second);
+			}
+		}
+	}
+}
+
+// Bay fix: a vehicle standing inside a garage between the two bays (not parked in one) had no route at all
+// (every cell round it is building): orders failed, a return stood there unreachable. Now it drives straight
+// out of the doors; one that stands still in there anyway is put in its bay / on the apron.
+TEST_CASE("bay fix: a vehicle inside a garage but not in a bay drives out on a new order and parks on return") {
+	Game g;
+	const CellPos cp = setupp(g);
+	g.complete_research_now("heavy_armour");
+	const int ry = cp.y + 14;
+	REQUIRE(g.place_road({ cp.x - 14, ry }, { cp.x + 16, ry }, "path") > 0);
+	REQUIRE(g.place("garage", { cp.x - 6, ry + 2 }, 0));
+	const Structure &gar = *g.structure_at({ cp.x - 6, ry + 2 });
+	const Vec2 mid = gar.center();
+	// A move order from inside: accepted, and it gets there.
+	const int a = g.debug_spawn_vehicle(VehicleKind::Mrap, mid.x, mid.y);
+	REQUIRE(g.vehicle(a));
+	const Vec2 tgt = cell_center(cp.x + 8, ry - 6);
+	CHECK(g.check_vehicle_order(a, "move", tgt, {}).ok);
+	REQUIRE(g.order_vehicle(a, "move", tgt, {}));
+	runp(g, 30.0f);
+	CHECK_FALSE(g.vehicle(a)->unreachable);
+	CHECK(d2v(*g.vehicle(a), tgt.x, tgt.y) < 4.0f);
+	// A return from inside: parks in a bay of the garage.
+	const int b = g.debug_spawn_vehicle(VehicleKind::Patrol4x4, mid.x, mid.y);
+	REQUIRE(g.order_vehicle(b, "return", {}, {}));
+	runp(g, 30.0f);
+	CHECK(g.vehicle(b)->in_bay);
+	CHECK_FALSE(g.vehicle(b)->unreachable);
+	REQUIRE(g.vehicle(b)->home >= 0);
+	CHECK(&g.structures[static_cast<size_t>(g.vehicle(b)->home)] == &gar);
+	// Holding in there (spawned with no order): after VEH_BAY_STUCK_S it is put on the apron, out of the way.
+	const int c = g.debug_spawn_vehicle(VehicleKind::Patrol4x4, mid.x + 0.5f, mid.y + 0.5f);
+	REQUIRE(g.bay_building_at(g.vehicle(c)->x, g.vehicle(c)->y) >= 0);
+	runp(g, VEH_BAY_STUCK_S + 2.0f);
+	CHECK(g.bay_building_at(g.vehicle(c)->x, g.vehicle(c)->y) < 0);
+}

@@ -367,14 +367,20 @@ constexpr float VEH_LOOK_S = 0.6f; // a vehicle brakes for another one closer th
 constexpr float VEH_WAY_AHEAD_M = 8.0f; // hull fix: avoidance measures "ahead" towards the route this far on
 constexpr float VEH_PASS_SLIDE_M = 1.5f; // hull fix: closer than this, a vehicle steering past slides along the other hull
 constexpr float VEH_FOLLOW_M = 1.5f; // hull fix: one driving ahead the same way is followed this much further than VEH_GAP
-constexpr float VEH_STEER_LOOK_S = 2.0f;
+constexpr float VEH_STEER_LOOK_S = 2.0f; // hull fix: it starts steering past one this many seconds of closing speed ahead
 // Gate lanes: a gate is one lane, crossed one direction at a time. A vehicle with a gate on its route takes
 // the lane within VEH_LANE_CLAIM_M of the gate line (if free, or held by vehicles coming from its side and
 // nobody waited VEH_LANE_FAIR_S on the other side); otherwise it waits with its nose VEH_LANE_HOLD_M short
 // of the gate line. It frees the lane once its hull is past the gate.
 constexpr float VEH_LANE_CLAIM_M = 18.0f;
 constexpr float VEH_LANE_HOLD_M = 12.0f;
-constexpr float VEH_LANE_FAIR_S = 12.0f; // hull fix: it starts steering past one this many seconds of closing speed ahead
+constexpr float VEH_LANE_FAIR_S = 12.0f;
+// Bay fix: standing still this long inside a garage / hangar footprint (not parked in its bay): put in its bay
+// (on its way in) or on the apron in front, and the order goes on from there.
+constexpr float VEH_BAY_STUCK_S = 4.0f;
+// Bay fix round: a return that gave up short of home because of other vehicles (its way is open) tries again
+// this often while it stands there.
+constexpr float VEH_RETURN_RETRY_S = 10.0f;
 constexpr float VEH_BLOCK_REPLAN_S = 2.5f; // blocked by another vehicle this long: re-plan around it (its cells penalised)
 constexpr float VEH_BLOCK_BACK_S = 4.5f; // ... this long: the lower-priority one backs off / steps aside
 constexpr float VEH_BACK_TIME_S = 2.0f; // seconds a yielding vehicle backs off
@@ -783,6 +789,11 @@ struct Vehicle {
 	// lane_wait_t = seconds waited.
 	int lane_cell = -1, lane_wait_cell = -1, lane_side = 0;
 	float lane_wait_t = 0.0f;
+	// Bay fix: on its straight bay lane (inside a garage / hangar footprint, or on the two cells in front of
+	// its own bay door while driving in or out). Vehicle-vehicle hull collision is off for such a pair
+	// (the neighbour bay's longer hull no longer blocks it in the doorway). Set each substep.
+	bool bay_lane = false;
+	float inside_t = 0.0f; // seconds standing still inside a garage / hangar footprint, not in its bay
 	float vx = 0.0f, vy = 0.0f; // m/s actually driven last substep (others read it to yield / follow)
 	bool alive() const { return state != VehState::Destroyed; }
 };
@@ -1152,6 +1163,12 @@ public:
 	// Hull fix round: one of the two cells straight in front of a garage / hangar bay door (kept clear:
 	// only roads may go there; structures are refused with ERR_BLOCKS_EXIT, mines skip it).
 	bool bay_exit_cell(int cell) const;
+	// Bay fix: the garage / hangar whose footprint holds (x, y), -1 none; its bay nearest (x, y) across the doors.
+	int bay_building_at(float x, float y) const;
+	int nearest_bay(const Structure &s, float x, float y) const;
+	// Bay fix: where a vehicle's route starts. In its bay, or standing anywhere inside a garage / hangar
+	// footprint, it first drives straight out to that bay's apron cell (first = that cell, else -1).
+	Vec2 veh_route_start(const Vehicle &v, int *first = nullptr) const;
 	// Dev/test: a vehicle appears at (x, y) now, delivered (crew, no CP, no queue). Returns its id.
 	int debug_spawn_vehicle(VehicleKind k, float x, float y);
 	Vec2 convoy_entry() const; // map-edge point convoys start from
@@ -1402,6 +1419,8 @@ private:
 	void vehicle_separation(float dt);
 	void vehicle_destroyed(Vehicle &v);
 	void vehicle_parked(Vehicle &v);
+	void vehicle_bay_unstick(Vehicle &v, float dt);
+	bool veh_return_open(const Vehicle &v) const;
 	void vehicle_pick_bay(Vehicle &v);
 	void vehicles_building_lost(int idx);
 	void vehicle_squads(float dt);
@@ -1763,6 +1782,8 @@ private:
 		int users = 0;
 		int dir = 0; // +1 / -1: the side the vehicles in the lane come from
 		float wait[2] = { 0.0f, 0.0f }; // [0] side -1, [1] side +1
+		float last = -1.0f; // bay fix round: metres from the gate line of the last user not yet across it (-1 none)
+		float near[2] = { 1e30f, 1e30f }; // bay fix round: the waiter nearest the gate line per side (m from it)
 	};
 	std::vector<GateLane> gate_lanes_;
 	GateLane &gate_lane(int cell);
