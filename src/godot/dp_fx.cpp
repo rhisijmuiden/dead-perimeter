@@ -192,9 +192,13 @@ void fragment() {
 		float cool = smoothstep(0.25, 0.8, 1.0 - T);
 		float sm = m * mix(0.3, 0.85, cool) * (1.0 - smoothstep(0.55, 1.0, f));
 		nv = puff_normal(p, n, n2);
-		alb = mix(vec3(0.012, 0.011, 0.01), vec3(0.03, 0.027, 0.024), n) * mix(0.8, 2.5, night) * sm;
+		// Soot inside the hot ball is barely lit (lit grey soot over the glow read pale and muddy).
+		alb = mix(vec3(0.012, 0.011, 0.01), vec3(0.03, 0.027, 0.024), n) * mix(0.8, 1.8, night) * sm * (1.0 - 0.8 * heat);
 		// Energy drops with temperature, so the late orange phase stays below the glow threshold.
-		col = hot(heat) * heat * m * (0.8 + 3.6 * T * T) * tint;
+		// The ramp is held saturated below white heat (AgX bleaches bright orange to peach): less green
+		// and blue in the orange phase, and the deep-red phase keeps a glow floor of its own.
+		vec3 fc = hot(heat) * vec3(1.0, mix(0.66, 1.0, smoothstep(0.75, 1.0, heat)), mix(0.3, 1.0, smoothstep(0.8, 1.0, heat)));
+		col = fc * (heat + 0.18 * smoothstep(0.04, 0.3, T)) * m * (0.55 + 3.0 * T * T * T) * tint;
 		a = sm * (1.0 - heat * 0.6);
 	} else if (ty == 1 || ty == 7) {
 		// Thick black smoke (explosions, fire columns): dense soft core, thin ragged edges, thinning
