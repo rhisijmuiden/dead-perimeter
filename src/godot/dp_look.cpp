@@ -169,9 +169,20 @@ void vertex() {
 	vec3 o = MODEL_MATRIX[3].xyz;
 	vec3 cam = INV_VIEW_MATRIX[3].xyz;
 	float fade = 1.0 - smoothstep(fade_start, fade_end, distance(o, cam));
-	vec4 m = ground_masks(o.xz, o.y);
-	float kill = max(max(m.y, m.z), max(m.x, m.w) * kill_soft);
-	float s = fade * (1.0 - smoothstep(0.35, 0.75, kill));
+	float s = 0.0;
+	if (fade > 0.0) { // past the fade end: skip the ground lookups (the whole instance takes this branch)
+		vec4 m = ground_masks(o.xz, o.y);
+		float kill = max(max(m.y, m.z), max(m.x, m.w) * kill_soft);
+		s = fade * (1.0 - smoothstep(0.35, 0.75, kill));
+	}
+	if (s <= 0.0) {
+		// Faded out or folded away: collapse to the root point (zero-area triangles, as before)
+		// without the sway and colour lookups.
+		VERTEX = o;
+		v_col = vec3(0.0);
+		v_nrm = vec3(0.0, 1.0, 0.0);
+		NORMAL = v_nrm;
+	} else {
 	vec3 local = (VERTEX - o) * s;
 	float h01 = UV.y;
 	float gust = textureLod(noise_tex, o.xz / 90.0 - wind_dir * TIME * 0.045, 0.0).r;
@@ -188,6 +199,7 @@ void vertex() {
 	v_col = base * cloud_shade(o.xz, TIME);
 	v_nrm = normalize(mix(NORMAL, vec3(0.0, 1.0, 0.0), normal_up));
 	NORMAL = v_nrm;
+	}
 }
 
 void fragment() {
@@ -962,6 +974,7 @@ void DPLook::build(Node3D *parent, const dp::Game &g) {
 		parent->add_child(fog_);
 	}
 	sent_fog_ = -1.0f;
+	sent_contrast_ = sent_saturation_ = -1.0f;
 	sent_day_ = -1.0f;
 	sent_wind_ = -1.0f;
 	sent_wind_dir_ = 1e9f;
@@ -1021,32 +1034,51 @@ void DPLook::fill_splat(const dp::Game &g, bool worn_only) {
 			}
 		}
 	}
-	// Worn ground: structures and houses, then a soft ring of trampled earth round them.
-	std::vector<int> a(n, 0);
+	// Worn ground: structures (255) and houses (230), then a soft ring of trampled earth round them
+	// (value - 95 per cell step, two steps: a 4-neighbour max dilation applied twice). Only cells
+	// within two steps of a changed source cell can change, so a structure change rewrites that
+	// rectangle instead of the whole map.
+	std::vector<uint8_t> src(n, 0);
 	for (size_t i = 0; i < n; ++i) {
-		if (t.cells[i] == dp::Terrain::House) {
-			a[i] = 230;
-		}
 		if (i < g.struct_at.size() && g.struct_at[i] >= 0) {
-			a[i] = 255;
+			src[i] = 255;
+		} else if (t.cells[i] == dp::Terrain::House) {
+			src[i] = 230;
 		}
 	}
-	for (int pass = 0; pass < 2; ++pass) {
-		std::vector<int> b = a;
+	int x0 = 0, y0 = 0, x1 = W - 1, y1 = H - 1;
+	if (worn_only && worn_src_.size() == n) {
+		x0 = W, y0 = H, x1 = -1, y1 = -1;
 		for (int y = 0; y < H; ++y) {
+			const uint8_t *a = src.data() + static_cast<size_t>(y) * W, *b = worn_src_.data() + static_cast<size_t>(y) * W;
+			if (std::equal(a, a + W, b)) {
+				continue;
+			}
 			for (int x = 0; x < W; ++x) {
-				int m = a[static_cast<size_t>(y * W + x)];
-				if (x > 0) m = std::max(m, a[static_cast<size_t>(y * W + x - 1)] - 95);
-				if (x < W - 1) m = std::max(m, a[static_cast<size_t>(y * W + x + 1)] - 95);
-				if (y > 0) m = std::max(m, a[static_cast<size_t>((y - 1) * W + x)] - 95);
-				if (y < H - 1) m = std::max(m, a[static_cast<size_t>((y + 1) * W + x)] - 95);
-				b[static_cast<size_t>(y * W + x)] = m;
+				if (a[x] != b[x]) {
+					x0 = std::min(x0, x), x1 = std::max(x1, x), y0 = std::min(y0, y), y1 = std::max(y1, y);
+				}
 			}
 		}
-		a.swap(b);
+		if (x1 < 0) {
+			return; // same footprint (e.g. a tier change): nothing to redraw
+		}
+		x0 = std::max(x0 - 2, 0), y0 = std::max(y0 - 2, 0), x1 = std::min(x1 + 2, W - 1), y1 = std::min(y1 + 2, H - 1);
 	}
-	for (size_t i = 0; i < n; ++i) {
-		p[i * 4 + 3] = static_cast<uint8_t>(std::clamp(a[i], 0, 255));
+	worn_src_.swap(src);
+	static constexpr int OFF[13][3] = { { 0, 0, 0 }, { -1, 0, 1 }, { 1, 0, 1 }, { 0, -1, 1 }, { 0, 1, 1 }, { -2, 0, 2 }, { 2, 0, 2 }, { 0, -2, 2 },
+		{ 0, 2, 2 }, { -1, -1, 2 }, { 1, -1, 2 }, { -1, 1, 2 }, { 1, 1, 2 } };
+	for (int y = y0; y <= y1; ++y) {
+		for (int x = x0; x <= x1; ++x) {
+			int m = 0;
+			for (const auto &o : OFF) {
+				const int xx = x + o[0], yy = y + o[1];
+				if (xx >= 0 && xx < W && yy >= 0 && yy < H) {
+					m = std::max(m, static_cast<int>(worn_src_[static_cast<size_t>(yy * W + xx)]) - 95 * o[2]);
+				}
+			}
+			p[static_cast<size_t>(y * W + x) * 4 + 3] = static_cast<uint8_t>(m);
+		}
 	}
 	if (splat_img_.is_null() || splat_img_->get_width() != W || splat_img_->get_height() != H) {
 		splat_img_ = Image::create_from_data(W, H, false, Image::FORMAT_RGBA8, splat_bytes_);
@@ -1055,6 +1087,7 @@ void DPLook::fill_splat(const dp::Game &g, bool worn_only) {
 		splat_img_->set_data(W, H, false, Image::FORMAT_RGBA8, splat_bytes_);
 		splat_tex_->update(splat_img_);
 	}
+	worn_rect_cells_ = (x1 - x0 + 1) * (y1 - y0 + 1);
 }
 
 void DPLook::structures_changed(const dp::Game &g) {
@@ -1065,7 +1098,7 @@ void DPLook::structures_changed(const dp::Game &g) {
 }
 
 MultiMeshInstance3D *DPLook::make_batch(Node3D *parent, const Ref<Mesh> &mesh, const PackedFloat32Array &buf, int count,
-		bool colors, int cx, int cy, bool shadow_only, bool cast_shadow, MultiMeshInstance3D *reuse) {
+		bool colors, int cx, int cy, bool shadow_only, bool cast_shadow, MultiMeshInstance3D *reuse, int sub) {
 	if (count <= 0) {
 		if (reuse) {
 			reuse->queue_free();
@@ -1087,7 +1120,13 @@ MultiMeshInstance3D *DPLook::make_batch(Node3D *parent, const Ref<Mesh> &mesh, c
 	inst->set_multimesh(mm);
 	// Chunk bounds (instances never leave their 64 m chunk; trees reach 14 m up and sway < 1 m).
 	const float s = static_cast<float>(CHUNK) * dp::CELL;
-	inst->set_custom_aabb(AABB(Vector3(static_cast<float>(cx) * s - 4.0f, -30.0f, static_cast<float>(cy) * s - 4.0f), Vector3(s + 8.0f, 80.0f, s + 8.0f)));
+	float x0 = static_cast<float>(cx) * s, z0 = static_cast<float>(cy) * s, side = s;
+	if (sub >= 0) {
+		side = s / GRASS_SUB;
+		x0 += static_cast<float>(sub % GRASS_SUB) * side;
+		z0 += static_cast<float>(sub / GRASS_SUB) * side;
+	}
+	inst->set_custom_aabb(AABB(Vector3(x0 - 4.0f, -30.0f, z0 - 4.0f), Vector3(side + 8.0f, 80.0f, side + 8.0f)));
 	inst->set_cast_shadows_setting(shadow_only ? GeometryInstance3D::SHADOW_CASTING_SETTING_SHADOWS_ONLY
 											   : (cast_shadow ? GeometryInstance3D::SHADOW_CASTING_SETTING_ON : GeometryInstance3D::SHADOW_CASTING_SETTING_OFF));
 	return inst;
@@ -1104,7 +1143,8 @@ void DPLook::build_grass(const dp::Game &g) {
 	for (int cy = 0; cy < chunks_y_; ++cy) {
 		for (int cx = 0; cx < chunks_x_; ++cx) {
 			Chunk &ch = chunks_[static_cast<size_t>(cy * chunks_x_ + cx)];
-			std::vector<float> grass, bush, rock;
+			std::vector<float> grass[GRASS_SUB * GRASS_SUB], bush, rock;
+			constexpr int SUB_CELLS = CHUNK / GRASS_SUB;
 			for (int y = cy * CHUNK; y < std::min(t.h, (cy + 1) * CHUNK); ++y) {
 				for (int x = cx * CHUNK; x < std::min(t.w, (cx + 1) * CHUNK); ++x) {
 					const dp::Terrain tt = t.at(x, y);
@@ -1128,6 +1168,7 @@ void DPLook::build_grass(const dp::Game &g) {
 						dens *= 0.2f; // rock
 					}
 					const int nt = static_cast<int>(dens) + (hash01(cell_seed) < dens - std::floor(dens) ? 1 : 0);
+					std::vector<float> &gq = grass[((y - cy * CHUNK) / SUB_CELLS) * GRASS_SUB + (x - cx * CHUNK) / SUB_CELLS];
 					for (int i = 0; i < nt; ++i) {
 						const uint32_t h = cell_seed + static_cast<uint32_t>(i) * 0x9E3779B9u;
 						const float px = (static_cast<float>(x) + hash01(h * 3u + 1u)) * dp::CELL;
@@ -1135,7 +1176,7 @@ void DPLook::build_grass(const dp::Game &g) {
 						const float s = 0.75f + 0.6f * hash01(h * 7u + 3u);
 						float xf[12];
 						put_xf(xf, hash01(h * 11u + 4u) * 6.2831853f, s, 0.8f + 0.5f * hash01(h * 13u + 5u), Vector3(px, t.height_at(px, pz) - 0.03f, pz));
-						grass.insert(grass.end(), xf, xf + 12);
+						gq.insert(gq.end(), xf, xf + 12);
 					}
 					// Bushes at forest edges and scattered in meadows; rocks on slopes and in forest.
 					const float pb = tt == dp::Terrain::Forest ? 0.1f : 0.012f;
@@ -1157,18 +1198,20 @@ void DPLook::build_grass(const dp::Game &g) {
 					}
 				}
 			}
-			auto upload = [&](std::vector<float> &v, const Ref<ArrayMesh> &mesh, MultiMeshInstance3D *old) {
+			auto upload = [&](std::vector<float> &v, const Ref<ArrayMesh> &mesh, MultiMeshInstance3D *old, int sub) {
 				PackedFloat32Array buf;
 				buf.resize(static_cast<int64_t>(v.size()));
 				if (!v.empty()) {
 					std::copy(v.begin(), v.end(), buf.ptrw());
 				}
-				return make_batch(parent_, mesh, buf, static_cast<int>(v.size() / 12), false, cx, cy, false, false, old);
+				return make_batch(parent_, mesh, buf, static_cast<int>(v.size() / 12), false, cx, cy, false, false, old, sub);
 			};
-			ch.grass = upload(grass, grass_mesh_, ch.grass);
-			ch.bush = upload(bush, bush_mesh_, ch.bush);
-			ch.rock = upload(rock, rock_mesh_, ch.rock);
-			grass_instances_ += static_cast<int>(grass.size() / 12);
+			for (int k = 0; k < GRASS_SUB * GRASS_SUB; ++k) {
+				ch.grass[k] = upload(grass[k], grass_mesh_, ch.grass[k], k);
+				grass_instances_ += static_cast<int>(grass[k].size() / 12);
+			}
+			ch.bush = upload(bush, bush_mesh_, ch.bush, -1);
+			ch.rock = upload(rock, rock_mesh_, ch.rock, -1);
 		}
 	}
 	apply_ranges();
@@ -1262,7 +1305,7 @@ void DPLook::rebuild_trees(const dp::Game &g) {
 
 void DPLook::apply_ranges() {
 	// Whole chunks swap between the full tree models and the far LODs at the chunk centre's
-	// distance; grass chunks drop out once even their nearest corner is past the fade end.
+	// distance; grass batches drop out once even their nearest corner is past the fade end.
 	const Preset &q = PRESETS[quality_];
 	for (Chunk &ch : chunks_) {
 		for (MultiMeshInstance3D *mi : ch.tree) {
@@ -1275,8 +1318,11 @@ void DPLook::apply_ranges() {
 				mi->set_visibility_range_begin(q.tree_lod);
 			}
 		}
-		if (ch.grass) {
-			ch.grass->set_visibility_range_end(q.grass_fade1 + 32.0f);
+		for (MultiMeshInstance3D *mi : ch.grass) {
+			if (mi) {
+				// Box centre to its farthest tuft < 32 m (half diagonal 23 m, height), as for whole chunks.
+				mi->set_visibility_range_end(q.grass_fade1 + 32.0f);
+			}
 		}
 		for (MultiMeshInstance3D *mi : { ch.bush, ch.rock }) {
 			if (mi) {
@@ -1325,8 +1371,14 @@ void DPLook::update_lighting(const dp::Game &g, Environment *env, DirectionalLig
 	}
 	const float night = 1.0f - daylight;
 	// Grading: a touch more contrast and less saturation at night (cold, grim), warm and full by day.
-	env->set_adjustment_contrast(1.06f + 0.06f * night);
-	env->set_adjustment_saturation(1.0f - 0.2f * night + 0.08f * dusk);
+	// (Written only when it moves: each Environment setter re-sends the whole adjustment block.)
+	const float contrast = 1.06f + 0.06f * night, saturation = 1.0f - 0.2f * night + 0.08f * dusk;
+	if (std::fabs(contrast - sent_contrast_) > 0.0005f || std::fabs(saturation - sent_saturation_) > 0.0005f) {
+		sent_contrast_ = contrast;
+		sent_saturation_ = saturation;
+		env->set_adjustment_contrast(contrast);
+		env->set_adjustment_saturation(saturation);
+	}
 	// Night fog volume: on only after dusk (saves its cost by day), denser in the small hours.
 	const Preset &q = PRESETS[quality_];
 	const bool want = q.vol_fog && forward_plus() && night > 0.35f;
@@ -1342,7 +1394,7 @@ void DPLook::update_lighting(const dp::Game &g, Environment *env, DirectionalLig
 		sent_fog_ = fog;
 		fog_mat_->set_density(fog);
 	}
-	if (sun) {
+	if (sun && sun->get_param(Light3D::PARAM_VOLUMETRIC_FOG_ENERGY) != 0.25f) {
 		// The moon lights the fog only faintly; lamps and searchlights do the work.
 		sun->set_param(Light3D::PARAM_VOLUMETRIC_FOG_ENERGY, 0.25f);
 	}

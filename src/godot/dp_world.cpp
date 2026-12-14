@@ -259,6 +259,7 @@ Dictionary DPWorld::debug_render_stats() const {
 	d["drain_usec"] = static_cast<int64_t>(stat_drain_usec_);
 	d["worn_usec"] = static_cast<int64_t>(stat_worn_usec_);
 	d["worn_updates"] = static_cast<int64_t>(stat_worn_updates_);
+	d["worn_rect_cells"] = look_.worn_rect_cells();
 	d["wall_rebuilds"] = static_cast<int64_t>(stat_wall_rebuilds_);
 	d["wall_color_updates"] = static_cast<int64_t>(stat_wall_color_updates_);
 	d["pole_lamps_lit"] = static_cast<int64_t>(stat_pole_lamps_);
