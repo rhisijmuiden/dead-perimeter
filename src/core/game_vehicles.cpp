@@ -1656,7 +1656,11 @@ void Game::vehicle_drive(Vehicle &v, float dt, bool night) {
 			structures[static_cast<size_t>(si)].veh_hold = 1.5f; // still in the gateway
 		}
 	}
+	const float map_w = static_cast<float>(W) * CELL, map_h = static_cast<float>(terrain.h) * CELL;
 	auto ok_cell = [&](float px, float py) {
+		if (!(px >= 0.0f && py >= 0.0f && px < map_w && py < map_h)) {
+			return false; // SecPiet 3f: cell_of clamps, so steering / backing off used to drive off the map edge
+		}
 		const int c = cell_of(px, py);
 		if (c == cur) {
 			return true;

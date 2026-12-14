@@ -889,3 +889,30 @@ TEST_CASE("SecPiet 3f: a crowd swapping sides through one vehicle gate settles; 
 		}
 	}
 }
+
+// Steering past / backing off from another vehicle picked points by cell_of, which clamps onto the map:
+// at the map edge a vehicle drove up to 6 m off it (cells x < 0 for every unclamped position cast).
+TEST_CASE("SecPiet 3f: a vehicle yielding at the map edge stays on the map") {
+	for (const float y0 : { 0.5f, 1.1f, 1.7f }) {
+		for (int kb = 0; kb < 4; ++kb) {
+			CAPTURE(y0);
+			CAPTURE(kb);
+			Game g;
+			setupp(g);
+			const int a = g.debug_spawn_vehicle(VehicleKind::Mrap, 0.5f, y0);
+			const int b = g.debug_spawn_vehicle(static_cast<VehicleKind>(kb), 3.0f, y0 + 0.3f);
+			REQUIRE(g.order_vehicle(a, "move", Vec2{ 30.0f, 1.0f }, {}));
+			REQUIRE(g.order_vehicle(b, "move", Vec2{ 0.5f, 0.5f }, {}));
+			float worst = 1e9f;
+			for (int s = 0; s < 30 * 40; ++s) {
+				g.step(1.0f / 30.0f);
+				g.horde.clear();
+				g.events.clear();
+				for (const Vehicle &v : g.vehicles()) {
+					worst = std::min(worst, std::min(v.x, v.y));
+				}
+			}
+			CHECK(worst >= 0.0f);
+		}
+	}
+}
