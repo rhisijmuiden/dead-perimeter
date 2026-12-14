@@ -1250,6 +1250,15 @@ void Game::spawn_wanderer() {
 
 bool Game::attractor_near(float px, float py) const {
 	const float r2 = ZOMBIE_JOG_RADIUS * ZOMBIE_JOG_RADIUS;
+	if (att_grid_ && px >= 0.0f && py >= 0.0f) {
+		const int gx = static_cast<int>(px * (1.0f / ATTRACT_CELL)), gy = static_cast<int>(py * (1.0f / ATTRACT_CELL));
+		if (gx < att_w_ && gy < att_h_) {
+			const uint8_t c = att_cover_[static_cast<size_t>(gy * att_w_ + gx)];
+			if (c != 1) {
+				return c == 2;
+			}
+		}
+	}
 	for (const Vec2 &a : attractors_) {
 		const float dx = a.x - px, dy = a.y - py;
 		if (dx * dx + dy * dy < r2) {
@@ -1257,6 +1266,49 @@ bool Game::attractor_near(float px, float py) const {
 		}
 	}
 	return false;
+}
+
+// The coverage grid for attractor_near, built when there are more than a few attractors (a
+// minefield under siege). Per attractor only the cells of its bounding square are visited.
+void Game::build_attractor_grid() {
+	att_grid_ = attractors_.size() > 6;
+	if (!att_grid_) {
+		return;
+	}
+	att_w_ = static_cast<int>(std::ceil(static_cast<float>(terrain.w) * CELL / ATTRACT_CELL));
+	att_h_ = static_cast<int>(std::ceil(static_cast<float>(terrain.h) * CELL / ATTRACT_CELL));
+	att_cover_.assign(static_cast<size_t>(att_w_ * att_h_), 0);
+	// Per row of cells: the span a disc touches (marked 1 unless already 2) and the span wholly inside
+	// it (2). Both spans are widened / narrowed by a small margin, so float rounding can only turn a
+	// 0 or 2 into a 1 (which falls back to the exact loop), never give a wrong answer.
+	const float r = ZOMBIE_JOG_RADIUS, r2 = r * r, eps = 1e-3f, inv = 1.0f / ATTRACT_CELL;
+	for (const Vec2 &a : attractors_) {
+		const int y0 = std::max(0, static_cast<int>(std::floor((a.y - r) * inv)));
+		const int y1 = std::min(att_h_ - 1, static_cast<int>(std::floor((a.y + r) * inv)));
+		for (int gy = y0; gy <= y1; ++gy) {
+			const float ly = static_cast<float>(gy) * ATTRACT_CELL, hy = ly + ATTRACT_CELL;
+			const float ny = std::max(0.0f, std::max(ly - a.y, a.y - hy)); // nearest / farthest row edge
+			const float fy = std::max(std::fabs(ly - a.y), std::fabs(hy - a.y));
+			if (ny >= r) {
+				continue;
+			}
+			uint8_t *row = &att_cover_[static_cast<size_t>(gy * att_w_)];
+			const float w1 = std::sqrt(r2 - ny * ny) + eps;
+			const int t0 = std::max(0, static_cast<int>(std::floor((a.x - w1) * inv)));
+			const int t1 = std::min(att_w_ - 1, static_cast<int>(std::floor((a.x + w1) * inv)));
+			for (int gx = t0; gx <= t1; ++gx) {
+				row[gx] = row[gx] ? row[gx] : 1;
+			}
+			if (fy < r - eps) {
+				const float w2 = std::sqrt(r2 - fy * fy) - eps;
+				const int f0 = std::max(0, static_cast<int>(std::ceil((a.x - w2) * inv)));
+				const int f1 = std::min(att_w_ - 1, static_cast<int>(std::floor((a.x + w2) * inv)) - 1);
+				for (int gx = f0; gx <= f1; ++gx) {
+					row[gx] = 2;
+				}
+			}
+		}
+	}
 }
 
 void Game::trigger_game_over(const char *key) {
@@ -1321,6 +1373,7 @@ void Game::update_horde(float dt) {
 			attractors_.push_back(Vec2{ b.x, b.y });
 		}
 	}
+	build_attractor_grid();
 
 	const size_t cap = horde.capacity();
 	for (size_t i = 0; i < cap; ++i) {

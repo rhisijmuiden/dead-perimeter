@@ -258,14 +258,19 @@ TEST_CASE("fog of war: rebuilt every 0.25 s; a group leaving vision leaves a las
 	CHECK(g.vis_version() - v0 >= 5); // 1.5 s / 0.25 s
 	CHECK(g.walker_seen(static_cast<size_t>(z)));
 	CHECK(contacts_of(g, ContactSource::LastSeen) == 0);
-	// The group "walks" out of vision.
-	for (size_t i = 0; i < g.horde.capacity(); ++i) {
-		g.horde.x[i] += 150.0f;
+	// The group walks out of vision (3 m/s east): last_seen where it was last seen.
+	for (int k = 0; k < 40; ++k) {
+		for (size_t i = 0; i < g.horde.capacity(); ++i) {
+			g.horde.x[i] += 1.5f;
+		}
+		run(g, 0.5f);
 	}
-	run(g, 2.5f);
+	CHECK_FALSE(g.walker_seen(static_cast<size_t>(z)));
 	REQUIRE(contacts_of(g, ContactSource::LastSeen) == 1);
 	const Contact &lc = g.contacts().back();
-	CHECK(std::fabs(lc.x - (c.x + 9.5f)) < 3.0f);
+	CHECK(lc.x > c.x + 10.0f);
+	CHECK(lc.x < c.x + 40.0f);
+	CHECK(g.horde.x[static_cast<size_t>(z)] - lc.x > 20.0f); // stays where it was seen
 	CHECK(lc.count == 5);
 	// Contacts age out after 30 s.
 	run(g, 31.0f);
@@ -361,7 +366,7 @@ TEST_CASE("drone: auto-investigates a sensor alert, hovers 20 s, reports, return
 	const GameEvent *r = find(evs, GameEvent::DroneReport);
 	REQUIRE(r != nullptr);
 	CHECK(r->cell == st);
-	CHECK(r->a == 12);
+	CHECK(r->a == 10); // rounded like the contacts (12 walkers: ~10)
 	CHECK(contacts_of(g, ContactSource::Drone) == 1);
 	CHECK(d.state == DroneMode::Returning);
 	for (int k = 0; k < 30 * 20 && d.flying(); ++k) {
@@ -810,4 +815,145 @@ TEST_CASE("detection: noise sources, new_game reset, hostile input") {
 	CHECK(g.mine_blasts().empty());
 	CHECK(g.roam_time() < 0.0f);
 	CHECK(g.fog_of_war());
+}
+
+// ---------------------------------------------------------------- review fixes (DevPiet)
+
+TEST_CASE("contacts: a group wiped out in plain view leaves no last_seen contact") {
+	Game g;
+	const CellPos cp = setup(g);
+	const Vec2 c = centre(cp);
+	std::vector<int> ids;
+	for (int i = 0; i < 6; ++i) {
+		ids.push_back(frozen(g, c.x + 8.0f + static_cast<float>(i), c.y + 8.0f));
+	}
+	run(g, 1.5f);
+	REQUIRE(g.seen_walkers() == 6);
+	for (const int i : ids) {
+		g.horde.kill(i);
+	}
+	run(g, 3.0f);
+	CHECK(contacts_of(g, ContactSource::LastSeen) == 0);
+}
+
+TEST_CASE("drone: no second drone for a spot a drone is already on; a far alert still gets one") {
+	Game g;
+	const CellPos cp = setup(g);
+	g.complete_research_now("drones");
+	g.complete_research_now("minefields");
+	const CellPos st1{ cp.x + 6, cp.y + 6 }, st2{ cp.x + 6, cp.y + 10 };
+	REQUIRE(g.place("generator", { cp.x + 4, cp.y + 6 }, 0));
+	REQUIRE(g.place("drone_station", st1, 0));
+	REQUIRE(g.place("generator", { cp.x + 4, cp.y + 10 }, 0));
+	REQUIRE(g.place("drone_station", st2, 0));
+	const CellPos sc{ cp.x + 40, cp.y };
+	REQUIRE(g.place("generator", { sc.x, sc.y + 2 }, 0));
+	REQUIRE(g.place("motion_sensor", sc, 0));
+	const CellPos near_mine{ sc.x, sc.y - 4 }, far_mine{ sc.x, sc.y - 30 };
+	REQUIRE(g.place_mines(near_mine, near_mine) == 1);
+	REQUIRE(g.place_mines(far_mine, far_mine) == 1);
+	run(g, 0.5f);
+	const Vec2 p = centre(sc);
+	for (int i = 0; i < 12; ++i) {
+		frozen(g, p.x + 4.0f + static_cast<float>(i % 4), p.y + static_cast<float>(i / 4));
+	}
+	std::vector<GameEvent> evs = run(g, 0.5f);
+	REQUIRE(count(evs, GameEvent::SensorAlert) == 1);
+	CHECK(g.drones_flying() == 1);
+	run(g, 2.0f);
+	// A blast ~10 m from the group the first drone is on its way to: same spot, no second drone.
+	frozen(g, centre(near_mine).x, centre(near_mine).y);
+	evs = run(g, 1.0f);
+	REQUIRE(count(evs, GameEvent::MineBlast) == 1);
+	CHECK(g.drones_flying() == 1);
+	// A blast 50 m further on: the second drone goes.
+	frozen(g, centre(far_mine).x, centre(far_mine).y);
+	evs = run(g, 1.0f);
+	REQUIRE(count(evs, GameEvent::MineBlast) == 1);
+	CHECK(g.drones_flying() == 2);
+	// After the report the spot stays handled for a while: the first drone heads home.
+	evs = run(g, 30.0f);
+	CHECK(count(evs, GameEvent::DroneReport) == 2);
+}
+
+TEST_CASE("drone: the range check counts the descent; an accepted order reaches its target and reports") {
+	Game g;
+	const CellPos cp = setup(g);
+	g.complete_research_now("drones");
+	const CellPos st{ cp.x + 6, cp.y + 6 };
+	REQUIRE(g.place("generator", { cp.x + 4, cp.y + 6 }, 0));
+	REQUIRE(g.place("drone_station", st, 0));
+	run(g, 0.2f);
+	const Vec2 home = at(g, st).center();
+	// The preview changes nothing.
+	std::string why = "x";
+	CHECK(g.can_drone_investigate(st, home.x + 30.0f, home.y, &why));
+	CHECK(why.empty());
+	CHECK(at(g, st).drone.state == DroneMode::Docked);
+	CHECK_FALSE(g.can_drone_investigate({ cp.x, cp.y }, home.x, home.y, &why));
+	CHECK(why == "ERR_NO_DRONE");
+	REQUIRE(g.drone_investigate(st, home.x + 30.0f, home.y));
+	run(g, 7.0f);
+	const DroneState &d = at(g, st).drone;
+	REQUIRE(d.flying());
+	REQUIRE(d.z == doctest::Approx(DRONE_ALT));
+	const float tx = home.x - 150.0f, ty = home.y + 40.0f;
+	const float legs = (std::hypot(tx - d.x, ty - d.y) + std::hypot(home.x - tx, home.y - ty)) / DRONE_SPEED;
+	const float descent = DRONE_ALT / DRONE_CLIMB;
+	// Enough for both legs and the reserve but not for the descent onto the pad: refused (it would
+	// have turned home before getting there).
+	at_mut(g, st).drone.battery = (legs + DRONE_RESERVE_S + 1.0f) / DRONE_ENDURANCE_S;
+	CHECK_FALSE(g.drone_investigate(st, tx, ty, &why));
+	CHECK(why == "ERR_OUT_OF_RANGE");
+	// Just enough: it gets there, reports (hover cut short by the battery) and lands.
+	at_mut(g, st).drone.battery = (legs + descent + DRONE_RESERVE_S + 0.5f) / DRONE_ENDURANCE_S;
+	REQUIRE(g.drone_investigate(st, tx, ty, &why));
+	bool on_station = false;
+	int reports = 0;
+	for (int k = 0; k < 30 * 40; ++k) {
+		g.step(1.0f / 30.0f);
+		on_station = on_station || d.state == DroneMode::OnStation;
+		reports += count(g.events, GameEvent::DroneReport);
+		g.events.clear();
+	}
+	CHECK(on_station);
+	CHECK(reports == 1);
+	CHECK_FALSE(d.flying());
+	CHECK(d.battery > 0.0f);
+}
+
+TEST_CASE("radar: a group is reported when the dish passes its bearing") {
+	Game g;
+	const CellPos cp = setup(g);
+	g.complete_research_now("radar");
+	const CellPos rt{ cp.x + 6, cp.y + 6 };
+	REQUIRE(g.place("generator", { cp.x + 4, cp.y + 6 }, 0));
+	REQUIRE(g.place("radar_tower", rt, 0));
+	const Vec2 rc = at(g, rt).center();
+	for (int i = 0; i < 10; ++i) {
+		frozen(g, rc.x - 100.0f + static_cast<float>(i % 5), rc.y + static_cast<float>(i / 5)); // west
+		frozen(g, rc.x + 100.0f + static_cast<float>(i % 5), rc.y + static_cast<float>(i / 5)); // east
+	}
+	int t_west = -1, t_east = -1;
+	float dish_west = 0.0f;
+	for (int k = 0; k < 30 * 6 && (t_west < 0 || t_east < 0); ++k) {
+		g.step(1.0f / 30.0f);
+		g.events.clear();
+		for (const Contact &c : g.contacts()) {
+			if (c.source != ContactSource::Radar) {
+				continue;
+			}
+			if (c.x < rc.x && t_west < 0) {
+				t_west = k;
+				dish_west = at(g, rt).dish;
+			} else if (c.x > rc.x && t_east < 0) {
+				t_east = k;
+			}
+		}
+	}
+	REQUIRE(t_west >= 0);
+	REQUIRE(t_east >= 0);
+	// Opposite bearings: half a rotation apart.
+	CHECK(std::abs(std::abs(t_west - t_east) - static_cast<int>(RADAR_SWEEP_S * 30.0f / 2.0f)) <= 2);
+	CHECK(std::fabs(wrap_angle(dish_west - yaw_of(-100.0f, 0.5f))) < 0.1f);
 }

@@ -26,6 +26,7 @@ constexpr int START_AMMO = 3000;
 constexpr float ZOMBIE_SHAMBLE = 1.1f;
 constexpr float ZOMBIE_JOG = 2.4f;
 constexpr float ZOMBIE_JOG_RADIUS = 25.0f;
+constexpr float ATTRACT_CELL = 4.0f; // attractor coverage grid (step 3e, see Game::attractor_near)
 constexpr float ZOMBIE_ATTACK_DPS = 1.5f; // per zombie, vs walls/gates/structures
 constexpr float GENERATOR_KW = 20.0f;
 constexpr float GENERATOR_L_PER_HOUR = 4.0f;
@@ -251,6 +252,9 @@ constexpr float CONTACT_CLUSTER_M = 12.0f; // walkers in the same / adjacent 12 
 constexpr float CONTACT_LIFE = 30.0f, CONTACT_RADAR_LIFE = 60.0f;
 constexpr float CONTACT_MERGE_M = 15.0f; // a new contact of the same source this close refreshes the old one
 constexpr float CONTACT_SCAN_S = 1.0f; // groups re-clustered this often (last_seen tracking)
+// A seen group gone from vision leaves last_seen only if unseen walkers are within this of it (a
+// group wiped out in view leaves nothing).
+constexpr float CONTACT_GONE_M = 30.0f;
 constexpr int CONTACT_MAX = 64;
 // Motion sensor.
 constexpr float SENSOR_KW = 0.2f;
@@ -265,6 +269,9 @@ constexpr float DRONE_RESERVE_S = 3.0f; // turns home with this much flight time
 constexpr float NOISE_DRONE = 2.0f; // per flying drone
 constexpr float DRONE_LURE_RADIUS = 15.0f, DRONE_LURE_SPEED = 0.3f; // walkers under a drone drift toward it
 constexpr float DRONE_ALERT_LIFE = 90.0f; // unhandled sensor / mine alerts wait this long for a drone
+// A new alert within CONTACT_MERGE_M of a spot a drone is flying to / hovering over, or reported on
+// less than this long ago, is already handled (no second drone, no endless re-checks).
+constexpr float DRONE_HANDLED_S = 30.0f;
 // Radar tower.
 constexpr float RADAR_KW = 4.0f;
 constexpr float RADAR_SWEEP_S = 4.0f;
@@ -811,6 +818,8 @@ public:
 	const std::vector<Contact> &contacts() const { return contacts_; }
 	// Drones.
 	bool drone_investigate(CellPos station, float x, float y, std::string *reason = nullptr);
+	// The same checks as drone_investigate without the order (click-tool preview).
+	bool can_drone_investigate(CellPos station, float x, float y, std::string *reason = nullptr) const;
 	bool drone_recall(CellPos station);
 	bool set_drone_auto(CellPos station, bool on);
 	bool set_drone_auto_radar(CellPos station, bool on);
@@ -1081,6 +1090,9 @@ private:
 	void add_contact(ContactSource src, float x, float y, int count, bool roaming = false);
 	void add_drone_alert(float x, float y, int kind);
 	void drone_takes_alerts(Structure &s);
+	void drone_report(Structure &s);
+	float drone_trip_s(const DroneState &d, Vec2 home, float x, float y, bool hover) const;
+	bool drone_spot_handled(float x, float y) const;
 	void cluster_walkers();
 	void spawn_roaming(int n);
 	void detect_dusk();
@@ -1177,6 +1189,13 @@ private:
 	float gate_scan_timer_ = 0.0f;
 	std::vector<float> wanderer_times_; // clock minutes at which a day wanderer appears
 	std::vector<Vec2> attractors_; // rebuilt each substep
+	// Step 3e: with many attractors (mine blasts) a coverage grid (ATTRACT_CELL m cells: 0 no disc
+	// touches the cell, 1 partly covered, 2 wholly inside a disc) answers attractor_near without the
+	// loop except on the thin partly covered rim. Same answers as the plain loop.
+	std::vector<uint8_t> att_cover_;
+	int att_w_ = 0, att_h_ = 0;
+	bool att_grid_ = false;
+	void build_attractor_grid();
 	std::vector<float> prev_x_, prev_y_;
 	// Flow-field inputs, kept between rebuilds (no reallocation).
 	std::vector<float> flow_cost_;
@@ -1311,6 +1330,11 @@ private:
 		bool taken = false;
 	};
 	std::vector<DroneAlert> drone_alerts_;
+	struct DroneHandled {
+		float x = 0.0f, y = 0.0f;
+		float age = 0.0f;
+	};
+	std::vector<DroneHandled> drone_handled_; // recent drone reports (DRONE_HANDLED_S)
 	std::vector<uint8_t> mines_;
 	int mines_armed_ = 0, mines_spent_ = 0;
 	uint32_t mines_version_ = 0;

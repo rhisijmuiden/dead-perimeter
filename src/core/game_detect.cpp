@@ -92,6 +92,7 @@ void Game::reset_detect() {
 	seen_group_counts_.clear();
 	seen_group_roam_.clear();
 	drone_alerts_.clear();
+	drone_handled_.clear();
 	mines_.assign(static_cast<size_t>(terrain.w * terrain.h), 0);
 	mines_armed_ = mines_spent_ = 0;
 	++mines_version_;
@@ -405,10 +406,25 @@ void Game::update_contacts(float dt) {
 		}
 		return false;
 	};
+	// A seen group that is gone from vision leaves a last_seen contact only when walkers are still
+	// there (an unseen group close to where it was): a group wiped out in plain view leaves nothing.
+	const float gone_r2 = CONTACT_GONE_M * CONTACT_GONE_M;
 	for (size_t k = 0; k < seen_groups_.size(); ++k) {
 		const Vec2 &p = seen_groups_[k];
-		if (!near_now(p.x, p.y)) {
-			add_contact(ContactSource::LastSeen, p.x, p.y, seen_group_counts_[k], seen_group_roam_[k] != 0);
+		if (near_now(p.x, p.y)) {
+			continue;
+		}
+		int left = 0;
+		bool roam = seen_group_roam_[k] != 0;
+		for (const Cluster &c : clusters_) {
+			const float dx = c.x - p.x, dy = c.y - p.y;
+			if (c.seen == 0 && dx * dx + dy * dy <= gone_r2) {
+				left += c.count;
+				roam = roam || c.roaming > 0;
+			}
+		}
+		if (left > 0) {
+			add_contact(ContactSource::LastSeen, p.x, p.y, std::min(left, seen_group_counts_[k]), roam);
 		}
 	}
 	contacts_.erase(std::remove_if(contacts_.begin(), contacts_.end(),
@@ -485,12 +501,34 @@ int Game::drones_flying() const {
 	return n;
 }
 
+// True when a drone already takes care of (x, y): one is flying to or hovering over a spot within
+// CONTACT_MERGE_M, or reported on one less than DRONE_HANDLED_S ago.
+bool Game::drone_spot_handled(float x, float y) const {
+	for (const Structure &s : structures) {
+		const DroneState &d = s.drone;
+		if (s.kind == Kind::DroneStation && (d.state == DroneMode::Outbound || d.state == DroneMode::OnStation) &&
+				dist(d.tx, d.ty, x, y) < CONTACT_MERGE_M) {
+			return true;
+		}
+	}
+	for (const DroneHandled &h : drone_handled_) {
+		if (dist(h.x, h.y, x, y) < CONTACT_MERGE_M) {
+			return true;
+		}
+	}
+	return false;
+}
+
 void Game::add_drone_alert(float x, float y, int kind) {
+	if (drone_spot_handled(x, y)) {
+		return;
+	}
 	for (DroneAlert &a : drone_alerts_) {
 		if (!a.taken && dist(a.x, a.y, x, y) < CONTACT_MERGE_M) {
 			a.x = x;
 			a.y = y;
 			a.age = 0.0f;
+			a.kind = std::min(a.kind, kind); // a sensor or mine alert is not demoted to a radar one
 			return;
 		}
 	}
@@ -504,11 +542,19 @@ void Game::add_drone_alert(float x, float y, int kind) {
 	drone_alerts_.push_back(a);
 }
 
+// Seconds of flight for a trip from where the drone is to (x, y) and home: the climb, both legs, the
+// hover (auto-investigate), the descent onto the pad and the reserve.
+float Game::drone_trip_s(const DroneState &d, Vec2 home, float x, float y, bool hover) const {
+	const float climb = (d.flying() ? std::max(0.0f, DRONE_ALT - d.z) : DRONE_ALT) / DRONE_CLIMB;
+	return (dist(d.x, d.y, x, y) + dist(x, y, home.x, home.y)) / DRONE_SPEED + climb + DRONE_ALT / DRONE_CLIMB + DRONE_RESERVE_S +
+			(hover ? DRONE_HOVER_S : 0.0f);
+}
+
 // An idle (or just reported) drone with auto-investigate takes the nearest alert it can reach and
 // come back from with its battery.
 void Game::drone_takes_alerts(Structure &s) {
 	DroneState &d = s.drone;
-	if (!d.auto_investigate) {
+	if (!d.auto_investigate || (!d.flying() && d.battery < DRONE_MIN_CHARGE)) {
 		return;
 	}
 	const Vec2 home = s.center();
@@ -520,18 +566,14 @@ void Game::drone_takes_alerts(Structure &s) {
 		if (a.taken || (a.kind == 2 && !d.auto_radar)) {
 			continue;
 		}
-		const float out = dist(d.x, d.y, a.x, a.y), back = dist(a.x, a.y, home.x, home.y);
-		const float need = (out + back) / DRONE_SPEED + DRONE_HOVER_S + DRONE_RESERVE_S + (d.flying() ? 0.0f : DRONE_ALT / DRONE_CLIMB);
-		if (need > flight_s || out >= best_d) {
+		const float out = dist(d.x, d.y, a.x, a.y);
+		if (out >= best_d || drone_trip_s(d, home, a.x, a.y, true) > flight_s) {
 			continue;
 		}
 		best = static_cast<int>(i);
 		best_d = out;
 	}
 	if (best < 0) {
-		return;
-	}
-	if (!d.flying() && d.battery < DRONE_MIN_CHARGE) {
 		return;
 	}
 	drone_alerts_[static_cast<size_t>(best)].taken = true;
@@ -541,7 +583,7 @@ void Game::drone_takes_alerts(Structure &s) {
 	d.state = DroneMode::Outbound;
 }
 
-bool Game::drone_investigate(CellPos station, float x, float y, std::string *reason) {
+bool Game::can_drone_investigate(CellPos station, float x, float y, std::string *reason) const {
 	auto fail = [&](const char *r) {
 		if (reason) {
 			*reason = r;
@@ -558,8 +600,8 @@ bool Game::drone_investigate(CellPos station, float x, float y, std::string *rea
 	if (si < 0 || structures[static_cast<size_t>(si)].kind != Kind::DroneStation) {
 		return fail("ERR_NO_DRONE");
 	}
-	Structure &s = structures[static_cast<size_t>(si)];
-	DroneState &d = s.drone;
+	const Structure &s = structures[static_cast<size_t>(si)];
+	const DroneState &d = s.drone;
 	const float mw = static_cast<float>(terrain.w) * CELL, mh = static_cast<float>(terrain.h) * CELL;
 	if (!(x >= 0.0f && y >= 0.0f && x < mw && y < mh)) { // NaN fails too
 		return fail("ERR_OUT_OF_RANGE");
@@ -567,18 +609,24 @@ bool Game::drone_investigate(CellPos station, float x, float y, std::string *rea
 	if (!d.flying() && d.battery < DRONE_MIN_CHARGE) {
 		return fail("ERR_NOT_CHARGED");
 	}
-	const Vec2 home = s.center();
-	const float need = (dist(d.x, d.y, x, y) + dist(x, y, home.x, home.y)) / DRONE_SPEED + DRONE_RESERVE_S + (d.flying() ? 0.0f : DRONE_ALT / DRONE_CLIMB);
-	if (need > d.battery * DRONE_ENDURANCE_S) {
+	if (drone_trip_s(d, s.center(), x, y, false) > d.battery * DRONE_ENDURANCE_S) {
 		return fail("ERR_OUT_OF_RANGE");
 	}
+	if (reason) {
+		reason->clear();
+	}
+	return true;
+}
+
+bool Game::drone_investigate(CellPos station, float x, float y, std::string *reason) {
+	if (!can_drone_investigate(station, x, y, reason)) {
+		return false;
+	}
+	DroneState &d = structures[static_cast<size_t>(struct_at[static_cast<size_t>(cell_index(station))])].drone;
 	d.tx = x;
 	d.ty = y;
 	d.hover = DRONE_HOVER_S;
 	d.state = DroneMode::Outbound;
-	if (reason) {
-		reason->clear();
-	}
 	return true;
 }
 
@@ -622,7 +670,50 @@ bool Game::set_drone_auto_radar(CellPos station, bool on) {
 	return true;
 }
 
+// drone_report(station_cell, x, y, count): count = rounded walkers in its IR disc (0 = nothing), plus
+// a "drone" contact. The spot counts as handled for DRONE_HANDLED_S.
+void Game::drone_report(Structure &s) {
+	DroneState &d = s.drone;
+	int n = 0, roam = 0;
+	const float r2 = DRONE_VIS * DRONE_VIS;
+	auto check = [&](int j) {
+		const size_t k = static_cast<size_t>(j);
+		const float dx = horde.x[k] - d.x, dy = horde.y[k] - d.y;
+		if (horde.alive[k] && dx * dx + dy * dy <= r2) {
+			++n;
+			roam += horde.roam[k] ? 1 : 0;
+		}
+	};
+	if (horde_query_cheaper(DRONE_VIS)) {
+		horde.query(d.x, d.y, DRONE_VIS, check);
+	} else {
+		for (size_t k = 0; k < horde.capacity(); ++k) {
+			check(static_cast<int>(k));
+		}
+	}
+	GameEvent e;
+	e.type = GameEvent::DroneReport;
+	e.cell = s.cell();
+	e.f = d.x;
+	e.g = d.y;
+	e.a = count_estimate(n);
+	events.push_back(e);
+	add_contact(ContactSource::Drone, d.x, d.y, n, roam > 0);
+	if (drone_handled_.size() >= 16) {
+		drone_handled_.erase(drone_handled_.begin());
+	}
+	drone_handled_.push_back(DroneHandled{ d.tx, d.ty, 0.0f });
+}
+
 void Game::update_drones(float dt) {
+	for (size_t i = 0; i < drone_handled_.size();) {
+		drone_handled_[i].age += dt;
+		if (drone_handled_[i].age > DRONE_HANDLED_S) {
+			drone_handled_.erase(drone_handled_.begin() + static_cast<std::ptrdiff_t>(i));
+		} else {
+			++i;
+		}
+	}
 	for (Structure &s : structures) {
 		if (s.kind != Kind::DroneStation) {
 			continue;
@@ -650,10 +741,14 @@ void Game::update_drones(float dt) {
 			}
 		}
 		d.battery = std::max(0.0f, d.battery - dt / DRONE_ENDURANCE_S);
-		// Turns home when what is left only just covers the way back (and the descent).
+		// Turns home when what is left only just covers the way back (and the descent). Cut short on
+		// station, it still reports what it saw.
 		if (d.state != DroneMode::Returning) {
 			const float need = dist(d.x, d.y, home.x, home.y) / DRONE_SPEED + DRONE_RESERVE_S + d.z / DRONE_CLIMB;
 			if (d.battery * DRONE_ENDURANCE_S <= need) {
+				if (d.state == DroneMode::OnStation) {
+					drone_report(s);
+				}
 				d.state = DroneMode::Returning;
 			}
 		}
@@ -679,20 +774,7 @@ void Game::update_drones(float dt) {
 			case DroneMode::OnStation:
 				d.hover -= dt;
 				if (d.hover <= 0.0f) {
-					int n = 0;
-					for (size_t k = 0; k < horde.capacity(); ++k) {
-						if (horde.alive[k] && dist(horde.x[k], horde.y[k], d.x, d.y) <= DRONE_VIS) {
-							++n;
-						}
-					}
-					GameEvent e;
-					e.type = GameEvent::DroneReport;
-					e.cell = s.cell();
-					e.f = d.x;
-					e.g = d.y;
-					e.a = n;
-					events.push_back(e);
-					add_contact(ContactSource::Drone, d.x, d.y, n);
+					drone_report(s);
 					d.state = DroneMode::Returning;
 					drone_takes_alerts(s); // the next alert, straight from here
 				}
@@ -750,30 +832,45 @@ int Game::radar_towers() const {
 	return n;
 }
 
+// The dish turns once per RADAR_SWEEP_S (clockwise seen from above); a walker group in range is
+// reported when the dish passes its bearing. Groups come from the last contact scan (at most
+// CONTACT_SCAN_S old), so the sweep itself costs a few bearings per substep.
 void Game::update_radar(float dt) {
+	bool auto_radar = false;
+	bool any = false;
+	for (const Structure &o : structures) {
+		auto_radar = auto_radar || (o.kind == Kind::DroneStation && o.drone.auto_radar);
+		any = any || (o.kind == Kind::RadarTower && o.powered);
+	}
+	if (!any) {
+		return;
+	}
+	const float range = radar_range(), r2 = range * range;
+	const float turn = 2.0f * PI / RADAR_SWEEP_S * dt;
 	for (Structure &s : structures) {
 		if (s.kind != Kind::RadarTower || !s.powered) {
 			continue;
 		}
-		s.dish = wrap_angle(s.dish - 2.0f * PI / RADAR_SWEEP_S * dt); // clockwise seen from above
-		s.sweep += dt;
-		if (s.sweep < RADAR_SWEEP_S) {
-			continue;
-		}
-		s.sweep -= RADAR_SWEEP_S;
-		cluster_walkers();
+		const float from = s.dish;
+		s.dish = wrap_angle(s.dish - turn);
+		s.sweep = std::fmod(s.sweep + dt, RADAR_SWEEP_S);
 		const Vec2 c = s.center();
-		const float range = radar_range();
-		bool auto_radar = false;
-		for (const Structure &o : structures) {
-			auto_radar = auto_radar || (o.kind == Kind::DroneStation && o.drone.auto_radar);
-		}
 		for (const Cluster &g : clusters_) {
-			if (dist(c.x, c.y, g.x, g.y) <= range) {
-				add_contact(ContactSource::Radar, g.x, g.y, g.count, g.roaming > 0);
-				if (auto_radar) {
-					add_drone_alert(g.x, g.y, 2);
-				}
+			const float dx = g.x - c.x, dy = g.y - c.y;
+			if (dx * dx + dy * dy > r2) {
+				continue;
+			}
+			// Passed this substep: the bearing lies in (dish, from], measured clockwise from `from`.
+			float off = wrap_angle(from - yaw_of(dx, dy));
+			if (off < 0.0f) {
+				off += 2.0f * PI;
+			}
+			if (off >= turn) {
+				continue;
+			}
+			add_contact(ContactSource::Radar, g.x, g.y, g.count, g.roaming > 0);
+			if (auto_radar) {
+				add_drone_alert(g.x, g.y, 2);
 			}
 		}
 	}
