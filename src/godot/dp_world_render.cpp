@@ -5248,9 +5248,12 @@ void DPWorld::update_detect_visuals(float real_dt) {
 	drone_shadow_mm_.end();
 	drone_ir_mm_.end();
 
-	// ---- Mines: rebuilt when the minefield or the roads change. On a road cell the flat patch /
-	// crater sits on the road skin (playtest 3f: half of it stuck through the asphalt): lifted to
-	// the highest ground under its rim plus the skin's lift.
+	// ---- Mines: rebuilt when the minefield or the roads change. Wherever the road skin covers the
+	// ground the flat patch / crater sits on top of it (playtest 3f: half of it stuck through the
+	// asphalt, and next to a road the soft edge hid half the patch): lifted to the highest ground
+	// under its rim plus the skin's lift. The skin is drawn on every cell within one cell of a
+	// player road (build_road_chunk), so a patch counts as covered when a road is that close to its
+	// cell; a crater's rim reaches into the neighbouring cells, so one more ring for craters.
 	const uint32_t mines_sig = game_.mines_version() * 2654435761u ^ (game_.roads_version() + 1u) * 40503u;
 	if (seen_mines_ != mines_sig) {
 		seen_mines_ = mines_sig;
@@ -5266,6 +5269,16 @@ void DPWorld::update_detect_visuals(float real_dt) {
 			}
 			const size_t j = static_cast<size_t>(y * w + x);
 			return (j < rd.size() && rd[j] != 0) || game_.terrain.at(x, y) == dp::Terrain::Road;
+		};
+		auto skinned = [&](int x, int y, int reach) {
+			for (int oy = -reach; oy <= reach; ++oy) {
+				for (int ox = -reach; ox <= reach; ++ox) {
+					if (paved(x + ox, y + oy)) {
+						return true;
+					}
+				}
+			}
+			return false;
 		};
 		auto lift_at = [&](float x, float y, float r, bool on_road) {
 			if (!on_road) {
@@ -5290,12 +5303,11 @@ void DPWorld::update_detect_visuals(float real_dt) {
 			const float ox = (hash01(h + 1u) - 0.5f) * 0.6f, oz = (hash01(h + 2u) - 0.5f) * 0.6f;
 			const float sc = 0.85f + 0.3f * hash01(h + 3u);
 			if (m[i] == 1 && ka < game_.mines_armed()) {
-				const float lift = lift_at(c.x + ox, c.y + oz, 0.45f * sc, paved(cx, cy));
+				const float lift = lift_at(c.x + ox, c.y + oz, 0.45f * sc, skinned(cx, cy, 1));
 				put_yaw(pa + ka * mines_armed_mm_.stride(), yaw, Vector3(sc, 1, sc), world_pos(c.x + ox, c.y + oz, lift));
 				++ka;
 			} else if (m[i] == 2 && kz < game_.mines_spent()) {
-				const bool road_near = paved(cx, cy) || paved(cx + 1, cy) || paved(cx - 1, cy) || paved(cx, cy + 1) || paved(cx, cy - 1);
-				const float lift = lift_at(c.x, c.y, 1.4f * sc, road_near);
+				const float lift = lift_at(c.x, c.y, 1.4f * sc, skinned(cx, cy, 2));
 				put_yaw(pz + kz * mines_spent_mm_.stride(), yaw, Vector3(sc, 1, sc), world_pos(c.x, c.y, lift));
 				++kz;
 			}

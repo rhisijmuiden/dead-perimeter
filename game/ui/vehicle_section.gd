@@ -160,9 +160,10 @@ func _card(id: String) -> Control:
 	facts.add_child(crew)
 	var bay_icon := UIKit.icon("garage" if meta[4] == "M" else "heavy_hangar", 13)
 	facts.add_child(UIKit.margin(bay_icon, 5, 0, 0, 0))
+	# GPU recheck 3f: "Garageplek" / "Hangar" were trimmed to "Garag" / "Hang" once the list
+	# scrolled (scrollbar) in NL. The crew is now the people icon and a number (the card tooltip
+	# spells it out) and the bay label is never clipped: its full width is the row's minimum.
 	var bay := UIKit.value_label("HudCaption")
-	bay.clip_text = true
-	bay.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	bay.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	facts.add_child(bay)
 	# Playtest 3f: the narrowest gate it passes (requisitions().gate): an icon at the end of the
@@ -242,7 +243,7 @@ func _refresh_cards(cp: int, free: int, live: Dictionary) -> void:
 		var needs := str(r.get("requires", meta[5]))
 		var ok := bool(r.get("available", false))
 		var reason := str(r.get("reason", ""))
-		c.crew.text = tr("VEH_CREW_N").format({"n": crew})
+		c.crew.text = Settings.fmt_int(crew)
 		c.bay.text = tr("VEH_BAY_M" if meta[4] == "M" else "VEH_BAY_L")
 		var gate_kind := str(r.get("gate", "vehicle_gate" if id in ["apc", "mbt"] else "gate"))
 		var wide := gate_kind == "vehicle_gate"
