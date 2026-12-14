@@ -5472,165 +5472,857 @@ void DPWorld::update_detect_visuals(float real_dt) {
 }
 
 // ============================================================================ step 3f models
-// Functional placeholders: player roads as a decal layer, garage / heavy hangar shells with a
-// roller door per bay, simple vehicle meshes (hull, turret yaw, gun pitch), muzzle / main gun flash
-// and headlights. Vehicles are few (core VEH_MAX 12), so each one is a small node tree.
+// Player roads (a vertex-coloured decal skin per chunk that blends into the terrain the way map
+// roads do), garage / heavy hangar buildings with roll-up doors and an apron floodlight, and the
+// four vehicles. Vehicles are batched (MultiMesh per kind for hull / turret / gun, shared batches
+// for wheels, tank tracks, crew, flashes, headlights, dust and impacts); per-instance custom data
+// is only used for the track scroll phase and wreck flag (0..1, safe as half floats).
 
 namespace {
 
-const Color K_ROAD_PATH = hex(0x6B6250); // compacted gravel track
-const Color K_ROAD_PAVED = hex(0x383735); // asphalt
-const Color K_TYRE = hex(0x1E1F1E);
-const Color K_TRACK = hex(0x2A2B28);
-const Color K_VEH_GLASS = hex(0x1F2A30);
-constexpr int VEH_HEADLIGHTS_MAX = 8;
+const Color K_ROAD_PATH = hex(0x6F6653); // compacted gravel track (light brown-grey)
+const Color K_ROAD_PAVED = hex(0x3D3C39); // asphalt, a touch fresher than the map roads (C_ROAD)
+const Color K_ROAD_DASH = hex(0x9A968A); // faded centre dash
+const Color K_TYRE = hex(0x1D1E1C);
+const Color K_TYRE_LT = hex(0x2A2B28);
+const Color K_TRACK = hex(0x34322E);
+const Color K_MUD = hex(0x4E4434);
+const Color K_LENS = hex(0x8C8A7E); // headlight glass (off)
+const Color K_UNIFORM = hex(0x58603F);
+const Color K_VEST = hex(0x474D36);
+const Color K_HELMET = hex(0x414830);
+const Color K_SKIN = hex(0x8E6F58);
+const Color K_RIB = hex(0x59625F); // corrugated steel, darker rib
+const Color K_ROOF = hex(0x434947);
+const Color K_HANGAR = hex(0x58605A); // weathered arched steel
+const Color K_DOOR = hex(0x7C8382);
+const Color K_HEADLIGHT = hex(0xFFF1D6);
 
-// Hull length / width per kind (metres), and the muzzle distance ahead of the turret pivot.
+constexpr float ROAD_LIFT = 0.03f; // decal above the terrain
+constexpr int ROAD_SUB = 3; // sub-quads per cell edge (0.67 m)
+
+// Hull length / width per kind (metres), turret pivot (hull local), gun trunnion (turret local) and
+// muzzle distance ahead of the trunnion. Pivot heights match vehicle_turret_height().
 constexpr float VEH_LEN[4] = { 4.6f, 5.6f, 6.6f, 7.4f };
 constexpr float VEH_WID[4] = { 2.0f, 2.4f, 2.8f, 3.5f };
-constexpr float VEH_MUZZLE[4] = { 1.35f, 1.35f, 2.7f, 5.5f };
+constexpr float VEH_TURRET_Z[4] = { 0.15f, 0.2f, -0.3f, 0.35f };
+constexpr float VEH_TRUNNION_Z[4] = { -0.05f, 0.0f, -0.6f, -1.0f };
+constexpr float VEH_MUZZLE[4] = { 1.47f, 1.42f, 2.45f, 5.6f };
+const Vector3 VEH_COAX(0.42f, -0.08f, -0.8f); // tank coax muzzle (gun local)
+// Headlight lamps (hull local, +x side; mirrored).
+const Vector3 VEH_LAMP[4] = { Vector3(0.72f, 1.0f, -2.34f), Vector3(0.75f, 1.3f, -2.86f), Vector3(1.05f, 1.5f, -2.98f), Vector3(1.45f, 1.26f, -2.99f) };
+// Crew figure (turret local, waist at the hatch rim); kinds without a visible crew have y > 50.
+const Vector3 VEH_CREW[4] = { Vector3(0.0f, -0.42f, 0.42f), Vector3(0, 99, 0), Vector3(-0.3f, 0.2f, 0.4f), Vector3(0.6f, 0.44f, 0.45f) };
 
-void wheels(MeshBuilder &mb, int axles, float half_len, float half_w, float r) {
-	for (int a = 0; a < axles; ++a) {
-		const float z = axles == 1 ? 0.0f : -half_len + 2.0f * half_len * a / (axles - 1);
-		for (int sd = -1; sd <= 1; sd += 2) {
-			const float x0 = sd * (half_w - 0.32f), x1 = sd * (half_w + 0.02f);
-			tube(mb, Vector3(x0, r, z), Vector3(x1, r, z), r * 0.9f, K_TYRE);
+struct WheelSet {
+	int axles;
+	float z[6];
+	float x, y, r, w;
+};
+const WheelSet VEH_WHEELS[4] = {
+	{ 2, { -1.45f, 1.45f }, 0.86f, 0.45f, 0.45f, 0.34f },
+	{ 2, { -1.75f, 1.6f }, 1.0f, 0.58f, 0.58f, 0.42f },
+	{ 4, { -2.35f, -1.05f, 0.95f, 2.25f }, 1.18f, 0.55f, 0.55f, 0.4f },
+	{ 6, { -2.45f, -1.47f, -0.49f, 0.49f, 1.47f, 2.45f }, 1.44f, 0.4f, 0.36f, 0.5f },
+};
+constexpr int VEH_WHEELS_MAX = 16; // tank: 6 road wheels + idler + sprocket per side
+constexpr float TRACK_X = 1.44f, TRACK_W = 0.62f, TRACK_PITCH = 0.32f;
+constexpr int VEH_DUST_PUFFS = 12;
+constexpr float VEH_RING_LIFE = 1.1f;
+constexpr float BEAM_LEN = 16.0f, BEAM_DEG = 17.0f;
+
+Color mixc(const Color &a, const Color &b, float t) { return Color(a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t, 1.0f); }
+const Color K_OLIVE_MUD = mixc(hex(0x4E5536), hex(0x4E4434), 0.55f);
+
+// Track belt: scrolling cleats along UV.y (metres around the loop), guide groove along UV.x.
+const char *TRACK_SHADER = R"(
+shader_type spatial;
+render_mode cull_disabled;
+uniform vec4 col : source_color = vec4(0.2, 0.196, 0.18, 1.0);
+uniform float pitch = 0.32;
+varying float phase;
+varying float wreck;
+void vertex() {
+	phase = INSTANCE_CUSTOM.x;
+	wreck = INSTANCE_CUSTOM.y;
+}
+void fragment() {
+	float s = fract(UV.y / pitch - phase);
+	float cleat = smoothstep(0.0, 0.1, s) * (1.0 - smoothstep(0.5, 0.6, s));
+	vec3 c = col.rgb * mix(0.5, 1.05, cleat);
+	c *= mix(1.0, 0.6, step(abs(UV.x - 0.5), 0.07));
+	c = mix(c, vec3(0.025, 0.024, 0.022), wreck * 0.75);
+	ALBEDO = c;
+	ROUGHNESS = 0.75;
+	METALLIC = 0.35;
+}
+)";
+
+// Prism along a -> b with an n-gon section (radius r), side faces plus both caps.
+void cyl(MeshBuilder &mb, const Vector3 &a, const Vector3 &b, float r, int n, const Color &col, bool caps = true, const Color *alt = nullptr) {
+	const Vector3 d = (b - a).normalized();
+	Vector3 u = d.cross(Vector3(0, 1, 0));
+	if (u.length_squared() < 1e-4f) {
+		u = d.cross(Vector3(1, 0, 0));
+	}
+	u = u.normalized();
+	const Vector3 w = d.cross(u).normalized();
+	const Vector3 mid = (a + b) * 0.5f;
+	for (int i = 0; i < n; ++i) {
+		const float a0 = 2.0f * dp::PI * i / n, a1 = 2.0f * dp::PI * (i + 1) / n;
+		const Vector3 o0 = (u * std::cos(a0) + w * std::sin(a0)) * r, o1 = (u * std::cos(a1) + w * std::sin(a1)) * r;
+		const Color &c = (alt && (i & 1)) ? *alt : col;
+		mb.quad(a + o0, b + o0, b + o1, a + o1, mid, c, Vector2());
+		if (caps) {
+			mb.tri(a, a + o0, a + o1, mid, col, Vector2());
+			mb.tri(b, b + o1, b + o0, mid, col, Vector2());
 		}
 	}
 }
 
-// Hull mesh (origin on the ground at the hull centre, nose towards -Z).
+// Ring-shaped prism (hatch rims, ring mounts) around c on the XZ plane, height h.
+void annulus(MeshBuilder &mb, const Vector3 &c, float r0, float r1, float h, int n, const Color &col) {
+	for (int i = 0; i < n; ++i) {
+		const float a0 = 2.0f * dp::PI * i / n, a1 = 2.0f * dp::PI * (i + 1) / n;
+		const Vector3 d0(std::cos(a0), 0, std::sin(a0)), d1(std::cos(a1), 0, std::sin(a1));
+		const Vector3 k[8] = { c + d0 * r0, c + d0 * r1, c + d1 * r1, c + d1 * r0, c + d0 * r0 + Vector3(0, h, 0), c + d0 * r1 + Vector3(0, h, 0),
+			c + d1 * r1 + Vector3(0, h, 0), c + d1 * r0 + Vector3(0, h, 0) };
+		mb.hex(k, col, Vector2(), true);
+	}
+}
+
+// Hexahedron from a bottom and a top quad (same winding).
+void hexk(MeshBuilder &mb, const Vector3 &b0, const Vector3 &b1, const Vector3 &b2, const Vector3 &b3, const Vector3 &t0, const Vector3 &t1, const Vector3 &t2,
+		const Vector3 &t3, const Color &col, bool bottom = false) {
+	const Vector3 k[8] = { b0, b1, b2, b3, t0, t1, t2, t3 };
+	mb.hex(k, col, Vector2(), !bottom);
+}
+
+// Symmetric hexahedron: bottom at y0 (half width xb, z from zb0 to zb1), top at y1 (xt, zt0..zt1).
+void slab(MeshBuilder &mb, float y0, float xb, float zb0, float zb1, float y1, float xt, float zt0, float zt1, const Color &col, bool bottom = false) {
+	hexk(mb, Vector3(-xb, y0, zb0), Vector3(xb, y0, zb0), Vector3(xb, y0, zb1), Vector3(-xb, y0, zb1), Vector3(-xt, y1, zt0), Vector3(xt, y1, zt0),
+			Vector3(xt, y1, zt1), Vector3(-xt, y1, zt1), col, bottom);
+}
+
+// Both sides: box mirrored in x (lo.x, hi.x > 0 give the +x copy).
+void mbox(MeshBuilder &mb, const Vector3 &lo, const Vector3 &hi, const Color &c) {
+	abox(mb, lo, hi, c);
+	abox(mb, Vector3(-hi.x, lo.y, lo.z), Vector3(-lo.x, hi.y, hi.z), c);
+}
+
+// Wheel: unit radius, unit width along X (centred), tread blocks in two shades, hub both sides.
+Ref<ArrayMesh> make_wheel_mesh(const Ref<Material> &mat) {
+	MeshBuilder mb;
+	const int n = 12;
+	cyl(mb, Vector3(-0.5f, 0, 0), Vector3(0.5f, 0, 0), 1.0f, n, K_TYRE, true, &K_TYRE_LT);
+	for (int sd = -1; sd <= 1; sd += 2) {
+		const float x = sd * 0.5f;
+		cyl(mb, Vector3(x, 0, 0), Vector3(x + sd * 0.06f, 0, 0), 0.6f, 8, K_OLIVE_DK);
+		cyl(mb, Vector3(x + sd * 0.06f, 0, 0), Vector3(x + sd * 0.14f, 0, 0), 0.22f, 6, K_STEEL);
+		for (int l = 0; l < 5; ++l) { // lug nuts: show the spin
+			const float a = 2.0f * dp::PI * l / 5.0f;
+			const Vector3 c(x + sd * 0.09f, std::cos(a) * 0.38f, std::sin(a) * 0.38f);
+			abox(mb, c - Vector3(0.04f, 0.07f, 0.07f), c + Vector3(0.04f, 0.07f, 0.07f), K_DARK);
+		}
+	}
+	return mb.build(mat);
+}
+
+// Tank track belts (both sides): UV.x across the belt, UV.y metres along the loop (bottom run
+// front -> back, up the rear, top run back -> front, down the front).
+Ref<ArrayMesh> make_track_mesh(const Ref<Material> &mat) {
+	static const float P[][2] = { { -2.95f, 0.02f }, { 2.95f, 0.02f }, { 3.42f, 0.3f }, { 3.52f, 0.68f }, { 3.22f, 0.95f }, { -3.25f, 0.95f },
+		{ -3.66f, 0.78f }, { -3.5f, 0.32f } };
+	const int np = 8;
+	PackedVector3Array v, nrm;
+	PackedVector2Array uv;
+	auto push = [&](const Vector3 &p, const Vector3 &n, const Vector2 &t) {
+		v.push_back(p);
+		nrm.push_back(n);
+		uv.push_back(t);
+	};
+	for (int sd = -1; sd <= 1; sd += 2) {
+		const float x0 = sd * TRACK_X - TRACK_W * 0.5f, x1 = sd * TRACK_X + TRACK_W * 0.5f;
+		float along = 0.0f;
+		for (int i = 0; i < np; ++i) {
+			const float *a = P[i], *b = P[(i + 1) % np];
+			const float dz = b[0] - a[0], dy = b[1] - a[1];
+			const float len = std::sqrt(dz * dz + dy * dy);
+			const Vector3 n2 = Vector3(0, -dz, dy).normalized(); // outward for this loop direction
+			const Vector3 A0(x0, a[1], a[0]), A1(x1, a[1], a[0]), B0(x0, b[1], b[0]), B1(x1, b[1], b[0]);
+			push(A0, n2, Vector2(0, along));
+			push(A1, n2, Vector2(1, along));
+			push(B1, n2, Vector2(1, along + len));
+			push(A0, n2, Vector2(0, along));
+			push(B1, n2, Vector2(1, along + len));
+			push(B0, n2, Vector2(0, along + len));
+			// Outer edge face (belt thickness 0.1 m) so the track reads from the side.
+			const float xe = sd > 0 ? x1 : x0;
+			const Vector3 e = Vector3(static_cast<float>(sd), 0, 0);
+			const Vector3 ia = Vector3(xe, a[1], a[0]) - n2 * 0.1f, ib = Vector3(xe, b[1], b[0]) - n2 * 0.1f;
+			push(Vector3(xe, a[1], a[0]), e, Vector2(0.02f, along));
+			push(Vector3(xe, b[1], b[0]), e, Vector2(0.02f, along + len));
+			push(ib, e, Vector2(0.02f, along + len));
+			push(Vector3(xe, a[1], a[0]), e, Vector2(0.02f, along));
+			push(ib, e, Vector2(0.02f, along + len));
+			push(ia, e, Vector2(0.02f, along));
+			along += len;
+		}
+	}
+	Array arrays;
+	arrays.resize(Mesh::ARRAY_MAX);
+	arrays[Mesh::ARRAY_VERTEX] = v;
+	arrays[Mesh::ARRAY_NORMAL] = nrm;
+	arrays[Mesh::ARRAY_TEX_UV] = uv;
+	Ref<ArrayMesh> m;
+	m.instantiate();
+	m->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES, arrays);
+	m->surface_set_material(0, mat);
+	return m;
+}
+
+// Crew figure from the waist up (origin at the hatch rim, facing -Z, hands forward on the gun / rim).
+Ref<ArrayMesh> make_crew_mesh(const Ref<Material> &mat) {
+	MeshBuilder mb;
+	mb.block(Vector3(0, -0.3f, 0), Vector2(0.19f, 0.12f), Vector2(0.22f, 0.13f), 0.55f, Vector3(0, 0, -0.03f), K_UNIFORM, Vector2());
+	mb.block(Vector3(0, -0.05f, -0.02f), Vector2(0.23f, 0.15f), Vector2(0.24f, 0.15f), 0.3f, Vector3(), K_VEST, Vector2()); // vest
+	mb.limb(Vector3(-0.24f, 0.2f, -0.02f), Vector3(-0.17f, 0.05f, -0.36f), 0.055f, 0.045f, K_UNIFORM, Vector2());
+	mb.limb(Vector3(0.24f, 0.2f, -0.02f), Vector3(0.17f, 0.05f, -0.36f), 0.055f, 0.045f, K_UNIFORM, Vector2());
+	abox(mb, Vector3(-0.05f, 0.25f, -0.07f), Vector3(0.05f, 0.31f, 0.04f), K_SKIN); // neck
+	mb.block(Vector3(0, 0.3f, -0.03f), Vector2(0.09f, 0.1f), Vector2(0.085f, 0.095f), 0.19f, Vector3(), K_SKIN, Vector2(), false);
+	mb.block(Vector3(0, 0.42f, -0.02f), Vector2(0.135f, 0.15f), Vector2(0.09f, 0.1f), 0.14f, Vector3(), K_HELMET, Vector2(), false);
+	return mb.build(mat);
+}
+
+// Hull mesh (origin on the ground at the hull centre, nose towards -Z). Wheels / tracks are batched.
 Ref<ArrayMesh> make_vehicle_body(int k, const Ref<Material> &mat) {
 	MeshBuilder mb;
-	const float L = VEH_LEN[k] * 0.5f, W = VEH_WID[k] * 0.5f;
+	const uint32_t seed = 977u * static_cast<uint32_t>(k + 1);
+	auto vc = [&](const Color &c, uint32_t i) { return vary(c, seed + i, 0.05f); };
 	switch (k) {
-		case 0: // patrol 4x4: cab, open bed, ring mount on the roof
-			wheels(mb, 2, L - 0.85f, W, 0.42f);
-			abox(mb, Vector3(-W, 0.5f, -L), Vector3(W, 1.15f, L), K_OLIVE);
-			abox(mb, Vector3(-W + 0.05f, 1.15f, -1.0f), Vector3(W - 0.05f, 1.85f, 0.7f), K_OLIVE_DK);
-			abox(mb, Vector3(-W + 0.1f, 1.25f, -1.03f), Vector3(W - 0.1f, 1.7f, -0.99f), K_VEH_GLASS);
-			abox(mb, Vector3(-W, 1.15f, 0.7f), Vector3(W, 1.45f, L), K_OLIVE_DK); // bed sides
+		case 0: { // light tactical 4x4: hood, armoured cab, open bed, roof ring
+			abox(mb, Vector3(-0.7f, 0.32f, -2.0f), Vector3(0.7f, 0.6f, 2.0f), K_DARK); // chassis
+			abox(mb, Vector3(-0.95f, 0.6f, -2.18f), Vector3(0.95f, 0.95f, 2.25f), K_OLIVE_MUD);
+			abox(mb, Vector3(-1.0f, 0.45f, -2.44f), Vector3(1.0f, 0.75f, -2.18f), K_STEEL); // bumper
+			mb.block(Vector3(0, 0.95f, -1.6f), Vector2(0.95f, 0.62f), Vector2(0.88f, 0.55f), 0.3f, Vector3(0, 0, 0.04f), vc(K_OLIVE, 1), Vector2());
+			abox(mb, Vector3(-0.7f, 0.62f, -2.3f), Vector3(0.7f, 1.18f, -2.2f), K_DARK); // grille
+			mbox(mb, Vector3(0.6f, 0.9f, -2.33f), Vector3(0.84f, 1.08f, -2.22f), K_LENS);
+			for (int a = 0; a < 2; ++a) { // fender flares over the wheels
+				const float z = VEH_WHEELS[0].z[a];
+				mbox(mb, Vector3(0.62f, 0.95f, z - 0.6f), Vector3(1.04f, 1.06f, z + 0.6f), vc(K_OLIVE_DK, 2 + a));
+				mbox(mb, Vector3(0.94f, 0.62f, z - 0.62f), Vector3(1.04f, 0.95f, z - 0.5f), K_OLIVE_MUD);
+			}
+			mb.block(Vector3(0, 0.95f, -0.12f), Vector2(0.97f, 0.95f), Vector2(0.86f, 0.75f), 0.95f, Vector3(0, 0, 0.1f), vc(K_OLIVE, 4), Vector2());
+			{ // windshield (follows the cab's sloped front)
+				const float zb = -1.07f + 0.35f / 0.95f * 0.3f, zt = -1.07f + 0.83f / 0.95f * 0.3f;
+				hexk(mb, Vector3(-0.78f, 1.3f, zb - 0.03f), Vector3(0.78f, 1.3f, zb - 0.03f), Vector3(0.78f, 1.3f, zb + 0.02f), Vector3(-0.78f, 1.3f, zb + 0.02f),
+						Vector3(-0.72f, 1.78f, zt - 0.03f), Vector3(0.72f, 1.78f, zt - 0.03f), Vector3(0.72f, 1.78f, zt + 0.02f), Vector3(-0.72f, 1.78f, zt + 0.02f), K_GLASS);
+				abox(mb, Vector3(-0.03f, 1.3f, zb - 0.06f), Vector3(0.03f, 1.78f, zb + 0.0f), K_OLIVE_DK);
+			}
+			mbox(mb, Vector3(0.87f, 1.35f, -0.78f), Vector3(0.94f, 1.72f, -0.18f), K_GLASS);
+			mbox(mb, Vector3(0.85f, 1.35f, 0.02f), Vector3(0.91f, 1.72f, 0.55f), K_GLASS);
+			mbox(mb, Vector3(0.95f, 1.38f, -0.98f), Vector3(1.14f, 1.58f, -0.92f), K_DARK); // mirrors
+			// Open bed with side walls, cargo and a spare wheel on the tailgate.
+			abox(mb, Vector3(-0.85f, 0.95f, 0.88f), Vector3(0.85f, 1.0f, 2.15f), K_OLIVE_DK);
+			mbox(mb, Vector3(0.85f, 0.95f, 0.85f), Vector3(0.96f, 1.42f, 2.25f), vc(K_OLIVE, 5));
+			abox(mb, Vector3(-0.96f, 0.95f, 2.14f), Vector3(0.96f, 1.42f, 2.25f), vc(K_OLIVE, 6));
+			abox(mb, Vector3(-0.7f, 1.0f, 1.45f), Vector3(-0.1f, 1.3f, 2.0f), vary(K_OLIVE_DK, seed + 7, 0.1f));
+			abox(mb, Vector3(0.12f, 1.0f, 1.2f), Vector3(0.62f, 1.22f, 1.75f), K_TIMBER);
+			for (int j = 0; j < 3; ++j) { // jerrycans
+				abox(mb, Vector3(-0.72f + j * 0.2f, 1.0f, 1.0f), Vector3(-0.56f + j * 0.2f, 1.36f, 1.3f), K_OLIVE_DK);
+			}
+			cyl(mb, Vector3(0, 1.18f, 2.26f), Vector3(0, 1.18f, 2.48f), 0.38f, 10, K_TYRE);
+			cyl(mb, Vector3(0, 1.18f, 2.47f), Vector3(0, 1.18f, 2.5f), 0.2f, 6, K_OLIVE_DK);
+			// Roof ring mount for the gunner (the gun shield turns with the turret).
+			annulus(mb, Vector3(0, 1.9f, VEH_TURRET_Z[0]), 0.5f, 0.62f, 0.12f, 12, K_STEEL);
+			tube(mb, Vector3(0.8f, 1.9f, 0.75f), Vector3(0.82f, 3.3f, 0.8f), 0.012f, K_DARK); // whip antenna
 			break;
-		case 1: // MRAP: tall armoured box on a V-hull, big wheels
-			wheels(mb, 2, L - 1.1f, W, 0.55f);
-			mb.block(Vector3(0, 0.45f, 0), Vector2(W * 0.55f, L - 0.2f), Vector2(W, L), 0.55f, Vector3(), K_OLIVE_DK, Vector2());
-			abox(mb, Vector3(-W, 1.0f, -L), Vector3(W, 2.5f, L), K_OLIVE);
-			abox(mb, Vector3(-W + 0.15f, 1.8f, -L - 0.03f), Vector3(W - 0.15f, 2.3f, -L + 0.02f), K_VEH_GLASS);
-			abox(mb, Vector3(-0.9f, 0.6f, -L - 0.25f), Vector3(0.9f, 0.85f, -L), K_STEEL); // bumper
+		}
+		case 1: { // MRAP: tall body on a V-hull, big wheels, armoured glass, roof weapon station
+			slab(mb, 0.45f, 0.35f, -2.0f, 2.3f, 1.15f, 1.1f, -2.3f, 2.7f, K_MUD, true); // V-hull
+			for (int a = 0; a < 2; ++a) {
+				tube(mb, Vector3(-0.95f, 0.58f, VEH_WHEELS[1].z[a]), Vector3(0.95f, 0.58f, VEH_WHEELS[1].z[a]), 0.08f, K_DARK);
+			}
+			slab(mb, 1.15f, 1.18f, -2.15f, 2.75f, 1.45f, 1.16f, -2.13f, 2.73f, K_OLIVE_MUD);
+			slab(mb, 1.45f, 1.16f, -2.13f, 2.73f, 2.6f, 1.07f, -2.03f, 2.65f, vc(K_OLIVE, 1));
+			mb.block(Vector3(0, 1.0f, -2.38f), Vector2(1.02f, 0.45f), Vector2(0.94f, 0.36f), 0.82f, Vector3(0, 0, 0.1f), vc(K_OLIVE, 2), Vector2());
+			abox(mb, Vector3(-0.75f, 1.05f, -2.84f), Vector3(0.75f, 1.6f, -2.8f), K_DARK); // grille
+			// Thick windshield panes with a centre post, small armoured side windows.
+			for (int sd = -1; sd <= 1; sd += 2) {
+				const float x0 = sd * 0.06f, x1 = sd * 1.0f;
+				hexk(mb, Vector3(x0, 1.85f, -2.12f), Vector3(x1, 1.85f, -2.12f), Vector3(x1, 1.85f, -2.06f), Vector3(x0, 1.85f, -2.06f), Vector3(x0, 2.42f, -2.03f),
+						Vector3(sd * 0.95f, 2.42f, -2.03f), Vector3(sd * 0.95f, 2.42f, -1.98f), Vector3(x0, 2.42f, -1.98f), K_GLASS);
+			}
+			mbox(mb, Vector3(1.1f, 1.9f, -1.85f), Vector3(1.17f, 2.3f, -1.25f), K_GLASS);
+			mbox(mb, Vector3(1.1f, 1.9f, -0.9f), Vector3(1.17f, 2.3f, -0.3f), K_GLASS);
+			for (int a = 0; a < 2; ++a) { // wheel arches
+				const float z = VEH_WHEELS[1].z[a];
+				mbox(mb, Vector3(0.72f, 1.15f, z - 0.72f), Vector3(1.28f, 1.27f, z + 0.72f), vc(K_OLIVE_DK, 3 + a));
+			}
+			abox(mb, Vector3(-1.08f, 0.72f, -3.02f), Vector3(1.08f, 1.02f, -2.82f), K_STEEL); // brush guard
+			for (int sd = -1; sd <= 1; sd += 2) {
+				tube(mb, Vector3(sd * 0.55f, 1.0f, -2.95f), Vector3(sd * 0.55f, 1.65f, -2.86f), 0.04f, K_STEEL);
+			}
+			mbox(mb, Vector3(0.6f, 1.22f, -2.88f), Vector3(0.9f, 1.4f, -2.82f), K_LENS);
+			abox(mb, Vector3(-0.55f, 1.25f, 2.65f), Vector3(0.55f, 2.45f, 2.78f), vc(K_OLIVE_DK, 5)); // rear door
+			abox(mb, Vector3(-0.42f, 0.72f, 2.7f), Vector3(0.42f, 0.84f, 3.0f), K_STEEL); // step
+			mbox(mb, Vector3(1.15f, 1.27f, -0.55f), Vector3(1.32f, 1.68f, 1.05f), vc(K_OLIVE_DK, 6)); // stowage
+			mbox(mb, Vector3(1.07f, 2.0f, 1.3f), Vector3(1.24f, 2.12f, 2.5f), K_STEEL); // grab rails
+			tube(mb, Vector3(1.0f, 1.8f, -1.95f), Vector3(1.0f, 2.75f, -1.95f), 0.06f, K_DARK); // exhaust stack
+			abox(mb, Vector3(-0.45f, 2.6f, -0.25f), Vector3(0.45f, 2.7f, 0.65f), K_STEEL); // RWS base plate
+			abox(mb, Vector3(-0.85f, 2.6f, 1.2f), Vector3(-0.25f, 2.66f, 1.8f), K_OLIVE_DK); // roof hatch
+			tube(mb, Vector3(-0.95f, 2.6f, 2.4f), Vector3(-0.97f, 4.0f, 2.45f), 0.012f, K_DARK);
 			break;
-		case 2: // APC: 8 wheels, long hull with a sloped glacis
-			wheels(mb, 4, L - 0.9f, W, 0.5f);
-			abox(mb, Vector3(-W, 0.55f, -L + 1.0f), Vector3(W, 2.0f, L), K_OLIVE);
-			mb.block(Vector3(0, 0.55f, -L + 0.5f), Vector2(W, 0.5f), Vector2(W, 0.02f), 1.45f, Vector3(0, 0, 0.48f), K_OLIVE, Vector2());
-			abox(mb, Vector3(-0.7f, 0.8f, L), Vector3(0.7f, 1.8f, L + 0.05f), K_OLIVE_DK); // rear ramp
+		}
+		case 2: { // 8x8 APC: sloped lower hull, glacis, trim vane, rear ramp
+			slab(mb, 0.45f, 0.95f, -2.9f, 3.2f, 1.15f, 1.4f, -3.3f, 3.3f, K_OLIVE_MUD, true);
+			for (int a = 0; a < 4; ++a) {
+				tube(mb, Vector3(-1.0f, 0.55f, VEH_WHEELS[2].z[a]), Vector3(1.0f, 0.55f, VEH_WHEELS[2].z[a]), 0.07f, K_DARK);
+			}
+			slab(mb, 1.15f, 1.4f, -2.2f, 3.3f, 2.1f, 1.25f, -2.2f, 3.3f, vc(K_OLIVE, 1));
+			hexk(mb, Vector3(-1.4f, 1.15f, -3.3f), Vector3(1.4f, 1.15f, -3.3f), Vector3(1.4f, 1.15f, -2.2f), Vector3(-1.4f, 1.15f, -2.2f), Vector3(-1.25f, 2.1f, -2.26f),
+					Vector3(1.25f, 2.1f, -2.26f), Vector3(1.25f, 2.1f, -2.2f), Vector3(-1.25f, 2.1f, -2.2f), vc(K_OLIVE, 2));
+			abox(mb, Vector3(-1.1f, 1.3f, -3.16f), Vector3(1.1f, 1.42f, -3.0f), K_OLIVE_DK); // trim vane
+			mbox(mb, Vector3(0.9f, 1.42f, -3.03f), Vector3(1.2f, 1.6f, -2.9f), K_LENS);
+			mbox(mb, Vector3(1.36f, 1.18f, -1.6f), Vector3(1.5f, 1.6f, -0.2f), vc(K_OLIVE_DK, 3)); // side bins
+			mbox(mb, Vector3(1.36f, 1.18f, 0.2f), Vector3(1.5f, 1.6f, 1.6f), vc(K_OLIVE_DK, 4));
+			abox(mb, Vector3(-0.85f, 0.6f, 3.28f), Vector3(0.85f, 2.0f, 3.38f), vc(K_OLIVE_DK, 5)); // ramp
+			abox(mb, Vector3(-0.9f, 0.55f, 3.25f), Vector3(0.9f, 0.68f, 3.42f), K_STEEL);
+			abox(mb, Vector3(-0.9f, 2.1f, 1.0f), Vector3(-0.3f, 2.16f, 1.8f), K_OLIVE_DK); // troop hatches
+			abox(mb, Vector3(0.3f, 2.1f, 1.0f), Vector3(0.9f, 2.16f, 1.8f), K_OLIVE_DK);
+			abox(mb, Vector3(-1.05f, 2.1f, -2.05f), Vector3(-0.5f, 2.17f, -1.5f), K_OLIVE_DK); // driver hatch
+			abox(mb, Vector3(-0.98f, 2.17f, -2.12f), Vector3(-0.57f, 2.27f, -2.03f), K_GLASS);
+			abox(mb, Vector3(0.6f, 2.1f, -1.9f), Vector3(1.2f, 2.14f, -0.9f), K_DARK); // engine grille
+			tube(mb, Vector3(-1.1f, 2.1f, 3.0f), Vector3(-1.12f, 3.6f, 3.05f), 0.012f, K_DARK);
+			tube(mb, Vector3(1.1f, 2.1f, 3.0f), Vector3(1.12f, 3.4f, 3.05f), 0.012f, K_DARK);
 			break;
-		default: // tank: tracks either side, low hull
-			abox(mb, Vector3(-W, 0.0f, -L), Vector3(-W + 0.65f, 1.0f, L), K_TRACK, true);
-			abox(mb, Vector3(W - 0.65f, 0.0f, -L), Vector3(W, 1.0f, L), K_TRACK, true);
-			abox(mb, Vector3(-W + 0.6f, 0.4f, -L + 0.3f), Vector3(W - 0.6f, 1.5f, L), K_OLIVE);
-			abox(mb, Vector3(-W, 1.0f, -L + 0.2f), Vector3(W, 1.12f, L - 0.1f), K_OLIVE_DK); // fenders
+		}
+		default: { // MBT: low hull between the tracks, skirts, flat glacis, engine deck
+			slab(mb, 0.35f, 1.12f, -3.2f, 3.3f, 1.0f, 1.12f, -3.5f, 3.5f, K_OLIVE_MUD, true);
+			hexk(mb, Vector3(-1.8f, 1.0f, -3.55f), Vector3(1.8f, 1.0f, -3.55f), Vector3(1.8f, 1.0f, 3.55f), Vector3(-1.8f, 1.0f, 3.55f), Vector3(-1.75f, 1.42f, -2.35f),
+					Vector3(1.75f, 1.42f, -2.35f), Vector3(1.75f, 1.42f, 3.5f), Vector3(-1.75f, 1.42f, 3.5f), vc(K_OLIVE, 1), true);
+			mbox(mb, Vector3(1.72f, 0.52f, -3.45f), Vector3(1.81f, 0.7f, 3.35f), K_OLIVE_MUD); // side skirts
+			mbox(mb, Vector3(1.72f, 0.7f, -3.45f), Vector3(1.81f, 1.04f, 3.35f), vc(K_OLIVE, 2));
+			for (int j = 1; j < 6; ++j) { // skirt panel seams
+				const float z = -3.45f + j * 6.8f / 6.0f;
+				mbox(mb, Vector3(1.805f, 0.55f, z - 0.02f), Vector3(1.825f, 1.02f, z + 0.02f), K_OLIVE_DK);
+			}
+			mbox(mb, Vector3(1.13f, 0.97f, -3.78f), Vector3(1.78f, 1.02f, -3.45f), K_OLIVE); // mudguards
+			mbox(mb, Vector3(1.3f, 1.18f, -2.98f), Vector3(1.6f, 1.32f, -2.84f), K_LENS);
+			abox(mb, Vector3(-1.2f, 1.42f, 1.8f), Vector3(1.2f, 1.46f, 3.25f), K_DARK); // engine grilles
+			for (int j = 0; j < 4; ++j) {
+				abox(mb, Vector3(-1.15f, 1.46f, 1.9f + j * 0.34f), Vector3(1.15f, 1.48f, 2.04f + j * 0.34f), K_OLIVE_DK);
+			}
+			abox(mb, Vector3(0.25f, 1.42f, -2.2f), Vector3(0.8f, 1.5f, -1.7f), K_OLIVE_DK); // driver hatch
+			abox(mb, Vector3(0.3f, 1.5f, -2.25f), Vector3(0.75f, 1.58f, -2.17f), K_GLASS);
+			abox(mb, Vector3(-1.55f, 1.0f, 3.5f), Vector3(-0.65f, 1.4f, 3.68f), vc(K_OLIVE_DK, 3)); // rear bins
+			abox(mb, Vector3(0.6f, 1.0f, 3.52f), Vector3(1.5f, 1.32f, 3.6f), K_DARK); // exhaust
+			mbox(mb, Vector3(0.8f, 0.55f, -3.62f), Vector3(1.0f, 0.75f, -3.45f), K_STEEL); // tow hooks
 			break;
+		}
 	}
 	return mb.build(mat);
 }
 
-// Turret mesh around the pivot (origin = gun axis height).
-Ref<ArrayMesh> make_vehicle_turret(int k, float pivot, const Ref<Material> &mat) {
+// Turret mesh around the pivot (origin = gun axis height, turret yaw centre).
+Ref<ArrayMesh> make_vehicle_turret(int k, const Ref<Material> &mat) {
 	MeshBuilder mb;
 	switch (k) {
-		case 0: { // ring mount + gun shield
-			const float roof = 1.85f - pivot;
-			abox(mb, Vector3(-0.35f, roof, -0.35f), Vector3(0.35f, -0.12f, 0.35f), K_STEEL);
-			abox(mb, Vector3(-0.42f, -0.3f, -0.5f), Vector3(0.42f, 0.28f, -0.42f), K_OLIVE_DK);
+		case 0: { // ring mount pintle and a three-panel gun shield
+			abox(mb, Vector3(-0.07f, -0.4f, -0.12f), Vector3(0.07f, -0.06f, 0.06f), K_STEEL);
+			abox(mb, Vector3(-0.36f, -0.34f, -0.46f), Vector3(0.36f, 0.26f, -0.4f), K_OLIVE_DK);
+			abox(mb, Vector3(-0.08f, -0.06f, -0.47f), Vector3(0.08f, 0.1f, -0.39f), K_DARK); // gun slot
+			ybox(mb, Vector3(0.5f, -0.34f, -0.3f), Vector2(0.18f, 0.03f), Vector2(0.18f, 0.03f), 0.52f, -0.75f, K_OLIVE_DK);
+			ybox(mb, Vector3(-0.5f, -0.34f, -0.3f), Vector2(0.18f, 0.03f), Vector2(0.18f, 0.03f), 0.52f, 0.75f, K_OLIVE_DK);
 			break;
 		}
-		case 1: { // remote weapon station
-			const float roof = 2.5f - pivot;
-			abox(mb, Vector3(-0.3f, roof, -0.3f), Vector3(0.3f, -0.15f, 0.3f), K_STEEL);
-			abox(mb, Vector3(0.12f, -0.2f, -0.2f), Vector3(0.38f, 0.15f, 0.2f), K_OLIVE_DK); // sight box
+		case 1: { // remote weapon station: base, yoke, sight box
+			annulus(mb, Vector3(0, -0.25f, 0), 0.0f, 0.36f, 0.12f, 10, K_STEEL);
+			mbox(mb, Vector3(0.24f, -0.13f, -0.14f), Vector3(0.32f, 0.18f, 0.14f), K_OLIVE_DK);
+			abox(mb, Vector3(0.34f, -0.06f, -0.26f), Vector3(0.56f, 0.22f, 0.1f), K_OLIVE_DK);
+			abox(mb, Vector3(0.37f, 0.0f, -0.28f), Vector3(0.53f, 0.17f, -0.25f), K_GLASS);
 			break;
 		}
-		case 2: { // small two-man turret
-			const float roof = 2.0f - pivot;
-			mb.block(Vector3(0, roof, 0.05f), Vector2(0.85f, 0.95f), Vector2(0.65f, 0.75f), 0.75f, Vector3(), K_OLIVE, Vector2());
+		case 2: { // small two-man turret with sight and smoke launchers
+			slab(mb, -0.3f, 0.85f, -0.62f, 0.9f, 0.25f, 0.66f, -0.45f, 0.78f, K_OLIVE);
+			abox(mb, Vector3(-0.5f, 0.25f, 0.2f), Vector3(-0.1f, 0.3f, 0.6f), K_OLIVE_DK); // hatch rim
+			abox(mb, Vector3(0.28f, 0.25f, 0.05f), Vector3(0.5f, 0.52f, 0.32f), K_OLIVE_DK); // panoramic sight
+			abox(mb, Vector3(0.3f, 0.32f, 0.03f), Vector3(0.48f, 0.47f, 0.06f), K_GLASS);
+			for (int sd = -1; sd <= 1; sd += 2) {
+				for (int j = 0; j < 3; ++j) {
+					const float z = -0.25f + j * 0.13f;
+					tube(mb, Vector3(sd * 0.76f, -0.02f, z), Vector3(sd * 0.92f, 0.1f, z - 0.12f), 0.04f, K_DARK);
+				}
+			}
 			break;
 		}
-		default: { // tank: wide, low, long bustle
-			const float roof = 1.5f - pivot;
-			mb.block(Vector3(0, roof, 0.2f), Vector2(1.35f, 1.7f), Vector2(1.1f, 1.45f), 0.95f, Vector3(), K_OLIVE, Vector2());
-			abox(mb, Vector3(0.45f, roof + 0.95f, 0.3f), Vector3(0.95f, roof + 1.25f, 0.8f), K_OLIVE_DK); // hatch
+		default: { // MBT: wedge turret, arrowhead add-on armour, bustle basket, cupola, sight
+			slab(mb, -0.55f, 1.45f, -1.35f, 1.35f, 0.38f, 1.3f, -1.15f, 1.25f, K_OLIVE, true);
+			for (int sd = -1; sd <= 1; sd += 2) {
+				const float s = static_cast<float>(sd);
+				hexk(mb, Vector3(s * 1.42f, -0.48f, -1.25f), Vector3(s * 0.46f, -0.48f, -1.9f), Vector3(s * 0.46f, -0.48f, -1.3f), Vector3(s * 1.4f, -0.48f, -1.2f),
+						Vector3(s * 1.3f, 0.32f, -1.12f), Vector3(s * 0.46f, 0.32f, -1.62f), Vector3(s * 0.46f, 0.32f, -1.12f), Vector3(s * 1.28f, 0.32f, -1.08f),
+						vary(K_OLIVE, 41u + sd, 0.04f), true);
+			}
+			abox(mb, Vector3(-1.2f, -0.42f, 1.25f), Vector3(1.2f, 0.3f, 2.02f), K_OLIVE); // bustle
+			abox(mb, Vector3(-1.25f, -0.25f, 2.02f), Vector3(1.25f, 0.18f, 2.38f), K_OLIVE_DK); // stowage basket
+			cyl(mb, Vector3(-1.0f, 0.3f, 2.2f), Vector3(0.2f, 0.3f, 2.2f), 0.13f, 6, hex(0x5B5A44)); // rolled tarp
+			annulus(mb, Vector3(0.6f, 0.38f, 0.45f), 0.25f, 0.36f, 0.18f, 10, K_OLIVE_DK); // commander cupola
+			abox(mb, Vector3(-0.92f, 0.38f, 0.2f), Vector3(-0.35f, 0.45f, 0.78f), K_OLIVE_DK); // loader hatch
+			tube(mb, Vector3(-0.62f, 0.62f, 0.12f), Vector3(-0.62f, 0.62f, -0.6f), 0.025f, K_DARK); // loader MG
+			abox(mb, Vector3(-0.66f, 0.45f, -0.02f), Vector3(-0.58f, 0.62f, 0.15f), K_DARK);
+			abox(mb, Vector3(0.62f, 0.38f, -1.0f), Vector3(1.05f, 0.72f, -0.55f), K_OLIVE_DK); // gunner sight
+			abox(mb, Vector3(0.66f, 0.44f, -1.03f), Vector3(1.01f, 0.66f, -0.99f), K_GLASS);
+			for (int sd = -1; sd <= 1; sd += 2) {
+				for (int j = 0; j < 4; ++j) {
+					const float z = 0.55f + j * 0.14f;
+					tube(mb, Vector3(sd * 1.32f, 0.05f, z), Vector3(sd * 1.5f, 0.2f, z - 0.1f), 0.045f, K_DARK);
+				}
+			}
+			tube(mb, Vector3(-1.0f, 0.38f, 1.6f), Vector3(-1.02f, 2.2f, 1.65f), 0.012f, K_DARK);
+			tube(mb, Vector3(1.0f, 0.38f, 1.6f), Vector3(1.02f, 1.9f, 1.65f), 0.012f, K_DARK);
 			break;
 		}
 	}
 	return mb.build(mat);
 }
 
-// Gun mesh: barrel along -Z from the pivot (pitch node).
+// Gun mesh: from the trunnion (pitch node) along -Z.
 Ref<ArrayMesh> make_vehicle_gun(int k, const Ref<Material> &mat) {
 	MeshBuilder mb;
 	const float len = VEH_MUZZLE[k];
-	const float r = k == 3 ? 0.11f : (k == 2 ? 0.07f : 0.045f);
-	abox(mb, Vector3(-r * 2.2f, -r * 2.0f, -0.2f), Vector3(r * 2.2f, r * 2.0f, 0.35f), K_DARK, true); // receiver / mantlet
-	tube(mb, Vector3(0, 0, -0.2f), Vector3(0, 0, -len), r, K_DARK);
-	if (k == 3) {
-		tube(mb, Vector3(0, 0, -len * 0.55f), Vector3(0, 0, -len * 0.7f), r * 1.6f, K_DARK); // fume extractor
-		tube(mb, Vector3(0.45f, -0.05f, -0.2f), Vector3(0.45f, -0.05f, -0.9f), 0.03f, K_DARK); // coax
+	switch (k) {
+		case 0:
+		case 1: { // .50 cal HMG: receiver, spade grips, perforated jacket, barrel, flash hider, ammo can
+			abox(mb, Vector3(-0.07f, -0.07f, -0.25f), Vector3(0.07f, 0.09f, 0.45f), K_DARK);
+			tube(mb, Vector3(-0.06f, 0.0f, 0.45f), Vector3(-0.06f, 0.0f, 0.58f), 0.022f, K_DARK);
+			tube(mb, Vector3(0.06f, 0.0f, 0.45f), Vector3(0.06f, 0.0f, 0.58f), 0.022f, K_DARK);
+			cyl(mb, Vector3(0, 0.01f, -0.25f), Vector3(0, 0.01f, -0.75f), 0.05f, 6, K_DARK);
+			cyl(mb, Vector3(0, 0.01f, -0.75f), Vector3(0, 0.01f, -len + 0.08f), 0.026f, 6, K_DARK, false);
+			cyl(mb, Vector3(0, 0.01f, -len + 0.08f), Vector3(0, 0.01f, -len), 0.036f, 6, K_DARK);
+			abox(mb, Vector3(0.08f, -0.16f, -0.12f), Vector3(0.22f, 0.05f, 0.18f), K_OLIVE_DK);
+			if (k == 1) {
+				abox(mb, Vector3(-0.2f, -0.13f, -0.32f), Vector3(0.2f, 0.12f, 0.4f), K_OLIVE_DK); // RWS cradle
+				abox(mb, Vector3(-0.42f, -0.16f, -0.2f), Vector3(-0.2f, 0.1f, 0.26f), K_OLIVE_DK); // ammo box
+			}
+			break;
+		}
+		case 2: { // 30 mm cannon: mantlet, barrel, muzzle brake
+			abox(mb, Vector3(-0.2f, -0.15f, -0.25f), Vector3(0.2f, 0.15f, 0.32f), K_OLIVE_DK);
+			cyl(mb, Vector3(0, 0, -0.25f), Vector3(0, 0, -0.75f), 0.085f, 8, K_OLIVE_DK);
+			cyl(mb, Vector3(0, 0, -0.75f), Vector3(0, 0, -len + 0.18f), 0.052f, 8, K_DARK, false);
+			cyl(mb, Vector3(0, 0, -len + 0.18f), Vector3(0, 0, -len), 0.08f, 8, K_DARK);
+			break;
+		}
+		default: { // 120 mm smoothbore: mantlet, thermal sleeve (olive), fume extractor, muzzle, coax
+			abox(mb, Vector3(-0.42f, -0.3f, -0.55f), Vector3(0.42f, 0.3f, 0.25f), K_OLIVE);
+			abox(mb, Vector3(-0.3f, -0.22f, -0.62f), Vector3(0.3f, 0.22f, -0.55f), K_OLIVE_DK);
+			cyl(mb, Vector3(0, 0, -0.62f), Vector3(0, 0, -2.6f), 0.115f, 8, K_OLIVE, false);
+			cyl(mb, Vector3(0, 0, -2.6f), Vector3(0, 0, -3.35f), 0.16f, 8, K_OLIVE_DK);
+			cyl(mb, Vector3(0, 0, -3.35f), Vector3(0, 0, -len + 0.25f), 0.095f, 8, K_OLIVE, false);
+			cyl(mb, Vector3(0, 0, -len + 0.25f), Vector3(0, 0, -len), 0.11f, 8, K_DARK);
+			cyl(mb, Vector3(VEH_COAX.x, VEH_COAX.y, -0.5f), Vector3(VEH_COAX.x, VEH_COAX.y, VEH_COAX.z), 0.03f, 6, K_DARK);
+			break;
+		}
 	}
 	return mb.build(mat);
 }
+
+// Roll-up door: steel slats (alternate shades and small ribs) hanging down from y = 0, width w, height h.
+Ref<ArrayMesh> make_rollup_door(float w, float h, const Ref<Material> &mat) {
+	MeshBuilder mb;
+	const int n = std::max(4, static_cast<int>(h / 0.22f));
+	const float sh = h / n;
+	for (int i = 0; i < n; ++i) {
+		const float y1 = -i * sh, y0 = y1 - sh;
+		abox(mb, Vector3(-w * 0.5f, y0, -0.04f), Vector3(w * 0.5f, y1, 0.04f), (i & 1) ? K_DOOR : vary(K_DOOR, 300u + i, 0.03f) * 0.92f, true);
+		abox(mb, Vector3(-w * 0.5f, y0 + sh * 0.42f, -0.06f), Vector3(w * 0.5f, y0 + sh * 0.58f, -0.04f), K_RIB);
+	}
+	abox(mb, Vector3(-w * 0.5f, -h, -0.07f), Vector3(w * 0.5f, -h + 0.08f, 0.07f), K_DARK, true); // bottom bar
+	return mb.build(mat);
+}
+
+// Corrugation ribs on a vertical wall face: from a to b (bottom corners) up to height h, normal n.
+void ribs(MeshBuilder &mb, const Vector3 &a, const Vector3 &b, float y0, float y1, const Vector3 &n, float step) {
+	const Vector3 d = b - a;
+	const float len = d.length();
+	const Vector3 u = d / len;
+	for (float t = step * 0.5f; t < len; t += step) {
+		const Vector3 c = a + u * t;
+		const Vector3 lo = c - u * 0.05f, hi = c + u * 0.05f + n * 0.04f;
+		abox(mb, Vector3(std::min(lo.x, hi.x), y0, std::min(lo.z, hi.z)), Vector3(std::max(lo.x, hi.x), y1, std::max(lo.z, hi.z)), K_RIB);
+	}
+}
+
+// Terrain sample used by the road skin: height, normal and vertex colour exactly as the terrain
+// mesh interpolates them (cell split along a-d, same corner colour / jitter / height shade).
+struct TerrainSampler {
+	const dp::TerrainMap *t;
+	uint32_t seed;
+	float hc(int x, int y) const { return t->corner(std::clamp(x, 0, t->w), std::clamp(y, 0, t->h)); }
+	Vector3 corner_normal(int x, int y) const { return Vector3(hc(x - 1, y) - hc(x + 1, y), 2.0f * dp::CELL, hc(x, y - 1) - hc(x, y + 1)).normalized(); }
+	Color corner_color(int x, int y) const {
+		Color c(0, 0, 0, 0);
+		float n = 0.0f;
+		for (int oy = -1; oy <= 0; ++oy) {
+			for (int ox = -1; ox <= 0; ++ox) {
+				if (t->in_bounds(x + ox, y + oy)) {
+					c += terrain_color(t->at(x + ox, y + oy));
+					n += 1.0f;
+				}
+			}
+		}
+		c = c / n;
+		const uint32_t i = static_cast<uint32_t>(y * (t->w + 1) + x);
+		const float j = 0.9f + 0.2f * hash01(i * 2654435761u + seed);
+		const float hs = std::clamp(0.9f + hc(x, y) * 0.025f, 0.75f, 1.12f);
+		return Color(c.r * j * hs, c.g * j * hs, c.b * j * hs, 1.0f);
+	}
+	// Barycentric weights of corners a (x,y), b (x+1,y), c (x,y+1), d (x+1,y+1) at local (u, v).
+	static void weights(float u, float v, float w[4]) {
+		if (u >= v) { // triangle a b d
+			w[0] = 1.0f - u;
+			w[1] = u - v;
+			w[2] = 0.0f;
+			w[3] = v;
+		} else { // triangle a d c
+			w[0] = 1.0f - v;
+			w[1] = 0.0f;
+			w[2] = v - u;
+			w[3] = u;
+		}
+	}
+	float height(float px, float py) const {
+		const int x = std::clamp(static_cast<int>(std::floor(px / dp::CELL)), 0, t->w - 1), y = std::clamp(static_cast<int>(std::floor(py / dp::CELL)), 0, t->h - 1);
+		float w[4];
+		weights(std::clamp(px / dp::CELL - x, 0.0f, 1.0f), std::clamp(py / dp::CELL - y, 0.0f, 1.0f), w);
+		return w[0] * hc(x, y) + w[1] * hc(x + 1, y) + w[2] * hc(x, y + 1) + w[3] * hc(x + 1, y + 1);
+	}
+};
 
 } // namespace
 
 void DPWorld::build_vehicles() {
-	veh_vis_.clear(); // nodes lived under the old content_
-	if (m_wreck_.is_null()) {
-		m_wreck_ = make_mat(K_SOOT, 1.0f);
-	}
+	veh_vis_.clear();
+	veh_vis_.reserve(dp::VEH_MAX + 4);
+	road_chunks_.clear(); // nodes lived under the old content_
+	roads_prev_.clear();
+	seen_roads_ = 0xFFFFFFFFu;
 	if (veh_body_mesh_[0].is_null()) {
-		for (int k = 0; k < 4; ++k) {
+		for (int k = 0; k < VEH_KINDS; ++k) {
 			veh_body_mesh_[k] = make_vehicle_body(k, m_model_);
-			veh_turret_mesh_[k] = make_vehicle_turret(k, vehicle_turret_height(static_cast<dp::VehicleKind>(k)), m_model_);
+			veh_turret_mesh_[k] = make_vehicle_turret(k, m_model_);
 			veh_gun_mesh_[k] = make_vehicle_gun(k, m_model_);
 		}
+		veh_wheel_mesh_ = make_wheel_mesh(m_model_);
+		m_track_ = shader_mat(TRACK_SHADER);
+		m_track_->set_shader_parameter("col", K_TRACK);
+		m_track_->set_shader_parameter("pitch", TRACK_PITCH);
+		veh_track_mesh_ = make_track_mesh(m_track_);
+		veh_crew_mesh_ = make_crew_mesh(m_model_);
+		m_veh_lamp_ = glow_mat(K_HEADLIGHT, 5.0f);
+		m_veh_lamp_->set_shading_mode(BaseMaterial3D::SHADING_MODE_UNSHADED);
+		veh_lamp_mesh_ = Ref<ArrayMesh>();
+		{
+			MeshBuilder lm;
+			abox(lm, Vector3(-0.13f, -0.08f, -0.03f), Vector3(0.13f, 0.08f, 0.0f), Color(1, 1, 1), true);
+			veh_lamp_mesh_ = lm.build(m_veh_lamp_);
+		}
+		m_headbeam_ = shader_mat(BEAM_SHADER);
+		m_headbeam_->set_shader_parameter("col", K_HEADLIGHT);
+		m_headbeam_->set_shader_parameter("energy", 0.24f);
+		m_headbeam_->set_shader_parameter("height", BEAM_LEN);
+		veh_beam_mesh_ = cylinder(BEAM_LEN * std::tan(BEAM_DEG * dp::DEG), 0.1f, BEAM_LEN, m_headbeam_, 12);
+		veh_beam_mesh_->set_cap_top(false);
+		veh_beam_mesh_->set_cap_bottom(false);
 	}
-	// Roads: one flat tile per player road cell, tilted to the terrain, colour per road kind.
-	roads_mm_ = MMBatch();
-	roads_mm_.init(content_, box(Vector3(dp::CELL, 0.06f, dp::CELL), m_vcol_), true, false, 64, false, false);
-	seen_roads_ = 0xFFFFFFFFu;
+	for (int k = 0; k < VEH_KINDS; ++k) {
+		veh_body_mm_[k] = MMBatch();
+		veh_body_mm_[k].init(content_, veh_body_mesh_[k], true, true, 4, true, false);
+		veh_turret_mm_[k] = MMBatch();
+		veh_turret_mm_[k].init(content_, veh_turret_mesh_[k], true, true, 4, true, false);
+		veh_gun_mm_[k] = MMBatch();
+		veh_gun_mm_[k].init(content_, veh_gun_mesh_[k], true, true, 4, true, false);
+	}
+	veh_wheel_mm_ = MMBatch();
+	veh_wheel_mm_.init(content_, veh_wheel_mesh_, true, true, 32, true, false);
+	veh_track_mm_ = MMBatch();
+	veh_track_mm_.init(content_, veh_track_mesh_, false, true, 4, true, true);
+	veh_crew_mm_ = MMBatch();
+	veh_crew_mm_.init(content_, veh_crew_mesh_, false, true, 8, true, false);
+	veh_flash_mm_ = MMBatch();
+	veh_flash_mm_.init(content_, flash_mesh_, false, false, 8, true, false);
+	veh_lamp_mm_ = MMBatch();
+	veh_lamp_mm_.init(content_, veh_lamp_mesh_, false, false, 8, true, false);
+	veh_beam_mm_ = MMBatch();
+	veh_beam_mm_.init(content_, veh_beam_mesh_, false, false, 8, true, false);
+	veh_dust_mm_ = MMBatch();
+	veh_dust_mm_.init(content_, make_puff_quad(m_dust_puff_), true, false, VEH_DUST_PUFFS * 2, true, false);
+	Ref<SphereMesh> ball;
+	ball.instantiate();
+	ball->set_radius(1.0f);
+	ball->set_height(2.0f);
+	ball->set_radial_segments(10);
+	ball->set_rings(5);
+	ball->set_material(m_blast_);
+	veh_impact_mm_ = MMBatch();
+	veh_impact_mm_.init(content_, ball, true, false, 4, true, false);
+	for (int i = 0; i < VEH_SPOTS; ++i) {
+		SpotLight3D *l = memnew(SpotLight3D);
+		l->set_color(K_HEADLIGHT);
+		l->set_param(Light3D::PARAM_RANGE, 30.0f);
+		l->set_param(Light3D::PARAM_ENERGY, 2.6f);
+		l->set_param(Light3D::PARAM_SPOT_ANGLE, 34.0f);
+		l->set_param(Light3D::PARAM_SPOT_ATTENUATION, 0.8f);
+		l->set_shadow(false);
+		l->set_visible(false);
+		content_->add_child(l);
+		veh_spot_[i] = l;
+	}
+	auto omni = [&](float range) {
+		OmniLight3D *l = memnew(OmniLight3D);
+		l->set_color(C_MUZZLE);
+		l->set_param(Light3D::PARAM_RANGE, range);
+		l->set_param(Light3D::PARAM_ENERGY, 0.0f);
+		l->set_shadow(false);
+		l->set_visible(false);
+		content_->add_child(l);
+		return l;
+	};
+	veh_flash_light_ = omni(14.0f);
+	veh_impact_light_ = omni(18.0f);
+	veh_impact_light_->set_color(hex(0xFFB45A));
 }
+
+// ---- Roads
 
 void DPWorld::rebuild_roads() {
 	const std::vector<uint8_t> &r = game_.roads();
 	const int w = game_.terrain.w, h = game_.terrain.h;
-	int n = 0;
-	for (uint8_t b : r) {
-		n += b ? 1 : 0;
+	const int ncx = (w + ROAD_CHUNK - 1) / ROAD_CHUNK, ncy = (h + ROAD_CHUNK - 1) / ROAD_CHUNK;
+	if (static_cast<int>(road_chunks_.size()) != ncx * ncy) {
+		road_chunks_.assign(static_cast<size_t>(ncx * ncy), nullptr);
 	}
-	float *p = roads_mm_.begin(n);
-	const int st = roads_mm_.stride();
-	for (int y = 0; y < h && n > 0; ++y) {
+	if (roads_prev_.size() != r.size()) {
+		roads_prev_.assign(r.size(), 0);
+	}
+	// A changed cell affects the skin up to 2 cells away (blend ring + dash / junction checks).
+	std::vector<uint8_t> dirty(static_cast<size_t>(ncx * ncy), 0);
+	for (int y = 0; y < h; ++y) {
 		for (int x = 0; x < w; ++x) {
-			const uint8_t b = r[static_cast<size_t>(y * w + x)];
-			if (!b) {
+			const size_t i = static_cast<size_t>(y * w + x);
+			if (r[i] == roads_prev_[i]) {
 				continue;
 			}
-			const float cx = (x + 0.5f) * dp::CELL, cy = (y + 0.5f) * dp::CELL;
-			const float hw = ground(cx - 1.0f, cy), he = ground(cx + 1.0f, cy);
-			const float hn = ground(cx, cy - 1.0f), hs = ground(cx, cy + 1.0f);
-			const Vector3 ax = Vector3(2.0f, he - hw, 0.0f).normalized();
-			const Vector3 az = Vector3(0.0f, hs - hn, 2.0f).normalized();
-			Basis bs;
-			bs.set_column(0, ax);
-			bs.set_column(1, az.cross(ax).normalized());
-			bs.set_column(2, az);
-			put_basis(p, bs, world_pos(cx, cy, 0.04f));
-			put_color(p, b >= dp::ROAD_ROAD ? K_ROAD_PAVED : K_ROAD_PATH);
-			p += st;
+			for (int cy = std::max(0, (y - 2) / ROAD_CHUNK); cy <= std::min(ncy - 1, (y + 2) / ROAD_CHUNK); ++cy) {
+				for (int cx = std::max(0, (x - 2) / ROAD_CHUNK); cx <= std::min(ncx - 1, (x + 2) / ROAD_CHUNK); ++cx) {
+					dirty[static_cast<size_t>(cy * ncx + cx)] = 1;
+				}
+			}
 		}
 	}
-	roads_mm_.end();
+	roads_prev_ = r;
+	for (int cy = 0; cy < ncy; ++cy) {
+		for (int cx = 0; cx < ncx; ++cx) {
+			if (dirty[static_cast<size_t>(cy * ncx + cx)]) {
+				build_road_chunk(cx, cy);
+			}
+		}
+	}
 }
+
+void DPWorld::build_road_chunk(int cx, int cy) {
+	const dp::TerrainMap &t = game_.terrain;
+	const std::vector<uint8_t> &r = game_.roads();
+	const int w = t.w, h = t.h;
+	const TerrainSampler ts{ &t, static_cast<uint32_t>(game_.seed) };
+	auto road = [&](int x, int y) -> int { return (x >= 0 && y >= 0 && x < w && y < h) ? r[static_cast<size_t>(y * w + x)] : 0; };
+	auto map_road = [&](int x, int y) { return t.in_bounds(x, y) && t.at(x, y) == dp::Terrain::Road; };
+	static const int DX[8] = { 1, -1, 0, 0, 1, -1, 1, -1 }, DY[8] = { 0, 0, 1, -1, 1, 1, -1, -1 };
+	// Does cell (x, y) connect towards neighbour direction d? Diagonals only on a clean diagonal.
+	auto connects = [&](int x, int y, int d) {
+		const int nx = x + DX[d], ny = y + DY[d];
+		if (!road(nx, ny) && !map_road(nx, ny)) {
+			return false;
+		}
+		if (d >= 4) {
+			return !road(x + DX[d], y) && !road(x, y + DY[d]) && !map_road(x + DX[d], y) && !map_road(x, y + DY[d]);
+		}
+		return true;
+	};
+	// Distance from p to the drawn centre lines (half-segments from each road cell's centre to its
+	// connected neighbours) of the cells around (x, y), per road kind.
+	auto dist = [&](float px, float py, int x, int y, float out[3]) {
+		out[1] = out[2] = 1e9f;
+		for (int oy = -1; oy <= 1; ++oy) {
+			for (int ox = -1; ox <= 1; ++ox) {
+				const int qx = x + ox, qy = y + oy;
+				const int k = road(qx, qy);
+				if (!k) {
+					continue;
+				}
+				const float ax = (qx + 0.5f) * dp::CELL, ay = (qy + 0.5f) * dp::CELL;
+				float best = (px - ax) * (px - ax) + (py - ay) * (py - ay);
+				for (int d = 0; d < 8; ++d) {
+					if (!connects(qx, qy, d)) {
+						continue;
+					}
+					const float bx = ax + DX[d] * dp::CELL * 0.5f, by = ay + DY[d] * dp::CELL * 0.5f;
+					const float vx = bx - ax, vy = by - ay;
+					const float tt = std::clamp(((px - ax) * vx + (py - ay) * vy) / (vx * vx + vy * vy), 0.0f, 1.0f);
+					const float ex = ax + vx * tt - px, ey = ay + vy * tt - py;
+					best = std::min(best, ex * ex + ey * ey);
+				}
+				out[k] = std::min(out[k], std::sqrt(best));
+			}
+		}
+	};
+	auto smooth = [](float e0, float e1, float x) {
+		const float u = std::clamp((x - e0) / (e1 - e0), 0.0f, 1.0f);
+		return u * u * (3.0f - 2.0f * u);
+	};
+	PackedVector3Array verts, normals;
+	PackedColorArray colors;
+	PackedInt32Array idx;
+	const int x0 = cx * ROAD_CHUNK, y0 = cy * ROAD_CHUNK;
+	const int x1 = std::min(w, x0 + ROAD_CHUNK), y1 = std::min(h, y0 + ROAD_CHUNK);
+	const int N = ROAD_SUB + 1;
+	for (int y = y0; y < y1; ++y) {
+		for (int x = x0; x < x1; ++x) {
+			bool near = false;
+			for (int oy = -1; oy <= 1 && !near; ++oy) {
+				for (int ox = -1; ox <= 1 && !near; ++ox) {
+					near = road(x + ox, y + oy) != 0;
+				}
+			}
+			if (!near) {
+				continue;
+			}
+			const float hcorner[4] = { ts.hc(x, y), ts.hc(x + 1, y), ts.hc(x, y + 1), ts.hc(x + 1, y + 1) };
+			const Color ccorner[4] = { ts.corner_color(x, y), ts.corner_color(x + 1, y), ts.corner_color(x, y + 1), ts.corner_color(x + 1, y + 1) };
+			const Vector3 ncorner[4] = { ts.corner_normal(x, y), ts.corner_normal(x + 1, y), ts.corner_normal(x, y + 1), ts.corner_normal(x + 1, y + 1) };
+			const int base = static_cast<int>(verts.size());
+			for (int j = 0; j < N; ++j) {
+				for (int i = 0; i < N; ++i) {
+					const float u = static_cast<float>(i) / ROAD_SUB, v = static_cast<float>(j) / ROAD_SUB;
+					float wt[4];
+					TerrainSampler::weights(u, v, wt);
+					const float px = (x + u) * dp::CELL, py = (y + v) * dp::CELL;
+					const float hgt = wt[0] * hcorner[0] + wt[1] * hcorner[1] + wt[2] * hcorner[2] + wt[3] * hcorner[3];
+					Color c = ccorner[0] * wt[0] + ccorner[1] * wt[1] + ccorner[2] * wt[2] + ccorner[3] * wt[3];
+					const Vector3 nn = (ncorner[0] * wt[0] + ncorner[1] * wt[1] + ncorner[2] * wt[2] + ncorner[3] * wt[3]).normalized();
+					float d[3];
+					dist(px, py, x, y, d);
+					const uint32_t gh = static_cast<uint32_t>((y * ROAD_SUB + j) * 4099 + (x * ROAD_SUB + i)) * 2654435761u + static_cast<uint32_t>(game_.seed);
+					const float hs = std::clamp(0.9f + hgt * 0.025f, 0.75f, 1.12f);
+					// Gravel: speckled, soft wide edge. Asphalt: darker, crisper edge, slight wear.
+					const float wp = 1.0f - smooth(0.55f, 1.75f, d[1]);
+					const float wr = 1.0f - smooth(0.95f, 1.75f, d[2]);
+					if (wp > 0.0f) {
+						const float j1 = 0.82f + 0.34f * hash01(gh);
+						const Color g(K_ROAD_PATH.r * j1 * hs, K_ROAD_PATH.g * j1 * hs, K_ROAD_PATH.b * j1 * hs, 1.0f);
+						c = mixc(c, g, wp * (0.88f + 0.12f * hash01(gh + 7u)));
+					}
+					if (wr > 0.0f) {
+						const float j2 = 0.94f + 0.1f * hash01(gh + 3u);
+						const Color a(K_ROAD_PAVED.r * j2 * hs, K_ROAD_PAVED.g * j2 * hs, K_ROAD_PAVED.b * j2 * hs, 1.0f);
+						c = mixc(c, a, wr);
+					}
+					verts.push_back(Vector3(px, hgt + ROAD_LIFT, py));
+					normals.push_back(nn);
+					colors.push_back(Color(c.r, c.g, c.b, 1.0f));
+				}
+			}
+			for (int j = 0; j < ROAD_SUB; ++j) {
+				for (int i = 0; i < ROAD_SUB; ++i) {
+					const int a = base + j * N + i, b = a + 1, c = a + N, d = c + 1;
+					idx.push_back(a);
+					idx.push_back(b);
+					idx.push_back(d);
+					idx.push_back(a);
+					idx.push_back(d);
+					idx.push_back(c);
+				}
+			}
+			// Faded centre dash on straight asphalt runs (every other cell).
+			if (road(x, y) != dp::ROAD_ROAD) {
+				continue;
+			}
+			// Straight one-cell-wide run: exactly two road neighbours, on opposite sides.
+			static const int PAIR[4][2] = { { 0, 1 }, { 2, 3 }, { 4, 7 }, { 5, 6 } };
+			int dir = -1, links = 0;
+			for (int dd = 0; dd < 8; ++dd) {
+				links += road(x + DX[dd], y + DY[dd]) ? 1 : 0;
+			}
+			for (int pp = 0; pp < 4 && links == 2; ++pp) {
+				if (road(x + DX[PAIR[pp][0]], y + DY[PAIR[pp][0]]) >= dp::ROAD_ROAD && road(x + DX[PAIR[pp][1]], y + DY[PAIR[pp][1]]) >= dp::ROAD_ROAD) {
+					dir = PAIR[pp][0];
+				}
+			}
+			const int along = (dir == 2) ? y : x;
+			if (dir < 0 || (along & 1)) {
+				continue;
+			}
+			const float dxn = static_cast<float>(DX[dir]), dyn = static_cast<float>(DY[dir]);
+			const float dl = std::sqrt(dxn * dxn + dyn * dyn);
+			const float ux = dxn / dl, uy = dyn / dl;
+			const float half = dir >= 4 ? 0.7f : 0.5f, hw = 0.065f;
+			const uint32_t dh = static_cast<uint32_t>(y * w + x) * 2246822519u;
+			const Color dc = mixc(K_ROAD_PAVED, K_ROAD_DASH, 0.45f + 0.35f * hash01(dh));
+			const float ccx = (x + 0.5f) * dp::CELL, ccy = (y + 0.5f) * dp::CELL;
+			const int db = static_cast<int>(verts.size());
+			for (int s2 = 0; s2 <= 4; ++s2) {
+				const float a = -half + 2.0f * half * s2 / 4.0f;
+				for (int sd = -1; sd <= 1; sd += 2) {
+					const float px = ccx + ux * a - uy * hw * sd, py = ccy + uy * a + ux * hw * sd;
+					verts.push_back(Vector3(px, ts.height(px, py) + ROAD_LIFT + 0.03f, py));
+					normals.push_back(Vector3(0, 1, 0));
+					colors.push_back(dc);
+				}
+			}
+			for (int s2 = 0; s2 < 4; ++s2) {
+				const int a = db + s2 * 2;
+				idx.push_back(a);
+				idx.push_back(a + 3);
+				idx.push_back(a + 1);
+				idx.push_back(a);
+				idx.push_back(a + 2);
+				idx.push_back(a + 3);
+			}
+		}
+	}
+	MeshInstance3D *&mi = road_chunks_[static_cast<size_t>(cy * ((w + ROAD_CHUNK - 1) / ROAD_CHUNK) + cx)];
+	if (verts.is_empty()) {
+		if (mi) {
+			mi->set_visible(false);
+		}
+		return;
+	}
+	Array arrays;
+	arrays.resize(Mesh::ARRAY_MAX);
+	arrays[Mesh::ARRAY_VERTEX] = verts;
+	arrays[Mesh::ARRAY_NORMAL] = normals;
+	arrays[Mesh::ARRAY_COLOR] = colors;
+	arrays[Mesh::ARRAY_INDEX] = idx;
+	Ref<ArrayMesh> mesh;
+	mesh.instantiate();
+	mesh->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES, arrays);
+	if (m_road_.is_null()) { // terrain material, both faces
+		m_road_ = m_vcol_->duplicate();
+		m_road_->set_cull_mode(BaseMaterial3D::CULL_DISABLED);
+	}
+	mesh->surface_set_material(0, m_road_);
+	if (!mi) {
+		mi = memnew(MeshInstance3D);
+		mi->set_name("Roads");
+		mi->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+		content_->add_child(mi);
+	}
+	mi->set_mesh(mesh);
+	mi->set_visible(true);
+}
+
+// ---- Garage / heavy hangar
 
 void DPWorld::make_vehicle_bay_visual(StructVisual &v, Node3D *root, const dp::Structure &s) {
 	const bool hangar = s.kind == dp::Kind::HeavyHangar;
@@ -5638,35 +6330,144 @@ void DPWorld::make_vehicle_bay_visual(StructVisual &v, Node3D *root, const dp::S
 	const float yaw = dp::rotation_to_yaw(q * 2);
 	const float W = static_cast<float>(q % 2 == 0 ? s.w : s.h) * dp::CELL; // across the doors
 	const float D = static_cast<float>(q % 2 == 0 ? s.h : s.w) * dp::CELL; // depth
-	const float wall_h = hangar ? 5.2f : 4.0f, door_h = hangar ? 4.2f : 3.2f, t = 0.25f;
+	const float hx = W * 0.5f, hz = D * 0.5f, t = 0.25f;
+	const float wall_h = hangar ? 3.4f : 3.9f, door_h = hangar ? 3.4f : 3.35f;
+	const uint32_t seed = static_cast<uint32_t>(s.x * 73856093) ^ static_cast<uint32_t>(s.y * 19349663);
 	Node3D *shell = memnew(Node3D);
 	shell->set_rotation(Vector3(0, yaw, 0));
 	root->add_child(shell);
-	MeshBuilder mb;
-	const float hx = W * 0.5f, hz = D * 0.5f;
-	abox(mb, Vector3(-hx, -0.2f, -hz - 3.0f), Vector3(hx, 0.08f, hz), K_CONCRETE); // slab + apron
-	abox(mb, Vector3(-hx, 0.08f, hz - t), Vector3(hx, wall_h, hz), hangar ? K_CONCRETE_DK : K_TIN); // back
-	abox(mb, Vector3(-hx, 0.08f, -hz), Vector3(-hx + t, wall_h, hz), hangar ? K_CONCRETE_DK : K_TIN);
-	abox(mb, Vector3(hx - t, 0.08f, -hz), Vector3(hx, wall_h, hz), hangar ? K_CONCRETE_DK : K_TIN);
-	abox(mb, Vector3(-0.2f, 0.08f, -hz), Vector3(0.2f, wall_h, -hz + 0.4f), K_CONCRETE); // centre pier
-	abox(mb, Vector3(-hx, door_h, -hz), Vector3(hx, wall_h, -hz + t), hangar ? K_CONCRETE_DK : K_TIN); // lintel
-	abox(mb, Vector3(-hx - 0.1f, wall_h, -hz - 0.1f), Vector3(hx + 0.1f, wall_h + 0.2f, hz + 0.1f), K_DARK); // roof
-	for (int b = 0; b < dp::VEH_BAYS; ++b) { // apron lane marks
-		const float bx = -hx + W * (b + 0.5f) / dp::VEH_BAYS;
-		abox(mb, Vector3(bx - 0.06f, 0.08f, -hz - 2.8f), Vector3(bx + 0.06f, 0.1f, -hz - 0.4f), K_MARK);
+	MeshBuilder mb, glow;
+	// Slab, inside floor and the apron (expansion joints, oil stains).
+	abox(mb, Vector3(-hx - 0.15f, -0.6f, -hz - 0.05f), Vector3(hx + 0.15f, 0.1f, hz + 0.1f), K_CONCRETE);
+	abox(mb, Vector3(-hx + t, 0.1f, -hz + 0.05f), Vector3(hx - t, 0.12f, hz - t), K_CONCRETE_DK);
+	// Short concrete threshold in front of the doors (the road / path the player lays meets it).
+	const Color apron = vary(hex(0x6C6A64), seed, 0.03f);
+	abox(mb, Vector3(-hx, -0.8f, -hz - 1.3f), Vector3(hx, 0.05f, -hz - 0.05f), apron);
+	abox(mb, Vector3(-0.04f, 0.05f, -hz - 1.3f), Vector3(0.04f, 0.06f, -hz - 0.05f), K_CONCRETE_DK);
+	for (int b = 0; b < 2; ++b) {
+		const float bx = -hx + W * (b + 0.5f) / 2.0f;
+		blob(mb, Vector3(bx + (hash01(seed + b) - 0.5f) * 0.8f, 0.125f, hz * 0.2f - hash01(seed + 5u + b) * hz * 0.5f), 0.45f + 0.3f * hash01(seed + 9u + b), 7, 0.35f,
+				seed + 11u * b, hex(0x2E2D2A)); // oil stains on the bay floor
 	}
+	const float inner = hx - t; // doors share the front between the side piers and a centre pier
+	const float dw = inner - 0.25f - 0.1f; // door width per bay
+	if (!hangar) {
+		// Garage: concrete plinth, corrugated steel walls, low gable roof, concrete door piers.
+		const float plinth = 0.9f;
+		abox(mb, Vector3(-hx, 0.1f, hz - t), Vector3(hx, plinth, hz), K_CONCRETE);
+		mbox(mb, Vector3(hx - t, 0.1f, -hz), Vector3(hx, plinth, hz), K_CONCRETE);
+		abox(mb, Vector3(-hx, plinth, hz - t), Vector3(hx, wall_h, hz), K_TIN);
+		mbox(mb, Vector3(hx - t, plinth, -hz + 0.3f), Vector3(hx, wall_h, hz), K_TIN);
+		ribs(mb, Vector3(-hx, 0, hz), Vector3(hx, 0, hz), plinth, wall_h, Vector3(0, 0, 1), 0.45f);
+		ribs(mb, Vector3(hx, 0, -hz + 0.3f), Vector3(hx, 0, hz), plinth, wall_h, Vector3(1, 0, 0), 0.45f);
+		ribs(mb, Vector3(-hx, 0, -hz + 0.3f), Vector3(-hx, 0, hz), plinth, wall_h, Vector3(-1, 0, 0), 0.45f);
+		mbox(mb, Vector3(hx - 0.35f, 0.1f, -hz - 0.05f), Vector3(hx + 0.02f, wall_h, -hz + 0.35f), K_CONCRETE); // corner piers
+		abox(mb, Vector3(-0.25f, 0.1f, -hz - 0.05f), Vector3(0.25f, wall_h, -hz + 0.35f), K_CONCRETE); // centre pier
+		abox(mb, Vector3(-hx, door_h, -hz - 0.02f), Vector3(hx, wall_h, -hz + t), K_CONCRETE_LT); // lintel
+		// Gable ends and roof (ridge along the depth), slight overhang.
+		const float ridge = wall_h + 0.85f;
+		for (int e = 0; e < 2; ++e) {
+			const float z0 = e == 0 ? -hz : hz - t, z1 = z0 + t;
+			hexk(mb, Vector3(-hx, wall_h, z0), Vector3(hx, wall_h, z0), Vector3(hx, wall_h, z1), Vector3(-hx, wall_h, z1), Vector3(-0.02f, ridge, z0), Vector3(0.02f, ridge, z0),
+					Vector3(0.02f, ridge, z1), Vector3(-0.02f, ridge, z1), K_TIN);
+		}
+		for (int sd = -1; sd <= 1; sd += 2) {
+			const float s1 = static_cast<float>(sd);
+			const float xe = s1 * (hx + 0.35f), ye = wall_h - 0.12f;
+			hexk(mb, Vector3(xe, ye, -hz - 0.35f), Vector3(0, ridge, -hz - 0.35f), Vector3(0, ridge, hz + 0.35f), Vector3(xe, ye, hz + 0.35f), Vector3(xe, ye + 0.1f, -hz - 0.35f),
+					Vector3(0, ridge + 0.1f, -hz - 0.35f), Vector3(0, ridge + 0.1f, hz + 0.35f), Vector3(xe, ye + 0.1f, hz + 0.35f), vary(K_ROOF, seed + 20u + sd, 0.04f), true);
+			for (int j = 1; j < 8; ++j) { // standing seams
+				const float f = j / 8.0f;
+				const float zz = -hz - 0.35f + (D + 0.7f) * f;
+				hexk(mb, Vector3(xe, ye + 0.1f, zz - 0.03f), Vector3(0, ridge + 0.1f, zz - 0.03f), Vector3(0, ridge + 0.1f, zz + 0.03f), Vector3(xe, ye + 0.1f, zz + 0.03f),
+						Vector3(xe, ye + 0.14f, zz - 0.03f), Vector3(0, ridge + 0.14f, zz - 0.03f), Vector3(0, ridge + 0.14f, zz + 0.03f), Vector3(xe, ye + 0.14f, zz + 0.03f), K_RIB);
+			}
+		}
+		abox(mb, Vector3(-0.12f, ridge + 0.05f, -hz - 0.35f), Vector3(0.12f, ridge + 0.18f, hz + 0.35f), K_STEEL); // ridge cap
+		prism(mb, Vector3(hx * 0.45f, wall_h + 0.42f, hz * 0.3f), 0.22f, 0.5f, 8, K_STEEL, K_GALV_DK); // roof vent
+		// Side personnel door and a small window, downpipe at the front corner.
+		abox(mb, Vector3(hx, 0.1f, hz - 2.2f), Vector3(hx + 0.06f, 2.1f, hz - 1.3f), K_OLIVE_DK);
+		abox(mb, Vector3(hx, 1.5f, -0.6f), Vector3(hx + 0.05f, 2.3f, 0.6f), K_GLASS);
+		tube(mb, Vector3(-hx - 0.12f, 0.1f, -hz + 0.1f), Vector3(-hx - 0.12f, wall_h, -hz + 0.1f), 0.06f, K_GALV_DK);
+	} else {
+		// Heavy hangar: arched corrugated steel vault on concrete side walls, framed every 2.5 m.
+		const float plinth = 1.2f, rise = 2.6f;
+		const int seg = 14;
+		mbox(mb, Vector3(hx - t, 0.1f, -hz), Vector3(hx, plinth, hz), K_CONCRETE);
+		mbox(mb, Vector3(hx - t + 0.03f, plinth, -hz), Vector3(hx - 0.03f, wall_h, hz), K_HANGAR);
+		ribs(mb, Vector3(hx, 0, -hz), Vector3(hx, 0, hz), plinth, wall_h, Vector3(1, 0, 0), 0.5f);
+		ribs(mb, Vector3(-hx, 0, -hz), Vector3(-hx, 0, hz), plinth, wall_h, Vector3(-1, 0, 0), 0.5f);
+		auto arch = [&](float f, float r) { // f 0..1 across, point on the arch (outer radius scale r)
+			const float a = dp::PI * (1.0f - f);
+			return Vector2(std::cos(a) * hx * r, wall_h + std::sin(a) * rise * r);
+		};
+		for (int i = 0; i < seg; ++i) {
+			const Vector2 p0 = arch(static_cast<float>(i) / seg, 1.0f), p1 = arch(static_cast<float>(i + 1) / seg, 1.0f);
+			const Vector2 q0 = arch(static_cast<float>(i) / seg, 0.97f), q1 = arch(static_cast<float>(i + 1) / seg, 0.97f);
+			const Color c = (i & 1) ? K_HANGAR : vary(K_HANGAR, seed + i, 0.04f) * 0.9f;
+			hexk(mb, Vector3(q0.x, q0.y, -hz - 0.2f), Vector3(q1.x, q1.y, -hz - 0.2f), Vector3(q1.x, q1.y, hz + 0.2f), Vector3(q0.x, q0.y, hz + 0.2f),
+					Vector3(p0.x, p0.y, -hz - 0.2f), Vector3(p1.x, p1.y, -hz - 0.2f), Vector3(p1.x, p1.y, hz + 0.2f), Vector3(p0.x, p0.y, hz + 0.2f), c);
+			for (int fz = 0; fz <= 4; ++fz) { // arch frames
+				const float z = -hz - 0.1f + (D + 0.2f) * fz / 4.0f;
+				const Vector2 o0 = arch(static_cast<float>(i) / seg, 1.025f), o1 = arch(static_cast<float>(i + 1) / seg, 1.025f);
+				hexk(mb, Vector3(p0.x, p0.y, z - 0.08f), Vector3(p1.x, p1.y, z - 0.08f), Vector3(p1.x, p1.y, z + 0.08f), Vector3(p0.x, p0.y, z + 0.08f), Vector3(o0.x, o0.y, z - 0.08f),
+						Vector3(o1.x, o1.y, z - 0.08f), Vector3(o1.x, o1.y, z + 0.08f), Vector3(o0.x, o0.y, z + 0.08f), K_RIB);
+			}
+			// End walls: front above the doors, back full height.
+			for (int e = 0; e < 2; ++e) {
+				const float z0 = e == 0 ? -hz : hz - t, z1 = z0 + t;
+				const float yb = e == 0 ? door_h : 0.1f;
+				hexk(mb, Vector3(q0.x, yb, z0), Vector3(q1.x, yb, z0), Vector3(q1.x, yb, z1), Vector3(q0.x, yb, z1), Vector3(q0.x, q0.y, z0), Vector3(q1.x, q1.y, z0),
+						Vector3(q1.x, q1.y, z1), Vector3(q0.x, q0.y, z1), e == 0 ? K_CONCRETE : K_HANGAR);
+			}
+		}
+		abox(mb, Vector3(-hx, 0.1f, hz - t), Vector3(hx, wall_h, hz), K_HANGAR);
+		mbox(mb, Vector3(hx - 0.3f, 0.1f, -hz - 0.05f), Vector3(hx + 0.02f, door_h, -hz + 0.35f), K_CONCRETE); // piers
+		abox(mb, Vector3(-0.25f, 0.1f, -hz - 0.05f), Vector3(0.25f, door_h, -hz + 0.35f), K_CONCRETE);
+		abox(mb, Vector3(-hx + 0.3f, door_h - 0.1f, -hz - 0.1f), Vector3(hx - 0.3f, door_h + 0.3f, -hz + 0.1f), K_CONCRETE_DK); // header beam
+		prism(mb, Vector3(0, wall_h + rise - 0.05f, hz * 0.4f), 0.3f, 0.45f, 8, K_STEEL, K_GALV_DK); // ventilator
+		prism(mb, Vector3(0, wall_h + rise - 0.05f, -hz * 0.3f), 0.3f, 0.45f, 8, K_STEEL, K_GALV_DK);
+		abox(mb, Vector3(hx, 0.1f, hz - 2.4f), Vector3(hx + 0.06f, 2.1f, hz - 1.5f), K_OLIVE_DK); // personnel door
+	}
+	// Door housings (roll drums) and guide rails on the facade.
+	for (int b = 0; b < 2; ++b) {
+		const float bx = b == 0 ? -(0.25f + inner) * 0.5f : (0.25f + inner) * 0.5f;
+		abox(mb, Vector3(bx - dw * 0.5f - 0.08f, door_h, -hz - 0.42f), Vector3(bx + dw * 0.5f + 0.08f, door_h + 0.42f, -hz + 0.02f), K_RIB);
+		abox(mb, Vector3(bx - dw * 0.5f - 0.1f, 0.1f, -hz - 0.16f), Vector3(bx - dw * 0.5f, door_h, -hz + 0.02f), K_STEEL);
+		abox(mb, Vector3(bx + dw * 0.5f, 0.1f, -hz - 0.16f), Vector3(bx + dw * 0.5f + 0.1f, door_h, -hz + 0.02f), K_STEEL);
+	}
+	// Floodlight above the centre pier (lens glows only while lit).
+	const float fy = (hangar ? door_h + 1.1f : wall_h - 0.05f);
+	abox(mb, Vector3(-0.08f, fy - 0.1f, -hz - 0.3f), Vector3(0.08f, fy + 0.05f, -hz), K_STEEL);
+	abox(mb, Vector3(-0.3f, fy - 0.12f, -hz - 0.62f), Vector3(0.3f, fy + 0.16f, -hz - 0.3f), K_DARK);
+	abox(glow, Vector3(-0.25f, fy - 0.14f, -hz - 0.58f), Vector3(0.25f, fy - 0.11f, -hz - 0.34f), Color(1, 1, 1), true);
 	add_mesh(shell, mb.build(m_model_), Vector3());
-	// Roller doors: pivot at the top of the opening, scaled up into the lintel as they open.
+	v.flood_lamp = add_mesh(shell, glow.build(glow_mat(hex(0xFFD9A0), 4.0f)), Vector3());
+	v.flood_lamp->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+	v.flood_lamp->set_visible(false);
+	v.flood = memnew(SpotLight3D);
+	v.flood->set_color(C_SODIUM);
+	v.flood->set_param(Light3D::PARAM_RANGE, 18.0f);
+	v.flood->set_param(Light3D::PARAM_ENERGY, 3.0f);
+	v.flood->set_param(Light3D::PARAM_SPOT_ANGLE, 55.0f);
+	v.flood->set_shadow(false);
+	v.flood->set_visible(false);
+	v.flood->set_position(Vector3(0, fy - 0.2f, -hz - 0.5f));
+	v.flood->set_rotation(Vector3(-1.0f, 0, 0)); // down onto the apron
+	shell->add_child(v.flood);
+	// Roll-up doors: pivot at the top of the opening, scaled up into the drum as they open.
+	const Ref<ArrayMesh> door_mesh = make_rollup_door(dw, door_h - 0.1f, m_model_);
 	const dp::Vec2 c = s.center();
 	const float cs = std::cos(yaw), sn = std::sin(yaw);
 	for (int b = 0; b < dp::VEH_BAYS && b < 2; ++b) {
 		const dp::Vec2 bp = game_.bay_point(s, b);
 		const float dx = bp.x - c.x, dz = bp.y - c.y;
 		const float lx = dx * cs - dz * sn; // world -> shell local (inverse yaw)
+		const float bx = lx < 0.0f ? -(0.25f + inner) * 0.5f : (0.25f + inner) * 0.5f;
 		Node3D *door = memnew(Node3D);
-		door->set_position(Vector3(lx, door_h, -hz + 0.12f));
+		door->set_position(Vector3(bx, door_h, -hz + 0.05f));
 		shell->add_child(door);
-		add_mesh(door, box(Vector3(W / dp::VEH_BAYS - 0.45f, door_h - 0.08f, 0.08f), m_olive_), Vector3(0, -(door_h - 0.08f) * 0.5f, 0));
+		add_mesh(door, door_mesh, Vector3());
 		v.bay_door[b] = door;
 		v.bay_door_t[b] = 0.0f;
 	}
@@ -5674,6 +6475,7 @@ void DPWorld::make_vehicle_bay_visual(StructVisual &v, Node3D *root, const dp::S
 
 void DPWorld::update_vehicle_bay_visual(StructVisual &v, const dp::Structure &s, int index, float real_dt) {
 	const float D = static_cast<float>(((s.rotation / 2) % 2 == 0) ? s.h : s.w) * dp::CELL;
+	bool moving = false;
 	for (int b = 0; b < 2; ++b) {
 		if (!v.bay_door[b]) {
 			continue;
@@ -5686,25 +6488,68 @@ void DPWorld::update_vehicle_bay_visual(StructVisual &v, const dp::Structure &s,
 			const float dx = veh->x - bp.x, dy = veh->y - bp.y;
 			const bool parked_in = veh->in_bay && veh->state == dp::VehState::Parked;
 			open = veh->alive() && !parked_in && dx * dx + dy * dy < (D * 0.5f + 12.0f) * (D * 0.5f + 12.0f);
+			moving = moving || (open && std::abs(veh->speed) > 0.2f);
 		}
 		const float target = open ? 1.0f : 0.0f;
 		float &t = v.bay_door_t[b];
 		if (t != target) {
 			const float step = real_dt * static_cast<float>(std::max(1.0, time_scale_)) * 0.9f;
 			t = open ? std::min(1.0f, t + step) : std::max(0.0f, t - step);
-			v.bay_door[b]->set_scale(Vector3(1.0f, std::max(0.04f, 1.0f - 0.96f * t), 1.0f));
+			v.bay_door[b]->set_scale(Vector3(1.0f, std::max(0.03f, 1.0f - 0.97f * t), 1.0f));
 		}
+		moving = moving || (t > 0.0f && t < 1.0f);
+	}
+	// Floodlight: off at night (blackout) unless a vehicle is moving through the doors.
+	const bool lit = game_.clock.is_night() && moving;
+	if (v.flood && v.flood->is_visible() != lit) {
+		v.flood->set_visible(lit);
+		v.flood_lamp->set_visible(lit);
 	}
 }
 
+// ---- Vehicles
+
 void DPWorld::update_vehicle_visuals(float real_dt) {
-	(void)real_dt;
+	if (seen_roads_ != game_.roads_version()) {
+		seen_roads_ = game_.roads_version();
+		rebuild_roads();
+	}
+	const float sim_dt = real_dt * static_cast<float>(time_scale_);
+	const float follow = std::min(1.0f, real_dt * 8.0f);
 	for (VehVisual &vv : veh_vis_) {
 		vv.seen = false;
 	}
+	const std::vector<dp::Vehicle> &vehs = game_.vehicles();
+	const int nv = static_cast<int>(vehs.size());
 	const bool night = game_.clock.is_night();
-	int headlights = 0;
-	for (const dp::Vehicle &veh : game_.vehicles()) {
+	Basis bill;
+	if (Viewport *vp = get_viewport()) {
+		if (Camera3D *cam = vp->get_camera_3d()) {
+			bill = cam->get_global_transform().basis.orthonormalized();
+		}
+	}
+	// Upper bounds first (begin() only grows buffers); real counts are set before end().
+	float *pb[VEH_KINDS], *pt[VEH_KINDS], *pg[VEH_KINDS];
+	int nb[VEH_KINDS] = {}, ntu[VEH_KINDS] = {}, ng[VEH_KINDS] = {};
+	for (int k = 0; k < VEH_KINDS; ++k) {
+		pb[k] = veh_body_mm_[k].begin(nv);
+		pt[k] = veh_turret_mm_[k].begin(nv);
+		pg[k] = veh_gun_mm_[k].begin(nv);
+	}
+	float *pw = veh_wheel_mm_.begin(nv * VEH_WHEELS_MAX);
+	float *ptr = veh_track_mm_.begin(nv);
+	float *pc = veh_crew_mm_.begin(nv);
+	float *pf = veh_flash_mm_.begin(nv);
+	float *pl = veh_lamp_mm_.begin(nv * 2);
+	float *pbm = veh_beam_mm_.begin(nv * 2);
+	float *pd = veh_dust_mm_.begin(nv * VEH_DUST_PUFFS);
+	float *pi = veh_impact_mm_.begin(nv);
+	int nw = 0, ntr = 0, nc = 0, nf = 0, nl = 0, nbm = 0, nd = 0, ni = 0, nspot = 0;
+	const dp::Vehicle *flash_src = nullptr;
+	Vector3 flash_at;
+	float flash_best = 0.0f;
+	const dp::Vehicle *impact_src = nullptr;
+	for (const dp::Vehicle &veh : vehs) {
 		VehVisual *vv = nullptr;
 		for (VehVisual &e : veh_vis_) {
 			if (e.id == veh.id) {
@@ -5712,105 +6557,243 @@ void DPWorld::update_vehicle_visuals(float real_dt) {
 				break;
 			}
 		}
-		const int k = std::clamp(static_cast<int>(veh.kind), 0, 3);
 		if (!vv) {
-			VehVisual nv;
-			nv.id = veh.id;
-			nv.kind = veh.kind;
-			nv.root = memnew(Node3D);
-			content_->add_child(nv.root);
-			nv.body = add_mesh(nv.root, veh_body_mesh_[k], Vector3());
-			const float pivot = vehicle_turret_height(veh.kind);
-			nv.turret = memnew(Node3D);
-			nv.turret->set_position(Vector3(0, pivot, k == 3 ? 0.4f : (k == 0 ? 0.1f : 0.0f)));
-			nv.root->add_child(nv.turret);
-			nv.turret_mesh = add_mesh(nv.turret, veh_turret_mesh_[k], Vector3());
-			nv.gun = memnew(Node3D);
-			nv.turret->add_child(nv.gun);
-			nv.gun_mesh = add_mesh(nv.gun, veh_gun_mesh_[k], Vector3());
-			nv.flash_mesh = add_mesh(nv.gun, flash_mesh_, Vector3(0, 0, -VEH_MUZZLE[k] - 0.02f));
-			nv.flash_mesh->set_visible(false);
-			nv.flash_mesh->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
-			if (k == 3) {
-				nv.flash_mesh->set_scale(Vector3(2.4f, 2.4f, 2.0f));
-			}
-			nv.flash_light = memnew(OmniLight3D);
-			nv.flash_light->set_color(C_MUZZLE);
-			nv.flash_light->set_param(Light3D::PARAM_RANGE, k == 3 ? 20.0f : 8.0f);
-			nv.flash_light->set_param(Light3D::PARAM_ENERGY, k == 3 ? 10.0f : 4.0f);
-			nv.flash_light->set_shadow(false);
-			nv.flash_light->set_visible(false);
-			nv.flash_light->set_position(Vector3(0, 0, -VEH_MUZZLE[k] - 0.4f));
-			nv.gun->add_child(nv.flash_light);
-			nv.headlight = memnew(SpotLight3D);
-			nv.headlight->set_color(hex(0xFFF1D6));
-			nv.headlight->set_param(Light3D::PARAM_RANGE, 26.0f);
-			nv.headlight->set_param(Light3D::PARAM_ENERGY, 3.0f);
-			nv.headlight->set_param(Light3D::PARAM_SPOT_ANGLE, 32.0f);
-			nv.headlight->set_shadow(false);
-			nv.headlight->set_visible(false);
-			nv.headlight->set_position(Vector3(0, 1.1f, -VEH_LEN[k] * 0.5f - 0.1f));
-			nv.headlight->set_rotation(Vector3(-0.18f, 0, 0));
-			nv.root->add_child(nv.headlight);
-			veh_vis_.push_back(nv);
+			veh_vis_.push_back(VehVisual());
 			vv = &veh_vis_.back();
+			vv->id = veh.id;
 		}
 		vv->seen = true;
-		// Hull: position, yaw, pitch / roll from the ground under the nose, tail and sides.
+		const int k = std::clamp(static_cast<int>(veh.kind), 0, 3);
+		const bool alive = veh.alive();
+		// Hull: position, yaw, pitch / roll from the ground under the nose, tail and sides (smoothed).
 		const dp::Vec2 f = dp::yaw_dir(veh.yaw);
-		const float hl = VEH_LEN[k] * 0.5f, hw = VEH_WID[k] * 0.5f;
+		const float hl = VEH_LEN[k] * 0.45f, hw = VEH_WID[k] * 0.45f;
 		const float g_front = ground(veh.x + f.x * hl, veh.y + f.y * hl), g_back = ground(veh.x - f.x * hl, veh.y - f.y * hl);
-		// Right of the nose (yaw_dir rotated a quarter turn clockwise seen from above).
-		const float rx = -f.y, ry = f.x;
+		const float rx = -f.y, ry = f.x; // right of the nose
 		const float g_right = ground(veh.x + rx * hw, veh.y + ry * hw), g_left = ground(veh.x - rx * hw, veh.y - ry * hw);
 		const float pitch = std::atan2(g_front - g_back, 2.0f * hl);
 		const float roll = std::atan2(g_right - g_left, 2.0f * hw);
-		vv->root->set_position(Vector3(veh.x, 0.25f * (g_front + g_back + g_left + g_right), veh.y));
-		vv->root->set_rotation(Vector3(pitch, veh.yaw, roll));
-		vv->turret->set_rotation(Vector3(0, dp::wrap_angle(veh.turret_yaw - veh.yaw), 0));
-		vv->gun->set_rotation(Vector3(veh.turret_pitch, 0, 0));
-		const bool alive = veh.alive();
-		if (!alive && !vv->wreck) {
-			vv->wreck = true;
-			vv->body->set_material_override(m_wreck_);
-			vv->turret_mesh->set_material_override(m_wreck_);
-			vv->gun_mesh->set_material_override(m_wreck_);
-			vv->gun->set_rotation(Vector3(-0.15f, 0, 0)); // barrel drooped
+		vv->pitch += (pitch - vv->pitch) * follow;
+		vv->roll += (roll - vv->roll) * follow;
+		if (alive) {
+			vv->dist += veh.speed * sim_dt;
 		}
-		// Muzzle flash: the tank's main gun flash is big and bright; small guns flicker.
-		const bool flash = alive && (veh.flash > 0.0f || veh.gun_flash > 0.0f);
-		if (flash && veh.flash > vv->last_flash) {
+		const float wreck_tilt = alive ? 0.0f : 0.05f;
+		const Basis bh = Basis::from_euler(Vector3(vv->pitch, veh.yaw, vv->roll + wreck_tilt));
+		const Vector3 ph(veh.x, 0.25f * (g_front + g_back + g_left + g_right) - (alive ? 0.0f : 0.12f), veh.y);
+		const Transform3D th(bh, ph);
+		const float tone = 0.94f + 0.1f * hash01(static_cast<uint32_t>(veh.id) * 2654435761u);
+		const Color col = alive ? Color(tone, tone, tone, 1.0f) : Color(0.42f, 0.4f, 0.38f, 1.0f);
+		float *p = pb[k] + nb[k]++ * veh_body_mm_[k].stride();
+		put_basis(p, th.basis, th.origin);
+		put_color(p, col);
+		// Turret (yaw relative to the hull) and gun (pitch); a wreck's turret is knocked askew.
+		const float tyaw = alive ? dp::wrap_angle(veh.turret_yaw - veh.yaw) : dp::wrap_angle(veh.turret_yaw - veh.yaw) + 0.35f;
+		const Transform3D tt = th * Transform3D(Basis(Vector3(0, 1, 0), tyaw), Vector3(0, vehicle_turret_height(veh.kind), VEH_TURRET_Z[k]));
+		p = pt[k] + ntu[k]++ * veh_turret_mm_[k].stride();
+		put_basis(p, tt.basis, tt.origin);
+		put_color(p, col);
+		const float gp = alive ? veh.turret_pitch : -0.14f;
+		const Transform3D tg = tt * Transform3D(Basis(Vector3(1, 0, 0), gp), Vector3(0, 0, VEH_TRUNNION_Z[k]));
+		p = pg[k] + ng[k]++ * veh_gun_mm_[k].stride();
+		put_basis(p, tg.basis, tg.origin);
+		put_color(p, col);
+		vv->muzzle = tg.xform(Vector3(0, 0, -VEH_MUZZLE[k]));
+		vv->coax = k == 3 ? tg.xform(VEH_COAX) : vv->muzzle;
+		vv->has_muzzle = true;
+		// Wheels spin with the distance driven (tank: road wheels, idler and sprocket behind the skirts).
+		const WheelSet &ws = VEH_WHEELS[k];
+		for (int a = 0; a < ws.axles + (k == 3 ? 2 : 0); ++a) {
+			float z, y, r;
+			if (a < ws.axles) {
+				z = ws.z[a];
+				y = ws.y;
+				r = ws.r;
+			} else {
+				z = a == ws.axles ? -3.22f : 3.18f;
+				y = a == ws.axles ? 0.62f : 0.6f;
+				r = a == ws.axles ? 0.3f : 0.34f;
+			}
+			const Basis spin = Basis(Vector3(1, 0, 0), -vv->dist / r).scaled(Vector3(ws.w, r, r));
+			for (int sd = -1; sd <= 1; sd += 2) {
+				const Transform3D tw = th * Transform3D(spin, Vector3(sd * ws.x, y, z));
+				p = pw + nw++ * veh_wheel_mm_.stride();
+				put_basis(p, tw.basis, tw.origin);
+				put_color(p, col);
+			}
+		}
+		if (k == 3) {
+			p = ptr + ntr++ * veh_track_mm_.stride();
+			put_basis(p, th.basis, th.origin);
+			const float ph01 = vv->dist / TRACK_PITCH;
+			p[12] = ph01 - std::floor(ph01);
+			p[13] = alive ? 0.0f : 1.0f;
+			p[14] = 0.0f;
+			p[15] = 0.0f;
+		}
+		// Crew figure (gunner / commander) while the vehicle is alive.
+		if (alive && VEH_CREW[k].y < 50.0f) {
+			const Transform3D tc = tt * Transform3D(Basis(), VEH_CREW[k]);
+			p = pc + nc++ * veh_crew_mm_.stride();
+			put_basis(p, tc.basis, tc.origin);
+		}
+		// Muzzle flash: a new shot re-rolls the flash shape; the tank's main gun flash is big.
+		const bool main_flash = alive && veh.gun_flash > 0.0f;
+		const bool small_flash = alive && veh.flash > 0.0f;
+		if ((main_flash && veh.gun_flash > vv->last_gun_flash) || (small_flash && veh.flash > vv->last_flash)) {
 			const uint32_t hsh = static_cast<uint32_t>(veh.id * 2654435761u) ^ static_cast<uint32_t>(anim_time_ * 1000.0f);
-			const float sc = (veh.gun_flash > 0.0f ? 2.6f : 0.8f) * (0.8f + 0.4f * hash01(hsh));
-			vv->flash_mesh->set_rotation(Vector3(0, 0, hash01(hsh + 1u) * dp::PI));
-			vv->flash_mesh->set_scale(Vector3(sc, sc, sc));
+			vv->flash_rot = hash01(hsh + 1u) * dp::PI;
+			vv->flash_scale = 0.8f + 0.4f * hash01(hsh);
+			if (main_flash && veh.gun_flash > vv->last_gun_flash) {
+				vv->ring_t = 0.0f; // dust ring kicked up around the tank
+				vv->ring_x = veh.x;
+				vv->ring_y = veh.y;
+			}
 		}
 		vv->last_flash = veh.flash;
-		if (vv->flash_mesh->is_visible() != flash) {
-			vv->flash_mesh->set_visible(flash);
+		vv->last_gun_flash = veh.gun_flash;
+		if (main_flash || small_flash) {
+			const bool coax = k == 3 && !main_flash;
+			const float sc = main_flash ? 3.0f * vv->flash_scale : (k == 2 ? 1.3f : 0.8f) * vv->flash_scale;
+			const Vector3 at = coax ? vv->coax : vv->muzzle;
+			const Basis bf = (tg.basis * Basis(Vector3(0, 0, 1), vv->flash_rot)).scaled_local(Vector3(sc, sc, sc));
+			p = pf + nf++ * veh_flash_mm_.stride();
+			put_basis(p, bf, at + tg.basis.get_column(2) * -0.02f);
+			const float pri = main_flash ? 10.0f + veh.gun_flash : veh.flash;
+			if (pri > flash_best) {
+				flash_best = pri;
+				flash_src = &veh;
+				flash_at = at;
+			}
 		}
-		if (vv->flash_light->is_visible() != flash) {
-			vv->flash_light->set_visible(flash);
+		// Dust ring after a main gun shot: puffs spreading out low around the hull, thinning out.
+		if (vv->ring_t < VEH_RING_LIFE) {
+			const float fr = vv->ring_t / VEH_RING_LIFE;
+			const float e = 1.0f - (1.0f - fr) * (1.0f - fr);
+			const float g = ground(vv->ring_x, vv->ring_y);
+			for (int i = 0; i < VEH_DUST_PUFFS; ++i) {
+				const uint32_t h = static_cast<uint32_t>(veh.id * 131 + i) * 2246822519u;
+				const float a = 2.0f * dp::PI * (i + 0.3f * hash01(h)) / VEH_DUST_PUFFS;
+				const float rr = 2.5f + 4.5f * e * (0.8f + 0.4f * hash01(h + 1u));
+				const Vector3 at(vv->ring_x + std::cos(a) * rr, g + 0.5f + 0.6f * e, vv->ring_y + std::sin(a) * rr);
+				const float sz = 1.6f + 2.4f * e;
+				p = pd + nd++ * veh_dust_mm_.stride();
+				put_basis(p, bill.scaled_local(Vector3(sz, sz, sz)), at);
+				put_color(p, Color(0.45f, 0.41f, 0.33f, 0.55f * (1.0f - fr) * std::min(1.0f, vv->ring_t / 0.05f)));
+			}
+			vv->ring_t += sim_dt;
 		}
-		const bool lit = alive && night && veh.lights && !veh.in_bay && headlights < VEH_HEADLIGHTS_MAX;
-		headlights += lit ? 1 : 0;
-		if (vv->headlight->is_visible() != lit) {
-			vv->headlight->set_visible(lit);
+		// Shell / 30 mm impact flash at the last splash point.
+		const float imp_life = k == 3 ? 0.3f : 0.15f;
+		if (alive && veh.impact_t < imp_life && (k == 3 || k == 2)) {
+			const float fr = veh.impact_t / imp_life;
+			const float r0 = (k == 3 ? 1.2f + 3.0f * std::sqrt(fr) : 0.4f + 0.9f * std::sqrt(fr));
+			p = pi + ni++ * veh_impact_mm_.stride();
+			put_yaw(p, 0.0f, Vector3(r0, r0 * 0.7f, r0), world_pos(veh.impact_x, veh.impact_y, 0.4f + 0.6f * fr));
+			put_color(p, Color(1.0f, 0.75f - 0.35f * fr, 0.35f - 0.2f * fr, (1.0f - fr) * (1.0f - fr)));
+			if (!impact_src || veh.impact_t < impact_src->impact_t) {
+				impact_src = &veh;
+			}
+		}
+		// Headlights: two lamp glows and two soft cones; a spot light for the first VEH_SPOTS.
+		const bool lit = alive && night && veh.lights && !(veh.in_bay && veh.state == dp::VehState::Parked);
+		if (lit) {
+			const Basis bb = bh * Basis(Vector3(1, 0, 0), -dp::PI * 0.5f - 0.1f);
+			for (int sd = -1; sd <= 1; sd += 2) {
+				const Vector3 lp = th.xform(Vector3(VEH_LAMP[k].x * sd, VEH_LAMP[k].y, VEH_LAMP[k].z));
+				p = pl + nl++ * veh_lamp_mm_.stride();
+				put_basis(p, bh, lp);
+				p = pbm + nbm++ * veh_beam_mm_.stride();
+				put_basis(p, bb, lp + bb.get_column(1) * (BEAM_LEN * 0.5f));
+			}
+			if (nspot < VEH_SPOTS) {
+				SpotLight3D *sl = veh_spot_[nspot++];
+				sl->set_transform(Transform3D(bh * Basis(Vector3(1, 0, 0), -0.14f), th.xform(Vector3(0, VEH_LAMP[k].y + 0.2f, VEH_LAMP[k].z - 0.1f))));
+				if (!sl->is_visible()) {
+					sl->set_visible(true);
+				}
+			}
 		}
 	}
-	// Vehicles gone from the core (wrecks cleared): drop their nodes.
+	for (int i = nspot; i < VEH_SPOTS; ++i) {
+		if (veh_spot_[i] && veh_spot_[i]->is_visible()) {
+			veh_spot_[i]->set_visible(false);
+		}
+	}
+	for (int k = 0; k < VEH_KINDS; ++k) {
+		veh_body_mm_[k].count = nb[k];
+		veh_body_mm_[k].end();
+		veh_turret_mm_[k].count = ntu[k];
+		veh_turret_mm_[k].end();
+		veh_gun_mm_[k].count = ng[k];
+		veh_gun_mm_[k].end();
+	}
+	veh_wheel_mm_.count = nw;
+	veh_wheel_mm_.end();
+	veh_track_mm_.count = ntr;
+	veh_track_mm_.end();
+	veh_crew_mm_.count = nc;
+	veh_crew_mm_.end();
+	veh_flash_mm_.count = nf;
+	veh_flash_mm_.end();
+	veh_lamp_mm_.count = nl;
+	veh_lamp_mm_.end();
+	veh_beam_mm_.count = nbm;
+	veh_beam_mm_.end();
+	veh_dust_mm_.count = nd;
+	veh_dust_mm_.end();
+	veh_impact_mm_.count = ni;
+	veh_impact_mm_.end();
+	// Pooled lights: one for the brightest muzzle flash, one for the newest shell impact.
+	const bool fl = flash_src != nullptr;
+	if (fl) {
+		const bool big = flash_src->gun_flash > 0.0f;
+		veh_flash_light_->set_position(flash_at);
+		veh_flash_light_->set_param(Light3D::PARAM_RANGE, big ? 22.0f : 9.0f);
+		veh_flash_light_->set_param(Light3D::PARAM_ENERGY, big ? 10.0f : 3.5f);
+	}
+	if (veh_flash_light_->is_visible() != fl) {
+		veh_flash_light_->set_visible(fl);
+	}
+	const bool il = impact_src != nullptr;
+	if (il) {
+		const float big = impact_src->kind == dp::VehicleKind::Mbt ? 1.0f : 0.4f;
+		veh_impact_light_->set_position(world_pos(impact_src->impact_x, impact_src->impact_y, 1.5f));
+		veh_impact_light_->set_param(Light3D::PARAM_ENERGY, 8.0f * big * (1.0f - impact_src->impact_t / 0.3f));
+	}
+	if (veh_impact_light_->is_visible() != il) {
+		veh_impact_light_->set_visible(il);
+	}
+	// Vehicle tracers start at the drawn muzzle (main gun or coax).
+	for (Tracer &tr : tracers_) {
+		if (tr.snapped || tr.veh == 0) {
+			continue;
+		}
+		tr.snapped = true;
+		for (const VehVisual &e : veh_vis_) {
+			if (e.id != tr.veh || !e.has_muzzle) {
+				continue;
+			}
+			const Vector3 end = tr.origin + tr.dir * tr.length;
+			const Vector3 from = tr.coax ? e.coax : e.muzzle;
+			const Vector3 span = end - from;
+			const float len = span.length();
+			if (len > 0.5f) {
+				tr.origin = from;
+				tr.dir = span / len;
+				tr.length = len;
+			}
+			break;
+		}
+	}
+	// Vehicles gone from the core (wrecks cleared): drop their state.
 	for (size_t i = 0; i < veh_vis_.size();) {
 		if (!veh_vis_[i].seen) {
-			veh_vis_[i].root->queue_free();
 			veh_vis_[i] = veh_vis_.back();
 			veh_vis_.pop_back();
 		} else {
 			++i;
 		}
-	}
-	if (seen_roads_ != game_.roads_version()) {
-		seen_roads_ = game_.roads_version();
-		rebuild_roads();
 	}
 }
 

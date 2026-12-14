@@ -290,7 +290,9 @@ void DPWorld::drain_events() {
 			t.origin = Vector3(s.ox + dd.x * ahead, ground(s.ox, s.oy) + h, s.oy + dd.y * ahead);
 			t.streak = s.tier == 2 ? 12.0f : (s.tier == 1 ? 5.0f : 6.0f);
 			t.kind = s.tier == 2 ? 3 : 0; // 3: thick shell tracer
-			t.snapped = true;
+			t.veh = s.turret; // update_vehicle_visuals moves it onto the drawn muzzle (or coax)
+			t.coax = s.tier == 3;
+			t.snapped = v == nullptr;
 		} else {
 			if (s.turret < 0 || s.turret >= static_cast<int>(game_.structures.size())) {
 				continue;
