@@ -242,6 +242,12 @@ void Game::rebuild_visibility() {
 			stamp(b.x, b.y, MINE_LIGHT_R);
 		}
 	}
+	// Step 3f: vehicles (inbound convoys too; not parked in a bay: the building stamps its own disc).
+	for (const Vehicle &v : vehicles_) {
+		if (v.alive() && !v.in_bay) {
+			stamp(v.x, v.y, night ? (v.lights ? VEH_VIS_LIGHTS : VEH_VIS_NIGHT) : VEH_VIS_DAY);
+		}
+	}
 	int seen = 0;
 	for (size_t i = 0; i < horde.capacity(); ++i) {
 		seen += horde.alive[i] && walker_seen(i) ? 1 : 0;

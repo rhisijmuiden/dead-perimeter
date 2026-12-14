@@ -311,6 +311,57 @@ constexpr float ROAM_ARRIVE_M = 15.0f; // group centre this close to its waypoin
 constexpr float ROAM_SPREAD_M = 8.0f; // each walker aims at its own point this far around the waypoint
 constexpr int ROAM_SLOTS = 8; // roaming groups alive at once
 
+// ---------------------------------------------------------------- step 3f vehicles and roads
+// Numbers from docs/ARCHITECTURE.md "Step 3f contract: vehicles outside the fort and roads" (first pass).
+// Player-laid roads: 0 none, 1 path (gravel), 2 road (asphalt), per map cell (Game::road_at).
+constexpr int ROAD_PATH = 1, ROAD_ROAD = 2;
+constexpr int PATH_COST = 1, ROAD_COST = 3; // materials per cell (path -> road: the difference)
+constexpr float PATH_SPEED = 1.3f, ROAD_SPEED = 1.7f; // speed factors (A* cost = 1 / factor)
+constexpr float SAND_SPEED = 0.9f, FOREST_SPEED = 0.5f;
+constexpr float VEH_MAX_SLOPE_DEG = 25.0f; // steeper cells are impassable for vehicles
+constexpr int ROAD_LINE_MAX = 512; // cells per place_road / remove_road line
+// Vehicle buildings.
+constexpr int GARAGE_COST = 120, HANGAR_COST = 260;
+constexpr float GARAGE_HP = 300.0f, HANGAR_HP = 600.0f;
+constexpr float GARAGE_KW = 1.0f, HANGAR_KW = 2.0f;
+constexpr int VEH_BAYS = 2; // per building
+constexpr int ROAD_ACCESS_RANGE = 2; // cells in front of the door side that must hold a road / path / gate
+constexpr float BAY_REPAIR_PCT_MIN = 2.0f; // % of max HP per in-game minute in a bay ...
+constexpr float BAY_REPAIR_PCT_PER_MATERIAL = 5.0f; // ... 1 material per 5 %
+constexpr float APRON_DECAY_PCT_H = 1.0f; // parked outside (no free bay): -1 % per in-game hour
+constexpr float APRON_DECAY_FLOOR = 0.1f; // never below 10 % from standing around
+// Vehicles.
+constexpr int VEH_KINDS = 4;
+constexpr int VEH_MAX = 12; // alive + inbound + wrecks (soft cap for the requisition check)
+constexpr float VEH_TOUCH_DPS = 3.0f; // per walker touching a vehicle (before armour)
+constexpr float VEH_CRUSH_SPEED = 1.0f; // m/s: tanks / APCs crush walkers above this
+constexpr float VEH_CRUSH_HP_PCT = 0.2f; // % of max HP per crushed walker
+constexpr float VEH_CROWD_MULT = 0.4f; // wheeled light / medium in a crowd
+constexpr float VEH_WRECK_S = 60.0f;
+constexpr float NOISE_VEH_WRECK = 40.0f, VEH_WRECK_NOISE_S = 3.0f;
+constexpr float NOISE_TANK_GUN = 50.0f, TANK_GUN_NOISE_S = 3.0f;
+constexpr float VEH_LIMP_MULT = 0.3f; // out of fuel on return
+constexpr float VEH_BLACKOUT_MULT = 0.7f; // night, lights off, off-road
+constexpr float VEH_IDLE_FUEL = 0.2f; // idling outside a bay: this share of the moving fuel use
+constexpr float VEH_VIS_DAY = 40.0f, VEH_VIS_NIGHT = 25.0f, VEH_VIS_LIGHTS = 45.0f;
+constexpr float VEH_LIGHT_LURE_R = 25.0f, VEH_LIGHT_LURE_SPEED = 0.6f; // walkers drift toward lit vehicles at night
+constexpr float VEH_RETARGET_S = 0.5f;
+constexpr float VEH_ALIGN_TOL = 5.0f * DEG;
+constexpr float SORTIE_QUIET_R = 60.0f, SORTIE_QUIET_S = 20.0f;
+constexpr float SORTIE_LOW = 0.1f; // ammo / fuel below 10 % of the cap: sortie ends
+constexpr float GUARD_VEH_R = 15.0f;
+constexpr float SQUAD_LOAD_RANGE = 60.0f; // ERR_SQUAD_FAR beyond
+constexpr float BOARD_DIST = 3.5f; // a soldier this close to the APC climbs in
+constexpr float VEH_ARRIVE_M = 1.5f;
+// Weapons: 0 .50 cal HMG, 1 30 mm autocannon, 2 120 mm gun, 3 coax MG. Ammo per shot from the global pool.
+constexpr float HMG_RANGE = 70.0f, HMG_INTERVAL = 0.12f, HMG_DAMAGE = 120.0f;
+constexpr float CANNON_RANGE = 90.0f, CANNON_INTERVAL = 0.4f, CANNON_SPLASH = 2.5f, CANNON_DAMAGE = 200.0f;
+constexpr float TANK_RANGE = 150.0f, TANK_RELOAD = 6.0f, TANK_SPLASH = 7.0f, TANK_DMG_CENTRE = 400.0f, TANK_DMG_EDGE = 100.0f;
+constexpr float TANK_MIN_RANGE = 15.0f;
+constexpr float COAX_RANGE = 60.0f, COAX_INTERVAL = 0.1f, COAX_HIT = 0.35f, COAX_DAMAGE = 100.0f;
+constexpr int AMMO_PER_SHOT[4] = { 1, 3, 20, 1 };
+constexpr int HMG_TRACER_EVERY = 3;
+
 // Research nodes in tree order (docs/ARCHITECTURE.md "Research nodes").
 enum class Research : uint8_t {
 	WallT2,
@@ -339,6 +390,9 @@ enum class Research : uint8_t {
 	Radar,
 	RadarRange,
 	Aerostat,
+	MotorPool, // step 3f
+	PavedRoads,
+	HeavyArmour,
 	Count
 };
 constexpr int RESEARCH_COUNT = static_cast<int>(Research::Count);
@@ -468,6 +522,7 @@ struct Soldier : PathAgent {
 	bool at_post = false; // reached its spot (on the wall, guard spot, home)
 	float gx = 0.0f, gy = 0.0f; // guard spot (metres)
 	int state = 0; // 0 moving, 1 patrol, 2 firing, 3 guard, 4 reserve (soldier_state_name)
+	bool aboard = false; // step 3f: inside an APC (hidden, safe, does not fire)
 };
 const char *soldier_state_name(int state);
 struct Squad {
@@ -485,6 +540,9 @@ struct Squad {
 	int experience = 0; // 0 Green, 1 Regular, 2 Veteran, 3 Elite
 	int kills = 0;
 	int nights = 0;
+	// Step 3f: APC (vehicle id) the squad walks to (load order) or rides in (aboard), 0 none.
+	int vehicle = 0;
+	bool aboard = false;
 };
 struct RequisitionView {
 	const char *id;
@@ -577,6 +635,96 @@ struct MineBlast {
 	float t = 0.0f; // seconds since the blast
 };
 
+// Step 3f vehicles (game_vehicles.cpp).
+enum class VehicleKind : uint8_t { Patrol4x4, Mrap, Apc, Mbt };
+struct VehicleInfo {
+	const char *id; // requisition id: "patrol_4x4" / "mrap" / "apc" / "mbt"
+	const char *name; // generic English name prefix ("Patrol", "MRAP", "APC", "Tank")
+	int cls; // 0 light, 1 medium, 2 heavy (heavy needs a heavy hangar bay)
+	int cp;
+	int crew;
+	float hp;
+	float armour; // damage taken x (1 - armour)
+	float speed_off, speed_road; // m/s
+	int weapon; // 0 .50 cal, 1 30 mm, 2 120 mm (+ coax)
+	float hit; // .50 cal hit chance
+	float noise_move, noise_idle;
+	float fuel_h; // litres per in-game hour while moving
+	int research; // node index
+	float radius; // metres: contact, separation, crushing
+	float turret_rate; // radians per second
+	float turn_rate; // hull, radians per second
+	bool crushes; // tracked / heavy (mbt, apc)
+};
+const VehicleInfo &vehicle_info(VehicleKind k);
+int vehicle_kind_from_id(const std::string &id); // -1 unknown
+enum class VehOrder : uint8_t { Return, Move, Patrol, Sortie, Guard, Load };
+const char *veh_order_name(VehOrder o); // "return" / "move" / "patrol" / "sortie" / "guard" / "load"
+enum class VehState : uint8_t { Parked, Driving, Engaging, Loading, Destroyed, Inbound };
+const char *veh_state_name(VehState s);
+struct Vehicle {
+	int id = 0;
+	VehicleKind kind = VehicleKind::Patrol4x4;
+	int number = 1;
+	std::string name; // "Patrol 1"
+	float x = 0.0f, y = 0.0f, yaw = 0.0f; // metres, hull yaw (Godot convention)
+	float hp = 0.0f, hp_max = 0.0f;
+	float speed = 0.0f; // m/s this substep (render: wheels / tracks)
+	VehOrder order = VehOrder::Return;
+	Vec2 a, b; // order points (metres)
+	VehState state = VehState::Parked;
+	bool lights = false;
+	bool inbound = false; // convoy from the map edge (no base fuel, not in the vehicle count yet)
+	int req_kind = -1; // requisition queue kind while inbound
+	std::vector<std::string> crew;
+	int squad_aboard = 0; // squad id (APC), 0 none
+	int squad_loading = 0; // squad walking to the APC (load order)
+	// Weapons (turret yaw relative to the world, like every yaw; pitch radians, + up).
+	float turret_yaw = 0.0f, turret_pitch = 0.0f;
+	int target = -1, coax_target = -1;
+	float cooldown = 0.0f, coax_cooldown = 0.0f, retarget = 0.0f;
+	int rounds = 0; // tracer counter
+	float firing = 0.0f; // 0..1 activity (noise, attractor)
+	float flash = 0.0f; // muzzle flash timer (render)
+	float gun_flash = 0.0f; // tank main gun flash timer (render: big flash + dust ring)
+	float impact_x = 0.0f, impact_y = 0.0f, impact_t = 1e9f; // last splash impact (render), seconds since
+	// Bay (home building structure index, bay 0/1), -1 = none.
+	int home = -1, bay = -1;
+	bool in_bay = false;
+	bool on_apron = false; // parked outside (no free bay)
+	float repair_left = 0.0f; // % already paid for in the bay
+	// Route.
+	std::vector<int32_t> path; // map cells (centres) still to drive through
+	size_t path_i = 0;
+	bool has_goal = false;
+	float gx = 0.0f, gy = 0.0f; // goal point (metres); the last leg is straight (into the bay)
+	bool goal_in_bay = false;
+	uint32_t path_struct_ver = ~0u, path_mines_ver = ~0u, path_road_ver = ~0u;
+	bool unreachable = false;
+	float stuck_t = 0.0f;
+	int patrol_leg = 0; // 0 driving to a, 1 to b
+	bool arrived = false; // move / guard / sortie point reached
+	float quiet_t = 0.0f; // sortie: seconds without a walker within SORTIE_QUIET_R
+	bool sortie_back = false; // returning from a sortie (order_done "sortie" when parked)
+	bool done_sent = false;
+	float wreck_t = 0.0f; // destroyed: seconds as a wreck
+	int contacts = 0; // walkers touching it last substep
+	bool alive() const { return state != VehState::Destroyed; }
+};
+struct VehicleOrderCheck {
+	bool ok = false;
+	std::string reason;
+	std::vector<Vec2> route; // metres, the planned route (cell centres) for the preview
+};
+struct RoadCheck {
+	bool ok = false;
+	int count = 0; // cells to lay (or to remove)
+	int cost = 0;
+	std::string reason;
+	std::string required; // research id for ERR_NOT_RESEARCHED
+	std::vector<CellPos> cells; // cells that would change
+};
+
 struct MoraleReason {
 	const char *key;
 	float amount;
@@ -634,6 +782,9 @@ struct Structure {
 	float dish = 0.0f;
 	float sweep = 0.0f; // radar: seconds into the current sweep
 	DroneState drone;
+	// Step 3f: a vehicle holds this gate open (seconds left); veh_opened = it was closed before.
+	float veh_hold = 0.0f;
+	bool veh_opened = false;
 
 	bool alive() const { return kind != Kind::None; }
 	CellPos cell() const { return CellPos{ x, y }; }
@@ -678,7 +829,10 @@ struct GameEvent {
 		MineBlast, // cell, a = kills
 		DroneReport, // cell = station, f = x, g = y (metres), a = count
 		RoamingHordeSpawned,
-		AerostatArrived
+		AerostatArrived,
+		VehicleArrived, // step 3f: a = vehicle id
+		VehicleLost, // a = vehicle id, name
+		VehicleOrderDone // a = vehicle id, key = order
 	};
 	Type type = DayStarted;
 	int a = 0, b = 0;
@@ -867,6 +1021,44 @@ public:
 	int debug_spawn_roaming(int n);
 	// Dev/test: an aerostat appears at (x, y) now (inflating), as if delivered.
 	void debug_spawn_aerostat(float x, float y);
+	// Step 3f roads (game_roads.cpp). kind "path" / "road"; snapped line like walls.
+	RoadCheck can_place_road(CellPos from, CellPos to, const std::string &kind) const;
+	int place_road(CellPos from, CellPos to, const std::string &kind);
+	RoadCheck can_remove_road(CellPos from, CellPos to) const;
+	int remove_road(CellPos from, CellPos to); // player roads only (map roads stay); refunds nothing
+	// 0 none, 1 path, 2 road: player roads, map roads (2) and bridges (2). Gates are not roads here.
+	int road_at(int cell) const;
+	const std::vector<uint8_t> &roads() const { return roads_; } // player-laid only (renderer)
+	uint32_t roads_version() const { return roads_version_; }
+	int road_cells() const { return road_cells_; } // player-laid cells
+	// Vehicle buildings: road / path / gate cell within ROAD_ACCESS_RANGE in front of the door side.
+	bool road_access(Kind k, CellPos cell, int rotation) const;
+	// Step 3f vehicles (game_vehicles.cpp).
+	const std::vector<Vehicle> &vehicles() const { return vehicles_; }
+	const Vehicle *vehicle(int id) const;
+	Vehicle *vehicle_mut(int id); // tests
+	int vehicle_count() const; // delivered and not destroyed
+	int vehicles_out() const; // delivered, alive and not on the base side
+	std::vector<std::string> convoy_queue() const; // requisition ids of convoys on the way
+	int vehicle_crew() const; // crew of delivered, alive vehicles (they count as soldiers)
+	VehicleOrderCheck check_vehicle_order(int id, const std::string &order, Vec2 a, Vec2 b) const;
+	bool order_vehicle(int id, const std::string &order, Vec2 a, Vec2 b);
+	bool set_vehicle_lights(int id, bool on);
+	// Bay point (metres) and parked yaw of bay `bay` of a garage / hangar; apron = outside the door.
+	Vec2 bay_point(const Structure &s, int bay, float *yaw = nullptr) const;
+	Vec2 apron_point(const Structure &s, int bay) const;
+	bool bay_fits(const Structure &s, VehicleKind k) const;
+	int bay_vehicle(int structure, int bay) const; // vehicle id parked in / assigned to the bay, 0 none
+	float bay_repair(int structure, int bay) const; // 0..1 HP of the vehicle in that bay, -1 none
+	// Vehicle passability / A* cost of a map cell (< 0 = impassable). own = home building index.
+	float veh_cell_cost(int cell, int own) const;
+	float veh_speed_factor(const Vehicle &v, int cell) const;
+	// Grid A* (8-neighbour) from a point to a goal cell; route = cells after the start. false: no route.
+	bool veh_route(float sx, float sy, int goal, int own, std::vector<int32_t> &route) const;
+	// Dev/test: a vehicle appears at (x, y) now, delivered (crew, no CP, no queue). Returns its id.
+	int debug_spawn_vehicle(VehicleKind k, float x, float y);
+	Vec2 convoy_entry() const; // map-edge point convoys start from
+	int attractor_count() const { return static_cast<int>(attractors_.size()); } // tests
 	// Bodies and decals (ring buffers; inactive slots have active == false).
 	const std::vector<Body> &bodies() const { return bodies_; }
 	const std::vector<Decal> &decals() const { return decals_; }
@@ -1094,6 +1286,28 @@ private:
 	void noise_parts(float &gen, float &mg, float &wind, float &heli, float &build) const;
 	void noise_parts_3d(float &rifles, float &ciws) const;
 	void noise_parts_3e(float &drones, float &mines) const;
+	// Step 3f roads and vehicles (game_roads.cpp, game_vehicles.cpp)
+	void reset_vehicles();
+	void update_vehicles(float dt, float game_hours);
+	void update_vehicle(Vehicle &v, float dt, float game_hours, bool night);
+	void vehicle_goal(Vehicle &v, float dt);
+	void vehicle_drive(Vehicle &v, float dt, bool night);
+	void vehicle_weapons(Vehicle &v, float dt);
+	void vehicle_contacts(Vehicle &v, float dt);
+	void vehicle_separation();
+	void vehicle_destroyed(Vehicle &v);
+	void vehicle_parked(Vehicle &v);
+	void vehicle_pick_bay(Vehicle &v);
+	void vehicles_building_lost(int idx);
+	void vehicle_squads(float dt);
+	bool vehicle_set_goal(Vehicle &v, float x, float y, bool in_bay);
+	int vehicle_pick_target(const Vehicle &v, float range, float min_range) const;
+	void vehicle_splash(Vehicle &v, float x, float y, float radius, float dmg_centre, float dmg_edge);
+	void deliver_convoy(int req_kind);
+	void noise_parts_3f(float &vehicles, float &tank_gun) const;
+	float slope_tan(int cell) const;
+	int nearest_veh_cell(float x, float y, int own, int radius) const;
+	int heli_queue_index() const; // first requisition queue entry the troop helicopter carries, -1 none
 	// Step 3e detection (game_detect.cpp)
 	void reset_detect();
 	void update_detect(float dt);
@@ -1387,6 +1601,27 @@ private:
 	};
 	RoamGroup roam_[ROAM_SLOTS];
 	bool any_roam_ = false;
+	// Step 3f roads and vehicles
+	Rng vehicle_rng_; // own stream: vehicle hit rolls and crew names do not shift the others
+	std::vector<uint8_t> roads_; // player-laid: 0 none, 1 path, 2 road
+	uint32_t roads_version_ = 0;
+	int road_cells_ = 0;
+	std::vector<Vehicle> vehicles_;
+	int next_vehicle_id_ = 1;
+	int vehicle_numbers_[VEH_KINDS] = { 0, 0, 0, 0 };
+	float wreck_noise_ = 0.0f; // 0..1 activity
+	float tank_gun_noise_ = 0.0f;
+	Vec2 convoy_entry_;
+	// A* scratch (mutable: check_vehicle_order plans routes from a const method).
+	mutable std::vector<float> astar_g_;
+	mutable std::vector<int32_t> astar_from_;
+	mutable std::vector<uint32_t> astar_stamp_;
+	mutable uint32_t astar_gen_ = 0;
+	struct AStarNode {
+		float f;
+		int32_t cell;
+	};
+	mutable std::vector<AStarNode> astar_heap_;
 };
 std::string person_name(Rng &rng);
 

@@ -38,6 +38,10 @@ const ResearchInfo NODES[RESEARCH_COUNT] = {
 	{ "radar", "intel", 50, 4.0f, R(Research::MotionSensors), "radar_tower" },
 	{ "radar_range", "intel", 40, 3.0f, R(Research::Radar), "" },
 	{ "aerostat", "intel", 60, 5.0f, R(Research::Radar), "aerostat" },
+	// Step 3f vehicles
+	{ "motor_pool", "construction", 30, 3.0f, -1, "garage,patrol_4x4,mrap,apc" },
+	{ "paved_roads", "construction", 20, 2.0f, R(Research::MotorPool), "road" },
+	{ "heavy_armour", "defence", 80, 5.0f, R(Research::MotorPool), "heavy_hangar,mbt", R(Research::WallT4) },
 };
 const ResearchInfo NO_NODE = { "", "", 0, 0.0f, -1, "" };
 
@@ -104,6 +108,10 @@ int research_for_kind(Kind k) {
 			return static_cast<int>(Research::Drones);
 		case Kind::RadarTower:
 			return static_cast<int>(Research::Radar);
+		case Kind::Garage:
+			return static_cast<int>(Research::MotorPool);
+		case Kind::HeavyHangar:
+			return static_cast<int>(Research::HeavyArmour);
 		default:
 			return -1;
 	}

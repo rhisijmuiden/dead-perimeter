@@ -42,6 +42,9 @@ enum class Kind : uint8_t {
 	MotionSensor,
 	DroneStation,
 	RadarTower,
+	// Step 3f vehicles (docs/ARCHITECTURE.md "Step 3f contract").
+	Garage,
+	HeavyHangar,
 	Count
 };
 

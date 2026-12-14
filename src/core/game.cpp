@@ -57,6 +57,11 @@ KindInfo kind_info(Kind k) {
 			return { 80, 150.0f, "drone_station", 2, 2 };
 		case Kind::RadarTower:
 			return { 120, 200.0f, "radar_tower", 2, 2 };
+		// Step 3f
+		case Kind::Garage:
+			return { GARAGE_COST, GARAGE_HP, "garage", 3, 4 };
+		case Kind::HeavyHangar:
+			return { HANGAR_COST, HANGAR_HP, "heavy_hangar", 4, 5 };
 		default:
 			return { 0, 0.0f, "" };
 	}
@@ -163,6 +168,8 @@ bool blocks_movement(Kind k, const Structure &s) {
 		case Kind::Barracks:
 		case Kind::DroneStation: // step 3e
 		case Kind::RadarTower:
+		case Kind::Garage: // step 3f
+		case Kind::HeavyHangar:
 			return true;
 		case Kind::MotionSensor: // a post on open ground is walked past; on a wall it is the wall
 			return s.on_wall;
@@ -191,6 +198,8 @@ bool has_hp_cost(Kind k) {
 		case Kind::DroneStation:
 		case Kind::RadarTower:
 		case Kind::MotionSensor:
+		case Kind::Garage:
+		case Kind::HeavyHangar:
 			return true;
 		default:
 			return false;
@@ -260,6 +269,7 @@ void Game::new_game(uint64_t p_seed) {
 	reset_detect(); // step 3e (own RNG stream: nothing above or below shifts)
 	place_command_post();
 	find_supply_entry();
+	reset_vehicles(); // step 3f (own RNG stream); needs the terrain and the post
 	reset_economy();
 	// A few wanderers for the rest of day 1.
 	const int n = rng_.range_i(2, 6);
@@ -431,6 +441,7 @@ void Game::remove_structure(int idx, bool destroyed) {
 	}
 	structure_lost_crew(idx, destroyed);
 	soldiers_lost_with(idx, destroyed); // step 3d: soldiers on a destroyed wall cell fall; bed buildings
+	vehicles_building_lost(idx); // step 3f: vehicles in its bays drive out / lose their bay
 	const bool mount = wall_mount(s);
 	s.kind = Kind::None;
 	s.jobs_filled = 0;
@@ -629,6 +640,10 @@ PlaceCheck Game::can_place(const std::string &kind_name, CellPos cell, int rotat
 						r.reason = "ERR_FOOTPRINT_BLOCKED";
 						return r;
 					}
+					if (!roads_.empty() && roads_[static_cast<size_t>(cell_index({ cell.x + ox, cell.y + oy }))] != 0) {
+						r.reason = "ERR_ROAD"; // step 3f: nothing but walls and gates on a player road
+						return r;
+					}
 				}
 			}
 		} else {
@@ -652,7 +667,15 @@ PlaceCheck Game::can_place(const std::string &kind_name, CellPos cell, int rotat
 				r.reason = "ERR_WALL_TOO_LOW";
 				return r;
 			}
+			if (!s && !roads_.empty() && roads_[static_cast<size_t>(cell_index(cell))] != 0) {
+				r.reason = "ERR_ROAD"; // step 3f: walls (wall line) and gates (on a wall) only
+				return r;
+			}
 		}
+	}
+	if ((k == Kind::Garage || k == Kind::HeavyHangar) && !road_access(k, cell, rotation)) {
+		r.reason = "ERR_NO_ROAD_ACCESS"; // step 3f: a road / path / gate in front of the doors
+		return r;
 	}
 	if (k == Kind::RadarTower && radar_towers() >= RADAR_MAX) {
 		r.reason = "ERR_LIMIT_REACHED"; // step 3e: max 2 radar towers
@@ -885,7 +908,8 @@ void Game::rebuild_power_nodes() {
 		} else if (s.kind == Kind::Pole) {
 			n.role = PowerRole::Pole;
 		} else if (s.kind == Kind::MgNest || s.kind == Kind::Gate || s.kind == Kind::WaterPump || s.kind == Kind::Barracks || s.kind == Kind::Ciws ||
-				s.kind == Kind::MotionSensor || s.kind == Kind::DroneStation || s.kind == Kind::RadarTower) {
+				s.kind == Kind::MotionSensor || s.kind == Kind::DroneStation || s.kind == Kind::RadarTower || s.kind == Kind::Garage ||
+				s.kind == Kind::HeavyHangar) {
 			n.role = PowerRole::Consumer;
 		} else {
 			continue;
@@ -951,6 +975,10 @@ void Game::update_power(float game_hours) {
 				return (s.drone.state == DroneMode::Charging || (s.drone.state == DroneMode::Docked && s.drone.battery < 1.0f)) ? DRONE_STATION_KW : 0.0f;
 			case Kind::RadarTower:
 				return RADAR_KW;
+			case Kind::Garage: // step 3f
+				return GARAGE_KW;
+			case Kind::HeavyHangar:
+				return HANGAR_KW;
 			default:
 				return 0.0f;
 		}
@@ -996,7 +1024,8 @@ void Game::update_power(float game_hours) {
 	float unmet = 0.0f;
 	for (Structure &s : structures) {
 		if (s.kind != Kind::MgNest && s.kind != Kind::Gate && s.kind != Kind::WaterPump && s.kind != Kind::Barracks && s.kind != Kind::Ciws &&
-				s.kind != Kind::MotionSensor && s.kind != Kind::DroneStation && s.kind != Kind::RadarTower) {
+				s.kind != Kind::MotionSensor && s.kind != Kind::DroneStation && s.kind != Kind::RadarTower && s.kind != Kind::Garage &&
+				s.kind != Kind::HeavyHangar) {
 			continue;
 		}
 		const float need = need_of(s);
@@ -1367,6 +1396,12 @@ void Game::update_horde(float dt) {
 	if (supply_.phase > 0) {
 		attractors_.push_back(Vec2{ supply_.x, supply_.y });
 	}
+	// Step 3f: vehicles with their headlights on at night, and vehicles firing.
+	for (const Vehicle &v : vehicles_) {
+		if (v.alive() && !v.in_bay && ((night && v.lights) || v.firing > 0.05f)) {
+			attractors_.push_back(Vec2{ v.x, v.y });
+		}
+	}
 	// Step 3e: a mine blast draws walkers for a few seconds.
 	for (const MineBlast &b : blasts_) {
 		if (b.t < MINE_LURE_S) {
@@ -1503,7 +1538,18 @@ void Game::update_gates(float dt) {
 		if (s.kind != Kind::Gate) {
 			continue;
 		}
-		if (scan && gate_auto_ && s.powered && s.gate_open) {
+		if (s.veh_hold > 0.0f) {
+			// Step 3f: a vehicle passes: held open (no auto-close); closed again after it if it was shut.
+			s.veh_hold -= dt;
+			s.gate_open = true;
+			if (s.veh_hold <= 0.0f) {
+				s.veh_hold = 0.0f;
+				if (s.veh_opened) {
+					s.gate_open = false;
+					s.veh_opened = false;
+				}
+			}
+		} else if (scan && gate_auto_ && s.powered && s.gate_open) {
 			const Vec2 p = cell_center(s.x, s.y);
 			bool near = false;
 			horde.query(p.x, p.y, GATE_AUTO_RADIUS, [&](int j) {
@@ -1872,6 +1918,10 @@ void Game::substep(float dt) {
 		add_kills(r.kills);
 	}
 	update_soldiers(dt); // step 3d: squads fire and walkers bite soldiers on the ground
+	update_vehicles(dt, game_hours); // step 3f: vehicles drive, fire, get bitten, crush, burn fuel
+	if (game_over) {
+		return;
+	}
 	update_detect(dt); // step 3e: fog of war, sensors, drones, radar, mines, aerostat, roaming horde
 	if (game_over) {
 		return;
@@ -1889,12 +1939,13 @@ void Game::substep(float dt) {
 	// Noise.
 	construction_ = std::max(0.0f, construction_ - dt / 15.0f);
 	// Same sum, in the same order, as over noise_sources(), without building the list every substep.
-	float gen, mg, wind, heli, build, rifles, ciws, drones, mines;
+	float gen, mg, wind, heli, build, rifles, ciws, drones, mines, vehs, tank_gun;
 	noise_parts(gen, mg, wind, heli, build);
 	noise_parts_3d(rifles, ciws);
 	noise_parts_3e(drones, mines);
+	noise_parts_3f(vehs, tank_gun);
 	float target = 0.0f;
-	for (const float a : { gen, mg, wind, heli, build, rifles, ciws, drones, mines }) {
+	for (const float a : { gen, mg, wind, heli, build, rifles, ciws, drones, mines, vehs, tank_gun }) {
 		if (a > 0.0f) {
 			target += a;
 		}
@@ -1951,6 +2002,14 @@ std::vector<NoiseSourceInfo> Game::noise_sources() const {
 	}
 	if (mines > 0.0f) {
 		out.push_back({ "mines", mines });
+	}
+	float vehs, tank_gun;
+	noise_parts_3f(vehs, tank_gun);
+	if (vehs > 0.0f) {
+		out.push_back({ "vehicles", vehs });
+	}
+	if (tank_gun > 0.0f) {
+		out.push_back({ "tank_gun", tank_gun });
 	}
 	return out;
 }
