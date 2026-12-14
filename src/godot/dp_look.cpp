@@ -1349,6 +1349,7 @@ void DPLook::update_lighting(const dp::Game &g, Environment *env, DirectionalLig
 }
 
 void DPLook::set_quality(int q, const dp::Game *g, Environment *env, DirectionalLight3D *sun, Viewport *vp) {
+	init(); // materials may not exist yet (called before _ready/new_game): apply_grass_uniforms needs them
 	q = std::clamp(q, 0, 3);
 	const bool changed = q != quality_;
 	quality_ = q;

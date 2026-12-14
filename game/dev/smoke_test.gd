@@ -38,6 +38,11 @@ func _run() -> void:
 		push_error("DPWorld class not registered: extension did not load")
 		quit(2)
 		return
+	# A fresh world (not in the tree, no game yet) accepts a graphics preset without crashing.
+	var fresh: Node3D = ClassDB.instantiate("DPWorld")
+	fresh.set_graphics_quality(1)
+	_check(fresh.get_graphics_quality() == 1, "graphics quality before new_game")
+	fresh.free()
 	var w: Node3D = ClassDB.instantiate("DPWorld")
 	w.name = "World"
 	root.add_child(w)
