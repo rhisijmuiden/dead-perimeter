@@ -29,6 +29,7 @@
 
 #include "core/game.h"
 #include <type_traits>
+#include "dp_fx.h"
 #include "dp_walls.h"
 
 namespace godot {
@@ -250,6 +251,16 @@ public:
 	// and render counters {sync_usec, wall_rebuilds, wall_color_updates, pole_lamps_lit}.
 	int debug_spawn_zombies(int count, double min_radius, double max_radius);
 	Dictionary debug_render_stats() const;
+	// FX (dp_fx.cpp): camera shake 0..1 for the camera rig, effect quality 0 Low .. 3 Ultra,
+	// an explosion anywhere (e.g. a tank shell), counters, and dev triggers for the effects
+	// (kind: explosion, explosion_small, explosion_big, fire, fire_big, impact_dirt / _concrete /
+	// _metal / _flesh / _wood, barrage, casing, scorch; pos: world point, y snapped to the ground).
+	double get_camera_shake() const;
+	void set_fx_quality(int q);
+	int get_fx_quality() const;
+	Dictionary get_fx_stats() const;
+	void fx_explosion(const Vector3 &pos, double size);
+	bool debug_fx(const String &kind, const Vector3 &pos);
 
 protected:
 	static void _bind_methods();
@@ -416,6 +427,13 @@ private:
 
 	void drain_events();
 	void sync_visuals(float real_dt);
+	// FX (dp_fx.cpp): pooled explosions, impacts, fires, casings; fed from events and shots.
+	DPFx fx_;
+	static void bind_fx_methods();
+	void init_fx();
+	void update_fx(float real_dt);
+	void fx_shot(const dp::ShotEvent &s);
+	void fx_event(const dp::GameEvent &e);
 	float ground(float x, float y) const;
 	Vector3 world_pos(float x, float y, float lift = 0.0f) const;
 	Vector3 attach_point(int structure_index) const;

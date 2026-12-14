@@ -1857,3 +1857,25 @@ re-keyed to the gate's anchor cell each substep (a vehicle gate built over a nor
   the retry) and spread further out.
 - Limits: 10 vehicles through one gate fill all targets in about 4 of 10 GPU rounds (lead: minor, left as is).
 - Performance: `core_bench 30 vehicles` mean 1.00 ms, p95 1.21 ms.
+## FX contract (hot effects, `src/godot/dp_fx.*`)
+
+`DPFx` (owned by DPWorld as `fx_`) draws pooled effects as stateless shader particles: each
+particle is one MultiMesh instance written once at spawn and animated in the vertex shader from one
+`fx_time` uniform (no per-frame CPU work per particle, no nodes per event, same in Forward+ and
+Compatibility). Fixed pools: 4096 puffs, 2048 sparks, 768 debris, 512 casings, 256 decals, 24
+looping fire slots, 12 OmniLights (cap by quality, newest/biggest blasts first, then fires near the
+camera focus).
+
+- C++: `fx_.explosion(pos, size)` (1 = mine, 0.45 wall, 2-3 generator / tank shell),
+  `fx_.impact(pos, normal, DPFx::SURF_*, delay)`, `fx_.fire(pos, size, duration)` -> handle,
+  `fx_.extinguish(handle)`, `fx_.keep_fire(key, pos, size)` (per frame), `fx_.casing(pos, side, kind)`,
+  `fx_.muzzle_light(pos, strength)`, `fx_.scorch(pos, radius)`, `fx_.set_quality(0..3)`.
+- Script: `get_camera_shake()` (0..1, read by camera_rig.gd, off with reduce motion),
+  `set_fx_quality(q)` / `get_fx_quality()` (0 Low .. 3 Ultra, default 2), `fx_explosion(pos, size)`,
+  `get_fx_stats()`, dev `debug_fx(kind, pos)` (explosion, explosion_small, explosion_big, fire,
+  fire_big, impact_dirt/_concrete/_metal/_flesh/_wood, barrage, casing, scorch). F8 in debug builds
+  cycles test effects at the mouse.
+- Hooks: MineBlast and StructureDestroyed events (explosion by kind, fire for timber/fuel kinds),
+  every ShotEvent (hit = blood at the walker, miss = dirt at the end of range, delayed by tracer
+  flight; casings; CIWS/rifle light pop), structures below 30 % HP burn (walls, gates, poles excluded).
+- Bench: `godot --headless --path game --script res://dev/fx_bench.gd`.

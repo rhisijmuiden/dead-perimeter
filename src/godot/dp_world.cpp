@@ -125,6 +125,7 @@ void DPWorld::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("debug_complete_research", "id"), &DPWorld::debug_complete_research);
 	ClassDB::bind_method(D_METHOD("debug_add_materials", "amount"), &DPWorld::debug_add_materials);
 	ClassDB::bind_method(D_METHOD("debug_damage", "cell", "hp_fraction_lost"), &DPWorld::debug_damage);
+	bind_fx_methods(); // FX: dp_fx.cpp
 #endif
 	ClassDB::bind_static_method("DPWorld", D_METHOD("get_version"), &DPWorld::get_version);
 
@@ -270,6 +271,7 @@ void DPWorld::new_game(int64_t seed) {
 void DPWorld::drain_events() {
 	// Shots -> tracers (only every 3rd round carries a tracer; the core marks them).
 	for (const dp::ShotEvent &s : game_.shots) {
+		fx_shot(s); // FX: impact at the round's end, casing, light pop
 		if (!s.tracer) {
 			continue;
 		}
@@ -321,6 +323,7 @@ void DPWorld::drain_events() {
 	std::vector<dp::GameEvent> evs;
 	evs.swap(game_.events);
 	for (const dp::GameEvent &e : evs) {
+		fx_event(e); // FX: mine blasts, destroyed structures -> explosion (+ fire)
 		switch (e.type) {
 			case dp::GameEvent::DayStarted:
 				emit_signal("day_started", e.a);
