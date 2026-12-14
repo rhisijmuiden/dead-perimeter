@@ -257,8 +257,9 @@ private:
 	Node3D *heli_rotor_ = nullptr, *heli_tail_rotor_ = nullptr;
 	MeshInstance3D *heli_crate_ = nullptr;
 	MeshInstance3D *heli_beacon_ = nullptr;
-	MeshInstance3D *heli_dust_[2] = { nullptr, nullptr };
-	Ref<StandardMaterial3D> m_dust_[2];
+	static constexpr int HELI_DUST_RINGS = 3;
+	MeshInstance3D *heli_dust_[HELI_DUST_RINGS] = {};
+	Ref<StandardMaterial3D> m_dust_[HELI_DUST_RINGS];
 	float heli_spin_ = 0.0f, heli_dust_t_ = 0.0f;
 	std::vector<StructVisual> visuals_;
 	std::vector<Tracer> tracers_;

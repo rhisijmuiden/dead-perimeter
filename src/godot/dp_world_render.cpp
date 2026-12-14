@@ -2667,6 +2667,8 @@ void build_bunker(MeshBuilder &mb, MeshBuilder &glow, MeshBuilder &red) {
 	}
 	// Antenna mast on the ground at the north-west corner, braced to the wall: a triangular
 	// lattice (well outside the rotor disc over the pad) with a whip on top and a red light.
+	// The helicopter sits down with its 9 m tail pointing south-east, away from it (core
+	// Game::supply_landing, SupplyFlight::landing_yaw): keep the two in step if the mast moves.
 	{
 		const Vector3 b(-3.85f, -0.3f, -3.85f);
 		abox(mb, b + Vector3(-0.35f, 0, -0.35f), b + Vector3(0.35f, 0.6f, 0.35f), K_CONCRETE_DK);
@@ -3081,10 +3083,11 @@ Ref<ArrayMesh> make_dust_ring_mesh(const Ref<Material> &mat) {
 	PackedVector3Array v;
 	PackedColorArray c;
 	const int n = 36;
-	const float rr[3] = { 0.35f, 0.72f, 1.0f }, yy[3] = { 0.0f, 0.18f, 0.55f }, aa[3] = { 0.0f, 1.0f, 0.0f };
+	// Broad opaque band (was a thin peak at 0.72): reads as a billowing dust wall from the camera.
+	const float rr[4] = { 0.3f, 0.55f, 0.82f, 1.0f }, yy[4] = { 0.0f, 0.22f, 0.6f, 0.95f }, aa[4] = { 0.0f, 1.0f, 0.85f, 0.0f };
 	for (int i = 0; i < n; ++i) {
 		const float a0 = 2.0f * dp::PI * i / n, a1 = 2.0f * dp::PI * (i + 1) / n;
-		for (int k = 0; k < 2; ++k) {
+		for (int k = 0; k < 3; ++k) {
 			const Vector3 p00(std::cos(a0) * rr[k], yy[k], std::sin(a0) * rr[k]), p01(std::cos(a1) * rr[k], yy[k], std::sin(a1) * rr[k]);
 			const Vector3 p10(std::cos(a0) * rr[k + 1], yy[k + 1], std::sin(a0) * rr[k + 1]), p11(std::cos(a1) * rr[k + 1], yy[k + 1], std::sin(a1) * rr[k + 1]);
 			const Vector3 ps[6] = { p00, p10, p11, p00, p11, p01 };
@@ -3387,8 +3390,8 @@ void DPWorld::build_supply_heli() {
 	heli_crate_ = add_mesh(content_, pallet.build(m_model_), Vector3());
 	heli_crate_->set_visible(false);
 	// Two expanding dust rings for the landing (own materials: their alpha is animated).
-	for (int i = 0; i < 2; ++i) {
-		m_dust_[i] = make_mat(hex(0xC8B48A, 0.0f), 1.0f);
+	for (int i = 0; i < HELI_DUST_RINGS; ++i) {
+		m_dust_[i] = make_mat(hex(0xD9C79E, 0.0f), 1.0f);
 		m_dust_[i]->set_transparency(BaseMaterial3D::TRANSPARENCY_ALPHA);
 		m_dust_[i]->set_depth_draw_mode(BaseMaterial3D::DEPTH_DRAW_DISABLED);
 		m_dust_[i]->set_cull_mode(BaseMaterial3D::CULL_DISABLED);
@@ -3423,8 +3426,8 @@ void DPWorld::update_supply_heli(float real_dt) {
 	if (heli_crate_->is_visible() != crate) {
 		heli_crate_->set_visible(crate);
 	}
-	const float dust_k = show ? std::clamp(1.0f - f.alt / 12.0f, 0.0f, 1.0f) * (f.on_helipad ? 0.35f : 1.0f) : 0.0f;
-	for (int i = 0; i < 2; ++i) {
+	const float dust_k = show ? std::clamp(1.0f - f.alt / 14.0f, 0.0f, 1.0f) * (f.on_helipad ? 0.6f : 1.0f) : 0.0f;
+	for (int i = 0; i < HELI_DUST_RINGS; ++i) {
 		const bool d = dust_k > 0.01f;
 		if (heli_dust_[i]->is_visible() != d) {
 			heli_dust_[i]->set_visible(d);
@@ -3470,14 +3473,15 @@ void DPWorld::update_supply_heli(float real_dt) {
 		heli_dust_t_ += sim;
 		const Vector3 c(f.landing.x, base + 0.08f, f.landing.y);
 		const float size = f.on_helipad ? 0.6f : 1.0f;
-		for (int i = 0; i < 2; ++i) {
-			const float ph = std::fmod(heli_dust_t_ / 1.6f + i * 0.5f, 1.0f);
-			const float r = (3.0f + 6.5f * ph) * size;
+		for (int i = 0; i < HELI_DUST_RINGS; ++i) {
+			const float ph = std::fmod(heli_dust_t_ / 1.8f + static_cast<float>(i) / HELI_DUST_RINGS, 1.0f);
+			const float r = (2.8f + 7.5f * ph) * size;
 			heli_dust_[i]->set_position(c);
 			heli_dust_[i]->set_rotation(Vector3(0, heli_dust_t_ * 0.7f + i * 1.3f, 0));
-			heli_dust_[i]->set_scale(Vector3(r, 0.6f + 1.4f * ph, r));
+			heli_dust_[i]->set_scale(Vector3(r, 1.0f + 2.2f * ph, r));
 			Color col = m_dust_[i]->get_albedo();
-			col.a = dust_k * 0.55f * std::sin(ph * dp::PI);
+			// Fades in fast, out slowly as it spreads; near opaque at its thickest.
+			col.a = dust_k * 0.9f * std::min(1.0f, ph * 6.0f) * (1.0f - ph * ph);
 			m_dust_[i]->set_albedo(col);
 		}
 	}

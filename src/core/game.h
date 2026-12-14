@@ -170,7 +170,8 @@ constexpr int SUPPLY_AMMO = 600;
 constexpr float SUPPLY_FUEL = 40.0f;
 constexpr float NOISE_HELICOPTER = 40.0f;
 constexpr int SUPPLY_ZONE_RANGE = 20; // landing zone: nearest free 3x3 within this many cells of the post
-constexpr int SUPPLY_ZONE_CLEAR = 3; // no structure within this many cells of the landing centre (rotor clearance)
+constexpr int SUPPLY_ZONE_CLEAR = 3; // no structure within this many cells of the landing centre (rotor disc, nose)
+constexpr int SUPPLY_ZONE_TAIL = 5; // and none within this many cells along the tail (boom + tail rotor reach ~9 m back)
 constexpr int SUPPLY_ZONE_OPEN = 2; // open ground (no trees, water, houses) within this many cells
 constexpr float SUPPLY_CRUISE_ALT = 45.0f; // metres above the landing point at the map edge (renderer)
 // Whole-wall upgrade.
@@ -292,6 +293,7 @@ struct SupplyFlight {
 	float t = 0.0f;
 	Vec2 from; // map-edge entry point (metres)
 	Vec2 landing; // touchdown point (metres)
+	float landing_yaw = 0.0f; // heading on the ground: tail toward the most open side (pad: away from the mast)
 	bool on_helipad = false; // landing on the bunker roof
 	bool crate = false; // no landing zone: hovers over the post and drops a crate
 	bool delivered = false;
@@ -461,7 +463,7 @@ public:
 	// Supplies (game_hq.cpp).
 	const SupplyFlight &supply_flight() const { return supply_; }
 	// Where the next helicopter lands (metres): bunker roof, landing zone or over the post (crate).
-	Vec2 supply_landing(bool *on_helipad = nullptr, bool *crate = nullptr) const;
+	Vec2 supply_landing(bool *on_helipad = nullptr, bool *crate = nullptr, float *yaw = nullptr) const;
 	// In-game hours until the next touchdown (10:00).
 	float supply_eta_hours() const;
 	bool supply_inbound() const { return supply_.phase > 0 || supply_signalled_; }
@@ -712,6 +714,7 @@ private:
 	mutable uint32_t landing_version_ = ~0u; // structures_version the cached landing was found for
 	mutable Vec2 landing_cache_;
 	mutable bool landing_pad_ = false, landing_crate_ = false;
+	mutable float landing_yaw_ = 0.0f;
 	std::vector<Body> bodies_;
 	std::vector<Decal> decals_;
 	size_t body_head_ = 0, decal_head_ = 0;

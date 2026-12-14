@@ -20,8 +20,9 @@ func _ready() -> void:
 ## changes) or plain final Strings.
 ## side = [caption spec, value spec] shown right-aligned (e.g. [["ALERT_WALKERS"], ["{n}", {"n": 212}]]), or [].
 ## action = [label spec, Callable] for a small primary button, or [].
+## Returns the alert's plate, for set_body() / dismiss() on a live alert (e.g. a countdown).
 func push(kind: String, icon_name: String, title: Variant, body: Variant,
-		side: Array = [], action: Array = [], ttl := 8.0) -> void:
+		side: Array = [], action: Array = [], ttl := 8.0) -> Control:
 	var texts: Array = []  # [[Label/Button, spec], ...] for retranslate()
 	var col: Color = KIND_COLORS.get(kind, T.INFO)
 	var plate := UIKit.plate("PlateFlush")
@@ -115,6 +116,24 @@ func push(kind: String, icon_name: String, title: Variant, body: Variant,
 	timer.timeout.connect(_dismiss.bind(plate))
 	plate.add_child(timer)
 	timer.start()
+	return plate
+
+
+## Replaces the body text of a live alert (no-op once it is gone).
+func set_body(plate: Control, body: Variant) -> void:
+	if not is_instance_valid(plate) or plate.is_queued_for_deletion():
+		return
+	for pair in plate.get_meta("texts", []):
+		var lbl = pair[0]
+		if is_instance_valid(lbl) and lbl is Label and lbl.theme_type_variation == &"BodyMuted":
+			pair[1] = body
+			lbl.text = UIKit.trf(body)
+			return
+
+
+## Fades out a live alert before its time is up.
+func dismiss(plate: Control) -> void:
+	_dismiss(plate)
 
 
 ## Re-renders every visible alert in the active language.

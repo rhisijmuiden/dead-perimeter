@@ -71,6 +71,8 @@ var _tier_detail: Label
 var _tier_hover := 0
 # Step 3c.
 var _supply := {}           # helicopter chip in the clock block
+var _supply_alert: Control  # live "Lands in N s" alert, counted down from supply.eta_s
+var _supply_alert_s := -1
 var _loop_sig := ""         # whole-wall preview cache key
 var _loop := {}             # {cells: Array[Vector2i], n, cost, full}
 
@@ -340,6 +342,7 @@ func _build_supply_chip() -> Control:
 
 func _refresh_supply(s: Dictionary) -> void:
 	var sup = s.get("supply", null)
+	_refresh_supply_alert(sup)
 	var chip: Control = _supply.chip
 	chip.visible = sup is Dictionary
 	if not chip.visible:
@@ -1268,6 +1271,20 @@ func _build_toast() -> void:
 	_toast_label = UIKit.value_label("HudLabel")
 	_toast.add_child(_toast_label)
 	add_child(_toast)
+	_build_plate.resized.connect(_place_toast)
+
+
+## Keeps the toast a gap above the build bar's top edge: the bar grows (category row, tier
+## switch, Dutch labels), so a fixed offset put the "whole wall" confirmation over its top edge.
+func _place_toast() -> void:
+	if _toast == null or not _toast.visible:
+		return
+	var vs := get_viewport_rect().size
+	var bar_top := vs.y - 200.0
+	if is_instance_valid(_build_plate) and _build_plate.visible:
+		bar_top = minf(bar_top, _build_plate.get_global_rect().position.y - 14.0)
+	_toast.offset_bottom = bar_top - vs.y
+	_toast.offset_top = _toast.offset_bottom - _toast.get_combined_minimum_size().y
 
 
 func show_toast(text: String, color := T.TEXT) -> void:
@@ -1276,6 +1293,7 @@ func show_toast(text: String, color := T.TEXT) -> void:
 	_toast.visible = true
 	_toast.modulate.a = 1.0
 	_toast.reset_size()
+	_place_toast()
 	if _toast_tween and _toast_tween.is_valid():
 		_toast_tween.kill()
 	_toast_tween = create_tween()
@@ -2239,10 +2257,33 @@ func _on_hq_completed() -> void:
 
 ## Supply helicopter (step 3c): inbound is "intel" (Sodium) because the rotors are loud; the side
 ## figure says how loud, in the same "+40" form as the loudest-sources list.
+## The body counts down from supply.eta_s on every poll (_refresh_supply_alert) and the alert goes
+## once the helicopter is down (phase "landed"), so it never says "Lands in 17 s" after delivery.
 func _on_supply_inbound(eta_seconds: float) -> void:
-	_alerts.push("intel", "helicopter", ["ALERT_SUPPLY_INBOUND_TITLE"],
-			["ALERT_SUPPLY_INBOUND_BODY", {"s": maxi(1, roundi(eta_seconds))}],
-			[["ALERT_NOISE"], ["+{n}", {"n": 40}]], [], 14.0)
+	_alerts.dismiss(_supply_alert)
+	_supply_alert_s = maxi(1, roundi(eta_seconds))
+	# Long ttl: the countdown dismisses it; the ttl only guards against a missed phase change.
+	_supply_alert = _alerts.push("intel", "helicopter", ["ALERT_SUPPLY_INBOUND_TITLE"],
+			["ALERT_SUPPLY_INBOUND_BODY", {"s": _supply_alert_s}],
+			[["ALERT_NOISE"], ["+{n}", {"n": 40}]], [], 300.0)
+
+
+func _refresh_supply_alert(sup: Variant) -> void:
+	if _supply_alert == null:
+		return
+	if not is_instance_valid(_supply_alert) or _supply_alert.is_queued_for_deletion():
+		_supply_alert = null
+		return
+	var phase := str(sup.get("phase", "")) if sup is Dictionary else ""
+	var waiting: bool = sup is Dictionary and bool(sup.get("inbound", false)) and (phase == "idle" or phase == "inbound")
+	if not waiting:
+		_alerts.dismiss(_supply_alert)
+		_supply_alert = null
+		return
+	var n := maxi(1, ceili(float(sup.get("eta_s", 0.0))))
+	if n != _supply_alert_s:
+		_supply_alert_s = n
+		_alerts.set_body(_supply_alert, ["ALERT_SUPPLY_INBOUND_BODY", {"s": n}])
 
 
 func _on_supply_delivered(food: float, ammo: int, fuel: float) -> void:

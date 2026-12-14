@@ -560,6 +560,61 @@ TEST_CASE("supply: landing on the helipad, the landing zone, or a crate on the p
 	const Structure &s = cp_struct(b);
 	CHECK(roof.x == doctest::Approx(s.center().x));
 	CHECK(roof.y == doctest::Approx(s.center().y));
+	// Roof pad: the tail points south-east, away from the antenna mast at the north-west corner.
+	float roof_yaw = 0.0f;
+	b.supply_landing(nullptr, nullptr, &roof_yaw);
+	const Vec2 nose = yaw_dir(roof_yaw);
+	CHECK(nose.x < -0.5f);
+	CHECK(nose.y < -0.5f);
+}
+
+TEST_CASE("supply: landing zone heading keeps the 9 m tail clear of structures") {
+	// The tail of the airframe reaches ~9 m behind the landing point: whatever is built around
+	// the post, the strip behind the chosen heading holds no structure for SUPPLY_ZONE_TAIL cells.
+	Game g;
+	g.new_game(42);
+	g.materials = 50000;
+	auto tail_clear = [&](const Game &gm) {
+		float yaw = 0.0f;
+		bool pad = false, crate = false;
+		const Vec2 lz = gm.supply_landing(&pad, &crate, &yaw);
+		if (pad || crate) {
+			return true;
+		}
+		const Vec2 n = yaw_dir(yaw); // tail = -n
+		for (float d = 0.0f; d <= SUPPLY_ZONE_TAIL * CELL; d += 0.5f) {
+			for (const float o : { -2.0f, -1.0f, 0.0f, 1.0f, 2.0f }) {
+				const float px = lz.x - n.x * d - n.y * o, py = lz.y - n.y * d + n.x * o;
+				const CellPos c{ static_cast<int>(std::floor(px / CELL)), static_cast<int>(std::floor(py / CELL)) };
+				if (!gm.in_bounds(c) || gm.structure_at(c) != nullptr) {
+					return false;
+				}
+			}
+		}
+		// Rotor disc (r 4.9 m) all round: no structure within SUPPLY_ZONE_CLEAR cells.
+		const int cx = static_cast<int>(lz.x / CELL), cy = static_cast<int>(lz.y / CELL);
+		for (int oy = -SUPPLY_ZONE_CLEAR; oy <= SUPPLY_ZONE_CLEAR; ++oy) {
+			for (int ox = -SUPPLY_ZONE_CLEAR; ox <= SUPPLY_ZONE_CLEAR; ++ox) {
+				if (gm.structure_at({ cx + ox, cy + oy }) != nullptr) {
+					return false;
+				}
+			}
+		}
+		return true;
+	};
+	CHECK(tail_clear(g));
+	// Ring the first landing zone with barracks/tents 4 cells out on three sides: the zone either
+	// moves or turns its tail to the open side, never over a roof.
+	const Vec2 lz = g.supply_landing();
+	const int cx = static_cast<int>(lz.x / CELL), cy = static_cast<int>(lz.y / CELL);
+	int placed = 0;
+	for (int k = -3; k <= 3; k += 3) {
+		placed += g.place("tent", { cx + k, cy - 5 }, 0) ? 1 : 0;
+		placed += g.place("tent", { cx + 4, cy + k }, 0) ? 1 : 0;
+		placed += g.place("tent", { cx - 5, cy + k }, 0) ? 1 : 0;
+	}
+	CHECK(placed > 0);
+	CHECK(tail_clear(g));
 }
 
 TEST_CASE("supply: debug_supply_now delivers at once and the 10:00 delivery still comes") {

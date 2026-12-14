@@ -216,20 +216,53 @@ void Game::update_hq(float game_hours) {
 
 // ---------------------------------------------------------------- supplies
 
-Vec2 Game::supply_landing(bool *on_helipad, bool *crate) const {
+Vec2 Game::supply_landing(bool *on_helipad, bool *crate, float *yaw) const {
 	if (landing_version_ != structures_version) {
 		landing_version_ = structures_version;
 		landing_pad_ = false;
 		landing_crate_ = false;
+		landing_yaw_ = 0.0f;
 		const Vec2 cp = cp_center();
 		if (helipads() > 0) {
 			landing_cache_ = cp;
 			landing_pad_ = true;
+			// Roof pad: the antenna mast stands on the ground at the bunker's north-west corner
+			// (-x, -y; render), 5.4 m from the pad centre. The tail (9 m) points south-east, away
+			// from it; nose (4 m) and rotor disc (4.9 m) stay short of the mast.
+			landing_yaw_ = yaw_of(-1.0f, -1.0f);
 		} else {
 			// Nearest landing zone: free open ground (grass, sand or road; no trees, water, houses or
 			// structures) whose centre is within SUPPLY_ZONE_RANGE cells of the post's centre.
+			// Airframe (render): rotor disc r 4.9 m, nose 4 m ahead, tail boom + tail rotor 9 m
+			// behind. So no structure within SUPPLY_ZONE_CLEAR cells all round (7x7: rotor, nose),
+			// open ground within SUPPLY_ZONE_OPEN cells (5x5), and one of eight headings whose tail
+			// strip (4 m wide, SUPPLY_ZONE_TAIL cells = 10 m long) is free of structures, trees and
+			// houses. The tail points toward the most open of those sides.
 			const int pcx = static_cast<int>(cp.x / CELL), pcy = static_cast<int>(cp.y / CELL);
 			const float range = static_cast<float>(SUPPLY_ZONE_RANGE) * CELL;
+			const float tail_len = static_cast<float>(SUPPLY_ZONE_TAIL) * CELL;
+			const float look_len = 2.0f * tail_len; // openness is measured this far out
+			const Vec2 to_entry{ supply_entry_.x - cp.x, supply_entry_.y - cp.y };
+			const float te_len = std::sqrt(to_entry.x * to_entry.x + to_entry.y * to_entry.y);
+			// Free length behind (x, y) along direction (dx, dy), up to look_len (0 when blocked at once).
+			auto free_len = [&](const Vec2 &c, float dx, float dy) {
+				// Stabiliser span 2.2 m: sample 2 m to each side (1 m apart, so no 2 m cell slips between).
+				const float side[5] = { -2.0f, -1.0f, 0.0f, 1.0f, 2.0f };
+				for (float d = 0.0f; d <= look_len; d += 0.5f) {
+					for (const float o : side) {
+						const float px = c.x + dx * d - dy * o, py = c.y + dy * d + dx * o;
+						const CellPos n{ static_cast<int>(std::floor(px / CELL)), static_cast<int>(std::floor(py / CELL)) };
+						if (!in_bounds(n) || struct_at[static_cast<size_t>(cell_index(n))] >= 0) {
+							return d;
+						}
+						const Terrain t = terrain.at(n.x, n.y);
+						if (t == Terrain::Forest || t == Terrain::House) {
+							return d;
+						}
+					}
+				}
+				return look_len;
+			};
 			bool found = false;
 			float best = 0.0f;
 			for (int cy = pcy - SUPPLY_ZONE_RANGE; cy <= pcy + SUPPLY_ZONE_RANGE; ++cy) {
@@ -239,8 +272,6 @@ Vec2 Game::supply_landing(bool *on_helipad, bool *crate) const {
 					if (d2 > range * range || (found && d2 >= best)) {
 						continue;
 					}
-					// Rotor clearance: the airframe is ~12 m, so no structure within 3 cells of the
-					// centre (7x7) and open ground (no trees, water, houses) within 2 cells (5x5).
 					bool ok = true;
 					for (int oy = -SUPPLY_ZONE_CLEAR; oy <= SUPPLY_ZONE_CLEAR && ok; ++oy) {
 						for (int ox = -SUPPLY_ZONE_CLEAR; ox <= SUPPLY_ZONE_CLEAR && ok; ++ox) {
@@ -255,11 +286,34 @@ Vec2 Game::supply_landing(bool *on_helipad, bool *crate) const {
 							}
 						}
 					}
-					if (ok) {
-						found = true;
-						best = d2;
-						landing_cache_ = c;
+					if (!ok) {
+						continue;
 					}
+					// Tail heading: the most open side; ties go to the side the flight comes from
+					// (least turning on the way in).
+					float best_score = -1.0f, tail_x = 0.0f, tail_y = 0.0f;
+					for (int k = 0; k < 8; ++k) {
+						const float a = static_cast<float>(k) * PI * 0.25f;
+						const float dx = std::cos(a), dy = std::sin(a);
+						const float fl = free_len(c, dx, dy);
+						if (fl < tail_len) {
+							continue;
+						}
+						const float toward = te_len > 0.0f ? (dx * to_entry.x + dy * to_entry.y) / te_len : 0.0f;
+						const float score = fl + 0.25f * toward;
+						if (score > best_score) {
+							best_score = score;
+							tail_x = dx;
+							tail_y = dy;
+						}
+					}
+					if (best_score < 0.0f) {
+						continue;
+					}
+					found = true;
+					best = d2;
+					landing_cache_ = c;
+					landing_yaw_ = yaw_of(-tail_x, -tail_y); // nose opposite the tail
 				}
 			}
 			if (!found) {
@@ -273,6 +327,9 @@ Vec2 Game::supply_landing(bool *on_helipad, bool *crate) const {
 	}
 	if (crate) {
 		*crate = landing_crate_;
+	}
+	if (yaw) {
+		*yaw = landing_yaw_;
 	}
 	return landing_cache_;
 }
@@ -307,11 +364,14 @@ void Game::start_supply_flight() {
 	f.phase = 1;
 	f.t = 0.0f;
 	f.from = supply_entry_;
-	f.landing = supply_landing(&f.on_helipad, &f.crate);
+	f.landing = supply_landing(&f.on_helipad, &f.crate, &f.landing_yaw);
 	f.x = f.from.x;
 	f.y = f.from.y;
 	f.alt = SUPPLY_CRUISE_ALT;
 	f.yaw = yaw_of(f.landing.x - f.from.x, f.landing.y - f.from.y);
+	if (f.crate) {
+		f.landing_yaw = f.yaw; // hovers over the post: no turn
+	}
 	supply_ = f;
 }
 
@@ -405,17 +465,23 @@ void Game::update_supply(float dt) {
 		supply_.x = a.x + (b.x - a.x) * k;
 		supply_.y = a.y + (b.y - a.y) * k;
 		supply_.alt = hover + (SUPPLY_CRUISE_ALT - hover) * (1.0f - smooth((u - 0.45f) / 0.55f));
-		supply_.yaw = yaw_of(b.x - a.x, b.y - a.y);
+		// Pedal turn onto the landing heading during the descent, done well before touchdown, so
+		// the tail swings round high and sits down over the open side.
+		const float in_yaw = yaw_of(b.x - a.x, b.y - a.y);
+		supply_.yaw = wrap_angle(in_yaw + wrap_angle(supply_.landing_yaw - in_yaw) * smooth((u - 0.5f) / 0.38f));
 	} else if (supply_.phase == 2) {
 		supply_.x = b.x;
 		supply_.y = b.y;
 		supply_.alt = hover;
+		supply_.yaw = supply_.landing_yaw;
 	} else {
 		const float k = u * u; // ease in
 		supply_.x = b.x + (a.x - b.x) * k;
 		supply_.y = b.y + (a.y - b.y) * k;
 		supply_.alt = hover + (SUPPLY_CRUISE_ALT - hover) * smooth(u / 0.5f);
-		supply_.yaw = yaw_of(a.x - b.x, a.y - b.y);
+		// Lifts off on the landing heading, turns out once clear of the ground.
+		const float out_yaw = yaw_of(a.x - b.x, a.y - b.y);
+		supply_.yaw = wrap_angle(supply_.landing_yaw + wrap_angle(out_yaw - supply_.landing_yaw) * smooth((u - 0.08f) / 0.3f));
 	}
 }
 

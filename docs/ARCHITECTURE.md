@@ -908,7 +908,14 @@ barracks/housing in `game_economy.cpp`, the research nodes and the whole-wall up
   puff texture). `StructVisual::stage` rebuilds the command post visual on each stage change. DesignPiet replaces
   these functions; nothing else depends on their insides.
 
-- **Landing zone clearance (lead):** the landing zone is the nearest cell within 20 cells of the post with no
-  structure within 3 cells (7×7, rotor clearance for the ~12 m airframe) and open ground within 2 cells (5×5).
+- **Landing zone clearance (lead; fixed after the 3c GPU check):** the airframe is not symmetric: rotor disc
+  r 4.9 m, nose 4 m ahead, tail boom + tail rotor ~9 m behind. The landing zone is the nearest cell within 20 cells
+  of the post with no structure within 3 cells (7×7, `SUPPLY_ZONE_CLEAR`: rotor and nose), open ground within
+  2 cells (5×5), and at least one of eight headings whose tail strip (4 m wide, `SUPPLY_ZONE_TAIL` = 5 cells =
+  10 m) holds no structure, tree or house. The helicopter sets down with its tail toward the most open of those
+  sides (ties: toward the side it flies in from) and pedal-turns onto that heading during the descent
+  (`SupplyFlight::landing_yaw`, `get_state.supply.landing_yaw`). Before, only 7 m all round was kept clear and
+  the tail went through a barracks roof next to the zone. On the roof pad the tail points south-east, away from
+  the antenna mast on the ground at the bunker's north-west corner (5.4 m from the pad centre).
   The 3c placeholder models are replaced by the real ones (bunker, construction site, barracks, helicopter, bodies,
   blood decals) in the step 3c section of `dp_world_render.cpp`; barracks windows light only at night when powered.

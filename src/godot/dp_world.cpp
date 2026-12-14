@@ -769,12 +769,19 @@ Dictionary DPWorld::get_state() const {
 	Dictionary sup;
 	sup["next"] = "10:00";
 	sup["eta_hours"] = static_cast<double>(game_.supply_eta_hours());
+	// Same eta in game seconds (the unit of the supply_inbound signal), for the alert countdown.
+	sup["eta_s"] = static_cast<double>(game_.supply_eta_hours() * 60.0f / std::max(1e-3f, game_.clock.rate()));
 	sup["inbound"] = game_.supply_inbound();
 	sup["phase"] = String(game_.supply_phase_name());
 	sup["delivered_today"] = game_.supply_delivered_today();
 	const dp::SupplyFlight &f = game_.supply_flight();
 	const dp::Vec2 land = f.phase > 0 ? f.landing : (started_ ? game_.supply_landing() : dp::Vec2());
 	sup["landing"] = started_ ? world_pos(land.x, land.y) : Vector3();
+	float land_yaw = f.landing_yaw;
+	if (f.phase == 0 && started_) {
+		game_.supply_landing(nullptr, nullptr, &land_yaw);
+	}
+	sup["landing_yaw"] = static_cast<double>(land_yaw); // heading on the ground (nose = -Z)
 	d["supply"] = sup;
 	d["bodies"] = game_.body_count();
 	Dictionary housing;
