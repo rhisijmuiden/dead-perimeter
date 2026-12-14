@@ -878,6 +878,7 @@ ERR_NO_ROUTE,"No route for vehicles: walls, water, steep slopes or minefields ar
 ERR_NO_EXIT,"Vehicles cannot drive out: keep two free cells in front of the doors, with a way to the post or the map edge.","Voertuigen kunnen er niet uit: houd twee vakken vrij voor de deuren, met een weg naar de post of de kaartrand."
 ERR_GATE_TOO_NARROW,The gate is too narrow for this vehicle. Build a vehicle gate (3 cells wide).,De poort is te smal voor dit voertuig. Bouw een voertuigpoort (3 vakken breed).
 ERR_STEEP,Too steep for a road: vehicles cannot drive here.,Te steil voor een weg: voertuigen kunnen hier niet rijden.
+ERR_BLOCKS_EXIT,"This would block a garage or hangar door: keep the two cells in front of the doors clear (roads are fine).","Dit blokkeert de deur van een garage of hangar: houd de twee vakken voor de deuren vrij (wegen mogen wel)."
 _BLOCK_STEP_3F_UI,Step 3f UI strings (DesignPiet) start here,Stap 3f UI-teksten (DesignPiet) beginnen hier
 CAT_ROADS,Roads,Wegen
 TOOL_PATH,Gravel path,Grindpad

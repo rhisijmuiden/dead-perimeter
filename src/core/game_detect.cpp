@@ -1193,7 +1193,8 @@ MineCheck Game::can_place_mines(CellPos from, CellPos to) const {
 	for (int y = y0; y <= y1; ++y) {
 		for (int x = x0; x <= x1; ++x) {
 			const int i = y * terrain.w + x;
-			r.count += cell_buildable({ x, y }) && !terrain.bridge[static_cast<size_t>(i)] ? 1 : 0;
+			// Hull fix round: not on the cells in front of a garage / hangar door (vehicles avoid own mines).
+			r.count += cell_buildable({ x, y }) && !terrain.bridge[static_cast<size_t>(i)] && !bay_exit_cell(i) ? 1 : 0;
 		}
 	}
 	r.cost = r.count * MINE_COST;
@@ -1225,7 +1226,7 @@ int Game::place_mines(CellPos from, CellPos to) {
 	for (int y = y0; y <= y1; ++y) {
 		for (int x = x0; x <= x1; ++x) {
 			const size_t i = static_cast<size_t>(y * terrain.w + x);
-			if (cell_buildable({ x, y }) && !terrain.bridge[i]) {
+			if (cell_buildable({ x, y }) && !terrain.bridge[i] && !bay_exit_cell(static_cast<int>(i))) {
 				mines_[i] = 1;
 				++laid;
 			}

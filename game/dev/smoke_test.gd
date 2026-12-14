@@ -755,7 +755,7 @@ func _vehicles(w: Node3D) -> void:
 	_check(float(w.get_cell_info(vg)["open"]) > 0.99, "vehicle gate open %s" % w.get_cell_info(vg).get("open"))
 	_check(w.get_vehicles()[0].has("wide") and not w.get_vehicles()[0]["wide"], "MRAP is not wide")
 	_check(w.get_cell_info(g).has("apron"), "garage cell info lists its apron")
-	_check(tr("ERR_NO_EXIT") != "ERR_NO_EXIT" and tr("ERR_GATE_TOO_NARROW") != "ERR_GATE_TOO_NARROW" and tr("ERR_STEEP") != "ERR_STEEP", "playtest reason strings")
+	_check(tr("ERR_NO_EXIT") != "ERR_NO_EXIT" and tr("ERR_GATE_TOO_NARROW") != "ERR_GATE_TOO_NARROW" and tr("ERR_STEEP") != "ERR_STEEP" and tr("ERR_BLOCKS_EXIT") != "ERR_BLOCKS_EXIT", "playtest reason strings")
 
 
 # ---------------------------------------------------------------- settings.cfg (SecPiet, 3e)

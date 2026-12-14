@@ -865,7 +865,7 @@ TEST_CASE("the dead: bite vehicles (armour), destroy them, crew lost, wreck stay
 	CHECK(soldiers == 2);
 	for (int i = 0; i < 4; ++i) {
 		const float a = static_cast<float>(i) * PI * 0.5f;
-		frozen(g, p.x + std::cos(a) * 1.7f, p.y + std::sin(a) * 1.7f);
+		frozen(g, p.x + std::cos(a) * 1.5f, p.y + std::sin(a) * 1.5f); // hull capsule 2.0 m wide: within 0.6 m of it
 	}
 	run(g, 10.0f);
 	// 4 walkers x 3 HP/s x (1 - 0.2) x 10 s = 96.
@@ -1194,7 +1194,7 @@ TEST_CASE("APC review: a load whose squad is lost or re-ordered stops waiting; n
 		REQUIRE(aboard < n);
 		g.ammo = 0;
 		g.vehicle_mut(apc)->hp = 0.5f;
-		frozen(g, g.vehicle(apc)->x + 2.2f, g.vehicle(apc)->y);
+		frozen(g, g.vehicle(apc)->x + 1.9f, g.vehicle(apc)->y); // within 0.6 m of the 2.8 m wide hull
 		run(g, 1.0f);
 		CHECK_FALSE(g.vehicle(apc)->alive());
 		REQUIRE(g.squad(sq));

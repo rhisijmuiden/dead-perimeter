@@ -87,7 +87,7 @@ void ring(Game &g, CellPos cp, int r) {
 	REQUIRE(g.build_wall_line({ cp.x - r, cp.y + r }, { cp.x - r, cp.y - r }) > 0);
 }
 
-// Smallest distance between hulls minus the sum of their radii over all pairs (negative = overlap).
+// Smallest air between two hull capsules over all pairs (negative = overlap).
 float min_clearance(const Game &g) {
 	float m = 1e9f;
 	const std::vector<Vehicle> &vs = g.vehicles();
@@ -96,8 +96,7 @@ float min_clearance(const Game &g) {
 			if (!vs[i].alive() || !vs[j].alive() || vs[i].in_bay || vs[j].in_bay) {
 				continue;
 			}
-			const float d = std::hypot(vs[i].x - vs[j].x, vs[i].y - vs[j].y);
-			m = std::min(m, d - vehicle_info(vs[i].kind).radius - vehicle_info(vs[j].kind).radius);
+			m = std::min(m, vehicle_clearance(vs[i], vs[j]));
 		}
 	}
 	return m;
@@ -167,11 +166,16 @@ TEST_CASE("playtest exits: an unreachable bay is skipped; with none left the con
 	const int r = 14;
 	ring(g, cp, r);
 	REQUIRE(g.place("vehicle_gate", { cp.x - 10, cp.y + r }, 0));
-	// A hangar with a good exit, then a wall drawn one cell in front of its doors (the playtest layout).
+	// A hangar with a good exit, then the cells one in front of its doors become undrivable (the playtest
+	// layout was a wall drawn there, now refused with ERR_BLOCKS_EXIT; water stands in for it).
 	const CellPos hc{ cp.x + 2, cp.y - r + 3 };
 	REQUIRE(g.place_road({ cp.x, cp.y - r + 1 }, { cp.x + 7, cp.y - r + 1 }, "path") > 0);
 	REQUIRE(g.place("heavy_hangar", hc, 0));
-	REQUIRE(g.build_wall_line({ cp.x, cp.y - r + 1 }, { cp.x + 7, cp.y - r + 1 }) > 0);
+	CHECK(g.build_wall_line({ cp.x, cp.y - r + 1 }, { cp.x + 7, cp.y - r + 1 }) == 0); // ERR_BLOCKS_EXIT
+	for (int x = cp.x; x <= cp.x + 7; ++x) {
+		g.terrain.cells[static_cast<size_t>(g.terrain.idx(x, cp.y - r + 1))] = Terrain::Water;
+	}
+	g.invalidate_vehicle_grid();
 	const int hangar = g.struct_at[static_cast<size_t>(g.cell_index(hc))];
 	REQUIRE(g.requisition("patrol_4x4"));
 	REQUIRE(g.requisition("mrap"));
@@ -634,4 +638,204 @@ TEST_CASE("playtest avoidance: eight vehicles swap places across one crossing (n
 		near_goal += d2v(*g.vehicle(ids[i]), goals[i].x, goals[i].y) < 8.0f ? 1 : 0;
 	}
 	CHECK(near_goal >= 7);
+}
+
+// ---------------------------------------------------------------- hull fix: capsule hulls
+
+TEST_CASE("hull fix: capsule hulls match the render sizes; clearance geometry") {
+	const float len[4] = { 4.6f, 5.6f, 6.6f, 7.4f }, beam[4] = { 2.0f, 2.4f, 2.8f, 3.5f };
+	for (int k = 0; k < VEH_KINDS; ++k) {
+		const VehicleInfo &vi = vehicle_info(static_cast<VehicleKind>(k));
+		CHECK(vi.length == doctest::Approx(len[k]));
+		CHECK(vi.beam == doctest::Approx(beam[k]));
+		const HullCapsule c = vehicle_hull(static_cast<VehicleKind>(k), 10.0f, 20.0f, 0.0f); // nose towards -y
+		CHECK(c.r == doctest::Approx(beam[k] * 0.5f));
+		CHECK(c.ay < c.by);
+		CHECK(c.ay - c.r == doctest::Approx(20.0f - len[k] * 0.5f)); // nose tip
+		CHECK(c.by + c.r == doctest::Approx(20.0f + len[k] * 0.5f)); // tail tip
+	}
+	// Tank and APC nose to nose along x, 7 m apart: the old circles (2.2 + 1.9) said 2.9 m clear.
+	const HullCapsule t = vehicle_hull(VehicleKind::Mbt, 0.0f, 0.0f, yaw_of(1.0f, 0.0f));
+	const HullCapsule a = vehicle_hull(VehicleKind::Apc, 7.0f, 0.0f, yaw_of(-1.0f, 0.0f));
+	CHECK(hull_clearance(t, a) == doctest::Approx(7.0f - 3.7f - 3.3f).epsilon(0.001));
+	// Side by side (parallel, 3.5 m between the centre lines): beam halves 1.75 + 1.4.
+	const HullCapsule s = vehicle_hull(VehicleKind::Apc, 0.0f, 3.5f, yaw_of(1.0f, 0.0f));
+	float nx = 0.0f, ny = 0.0f;
+	CHECK(hull_clearance(t, s, &nx, &ny) == doctest::Approx(3.5f - 1.75f - 1.4f).epsilon(0.001));
+	CHECK(ny == doctest::Approx(1.0f));
+	CHECK(hull_point_clearance(t, 3.0f, 0.0f) < 0.0f); // 3 m ahead of a tank's centre is under its hull
+	CHECK(hull_point_clearance(t, 0.0f, 2.0f) == doctest::Approx(0.25f));
+}
+
+TEST_CASE("hull fix: tank and APC head-on keep a clear gap at every step") {
+	for (const float dt : { 1.0f / 30.0f, 0.1f }) {
+		CAPTURE(dt);
+		Game g;
+		const CellPos cp = setupp(g);
+		const int y = cp.y + 30, x0 = cp.x - 25, x1 = cp.x + 25;
+		REQUIRE(g.place_road({ x0 - 5, y }, { x1 + 5, y }, "path") > 0);
+		const Vec2 a = cell_center(x0, y), b = cell_center(x1, y);
+		const int tank = g.debug_spawn_vehicle(VehicleKind::Mbt, a.x, a.y);
+		const int apc = g.debug_spawn_vehicle(VehicleKind::Apc, b.x, b.y);
+		REQUIRE(g.order_vehicle(tank, "move", b, {}));
+		REQUIRE(g.order_vehicle(apc, "move", a, {}));
+		float clear = 0.0f;
+		const float t = drive_both(g, tank, apc, 60.0f, clear, dt);
+		CHECK(t < 40.0f);
+		CHECK(clear >= 0.0f); // capsules: no overlap at any step
+		CHECK(clear > 0.5f); // and they pass with air between them (was: > 3 m overlap for > 6 s)
+		CHECK(d2v(*g.vehicle(tank), b.x, b.y) < 5.0f);
+		CHECK(d2v(*g.vehicle(apc), a.x, a.y) < 5.0f);
+	}
+}
+
+TEST_CASE("hull fix: four vehicles patrolling one road for two minutes never overlap and keep patrolling") {
+	Game g;
+	const CellPos cp = setupp(g);
+	const int y = cp.y + 30;
+	REQUIRE(g.place_road({ cp.x - 32, y }, { cp.x + 32, y }, "path") > 0);
+	const Vec2 a = cell_center(cp.x - 25, y), b = cell_center(cp.x + 25, y);
+	const Vec2 a2 = cell_center(cp.x - 10, y), b2 = cell_center(cp.x + 10, y);
+	std::vector<int> ids;
+	ids.push_back(g.debug_spawn_vehicle(VehicleKind::Mbt, a.x, a.y));
+	ids.push_back(g.debug_spawn_vehicle(VehicleKind::Apc, b.x, b.y));
+	ids.push_back(g.debug_spawn_vehicle(VehicleKind::Mrap, a2.x, a2.y));
+	ids.push_back(g.debug_spawn_vehicle(VehicleKind::Patrol4x4, b2.x, b2.y));
+	REQUIRE(g.order_vehicle(ids[0], "patrol", a, b));
+	REQUIRE(g.order_vehicle(ids[1], "patrol", b, a));
+	REQUIRE(g.order_vehicle(ids[2], "patrol", a2, b));
+	REQUIRE(g.order_vehicle(ids[3], "patrol", b2, a));
+	REQUIRE(min_clearance(g) >= 0.0f);
+	std::vector<int> legs(4, 0), last(4, 0);
+	float clear = 1e9f;
+	for (int i = 0; i < 30 * 120; ++i) {
+		g.step(1.0f / 30.0f);
+		g.events.clear();
+		for (size_t k = 0; k < ids.size(); ++k) {
+			const Vehicle *v = g.vehicle(ids[k]);
+			legs[k] += v->patrol_leg != last[k] ? 1 : 0;
+			last[k] = v->patrol_leg;
+		}
+		clear = std::min(clear, min_clearance(g));
+	}
+	CHECK(clear >= 0.0f);
+	for (size_t k = 0; k < ids.size(); ++k) {
+		CAPTURE(k);
+		CHECK(legs[k] >= 3); // passing or queueing, nobody gives up
+		CHECK(g.vehicle(ids[k])->order == VehOrder::Patrol);
+		CHECK_FALSE(g.vehicle(ids[k])->unreachable);
+	}
+}
+
+TEST_CASE("hull fix: eight vehicles swap places across one crossing with no overlap at any step") {
+	Game g;
+	const CellPos cp = setupp(g);
+	const Vec2 c = cell_center(cp.x + 40, cp.y + 40);
+	std::vector<int> ids;
+	std::vector<Vec2> goals;
+	for (int i = 0; i < 8; ++i) {
+		const float a = static_cast<float>(i) * 2.0f * PI / 8.0f;
+		const Vec2 p{ c.x + std::cos(a) * 30.0f, c.y + std::sin(a) * 30.0f };
+		ids.push_back(g.debug_spawn_vehicle(static_cast<VehicleKind>(i % 4), p.x, p.y));
+		goals.push_back(Vec2{ c.x - std::cos(a) * 30.0f, c.y - std::sin(a) * 30.0f });
+	}
+	for (size_t i = 0; i < ids.size(); ++i) {
+		REQUIRE(g.order_vehicle(ids[i], "move", goals[i], {}));
+	}
+	float clear = 1e9f;
+	int done = 0;
+	for (int s = 0; s < 30 * 120 && done < 8; ++s) {
+		g.step(1.0f / 30.0f);
+		for (const GameEvent &e : g.events) {
+			done += e.type == GameEvent::VehicleOrderDone && e.key == "move" ? 1 : 0;
+		}
+		g.events.clear();
+		clear = std::min(clear, min_clearance(g));
+	}
+	CHECK(done == 8);
+	CHECK(clear >= 0.0f);
+	int near_goal = 0;
+	for (size_t i = 0; i < ids.size(); ++i) {
+		near_goal += d2v(*g.vehicle(ids[i]), goals[i].x, goals[i].y) < 8.0f ? 1 : 0;
+	}
+	CHECK(near_goal >= 7);
+}
+
+// ---------------------------------------------------------------- hull fix round: gates and garage doors
+
+TEST_CASE("vehicle gate over a normal gate: the gate is replaced and refunded like a demolish") {
+	Game g;
+	const CellPos cp = setupp(g);
+	g.complete_research_now("motor_pool");
+	const int r = 12;
+	ring(g, cp, r);
+	const CellPos mid{ cp.x, cp.y - r }; // north wall, runs along x
+	REQUIRE(g.place("gate", { mid.x + 1, mid.y }, 0)); // the east cell of the vehicle gate
+	g.materials = 300; // under the storage cap (refunds are capped)
+	const PlaceCheck c = g.can_place("vehicle_gate", mid, 0);
+	CHECK(c.valid);
+	CHECK(c.cost == VGATE_COST);
+	const int mat = g.materials;
+	REQUIRE(g.place("vehicle_gate", mid, 0));
+	CHECK(g.materials == mat - VGATE_COST + kind_info(Kind::Gate).cost / 2);
+	for (int i = -1; i <= 1; ++i) {
+		const Structure *s = g.structure_at({ mid.x + i, mid.y });
+		REQUIRE(s);
+		CHECK(s->kind == Kind::VehicleGate);
+	}
+	// Gates on the middle cell, or two gates under it, are replaced too.
+	REQUIRE(g.place("gate", { cp.x + r, cp.y }, 0));
+	REQUIRE(g.place("gate", { cp.x + r, cp.y + 1 }, 0));
+	g.materials = 300;
+	const int mat2 = g.materials;
+	REQUIRE(g.place("vehicle_gate", { cp.x + r, cp.y }, 2));
+	CHECK(g.materials == mat2 - VGATE_COST + 2 * (kind_info(Kind::Gate).cost / 2));
+	CHECK(g.structure_at({ cp.x + r, cp.y + 1 })->kind == Kind::VehicleGate);
+	// Still refused over another vehicle gate or any other structure.
+	CHECK(g.can_place("vehicle_gate", { mid.x + 1, mid.y }, 0).reason == "ERR_OCCUPIED");
+	CHECK(g.can_place("vehicle_gate", { cp.x, cp.y }, 0).reason == "ERR_OCCUPIED");
+}
+
+TEST_CASE("garage doors: nothing but road on the two cells in front of a bay door (ERR_BLOCKS_EXIT)") {
+	Game g;
+	const CellPos cp = setupp(g);
+	g.complete_research_now("motor_pool");
+	g.complete_research_now("minefields");
+	const CellPos gc{ cp.x + 20, cp.y + 20 }; // door north at rotation 0: bays in columns x and x + 2
+	REQUIRE(g.place_road({ gc.x - 2, gc.y - 2 }, { gc.x - 1, gc.y - 2 }, "path") > 0); // road access, off the exits
+	REQUIRE(g.place("garage", gc, 0));
+	const Structure &gs = *g.structure_at(gc);
+	const int W = g.terrain.w;
+	for (int b = 0; b < VEH_BAYS; ++b) {
+		const int apron = g.bay_apron_cell(gs, b);
+		CHECK(g.bay_exit_cell(apron));
+		CHECK(g.bay_exit_cell(apron + W)); // one cell out
+	}
+	CHECK_FALSE(g.bay_exit_cell(g.cell_index({ gc.x + 1, gc.y - 1 }))); // between the two bays
+	CHECK_FALSE(g.bay_exit_cell(g.cell_index({ gc.x, gc.y - 3 })));
+	const CellPos d1{ gc.x, gc.y - 1 }; // right in front of bay 0
+	CHECK(g.can_place("mg_nest", d1, 0).reason == "ERR_BLOCKS_EXIT");
+	CHECK(g.can_place("pole", { gc.x + 2, gc.y - 1 }, 0).reason == "ERR_BLOCKS_EXIT");
+	g.complete_research_now("drones");
+	CHECK(g.can_place("drone_station", { gc.x + 2, gc.y - 2 }, 0).reason == "ERR_BLOCKS_EXIT"); // 2 x 2 footprint over two exits
+	CHECK(g.can_place("drone_station", { gc.x + 3, gc.y - 3 }, 0).valid); // just beside them
+	CHECK(g.can_place("vehicle_gate", { gc.x + 1, gc.y - 1 }, 0).reason == "ERR_BLOCKS_EXIT");
+	const WallPreview wp = g.preview_wall_line({ gc.x - 3, gc.y - 1 }, { gc.x + 5, gc.y - 1 });
+	CHECK_FALSE(wp.valid);
+	CHECK(wp.reason == "ERR_BLOCKS_EXIT");
+	CHECK(g.build_wall_line({ gc.x - 3, gc.y - 1 }, { gc.x + 5, gc.y - 1 }) == 0);
+	// Beside the doors is fine; roads are fine on the exit cells.
+	CHECK(g.can_place("pole", { gc.x + 1, gc.y - 1 }, 0).valid);
+	CHECK(g.can_place("pole", { gc.x + 4, gc.y - 1 }, 0).valid);
+	CHECK(g.can_place_road(d1, { gc.x + 2, gc.y - 1 }, "path").ok);
+	// Mines skip the exit cells.
+	const MineCheck m = g.can_place_mines({ gc.x - 1, gc.y - 1 }, { gc.x + 3, gc.y - 1 }); // 5 cells, 2 of them exits
+	CHECK(m.ok);
+	CHECK(m.count == 3);
+	CHECK(g.place_mines({ gc.x - 1, gc.y - 1 }, { gc.x + 3, gc.y - 1 }) == 3);
+	CHECK(g.mine_at(g.cell_index(d1)) == 0);
+	// Demolishing the garage frees the cells.
+	REQUIRE(g.demolish(gc));
+	CHECK_FALSE(g.bay_exit_cell(g.cell_index(d1)));
+	CHECK(g.can_place("pole", d1, 0).valid);
 }

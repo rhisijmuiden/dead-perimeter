@@ -574,6 +574,11 @@ WallPreview Game::preview_wall_line(CellPos from, CellPos to, int tier) const {
 			if (p.reason.empty()) {
 				p.reason = s ? "ERR_OCCUPIED" : "ERR_NOT_BUILDABLE";
 			}
+		} else if (bay_exit_cell(cell_index(c))) {
+			p.valid = false; // hull fix round: in front of a garage / hangar door
+			if (p.reason.empty()) {
+				p.reason = "ERR_BLOCKS_EXIT";
+			}
 		}
 		p.cost += WALL_TIER_COST[p.tier];
 	}
@@ -641,6 +646,7 @@ PlaceCheck Game::can_place(const std::string &kind_name, CellPos cell, int rotat
 	} else if (k == Kind::VehicleGate) {
 		// Step 3f playtest: `cell` is the middle cell; 3 cells in a straight line (along x at rotation 0 / 4,
 		// along z at 2 / 6), each a wall cell (replaced) or a free buildable cell (roads may stay under it).
+		// Hull fix round: a normal gate cell may be under it too (replaced, refunded like a demolish).
 		const CellPos o = vehicle_gate_origin(cell, rotation);
 		const int ax = (normalize_rotation(rotation) / 2) % 2 == 0 ? 1 : 0;
 		for (int i = 0; i < 3; ++i) {
@@ -651,7 +657,7 @@ PlaceCheck Game::can_place(const std::string &kind_name, CellPos cell, int rotat
 			}
 			const Structure *s = structure_at(c);
 			if (s) {
-				if (s->kind != Kind::Wall) {
+				if (s->kind != Kind::Wall && s->kind != Kind::Gate) {
 					r.reason = "ERR_OCCUPIED";
 					return r;
 				}
@@ -705,6 +711,29 @@ PlaceCheck Game::can_place(const std::string &kind_name, CellPos cell, int rotat
 			if (!s && !roads_.empty() && roads_[static_cast<size_t>(cell_index(cell))] != 0) {
 				r.reason = "ERR_ROAD"; // step 3f: walls (wall line) and gates (on a wall) only
 				return r;
+			}
+		}
+	}
+	{
+		// Hull fix round: the two cells straight in front of an existing garage / hangar bay door stay clear
+		// (only roads go there).
+		int x0 = cell.x, y0 = cell.y, fw = 1, fh = 1;
+		if (k == Kind::VehicleGate) {
+			const CellPos o = vehicle_gate_origin(cell, rotation);
+			const bool along_x = (normalize_rotation(rotation) / 2) % 2 == 0;
+			x0 = o.x;
+			y0 = o.y;
+			fw = along_x ? 3 : 1;
+			fh = along_x ? 1 : 3;
+		} else if (k != Kind::Gate) {
+			footprint(k, rotation, fw, fh);
+		}
+		for (int oy = 0; oy < fh; ++oy) {
+			for (int ox = 0; ox < fw; ++ox) {
+				if (bay_exit_cell(cell_index({ x0 + ox, y0 + oy }))) {
+					r.reason = "ERR_BLOCKS_EXIT";
+					return r;
+				}
 			}
 		}
 	}
@@ -764,14 +793,20 @@ bool Game::place(const std::string &kind_name, CellPos cell, int rotation) {
 	}
 	if (k == Kind::VehicleGate) {
 		// Step 3f playtest: replaces the wall cells under it (queued upgrades refunded by remove_structure).
+		// A normal gate under it is replaced too and refunded like a demolish (half its cost).
 		const CellPos o = vehicle_gate_origin(cell, rotation);
 		const int ax = (normalize_rotation(rotation) / 2) % 2 == 0 ? 1 : 0;
+		int refund = 0;
 		for (int i = 0; i < 3; ++i) {
 			const int32_t wi = struct_at[static_cast<size_t>(cell_index({ o.x + i * ax, o.y + i * (1 - ax) }))];
 			if (wi >= 0) {
+				if (structures[static_cast<size_t>(wi)].kind == Kind::Gate) {
+					refund += kind_info(Kind::Gate).cost / 2;
+				}
 				remove_structure(wi, false);
 			}
 		}
+		add_materials_capped(refund);
 		Structure &vg = structures[static_cast<size_t>(add_structure(k, o, rotation))];
 		vg.gate_yaw = ax ? yaw_of(1.0f, 0.0f) : yaw_of(0.0f, 1.0f); // the wall line runs along the gate
 		if (!clock.is_night()) {

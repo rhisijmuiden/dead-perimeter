@@ -17,15 +17,16 @@ constexpr float SQRT2 = 1.41421356f;
 
 const VehicleInfo VEH[VEH_KINDS] = {
 	// id, name, class, CP, crew, HP, armour, off-road, road, weapon, hit, noise move / idle, fuel/h, research,
-	// radius, turret rate, hull turn rate, crushes, width (playtest: > GATE_CLEARANCE_M needs a vehicle gate)
-	{ "patrol_4x4", "Patrol", 0, 90, 2, 400.0f, 0.2f, 7.0f, 13.0f, 0, 0.35f, 25.0f, 8.0f, 2.0f, static_cast<int>(Research::MotorPool), 1.4f,
-			150.0f * DEG, 120.0f * DEG, false, 1.9f },
-	{ "mrap", "MRAP", 1, 160, 3, 900.0f, 0.5f, 5.0f, 11.0f, 0, 0.45f, 30.0f, 10.0f, 4.0f, static_cast<int>(Research::MotorPool), 1.6f,
-			120.0f * DEG, 90.0f * DEG, false, 2.0f },
-	{ "apc", "APC", 1, 220, 3, 1300.0f, 0.6f, 5.0f, 12.0f, 1, 0.0f, 35.0f, 12.0f, 4.0f, static_cast<int>(Research::MotorPool), 1.9f,
-			60.0f * DEG, 80.0f * DEG, true, 2.9f },
-	{ "mbt", "Tank", 2, 400, 4, 4000.0f, 0.9f, 4.0f, 8.0f, 2, 0.0f, 55.0f, 18.0f, 12.0f, static_cast<int>(Research::HeavyArmour), 2.2f,
-			40.0f * DEG, 50.0f * DEG, true, 3.7f },
+	// hull length, turret rate, hull turn rate, crushes, width (playtest: > GATE_CLEARANCE_M needs a vehicle gate),
+	// beam. Length / beam = the render models (dp_world_render.cpp VEH_LEN / VEH_WID): the hull capsule.
+	{ "patrol_4x4", "Patrol", 0, 90, 2, 400.0f, 0.2f, 7.0f, 13.0f, 0, 0.35f, 25.0f, 8.0f, 2.0f, static_cast<int>(Research::MotorPool), 4.6f,
+			150.0f * DEG, 120.0f * DEG, false, 1.9f, 2.0f },
+	{ "mrap", "MRAP", 1, 160, 3, 900.0f, 0.5f, 5.0f, 11.0f, 0, 0.45f, 30.0f, 10.0f, 4.0f, static_cast<int>(Research::MotorPool), 5.6f,
+			120.0f * DEG, 90.0f * DEG, false, 2.0f, 2.4f },
+	{ "apc", "APC", 1, 220, 3, 1300.0f, 0.6f, 5.0f, 12.0f, 1, 0.0f, 35.0f, 12.0f, 4.0f, static_cast<int>(Research::MotorPool), 6.6f,
+			60.0f * DEG, 80.0f * DEG, true, 2.9f, 2.8f },
+	{ "mbt", "Tank", 2, 400, 4, 4000.0f, 0.9f, 4.0f, 8.0f, 2, 0.0f, 55.0f, 18.0f, 12.0f, static_cast<int>(Research::HeavyArmour), 7.4f,
+			40.0f * DEG, 50.0f * DEG, true, 3.7f, 3.5f },
 };
 
 float weapon_range(int w) {
@@ -49,6 +50,90 @@ float turn_toward(float cur, float want, float max_step) {
 const VehicleInfo &vehicle_info(VehicleKind k) {
 	const int i = static_cast<int>(k);
 	return VEH[i >= 0 && i < VEH_KINDS ? i : 0];
+}
+
+HullCapsule vehicle_hull(VehicleKind k, float x, float y, float yaw) {
+	const VehicleInfo &vi = vehicle_info(k);
+	HullCapsule c;
+	c.r = vi.beam * 0.5f;
+	const float h = std::max(0.0f, vi.length * 0.5f - c.r);
+	const Vec2 f = yaw_dir(yaw);
+	c.ax = x + f.x * h;
+	c.ay = y + f.y * h;
+	c.bx = x - f.x * h;
+	c.by = y - f.y * h;
+	return c;
+}
+
+namespace {
+
+// Closest points of segments p1-q1 and p2-q2 (Ericson, Real-Time Collision Detection 5.1.9), 2D.
+float seg_seg_dist(float p1x, float p1y, float q1x, float q1y, float p2x, float p2y, float q2x, float q2y, float &c1x, float &c1y, float &c2x,
+		float &c2y) {
+	const float d1x = q1x - p1x, d1y = q1y - p1y, d2x = q2x - p2x, d2y = q2y - p2y;
+	const float rx = p1x - p2x, ry = p1y - p2y;
+	const float a = d1x * d1x + d1y * d1y, e = d2x * d2x + d2y * d2y, f = d2x * rx + d2y * ry;
+	constexpr float EPS = 1e-8f;
+	float s = 0.0f, t = 0.0f;
+	if (a <= EPS && e <= EPS) {
+		s = t = 0.0f;
+	} else if (a <= EPS) {
+		t = clampf(f / e, 0.0f, 1.0f);
+	} else {
+		const float c = d1x * rx + d1y * ry;
+		if (e <= EPS) {
+			s = clampf(-c / a, 0.0f, 1.0f);
+		} else {
+			const float b = d1x * d2x + d1y * d2y;
+			const float den = a * e - b * b;
+			s = den > EPS ? clampf((b * f - c * e) / den, 0.0f, 1.0f) : 0.0f;
+			t = (b * s + f) / e;
+			if (t < 0.0f) {
+				t = 0.0f;
+				s = clampf(-c / a, 0.0f, 1.0f);
+			} else if (t > 1.0f) {
+				t = 1.0f;
+				s = clampf((b - c) / a, 0.0f, 1.0f);
+			}
+		}
+	}
+	c1x = p1x + d1x * s;
+	c1y = p1y + d1y * s;
+	c2x = p2x + d2x * t;
+	c2y = p2y + d2y * t;
+	return std::hypot(c2x - c1x, c2y - c1y);
+}
+
+} // namespace
+
+float hull_clearance(const HullCapsule &a, const HullCapsule &b, float *nx, float *ny) {
+	float c1x, c1y, c2x, c2y;
+	const float d = seg_seg_dist(a.ax, a.ay, a.bx, a.by, b.ax, b.ay, b.bx, b.by, c1x, c1y, c2x, c2y);
+	if (nx && ny) {
+		if (d > 1e-4f) {
+			*nx = (c2x - c1x) / d;
+			*ny = (c2y - c1y) / d;
+		} else { // segments cross: apart along the centres (else along x)
+			const float cx = (b.ax + b.bx - a.ax - a.bx) * 0.5f, cy = (b.ay + b.by - a.ay - a.by) * 0.5f;
+			const float cl = std::hypot(cx, cy);
+			*nx = cl > 1e-4f ? cx / cl : 1.0f;
+			*ny = cl > 1e-4f ? cy / cl : 0.0f;
+		}
+	}
+	return d - a.r - b.r;
+}
+
+float hull_point_clearance(const HullCapsule &c, float px, float py, float *nx, float *ny) {
+	const float dx = c.bx - c.ax, dy = c.by - c.ay;
+	const float l2 = dx * dx + dy * dy;
+	const float t = l2 > 1e-8f ? clampf(((px - c.ax) * dx + (py - c.ay) * dy) / l2, 0.0f, 1.0f) : 0.0f;
+	const float qx = px - (c.ax + dx * t), qy = py - (c.ay + dy * t);
+	const float d = std::sqrt(qx * qx + qy * qy);
+	if (nx && ny) {
+		*nx = d > 1e-4f ? qx / d : 1.0f;
+		*ny = d > 1e-4f ? qy / d : 0.0f;
+	}
+	return d - c.r;
 }
 
 bool veh_wide(VehicleKind k) { return vehicle_info(k).width > GATE_CLEARANCE_M; }
@@ -269,6 +354,23 @@ static int bay_front_cell(const Structure &s, int bay, int d, int W, int H) {
 }
 
 int Game::bay_apron_cell(const Structure &s, int bay) const { return bay_front_cell(s, bay, 2, terrain.w, terrain.h); }
+
+bool Game::bay_exit_cell(int cell) const {
+	if (cell < 0) {
+		return false;
+	}
+	for (const Structure &s : structures) {
+		if (s.kind != Kind::Garage && s.kind != Kind::HeavyHangar) {
+			continue;
+		}
+		for (int b = 0; b < VEH_BAYS; ++b) {
+			if (bay_front_cell(s, b, 1, terrain.w, terrain.h) == cell || bay_front_cell(s, b, 2, terrain.w, terrain.h) == cell) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
 
 bool Game::vehicle_exit_ok(const Structure &s) const {
 	ensure_vehicle_grid();
@@ -1563,22 +1665,39 @@ void Game::vehicle_drive(Vehicle &v, float dt, bool night) {
 		}
 		return veh_cell_cost(c, own, wide) >= 0.0f;
 	};
-	// Playtest: hard non-overlap. A step may not bring the hull closer to another one it already touches
-	// (moving apart, or along it, is fine).
-	const float ra = vi.radius;
-	auto hull_clear = [&](float px, float py) {
+	// Playtest: hard non-overlap. Hull fix: hulls are capsules (vehicle_hull). A pose (position and yaw) may
+	// not make the hull overlap another one, unless they already overlap and it does not overlap more
+	// (moving apart is fine).
+	const float ra = vi.beam * 0.5f; // capsule radius
+	const float bound = vehicle_bound_r(v.kind);
+	auto pose_clear = [&](float px, float py, float pyaw) {
+		const HullCapsule me = vehicle_hull(v.kind, px, py, pyaw);
+		bool have_cur = false;
+		HullCapsule cur_hull;
 		for (const Vehicle &o : vehicles_) {
 			if (&o == &v || !o.alive() || o.in_bay) {
 				continue;
 			}
-			const float rr = ra + vehicle_info(o.kind).radius;
-			const float dn = std::hypot(o.x - px, o.y - py);
-			if (dn < rr && dn < std::hypot(o.x - v.x, o.y - v.y) - 1e-4f) {
+			const float reach = bound + vehicle_bound_r(o.kind);
+			if (std::fabs(o.x - px) >= reach || std::fabs(o.y - py) >= reach) {
+				continue;
+			}
+			const HullCapsule oc = vehicle_hull(o);
+			const float dn = hull_clearance(me, oc);
+			if (dn >= 0.0f) {
+				continue;
+			}
+			if (!have_cur) {
+				cur_hull = vehicle_hull(v);
+				have_cur = true;
+			}
+			if (dn < hull_clearance(cur_hull, oc) - 1e-4f) {
 				return false;
 			}
 		}
 		return true;
 	};
+	auto hull_clear = [&](float px, float py) { return pose_clear(px, py, v.yaw); };
 	auto move_to = [&](float nx, float ny, float step) {
 		const float moved = std::hypot(nx - v.x, ny - v.y);
 		if (v.in_bay && moved > 0.0f) {
@@ -1601,12 +1720,18 @@ void Game::vehicle_drive(Vehicle &v, float dt, bool night) {
 		}
 		std::vector<int32_t> avoid;
 		if (blk) {
-			const float rr = ra + vehicle_info(blk->kind).radius;
+			// Cells our hull centre could not stand on without touching its hull (+ half a cell diagonal).
+			const HullCapsule bc = vehicle_hull(*blk);
+			const float rr = vehicle_bound_r(blk->kind) + ra;
 			const int R = static_cast<int>(std::ceil(rr / CELL));
 			const int bx = static_cast<int>(blk->x / CELL), by = static_cast<int>(blk->y / CELL);
 			for (int oy = -R; oy <= R; ++oy) {
 				for (int ox = -R; ox <= R; ++ox) {
-					if (terrain.in_bounds(bx + ox, by + oy)) {
+					if (!terrain.in_bounds(bx + ox, by + oy)) {
+						continue;
+					}
+					const Vec2 cc = cell_center(bx + ox, by + oy);
+					if (hull_point_clearance(bc, cc.x, cc.y) < ra + CELL * 0.71f) {
 						avoid.push_back((by + oy) * W + bx + ox);
 					}
 				}
@@ -1640,7 +1765,8 @@ void Game::vehicle_drive(Vehicle &v, float dt, bool night) {
 	// Next waypoint. Playtest: a waypoint under a stationary vehicle is skipped (the next one leads around).
 	auto occupied = [&](Vec2 p) {
 		for (const Vehicle &o : vehicles_) {
-			if (&o != &v && o.alive() && !o.in_bay && !veh_moving(o) && std::hypot(p.x - o.x, p.y - o.y) < vehicle_info(o.kind).radius + 0.5f) {
+			if (&o != &v && o.alive() && !o.in_bay && !veh_moving(o) && std::hypot(p.x - o.x, p.y - o.y) < vehicle_bound_r(o.kind) + 0.5f &&
+					hull_point_clearance(vehicle_hull(o), p.x, p.y) < 0.5f) {
 				return true;
 			}
 		}
@@ -1652,7 +1778,15 @@ void Game::vehicle_drive(Vehicle &v, float dt, bool night) {
 			const int c = v.path[v.path_i];
 			const Vec2 p = cell_center(c % W, c / W);
 			const bool last = v.path_i + 1 == v.path.size();
-			if (std::hypot(p.x - v.x, p.y - v.y) < (last ? 0.5f : 1.2f) || (!last && occupied(p))) {
+			// Hull fix: also skipped once it is past it along the route (stepping aside for another vehicle it
+			// rarely comes within 1.2 m of it, and turned back for it afterwards).
+			bool past = false;
+			if (!last) {
+				const int c2 = v.path[v.path_i + 1];
+				const Vec2 q = cell_center(c2 % W, c2 / W);
+				past = (v.x - p.x) * (q.x - p.x) + (v.y - p.y) * (q.y - p.y) > 0.0f;
+			}
+			if (std::hypot(p.x - v.x, p.y - v.y) < (last ? 0.5f : 1.2f) || past || (!last && occupied(p))) {
 				++v.path_i;
 				continue;
 			}
@@ -1703,55 +1837,212 @@ void Game::vehicle_drive(Vehicle &v, float dt, bool night) {
 	// otherwise brake to stop short of it and steer past (the lower-priority / smaller vehicle steers, the
 	// other one too once it has waited a moment, or always for a stationary one): pass on the side away
 	// from it, on the right when head-on, the other side when that one is not drivable.
+	// Hull fix: the way it drives, for avoidance, is towards a route point VEH_WAY_AHEAD_M ahead (not the
+	// next waypoint, which swings sideways as soon as it is off its line).
 	float ux = dist > 1e-4f ? dx / dist : 0.0f, uy = dist > 1e-4f ? dy / dist : 0.0f;
+	{
+		float fx = v.gx, fy = v.gy;
+		for (size_t k = v.path_i; k < v.path.size() && k < v.path_i + 8; ++k) {
+			const Vec2 p = cell_center(v.path[k] % W, v.path[k] / W);
+			fx = p.x;
+			fy = p.y;
+			if (std::hypot(p.x - v.x, p.y - v.y) >= VEH_WAY_AHEAD_M) {
+				break;
+			}
+		}
+		const float fl = std::hypot(fx - v.x, fy - v.y);
+		if (fl > 1.0f) {
+			ux = (fx - v.x) / fl;
+			uy = (fy - v.y) / fl;
+		}
+	}
+	const float wx0 = dist > 1e-4f ? dx / dist : 0.0f, wy0 = dist > 1e-4f ? dy / dist : 0.0f; // next waypoint
+	// Hull fix: the own hull capsule is swept ahead along the way it drives; a vehicle is in the way when the
+	// sweep comes closer than VEH_GAP to its capsule within the look-ahead (VEH_STEER_LOOK_S of the closing
+	// speed: own speed + its speed towards us) and driving on brings the two closer (one passing clear
+	// alongside is not). free_along: metres it can still drive that way until only VEH_GAP is left.
+	const HullCapsule me0 = vehicle_hull(v);
+	auto shifted = [](HullCapsule c, float sx, float sy) {
+		c.ax += sx;
+		c.bx += sx;
+		c.ay += sy;
+		c.by += sy;
+		return c;
+	};
+	auto free_along = [&](const HullCapsule &oc, float dirx, float diry, float lk) {
+		const float c0 = hull_clearance(me0, oc);
+		const float c1 = hull_clearance(shifted(me0, dirx * lk, diry * lk), oc);
+		if (c1 >= VEH_GAP || c1 >= c0 - 1e-3f) {
+			return 1e30f; // not in the way
+		}
+		float lo = 0.0f; // c(lo) >= VEH_GAP, c(hi) < VEH_GAP
+		if (c0 >= VEH_GAP) {
+			float hi = lk;
+			for (int it = 0; it < 7; ++it) {
+				const float mid = 0.5f * (lo + hi);
+				if (hull_clearance(shifted(me0, dirx * mid, diry * mid), oc) >= VEH_GAP) {
+					lo = mid;
+				} else {
+					hi = mid;
+				}
+			}
+		}
+		return lo;
+	};
+	auto closing_of = [&](const Vehicle &o, float dirx, float diry) { return std::max(0.0f, -(o.vx * dirx + o.vy * diry)); };
+	// Free distance towards o driving along dir, in the frame moving with o (relative velocity: own
+	// speed along dir minus its velocity), looking VEH_STEER_LOOK_S ahead.
+	// Also the plain sweep along dir over VEH_LOOK_S of own driving + VEH_FOLLOW_M (one ahead keeping pace,
+	// or slower: followed at a distance).
+	auto free_rel = [&](const Vehicle &o, const HullCapsule &oc, float dirx, float diry) {
+		const float sv = std::max(v.speed, 1.0f);
+		float f = free_along(oc, dirx, diry, sv * VEH_LOOK_S + VEH_GAP + VEH_FOLLOW_M);
+		float rx = dirx * sv - o.vx, ry = diry * sv - o.vy;
+		const float rl = std::sqrt(rx * rx + ry * ry);
+		if (rl >= 0.2f) {
+			rx /= rl;
+			ry /= rl;
+			f = std::min(f, free_along(oc, rx, ry, rl * VEH_STEER_LOOK_S + VEH_GAP));
+		}
+		return f;
+	};
 	const Vehicle *blk = nullptr;
-	float blk_d = 1e30f, blk_rr = 0.0f;
-	const float look = std::max(v.speed, 1.0f) * VEH_LOOK_S + VEH_GAP;
+	float blk_free = 1e30f, blk_rr = 0.0f;
+	HullCapsule blk_hull;
 	for (const Vehicle &o : vehicles_) {
 		if (&o == &v || !o.alive() || o.in_bay) {
 			continue;
 		}
 		const float ox = o.x - v.x, oy = o.y - v.y;
-		const float rr = ra + vehicle_info(o.kind).radius;
-		const float d = std::sqrt(ox * ox + oy * oy);
-		if (d > rr + look || ox * ux + oy * uy <= 0.0f || std::fabs(ox * uy - oy * ux) >= rr + VEH_GAP) {
+		const float lk = (std::max(v.speed, 1.0f) + std::hypot(o.vx, o.vy)) * VEH_STEER_LOOK_S + VEH_GAP;
+		const float reach = bound + vehicle_bound_r(o.kind) + lk + VEH_GAP;
+		if (ox * ox + oy * oy > reach * reach) {
 			continue;
 		}
-		if (d < blk_d) {
+		const HullCapsule oc = vehicle_hull(o);
+		const float f = free_rel(o, oc, ux, uy);
+		if (f < blk_free) {
 			blk = &o;
-			blk_d = d;
-			blk_rr = rr;
+			blk_free = f;
+			blk_rr = bound + vehicle_bound_r(o.kind);
+			blk_hull = oc;
 		}
 	}
-	float mx = ux, my = uy;
+	// A passing manoeuvre under way: the one it passes stays the vehicle in its way until its hull is behind
+	// ours (or well off to the side).
+	const Vehicle *pass = nullptr;
+	if (v.pass_id != 0) {
+		const Vehicle *p = vehicle(v.pass_id);
+		bool keep = p && p->alive() && !p->in_bay && dist > 1e-4f;
+		if (keep) {
+			const HullCapsule pc = vehicle_hull(*p);
+			const float ea = (pc.ax - v.x) * ux + (pc.ay - v.y) * uy, eb = (pc.bx - v.x) * ux + (pc.by - v.y) * uy;
+			const float lat = std::fabs((p->x - v.x) * uy - (p->y - v.y) * ux);
+			keep = std::max(ea, eb) + pc.r > -bound - VEH_GAP && lat < ra + bound + vehicle_bound_r(p->kind) + 2.0f;
+			if (keep && (!blk || blk == p)) {
+				pass = p;
+				if (!blk) {
+					blk = p;
+					blk_hull = pc;
+					blk_rr = bound + vehicle_bound_r(p->kind);
+				}
+			}
+		}
+		if (!keep) {
+			v.pass_id = 0;
+			v.pass_side = 0.0f;
+		}
+	}
+	// Speed that still stops VEH_GAP short within VEH_LOOK_S; an oncoming one brakes too (half each).
+	auto brake_sp = [&](float free, float closing) { return free / VEH_LOOK_S * (closing > 0.5f ? 0.5f : 1.0f); };
+	float mx = wx0, my = wy0;
 	bool follow = false, steer = false;
 	if (blk && dist > 1e-4f) {
-		const float gap = std::max(0.0f, blk_d - blk_rr - VEH_GAP);
 		const float o_along = blk->vx * ux + blk->vy * uy;
-		follow = veh_moving(*blk) && o_along > 0.5f;
+		const float closing = closing_of(*blk, ux, uy);
+		follow = !pass && veh_moving(*blk) && o_along > 0.5f;
 		if (follow) {
-			sp = std::min(sp, std::max(0.0f, o_along) + gap / VEH_LOOK_S); // keep the distance
+			sp = std::min(sp, std::max(0.0f, o_along + (blk_free - VEH_FOLLOW_M) / VEH_LOOK_S)); // keep the distance
 		} else {
-			sp = std::min(sp, gap / VEH_LOOK_S);
-			const bool may_steer = !veh_moving(*blk) || veh_priority(v) < veh_priority(*blk) || v.block_t > 0.6f;
+			sp = std::min(sp, brake_sp(blk_free, closing));
+			// Head-on (it comes towards us): both steer right at once. Else the lower-priority one steers,
+			// the other one too once it has waited a moment, both always for a stationary one.
+			const bool head_on = veh_moving(*blk) && closing > 0.5f;
+			const bool may_steer = pass || !veh_moving(*blk) || head_on || veh_priority(v) < veh_priority(*blk) || v.block_t > 0.6f;
 			if (may_steer) {
 				const float rx = -uy, ry = ux; // right of the travel direction
 				const float ox = blk->x - v.x, oy = blk->y - v.y;
 				const float lat = ox * rx + oy * ry;
-				const float side = lat > 0.25f ? -1.0f : 1.0f;
+				const float side = pass ? v.pass_side : (head_on ? 1.0f : (lat > 0.25f ? -1.0f : 1.0f));
+				// Aim beside the end of its hull nearest ahead of us (the near end of a long hull, not its
+				// centre), out by both hull radii + its sideways extent + the gap.
+				const HullCapsule &bc = blk_hull;
+				float blk_nx = 0.0f, blk_ny = 0.0f;
+				const float blk_c = hull_clearance(me0, bc, &blk_nx, &blk_ny);
+				const float ea = (bc.ax - v.x) * ux + (bc.ay - v.y) * uy, eb = (bc.bx - v.x) * ux + (bc.by - v.y) * uy;
+				float tx = blk->x, ty = blk->y;
+				bool ahead = true;
+				if (ea > 0.0f && (ea <= eb || eb <= 0.0f)) {
+					tx = bc.ax;
+					ty = bc.ay;
+				} else if (eb > 0.0f) {
+					tx = bc.bx;
+					ty = bc.by;
+				} else {
+					ahead = false; // alongside, its hull ends behind our centre
+				}
+				const float ext = std::fabs((bc.ax - blk->x) * rx + (bc.ay - blk->y) * ry); // its half extent across our way
+				const float off = ra + bc.r + ext + VEH_GAP + 0.4f;
 				for (int attempt = 0; attempt < 2 && !steer; ++attempt) {
 					const float sd = attempt == 0 ? side : -side;
-					const float ax = blk->x + rx * sd * (blk_rr + VEH_GAP + 0.3f) - v.x, ay = blk->y + ry * sd * (blk_rr + VEH_GAP + 0.3f) - v.y;
+					if (pass && attempt > 0) {
+						break; // committed to its side
+					}
+					float ax = 0.0f, ay = 0.0f;
+					if (ahead) {
+						// Our centre has to be out there before our nose reaches its end: aim that far short of
+						// it (at least 1 m ahead of us, i.e. sharply aside when it is close).
+						const float back = bound + bc.r + VEH_GAP;
+						const float ta = std::max(1.0f, (tx - v.x) * ux + (ty - v.y) * uy - back);
+						// Out by `off` beside its end, never back towards it when it is already that far aside.
+						const float tl = sd * std::max(0.0f, sd * ((tx - v.x) * rx + (ty - v.y) * ry) + off);
+						ax = ux * ta + rx * tl;
+						ay = uy * ta + ry * tl;
+					} else {
+						// Alongside: on along the way, never closer to it sideways.
+						const float tow = -(ux * rx + uy * ry) * sd; // >0: the way leads towards it
+						ax = ux + (tow > 0.0f ? tow * rx * sd : 0.0f);
+						ay = uy + (tow > 0.0f ? tow * ry * sd : 0.0f);
+					}
 					const float al = std::sqrt(ax * ax + ay * ay);
 					if (al < 1e-3f) {
 						continue;
 					}
-					const float px = v.x + ax / al * std::min(2.0f, al), py = v.y + ay / al * std::min(2.0f, al);
-					if (ok_cell(px, py) && veh_cell_cost(cell_of(px, py), own, wide) >= 0.0f && hull_clear(v.x + ax / al * 0.2f, v.y + ay / al * 0.2f)) {
-						mx = ax / al;
-						my = ay / al;
+					float sx = ax / al, sy = ay / al;
+					// Close to it: slide along it, never towards it (the line from our hull to its).
+					if (blk_c < VEH_PASS_SLIDE_M) {
+						const float dn = sx * blk_nx + sy * blk_ny;
+						if (dn > 0.0f) {
+							sx -= dn * blk_nx;
+							sy -= dn * blk_ny;
+							const float sl = std::sqrt(sx * sx + sy * sy);
+							if (sl < 0.2f) {
+								continue;
+							}
+							sx /= sl;
+							sy /= sl;
+						}
+					}
+					const float px = v.x + sx * std::min(2.0f, al), py = v.y + sy * std::min(2.0f, al);
+					if (ok_cell(px, py) && veh_cell_cost(cell_of(px, py), own, wide) >= 0.0f && hull_clear(v.x + sx * 0.2f, v.y + sy * 0.2f)) {
+						mx = sx;
+						my = sy;
 						steer = true;
-						sp = std::min(sp_free, std::max(sp, 2.5f));
+						v.pass_id = blk->id; // keep to this side until past it
+						v.pass_side = sd;
+						// Braking now along the way it steers (past it: no need to slow down).
+						const float fs = free_rel(*blk, bc, sx, sy);
+						sp = fs > 1e29f ? sp_free : std::min(sp_free, brake_sp(fs, closing_of(*blk, sx, sy)));
 					}
 				}
 			}
@@ -1761,7 +2052,10 @@ void Game::vehicle_drive(Vehicle &v, float dt, bool night) {
 	const float want_yaw = yaw_of(mx, my);
 	const float err = std::fabs(wrap_angle(want_yaw - v.yaw));
 	if (dist > 0.05f) {
-		v.yaw = turn_toward(v.yaw, want_yaw, vi.turn_rate * dt);
+		const float ny = turn_toward(v.yaw, want_yaw, vi.turn_rate * dt);
+		if (pose_clear(v.x, v.y, ny)) { // hull fix: turning swings the nose and tail too
+			v.yaw = ny;
+		}
 	}
 	sp *= std::max(0.25f, std::cos(std::min(err, 1.5f)));
 	if (v.speed < sp) {
@@ -1785,7 +2079,7 @@ void Game::vehicle_drive(Vehicle &v, float dt, bool night) {
 	} else if (sp_free <= 0.0f || blk) {
 		v.stuck_t = 0.0f; // waiting at a gate / for fuel, or held up by a vehicle (handled below)
 	} else if ((v.stuck_t += dt) > VEH_STUCK_S) {
-		if (remain < 2.0f * ra + 3.0f) {
+		if (remain < bound + 3.5f) {
 			arrive();
 			return;
 		}
@@ -1821,14 +2115,19 @@ void Game::vehicle_drive(Vehicle &v, float dt, bool night) {
 			nx = v.x;
 			ny = v.y;
 		}
-		moved = move_to(nx, ny, step);
+		// Hull fix: progress is what it drove along its way (sliding to and fro beside another hull is not).
+		const float px0 = v.x, py0 = v.y;
+		move_to(nx, ny, step);
+		moved = (v.x - px0) * ux + (v.y - py0) * uy;
 	} else {
 		v.speed = std::max(0.0f, v.speed);
 	}
+	// Hull fix: progress is smoothed over ~0.5 s (sliding to and fro beside a hull nets nothing).
+	v.progress += (moved / std::max(dt, 1e-4f) - v.progress) * std::min(1.0f, dt / 0.5f);
 	// Held up by another vehicle: wait, then (the lower-priority one first; a vehicle blocked by a stationary
 	// one at once) re-plan around it, then back off / step aside and re-plan; after VEH_STUCK_TRIES rounds it
 	// holds (unreachable). Next to its goal, a stationary vehicle there just means "arrived".
-	if (!blk || follow || moved > 0.3f * dt) {
+	if (!blk || follow || v.progress > 0.3f) {
 		v.blocker = blk && !follow ? blk->id : 0;
 		v.block_t = std::max(0.0f, v.block_t - dt);
 		if (v.block_t <= 0.0f) {
@@ -1839,7 +2138,7 @@ void Game::vehicle_drive(Vehicle &v, float dt, bool night) {
 	v.blocker = blk->id;
 	v.block_t += dt;
 	const bool blk_still = !veh_moving(*blk);
-	if (blk_still && remain < 2.0f * blk_rr + 3.0f && v.block_t > 1.0f) {
+	if (blk_still && remain < 1.5f * blk_rr + 3.0f && v.block_t > 1.0f) {
 		arrive(); // its spot is taken: close enough
 		return;
 	}
@@ -1889,8 +2188,9 @@ void Game::vehicle_drive(Vehicle &v, float dt, bool night) {
 // VEH_LIGHT_LURE_R drift toward it.
 void Game::vehicle_contacts(Vehicle &v, float dt) {
 	const VehicleInfo &vi = vehicle_info(v.kind);
-	const float r = vi.radius;
-	const float reach = r + 0.6f;
+	// Hull fix: contact / crushing against the hull capsule (query circle: half the length + 0.6 m).
+	const HullCapsule hull = vehicle_hull(v);
+	const float reach = vehicle_bound_r(v.kind) + 0.6f;
 	const bool crush = vi.crushes && v.speed > VEH_CRUSH_SPEED;
 	float dmg = 0.0f;
 	int contacts = 0, crushed = 0;
@@ -1905,8 +2205,12 @@ void Game::vehicle_contacts(Vehicle &v, float dt) {
 		if (d2 > reach * reach) {
 			return;
 		}
-		const float d = std::sqrt(d2);
-		if (crush && d < r) { // under the hull or tracks
+		float nx = 0.0f, ny = 0.0f;
+		const float d = hull_point_clearance(hull, horde.x[i], horde.y[i], &nx, &ny); // < 0 under the hull
+		if (d > 0.6f) {
+			return;
+		}
+		if (crush && d < 0.0f) { // under the hull or tracks
 			horde.kill(j);
 			++crushed;
 			return;
@@ -1917,9 +2221,9 @@ void Game::vehicle_contacts(Vehicle &v, float dt) {
 			zombie_hold_[i] = 1;
 		}
 		horde.attacking[i] = 1;
-		horde.heading[i] = yaw_of(-dx, -dy);
-		if (d < r && d > 1e-3f) { // pushed out of the hull (not into a blocked cell)
-			const float px = clampf(v.x + dx / d * (r + 0.05f), 0.01f, mw), py = clampf(v.y + dy / d * (r + 0.05f), 0.01f, mh);
+		horde.heading[i] = yaw_of(-nx, -ny); // facing the hull
+		if (d < 0.0f) { // pushed out of the hull (not into a blocked cell)
+			const float px = clampf(horde.x[i] + nx * (0.05f - d), 0.01f, mw), py = clampf(horde.y[i] + ny * (0.05f - d), 0.01f, mh);
 			const int c = static_cast<int>(py / CELL) * terrain.w + static_cast<int>(px / CELL);
 			if (!is_blocked(c)) {
 				horde.x[i] = px;
@@ -2062,16 +2366,18 @@ void Game::vehicle_separation(float dt) {
 			if (!b.alive() || b.in_bay) {
 				continue;
 			}
-			const float dx = b.x - a.x, dy = b.y - a.y;
-			const float rr = vehicle_info(a.kind).radius + vehicle_info(b.kind).radius;
-			const float d2 = dx * dx + dy * dy;
-			if (d2 >= rr * rr) {
+			const float reach = vehicle_bound_r(a.kind) + vehicle_bound_r(b.kind);
+			if (std::fabs(b.x - a.x) >= reach || std::fabs(b.y - a.y) >= reach) {
 				continue;
 			}
-			const float d = std::sqrt(d2);
-			// Exactly on one spot: apart along the id order (deterministic).
-			const float ux = d > 1e-3f ? dx / d : 1.0f, uy = d > 1e-3f ? dy / d : 0.0f;
-			const float push = std::min((rr - d) * 0.5f, VEH_SEPARATION_RATE * dt);
+			// Hull fix: capsules; apart along the line between their closest points (crossing / exactly on
+			// one spot: along the centres, else along x, deterministic).
+			float ux = 1.0f, uy = 0.0f;
+			const float c = hull_clearance(vehicle_hull(a), vehicle_hull(b), &ux, &uy);
+			if (c >= 0.0f) {
+				continue;
+			}
+			const float push = std::min(-c * 0.5f, VEH_SEPARATION_RATE * dt);
 			// A moving vehicle is pushed half as much as a parked one (it keeps to its route).
 			const bool am = veh_moving(a), bm = veh_moving(b);
 			const float wa = am == bm ? 1.0f : (am ? 0.5f : 1.5f), wb = 2.0f - wa;

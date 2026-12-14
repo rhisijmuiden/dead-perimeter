@@ -1688,8 +1688,8 @@ fixes")
   route now takes its first sample as the reference and keeps the tries.
 - **Bay preference.** Light / medium: garage (M) bays first; hangar (L) bays only when no M bay is free and there are more
   free L bays than heavy vehicles still without one. No displacement of vehicles already in an L bay.
-- **Vehicle-vehicle avoidance** (replaces "simple separation"): hard non-overlap (a step may not bring two hulls closer
-  once they touch: radius + radius); a vehicle brakes for the nearest vehicle in its way (ahead, laterally within the hulls
+- **Vehicle-vehicle avoidance** (replaces "simple separation"; hulls are capsules since the hull fix below): hard
+  non-overlap (a step may not bring two hulls closer once they touch); a vehicle brakes for the nearest vehicle in its way (ahead, laterally within the hulls
   + `VEH_GAP` 0.3 m, look-ahead `VEH_LOOK_S` 0.6 s of driving); one driving away along the same way is followed at a
   distance (convoys, same-direction patrols); otherwise it steers past (on the side away from it, on the right when
   head-on, the other side if that is not drivable). Priority `class * 100000 - id` (heavier first, then older): the
@@ -1735,3 +1735,44 @@ fixes")
 - Performance (`core_bench 30 vehicles`, the bench now also places a vehicle gate): within the noise of the shared CPU
   next to the previous build run alternately in the same session (see the commit message); grid rebuild with both
   component sets ~1.6 ms (was ~1.3).
+
+**Hull fix (3f, C++, GPU recheck)** (tests `tests/core/test_vehicles_playtest.cpp` "hull fix" / "garage doors" / "vehicle
+gate over a normal gate"; numbers in `game.h` after `VEH_LOOK_S`)
+- **Capsule hulls.** A tank (7.4 m) and an APC met nose to nose with up to 3 m overlap for 6 s: the hull was one circle
+  of ~2 m round the centre. `VehicleInfo::radius` is gone; `length` and `beam` match the render models
+  (`dp_world_render.cpp` `VEH_LEN` / `VEH_WID`): patrol 4.6 × 2.0 m, MRAP 5.6 × 2.4, APC 6.6 × 2.8, tank 7.4 × 3.5.
+  The hull is a capsule along the hull yaw: radius `beam / 2` (1.0 / 1.2 / 1.4 / 1.75 m), segment `length - beam`
+  long (half 1.3 / 1.6 / 1.9 / 1.95 m), so it reaches nose and tail exactly; the box corners poke out at most 0.36 m.
+  `width` (gate clearance) is unchanged. Core API: `vehicle_hull(kind, x, y, yaw)` / `vehicle_hull(v)`,
+  `hull_clearance(a, b, &nx, &ny)` (air between two capsules, < 0 = overlap), `hull_point_clearance(c, x, y)`,
+  `vehicle_clearance(a, b)`, `vehicle_bound_r(kind)` (half length: broad phase).
+- **Non-overlap** uses the capsules for every pose: a step **and a turn** (the nose and tail swing) may not make two
+  hulls overlap, or overlap more than they already do. Separation, the waypoint skip under a parked vehicle, the
+  re-plan avoid cells, and the dead (contact within 0.6 m of the hull surface, crushing under it, pushed out along
+  the surface normal, facing the hull) use the capsule too.
+- **Look-ahead.** The own capsule is swept along the way it drives, in the frame moving with the other vehicle
+  (relative velocity), `VEH_STEER_LOOK_S` 2 s ahead, plus the plain sweep over `VEH_LOOK_S` + `VEH_FOLLOW_M` 1.5 m;
+  "in the way" = the sweep comes closer than `VEH_GAP` and driving on brings them closer. "The way" is towards the
+  route point `VEH_WAY_AHEAD_M` 8 m on (the next waypoint swung sideways as soon as a vehicle stepped off its line).
+  Braking stops `VEH_GAP` short within `VEH_LOOK_S` (half each when it comes towards us); one ahead the same way is
+  followed `VEH_FOLLOW_M` further back.
+- **Passing.** Head-on (it comes towards us) both steer right at once (before: only the lower-priority one, the other
+  after 0.6 s). The aim point is beside the other hull's **near end** (not its centre), out by both radii + its sideways
+  extent + gap + 0.4 m, and far enough short of it that our nose clears it; never back towards it when it is already
+  that far aside; closer than `VEH_PASS_SLIDE_M` 1.5 m it slides along the other hull. A vehicle keeps to the side it
+  chose (`Vehicle::pass_id` / `pass_side`) until the other hull is behind its own: without that, two oncoming vehicles
+  each saw the other's swerve as room and swerved back. A waypoint is also skipped once the vehicle is past it along
+  the route (after stepping aside it turned back for it). "Held up" is judged on `Vehicle::progress` (m/s along its
+  way, smoothed over 0.5 s; < 0.3 = held up), not on a single step (sliding to and fro beside a hull counted as moving).
+- Results: tank vs APC head-on on a one-cell path pass in ~21 s without stopping, at least 1.3 m apart (dt 1/30 and
+  0.1); four vehicles patrolling one road for 2 min (tank, APC, MRAP, patrol, overlapping legs) never overlap, ≥ 0.1 m;
+  eight vehicles swapping through one crossing never overlap (they may touch in the scrum in the middle) and all arrive.
+- **Vehicle gate over a normal gate.** `vehicle_gate` may now cover normal gate cells (besides wall and free cells);
+  each gate under it is removed and **refunded like a demolish** (half the gate cost, capped by storage); walls under
+  it are replaced without refund as before. Placement cost / check unchanged (full 60).
+- **Garage / hangar doors stay clear (`ERR_BLOCKS_EXIT`).** The two cells straight in front of each bay door of an
+  existing garage / hangar (`Game::bay_exit_cell`) take only roads: `can_place` of any kind whose footprint (vehicle
+  gate: its 3 cells) covers one is refused with `ERR_BLOCKS_EXIT`, wall lines over one are invalid with that reason,
+  and mine rectangles skip those cells (not counted, not laid). New reason EN + NL in `_BLOCK_STEP_3F_CORE`.
+- Performance (`core_bench 30 vehicles`, alternating 6 runs each with the previous build in the same session): mean
+  1.07 vs 1.05 ms, p95 1.44 vs 1.43 ms (noise).

@@ -364,6 +364,10 @@ constexpr float VGATE_HP_CELL = 600.0f; // per cell (one structure of 3 cells: 1
 constexpr float GATE_CLEARANCE_M = 2.0f, VGATE_CLEARANCE_M = 6.0f; // clear width of a gate / vehicle gate
 constexpr float VEH_GAP = 0.3f; // hulls keep at least this much air between them
 constexpr float VEH_LOOK_S = 0.6f; // a vehicle brakes for another one closer than its hull + this many seconds of driving
+constexpr float VEH_WAY_AHEAD_M = 8.0f; // hull fix: avoidance measures "ahead" towards the route this far on
+constexpr float VEH_PASS_SLIDE_M = 1.5f; // hull fix: closer than this, a vehicle steering past slides along the other hull
+constexpr float VEH_FOLLOW_M = 1.5f; // hull fix: one driving ahead the same way is followed this much further than VEH_GAP
+constexpr float VEH_STEER_LOOK_S = 2.0f; // hull fix: it starts steering past one this many seconds of closing speed ahead
 constexpr float VEH_BLOCK_REPLAN_S = 2.5f; // blocked by another vehicle this long: re-plan around it (its cells penalised)
 constexpr float VEH_BLOCK_BACK_S = 4.5f; // ... this long: the lower-priority one backs off / steps aside
 constexpr float VEH_BACK_TIME_S = 2.0f; // seconds a yielding vehicle backs off
@@ -668,15 +672,29 @@ struct VehicleInfo {
 	float noise_move, noise_idle;
 	float fuel_h; // litres per in-game hour while moving
 	int research; // node index
-	float radius; // metres: contact, separation, crushing
+	float length; // metres, hull length (render model): the hull capsule (non-overlap, avoidance, contact, crushing)
 	float turret_rate; // radians per second
 	float turn_rate; // hull, radians per second
 	bool crushes; // tracked / heavy (mbt, apc)
 	float width; // metres, hull width: wider than GATE_CLEARANCE_M = needs a vehicle gate (APC, tank)
+	float beam; // metres, hull width over everything (render model): the capsule diameter
 };
+// Hull fix (3f): a vehicle hull is an oriented capsule: a segment along the hull yaw, length - beam long,
+// radius beam / 2 (covers the hull from nose to tail; the corners poke out at most 0.36 m, inside VEH_GAP).
+struct HullCapsule {
+	float ax = 0.0f, ay = 0.0f, bx = 0.0f, by = 0.0f; // segment ends (metres), a = nose side
+	float r = 0.0f;
+};
+HullCapsule vehicle_hull(VehicleKind k, float x, float y, float yaw);
+// Air between two hulls (metres; < 0 = overlap). nx, ny (optional): unit direction from a towards b at the
+// closest points.
+float hull_clearance(const HullCapsule &a, const HullCapsule &b, float *nx = nullptr, float *ny = nullptr);
+// Distance from a point to the hull surface (< 0 inside); nx, ny (optional): unit direction outwards.
+float hull_point_clearance(const HullCapsule &c, float px, float py, float *nx = nullptr, float *ny = nullptr);
 // A vehicle wider than a normal gate (APC, tank): routes only through vehicle gates.
 bool veh_wide(VehicleKind k);
 const VehicleInfo &vehicle_info(VehicleKind k);
+inline float vehicle_bound_r(VehicleKind k) { return vehicle_info(k).length * 0.5f; } // circle around the centre holding the hull
 int vehicle_kind_from_id(const std::string &id); // -1 unknown
 enum class VehOrder : uint8_t { Return, Move, Patrol, Sortie, Guard, Load };
 const char *veh_order_name(VehOrder o); // "return" / "move" / "patrol" / "sortie" / "guard" / "load"
@@ -741,9 +759,17 @@ struct Vehicle {
 	float back_x = 0.0f, back_y = 0.0f; // direction it backs off in
 	int block_replans = 0;
 	int block_stage = 0; // 0 waiting, 1 re-planned around the blocker this round
+	// Hull fix: passing manoeuvre it keeps to until the other hull is behind its own (id 0 none; side +1 right
+	// of the way, -1 left). Without it two oncoming vehicles each saw the other's swerve as room and swerved
+	// back.
+	int pass_id = 0;
+	float pass_side = 0.0f;
+	float progress = 0.0f; // m/s along its way, smoothed over ~0.5 s (held up by a vehicle below 0.3)
 	float vx = 0.0f, vy = 0.0f; // m/s actually driven last substep (others read it to yield / follow)
 	bool alive() const { return state != VehState::Destroyed; }
 };
+inline HullCapsule vehicle_hull(const Vehicle &v) { return vehicle_hull(v.kind, v.x, v.y, v.yaw); }
+inline float vehicle_clearance(const Vehicle &a, const Vehicle &b) { return hull_clearance(vehicle_hull(a), vehicle_hull(b)); }
 struct VehicleOrderCheck {
 	bool ok = false;
 	std::string reason;
@@ -1105,6 +1131,9 @@ public:
 	// connects to the post or the map edge. For placement (s need not exist yet).
 	int bay_apron_cell(const Structure &s, int bay) const;
 	bool vehicle_exit_ok(const Structure &s) const;
+	// Hull fix round: one of the two cells straight in front of a garage / hangar bay door (kept clear:
+	// only roads may go there; structures are refused with ERR_BLOCKS_EXIT, mines skip it).
+	bool bay_exit_cell(int cell) const;
 	// Dev/test: a vehicle appears at (x, y) now, delivered (crew, no CP, no queue). Returns its id.
 	int debug_spawn_vehicle(VehicleKind k, float x, float y);
 	Vec2 convoy_entry() const; // map-edge point convoys start from
