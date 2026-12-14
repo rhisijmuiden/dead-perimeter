@@ -163,8 +163,15 @@ uniform float sway = 1.0;
 uniform float ground_tint = 1.0;
 uniform float kill_soft = 1.0; // also fold away on dirt patches and shore (grass)
 uniform float normal_up = 0.75;
+#ifdef FOLIAGE
+uniform sampler2D leaf_tex : filter_linear_mipmap, repeat_enable;
+#endif
 varying vec3 v_col;
 varying vec3 v_nrm;
+#ifdef FOLIAGE
+varying vec3 v_wp;
+varying vec3 v_bn;
+#endif
 
 void vertex() {
 	vec3 o = MODEL_MATRIX[3].xyz;
@@ -183,12 +190,19 @@ void vertex() {
 		v_col = vec3(0.0);
 		v_nrm = vec3(0.0, 1.0, 0.0);
 		NORMAL = v_nrm;
+#ifdef FOLIAGE
+		v_wp = o;
+		v_bn = v_nrm;
+#endif
 	} else {
 	vec3 local = (VERTEX - o) * s;
 	float h01 = UV.y;
 	float gust = textureLod(noise_tex, o.xz / 90.0 - wind_dir * TIME * 0.045, 0.0).r;
 	float wave = sin(TIME * (1.4 + wind * 1.6) + dot(o.xz, vec2(0.21, 0.17)) + UV.x * 2.5);
 	float bend = (wind * (0.15 + gust * 0.85) + wave * 0.1 * (0.35 + wind)) * sway * h01 * h01;
+#ifdef FOLIAGE
+	v_wp = o + local; // rest pose: the leaf pattern rides on the swaying bush
+#endif
 	local.xz += wind_dir * bend * max(local.y, 0.0);
 	local.y -= abs(bend) * bend * 0.25 * max(local.y, 0.0);
 	VERTEX = o + local;
@@ -198,6 +212,9 @@ void vertex() {
 		base = mix(base, base * vec3(1.15, 1.08, 0.8), h01 * h01 * 0.6); // sun-bleached tips
 	}
 	v_col = base * cloud_shade(o.xz, TIME);
+#ifdef FOLIAGE
+	v_bn = NORMAL;
+#endif
 	v_nrm = normalize(mix(NORMAL, vec3(0.0, 1.0, 0.0), normal_up));
 	NORMAL = v_nrm;
 	}
@@ -206,120 +223,128 @@ void vertex() {
 void fragment() {
 	// Same normal on both faces of a blade (cull is off; Godot would flip it on the back face
 	// and blades seen from behind would go black).
-	NORMAL = normalize((VIEW_MATRIX * vec4(v_nrm, 0.0)).xyz);
-	ALBEDO = v_col * albedo_gain;
+	vec3 n = v_nrm;
+	vec3 col = v_col * albedo_gain;
+#ifdef FOLIAGE
+	// Bushes: the trees' foliage look, cheaper (two planar noise reads): soft leaf mottling and
+	// relief faded by the pixel footprint, and a ragged leafy outline instead of a smooth ball.
+	float fp = length(fwidth(v_wp));
+	float fl = 1.0 - smoothstep(0.03, 0.1, fp);
+	vec4 lobe = texture(noise_tex, v_wp.xz * 0.5 + v_wp.y * vec2(0.3, -0.2));
+	vec4 lc = texture(leaf_tex, (v_wp.xz + v_wp.y * vec2(0.6, -0.4)) * 0.75);
+	float body = smoothstep(0.0, 0.7, lc.r);
+	col *= mix(0.84, 1.1, smoothstep(0.1, 0.9, lobe.r) * 0.55 + lc.g * 0.45) * mix(0.7, 1.05, body);
+	vec2 nb = (lobe.ba - 0.5) * 0.9 + (lc.ba - 0.5) * 2.2 * fl;
+	n = normalize(n + vec3(nb.x, 0.0, nb.y));
+	float c = abs(dot(normalize(v_bn), normalize(CAMERA_POSITION_WORLD - v_wp)));
+	if (mix(lobe.g, lc.r * 0.7 + lobe.g * 0.5, fl) < smoothstep(0.55, 1.0, sqrt(1.0 - c * c)) * 0.8) {
+		discard;
+	}
+	if (!FRONT_FACING) {
+		// Inner leaves seen through a gap (cull is off): shaded foliage, not the black back side.
+		n = normalize(CAMERA_POSITION_WORLD - v_wp);
+		col *= 0.55;
+	}
+	AO = mix(0.85, mix(0.62, 1.0, body), fl);
+	AO_LIGHT_AFFECT = 0.25;
+#endif
+	NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
+	ALBEDO = col;
 	ROUGHNESS = 0.88;
 	SPECULAR = 0.25;
 }
 )";
 
 // Trees: vertex colours (linear, with baked AO) times the instance tint (brightness and the
-// variant's hue); COLOR.a = sway weight (0 at the root). The fragment adds leaf-clump detail from a
-// triplanar noise (albedo speckle and bumped normals), light() wraps the sun round the crown, lets
-// it shine through thin foliage and keeps foliage shadows soft. Near models and far LODs share this
-// shader and crossfade per tree (dithered, staggered by a per-tree hash) around `lod_dist`.
+// variant's hue); COLOR.a = sway weight (0 at the root). Broadleaf lobes carry their unit direction
+// (UV, UV2.x; UV2.y = 1 on lobes). The fragment adds soft multi-scale leaf mottling from the
+// mipmapped noise texture (no procedural cells: those gave hard scale-like borders and aliased),
+// faded by the pixel footprint, and tears the lobe rims into ragged leafy edges with small gaps.
+// The mottling averages to 1, so the full models and the far LODs (same shader) match in tone.
+// light() wraps the light smoothly round the crown, lets it shine through thin foliage, keeps
+// foliage shadows soft and at night adds a cold moon sheen on the canopy tops.
+// Near/far LOD swap per tree around `lod_dist` without a screen-door: inside the band both are drawn,
+// the far LOD grows in inside the full crown, then the full crown sinks into it and drops out.
 const char *TREE_SHADER = R"(
 shader_type spatial;
 render_mode world_vertex_coords;
 uniform sampler2D noise_tex : filter_linear_mipmap, repeat_enable;
+uniform sampler2D leaf_tex : filter_linear_mipmap, repeat_enable;
 uniform vec2 wind_dir = vec2(1.0, 0.0);
 uniform float wind = 0.5;
 uniform float albedo_gain = 1.7;
 uniform float lod_dist = 120.0; // camera distance of the near -> far LOD swap
-uniform float lod_band = 6.0; // crossfade width per tree
+uniform float lod_band = 6.0; // swap width per tree
 uniform float lod_spread = 18.0; // per-tree offset range of the swap distance (staggers the swap)
-uniform float lod_side = 0.0; // 0 the full model (fades out), 1 the far LOD (fades in)
-uniform float leaf_detail = 1.0; // 0 trunk-like materials
+uniform float lod_side = 0.0; // 0 the full model, 1 the far LOD
+uniform float night = 0.0;
 varying vec3 v_col;
 varying vec3 v_wp;
 varying vec3 v_wn;
-varying float v_fade;
+varying vec3 v_cn; // lobe direction (world); zero off the lobes
 
 void vertex() {
 	vec3 o = MODEL_MATRIX[3].xyz;
-	float w = COLOR.a;
-	v_wp = VERTEX;
-	v_wn = NORMAL;
-	float gust = textureLod(noise_tex, o.xz / 120.0 - wind_dir * TIME * 0.03, 0.0).r;
-	float ph = TIME * (0.8 + wind * 0.9) + dot(o.xz, vec2(0.13, 0.09));
-	float bend = (wind * (0.1 + gust * 0.5) + sin(ph) * 0.05 * (0.4 + wind)) * w;
-	float flutter = sin(TIME * 3.1 + dot(VERTEX, vec3(1.7, 2.3, 1.3))) * 0.035 * w * (0.3 + wind);
-	VERTEX.xz += wind_dir * bend + vec2(flutter, -flutter * 0.7);
-	v_col = COLOR.rgb;
+	float sc = length(MODEL_MATRIX[1].xyz);
 	float hsh = fract(sin(dot(o.xz, vec2(12.9898, 78.233))) * 43758.5453);
 	float d = distance(CAMERA_POSITION_WORLD, o) + (hsh - 0.5) * lod_spread;
 	float t = clamp((d - lod_dist) / lod_band + 0.5, 0.0, 1.0);
-	v_fade = lod_side > 0.5 ? t : 1.0 - t;
-	if (v_fade <= 0.0) {
-		VERTEX = o; // fully swapped out: collapse (no raster work)
-	}
-}
-
-vec2 hash22(vec2 p) {
-	vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
-	p3 += dot(p3, p3.yzx + 33.33);
-	return fract((p3.xx + p3.yz) * p3.zy);
-}
-
-// Leaf cells (jittered-grid Voronoi): xy = pixel offset from its leaf's centre (cell units),
-// z = distance to the next leaf (0 at the border), w = per-leaf random.
-vec4 leaf_cells(vec2 p) {
-	vec2 i = floor(p), f = fract(p);
-	float d1 = 8.0, d2 = 8.0;
-	vec2 best = vec2(0.0);
-	float id = 0.0;
-	for (int y = -1; y <= 1; y++) {
-		for (int x = -1; x <= 1; x++) {
-			vec2 g = vec2(float(x), float(y));
-			vec2 h = hash22(i + g);
-			vec2 r = g + 0.1 + h * 0.8 - f;
-			float d = dot(r, r);
-			if (d < d1) {
-				d2 = d1;
-				d1 = d;
-				best = r;
-				id = h.x;
-			} else if (d < d2) {
-				d2 = d;
-			}
-		}
-	}
-	return vec4(-best, sqrt(d2) - sqrt(d1), id);
+	float k = lod_side > 0.5 ? mix(0.8, 1.0, smoothstep(0.0, 0.55, t)) : mix(1.0, 0.86, smoothstep(0.45, 1.0, t));
+	vec3 pivot = o + vec3(0.0, 4.4 * sc, 0.0);
+	vec3 v = pivot + (VERTEX - pivot) * k;
+	float w = COLOR.a;
+	// Gusts and swing are slow and small: a crown edge that moves every frame reads as flicker.
+	float gust = textureLod(noise_tex, o.xz / 120.0 - wind_dir * TIME * 0.02, 0.0).r;
+	float ph = TIME * (0.6 + wind * 0.6) + dot(o.xz, vec2(0.13, 0.09));
+	float bend = (wind * (0.15 + gust * 0.3) + sin(ph) * 0.02 * (0.4 + wind)) * w;
+	// Leaf flutter: small and slow (fast per-vertex jitter made crown edges crawl, i.e. flicker).
+	float flutter = sin(TIME * 1.6 + dot(o.xz, vec2(0.7, 0.4)) + dot(VERTEX - o, vec3(0.9, 1.3, 0.7))) * 0.005 * w * (0.3 + wind);
+	v.xz += wind_dir * bend + vec2(flutter, -flutter * 0.7);
+	bool gone = lod_side > 0.5 ? t <= 0.0 : t >= 1.0;
+	// Texture space is the rest pose: the leaf pattern rides on the swaying crown instead of swimming.
+	v_wp = VERTEX;
+	VERTEX = gone ? o : v; // swapped out: collapse (no raster work)
+	v_wn = NORMAL;
+	v_col = COLOR.rgb;
+	v_cn = mat3(MODEL_MATRIX) * vec3(UV.x, UV2.x, UV.y) * UV2.y;
 }
 
 void fragment() {
-	if (v_fade < 0.999) {
-		// Screen-door crossfade (interleaved gradient noise): the near model and the LOD trade pixels.
-		float ign = fract(52.9829189 * fract(dot(FRAGCOORD.xy, vec2(0.06711056, 0.00583715))));
-		if (ign >= v_fade) {
-			discard;
-		}
-	}
 	vec3 nw = normalize(v_wn);
 	vec3 bw = pow(abs(nw), vec3(4.0));
 	bw /= (bw.x + bw.y + bw.z);
-	// Coarse layer (~1.5 m): clumps of foliage a little lighter or darker.
-	vec3 p = v_wp * 0.33;
-	vec4 tn = texture(noise_tex, p.zy) * bw.x + texture(noise_tex, p.xz) * bw.y + texture(noise_tex, p.xy) * bw.z;
-	float clump = smoothstep(0.28, 0.72, tn.r);
-	// Leaf layer (~0.3 m): every leaf cluster a small dome with a dark crevice round it and its own
-	// shade, projected three ways. Fades out with distance (no shimmer when zoomed out).
-	float detail = leaf_detail * (1.0 - smoothstep(80.0, 150.0, length(VERTEX)));
-	vec3 dome = vec3(0.0);
-	float crev = 1.0, leaf = 0.5;
-	if (detail > 0.001) { // skipped when zoomed out
-		vec3 q = v_wp * 4.6;
-		vec4 lx = leaf_cells(q.zy), ly = leaf_cells(q.xz), lz = leaf_cells(q.xy);
-		dome = vec3(0.0, lx.y, lx.x) * bw.x + vec3(ly.x, 0.0, ly.y) * bw.y + vec3(lz.x, lz.y, 0.0) * bw.z;
-		crev = smoothstep(0.0, 0.5, lx.z * bw.x + ly.z * bw.y + lz.z * bw.z);
-		leaf = lx.w * bw.x + ly.w * bw.y + lz.w * bw.z;
+	// Metres per pixel: leaf relief fades out before it gets small enough to shimmer.
+	float fp = length(fwidth(v_wp));
+	float fl = 1.0 - smoothstep(0.03, 0.1, fp);
+	// Leaf masses (~0.6 m, value noise) and leaf clusters (soft domes, 1.7 m tile), three ways.
+	vec3 pn = v_wp * 0.2 + vec3(0.31, 0.17, 0.57);
+	vec4 lobe = texture(noise_tex, pn.zy) * bw.x + texture(noise_tex, pn.xz) * bw.y + texture(noise_tex, pn.xy) * bw.z;
+	vec3 pl = v_wp * 0.6;
+	vec4 lx = texture(leaf_tex, pl.zy), ly = texture(leaf_tex, pl.xz), lz = texture(leaf_tex, pl.xy);
+	vec4 lc = lx * bw.x + ly * bw.y + lz * bw.z;
+	float h = lc.r; // 0 in the gaps between clusters
+	float tone = smoothstep(0.1, 0.9, lobe.r) * 0.55 + lc.g * 0.45;
+	float body = smoothstep(0.0, 0.7, h);
+	vec3 col = v_col * albedo_gain * mix(0.74, 1.04, tone) * mix(0.6, 1.0, body);
+	// Cluster relief: each plane's normal map turned into world space, faded with the footprint.
+	vec2 nx = lx.ba - 0.5, ny = ly.ba - 0.5, nz = lz.ba - 0.5;
+	vec3 off = vec3(0.0, nx.y, nx.x) * bw.x + vec3(ny.x, 0.0, ny.y) * bw.y + vec3(nz.x, nz.y, 0.0) * bw.z;
+	vec2 nl = lobe.ba - 0.5;
+	nw = normalize(nw + off * 2.2 * fl + vec3(nl.x, 0.0, nl.y) * 0.45);
+	if (dot(v_cn, v_cn) > 1e-4) {
+		// Ragged lobe rims: towards a lobe's outline the gaps between leaf clusters open up (the
+		// darker clumps and core show through), so the clumps lose their polygon outline.
+		float c = abs(dot(normalize(v_cn), normalize(CAMERA_POSITION_WORLD - v_wp)));
+		float r = sqrt(1.0 - c * c); // projected distance from the lobe centre (0 centre, 1 outline)
+		float e = mix(lobe.g, h * 0.7 + lobe.g * 0.5, fl);
+		if (e < smoothstep(0.55, 1.0, r) * 0.8) {
+			discard;
+		}
+		col *= mix(1.0, 0.8, smoothstep(0.6, 1.0, r)); // rims turn into the shade of the crown
 	}
-	float k = mix(0.84, 1.1, clump) * mix(1.0, mix(0.72, 1.0, crev) * mix(0.8, 1.15, leaf), detail);
-	vec3 col = v_col * albedo_gain * mix(1.0, k, leaf_detail);
-	nw = normalize(nw + dome * 1.7 * detail + (vec3(tn.b, tn.a, tn.b) - 0.5) * 0.8 * leaf_detail);
 	NORMAL = normalize((VIEW_MATRIX * vec4(nw, 0.0)).xyz);
 	ALBEDO = col;
-	AO = mix(1.0, mix(0.75, 1.0, crev) * mix(0.8, 1.0, clump), detail);
+	AO = mix(mix(0.85, 1.0, tone), mix(0.62, 1.0, body), fl);
 	AO_LIGHT_AFFECT = 0.25;
 	ROUGHNESS = 0.9;
 	SPECULAR = 0.25;
@@ -335,16 +360,28 @@ void fragment() {
 
 void light() {
 	float ndl = dot(NORMAL, LIGHT);
-	// Wrapped diffuse: the light reaches round the crown, no hard terminator to alias against.
-	float wrap = clamp((ndl + 0.5) / 1.5, 0.0, 1.0);
+	// Smooth wrap (half-Lambert squared): light reaches round the crown, no terminator to alias.
+	float wrap = ndl * 0.5 + 0.5;
+	wrap *= wrap;
 	float att = ATTENUATION;
 	if (LIGHT_IS_DIRECTIONAL) {
-		// Foliage shadows stay soft and never black (light leaks through gaps between clumps).
-		att = mix(0.18, 1.0, att);
+		// Foliage shadows stay soft and never black (light leaks through gaps between clumps); the
+		// shallower range also keeps the soft-shadow filter's grain off the crowns.
+		att = mix(0.3, 1.0, att);
 	}
 	// Thin foliage glows when lit from behind.
 	float back = pow(clamp(dot(VIEW, -LIGHT), 0.0, 1.0), 3.0) * 0.35 + clamp(-ndl, 0.0, 1.0) * 0.12;
-	DIFFUSE_LIGHT += LIGHT_COLOR * att * (wrap + back * vec3(0.85, 1.0, 0.55)) * LIGHT_NORM;
+	vec3 l = LIGHT_COLOR * att * LIGHT_NORM;
+	DIFFUSE_LIGHT += l * (wrap + back * vec3(0.85, 1.0, 0.55));
+	if (LIGHT_IS_DIRECTIONAL && night > 0.0) {
+		// Moonlit canopy tops: a cold blue-grey sheen independent of the dark leaf albedo, so forest
+		// edges read as shapes at night; shaded and inner foliage keeps its darkness.
+		// Written through DIFFUSE_LIGHT divided by the albedo (the renderer multiplies it back), so it
+		// comes out the same in Forward+ and Compatibility (their specular paths scale differently).
+		float top = clamp(ndl, 0.0, 1.0);
+		vec3 sheen = vec3(0.72, 0.84, 1.0) * (top * top * ATTENUATION * 0.035 * night);
+		DIFFUSE_LIGHT += l * (wrap * 0.25 * night + sheen / max(ALBEDO, vec3(0.02)));
+	}
 }
 )";
 
@@ -529,6 +566,63 @@ Ref<ImageTexture> make_noise_texture() {
 	return ImageTexture::create_from_image(img);
 }
 
+// Leaf clusters (256 px tile): overlapping soft domes of two sizes (big clusters and small leaf
+// bunches), combined by max so neighbours meet in soft valleys instead of drawn borders.
+// r = height (0 in the gaps), g = tone (per-dome shade blended by height, no hard switch at the
+// valleys), b, a = normal x/z of the height. Mipmapped: far away it averages out, nothing shimmers.
+Ref<ImageTexture> make_leaf_texture() {
+	const int N = 256;
+	std::vector<float> hgt(N * N, 0.0f), tw(N * N, 0.0f), ws(N * N, 0.0f);
+	auto domes = [&](int count, float r0, float r1, uint32_t seed) {
+		for (int d = 0; d < count; ++d) {
+			const uint32_t ud = static_cast<uint32_t>(d);
+			const float cx = hash01(seed + ud * 3u) * N, cy = hash01(seed + ud * 3u + 1u) * N;
+			const float r = r0 + (r1 - r0) * hash01(seed + ud * 3u + 2u);
+			const float a = 0.65f + 0.35f * hash01(seed * 7u + ud);
+			const float tone = hash01(seed * 13u + ud);
+			const int ir = static_cast<int>(std::ceil(r));
+			for (int y = -ir; y <= ir; ++y) {
+				for (int x = -ir; x <= ir; ++x) {
+					const float dx = std::floor(cx) + static_cast<float>(x) - cx, dy = std::floor(cy) + static_cast<float>(y) - cy;
+					const float q = 1.0f - (dx * dx + dy * dy) / (r * r);
+					if (q <= 0.0f) {
+						continue;
+					}
+					const int px = ((static_cast<int>(cx) + x) % N + N) % N, py = ((static_cast<int>(cy) + y) % N + N) % N;
+					const size_t i = static_cast<size_t>(py * N + px);
+					const float h = a * std::sqrt(q);
+					hgt[i] = std::max(hgt[i], h);
+					const float w = h * h * h * h;
+					tw[i] += w * tone;
+					ws[i] += w;
+				}
+			}
+		}
+	};
+	domes(60, 16.0f, 30.0f, 101u);
+	domes(260, 6.0f, 13.0f, 977u);
+	PackedByteArray bytes;
+	bytes.resize(N * N * 4);
+	uint8_t *p = bytes.ptrw();
+	for (int y = 0; y < N; ++y) {
+		for (int x = 0; x < N; ++x) {
+			const size_t i = static_cast<size_t>(y * N + x);
+			const float dx = hgt[static_cast<size_t>(y * N + (x + 1) % N)] - hgt[static_cast<size_t>(y * N + (x + N - 1) % N)];
+			const float dy = hgt[static_cast<size_t>(((y + 1) % N) * N + x)] - hgt[static_cast<size_t>(((y + N - 1) % N) * N + x)];
+			Vector3 n(-dx * 4.0f, 1.0f, -dy * 4.0f);
+			n = n.normalized();
+			const float tone = ws[i] > 1e-6f ? tw[i] / ws[i] : 0.5f;
+			p[i * 4 + 0] = static_cast<uint8_t>(std::clamp(hgt[i], 0.0f, 1.0f) * 255.0f + 0.5f);
+			p[i * 4 + 1] = static_cast<uint8_t>(tone * 255.0f + 0.5f);
+			p[i * 4 + 2] = static_cast<uint8_t>(std::clamp(n.x * 0.5f + 0.5f, 0.0f, 1.0f) * 255.0f + 0.5f);
+			p[i * 4 + 3] = static_cast<uint8_t>(std::clamp(n.z * 0.5f + 0.5f, 0.0f, 1.0f) * 255.0f + 0.5f);
+		}
+	}
+	Ref<Image> img = Image::create_from_data(N, N, false, Image::FORMAT_RGBA8, bytes);
+	img->generate_mipmaps();
+	return ImageTexture::create_from_image(img);
+}
+
 // ---------------------------------------------------------------- meshes
 
 Color lin(uint32_t rgb, float a = 1.0f) {
@@ -544,13 +638,15 @@ Color scale_rgb(const Color &c, float k) { return Color(c.r * k, c.g * k, c.b * 
 struct MB {
 	PackedVector3Array v, n;
 	PackedColorArray c;
-	PackedVector2Array uv;
+	PackedVector2Array uv, uv2;
 	PackedInt32Array idx;
-	int add(const Vector3 &p, const Vector3 &nn, const Color &col, const Vector2 &u = Vector2()) {
+	bool has_uv2 = false;
+	int add(const Vector3 &p, const Vector3 &nn, const Color &col, const Vector2 &u = Vector2(), const Vector2 &u2 = Vector2()) {
 		v.push_back(p);
 		n.push_back(nn.normalized());
 		c.push_back(col);
 		uv.push_back(u);
+		uv2.push_back(u2);
 		return static_cast<int>(v.size()) - 1;
 	}
 	void tri(int a, int b, int d, const Vector3 &out) {
@@ -570,6 +666,9 @@ struct MB {
 		arrays[Mesh::ARRAY_NORMAL] = n;
 		arrays[Mesh::ARRAY_COLOR] = c;
 		arrays[Mesh::ARRAY_TEX_UV] = uv;
+		if (has_uv2) {
+			arrays[Mesh::ARRAY_TEX_UV2] = uv2;
+		}
 		arrays[Mesh::ARRAY_INDEX] = idx;
 		Ref<ArrayMesh> m;
 		m.instantiate();
@@ -617,9 +716,12 @@ void icosphere(int sub, std::vector<Vector3> &pts, std::vector<int> &tris) {
 
 // Lumpy blob: icosphere jittered by `lump`, scaled by `r` (x, y, z radii) at `c`. Colour from
 // `col_fn(local unit position)`; normals blend the blob normal with the direction from `crown`
-// (one soft volume instead of separate balls). alpha = sway weight from `sway_fn(y)`.
+// (one soft volume instead of separate balls). alpha = sway weight from `sway_fn(y)`. `vjit`: random
+// shade per vertex (small on foliage lobes: per-vertex blotches read as facets). `lobe`: foliage
+// lobe, writes its own unit direction to UV (x, z) and UV2 (y, 1) for the tree shader's ragged rims.
 template <typename ColFn, typename SwayFn>
-void blob(MB &mb, const Vector3 &c, const Vector3 &r, float lump, uint32_t seed, int sub, const Vector3 &crown, ColFn col_fn, SwayFn sway_fn) {
+void blob(MB &mb, const Vector3 &c, const Vector3 &r, float lump, uint32_t seed, int sub, const Vector3 &crown, ColFn col_fn, SwayFn sway_fn,
+		float vjit = 0.28f, bool lobe = false) {
 	std::vector<Vector3> pts;
 	std::vector<int> tris;
 	icosphere(sub, pts, tris);
@@ -633,9 +735,14 @@ void blob(MB &mb, const Vector3 &c, const Vector3 &r, float lump, uint32_t seed,
 			to_crown = u;
 		}
 		const Vector3 nn = (u.normalized() * 0.4f + to_crown.normalized() * 0.6f + Vector3(0, 0.2f, 0)).normalized();
-		Color col = scale_rgb(col_fn(u), 0.86f + 0.28f * hash01(seed * 389u + static_cast<uint32_t>(i) * 7u));
+		Color col = scale_rgb(col_fn(u), 1.0f + vjit * (hash01(seed * 389u + static_cast<uint32_t>(i) * 7u) - 0.5f));
 		col.a = sway_fn(p.y);
-		mb.add(p, nn, col);
+		if (lobe) {
+			mb.has_uv2 = true;
+			mb.add(p, nn, col, Vector2(u.x, u.z), Vector2(u.y, 1.0f));
+		} else {
+			mb.add(p, nn, col);
+		}
 	}
 	for (size_t i = 0; i < tris.size(); i += 3) {
 		const int a = base + tris[i], b = base + tris[i + 1], d = base + tris[i + 2];
@@ -674,6 +781,13 @@ Color pine_tip() { return lin(0x617C45); }
 Color leaf_low() { return lin(0x25331C); }
 Color leaf_mid() { return lin(0x3D542F); }
 Color leaf_top() { return lin(0x4F6636); }
+
+// Tree variant sizes (height, crown radius) and the reference the shadow proxies are built for.
+constexpr float PINE_REF_H = 6.0f, PINE_REF_R = 1.8f, BROAD_REF_H = 6.9f, BROAD_REF_R = 2.25f;
+float pine_h(int v) { return 6.0f + 0.8f * static_cast<float>(v); }
+float pine_r(int v) { return 1.8f + 0.2f * static_cast<float>(v % 2); }
+float broad_h(int v) { return 6.2f + 0.7f * static_cast<float>(v); }
+float broad_r(int v) { return 2.0f + 0.25f * static_cast<float>(v); }
 
 float sway_at(float y, float h) { return std::pow(std::clamp(y / h, 0.0f, 1.0f), 1.5f); }
 
@@ -742,8 +856,8 @@ void pine_crown(MB &mb, float h, float R, int tiers, int K, uint32_t seed, bool 
 Ref<ArrayMesh> make_pine(int variant, const Ref<Material> &mat) {
 	MB mb;
 	const uint32_t seed = 1000u + static_cast<uint32_t>(variant) * 7919u;
-	const float h = 6.0f + 0.8f * static_cast<float>(variant);
-	const float R = 1.8f + 0.2f * static_cast<float>(variant % 2);
+	const float h = pine_h(variant);
+	const float R = pine_r(variant);
 	trunk(mb, -0.3f, h * 0.7f, 0.17f, 0.06f, 6, lin(0x4A3B2C), h);
 	pine_crown(mb, h, R, 6 + (variant == 1 ? 1 : 0), 8, seed, true);
 	return mb.build(mat);
@@ -752,7 +866,7 @@ Ref<ArrayMesh> make_pine(int variant, const Ref<Material> &mat) {
 // Broadleaf crown: a dark core and many small faceted clumps on an ellipsoid shell (flatter below),
 // each with its own shade (upper and outer clumps lighter, lower and inner ones darker: vertex AO)
 // and a small hue jitter. Silhouette reads as layered foliage, not a ball.
-void broad_crown(MB &mb, const Vector3 &C, float R, int clumps, uint32_t seed, float h) {
+void broad_crown(MB &mb, const Vector3 &C, float R, int clumps, uint32_t seed, float h, float clump_scale = 1.0f) {
 	auto sway = [h](float y) { return sway_at(y, h); };
 	blob(mb, C, Vector3(R * 0.62f, R * 0.48f, R * 0.62f), 0.3f, seed, 0, C,
 			[](const Vector3 &u) { return scale_rgb(leaf_low(), 0.75f + 0.2f * (u.y * 0.5f + 0.5f)); }, sway);
@@ -765,9 +879,10 @@ void broad_crown(MB &mb, const Vector3 &C, float R, int clumps, uint32_t seed, f
 		const Vector3 dir(std::cos(az) * rxz, y, std::sin(az) * rxz);
 		const float dist = 0.6f + 0.22f * hash01(seed * 7u + uc);
 		const Vector3 cc = C + Vector3(dir.x * R, dir.y * R * 0.75f, dir.z * R) * dist;
-		const float rr = R * (0.3f + 0.13f * hash01(seed * 11u + uc));
+		const float rr = R * (0.3f + 0.13f * hash01(seed * 11u + uc)) * clump_scale;
 		const float up = std::clamp(dir.y * 0.5f + 0.5f, 0.0f, 1.0f);
-		const float shade = (0.62f + 0.36f * up) * (0.9f + 0.2f * hash01(seed * 13u + uc));
+		// Value varies more between clumps than within one (the shader adds the soft leaf mottling).
+		const float shade = (0.62f + 0.36f * up) * (0.8f + 0.4f * hash01(seed * 13u + uc));
 		const float hue = hash01(seed * 17u + uc) - 0.5f; // + yellower, - bluer
 		auto col = [&](const Vector3 &u) {
 			const float k = std::clamp(u.y * 0.5f + 0.5f, 0.0f, 1.0f);
@@ -775,7 +890,7 @@ void broad_crown(MB &mb, const Vector3 &C, float R, int clumps, uint32_t seed, f
 			c0 = Color(c0.r * (1.0f + hue * 0.25f), c0.g, c0.b * (1.0f - hue * 0.3f), 1.0f);
 			return scale_rgb(c0, shade);
 		};
-		blob(mb, cc, Vector3(rr, rr * 0.85f, rr), 0.45f, seed + uc * 31u, 0, C, col, sway);
+		blob(mb, cc, Vector3(rr, rr * 0.85f, rr), 0.5f, seed + uc * 31u, 0, C, col, sway, 0.08f, true);
 	}
 }
 
@@ -783,8 +898,8 @@ void broad_crown(MB &mb, const Vector3 &C, float R, int clumps, uint32_t seed, f
 Ref<ArrayMesh> make_broadleaf(int variant, const Ref<Material> &mat) {
 	MB mb;
 	const uint32_t seed = 5000u + static_cast<uint32_t>(variant) * 104729u;
-	const float h = 6.2f + 0.7f * static_cast<float>(variant);
-	const float R = 2.0f + 0.25f * static_cast<float>(variant);
+	const float h = broad_h(variant);
+	const float R = broad_r(variant);
 	const Color bark = lin(0x4D4235);
 	trunk(mb, -0.3f, h * 0.62f, 0.22f, 0.1f, 7, bark, h);
 	const Vector3 crown(0.0f, h * 0.66f, 0.0f);
@@ -827,17 +942,21 @@ Ref<ArrayMesh> make_pine_lod(const Ref<Material> &mat) {
 Ref<ArrayMesh> make_broad_lod(const Ref<Material> &mat) {
 	MB mb;
 	const float h = 6.9f, R = 2.25f;
-	broad_crown(mb, Vector3(0.0f, h * 0.66f, 0.0f), R, 6, 4242u, h);
+	broad_crown(mb, Vector3(0.0f, h * 0.66f, 0.0f), R, 10, 4242u, h, 1.22f); // fewer, larger clumps: same cover
 	return mb.build(mat);
 }
 
-// Shadow proxies (cast only). Kept inside the visible crowns, so a tree's own proxy never shades the
-// sunlit side of its crown (that mismatch made the jagged, dotted shadow bands on the crowns).
+// Shadow proxies (cast only). Kept well inside the visible crowns (~70 % of the crown radius at
+// every height, tip below the tree's tip), so a tree's own proxy never shades the sunlit side of its
+// crown: a proxy surface close to or outside the crown gave jagged, dotted self-shadow on the crowns
+// (the old pine proxy reached 7.9 m over 6 m pines). Built for a reference tree (pine h 6 m, R 1.8;
+// broadleaf h 6.9 m, R 2.25) and stretched per variant by the instance transform (proxy_xf).
 // Pine: two stacked cones (a tiered shadow); broadleaf: one lumpy ball and a stem.
+
 Ref<ArrayMesh> make_pine_proxy() {
 	MB mb;
 	const int n = 7;
-	const float ys[2] = { 0.9f, 3.7f }, tops[2] = { 5.4f, 7.9f }, rs[2] = { 1.45f, 0.95f };
+	const float ys[2] = { 1.0f, 3.0f }, tops[2] = { 4.3f, 5.5f }, rs[2] = { 1.4f, 0.85f };
 	for (int l = 0; l < 2; ++l) {
 		const int base = static_cast<int>(mb.v.size());
 		const int apex = mb.add(Vector3(0, tops[l], 0), Vector3(0, 1, 0), Color(1, 1, 1));
@@ -859,13 +978,14 @@ Ref<ArrayMesh> make_broad_proxy() {
 	MB mb;
 	auto col = [](const Vector3 &) { return Color(1, 1, 1); };
 	auto sway = [](float) { return 0.0f; };
-	blob(mb, Vector3(0, 4.5f, 0), Vector3(2.0f, 1.6f, 2.0f), 0.25f, 1u, 0, Vector3(0, 4.5f, 0), col, sway);
+	const float cy = BROAD_REF_H * 0.66f;
+	blob(mb, Vector3(0, cy, 0), Vector3(1.85f, 1.35f, 1.85f), 0.2f, 1u, 0, Vector3(0, cy, 0), col, sway);
 	// Thin trunk box (2 quads, crossing) so the shadow has a stem.
 	const Color w(1, 1, 1);
 	for (int k = 0; k < 2; ++k) {
 		const Vector3 sv = k ? Vector3(0.12f, 0, 0) : Vector3(0, 0, 0.12f);
 		const Vector3 nrm = k ? Vector3(0, 0, 1) : Vector3(1, 0, 0);
-		const int a = mb.add(-sv, nrm, w), b = mb.add(sv, nrm, w), c = mb.add(sv + Vector3(0, 3.6f, 0), nrm, w), d = mb.add(-sv + Vector3(0, 3.6f, 0), nrm, w);
+		const int a = mb.add(-sv, nrm, w), b = mb.add(sv, nrm, w), c = mb.add(sv + Vector3(0, cy - 0.6f, 0), nrm, w), d = mb.add(-sv + Vector3(0, cy - 0.6f, 0), nrm, w);
 		mb.tri(a, b, c, nrm);
 		mb.tri(a, c, d, nrm);
 	}
@@ -1000,6 +1120,7 @@ void DPLook::init() {
 	}
 	inited_ = true;
 	noise_tex_ = make_noise_texture();
+	leaf_tex_ = make_leaf_texture();
 	m_terrain_ = make_shader(String(TERRAIN_SHADER_HEAD) + GROUND_COMMON + TERRAIN_SHADER_BODY);
 	m_terrain_->set_shader_parameter("noise_tex", noise_tex_);
 	m_water_ = make_shader(WATER_SHADER);
@@ -1007,7 +1128,7 @@ void DPLook::init() {
 	m_water_->set_render_priority(1);
 	const String clutter = String(CLUTTER_SHADER_HEAD) + GROUND_COMMON + CLUTTER_SHADER_BODY;
 	m_grass_ = make_shader(clutter);
-	m_bush_ = make_shader(clutter);
+	m_bush_ = make_shader(String(CLUTTER_SHADER_HEAD) + "#define FOLIAGE\n" + GROUND_COMMON + CLUTTER_SHADER_BODY);
 	m_bush_->set_shader_parameter("sway", 0.25f);
 	m_bush_->set_shader_parameter("ground_tint", 0.0f);
 	m_bush_->set_shader_parameter("kill_soft", 0.0f);
@@ -1025,8 +1146,11 @@ void DPLook::init() {
 	m_grime_->set_shader_parameter("heights", flat_heights());
 	m_tree_ = make_shader(TREE_SHADER);
 	m_tree_->set_shader_parameter("noise_tex", noise_tex_);
+	m_tree_->set_shader_parameter("leaf_tex", leaf_tex_);
 	m_tree_lod_mat_ = make_shader(TREE_SHADER);
 	m_tree_lod_mat_->set_shader_parameter("noise_tex", noise_tex_);
+	m_tree_lod_mat_->set_shader_parameter("leaf_tex", leaf_tex_);
+	m_bush_->set_shader_parameter("leaf_tex", leaf_tex_);
 	m_tree_lod_mat_->set_shader_parameter("lod_side", 1.0f);
 
 	grass_mesh_ = make_tuft(m_grass_);
@@ -1395,8 +1519,16 @@ void DPLook::rebuild_trees(const dp::Game &g) {
 		xf[15] = 1.0f;
 		std::vector<float> &dst = per[ci * TREE_VARIANTS + static_cast<size_t>(variant)];
 		dst.insert(dst.end(), xf, xf + 16);
-		std::vector<float> &sd = shadow[ci * 2 + (broad ? 1 : 0)];
-		sd.insert(sd.end(), xf, xf + 12);
+		// Proxy fitted to this variant: crown radius sets the width, tree height the height.
+		{
+			const int pv = broad ? variant - PINE_VARIANTS : variant;
+			const float kr = broad ? broad_r(pv) / BROAD_REF_R : pine_r(pv) / PINE_REF_R;
+			const float kh = broad ? broad_h(pv) / BROAD_REF_H : pine_h(pv) / PINE_REF_H;
+			float pxf[12];
+			put_xf(pxf, yaw, s * kr, kh / kr, o);
+			std::vector<float> &sd = shadow[ci * 2 + (broad ? 1 : 0)];
+			sd.insert(sd.end(), pxf, pxf + 12);
+		}
 		std::vector<float> &ld = lod[ci * 2 + (broad ? 1 : 0)];
 		ld.insert(ld.end(), xf, xf + 16);
 		++tree_instances_;
@@ -1490,6 +1622,8 @@ void DPLook::update_lighting(const dp::Game &g, Environment *env, DirectionalLig
 		m_bush_->set_shader_parameter("day", daylight);
 		m_rock_->set_shader_parameter("day", daylight);
 		m_water_->set_shader_parameter("day", daylight);
+		m_tree_->set_shader_parameter("night", 1.0f - daylight);
+		m_tree_lod_mat_->set_shader_parameter("night", 1.0f - daylight);
 		if (env) {
 			const Color bg = env->get_bg_color().srgb_to_linear();
 			m_water_->set_shader_parameter("sky_col", Vector3(bg.r, bg.g, bg.b));

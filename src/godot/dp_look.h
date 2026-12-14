@@ -85,7 +85,7 @@ private:
 	std::vector<Chunk> chunks_;
 	Ref<Image> splat_img_;
 	PackedByteArray splat_bytes_;
-	Ref<ImageTexture> splat_tex_, height_tex_, noise_tex_;
+	Ref<ImageTexture> splat_tex_, height_tex_, noise_tex_, leaf_tex_;
 	Ref<ShaderMaterial> m_terrain_, m_water_, m_grass_, m_bush_, m_rock_, m_tree_, m_tree_lod_mat_, m_grime_;
 	Ref<ArrayMesh> grass_mesh_, bush_mesh_, rock_mesh_, tree_mesh_[TREE_VARIANTS], tree_proxy_[2], tree_lod_[2];
 	FogVolume *fog_ = nullptr;
