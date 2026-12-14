@@ -100,14 +100,16 @@ func refresh(contacts: Array, origin: Vector3, max_rows := MAX_ROWS) -> void:
 		var meta: Array = Catalog.CONTACT_SOURCES.get(src, ["CONTACT_SRC_RADAR", "radar"])
 		var stale := src == "last_seen"
 		var age := float(c.get("age_s", 0.0))
-		var p := Catalog.point_to_world(float(c.get("x", 0.0)), float(c.get("y", 0.0)))
+		# `pos` carries the ground height (camera jump / hover ring); x, y are core metres.
+		var p: Vector3 = c.get("pos", Catalog.point_to_world(float(c.get("x", 0.0)), float(c.get("y", 0.0))))
+		var roaming := bool(c.get("roaming", false))
 		var dist := roundi(Vector2(p.x - origin.x, p.z - origin.z).length())
 		var est := int(c.get("count_est", 0))
 		r.icon.texture = UIKit.icon_texture(meta[1])
 		r.icon.modulate = T.TEXT_MUTED if stale else T.ACCENT
 		r.count.text = tr("CONTACT_COUNT_100") if est >= 100 else tr("CONTACT_COUNT").format({"n": Settings.fmt_int(est)})
 		r.count.add_theme_color_override(&"font_color", T.TEXT_MUTED if stale else (T.DANGER if est >= 50 else T.TEXT))
-		r.src.text = tr(meta[0])
+		r.src.text = tr(meta[0]) if not roaming else "%s · %s" % [tr(meta[0]), tr("CONTACT_ROAMING")]
 		r.where.text = tr("CONTACT_WHERE").format({"m": Settings.fmt_int(dist),
 				"dir": tr("DIRS_" + Catalog.COMPASS[Catalog.compass(origin, p)])})
 		r.age.text = tr("CONTACT_AGE_S").format({"s": Settings.fmt_int(floori(age))}) if age < 60.0 \
@@ -115,7 +117,7 @@ func refresh(contacts: Array, origin: Vector3, max_rows := MAX_ROWS) -> void:
 		# Old contacts fade out over their last 10 s (30 s life, 60 s for radar).
 		var ttl := 60.0 if src == "radar" else 30.0
 		b.modulate.a = clampf((ttl - age) / 10.0, 0.45, 1.0)
-		b.tooltip_text = tr("CONTACT_ROW_TIP")
+		b.tooltip_text = tr("CONTACT_ROW_TIP") if not roaming else "%s\n%s" % [tr("CONTACT_ROW_TIP"), tr("CONTACT_ROAMING_TIP")]
 		b.set_meta("pos", p)
 		b.set_meta("radius", _ring_radius(est))
 	_more.visible = expanded and list.size() > n and _max_rows > 0
@@ -152,7 +154,7 @@ func _make_row() -> Dictionary:
 	count.custom_minimum_size = Vector2(48, 0)
 	row.add_child(count)
 	var src := UIKit.value_label("HudLabel", T.TEXT_MUTED)
-	src.custom_minimum_size = Vector2(96, 0)
+	src.custom_minimum_size = Vector2(136, 0)
 	src.clip_text = true
 	src.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	row.add_child(src)

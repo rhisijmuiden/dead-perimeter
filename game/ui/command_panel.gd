@@ -426,7 +426,13 @@ func _refresh_requisitions(s: Dictionary, cp: int, free: int) -> void:
 				why = tr("CMD_WHY_BEDS").format({"n": men, "free": Settings.fmt_int(maxi(0, free))})
 				col = T.DANGER
 			"ERR_LIMIT_REACHED":
-				why = tr("CMD_WHY_AEROSTAT_LIMIT") if id == "aerostat" else tr(reason)
+				if id == "aerostat":
+					# Present -> "you have one"; still queued or in the helicopter -> "on its way".
+					var aero: Variant = _state.get("aerostat", {})
+					var up: bool = aero is Dictionary and bool(aero.get("present", false))
+					why = tr("CMD_WHY_AEROSTAT_LIMIT" if up else "CMD_WHY_AEROSTAT_QUEUED")
+				else:
+					why = tr(reason)
 			_:
 				why = tr(reason)
 		c.why_row.visible = why != ""
@@ -751,7 +757,12 @@ func _refresh_aerostat(s: Dictionary) -> void:
 	var where: Label = _aero.where
 	match st:
 		"inflating":
-			where.text = tr("CMD_AEROSTAT_INFLATING")
+			# The core keeps "inflating" while it climbs (inflate reaches 1 first).
+			var inf := float(a.get("inflate", 0.0))
+			if inf < 1.0:
+				where.text = tr("CMD_AEROSTAT_INFLATING_P").format({"p": roundi(inf * 100.0)})
+			else:
+				where.text = tr("CMD_AEROSTAT_CLIMBING").format({"m": Settings.fmt_int(roundi(float(a.get("z", 0.0))))})
 			where.add_theme_color_override(&"font_color", T.ACCENT)
 		"moving":
 			var t: Variant = a.get("target", Vector2(pos.x, pos.z))
@@ -765,7 +776,7 @@ func _refresh_aerostat(s: Dictionary) -> void:
 			where.add_theme_color_override(&"font_color", T.TEXT_MUTED)
 	var move: Button = _aero.move
 	move.text = tr("CMD_AEROSTAT_MOVE")
-	move.disabled = st == "inflating" or not world.has_method("move_aerostat")
+	move.disabled = not world.has_method("move_aerostat")  # orders while inflating wait for the climb
 	var aiming: bool = build != null and build.tool == "aerostat_move"
 	move.set_pressed_no_signal(aiming)
 	(_aero.show as Button).text = tr("ALERT_SHOW")

@@ -272,6 +272,8 @@ private:
 		float barrel_spin = 0.0f;
 		float ciws_pitch = 0.0f;
 		int heat_state = -1;
+		// Step 3e: radar ground sweep wedge (turns with the dish, hidden when unpowered).
+		Node3D *sweep = nullptr;
 	};
 
 	struct Tracer {
@@ -431,24 +433,33 @@ private:
 	void build_troop_heli();
 	void update_troop_heli(float real_dt);
 	void snap_new_tracers();
-	// Step 3e models (dp_world_render.cpp, section "step 3e models" at the end): functional
-	// placeholders (DesignPiet polishes). Sensors, drone stations and radar towers are structure
-	// visuals; drones, mines, contacts, blasts and the aerostat are batched / single nodes.
-	MMBatch drone_body_mm_, drone_rotor_mm_, drone_shadow_mm_;
+	// Step 3e models (dp_world_render.cpp, section "step 3e models" at the end). Sensors, drone
+	// stations and radar towers are structure visuals; drones, mines, contacts, blasts and the
+	// aerostat are batched (MultiMesh) or single nodes. Per-instance data is transform + colour
+	// only (no custom data).
+	MMBatch drone_body_mm_, drone_rotor_mm_, drone_shadow_mm_, drone_ir_mm_;
 	MMBatch mines_armed_mm_, mines_spent_mm_;
-	MMBatch contacts_mm_, blast_mm_;
+	// Contacts: solid ring + expanding ping (live), dashed ring (last seen), dark badge and one
+	// glyph batch per source (radar, sensor, mine, drone).
+	static constexpr int CONTACT_GLYPHS = 4;
+	MMBatch contacts_mm_, contacts_dash_mm_, contact_badge_mm_, contact_glyph_mm_[CONTACT_GLYPHS];
+	MMBatch blast_mm_, dust_mm_;
+	OmniLight3D *blast_light_ = nullptr;
 	Node3D *aerostat_ = nullptr;
 	Node3D *aerostat_body_ = nullptr;
 	MeshInstance3D *aerostat_shadow_ = nullptr;
+	MeshInstance3D *aerostat_strobe_ = nullptr;
 	uint32_t seen_mines_ = 0xFFFFFFFFu;
 	float drone_spin_ = 0.0f;
-	Ref<StandardMaterial3D> m_ring_, m_blast_, m_shadow_;
+	Ref<StandardMaterial3D> m_ring_, m_blast_, m_shadow_, m_glyph_, m_dust_puff_;
 	void build_detect();
 	void update_detect_visuals(float real_dt);
 	void make_sensor_visual(StructVisual &v, Node3D *root, const dp::Structure &s);
 	void make_drone_station_visual(StructVisual &v, Node3D *root, const dp::Structure &s);
 	void make_radar_visual(StructVisual &v, Node3D *root, const dp::Structure &s);
 	void update_sensor_visual(StructVisual &v, const dp::Structure &s);
+	void update_radar_visual(StructVisual &v, const dp::Structure &s, bool night);
+	void update_drone_station_visual(StructVisual &v, const dp::Structure &s);
 };
 
 } // namespace godot

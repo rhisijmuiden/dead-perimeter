@@ -445,6 +445,7 @@ Dictionary DPWorld::get_cell_info(const Vector2i &cell) const {
 	d["jobs_filled"] = 0;
 	d["terrain"] = String(dp::terrain_name(game_.terrain.at(c.x, c.y)));
 	d["buildable"] = game_.cell_buildable(c);
+	d["bridge"] = game_.terrain.bridge[static_cast<size_t>(game_.cell_index(c))] != 0; // step 3e: no mines on bridges
 	const dp::Structure *s = game_.structure_at(c);
 	d["structure"] = s ? String(dp::kind_info(s->kind).name) : String();
 	d["hp"] = s ? static_cast<double>(s->hp) : 0.0;

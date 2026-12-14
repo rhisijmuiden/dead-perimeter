@@ -610,6 +610,7 @@ func _draw_preview() -> void:
 			var from := _drag_from if _drag_from.x >= 0 else _hover
 			var to := _hover if _hover.x >= 0 else from
 			var p := mine_preview(tool, from, to)
+			_draw_mine_fields()
 			_draw_mine_preview(tool, p)
 			info.merge({"valid": p.valid, "cost": p.cost, "refund": p.refund, "count": p.count,
 					"bad": (p.bad as Array).size(), "reason": p.reason, "requires": p.requires, "size": p.size,
@@ -934,6 +935,8 @@ func _cells_fill(cells: Array, col: Color, outline := true, on_deck := false) ->
 
 
 func _cells_outline(cells: Array, col: Color, on_deck := false) -> void:
+	if cells.is_empty():
+		return
 	_mesh.surface_begin(Mesh.PRIMITIVE_LINES)
 	_mesh.surface_set_color(col)
 	for c in cells:
@@ -1101,7 +1104,9 @@ func mine_preview(t: String, from: Vector2i, to: Vector2i) -> Dictionary:
 			var is_mine := str(info.get("kind", "")) == "mine"
 			match t:
 				"mines":
-					if not is_mine and bool(info.get("buildable", false)) and str(info.get("structure", "")) == "":
+					# Same cell rule as the core: buildable ground (no structure, no mine), not a bridge.
+					if not is_mine and bool(info.get("buildable", false)) and str(info.get("structure", "")) == "" \
+							and not bool(info.get("bridge", false)):
 						ok.append(c)
 					else:
 						bad.append(c)
@@ -1137,9 +1142,16 @@ func mine_preview(t: String, from: Vector2i, to: Vector2i) -> Dictionary:
 				out.reason = "ERR_NO_MATERIALS"
 		"mines_rearm":
 			out.cost = ok.size() * Catalog.MINE_COST
-			if ok.is_empty():
+			if world.has_method("can_rearm_mines"):
+				# The core has the final word (walkers within 6 m, materials).
+				var r: Dictionary = world.call("can_rearm_mines", out.from, out.to)
+				out.valid = bool(r.get("ok", false))
+				out.count = int(r.get("count", ok.size()))
+				out.cost = int(r.get("cost", out.cost))
+				out.reason = str(r.get("reason", ""))
+			elif ok.is_empty():
 				out.reason = "ERR_NO_SPENT_MINES"
-			elif int(out.cost) > mats:
+			if out.reason == "" and int(out.cost) > mats:
 				out.reason = "ERR_NO_MATERIALS"
 		"mines_clear":
 			out.refund = armed * Catalog.MINE_COST / 2
@@ -1148,6 +1160,34 @@ func mine_preview(t: String, from: Vector2i, to: Vector2i) -> Dictionary:
 	if out.reason != "":
 		out.valid = false
 	return out
+
+
+# Existing minefields while a mine tool is on (the soil patches in the world are deliberately
+# subtle): armed cells get a small Sodium diamond, spent ones a muted cross. Cell lists are cached
+# per get_mines_version().
+var _mines_seen := -1
+var _mines_armed: Array = []
+var _mines_spent: Array = []
+
+
+func _draw_mine_fields() -> void:
+	if world == null or not world.has_method("get_mines"):
+		return
+	var ver: int = world.call("get_mines_version")
+	if ver != _mines_seen:
+		_mines_seen = ver
+		_mines_armed.clear()
+		_mines_spent.clear()
+		var w: int = (world.call("get_map_size") as Vector2i).x
+		for v in world.call("get_mines"):
+			var idx: int = v >> 2
+			var c := Vector2i(idx % w, idx / w)
+			if (v & 3) == 1:
+				_mines_armed.append(c)
+			else:
+				_mines_spent.append(c)
+	_mine_dots(_mines_armed, Color(T.ACCENT, 0.85))
+	_cross_marks(_mines_spent, Color(T.TEXT_MUTED, 0.8))
 
 
 ## Mine-preview green: Drab lifted so it still reads as green over sunlit grass.
@@ -1239,7 +1279,7 @@ func _apply_mines(from: Vector2i, to: Vector2i) -> void:
 			if n > 0:
 				action_result.emit({"ok": true, "key": "TOAST_MINES_REARMED", "n": n, "cost": n * Catalog.MINE_COST})
 			else:
-				action_result.emit({"ok": false, "key": "ERR_DEAD_NEARBY"})
+				action_result.emit({"ok": false, "key": "ERR_NO_SPENT_MINES"})
 		"mines_clear":
 			var r: Variant = world.call("clear_mines", a, b) if world.has_method("clear_mines") else null
 			var cleared: int = int(r) if r is int else (p.ok as Array).size()
@@ -1270,27 +1310,44 @@ func _hover_point() -> Vector3:
 	return world.call("cell_to_world", _hover) if _hover.x >= 0 else Vector3.ZERO
 
 
-## Why sending the drone to `cell` would fail ("" = fine) and the facts for the tip. The core
-## answers with a bare bool (reasons ERR_NO_DRONE / ERR_OUT_OF_RANGE / ERR_NOT_CHARGED), so the
-## same rules are checked here first for the preview: charge ≥ 30 %, there and back on what is left.
+## Core metres (x, y) -> a point on the ground (terrain height of that cell), for rings and lines.
+func ground_point(x: float, y: float) -> Vector3:
+	var p := Catalog.point_to_world(x, y)
+	if world and world.has_method("world_to_cell"):
+		var c: Vector2i = world.call("world_to_cell", p)
+		if c.x >= 0:
+			p.y = (world.call("cell_to_world", c) as Vector3).y
+	return p
+
+
+## Why sending the drone to `cell` would fail ("" = fine) and the facts for the tip. The core's
+## can_drone_investigate() decides (ERR_NO_DRONE / ERR_OUT_OF_RANGE / ERR_NOT_CHARGED); the local
+## rules below are only the fallback for an older core. Distance and time are from where the
+## drone is now (an airborne drone can be re-tasked).
 func drone_target_preview(cell: Vector2i) -> Dictionary:
 	var d := drone_for(drone_station)
 	var home: Vector3 = (world.call("cell_to_world", drone_station) as Vector3) + Vector3(1, 0, 1)
 	var p := _hover_point()
-	var dist := Vector2(p.x - home.x, p.z - home.z).length()
+	var from := home
+	var st := str(d.get("state", "docked"))
+	if st in ["outbound", "on_station", "returning"]:
+		from = ground_point(float(d.get("x", home.x)), float(d.get("y", home.z)))
+	var dist := Vector2(p.x - from.x, p.z - from.z).length()
 	var bat := float(d.get("battery", 0.0))
-	var reach := bat * Catalog.DRONE_ENDURANCE_S * Catalog.DRONE_SPEED_MS * 0.5
 	var why := ""
-	if d.is_empty():
-		why = "ERR_NO_DRONE"
-	elif cell.x < 0:
+	if cell.x < 0:
 		why = "ERR_OFF_MAP"
+	elif world.has_method("can_drone_investigate"):
+		var r: Dictionary = world.call("can_drone_investigate", drone_station, p.x, p.z)
+		why = "" if bool(r.get("ok", false)) else str(r.get("reason", "ERR_DRONE_REFUSED"))
+	elif d.is_empty():
+		why = "ERR_NO_DRONE"
 	elif bat < Catalog.DRONE_MIN_BATTERY:
 		why = "ERR_NOT_CHARGED"
-	elif dist > reach:
+	elif dist > bat * Catalog.DRONE_ENDURANCE_S * Catalog.DRONE_SPEED_MS * 0.5:
 		why = "ERR_OUT_OF_RANGE"
 	return {"valid": why == "", "reason": why, "cost": 0, "count": 1, "distance": dist,
-		"eta": dist / Catalog.DRONE_SPEED_MS, "battery": bat, "home": home, "point": p}
+		"eta": dist / Catalog.DRONE_SPEED_MS, "battery": bat, "home": from, "point": p}
 
 
 func _draw_drone_target(dp: Dictionary) -> void:
@@ -1324,14 +1381,13 @@ func aerostat_state() -> Dictionary:
 
 func aerostat_preview(cell: Vector2i) -> Dictionary:
 	var a := aerostat_state()
-	var from := Vector3(float(a.get("x", 0.0)), 0.0, float(a.get("y", 0.0)))
+	var from := ground_point(float(a.get("x", 0.0)), float(a.get("y", 0.0)))
 	var p := _hover_point()
 	var dist := Vector2(p.x - from.x, p.z - from.z).length()
 	var why := ""
+	# The core takes an order while it inflates or climbs too: it drifts there once aloft.
 	if not bool(a.get("present", false)):
 		why = "ERR_NO_AEROSTAT"
-	elif str(a.get("state", "")) == "inflating":
-		why = "ERR_AEROSTAT_INFLATING"
 	elif cell.x < 0:
 		why = "ERR_OFF_MAP"
 	var night := bool(world.call("get_state").get("is_night", false))
@@ -1357,7 +1413,8 @@ func _move_aerostat() -> void:
 		return
 	var p: Vector3 = ap.point
 	if world.has_method("move_aerostat") and world.call("move_aerostat", p.x, p.z):
-		action_result.emit({"ok": true, "key": "TOAST_AEROSTAT_MOVING", "eta": float(ap.eta)})
+		var later := str(aerostat_state().get("state", "")) == "inflating"
+		action_result.emit({"ok": true, "key": "TOAST_AEROSTAT_LATER" if later else "TOAST_AEROSTAT_MOVING", "eta": float(ap.eta)})
 		set_tool("")
 	else:
 		action_result.emit({"ok": false, "key": "ERR_AEROSTAT_REFUSED"})
@@ -1366,15 +1423,17 @@ func _move_aerostat() -> void:
 ## Selected drone station: the drone (ring + its 35 m view while flying) and a dashed line to
 ## its target.
 func _draw_drone(d: Dictionary, home: Vector3) -> void:
-	var p := Catalog.point_to_world(float(d.get("x", home.x)), float(d.get("y", home.z)))
+	var p := ground_point(float(d.get("x", home.x)), float(d.get("y", home.z)))
 	var st := str(d.get("state", "docked"))
 	if st in ["outbound", "on_station", "returning"]:
 		_band_ring(p, Catalog.DRONE_VISION_M, Color(T.ACCENT, 0.9), 0.4)
 		_disc(p, Catalog.DRONE_VISION_M, Color(T.ACCENT, 0.07))
 		_ring(p, 1.0, T.ACCENT, 16)
 		var t: Vector2 = d.get("target", Vector2(p.x, p.z))
-		var tp := Catalog.point_to_world(t.x, t.y) if st != "returning" else home
+		var tp := ground_point(t.x, t.y) if st != "returning" else home
 		_dashed(p, tp, Color(T.ACCENT, 0.9))
+		if st != "returning":
+			_ring(tp, 1.2, Color(T.ACCENT, 0.9), 16)
 
 
 ## Ring as a flat band (a 1 px line strip disappears on sunlit grass at the default zoom).

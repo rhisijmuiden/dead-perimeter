@@ -46,6 +46,14 @@ func _ready() -> void:
 	auto.focus_mode = Control.FOCUS_NONE
 	auto.toggled.connect(_on_auto)
 	drone.add_child(auto)
+	# Sub-option of auto-investigate (core: set_drone_auto_radar, off by default).
+	var auto_radar := CheckButton.new()
+	auto_radar.text = "SEL_DRONE_AUTO_RADAR"
+	auto_radar.tooltip_text = "SEL_DRONE_AUTO_RADAR_TIP"
+	auto_radar.focus_mode = Control.FOCUS_NONE
+	auto_radar.add_theme_color_override(&"font_color", T.TEXT_MUTED)
+	auto_radar.toggled.connect(_on_auto_radar)
+	drone.add_child(UIKit.margin(auto_radar, 16, 0, 0, 0))
 	var btns := UIKit.hbox(8)
 	var send := UIKit.button("", "ButtonPrimary", "drone")
 	send.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
@@ -80,7 +88,7 @@ func _ready() -> void:
 	sensor.add_child(_fact_row("sensor_range", "radar", "SEL_SENSOR_RANGE"))
 	add_child(sensor)
 
-	_rows.merge({"drone": drone, "bar": bar, "auto": auto, "send": send, "recall": recall, "dnote": dnote,
+	_rows.merge({"drone": drone, "bar": bar, "auto": auto, "auto_radar": auto_radar, "send": send, "recall": recall, "dnote": dnote,
 			"radar": radar, "sensor": sensor})
 
 
@@ -138,11 +146,17 @@ func _refresh_drone(info: Dictionary, status: Label) -> void:
 	var auto: CheckButton = _rows.auto
 	auto.set_pressed_no_signal(bool(_drone.get("auto", true)))
 	auto.disabled = not has or not world.has_method("set_drone_auto")
+	var ar: CheckButton = _rows.auto_radar
+	ar.set_pressed_no_signal(bool(_drone.get("auto_radar", false)))
+	ar.visible = world.has_method("set_drone_auto_radar")
+	ar.disabled = not has or not auto.button_pressed
 	var send: Button = _rows.send
 	var aiming: bool = build != null and build.tool == "drone_target" and build.drone_station == _station
 	send.text = tr("SEL_DRONE_SEND")
 	send.set_pressed_no_signal(aiming)
-	send.disabled = not has or bat < Catalog.DRONE_MIN_BATTERY or not world.has_method("drone_investigate")
+	# The core refuses only a drone on the pad below 30 %; an airborne drone can be re-tasked.
+	var low := bat < Catalog.DRONE_MIN_BATTERY and not flying
+	send.disabled = not has or low or not world.has_method("drone_investigate")
 	var recall: Button = _rows.recall
 	recall.text = tr("SEL_DRONE_RECALL")
 	recall.disabled = not (st in ["outbound", "on_station"]) or not world.has_method("drone_recall")
@@ -151,7 +165,7 @@ func _refresh_drone(info: Dictionary, status: Label) -> void:
 	if aiming:
 		note.text = tr("SEL_DRONE_HINT_AIM")
 		ncol = T.ACCENT
-	elif has and bat < Catalog.DRONE_MIN_BATTERY:
+	elif has and low:
 		note.text = tr("SEL_DRONE_NEEDS_CHARGE").format({"p": roundi(bat * 100.0)})
 		ncol = T.DANGER
 	elif flying:
@@ -178,14 +192,16 @@ func _refresh_radar(info: Dictionary, status: Label) -> void:
 	if r > Catalog.RADAR_RANGE_M + 1.0:
 		rv.text = tr("SEL_RADAR_RANGE_UP").format({"n": Settings.fmt_int(roundi(r))})
 	var centre: Vector3 = build.footprint_centre(info) if build else Vector3.ZERO
+	# Radar contacts within its range (the core counts them in contacts_in_range).
 	var n := 0
 	var walkers := 0
 	if world.has_method("get_contacts"):
 		for c in world.call("get_contacts"):
 			var p := Catalog.point_to_world(float(c.get("x", 0.0)), float(c.get("y", 0.0)))
-			if str(c.get("source", "")) != "last_seen" and Vector2(p.x - centre.x, p.z - centre.z).length() <= r:
+			if str(c.get("source", "")) == "radar" and Vector2(p.x - centre.x, p.z - centre.z).length() <= r:
 				n += 1
 				walkers += int(c.get("count_est", 0))
+	n = int(info.get("contacts_in_range", n))
 	var iv: Label = _rows.in_range
 	iv.text = tr("SEL_RADAR_CONTACTS_VALUE").format({"n": Settings.fmt_int(n), "w": Settings.fmt_int(walkers)}) if n > 0 \
 			else tr("SEL_RADAR_CONTACTS_NONE")
@@ -226,6 +242,11 @@ func _on_auto(on: bool) -> void:
 		world.call("set_drone_auto", _station, on)
 		if hud:
 			hud.show_toast(tr("TOAST_DRONE_AUTO_ON" if on else "TOAST_DRONE_AUTO_OFF"))
+
+
+func _on_auto_radar(on: bool) -> void:
+	if world and world.has_method("set_drone_auto_radar"):
+		world.call("set_drone_auto_radar", _station, on)
 
 
 func _on_send() -> void:
