@@ -1736,6 +1736,9 @@ func vehicle_at(screen: Vector2) -> int:
 	for v in vehicles:
 		if str(v.get("state", "")) == "destroyed":
 			continue
+		# Parked inside its bay: a click there picks the garage / hangar (its panel lists the bays).
+		if bool(v.get("in_bay", false)) and str(v.get("state", "")) == "parked":
+			continue
 		var p := vehicle_pos(v) + Vector3(0, 1.2, 0)
 		if cam.is_position_behind(p):
 			continue

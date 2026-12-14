@@ -106,7 +106,16 @@ func refresh(kind: String, cell: Vector2i, info: Dictionary) -> bool:
 	var bays: Array = []
 	if info.has("bays"):
 		for e in info.bays:
-			bays.append({"vid": int(e.get("vehicle", -1)), "repair": float(e.get("repair", -1.0))})
+			# Core: `vehicle` = parked inside (-1 none); `vehicle_id` = assigned to the bay, also
+			# while it is out (0 = free bay).
+			var inside := int(e.get("vehicle", -1))
+			var owner := int(e.get("vehicle_id", 0))
+			if inside >= 0:
+				bays.append({"vid": inside, "repair": float(e.get("repair", -1.0))})
+			elif owner > 0:
+				bays.append({"vid": owner, "repair": -1.0, "out": true})
+			else:
+				bays.append({"vid": -1, "repair": -1.0})
 	else:
 		for v in list:
 			if str(v.get("state", "")) != "parked":
@@ -136,7 +145,9 @@ func refresh(kind: String, cell: Vector2i, info: Dictionary) -> bool:
 			r.sub.text = tr("SEL_BAY_FITS_M" if meta[1] == "M" else "SEL_BAY_FITS_L")
 			sb.border_color = T.LINE
 			continue
-		in_bay[r.vid] = true
+		var out := bool(e.get("out", false))
+		if not out:
+			in_bay[r.vid] = true
 		(r.icon as TextureRect).texture = UIKit.icon_texture(Catalog.vehicle_icon(str(v.get("kind", ""))))
 		r.name.text = Catalog.vehicle_name(v)
 		r.name.add_theme_color_override(&"font_color", T.TEXT)
@@ -144,15 +155,19 @@ func refresh(kind: String, cell: Vector2i, info: Dictionary) -> bool:
 		r.bar.value = cond
 		r.bar.theme_type_variation = "BarOk" if cond >= 0.999 else "BarAccent"
 		r.pct.text = "%d%%" % roundi(cond * 100.0)
-		if cond >= 0.999:
+		if out:
+			r.sub.text = tr("SEL_BAY_OUT")
+			r.sub.add_theme_color_override(&"font_color", T.TEXT_MUTED)
+			sb.border_color = T.LINE
+		elif cond >= 0.999:
 			r.sub.text = tr("SEL_BAY_READY")
 			r.sub.add_theme_color_override(&"font_color", T.OK)
 			sb.border_color = T.OK
 		else:
+			# Core 3f: bay repair runs with or without power (power only counts in the demand).
 			var mins := ceili((1.0 - cond) / REPAIR_PER_MIN)
-			var powered := bool(info.get("powered", true))
-			r.sub.text = tr("SEL_BAY_REPAIRING").format({"m": Settings.fmt_int(mins)}) if powered else tr("SEL_BAY_NO_POWER")
-			r.sub.add_theme_color_override(&"font_color", T.ACCENT if powered else T.DANGER)
+			r.sub.text = tr("SEL_BAY_REPAIRING").format({"m": Settings.fmt_int(mins)})
+			r.sub.add_theme_color_override(&"font_color", T.ACCENT)
 			sb.border_color = T.ACCENT
 	# Apron: parked vehicles next to the building that did not get a bay.
 	var apron := PackedStringArray()

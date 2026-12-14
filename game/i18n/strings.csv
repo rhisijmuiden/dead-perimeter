@@ -1032,8 +1032,11 @@ ALERT_VEH_LOST_TITLE,{name} destroyed,{name} vernietigd
 ALERT_VEH_LOST_BODY,The crew of {n} did not make it.,De {n} bemanningsleden hebben het niet overleefd.
 ALERT_VEH_LOST_BODY_NOCREW,The wreck burns for a minute.,Het wrak brandt nog een minuut.
 ALERT_SORTIE_DONE_TITLE,{name}: sortie finished,{name}: uitval klaar
-ALERT_SORTIE_DONE_BODY,All quiet. It drives back to its bay.,Alles stil. Het rijdt terug naar zijn plek.
+ALERT_SORTIE_DONE_BODY,All quiet. Back in its bay and ready.,Alles stil. Weer terug op zijn plek en klaar.
 ALERT_VEH_NO_FUEL_TITLE,{name} is out of fuel,{name} heeft geen brandstof
 ALERT_VEH_NO_FUEL_BODY,"Stalled {m} m {dir} of the base. Get fuel, or order it back (30 % speed).","Staat stil {m} m {dir} van de basis. Haal brandstof of stuur het terug (30 % snelheid)."
 NOISE_SRC_VEHICLES,Vehicles,Voertuigen
 NOISE_SRC_TANK_GUN,Tank gun,Tankkanon
+VEH_ENGINE_OFF,engine off,motor uit
+VEH_ENGINE_OFF_TIP,"Silent watch: the engine is off while it holds with no target. No engine noise and no idle fuel; it starts again on the next order or when walkers come in range.","Stille wacht: de motor staat uit zolang het voertuig zonder doel stilstaat. Geen motorgeluid en geen stationair brandstofverbruik; hij start weer bij het volgende bevel of als er lopers binnen bereik komen."
+SEL_BAY_OUT,Out on duty · the bay stays reserved.,Op pad · de plek blijft gereserveerd.

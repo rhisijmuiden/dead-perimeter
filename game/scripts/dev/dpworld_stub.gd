@@ -3298,7 +3298,9 @@ func get_vehicles() -> Array:
 		var e := {"id": v.id, "kind": v.kind, "name": v.name, "x": v.pos.x, "y": v.pos.z, "pos": v.pos, "yaw": v.yaw,
 			"hp": v.hp, "hp_max": v.hp_max, "order": v.order, "order_points": pts, "state": v.state, "speed": v.speed,
 			"lights": v.lights, "crew": PackedStringArray(v.crew), "squad_aboard": v.squad_aboard, "turret_yaw": v.yaw,
-			"turret_pitch": 0.0, "firing": v.firing, "ammo_ok": ammo_ok, "fuel_ok": fuel_ok}
+			"turret_pitch": 0.0, "firing": v.firing, "ammo_ok": ammo_ok, "fuel_ok": fuel_ok,
+			# Core 3f review: engine off in a bay, parked home or on silent watch (holding, no target).
+			"engine": str(v.state) in ["driving", "engaging", "loading", "inbound"]}
 		if str(v.state) == "inbound":
 			e.eta_s = _eta(v)
 		out.append(e)
@@ -3332,8 +3334,10 @@ func check_vehicle_order(id: int, order: String, a: Vector2, b: Vector2) -> Dict
 	elif order in ["move", "patrol", "sortie", "guard"]:
 		for p in ([a, b] if order == "patrol" else [a]):
 			var c := world_to_cell(Vector3(p.x, 0, p.y))
-			if c.x < 0 or _terrain(c) == "water" or str(_structures.get(_occ.get(c, c), {}).get("kind", "")) not in ["", "gate"]:
+			if c.x < 0 or str(_structures.get(_occ.get(c, c), {}).get("kind", "")) not in ["", "gate"]:
 				out.reason = "ERR_UNREACHABLE"
+			elif _terrain(c) == "water":
+				out.reason = "ERR_NO_ROUTE" # core 3f review: no drivable route (water, walls, slopes, mines)
 		var route := PackedVector2Array([Vector2(v.pos.x, v.pos.z), a])
 		if order == "patrol":
 			route.append(b)

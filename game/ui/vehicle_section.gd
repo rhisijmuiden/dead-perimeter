@@ -557,6 +557,13 @@ func _update_row(v: Dictionary, selected: bool) -> void:
 	r.name.text = Catalog.vehicle_name(v)
 	var st := str(v.get("state", "parked"))
 	r.state.text = tr(Catalog.VEHICLE_STATES.get(st, "VSTATE_PARKED"))
+	# Silent watch (core 3f review): holding out in the field with the engine off.
+	var silent := v.has("engine") and not bool(v.get("engine", true)) and not bool(v.get("in_bay", false)) \
+			and st == "parked" and str(v.get("order", "")) != "return"
+	if silent:
+		r.state.text += " · " + tr("VEH_ENGINE_OFF")
+	(r.state as Control).tooltip_text = tr("VEH_ENGINE_OFF_TIP") if silent else ""
+	(r.state as Control).mouse_filter = Control.MOUSE_FILTER_PASS if silent else Control.MOUSE_FILTER_IGNORE
 	var scol := T.TEXT_MUTED
 	match st:
 		"driving": scol = T.INFO
@@ -692,43 +699,45 @@ func _build_orders() -> Control:
 	head.add_child(close)
 	v.add_child(head)
 	var btns := {}
-	var row1 := UIKit.hbox(6)
+	# Three per row: four per row clipped the Dutch labels ("Patrouille", "Bewaken", "Lichten aan").
+	var grid := GridContainer.new()
+	grid.columns = 3
+	grid.add_theme_constant_override(&"h_separation", 6)
+	grid.add_theme_constant_override(&"v_separation", 6)
 	for t in Catalog.VEHICLE_TOOLS:
 		var b := _order_button(Catalog.KINDS[t][1], true)
 		b.pressed.connect(func() -> void:
 			if build and build.selected_vehicle >= 0:
 				build.start_vehicle_tool(t, build.selected_vehicle))
-		row1.add_child(b)
+		grid.add_child(b)
 		btns[t] = b
-	v.add_child(row1)
-	var row2 := UIKit.hbox(6)
 	var ret := _order_button("return", false)
 	ret.pressed.connect(func() -> void:
 		if build:
 			var p0: Vector3 = build.vehicle_pos(build.vehicle(build.selected_vehicle))
 			build.order_vehicle_to("return", p0, p0))
-	row2.add_child(ret)
+	grid.add_child(ret)
 	btns["return"] = ret
 	var lights := _order_button("lights", true)
 	lights.pressed.connect(func() -> void:
 		if build and build.selected_vehicle >= 0:
 			_set_lights(build.selected_vehicle, lights.button_pressed))
-	row2.add_child(lights)
+	grid.add_child(lights)
 	btns["lights"] = lights
 	var load := _order_button("load", true)
 	load.pressed.connect(func() -> void:
 		_picker_open = load.button_pressed
 		_picker_sig = ""
 		_refresh_orders())
-	row2.add_child(load)
+	grid.add_child(load)
 	btns["load"] = load
 	var unload := _order_button("unload", false)
 	unload.pressed.connect(func() -> void:
 		if build:
 			build.order_apc("unload"))
-	row2.add_child(unload)
+	grid.add_child(unload)
 	btns["unload"] = unload
-	v.add_child(row2)
+	v.add_child(grid)
 	var picker := UIKit.vbox(4)
 	picker.visible = false
 	v.add_child(picker)
@@ -748,6 +757,9 @@ func _order_button(icon_name: String, toggle: bool) -> Button:
 	b.toggle_mode = toggle
 	b.focus_mode = Control.FOCUS_ALL
 	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	# Clip as a last resort so a long label can never widen the panel.
+	b.clip_text = true
+	b.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	b.custom_minimum_size = Vector2(0, 36)
 	b.alignment = HORIZONTAL_ALIGNMENT_CENTER
 	return b
