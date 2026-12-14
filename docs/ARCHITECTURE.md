@@ -1436,3 +1436,131 @@ Numbers live in `src/core/game.h` (step 3e block); everything else is in `src/co
   also seen in the plain 5000-walker scenario (0.79 ms mean, max ~4-5 ms); not detection.
 - `get_cell_info` also returns `bridge: bool` (DesignPiet, 3e): the minefield preview skips bridge cells, matching
   `place_mines`.
+
+## Step 3f contract: vehicles outside the fort and roads
+
+Binding for slice 3f (GDD §5.1 "Tanks and heavy vehicles work outside the fort", "Light tactical vehicle", "Roads and
+paths"; §7, §7.5; ground-vehicle ideas in PR #6 `docs/units/vehicles.md`, core set only). Core mechanics first: exhaust
+smoke, tracks in the mud, wrecks burning and muzzle blast art come in 3g. Numbers in `src/core/game.h`, tunable.
+
+### Roads and paths (player-laid)
+
+- `place_road(from: Vector2i, to: Vector2i, kind) -> int` along the snapped line (same snapping as walls); returns
+  cells laid. `can_place_road(from, to, kind) -> {ok, count, cost, reason}` for the preview. `remove_road(from, to)`.
+  - `"path"` (gravel): 1 material per cell, vehicle speed ×1.3, no research.
+  - `"road"` (asphalt): 3 materials per cell, vehicle speed ×1.7, research `paved_roads`. Upgrading a path cell to a
+    road costs the difference.
+- Only on grass/sand/forest (forest is cleared, like building); not on water (bridges are terrain), not on structures.
+  Existing map roads count as `"road"`. A **gate cell counts as road** for vehicles. Survivors and soldiers may walk
+  roads (no speed change for people in 3f). The dead ignore roads. Structures cannot be placed on road cells
+  (`ERR_ROAD`), except gates and walls drawn across a road (the road cell under them is kept).
+- `get_cell_info` adds `road: "" | "path" | "road"`. Renderer reads a road-kind byte grid + version counter.
+
+### Vehicle buildings
+
+| kind | size | cost | HP | power | bays | unlock |
+|---|---|---|---|---|---|---|
+| `garage` | 3×4 | 120 | 300 | 1 kW | 2 × M (fits light/medium) | research `motor_pool` |
+| `heavy_hangar` | 4×5 | 260 | 600 | 2 kW | 2 × L (fits all incl. tank) | research `heavy_armour` |
+
+- A vehicle **parks in a free bay** of a fitting building when its order is `return` (or after delivery). In a bay it
+  is repaired (2 % condition per in-game minute, 1 material per 5 %) and does not idle-burn fuel. No free bay: it
+  parks on the apron in front and loses condition slowly (−1 % per in-game hour).
+- Buildings must touch a road/path cell or a gate path (vehicles need a way out): `ERR_NO_ROAD_ACCESS` otherwise
+  (checked loosely: any road/path/gate cell within 2 cells of the door side).
+
+### Vehicles (requisitioned from High Command)
+
+| id | name (generic) | class | CP | crew (beds) | HP | armour | speed off-road / road (m/s) | weapon | noise moving / idle | fuel moving / h | unlock |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| `patrol_4x4` | Light tactical vehicle | light | 90 | 2 | 400 | 0.2 | 7 / 13 | .50 cal HMG (range 70 m, 1 shot / 0.12 s, hit 35 %, dmg 120) | 25 / 8 | 2 | research `motor_pool` |
+| `mrap` | MRAP with weapon station | medium | 160 | 3 | 900 | 0.5 | 5 / 11 | remote .50 cal (as above, hit 45 %) | 30 / 10 | 4 | `motor_pool` |
+| `apc` | Wheeled APC (8×8) | medium | 220 | 3 (+ carries 1 squad) | 1300 | 0.6 | 5 / 12 | 30 mm autocannon (range 90 m, 1 shot / 0.4 s, splash 2.5 m, dmg 200) | 35 / 12 | 4 | `motor_pool` |
+| `mbt` | Main battle tank | heavy | 400 | 4 | 4000 | 0.9 | 4 / 8 | 120 mm gun (range 150 m, reload 6 s, HE splash 7 m, dmg 400 centre → 100 edge, min range 15 m) + coax MG (range 60 m, 1 shot / 0.1 s, hit 35 %, dmg 100) | 55 / 18 | 12 | `heavy_armour` (needs a `heavy_hangar`) |
+
+- `get_requisitions` gets these ids. Reasons: `ERR_NO_CP`, `ERR_NOT_RESEARCHED`, `ERR_NO_BEDS` (crew are soldiers
+  for housing/rations), `ERR_NO_GATE` (no gate in the outer wall and the base is walled: vehicles cannot get in),
+  `ERR_NO_BAY_TYPE` (tank without a heavy hangar).
+- **Delivery by road convoy:** the vehicle appears at the map edge cell nearest the base on an existing road (fallback:
+  nearest edge cell), drives to the base (honouring gates), and parks. ETA shown; `requisition_inbound(id, eta_s)`
+  (estimate) and `vehicle_arrived(vehicle_id)`. Queue shared with the troop helicopter queue (max 4), but convoys
+  run in parallel with flights.
+- **Armour:** damage taken × (1 − armour). The dead hit vehicles they touch: 3 HP/s each. Crowds only cost HP (no crew
+  losses while the vehicle survives). A vehicle at 0 HP is **destroyed**: crew lost (`vehicle_lost(id, name)`),
+  wreck stays 60 s (fire in 3g), noise 40 burst.
+- **Crushing:** `mbt` and `apc` kill walkers they drive over (cell contact while moving > 1 m/s), costing 0.2 % HP per
+  kill (gore). Light/medium wheeled vehicles push through slowly instead (speed ×0.4 in a crowd).
+- **Fuel and ammo** come from the global pools while the vehicle operates (no field tanks in 3f). Out of fuel: vehicles
+  stop where they are (`OutOfFuel` alert already exists) except `return`, which limps at 30 % speed. Out of ammo:
+  they stop firing.
+- **Headlights:** per-vehicle `set_vehicle_lights(id, on)`. Default **off** (blackout drive): at night off-road speed
+  ×0.7, no light. On: full speed, a bright light attractor (the dead react to light, §4.1) and vision +20 m ahead.
+- **Vision (fog of war):** 40 m (day) / 25 m (night, 45 m with lights). Weapons only fire at seen targets — vehicles
+  see what they shoot.
+- **Line of sight:** vehicles on the ground cannot fire through solid wall cells (same DDA rule as ground soldiers).
+
+### Orders and movement
+
+- `order_vehicle(id, order, a: Vector2, b: Vector2) -> bool`, `check_vehicle_order(...) -> {ok, reason}`:
+  - `"move"`: drive to `a` and hold there (engaging in range).
+  - `"patrol"`: loop a ↔ b along the best route.
+  - `"sortie"`: drive to `a`, engage until no walker within 60 m for 20 s (or ammo/fuel below 10 %), then return.
+  - `"guard"`: hold around `a` (radius 15 m), turn to face threats.
+  - `"return"`: back to its bay (default after arrival and after a sortie).
+  - `"load"` / `"unload"` for `apc` with a squad id in `b.x`: the squad walks to the APC, boards (soldiers hidden,
+    protected), and unloads at the current spot. Squad orders still work after unloading.
+  Reasons: `ERR_UNREACHABLE`, `ERR_NO_FUEL`, `ERR_NOT_APC`, `ERR_SQUAD_FAR` (> 60 m), `ERR_FULL`.
+- **Routing:** grid A* on the 2 m cell grid (8-neighbour), cost per cell = 1 / speed factor (road 1.7, path 1.3,
+  grass 1, sand 0.9, forest 0.5 unless cleared, steep slope > 25° impassable, water impassable except bridges,
+  houses/structures impassable except own gates which open as the vehicle passes (`gate_auto`) and the vehicle's own
+  building door). Cached per order; re-planned when structures change. Vehicles avoid armed mine cells (own
+  minefields). Vehicles steer around each other (simple separation) and never enter wall cells.
+- Vehicles drive on the ground (no wall walkways) and are always outside buildings except their bay.
+- `get_vehicles() -> Array` of `{id, kind, name ("Patrol 1"), x, y, pos: Vector3, yaw, hp, hp_max, order, order_points,
+  state ("parked"|"driving"|"engaging"|"loading"|"destroyed"|"inbound"), speed, lights, crew: [names], squad_aboard,
+  turret_yaw, turret_pitch, firing, ammo_ok, fuel_ok}`.
+
+### Research nodes added (branch "vehicles" or under construction/defence; UI decides the column)
+
+| id | branch | RP | hours | requires | unlocks |
+|---|---|---|---|---|---|
+| `motor_pool` | construction | 30 | 3 | — | `garage`, `patrol_4x4`, `mrap`, `apc` |
+| `paved_roads` | construction | 20 | 2 | `motor_pool` | `"road"` kind |
+| `heavy_armour` | defence | 80 | 5 | `motor_pool` + `wall_t4` | `heavy_hangar`, `mbt` |
+
+### `get_state()` additions
+
+```
+vehicles: int, vehicles_out: int (outside the walls), convoy_queue: PackedStringArray, road_cells: int
+```
+`noise_sources` can contain `"vehicles"` and `"tank_gun"`. New signals: `vehicle_arrived(id)`, `vehicle_lost(id, name)`,
+`vehicle_order_done(id, order)` (sortie returned, move reached).
+
+### Rendering (C++)
+
+- Roads: gravel paths (light brown-grey, slight edge softening) and asphalt roads (dark grey, faded centre dashes on
+  straight runs), drawn as a ground decal layer on top of terrain, conforming to slopes; existing map roads keep their
+  look. Batched per chunk, rebuilt on road version change.
+- Garage: concrete/steel shed with 2 roll-up doors (open when a vehicle drives in/out), floodlight off at night unless
+  a vehicle moves. Heavy hangar: bigger arched steel hangar with 2 doors.
+- Vehicles (low-poly, olive drab with subtle wear and mud, no markings): light tactical 4×4 with roof ring .50 cal and
+  gunner; MRAP (tall V-hull, remote weapon station); 8×8 APC (long hull, 8 wheels, small turret with 30 mm); MBT (hull,
+  tracks, turret with long gun, coax). Wheels spin / tracks scroll with speed; turret yaw/pitch follow the target; muzzle
+  flash + tracers (reuse batched tracer system), tank gun flash + brief dust ring + shell impact flash (pooled; full
+  explosion art in 3g); headlights as two cone lights only when `lights` (limit: max 8 vehicle lights). Body tilts on
+  slopes (sample terrain at the four corners). Destroyed: blackened wreck mesh for 60 s.
+- Selected vehicle: order route as a dashed line on the ground, patrol endpoints, guard circle.
+
+### UI (DesignPiet)
+
+- Build bar: Roads category (Path, Road [locked → research], Remove), drag like walls with green/red preview and cost;
+  Garage and Heavy hangar in the Logistics/Defence category.
+- Command panel: vehicle requisition cards (cost, crew/beds, bay requirement, reasons), convoy queue with ETA, and a
+  **vehicle list** (name, kind icon, HP bar, order, state, lights toggle, fuel/ammo warnings). APC row shows the squad
+  aboard.
+- Vehicle orders: select a vehicle (list or click in the world; box select not needed), tools Move (click), Patrol
+  (click two points), Sortie (click), Guard (click), Return, Lights on/off; APC: Load squad (pick from list) / Unload.
+  Route preview from `check_vehicle_order`. Right-click on the ground with a vehicle selected = Move (quality of life).
+- Garage/hangar selection panel: bays with the parked vehicle and its repair progress.
+- Alerts: vehicle arrived, vehicle lost, sortie finished, vehicle out of fuel.
+- All text EN + NL.
