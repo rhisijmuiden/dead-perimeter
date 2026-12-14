@@ -877,3 +877,150 @@ TEST_CASE("defence: barracks destroyed at night with soldiers in bed loses them"
 	CHECK(count(g.events, GameEvent::SoldierLost) == 4);
 	CHECK(g.squad(id) == nullptr);
 }
+
+// ---------------------------------------------------------------- DevPiet review (3d)
+
+namespace {
+
+// Runs until the upgrade queue is empty (crew upgrades by day); false when it never empties.
+bool finish_upgrades(Game &g) {
+	for (int i = 0; i < 60 && g.upgrading() > 0; ++i) {
+		run(g, 10.0f);
+	}
+	return g.upgrading() == 0;
+}
+
+} // namespace
+
+TEST_CASE("patrol: a wall upgrade that takes the walkway away re-spreads the squad (back to return)") {
+	Game g;
+	const CellPos cp = setup(g);
+	g.complete_research_now("wall_t5");
+	const CellPos a{ cp.x - 3, cp.y - 8 }, b{ cp.x + 3, cp.y - 8 };
+	REQUIRE(g.build_wall_line(a, b, 4) == 7);
+	const int id = g.debug_spawn_squad(SquadKind::Rifle, (cp.x + 0.5f) * CELL, (cp.y + 5.5f) * CELL);
+	REQUIRE(g.order_squad(id, "man_wall", a, b));
+	run(g, 30.0f);
+	for (const Soldier &so : g.squad(id)->soldiers) {
+		REQUIRE(so.on_cell >= 0);
+	}
+	// Tier 4 -> 5 (gappy steel, no walkway): finished in place (walls_tier_version only).
+	REQUIRE(g.upgrade_walls(a, b, 5) == 7);
+	REQUIRE(finish_upgrades(g));
+	REQUIRE(at(g, a).tier == 5);
+	run(g, 0.5f);
+	CHECK(g.squad(id)->order == SquadOrder::Return);
+	CHECK(g.squad(id)->soldiers.size() == 4); // stepped down, nobody lost
+	for (const Soldier &so : g.squad(id)->soldiers) {
+		CHECK(so.on_cell < 0);
+	}
+}
+
+TEST_CASE("patrol: a wall upgrade that adds walkway cells to the line spreads the squad over them") {
+	Game g;
+	const CellPos cp = setup(g);
+	g.complete_research_now("wall_t4");
+	const CellPos a{ cp.x - 6, cp.y - 8 }, m{ cp.x - 4, cp.y - 8 }, m1{ cp.x - 3, cp.y - 8 }, b{ cp.x + 6, cp.y - 8 };
+	REQUIRE(g.build_wall_line(a, m, 4) == 3);
+	REQUIRE(g.build_wall_line(m1, b, 1) == 10);
+	const int id = g.debug_spawn_squad(SquadKind::Rifle, (cp.x + 0.5f) * CELL, (cp.y + 5.5f) * CELL);
+	REQUIRE(g.order_squad(id, "man_wall", a, b));
+	run(g, 1.0f);
+	REQUIRE(g.squad(id)->walk_cells.size() == 3);
+	REQUIRE(g.upgrade_walls(m1, b, 4) == 10);
+	REQUIRE(finish_upgrades(g));
+	run(g, 0.5f);
+	const Squad *q = g.squad(id);
+	CHECK(q->order == SquadOrder::ManWall);
+	CHECK(q->walk_cells.size() == 13);
+	CHECK(q->soldiers[3].hi == 12); // the last soldier's stretch ends on the new far end
+}
+
+TEST_CASE("line of sight: follows a wall tier upgrade in place (cached grid)") {
+	Game g;
+	const CellPos cp = setup(g);
+	g.complete_research_now("wall_t5");
+	const CellPos w{ cp.x + 10, cp.y - 10 };
+	const Vec2 p0 = cell_center(w.x - 5, w.y), p1 = cell_center(w.x + 5, w.y);
+	REQUIRE(g.build_wall_line(w, w, 4) == 1);
+	CHECK_FALSE(g.line_of_sight(p0.x, p0.y, p1.x, p1.y));
+	REQUIRE(g.upgrade_walls(w, w, 5) == 1);
+	REQUIRE(finish_upgrades(g));
+	bool see = false;
+	CHECK(g.line_of_sight(p0.x, p0.y, p1.x, p1.y, &see));
+	CHECK(see);
+	// Diagonal neighbours: the side cell the ray crosses between them still counts.
+	const CellPos s{ w.x, w.y + 3 };
+	REQUIRE(g.build_wall_line({ s.x + 1, s.y }, { s.x + 1, s.y }, 4) == 1);
+	const float ax = static_cast<float>(s.x) * CELL + 1.9f, ay = static_cast<float>(s.y) * CELL + 0.5f;
+	const float bx = static_cast<float>(s.x + 1) * CELL + 0.1f, by = static_cast<float>(s.y + 1) * CELL + 1.0f;
+	CHECK_FALSE(g.line_of_sight(ax, ay, bx, by));
+	CHECK(g.line_of_sight(ax, ay, bx, ay)); // into the wall cell itself: end cells never block
+}
+
+TEST_CASE("patrol: an MG put on (or demolished from) a manned wall cell keeps the soldier on it") {
+	Game g;
+	const CellPos cp = setup(g);
+	g.complete_research_now("wall_t7");
+	g.complete_research_now("ciws");
+	const CellPos a{ cp.x - 3, cp.y - 8 }, b{ cp.x + 3, cp.y - 8 };
+	REQUIRE(g.build_wall_line(a, b, 4) == 7);
+	const int id = g.debug_spawn_squad(SquadKind::Rifle, (cp.x + 0.5f) * CELL, (cp.y + 5.5f) * CELL);
+	REQUIRE(g.order_squad(id, "man_wall", a, b));
+	run(g, 30.0f);
+	// Freeze the patrol: everyone pauses on a cell centre.
+	for (int i = 0; i < 300; ++i) {
+		run(g, 1.0f / 30.0f);
+		bool all = true;
+		for (const Soldier &so : g.squad(id)->soldiers) {
+			const Vec2 c = cell_center(so.on_cell % g.terrain.w, so.on_cell / g.terrain.w);
+			all = all && so.on_cell >= 0 && so.pause > 0.5f && so.x == c.x && so.y == c.y;
+		}
+		if (all) {
+			break;
+		}
+	}
+	const int cell = g.squad(id)->soldiers[0].on_cell;
+	REQUIRE(cell >= 0);
+	const CellPos c{ cell % g.terrain.w, cell / g.terrain.w };
+	REQUIRE(g.place("mg_nest", c, 0));
+	CHECK(g.squad(id)->soldiers[0].on_cell == cell);
+	run(g, 0.2f);
+	CHECK(g.squad(id)->soldiers[0].on_cell == cell);
+	CHECK(g.squad(id)->order == SquadOrder::ManWall);
+	// Demolished: the tier 4 wall comes back under them, still a walkway.
+	REQUIRE(g.demolish(c));
+	CHECK(g.squad(id)->soldiers[0].on_cell == cell);
+	// A CIWS is no walkway: they step down (not lost).
+	REQUIRE(g.upgrade_walls(a, b, 6) == 7);
+	REQUIRE(finish_upgrades(g));
+	const int cell2 = g.squad(id)->soldiers[0].on_cell;
+	REQUIRE(cell2 >= 0);
+	REQUIRE(g.place("ciws", { cell2 % g.terrain.w, cell2 / g.terrain.w }, 0));
+	CHECK(g.squad(id)->soldiers[0].on_cell < 0);
+	CHECK(g.squad(id)->soldiers.size() == 4);
+}
+
+TEST_CASE("rifles: an idle soldier looks for targets every 0.5-0.65 s and engages a newcomer in time") {
+	Game g;
+	const CellPos cp = setup(g);
+	const int id = g.debug_spawn_squad(SquadKind::Rifle, (cp.x + 0.5f) * CELL, (cp.y + 10.5f) * CELL);
+	REQUIRE(g.order_squad(id, "guard", { cp.x, cp.y + 10 }, { 0, 0 }));
+	for (Soldier &so : g.squad_mut(id)->soldiers) {
+		so.x = so.tx = so.gx;
+		so.y = so.ty = so.gy;
+	}
+	run(g, 2.0f); // at their spots, nothing to shoot
+	const int z = spawn_frozen(g, (cp.x + 0.5f) * CELL, (cp.y + 20.5f) * CELL, 1e9f);
+	int frames = 0;
+	bool all = false;
+	for (; frames < 30 && !all; ++frames) {
+		run(g, 1.0f / 30.0f, false);
+		all = true;
+		for (const Soldier &so : g.squad(id)->soldiers) {
+			all = all && so.target == z;
+		}
+	}
+	CHECK(all);
+	CHECK(frames <= 20); // within 0.65 s
+}

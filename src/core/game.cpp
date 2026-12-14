@@ -647,9 +647,13 @@ bool Game::place(const std::string &kind_name, CellPos cell, int rotation) {
 	materials -= kind_info(k).cost;
 	float wall_hp = -1.0f, wall_max = 0.0f;
 	int wall_tier = 1;
+	std::vector<std::pair<size_t, size_t>> on_cell; // step 3d: soldiers on that wall cell
 	if (k == Kind::Gate || k == Kind::MgNest || k == Kind::Ciws) {
 		const int32_t wi = struct_at[static_cast<size_t>(cell_index(cell))];
 		if (wi >= 0) {
+			if (k != Kind::Gate) {
+				on_cell = soldiers_on_cell(cell_index(cell));
+			}
 			// Gate replaces the wall; an MG tower absorbs it (wall-mounted MG). A queued upgrade of that
 			// wall is refunded by remove_structure.
 			const Structure &w = structures[static_cast<size_t>(wi)];
@@ -669,6 +673,7 @@ bool Game::place(const std::string &kind_name, CellPos cell, int rotation) {
 		if (k == Kind::Ciws) {
 			ciws_setup(s); // 240 degrees centred outward
 		}
+		soldiers_back_on_cell(cell_index(cell), on_cell); // an MG deck is still a walkway
 	}
 	if (k == Kind::Gate) {
 		// Gate runs along the wall: look at neighbouring wall cells.
@@ -705,12 +710,14 @@ bool Game::demolish(CellPos cell) {
 	const bool restore_wall = wall_mount(*s);
 	const int restore_tier = std::max(1, std::min(WALL_TIERS, s->tier));
 	const CellPos origin = s->cell(); // any footprint cell demolishes the whole structure
+	const std::vector<std::pair<size_t, size_t>> on_cell = restore_wall ? soldiers_on_cell(cell_index(origin)) : std::vector<std::pair<size_t, size_t>>();
 	remove_structure(struct_at[static_cast<size_t>(cell_index(cell))], false);
 	if (restore_wall) {
 		// The wall under a wall-mounted MG stays (new, full HP, same tier).
 		Structure &w = structures[static_cast<size_t>(add_structure(Kind::Wall, origin, 0))];
 		w.tier = restore_tier;
 		w.max_hp = w.hp = WALL_TIER_HP[restore_tier];
+		soldiers_back_on_cell(cell_index(origin), on_cell); // step 3d: still on a walkway tier
 	}
 	add_materials_capped(refund); // after the removal: a demolished warehouse lowers the cap first
 	ensure_jobs();

@@ -1062,8 +1062,11 @@ Numbers live in `src/core/game.h` (step 3d block); requisitions, squads, automat
     `[k·m/n, (k+1)·m/n − 1]` (clipped to one run; more soldiers than cells share cells). A soldier walks on the
     friendly field to the foot of its first cell, climbs straight onto it and then patrols its stretch cell by cell at
     0.6 × walking pace, pausing 2.5 s at each end and standing still while it has a target. On a wall it **only
-    stands on walkway cells** of its stretch. When the section changes (cells destroyed, demolished, rebuilt) the
-    squad re-spreads; with no walkway left it gets `return`. Soldiers on a demolished cell step down (not lost).
+    stands on walkway cells** of its stretch. When the section changes (cells destroyed, demolished, rebuilt, or a
+    wall tier upgrade that adds or takes away a walkway, e.g. 3 → 4 or 4 → 5) the squad re-spreads; with no walkway
+    left it gets `return`. Soldiers on a demolished cell step down (not lost). Re-mounting a manned cell in place
+    keeps them on it while it stays a walkway: an MG tower put on the wall cell, or a wall-mounted MG demolished back
+    to a tier 4/6/7 wall (a CIWS on the cell, a gate or a low wall: they step down).
   - `guard`: spots spread about 2 cells round `from`, each the nearest walkable cell within 4 cells.
   - `return`: by day soldiers wait in front (south side) of their bed building, at night they sleep in it (hidden,
     safe from bites). In reserve and while walking to a post soldiers do not fire.
@@ -1071,9 +1074,14 @@ Numbers live in `src/core/game.h` (step 3d block); requisitions, squads, automat
   block) over solid cells: walls of tier 4/6/7, **all gates (open or closed)** and wall mounts on a solid tier; a tier 5
   cell on the way costs 25 % (`× 0.75`). On a walkway / MG deck: no LOS check, range × 1.15, +10 points. Hit chance
   = base + 5 points per experience level (+10 on the wall), then × 0.75 through tier 5. Every shot uses 1 round
-  and draws a tracer. Targets are searched every 0.5–0.65 s per soldier (staggered), through the horde spatial hash
-  when it is valid and above `Horde::QUERY_MIN_ALIVE` (like the MGs; a linear scan below that); snipers prefer walkers
-  that are attacking (a structure or a soldier), then the nearest. Moving soldiers do not fire.
+  and draws a tracer. Targets are searched every 0.5–0.65 s per soldier (staggered), also while it has none (an empty
+  search is not repeated every substep, so a walker coming into range is picked up within 0.65 s); a target that
+  dies, leaves the range or goes behind a solid wall is replaced in the next substep. The search uses the horde
+  spatial hash when it is valid and its query is cheaper than a scan of all slots, otherwise a linear scan (same
+  answer either way); snipers prefer walkers that are attacking (a structure or a soldier), then the nearest. From
+  the ground candidates are tried best first, so only the walkers ahead of the first one in sight cost a ray; the
+  ray runs over a per-cell line-of-sight grid rebuilt when `structures_version` or `walls_tier_version` moves.
+  Hit chance is clamped to 0..1. Moving soldiers do not fire.
   `noise_sources` contains **`"rifles"`** (4 per firing rifleman, 1 per sniper, × the decaying firing activity).
   Kills count for `zombies_killed`, points (0.2) and the squad.
 - **Experience:** levels from `kills` or `nights` (dawns lived through) with the contract thresholds; a promotion
@@ -1098,8 +1106,10 @@ Numbers live in `src/core/game.h` (step 3d block); requisitions, squads, automat
   command post centre to the cell** (rotation ignored). `get_mg_arc(cell)` also answers for a CIWS; **new
   `get_ciws_arc_preview(cell) -> {origin, yaw_center, half_arc, range}`** for the placement ghost.
   Power: 8 kW constantly (radar) except in `hold` (0); unpowered it does not fire and spins down. Targeting every
-  0.5 s: the grid cell with the most walkers in range and arc (ties: the nearest), target = the nearest walker in it;
-  when the target dies mid-burst it switches to the nearest walker within 3 m of it. Spin rises 1/s while it has a
+  0.5 s (also when the last search found nothing; a target that dies or leaves the arc is replaced in the next
+  substep): the grid cell with the most walkers in range and arc (ties: the nearest), target = the nearest walker in
+  it; when the target dies mid-burst it switches to the nearest walker within 3 m of it (also without a valid hash),
+  else it picks a new group in the next substep. Spin rises 1/s while it has a
   target (falls 0.5/s otherwise); it fires only at spin 1 and within 4° (slews 180°/s). Heat +1/8 per second of
   fire, at 1 it overheats and does not fire for 5 s (heat back to 0); not firing it cools 1/5 per second. 1 round
   per shot, tracer every 5th round. `noise_sources` contains **`"ciws"`** (45 × firing activity). `get_cell_info`:
@@ -1128,3 +1138,8 @@ Numbers live in `src/core/game.h` (step 3d block); requisitions, squads, automat
   `ciws_barrel_height(on_wall, tier)` (dp_world.h) is used by tracers and arcs. DesignPiet replaces these functions.
 - **Bench (`core_bench`, 60 s):** 6 rifle squads manning a tier 7 ring + 4 powered wall CIWS vs 3,000 walkers topped
   up every step: mean 0.56 ms, p95 0.73 ms per 1/30 s step (the plain 2,000 / 5,000 walker sieges: 0.25 / 0.68 ms).
+  After the DevPiet review (`core_bench 60 defence` runs only these): the same scenario 0.58 / 0.75 ms (unchanged;
+  soldiers on the wall always have targets), and the big one, **8 squads (6 on the wall + 2 guarding on the ground
+  inside the ring, line of sight through tier 7) + 6 CIWS vs 5,000 walkers: 1.80 → 1.18 ms mean, p95 2.3 → 1.75 ms**
+  (plain 5,000 siege on the same machine: 1.03 ms). The gain is the idle-search throttle (ground guards behind a wall
+  and CIWS with nothing in arc searched every substep), best-first line-of-sight candidates and the LOS grid.

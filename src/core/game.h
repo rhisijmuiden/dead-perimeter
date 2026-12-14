@@ -395,6 +395,7 @@ struct Squad {
 	std::vector<int32_t> walk_cells; // man_wall: walkway cells of the line now (map indices, runs in line order)
 	std::vector<int32_t> walk_run; // run id per walk_cells entry (adjacent cells share a run)
 	uint32_t layout_ver = ~0u; // structures_version the walkway layout was made for
+	uint32_t layout_tier_ver = ~0u; // walls_tier_version too (an upgrade can add or take a walkway)
 	int experience = 0; // 0 Green, 1 Regular, 2 Veteran, 3 Elite
 	int kills = 0;
 	int nights = 0;
@@ -847,11 +848,22 @@ private:
 	void soldier_target(Soldier &so, const Squad &q, float range, bool elevated);
 	void soldier_bites(float dt);
 	void soldiers_lost_with(int idx, bool destroyed);
+	// Soldiers standing on a wall cell that is re-mounted in place (MG/CIWS put on it, a wall mount
+	// demolished back to its wall): (squad slot, soldier slot) before, back on the cell after when it
+	// is still a walkway.
+	std::vector<std::pair<size_t, size_t>> soldiers_on_cell(int cell) const;
+	void soldiers_back_on_cell(int cell, const std::vector<std::pair<size_t, size_t>> &who);
 	void lose_soldier(Squad &q, size_t k);
 	void defence_dawn();
 	void update_ciws(Structure &s, int idx, float dt);
 	bool turret_mode_allows(Structure &s, float range, float dt);
 	void ciws_setup(Structure &s);
+	// True when a hash query of this radius is cheaper than a linear scan over all slots (both give
+	// the same answer; the hash only while it is valid).
+	bool horde_query_cheaper(float radius) const;
+	// Line of sight grid: per map cell 0 open, 1 solid, 2 tier 5 (see-through, -25 %); rebuilt
+	// lazily when structures_version or walls_tier_version moved.
+	const uint8_t *los_grid() const;
 	void walk_agent(PathAgent &a, float speed, float dt, float &d);
 	void add_kills(int n);
 	// Noise per source kind (0 = silent); noise_sources() lists the non-zero ones.
@@ -1020,6 +1032,14 @@ private:
 	int squad_numbers_[2] = { 0, 0 };
 	std::vector<uint8_t> zombie_hold_; // walkers biting a soldier (they stand still next substep)
 	std::vector<int32_t> query_scratch_;
+	struct LosCandidate {
+		float d2;
+		int32_t j;
+		bool att;
+	};
+	std::vector<LosCandidate> los_cands_; // soldier_target scratch (ground soldiers)
+	mutable std::vector<uint8_t> los_grid_;
+	mutable uint32_t los_ver_ = ~0u, los_tier_ver_ = ~0u;
 	std::vector<int> bed_room_; // assign_jobs scratch: beds left per structure
 };
 std::string person_name(Rng &rng);

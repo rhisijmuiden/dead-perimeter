@@ -514,8 +514,10 @@ void bench_hq(float seconds) {
 // BENCH_DEFENCE_BEGIN (step 3d)
 // 6 rifle squads manning a tier 7 wall ring (26x26) and 4 CIWS on the wall (one per side, powered by
 // two generators over a pole cross) against 3,000 walkers topped up every step; walls are "repaired"
-// like bench_steps so the siege lasts the whole run.
-void bench_defence(float seconds) {
+// like bench_steps so the siege lasts the whole run. The big variant: 5,000 walkers, 6 CIWS (a third
+// generator) and 8 squads (the 6 on the wall plus 2 rifle squads guarding inside the ring on the
+// ground, so their line of sight runs through the tier 7 wall).
+void bench_defence(float seconds, int n = 3000, int n_squads = 6, int n_ciws = 4) {
 	Game g;
 	g.new_game(42);
 	const CellPos cp = g.command_post_cell();
@@ -538,6 +540,9 @@ void bench_defence(float seconds) {
 	};
 	put("generator", cp.x + 3, cp.y + 3);
 	put("generator", cp.x - 2, cp.y + 3);
+	if (n_ciws > 4) {
+		put("generator", cp.x + 3, cp.y - 4);
+	}
 	put("pole", cp.x, cp.y - 2); // links the north arm (the arms are 14 m apart diagonally)
 	for (int d : { 5, 10 }) {
 		put("pole", cp.x + d, cp.y);
@@ -549,6 +554,12 @@ void bench_defence(float seconds) {
 	put("ciws", x1, cp.y);
 	put("ciws", cp.x, y0);
 	put("ciws", cp.x, y1);
+	if (n_ciws > 4) {
+		put("pole", cp.x - 10, cp.y - 5);
+		put("pole", cp.x + 10, cp.y + 5);
+		put("ciws", x0, cp.y - 6);
+		put("ciws", x1, cp.y + 6);
+	}
 	g.ammo = 100000000;
 	g.fuel = 100000.0f;
 	// Six squads: north and south sides in halves, east and west whole.
@@ -561,6 +572,12 @@ void bench_defence(float seconds) {
 		const float k = 3.0f * CELL / std::max(1.0f, std::sqrt((in.x - c.x) * (in.x - c.x) + (in.y - c.y) * (in.y - c.y)));
 		const int id = g.debug_spawn_squad(SquadKind::Rifle, c.x + (in.x - c.x) * k, c.y + (in.y - c.y) * k);
 		ordered += g.order_squad(id, "man_wall", from[i], to[i]) ? 1 : 0;
+	}
+	for (int i = 6; i < n_squads; ++i) { // guards on the ground inside the ring
+		const CellPos at{ i % 2 ? cp.x - 7 : cp.x + 7, cp.y + (i % 2 ? 6 : -6) };
+		const Vec2 c = cell_center(at.x, at.y);
+		const int id = g.debug_spawn_squad(SquadKind::Rifle, c.x, c.y);
+		ordered += g.order_squad(id, "guard", at, at) ? 1 : 0;
 	}
 	for (int s = 0; s < 30 * 40; ++s) { // by day: everyone climbs onto the wall
 		g.step(1.0f / 30.0f);
@@ -575,7 +592,6 @@ void bench_defence(float seconds) {
 	g.skip_to_night();
 	g.step(1.0f / 30.0f);
 	g.events.clear();
-	const int n = 3000;
 	Rng rng(3003u);
 	spawn_ring(g, rng, std::max(0, n - g.horde.alive_count));
 	const int steps = static_cast<int>(seconds * 30.0f);
@@ -598,17 +614,17 @@ void bench_defence(float seconds) {
 	for (double t : times) {
 		sum += t;
 	}
-	std::printf("defence 6 squads + 4 CIWS %4d : mean %7.3f  p95 %7.3f  max %7.3f ms | kills %d, rounds %d, soldiers %d "
-				"(%d on the wall at dusk, %d/6 ordered), structures placed %d/%d\n",
-			n, sum / static_cast<double>(std::max<size_t>(1, times.size())), percentile(times, 0.95), percentile(times, 1.0),
-			g.zombies_killed - kills0, ammo0 - g.ammo, g.soldier_count(), on_wall, ordered, placed, wanted);
+	std::printf("defence %d squads + %d CIWS %4d : mean %7.3f  p95 %7.3f  max %7.3f ms | kills %d, rounds %d, soldiers %d "
+				"(%d on the wall at dusk, %d/%d ordered), structures placed %d/%d\n",
+			n_squads, n_ciws, n, sum / static_cast<double>(std::max<size_t>(1, times.size())), percentile(times, 0.95), percentile(times, 1.0),
+			g.zombies_killed - kills0, ammo0 - g.ammo, g.soldier_count(), on_wall, ordered, n_squads, placed, wanted);
 	(void)shots;
 	int powered = 0, overheated = 0;
 	for (const Structure &st : g.structures) {
 		powered += st.kind == Kind::Ciws && st.powered ? 1 : 0;
 		overheated += st.kind == Kind::Ciws && st.ciws.overheated ? 1 : 0;
 	}
-	std::printf("  (CIWS powered %d/4, overheated at the end %d)\n", powered, overheated);
+	std::printf("  (CIWS powered %d/%d, overheated at the end %d)\n", powered, n_ciws, overheated);
 }
 // BENCH_DEFENCE_END
 
@@ -617,6 +633,11 @@ void bench_defence(float seconds) {
 int main(int argc, char **argv) {
 	const float seconds = argc > 1 ? static_cast<float>(std::atof(argv[1])) : 60.0f;
 	std::printf("Dead Perimeter core benchmark (%.0f s sim per scenario, 30 Hz substeps)\n", seconds);
+	if (argc > 2 && std::string(argv[2]) == "defence") { // only the step 3d scenarios
+		bench_defence(seconds);
+		bench_defence(seconds, 5000, 8, 6);
+		return 0;
+	}
 	bench_flow();
 	const int nodes[3] = { 300, 1000, 3000 };
 	for (int n : nodes) {
@@ -631,5 +652,6 @@ int main(int argc, char **argv) {
 	bench_research(seconds);
 	bench_hq(seconds);
 	bench_defence(seconds);
+	bench_defence(seconds, 5000, 8, 6);
 	return 0;
 }

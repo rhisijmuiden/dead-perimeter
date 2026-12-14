@@ -323,6 +323,31 @@ bool Game::solid_cell(int cell) const {
 	return (s.kind == Kind::Wall || ((s.kind == Kind::MgNest || s.kind == Kind::Ciws) && s.on_wall)) && WALL_TIER_SOLID[t];
 }
 
+const uint8_t *Game::los_grid() const {
+	const size_t n = static_cast<size_t>(terrain.w) * static_cast<size_t>(terrain.h);
+	if (los_ver_ != structures_version || los_tier_ver_ != walls_tier_version || los_grid_.size() != n) {
+		los_ver_ = structures_version;
+		los_tier_ver_ = walls_tier_version;
+		los_grid_.assign(n, 0);
+		for (size_t si = 0; si < structures.size(); ++si) {
+			const Structure &s = structures[si];
+			if (!(s.kind == Kind::Wall || s.kind == Kind::Gate || ((s.kind == Kind::MgNest || s.kind == Kind::Ciws) && s.on_wall))) {
+				continue; // only walls, gates and wall mounts can block or thin a ray
+			}
+			for (int oy = 0; oy < s.h; ++oy) {
+				for (int ox = 0; ox < s.w; ++ox) {
+					const int c = (s.y + oy) * terrain.w + s.x + ox;
+					if (c < 0 || static_cast<size_t>(c) >= n || struct_at[static_cast<size_t>(c)] != static_cast<int32_t>(si)) {
+						continue;
+					}
+					los_grid_[static_cast<size_t>(c)] = solid_cell(c) ? 1 : (s.kind == Kind::Wall && s.tier == 5 ? 2 : 0);
+				}
+			}
+		}
+	}
+	return los_grid_.data();
+}
+
 bool Game::line_of_sight(float ax, float ay, float bx, float by, bool *see_through) const {
 	if (see_through) {
 		*see_through = false;
@@ -337,6 +362,10 @@ bool Game::line_of_sight(float ax, float ay, float bx, float by, bool *see_throu
 	by = clampf(by, 0.0f, mh);
 	int cx = static_cast<int>(ax / CELL), cy = static_cast<int>(ay / CELL);
 	const int ex = static_cast<int>(bx / CELL), ey = static_cast<int>(by / CELL);
+	if (std::abs(ex - cx) + std::abs(ey - cy) <= 1) {
+		return true; // same or side-by-side cells: nothing strictly between the end cells
+	}
+	const uint8_t *grid = los_grid();
 	const float dx = bx - ax, dy = by - ay;
 	const int sx = dx > 0.0f ? 1 : -1, sy = dy > 0.0f ? 1 : -1;
 	const float inf = 1e30f;
@@ -344,6 +373,7 @@ bool Game::line_of_sight(float ax, float ay, float bx, float by, bool *see_throu
 	float tmx = dx != 0.0f ? ((sx > 0 ? static_cast<float>(cx + 1) * CELL - ax : ax - static_cast<float>(cx) * CELL) / std::fabs(dx)) : inf;
 	float tmy = dy != 0.0f ? ((sy > 0 ? static_cast<float>(cy + 1) * CELL - ay : ay - static_cast<float>(cy) * CELL) / std::fabs(dy)) : inf;
 	const int max_steps = std::abs(ex - cx) + std::abs(ey - cy) + 2;
+	bool thin = false;
 	for (int i = 0; i < max_steps && !(cx == ex && cy == ey); ++i) {
 		if (tmx < tmy) {
 			tmx += tdx;
@@ -358,16 +388,14 @@ bool Game::line_of_sight(float ax, float ay, float bx, float by, bool *see_throu
 		if (!terrain.in_bounds(cx, cy)) {
 			break;
 		}
-		const int c = cy * terrain.w + cx;
-		if (solid_cell(c)) {
+		const uint8_t g = grid[cy * terrain.w + cx];
+		if (g == 1) {
 			return false;
 		}
-		if (see_through) {
-			const int32_t si = struct_at[static_cast<size_t>(c)];
-			if (si >= 0 && structures[static_cast<size_t>(si)].kind == Kind::Wall && structures[static_cast<size_t>(si)].tier == 5) {
-				*see_through = true;
-			}
-		}
+		thin = thin || g == 2;
+	}
+	if (see_through) {
+		*see_through = thin;
 	}
 	return true;
 }
@@ -500,6 +528,7 @@ bool Game::order_squad(int squad_id, const std::string &order, CellPos from, Cel
 // soldier gets a stretch of one run to patrol. No walkway left: the squad returns.
 void Game::layout_squad(Squad &q) {
 	q.layout_ver = structures_version;
+	q.layout_tier_ver = walls_tier_version;
 	q.walk_cells.clear();
 	q.walk_run.clear();
 	int run = -1, prev = -1;
@@ -565,51 +594,101 @@ void Game::layout_squad(Squad &q) {
 
 // ---------------------------------------------------------------- soldiers
 
+bool Game::horde_query_cheaper(float radius) const {
+	if (!horde.hash_valid() || horde.hash_cell <= 0.0f) {
+		return false;
+	}
+	// Buckets visited by the query against slots read by the scan (dead slots are cheap, live ones
+	// cost a distance each: weigh them double).
+	const float side = 2.0f * (radius + horde.hash_slack()) / horde.hash_cell + 1.0f;
+	return side * side < static_cast<float>(horde.capacity()) + 2.0f * static_cast<float>(horde.alive_count);
+}
+
+// Rifles take the nearest walker in range, snipers the nearest attacking one first (equal distances:
+// lowest slot). From the ground the walker must also be in sight: candidates are tried best first
+// (a heap), so only the walkers ahead of the first visible one cost a ray.
 void Game::soldier_target(Soldier &so, const Squad &q, float range, bool elevated) {
 	const bool sniper = q.kind == SquadKind::Sniper;
-	int best = -1;
-	float best_d2 = range * range;
-	bool best_attacking = false;
 	const float r2 = range * range;
-	auto consider = [&](int j) {
+	const bool hash = horde_query_cheaper(range);
+	if (elevated) {
+		int best = -1;
+		float best_d2 = r2;
+		bool best_attacking = false;
+		auto consider = [&](int j) {
+			const size_t i = static_cast<size_t>(j);
+			if (!horde.alive[i]) {
+				return;
+			}
+			const float dx = horde.x[i] - so.x, dy = horde.y[i] - so.y;
+			const float d2 = dx * dx + dy * dy;
+			if (d2 > r2) {
+				return;
+			}
+			const bool att = sniper && horde.attacking[i];
+			bool better;
+			if (best < 0) {
+				better = true;
+			} else if (att != best_attacking) {
+				better = att;
+			} else {
+				better = d2 < best_d2 || (d2 == best_d2 && j < best);
+			}
+			if (better) {
+				best = j;
+				best_d2 = d2;
+				best_attacking = att;
+			}
+		};
+		if (hash) {
+			horde.query(so.x, so.y, range, consider);
+		} else {
+			for (size_t i = 0; i < horde.capacity(); ++i) {
+				consider(static_cast<int>(i));
+			}
+		}
+		so.target = best;
+		return;
+	}
+	std::vector<LosCandidate> &cands = los_cands_;
+	cands.clear();
+	auto collect = [&](int j) {
 		const size_t i = static_cast<size_t>(j);
 		if (!horde.alive[i]) {
 			return;
 		}
 		const float dx = horde.x[i] - so.x, dy = horde.y[i] - so.y;
 		const float d2 = dx * dx + dy * dy;
-		if (d2 > r2) {
-			return;
+		if (d2 <= r2) {
+			cands.push_back(LosCandidate{ d2, j, sniper && horde.attacking[i] != 0 });
 		}
-		const bool att = sniper && horde.attacking[i];
-		// Snipers prefer walkers attacking a wall, then the nearest; rifles the nearest. Equal
-		// distances go to the lowest slot (hash and linear scan agree).
-		bool better;
-		if (best < 0) {
-			better = true;
-		} else if (att != best_attacking) {
-			better = att;
-		} else {
-			better = d2 < best_d2 || (d2 == best_d2 && j < best);
-		}
-		if (!better) {
-			return;
-		}
-		if (!elevated && !line_of_sight(so.x, so.y, horde.x[i], horde.y[i])) {
-			return;
-		}
-		best = j;
-		best_d2 = d2;
-		best_attacking = att;
 	};
-	if (horde.hash_valid() && horde.alive_count > Horde::QUERY_MIN_ALIVE) {
-		horde.query(so.x, so.y, range, consider);
+	if (hash) {
+		horde.query(so.x, so.y, range, collect);
 	} else {
 		for (size_t i = 0; i < horde.capacity(); ++i) {
-			consider(static_cast<int>(i));
+			collect(static_cast<int>(i));
 		}
 	}
-	so.target = best;
+	// Max-heap on preference: attacking first (snipers), then nearer, then the lower slot.
+	auto worse = [](const LosCandidate &a, const LosCandidate &b) {
+		if (a.att != b.att) {
+			return b.att;
+		}
+		return a.d2 > b.d2 || (a.d2 == b.d2 && a.j > b.j);
+	};
+	std::make_heap(cands.begin(), cands.end(), worse);
+	so.target = -1;
+	while (!cands.empty()) {
+		const LosCandidate c = cands.front();
+		std::pop_heap(cands.begin(), cands.end(), worse);
+		cands.pop_back();
+		const size_t i = static_cast<size_t>(c.j);
+		if (line_of_sight(so.x, so.y, horde.x[i], horde.y[i])) {
+			so.target = c.j;
+			return;
+		}
+	}
 }
 
 void Game::update_soldier(Squad &q, Soldier &so, size_t k, float dt, bool night) {
@@ -758,7 +837,9 @@ void Game::update_soldier(Squad &q, Soldier &so, size_t k, float dt, bool night)
 		const float dx = horde.x[t] - so.x, dy = horde.y[t] - so.y;
 		ok = dx * dx + dy * dy <= range * range;
 	}
-	if (!ok || so.retarget <= 0.0f) {
+	// A lost target (dead, out of range) is replaced at once; with none the soldier looks again
+	// when its timer runs out (a search that found nothing is not repeated every substep).
+	if ((so.target >= 0 && !ok) || so.retarget <= 0.0f) {
 		// Staggered per soldier so a squad does not search in the same substep.
 		so.retarget = SOLDIER_RETARGET_S + 0.05f * static_cast<float>(k % 4);
 		soldier_target(so, q, range, elevated);
@@ -777,7 +858,8 @@ void Game::update_soldier(Squad &q, Soldier &so, size_t k, float dt, bool night)
 	}
 	bool see_through = false;
 	if (!elevated && !line_of_sight(so.x, so.y, horde.x[t], horde.y[t], &see_through)) {
-		so.target = -1; // the walker moved behind a solid wall
+		so.target = -1; // the walker moved behind a solid wall: look for another next substep
+		so.retarget = 0.0f;
 		return;
 	}
 	so.cooldown = sniper ? SNIPER_INTERVAL : RIFLE_INTERVAL;
@@ -788,6 +870,7 @@ void Game::update_soldier(Squad &q, Soldier &so, size_t k, float dt, bool night)
 	if (see_through) {
 		chance *= SEE_THROUGH_HIT_MULT;
 	}
+	chance = clampf(chance, 0.0f, 1.0f);
 	const bool hit = defence_rng_.chance(chance);
 	if (hit) {
 		horde.hp[t] -= sniper ? SNIPER_DAMAGE : RIFLE_DAMAGE;
@@ -796,6 +879,7 @@ void Game::update_soldier(Squad &q, Soldier &so, size_t k, float dt, bool night)
 			add_kills(1);
 			++q.kills;
 			so.target = -1;
+			so.retarget = 0.0f; // next target at once
 			const int lvl = experience_for(q.kills, q.nights);
 			if (lvl > q.experience) {
 				q.experience = lvl;
@@ -888,7 +972,7 @@ void Game::update_soldiers(float dt) {
 	ensure_friendly();
 	const bool night = clock.is_night();
 	for (Squad &q : squads_) {
-		if (q.order == SquadOrder::ManWall && q.layout_ver != structures_version) {
+		if (q.order == SquadOrder::ManWall && (q.layout_ver != structures_version || q.layout_tier_ver != walls_tier_version)) {
 			layout_squad(q);
 		}
 		for (size_t k = 0; k < q.soldiers.size(); ++k) {
@@ -935,6 +1019,31 @@ void Game::soldiers_lost_with(int idx, bool destroyed) {
 		}
 	}
 	squads_.erase(std::remove_if(squads_.begin(), squads_.end(), [](const Squad &q) { return q.soldiers.empty(); }), squads_.end());
+}
+
+std::vector<std::pair<size_t, size_t>> Game::soldiers_on_cell(int cell) const {
+	std::vector<std::pair<size_t, size_t>> who;
+	for (size_t qi = 0; qi < squads_.size(); ++qi) {
+		for (size_t k = 0; k < squads_[qi].soldiers.size(); ++k) {
+			if (squads_[qi].soldiers[k].on_cell == cell) {
+				who.emplace_back(qi, k);
+			}
+		}
+	}
+	return who;
+}
+
+void Game::soldiers_back_on_cell(int cell, const std::vector<std::pair<size_t, size_t>> &who) {
+	if (!walkway_cell(cell)) {
+		return; // e.g. a CIWS on the wall, or a low wall back under a demolished MG: they stay down
+	}
+	for (const auto &w : who) {
+		if (w.first < squads_.size() && w.second < squads_[w.first].soldiers.size()) {
+			Soldier &so = squads_[w.first].soldiers[w.second];
+			so.on_cell = cell;
+			so.at_post = true;
+		}
+	}
 }
 
 void Game::defence_dawn() {
@@ -1055,7 +1164,7 @@ bool Game::turret_mode_allows(Structure &s, float range, float dt) {
 				n += dx * dx + dy * dy <= r2 ? 1 : 0;
 			}
 		};
-		if (horde.hash_valid() && horde.alive_count > Horde::QUERY_MIN_ALIVE) {
+		if (horde_query_cheaper(range)) {
 			horde.query(c.x, c.y, range, count);
 		} else {
 			for (size_t i = 0; i < horde.capacity() && n < HORDE_ALERT_COUNT; ++i) {
@@ -1109,10 +1218,22 @@ void Game::update_ciws(Structure &s, int idx, float dt) {
 	}
 	const bool allowed = s.powered && !c.overheated && turret_mode_allows(s, CIWS_RANGE, dt);
 	const float r2 = CIWS_RANGE * CIWS_RANGE;
+	// Arc test without atan2: the angle to the centre line is within half_arc when
+	// dot(d, u) >= |d| cos(half_arc), compared squared.
+	const bool full = c.half_arc >= PI;
+	const Vec2 u = yaw_dir(c.yaw_center);
+	const float ch = std::cos(c.half_arc), ch2 = ch * ch;
 	auto in_arc = [&](float px, float py) {
 		const float dx = px - c.x, dy = py - c.y;
 		const float d2 = dx * dx + dy * dy;
-		return d2 <= r2 && d2 > 0.01f && (c.half_arc >= PI || std::fabs(wrap_angle(yaw_of(dx, dy) - c.yaw_center)) <= c.half_arc);
+		if (!(d2 <= r2 && d2 > 0.01f)) {
+			return false;
+		}
+		if (full) {
+			return true;
+		}
+		const float dot = dx * u.x + dy * u.y;
+		return dot >= 0.0f ? (ch <= 0.0f || dot * dot >= ch2 * d2) : (ch < 0.0f && dot * dot <= ch2 * d2);
 	};
 	auto valid = [&](int t) {
 		return t >= 0 && static_cast<size_t>(t) < horde.capacity() && horde.alive[static_cast<size_t>(t)] && in_arc(horde.x[static_cast<size_t>(t)], horde.y[static_cast<size_t>(t)]);
@@ -1128,7 +1249,16 @@ void Game::update_ciws(Structure &s, int idx, float dt) {
 			const int x0 = std::max(0, static_cast<int>((c.x - rad) / CELL)), x1 = std::min(horde.hash_w - 1, static_cast<int>((c.x + rad) / CELL));
 			const int y0 = std::max(0, static_cast<int>((c.y - rad) / CELL)), y1 = std::min(horde.hash_h - 1, static_cast<int>((c.y + rad) / CELL));
 			for (int by = y0; by <= y1; ++by) {
-				for (int bx = x0; bx <= x1; ++bx) {
+				// Buckets outside the widened circle hold nobody in range: clip the row to it.
+				const float ry0 = static_cast<float>(by) * CELL - c.y, ry1 = ry0 + CELL;
+				const float ny = ry0 > 0.0f ? ry0 : (ry1 < 0.0f ? -ry1 : 0.0f);
+				const float span2 = rad * rad - ny * ny;
+				if (span2 < 0.0f) {
+					continue;
+				}
+				const float span = std::sqrt(span2);
+				const int bx0 = std::max(x0, static_cast<int>((c.x - span) / CELL)), bx1 = std::min(x1, static_cast<int>((c.x + span) / CELL));
+				for (int bx = bx0; bx <= bx1; ++bx) {
 					const size_t b = static_cast<size_t>(by * horde.hash_w + bx);
 					const int k0 = horde.bucket_start[b], k1 = horde.bucket_start[b + 1];
 					if (k1 - k0 < std::max(1, best_n)) {
@@ -1197,7 +1327,8 @@ void Game::update_ciws(Structure &s, int idx, float dt) {
 	c.retarget -= dt;
 	if (!allowed) {
 		c.target = -1;
-	} else if (!valid(c.target) || c.retarget <= 0.0f) {
+	} else if ((c.target >= 0 && !valid(c.target)) || c.retarget <= 0.0f) {
+		// Every 0.5 s, or at once when the target is lost; an empty search waits for the timer.
 		c.target = pick();
 		c.retarget = 0.5f;
 	}
@@ -1231,9 +1362,14 @@ void Game::update_ciws(Structure &s, int idx, float dt) {
 					};
 					if (horde.hash_valid()) {
 						horde.query(ox, oy, 3.0f, near);
+					} else {
+						for (size_t i = 0; i < horde.capacity(); ++i) {
+							near(static_cast<int>(i));
+						}
 					}
 					if (nb < 0) {
 						c.target = -1;
+						c.retarget = 0.0f; // the group is gone: pick the next one next substep
 						break;
 					}
 					c.target = nb;
