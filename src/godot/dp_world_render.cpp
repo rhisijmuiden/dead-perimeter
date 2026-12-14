@@ -726,6 +726,10 @@ void DPWorld::build_materials() {
 	m_model_ = make_mat(Color(1, 1, 1), 0.92f);
 	m_model_->set_flag(BaseMaterial3D::FLAG_ALBEDO_FROM_VERTEX_COLOR, true);
 	m_model_->set_flag(BaseMaterial3D::FLAG_SRGB_VERTEX_COLOR, true);
+	// Weathering overlay on the house-style building materials (dp_look.cpp).
+	for (const Ref<StandardMaterial3D> &m : { m_concrete_, m_wood_, m_sandbag_, m_model_, m_canvas_, m_tin_ }) {
+		look_.weather(m);
+	}
 }
 
 void DPWorld::build_static_world() {
@@ -942,6 +946,12 @@ void DPWorld::build_houses() {
 	}
 	for (int i = 0; i < 3; ++i) {
 		rm[i] = make_mat(hex(ROOFS[i]), 0.85f);
+	}
+	for (int i = 0; i < 4; ++i) {
+		look_.weather(wm[i]); // grime at the base, rain streaks (dp_look.cpp)
+	}
+	for (int i = 0; i < 3; ++i) {
+		look_.weather(rm[i]);
 	}
 	Ref<StandardMaterial3D> window = make_mat(hex(0x15181A), 0.3f, 0.3f);
 	for (const dp::House &h : game_.terrain.houses) {

@@ -47,7 +47,7 @@ vec4 ground_masks(vec2 xz, float h) {
 	float road = textureLod(splat, (xz + w * 0.3) / map_size, 0.0).g;
 	float meso = textureLod(noise_tex, xz / 48.0, 0.0).g;
 	float patch = textureLod(noise_tex, xz / 150.0 + vec2(0.37, 0.61), 0.0).g;
-	float dirt = smoothstep(0.71, 0.79, patch + (meso - 0.5) * 0.3);
+	float dirt = smoothstep(0.75, 0.83, patch + (meso - 0.5) * 0.3);
 	float worn = smoothstep(0.22, 0.5, sp.a + (meso - 0.5) * 0.35);
 	float shore = 1.0 - smoothstep(water_level + 0.1, water_level + 0.5 + meso * 0.45, h);
 	return vec4(dirt, worn, smoothstep(0.1, 0.32, road), max(shore, smoothstep(0.25, 0.6, sp.b)));
@@ -59,8 +59,8 @@ float forest_at(vec2 xz) { return textureLod(splat, (xz + ground_warp(xz)) / map
 vec3 grass_tint(vec2 xz, float forest) {
 	float macro = textureLod(noise_tex, xz / 260.0, 0.0).r;
 	float meso = textureLod(noise_tex, xz / 48.0, 0.0).g;
-	float dry = smoothstep(0.48, 0.76, macro * 0.75 + meso * 0.35);
-	vec3 c = mix(lin3(vec3(0.32, 0.37, 0.20)), lin3(vec3(0.50, 0.46, 0.30)), dry);
+	float dry = smoothstep(0.56, 0.84, macro * 0.75 + meso * 0.35);
+	vec3 c = mix(lin3(vec3(0.32, 0.37, 0.20)), lin3(vec3(0.47, 0.45, 0.29)), dry);
 	c = mix(c, lin3(vec3(0.24, 0.28, 0.16)), smoothstep(0.42, 0.2, meso) * 0.5);
 	return mix(c, lin3(vec3(0.24, 0.28, 0.15)), forest * 0.65);
 }
@@ -105,7 +105,7 @@ void fragment() {
 	col = mix(col, litter, sp.r * smoothstep(0.3, 0.7, meso + (fine - 0.5) * 0.5) * 0.85);
 	// Bare dirt patches in the meadows and trampled earth round structures and walls.
 	vec3 dirt = lin3(vec3(0.35, 0.30, 0.24)) * (0.78 + 0.44 * fine2);
-	col = mix(col, dirt, max(m.x * 0.85, m.y * 0.95));
+	col = mix(col, dirt, max(m.x * 0.7, m.y * 0.95));
 	// Rock on steep slopes.
 	float rock = smoothstep(0.2, 0.34, slope + (meso - 0.5) * 0.16);
 	vec3 rockc = mix(lin3(vec3(0.30, 0.30, 0.28)), lin3(vec3(0.48, 0.47, 0.44)), fine);
@@ -263,7 +263,7 @@ void fragment() {
 	vec3 col = mix(lin3(vec3(0.25, 0.29, 0.23)), lin3(vec3(0.10, 0.17, 0.19)), dk);
 	float a = mix(0.42, 0.9, dk);
 	float fn = texture(noise_tex, xz / 2.2 + TIME * vec2(0.012, -0.016)).r;
-	float band = 1.0 - smoothstep(0.0, 0.2, depth + (fn - 0.5) * 0.12);
+	float band = 1.0 - smoothstep(0.0, 0.28, depth + (fn - 0.5) * 0.12);
 	float pulse = 0.6 + 0.4 * sin(TIME * 1.3 - depth * 30.0 + fn * 6.0);
 	float foam = band * smoothstep(0.3, 0.6, fn * pulse + band * 0.35);
 	col = mix(col, lin3(vec3(0.70, 0.69, 0.64)), foam * 0.75);
@@ -274,6 +274,45 @@ void fragment() {
 	ALPHA = clamp(max(a, foam * 0.85) + fres * 0.25, 0.0, 1.0);
 	ROUGHNESS = mix(0.05, 0.6, foam);
 	SPECULAR = 0.6;
+}
+)";
+
+// Weathering overlay (next_pass of the house-style building materials): multiplies the lit
+// surface by grime splashed up from the ground (height above the terrain from the height map),
+// rain streaks on walls and a triplanar mottle, so flat palette colours read as used material.
+// Never brightens, never changes hue much: the palette stays.
+const char *GRIME_SHADER = R"(
+shader_type spatial;
+render_mode blend_mul, unshaded, depth_draw_never, fog_disabled, shadows_disabled;
+uniform sampler2D noise_tex : filter_linear_mipmap, repeat_enable;
+uniform sampler2D heights : filter_linear, repeat_disable;
+uniform float corners = 257.0;
+uniform float cell = 2.0;
+uniform float strength = 1.0;
+varying vec3 v_wpos;
+varying vec3 v_wn;
+
+void vertex() {
+	v_wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	v_wn = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+}
+
+void fragment() {
+	float ground = texture(heights, (v_wpos.xz / cell + 0.5) / corners).r;
+	float hb = v_wpos.y - ground;
+	vec3 bw = pow(abs(v_wn), vec3(4.0));
+	bw /= (bw.x + bw.y + bw.z);
+	vec2 px = v_wpos.zy, py = v_wpos.xz, pz = v_wpos.xy;
+	float n = texture(noise_tex, px / 3.0).r * bw.x + texture(noise_tex, py / 3.0).r * bw.y + texture(noise_tex, pz / 3.0).r * bw.z;
+	float fine = texture(noise_tex, px / 0.8).g * bw.x + texture(noise_tex, py / 0.8).g * bw.y + texture(noise_tex, pz / 0.8).g * bw.z;
+	float side = 1.0 - bw.y;
+	float base = 1.0 - smoothstep(0.02, 0.35 + n * 0.6, hb);
+	float run = texture(noise_tex, vec2((v_wpos.x + v_wpos.z) / 1.4, v_wpos.y / 10.0)).g;
+	float streak = smoothstep(0.58, 0.82, run) * side * smoothstep(0.3, 1.5, hb);
+	float k = 1.0 - base * 0.42 - streak * 0.14;
+	k *= 0.9 + 0.16 * fine;
+	vec3 tint = mix(vec3(1.0), vec3(0.93, 0.88, 0.8), base);
+	ALBEDO = mix(vec3(1.0), vec3(k) * tint, strength);
 }
 )";
 
@@ -705,7 +744,7 @@ Ref<ArrayMesh> make_bush(const Ref<Material> &mat) {
 
 Ref<ArrayMesh> make_rock(const Ref<Material> &mat) {
 	MB mb;
-	const Color a = lin(0x6A6862), b = lin(0x4A4945);
+	const Color a = lin(0x55544F), b = lin(0x3A3936);
 	auto col = [&](const Vector3 &u) { return b.lerp(a, std::clamp(u.y * 0.5f + 0.6f, 0.0f, 1.0f)); };
 	auto sway = [](float) { return 0.0f; };
 	blob(mb, Vector3(0, 0.12f, 0), Vector3(0.5f, 0.32f, 0.42f), 0.55f, 9u, 1, Vector3(0, 0.12f, 0), col, sway);
@@ -793,6 +832,9 @@ void DPLook::init() {
 	for (const Ref<ShaderMaterial> &m : { m_grass_, m_bush_, m_rock_ }) {
 		m->set_shader_parameter("noise_tex", noise_tex_);
 	}
+	m_grime_ = make_shader(GRIME_SHADER);
+	m_grime_->set_shader_parameter("noise_tex", noise_tex_);
+	m_grime_->set_shader_parameter("heights", flat_heights());
 	m_tree_ = make_shader(TREE_SHADER);
 	m_tree_->set_shader_parameter("noise_tex", noise_tex_);
 
@@ -837,6 +879,9 @@ void DPLook::build(Node3D *parent, const dp::Game &g) {
 		m->set_shader_parameter("water_level", t.water_level);
 	}
 	m_water_->set_shader_parameter("heights", height_tex_);
+	m_grime_->set_shader_parameter("heights", height_tex_);
+	m_grime_->set_shader_parameter("corners", static_cast<float>(t.w + 1));
+	m_grime_->set_shader_parameter("cell", dp::CELL);
 	m_water_->set_shader_parameter("water_level", t.water_level);
 	m_water_->set_shader_parameter("corners", static_cast<float>(t.w + 1));
 	m_water_->set_shader_parameter("cell", dp::CELL);
@@ -867,6 +912,20 @@ void DPLook::build(Node3D *parent, const dp::Game &g) {
 	sent_wind_ = -1.0f;
 	sent_wind_dir_ = 1e9f;
 	vol_fog_on_ = -1;
+}
+
+Ref<ImageTexture> DPLook::flat_heights() {
+	// Placeholder until the first map exists (materials are made before new_game).
+	Ref<Image> img = Image::create_empty(2, 2, false, Image::FORMAT_RH);
+	img->fill(Color(0, 0, 0, 1));
+	return ImageTexture::create_from_image(img);
+}
+
+void DPLook::weather(const Ref<Material> &m) {
+	init();
+	if (m.is_valid()) {
+		m->set_next_pass(m_grime_);
+	}
 }
 
 void DPLook::fill_splat(const dp::Game &g, bool worn_only) {

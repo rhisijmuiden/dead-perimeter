@@ -34,6 +34,8 @@ public:
 	// Per game: biome + height maps from the terrain, grass/clutter chunks and tree batches under
 	// `parent` (DPWorld's content node, freed with it), the night fog volume.
 	void build(Node3D *parent, const dp::Game &g);
+	// Adds the shared weathering overlay (grime at the base, rain streaks, mottle) as next pass.
+	void weather(const Ref<Material> &m);
 	Ref<ShaderMaterial> terrain_material() const { return m_terrain_; }
 	Ref<ShaderMaterial> water_material() const { return m_water_; }
 	// Trees changed (cleared for building, later destroyed): rebuild the tree batches.
@@ -66,6 +68,7 @@ private:
 	MultiMeshInstance3D *make_batch(Node3D *parent, const Ref<Mesh> &mesh, const PackedFloat32Array &buf, int count,
 			bool colors, int cx, int cy, bool shadow_only, bool cast_shadow, MultiMeshInstance3D *reuse);
 	void apply_grass_uniforms();
+	static Ref<ImageTexture> flat_heights();
 
 	bool inited_ = false;
 	int quality_ = QUALITY_DEFAULT;
@@ -75,7 +78,7 @@ private:
 	Ref<Image> splat_img_;
 	PackedByteArray splat_bytes_;
 	Ref<ImageTexture> splat_tex_, height_tex_, noise_tex_;
-	Ref<ShaderMaterial> m_terrain_, m_water_, m_grass_, m_bush_, m_rock_, m_tree_;
+	Ref<ShaderMaterial> m_terrain_, m_water_, m_grass_, m_bush_, m_rock_, m_tree_, m_grime_;
 	Ref<ArrayMesh> grass_mesh_, bush_mesh_, rock_mesh_, tree_mesh_[TREE_VARIANTS], tree_proxy_[2];
 	FogVolume *fog_ = nullptr;
 	Ref<FogMaterial> fog_mat_;

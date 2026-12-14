@@ -1471,6 +1471,11 @@ gameplay state; `dp_world_render.cpp` only calls into it (`build_static_world`, 
   map with height falloff; env volumetric fog is enabled only after dusk (`night > 0.35`) and its global
   density stays 0. Lamps and searchlights (`light_volumetric_fog_energy` 1) light it; the moon 0.25.
 - **Grading**: `adjustment_contrast/saturation` per time of day (less saturated, more contrast at night).
+- **Weathering**: `DPLook::weather(material)` sets a shared `blend_mul` overlay as `next_pass` on the
+  house-style building materials (concrete, wood, sandbags, canvas, tin, the vertex-coloured models,
+  village houses): grime splashed up from the ground (height above terrain from the height map), rain
+  streaks on walls, a triplanar mottle. Darkens only, palette unchanged. One extra draw per object
+  using those materials; walls (own shader) are not touched.
 
 ### `set_graphics_quality(quality: int)` / `get_graphics_quality() -> int`
 
