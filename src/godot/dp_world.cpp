@@ -1071,23 +1071,9 @@ bool DPWorld::drone_investigate(const Vector2i &station_cell, double x, double y
 }
 
 Dictionary DPWorld::can_drone_investigate(const Vector2i &station_cell, double x, double y) const {
-	// Runs the order on a copy of the drone (no state change).
 	Dictionary d;
 	std::string reason = "ERR_NO_DRONE";
-	bool ok = false;
-	if (started_) {
-		dp::Game &g = const_cast<dp::Game &>(game_);
-		const dp::CellPos c = to_cell(station_cell);
-		const dp::Structure *s = g.structure_at(c);
-		if (s && s->kind == dp::Kind::DroneStation) {
-			const int32_t si = g.struct_at[static_cast<size_t>(g.cell_index(c))];
-			const dp::DroneState keep = g.structures[static_cast<size_t>(si)].drone;
-			ok = g.drone_investigate(c, static_cast<float>(x), static_cast<float>(y), &reason);
-			g.structures[static_cast<size_t>(si)].drone = keep;
-		} else {
-			ok = g.drone_investigate(c, static_cast<float>(x), static_cast<float>(y), &reason); // fails: reason only
-		}
-	}
+	const bool ok = started_ && game_.can_drone_investigate(to_cell(station_cell), static_cast<float>(x), static_cast<float>(y), &reason);
 	d["ok"] = ok;
 	d["reason"] = String(reason.c_str());
 	return d;

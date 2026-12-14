@@ -1337,7 +1337,8 @@ Numbers live in `src/core/game.h` (step 3e block); everything else is in `src/co
 - **Contacts:** grouping = walkers binned on a 12 m grid; repeatedly take the densest bin plus its 8 neighbours (a
   group is at most 36 m across), centroid + count. A new contact of the same source within 15 m refreshes the old one
   (same `id`, age 0). Max 64 contacts (oldest dropped). Groups in vision are re-clustered every 1 s; a seen group
-  that leaves vision becomes `last_seen` at its last centroid. Extra key **`roaming: bool`** (the group holds walkers
+  that leaves vision becomes `last_seen` at its last centroid, but only while unseen walkers are still within 30 m
+  of it (a group wiped out in plain view leaves no contact); `count_est` is the smaller of the two counts. Extra key **`roaming: bool`** (the group holds walkers
   of a roaming horde). Sensor contacts sit at the centroid of the walkers in the disc (not the sensor).
 - **Intel branch:** the research tree has **26 nodes**; the six intel nodes follow `large_storage` in the order of
   the contract table. `minefields` unlocks `["minefield"]` (a tool id, not a kind), `aerostat` unlocks `["aerostat"]`
@@ -1350,15 +1351,18 @@ Numbers live in `src/core/game.h` (step 3e block); everything else is in `src/co
   `{station, state, x, y, z, pos, yaw, battery, target: Vector2 (metres), auto, auto_radar, powered}`.
   New **`set_drone_auto_radar(cell, bool)`** (default off). New **`can_drone_investigate(station_cell, x, y) ->
   {ok, reason}`** (same checks, no state change) for the click tool. Reasons: `ERR_GAME_OVER`, `ERR_NO_DRONE`
-  (no station at the cell), `ERR_OUT_OF_RANGE` (off the map, or the round trip does not fit the battery left with a
-  3 s reserve; climb 8 m/s), `ERR_NOT_CHARGED` (docked / charging below 30 %). An airborne drone can be re-tasked.
+  (no station at the cell), `ERR_OUT_OF_RANGE` (off the map, or the round trip does not fit the battery left: climb to
+  35 m at 8 m/s, both legs, the descent onto the pad and a 3 s reserve; an accepted order always reaches its target), `ERR_NOT_CHARGED` (docked / charging below 30 %). An airborne drone can be re-tasked.
   The drone heads home on its own when the battery left only covers the way back. On arrival at the target the
-  report goes out after the 20 s hover (`count` = rounded walkers in its 35 m disc, 0 = nothing) and adds a
-  `"drone"` contact. Auto-investigate never sends two drones to the same alert; alerts (sensor, blast, radar with
-  `auto_radar`) wait 90 s for a drone and alerts within 15 m merge. Lure: walkers within 15 m of a flying drone
+  report goes out after the 20 s hover (`count` = rounded walkers in its 35 m disc, like `count_est`; 0 = nothing)
+  and adds a `"drone"` contact; when the battery cuts the hover short it reports before heading home.
+  Auto-investigate never sends two drones to the same spot: an alert within 15 m of a spot a drone is flying to or
+  hovering over, or reported on in the last 30 s, is dropped. Alerts (sensor, blast, radar with `auto_radar`) wait
+  90 s for a drone and alerts within 15 m merge. Auto-investigate trips also budget the 20 s hover. Lure: walkers within 15 m of a flying drone
   drift toward its ground point at 0.3 m/s. Drone station cell info: `drone_state, battery, auto, auto_radar`.
 - **Radar:** a third tower answers `ERR_LIMIT_REACHED` (new key). Cell info adds `contacts_in_range` (radar contacts
-  within its range). The sweep is a 4 s rotation; a group is reported when the dish passes it.
+  within its range). The sweep is a 4 s rotation; a group is reported when the dish passes its bearing
+  (groups from the last 1 s contact scan), so blips appear around the dish, not all at once.
 - **Minefields:**
   - `place_mines` lays the **valid cells only** (partial rectangle) and returns the count; `can_place_mines` counts the
     same cells. Valid = buildable ground without structure (roads allowed; water and bridges not). Off-map parts
@@ -1375,7 +1379,9 @@ Numbers live in `src/core/game.h` (step 3e block); everything else is in `src/co
     when the friendly route is next rebuilt (it is rebuilt on place / rearm / clear, not on every blast).
   - `get_mines() -> PackedInt32Array`: one int per mine cell, `cell_index * 4 + state` (1 armed, 2 spent;
     `cell_index = y * map_width + x`); `get_mines_version() -> int` bumps on every change (redraw only then).
-  - Noise source `"mines"` (35, decays over 3 s); blasts are attractors for 5 s.
+  - Noise source `"mines"` (35, decays over 3 s); blasts are attractors for 5 s. With more than 6 attractors the
+    horde uses a 4 m coverage grid for the jog test (same answers as the plain loop, far cheaper when a
+    minefield under siege goes off several times a second).
 - **Aerostat:** `get_requisitions()` gains `aerostat` (`soldiers: 0, beds: 0`), reason **`ERR_LIMIT_REACHED`** when
   one is present or queued; it never needs beds. It rides the troop-helicopter queue; at touchdown
   `aerostat_arrived()` fires (no `squad_arrived`) and inflation starts. `get_state.aerostat` adds `inflate` (0..1),
@@ -1397,5 +1403,7 @@ Numbers live in `src/core/game.h` (step 3e block); everything else is in `src/co
   contact rings (grey for `last_seen`, pulse and fade), additive blast flash, aerostat envelope with fins and gondola
   plus ground shadow. Not yet: source icons on rings, dashed `last_seen` rings, the drone flight line, blast dust.
 - **Cost:** bench `core_bench 30 detect` (fog, 6 sensors (4 on walls), 2 drone stations, 2 radars, 320 mines,
-  aerostat, 5000 walkers): step mean 0.98 ms, p95 1.17 ms; `rebuild_visibility` 0.018 ms with 121 structures.
-  The plain 5000-walker scenario on the same machine: 0.80 ms mean.
+  aerostat, 5000 walkers): step mean ~0.91 ms (was 0.97), p95 ~1.13 ms; `rebuild_visibility` 0.018 ms with 121
+  structures; all of `update_detect` ~0.02 ms a step. Step instructions -27 % (callgrind) from the attractor grid.
+  The max (~4 ms) is the pre-existing full horde flow-field rebuild (3.3 ms, 256x256) when wall HP bands change,
+  also seen in the plain 5000-walker scenario (0.79 ms mean, max ~4-5 ms); not detection.
