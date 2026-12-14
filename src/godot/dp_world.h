@@ -364,6 +364,7 @@ private:
 	WorldEnvironment *world_env_ = nullptr;
 	Ref<Environment> env_;
 	MMBatch zombies_;
+	MMBatch zombies_far_; // same instance data, cheap mesh (people::make_walker_mesh lod 1) beyond WALKER_LOD_DIST
 	DPLook look_; // ground, grass, trees, water, night fog, graphics presets (dp_look.cpp)
 	// Walls: per tier (index 1..7) one batch for orthogonal half-links, one for diagonal half-links
 	// and one for the post/column at each cell centre; plus the upgrade scaffolds (by height).
@@ -429,7 +430,7 @@ private:
 	Ref<StandardMaterial3D> m_vcol_, m_olive_, m_dark_metal_, m_sandbag_, m_concrete_, m_smoke_, m_wire_, m_cable_, m_wood_, m_steel_;
 	Ref<ShaderMaterial> m_zombie_, m_flash_, m_tracer_, m_beam_, m_survivor_;
 	Ref<StandardMaterial3D> m_canvas_, m_soil_, m_tin_, m_white_, m_red_light_, m_lamp_glow_;
-	Ref<ArrayMesh> flash_mesh_, walker_mesh_;
+	Ref<ArrayMesh> flash_mesh_, walker_mesh_, walker_far_mesh_;
 	Ref<CylinderMesh> beam_mesh_;
 
 	void drain_events();

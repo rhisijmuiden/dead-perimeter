@@ -1,0 +1,45 @@
+#pragma once
+// People: the human base mesh shared by the dead, the survivors and the bodies on the ground, the
+// soldier model, their shaders and the look-seed -> outfit mapping (graphics phase 2).
+//
+// Walker mesh (rest pose: standing straight, arms hanging, feet at y = 0, facing -Z, ~1.78 m):
+//   UV.x  = part: 0 trunk + neck + head, 1 left leg, 2 right leg, 3 left arm, 4 right arm
+//   UV.y  = child weight: 0 thigh / upper arm / trunk, 1 shin + foot / forearm + hand / head,
+//           blended over the knee, elbow and neck rings so joints bend smoothly
+//   UV2.x = region: 0 skin, 1 torso, 2 arm, 3 leg, 4 shoe, 5 head (shader picks hair / sleeves /
+//           shorts / belt line per instance from the rest position and UV2.y)
+//   UV2.y = along the limb, 0 at the shoulder / hip, 1 at the wrist / ankle
+//   COLOR = white, so the shader's COLOR is the instance colour.
+// Walker instance colour = walker_outfit(look): rgb = top (shirt, hoodie, jacket...), a = code of
+// the trousers palette entry ((index + 0.5) / 16). INSTANCE_CUSTOM is unchanged (see the shaders).
+
+#include <godot_cpp/classes/array_mesh.hpp>
+#include <godot_cpp/classes/material.hpp>
+#include <godot_cpp/variant/color.hpp>
+#include <godot_cpp/variant/string.hpp>
+#include <godot_cpp/variant/vector3.hpp>
+
+#include <cstdint>
+
+namespace people {
+
+// lod 0: full mesh (~650 triangles); lod 1: cheap far mesh (same layout, fewer sides).
+godot::Ref<godot::ArrayMesh> make_walker_mesh(const godot::Ref<godot::Material> &mat, int lod = 0);
+// Soldier: rifleman (helmet, plate carrier, pack, rifle with optic) or sniper (ghillie hood, long rifle).
+godot::Ref<godot::ArrayMesh> make_soldier_mesh(const godot::Ref<godot::Material> &mat, bool sniper);
+
+godot::String walker_shader_code(); // the dead (upright = 0) and survivors (upright = 1)
+godot::String body_shader_code(); // fallen walkers lying on the ground
+godot::String soldier_shader_code();
+
+// Instance colour of a walker / body from its look seed (top colour + trousers code in alpha).
+godot::Color walker_outfit(uint32_t look);
+// Survivors: living, cleaner civilian clothes; gunners in olive.
+godot::Color survivor_outfit(uint32_t look, bool gunner);
+
+// Rifle geometry (soldier mesh local frame, unscaled): bore axis at x = 0.13, y = 1.45, the arms +
+// rifle piece pitches about the shoulder line (0, 1.42, -0.02).
+extern const godot::Vector3 RIFLE_MUZZLE;
+extern const godot::Vector3 SNIPER_MUZZLE;
+
+} // namespace people
