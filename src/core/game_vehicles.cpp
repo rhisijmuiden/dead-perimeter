@@ -107,14 +107,21 @@ void Game::reset_vehicles() {
 		n = 0;
 	}
 	wreck_noise_ = tank_gun_noise_ = 0.0f;
-	// Convoy entry: the map-edge road cell nearest the post (fallback: the nearest passable edge cell).
+	veh_static_ok_ = veh_comp_ok_ = false; // new terrain; the version counters may repeat
+	astar_runs_ = 0;
+	// Convoy entry: the map-edge road cell nearest the post (fallback: the nearest passable edge cell),
+	// on ground that connects to the post (not across a river without a bridge).
 	const Vec2 c = cp_center();
 	float best_road = 1e30f, best_any = 1e30f;
 	Vec2 road_at_edge{ -1.0f, -1.0f }, any_at_edge{ c.x, 0.5f * CELL };
 	const int W = terrain.w, H = terrain.h;
+	const Vec2 park = post_parking_point();
+	const int park_cell = nearest_veh_cell(park.x, park.y, -1, 3);
+	ensure_vehicle_grid();
+	const int32_t home_comp = park_cell >= 0 ? veh_comp_[static_cast<size_t>(park_cell)] : -1;
 	auto consider = [&](int x, int y) {
 		const int ci = y * W + x;
-		if (veh_cell_cost(ci, -1) < 0.0f) {
+		if (veh_cell_cost(ci, -1) < 0.0f || (home_comp >= 0 && veh_comp_[static_cast<size_t>(ci)] != home_comp)) {
 			return;
 		}
 		const Vec2 p = cell_center(x, y);
@@ -371,6 +378,80 @@ float Game::veh_speed_factor(const Vehicle &v, int cell) const {
 	}
 }
 
+void Game::ensure_vehicle_grid() const {
+	const int W = terrain.w, H = terrain.h;
+	const size_t n = static_cast<size_t>(W * H);
+	if (!veh_static_ok_ || veh_static_.size() != n || veh_static_roads_ != roads_version_ || veh_static_trees_ != trees_version) {
+		veh_static_.resize(n);
+		static const float max_tan = std::tan(VEH_MAX_SLOPE_DEG * DEG);
+		for (size_t i = 0; i < n; ++i) {
+			const int cell = static_cast<int>(i);
+			const bool bridge = !terrain.bridge.empty() && terrain.bridge[i];
+			const Terrain t = terrain.cells[i];
+			float c = 1.0f;
+			if (t == Terrain::Water) {
+				c = bridge ? 1.0f / ROAD_SPEED : -1.0f;
+			} else if (t == Terrain::House || (!bridge && slope_tan(cell) > max_tan)) {
+				c = -1.0f;
+			} else {
+				const int road = road_at(cell);
+				if (road == ROAD_ROAD) {
+					c = 1.0f / ROAD_SPEED;
+				} else if (road == ROAD_PATH) {
+					c = 1.0f / PATH_SPEED;
+				} else if (t == Terrain::Sand) {
+					c = 1.0f / SAND_SPEED;
+				} else if (t == Terrain::Forest) {
+					c = 1.0f / FOREST_SPEED;
+				}
+			}
+			veh_static_[i] = c;
+		}
+		veh_static_ok_ = true;
+		veh_static_roads_ = roads_version_;
+		veh_static_trees_ = trees_version;
+		veh_comp_ok_ = false;
+	}
+	if (veh_comp_ok_ && veh_comp_.size() == n && veh_comp_struct_ == structures_version && veh_comp_mines_ == mines_version_) {
+		return;
+	}
+	veh_cost_.resize(n);
+	for (size_t i = 0; i < n; ++i) {
+		const int32_t si = struct_at[i];
+		if (si >= 0) {
+			veh_cost_[i] = structures[static_cast<size_t>(si)].kind == Kind::Gate ? 1.0f / ROAD_SPEED : -1.0f; // own gates open
+		} else {
+			veh_cost_[i] = !mines_.empty() && mines_[i] == 1 ? -1.0f : veh_static_[i]; // own armed mines are avoided
+		}
+	}
+	veh_comp_.assign(n, -1);
+	veh_comp_queue_.clear();
+	int32_t label = 0;
+	for (size_t s0 = 0; s0 < n; ++s0) {
+		if (veh_comp_[s0] >= 0 || veh_cost_[s0] < 0.0f) {
+			continue;
+		}
+		veh_comp_[s0] = label;
+		veh_comp_queue_.push_back(static_cast<int32_t>(s0));
+		while (!veh_comp_queue_.empty()) {
+			const int32_t c = veh_comp_queue_.back();
+			veh_comp_queue_.pop_back();
+			const int cx = c % W, cy = c / W;
+			const int32_t nb[4] = { cx > 0 ? c - 1 : -1, cx + 1 < W ? c + 1 : -1, cy > 0 ? c - W : -1, cy + 1 < H ? c + W : -1 };
+			for (const int32_t m : nb) {
+				if (m >= 0 && veh_comp_[static_cast<size_t>(m)] < 0 && veh_cost_[static_cast<size_t>(m)] >= 0.0f) {
+					veh_comp_[static_cast<size_t>(m)] = label;
+					veh_comp_queue_.push_back(m);
+				}
+			}
+		}
+		++label;
+	}
+	veh_comp_ok_ = true;
+	veh_comp_struct_ = structures_version;
+	veh_comp_mines_ = mines_version_;
+}
+
 int Game::nearest_veh_cell(float x, float y, int own, int radius) const {
 	const int cx = std::max(0, std::min(terrain.w - 1, static_cast<int>(x / CELL)));
 	const int cy = std::max(0, std::min(terrain.h - 1, static_cast<int>(y / CELL)));
@@ -392,6 +473,58 @@ int Game::nearest_veh_cell(float x, float y, int own, int radius) const {
 	return best;
 }
 
+int32_t Game::veh_comp_near(float x, float y) const {
+	ensure_vehicle_grid();
+	const int W = terrain.w, H = terrain.h;
+	const int cx = std::max(0, std::min(W - 1, static_cast<int>(x / CELL)));
+	const int cy = std::max(0, std::min(H - 1, static_cast<int>(y / CELL)));
+	if (veh_comp_[static_cast<size_t>(cy * W + cx)] >= 0) {
+		return veh_comp_[static_cast<size_t>(cy * W + cx)];
+	}
+	for (int oy = -1; oy <= 1; ++oy) { // standing in its bay or a gateway being built: a drivable neighbour
+		for (int ox = -1; ox <= 1; ++ox) {
+			const int gx = cx + ox, gy = cy + oy;
+			if (gx >= 0 && gy >= 0 && gx < W && gy < H && veh_comp_[static_cast<size_t>(gy * W + gx)] >= 0) {
+				return veh_comp_[static_cast<size_t>(gy * W + gx)];
+			}
+		}
+	}
+	return -1;
+}
+
+bool Game::veh_reachable(Vec2 from, Vec2 to) const {
+	const int32_t a = veh_comp_near(from.x, from.y);
+	const int goal = nearest_veh_cell(to.x, to.y, -1, 3);
+	return a >= 0 && goal >= 0 && veh_comp_[static_cast<size_t>(goal)] == a;
+}
+
+int Game::veh_nearest_reachable(float sx, float sy, float x, float y) const {
+	const int32_t comp = veh_comp_near(sx, sy);
+	if (comp < 0) {
+		return -1;
+	}
+	const int W = terrain.w;
+	int best = -1;
+	float best_d = 0.0f;
+	for (size_t i = 0; i < veh_comp_.size(); ++i) {
+		if (veh_comp_[i] != comp) {
+			continue;
+		}
+		const Vec2 p = cell_center(static_cast<int>(i) % W, static_cast<int>(i) / W);
+		const float d = (p.x - x) * (p.x - x) + (p.y - y) * (p.y - y);
+		if (best < 0 || d < best_d) {
+			best = static_cast<int>(i);
+			best_d = d;
+		}
+	}
+	return best;
+}
+
+Vec2 Game::post_parking_point() const {
+	const Vec2 c = cp_center();
+	return Vec2{ c.x, c.y + static_cast<float>(cp_idx_ >= 0 ? structures[static_cast<size_t>(cp_idx_)].h : 2) * CELL * 0.5f + 8.0f };
+}
+
 bool Game::veh_route(float sx, float sy, int goal, int own, std::vector<int32_t> &route) const {
 	route.clear();
 	const int W = terrain.w, H = terrain.h;
@@ -405,6 +538,22 @@ bool Game::veh_route(float sx, float sy, int goal, int own, std::vector<int32_t>
 	if (start == goal) {
 		return true;
 	}
+	ensure_vehicle_grid();
+	{
+		// Different 4-connected component from the start cell and all its neighbours: no route, no search.
+		const int32_t gc = veh_comp_[static_cast<size_t>(goal)];
+		bool same = false;
+		for (int oy = -1; oy <= 1 && !same; ++oy) {
+			for (int ox = -1; ox <= 1 && !same; ++ox) {
+				const int x = scx + ox, y = scy + oy;
+				same = x >= 0 && y >= 0 && x < W && y < H && veh_comp_[static_cast<size_t>(y * W + x)] == gc;
+			}
+		}
+		if (!same) {
+			return false;
+		}
+	}
+	++astar_runs_;
 	if (astar_g_.size() != n) {
 		astar_g_.assign(n, 0.0f);
 		astar_from_.assign(n, -1);
@@ -418,7 +567,9 @@ bool Game::veh_route(float sx, float sy, int goal, int own, std::vector<int32_t>
 	}
 	const uint32_t OPEN = astar_gen_, CLOSED = astar_gen_ + 1;
 	const int gx = goal % W, gy = goal / W;
-	const float hmin = 1.0f / ROAD_SPEED;
+	// Octile distance at road cost, weighted by VEH_ASTAR_W: routes cost at most that much more than the
+	// best one (roads are still taken), for far fewer cells searched on open ground.
+	const float hmin = VEH_ASTAR_W / ROAD_SPEED;
 	auto heur = [&](int c) {
 		const int dx = std::abs(c % W - gx), dy = std::abs(c / W - gy);
 		const int mn = std::min(dx, dy), mx = std::max(dx, dy);
@@ -457,12 +608,12 @@ bool Game::veh_route(float sx, float sy, int goal, int own, std::vector<int32_t>
 			if (astar_stamp_[static_cast<size_t>(nc)] == CLOSED) {
 				continue;
 			}
-			const float c = veh_cell_cost(nc, own);
+			const float c = veh_cost_[static_cast<size_t>(nc)];
 			if (c < 0.0f) {
 				continue;
 			}
 			const bool diag = k >= 4;
-			if (diag && (veh_cell_cost(cy * W + nx, own) < 0.0f || veh_cell_cost(ny * W + cx, own) < 0.0f)) {
+			if (diag && (veh_cost_[static_cast<size_t>(cy * W + nx)] < 0.0f || veh_cost_[static_cast<size_t>(ny * W + cx)] < 0.0f)) {
 				continue; // no corner cutting
 			}
 			const float g = g0 + c * (diag ? SQRT2 : 1.0f);
@@ -489,7 +640,7 @@ bool Game::veh_route(float sx, float sy, int goal, int own, std::vector<int32_t>
 
 // Plans the route to (x, y). in_bay: the goal is a bay point (A* to its apron, then straight in).
 // A vehicle in a bay first drives straight out to its apron.
-bool Game::vehicle_set_goal(Vehicle &v, float x, float y, bool in_bay) {
+bool Game::vehicle_set_goal(Vehicle &v, float x, float y, bool in_bay, const VehicleOrderCheck *planned, bool best_effort) {
 	v.has_goal = true;
 	v.gx = x;
 	v.gy = y;
@@ -499,6 +650,8 @@ bool Game::vehicle_set_goal(Vehicle &v, float x, float y, bool in_bay) {
 	v.path_struct_ver = structures_version;
 	v.path_mines_ver = mines_version_;
 	v.stuck_t = 0.0f;
+	v.stuck_ref = 1e30f;
+	v.stuck_tries = 0;
 	v.arrived = false;
 	float sx = v.x, sy = v.y;
 	if (v.in_bay && v.home >= 0 && v.home < static_cast<int>(structures.size())) {
@@ -521,8 +674,27 @@ bool Game::vehicle_set_goal(Vehicle &v, float x, float y, bool in_bay) {
 		goal = nearest_veh_cell(x, y, -1, 3);
 	}
 	std::vector<int32_t> route;
-	const bool ok = goal >= 0 && veh_route(sx, sy, goal, -1, route);
+	bool ok = false;
+	if (planned && !in_bay && planned->goal_cell == goal) {
+		route = planned->cells; // check_vehicle_order already searched this leg (same start, same goal)
+		ok = true;
+	} else {
+		ok = goal >= 0 && veh_route(sx, sy, goal, -1, route);
+	}
 	v.unreachable = !ok;
+	if (!ok && best_effort) {
+		// Convoys and returns: drive as close as the roads allow (unreachable stays set: the UI flags it,
+		// and a parked return tries again when structures or mines change).
+		const int near = veh_nearest_reachable(sx, sy, x, y);
+		if (near >= 0 && veh_route(sx, sy, near, -1, route)) {
+			const Vec2 p = cell_center(near % terrain.w, near / terrain.w);
+			v.gx = p.x;
+			v.gy = p.y;
+			v.goal_in_bay = false;
+			v.path.insert(v.path.end(), route.begin(), route.end());
+			return false;
+		}
+	}
 	if (!ok) {
 		v.path.clear();
 		return false;
@@ -561,10 +733,10 @@ void Game::deliver_convoy(int req_kind) {
 	const VehicleInfo &vi = vehicle_info(v->kind);
 	if (v->home >= 0 && v->bay >= 0) {
 		const Vec2 bp = bay_point(structures[static_cast<size_t>(v->home)], v->bay);
-		vehicle_set_goal(*v, bp.x, bp.y, true);
+		vehicle_set_goal(*v, bp.x, bp.y, true, nullptr, true);
 	} else {
-		Vec2 p = v->home >= 0 ? apron_point(structures[static_cast<size_t>(v->home)], 0) : Vec2{ c.x, c.y + 10.0f };
-		vehicle_set_goal(*v, p.x, p.y, false);
+		const Vec2 p = v->home >= 0 ? apron_point(structures[static_cast<size_t>(v->home)], 0) : post_parking_point();
+		vehicle_set_goal(*v, p.x, p.y, false, nullptr, true);
 	}
 	if (!v->path.empty()) {
 		eta = static_cast<float>(v->path.size()) * CELL * 1.1f / (vi.speed_road * 0.8f);
@@ -694,18 +866,21 @@ VehicleOrderCheck Game::check_vehicle_order(int id, const std::string &order, Ve
 	std::vector<int32_t> route;
 	const int goal = nearest_veh_cell(a.x, a.y, -1, 3);
 	if (goal < 0 || !veh_route(sx, sy, goal, -1, route)) {
-		r.reason = "ERR_UNREACHABLE";
+		r.reason = "ERR_NO_ROUTE"; // step 3f review: vehicle wording (ERR_UNREACHABLE is the soldiers' walkway text)
 		return r;
 	}
 	for (const int32_t c : route) {
 		r.route.push_back(cell_center(c % terrain.w, c / terrain.w));
 	}
+	r.cells = route;
+	r.goal_cell = goal;
 	if (order == "patrol") {
 		const int goal_b = nearest_veh_cell(b.x, b.y, -1, 3);
 		const Vec2 ga = cell_center(goal % terrain.w, goal / terrain.w);
 		if (goal_b < 0 || !veh_route(ga.x, ga.y, goal_b, -1, route)) {
-			r.reason = "ERR_UNREACHABLE";
+			r.reason = "ERR_NO_ROUTE";
 			r.route.clear();
+			r.cells.clear();
 			return r;
 		}
 		for (const int32_t c : route) {
@@ -729,37 +904,12 @@ bool Game::order_vehicle(int id, const std::string &order, Vec2 a, Vec2 b) {
 		Squad *q = squad_mut(v.squad_aboard);
 		v.squad_aboard = 0;
 		if (q) {
-			const size_t n = q->soldiers.size();
-			for (size_t k = 0; k < n; ++k) {
-				Soldier &so = q->soldiers[k];
-				const float ang = static_cast<float>(k) * 2.0f * PI / static_cast<float>(std::max<size_t>(1, n));
-				float px = v.x + std::cos(ang) * 3.0f, py = v.y + std::sin(ang) * 3.0f;
-				const int cx = std::max(0, std::min(terrain.w - 1, static_cast<int>(px / CELL)));
-				const int cy = std::max(0, std::min(terrain.h - 1, static_cast<int>(py / CELL)));
-				if (!survivor_walkable(cy * terrain.w + cx)) {
-					px = v.x;
-					py = v.y;
-				}
-				so.x = so.tx = so.gx = clampf(px, 0.5f, static_cast<float>(terrain.w) * CELL - 0.5f);
-				so.y = so.ty = so.gy = clampf(py, 0.5f, static_cast<float>(terrain.h) * CELL - 0.5f);
-				so.path.clear();
-				so.path_i = 0;
-				so.path_tx = so.path_ty = -1.0f;
-				so.aboard = false;
-				so.inside = false;
-				so.on_cell = -1;
-				so.climbing = false;
-				so.at_post = false;
-				so.target = -1;
-			}
-			q->vehicle = 0;
-			q->aboard = false;
+			const Vec2 out = squad_off_vehicle(*q, &v);
 			q->order = SquadOrder::Guard; // holds the spot; squad orders work again
 			q->order_cells.clear();
-			q->order_cells.push_back(CellPos{ static_cast<int>(v.x / CELL), static_cast<int>(v.y / CELL) });
+			q->order_cells.push_back(CellPos{ static_cast<int>(out.x / CELL), static_cast<int>(out.y / CELL) });
 			q->walk_cells.clear();
 			q->walk_run.clear();
-			friendly_version_ = ~0u;
 		}
 		GameEvent e;
 		e.type = GameEvent::VehicleOrderDone;
@@ -768,10 +918,10 @@ bool Game::order_vehicle(int id, const std::string &order, Vec2 a, Vec2 b) {
 		events.push_back(e);
 		return true;
 	}
-	if (v.squad_loading != 0) { // another order calls off a pending load
+	if (v.squad_loading != 0) { // another order calls off a pending load: whoever climbed in gets out
 		if (Squad *q = squad_mut(v.squad_loading)) {
-			if (!q->aboard) {
-				q->vehicle = 0;
+			if (!q->aboard && q->vehicle == v.id) {
+				squad_off_vehicle(*q, &v);
 			}
 		}
 		v.squad_loading = 0;
@@ -786,6 +936,14 @@ bool Game::order_vehicle(int id, const std::string &order, Vec2 a, Vec2 b) {
 	v.b = b;
 	if (order == "load") {
 		Squad *q = squad_mut(static_cast<int>(b.x));
+		if (q->vehicle != 0 && q->vehicle != v.id) { // it was walking to another APC: that one stops waiting
+			Vehicle *old = vehicle_mut(q->vehicle);
+			if (old && old->squad_loading == q->id) {
+				old->squad_loading = 0;
+				vehicle_hold(*old);
+			}
+			squad_off_vehicle(*q, old);
+		}
 		v.order = VehOrder::Load;
 		v.squad_loading = q->id;
 		v.has_goal = false;
@@ -810,8 +968,72 @@ bool Game::order_vehicle(int id, const std::string &order, Vec2 a, Vec2 b) {
 		return true;
 	}
 	v.order = order == "move" ? VehOrder::Move : (order == "patrol" ? VehOrder::Patrol : (order == "sortie" ? VehOrder::Sortie : VehOrder::Guard));
-	vehicle_set_goal(v, a.x, a.y, false);
+	vehicle_set_goal(v, a.x, a.y, false, &chk);
 	return true;
+}
+
+void Game::vehicle_hold(Vehicle &v) {
+	v.order = VehOrder::Move; // holds where it is
+	v.a = v.b = Vec2{ v.x, v.y };
+	v.has_goal = false;
+	v.path.clear();
+	v.path_i = 0;
+	v.arrived = true;
+	v.done_sent = true;
+	v.squad_loading = 0;
+}
+
+Vec2 Game::squad_off_vehicle(Squad &q, const Vehicle *v) {
+	float cx = v ? v->x : 0.0f, cy = v ? v->y : 0.0f;
+	if (v && v->in_bay && v->home >= 0 && v->home < static_cast<int>(structures.size()) && structures[static_cast<size_t>(v->home)].alive()) {
+		const Vec2 ap = apron_point(structures[static_cast<size_t>(v->home)], v->bay); // out through the doors
+		cx = ap.x;
+		cy = ap.y;
+	}
+	const size_t n = q.soldiers.size();
+	for (size_t k = 0; k < n; ++k) {
+		Soldier &so = q.soldiers[k];
+		if (!so.aboard) {
+			continue;
+		}
+		so.aboard = false;
+		so.inside = false;
+		so.path.clear();
+		so.path_i = 0;
+		so.path_tx = so.path_ty = -1.0f;
+		so.on_cell = -1;
+		so.climbing = false;
+		so.at_post = false;
+		so.target = -1;
+		so.state = 0;
+		if (!v) {
+			continue; // vehicle gone: they stay where they are
+		}
+		const float ang = static_cast<float>(k) * 2.0f * PI / static_cast<float>(std::max<size_t>(1, n));
+		float px = cx + std::cos(ang) * 3.0f, py = cy + std::sin(ang) * 3.0f;
+		const int gx = std::max(0, std::min(terrain.w - 1, static_cast<int>(px / CELL)));
+		const int gy = std::max(0, std::min(terrain.h - 1, static_cast<int>(py / CELL)));
+		if (!survivor_walkable(gy * terrain.w + gx)) {
+			px = cx;
+			py = cy;
+		}
+		so.x = so.tx = so.gx = clampf(px, 0.5f, static_cast<float>(terrain.w) * CELL - 0.5f);
+		so.y = so.ty = so.gy = clampf(py, 0.5f, static_cast<float>(terrain.h) * CELL - 0.5f);
+	}
+	q.vehicle = 0;
+	q.aboard = false;
+	friendly_version_ = ~0u;
+	return Vec2{ cx, cy };
+}
+
+bool Game::vehicle_engine_on(const Vehicle &v) const {
+	if (!v.alive() || v.in_bay || v.inbound) {
+		return v.alive() && v.inbound; // convoys drive in with the engine running (their own fuel)
+	}
+	if (v.order == VehOrder::Return && v.state == VehState::Parked) {
+		return false; // parked at home (apron / by the post)
+	}
+	return v.still_t < VEH_ENGINE_OFF_S; // silent watch: holding with nothing to shoot
 }
 
 bool Game::set_vehicle_lights(int id, bool on) {
@@ -832,6 +1054,7 @@ void Game::update_vehicles(float dt, float game_hours) {
 		return;
 	}
 	const bool night = clock.is_night();
+	veh_replans_left_ = VEH_REPLANS_PER_STEP;
 	if (zombie_hold_.size() < horde.capacity()) {
 		zombie_hold_.resize(horde.capacity(), 0); // walkers biting a vehicle stand still next substep
 	}
@@ -846,6 +1069,14 @@ void Game::update_vehicles(float dt, float game_hours) {
 	// Wrecks go after VEH_WRECK_S.
 	vehicles_.erase(std::remove_if(vehicles_.begin(), vehicles_.end(), [](const Vehicle &v) { return !v.alive() && v.wreck_t >= VEH_WRECK_S; }),
 			vehicles_.end());
+}
+
+bool Game::vehicle_replan_ok() {
+	if (veh_replans_left_ <= 0) {
+		return false; // later substep: the conditions that asked for it still hold then
+	}
+	--veh_replans_left_;
+	return true;
 }
 
 void Game::update_vehicle(Vehicle &v, float dt, float game_hours, bool night) {
@@ -869,10 +1100,23 @@ void Game::update_vehicle(Vehicle &v, float dt, float game_hours, bool night) {
 		v.contacts = 0;
 	}
 	vehicle_weapons(v, dt);
-	// Fuel from the global pool (convoys bring their own; nothing in a bay or parked with the engine off).
+	// Silent watch: standing still with no target and nowhere to go, the crew switches the engine off
+	// after VEH_ENGINE_OFF_S (no idle noise or fuel); it starts again to drive or fire.
+	if (v.speed > 0.3f || v.target >= 0 || v.coax_target >= 0 || v.firing > 0.5f || (v.has_goal && !v.arrived)) {
+		v.still_t = 0.0f;
+	} else {
+		v.still_t = std::min(v.still_t + dt, 1e6f);
+	}
+	// A load order whose squad is gone (lost on the way, or given another order): stop waiting, hold.
+	if (v.order == VehOrder::Load) {
+		const Squad *lq = v.squad_loading != 0 ? squad(v.squad_loading) : nullptr;
+		if (!lq || lq->vehicle != v.id) {
+			vehicle_hold(v);
+		}
+	}
+	// Fuel from the global pool (convoys bring their own; nothing in a bay or with the engine off).
 	const VehicleInfo &vi = vehicle_info(v.kind);
-	const bool engine_off = v.inbound || v.in_bay || (v.order == VehOrder::Return && v.state == VehState::Parked);
-	if (!engine_off && fuel > 0.0f) {
+	if (!v.inbound && vehicle_engine_on(v) && fuel > 0.0f) {
 		fuel -= vi.fuel_h * game_hours * (v.speed > 0.3f ? 1.0f : VEH_IDLE_FUEL);
 		if (fuel <= 0.0f) {
 			fuel = 0.0f;
@@ -921,8 +1165,13 @@ void Game::vehicle_goal(Vehicle &v, float dt) {
 				vehicle_parked(v); // just arrived: in a bay, on the apron or by the post
 				return;
 			}
+			bool retry = false;
 			if (v.in_bay || v.arrived) {
-				return;
+				// Parked short of home (no route): try again once structures or mines changed.
+				retry = v.arrived && !v.in_bay && v.unreachable && (v.path_struct_ver != structures_version || v.path_mines_ver != mines_version_);
+				if (!retry) {
+					return;
+				}
 			}
 			if (v.home >= 0 && (v.home >= static_cast<int>(structures.size()) || !structures[static_cast<size_t>(v.home)].alive())) {
 				v.home = -1;
@@ -930,15 +1179,20 @@ void Game::vehicle_goal(Vehicle &v, float dt) {
 				v.has_goal = false;
 			}
 			if (!v.has_goal) {
+				if (!vehicle_replan_ok()) {
+					return;
+				}
+				if (retry) {
+					v.arrived = false; // done_sent stays set: no second "return" when it parks again
+					v.on_apron = false;
+				}
 				vehicle_pick_bay(v);
 				if (v.home >= 0 && v.bay >= 0) {
 					const Vec2 bp = bay_point(structures[static_cast<size_t>(v.home)], v.bay);
-					vehicle_set_goal(v, bp.x, bp.y, true);
+					vehicle_set_goal(v, bp.x, bp.y, true, nullptr, true);
 				} else {
-					const Vec2 c = cp_center();
-					const Vec2 p = v.home >= 0 ? apron_point(structures[static_cast<size_t>(v.home)], v.id % VEH_BAYS)
-											   : Vec2{ c.x, c.y + static_cast<float>(cp_idx_ >= 0 ? structures[static_cast<size_t>(cp_idx_)].h : 2) * CELL * 0.5f + 8.0f };
-					vehicle_set_goal(v, p.x, p.y, false);
+					const Vec2 p = v.home >= 0 ? apron_point(structures[static_cast<size_t>(v.home)], v.id % VEH_BAYS) : post_parking_point();
+					vehicle_set_goal(v, p.x, p.y, false, nullptr, true);
 				}
 			}
 			return;
@@ -957,7 +1211,7 @@ void Game::vehicle_goal(Vehicle &v, float dt) {
 			if (v.arrived && v.unreachable) {
 				v.order = VehOrder::Move; // the way is cut: stop patrolling and hold here
 				v.done_sent = true;
-			} else if (v.arrived) {
+			} else if (v.arrived && vehicle_replan_ok()) {
 				v.patrol_leg = 1 - v.patrol_leg;
 				const Vec2 p = v.patrol_leg == 0 ? v.a : v.b;
 				vehicle_set_goal(v, p.x, p.y, false);
@@ -965,7 +1219,7 @@ void Game::vehicle_goal(Vehicle &v, float dt) {
 			return;
 		case VehOrder::Guard: {
 			const float d = std::hypot(v.a.x - v.x, v.a.y - v.y);
-			if (v.arrived && d > GUARD_VEH_R + 5.0f) {
+			if (v.arrived && d > GUARD_VEH_R + 5.0f && vehicle_replan_ok()) {
 				vehicle_set_goal(v, v.a.x, v.a.y, false); // pushed off its post: back
 			} else if (!v.arrived && v.has_goal && d < GUARD_VEH_R * 0.3f) {
 				v.arrived = true;
@@ -1037,14 +1291,17 @@ void Game::vehicle_drive(Vehicle &v, float dt, bool night) {
 	}
 	const int own = v.home;
 	// Structures / mines changed: re-plan only when a cell still ahead became impassable.
+	// Re-plans are capped per substep (VEH_REPLANS_PER_STEP): without budget the versions stay stale and
+	// the check runs again next substep, while the vehicle keeps driving (it never enters a blocked cell).
 	if (v.path_struct_ver != structures_version || v.path_mines_ver != mines_version_) {
-		v.path_struct_ver = structures_version;
-		v.path_mines_ver = mines_version_;
 		bool blocked = false;
 		for (size_t k = v.path_i; k < v.path.size() && !blocked; ++k) {
 			blocked = veh_cell_cost(v.path[k], own) < 0.0f;
 		}
-		if (blocked) {
+		if (!blocked) {
+			v.path_struct_ver = structures_version;
+			v.path_mines_ver = mines_version_;
+		} else if (vehicle_replan_ok()) {
 			vehicle_set_goal(v, v.gx, v.gy, v.goal_in_bay);
 		}
 	}
@@ -1134,6 +1391,47 @@ void Game::vehicle_drive(Vehicle &v, float dt, bool night) {
 	} else {
 		v.speed = std::max(sp, v.speed - 6.0f * dt);
 	}
+	// Progress along the route (cells left + distance to the next one). No progress for 3 s while it
+	// wants to move (not waiting at a gate or out of fuel) = stuck: another vehicle holds the goal, or
+	// separation keeps pushing it back. Near the goal that counts as arrived; else re-plan, and after
+	// VEH_STUCK_TRIES re-plans without progress it holds where it is (unreachable).
+	const float remain = static_cast<float>(v.path.size() - std::min(v.path_i, v.path.size())) * CELL + dist;
+	if (sp <= 0.0f) {
+		v.stuck_t = 0.0f;
+		v.stuck_ref = remain;
+	} else if (remain < v.stuck_ref - 1.0f) {
+		v.stuck_t = 0.0f;
+		v.stuck_ref = remain;
+		v.stuck_tries = 0;
+	} else if ((v.stuck_t += dt) > VEH_STUCK_S) {
+		if (remain < 2.0f * vi.radius + 3.0f) {
+			if (v.goal_in_bay && v.home >= 0) {
+				float yaw = v.yaw;
+				const Vec2 bp = bay_point(structures[static_cast<size_t>(v.home)], v.bay, &yaw);
+				v.x = bp.x; // the last few metres into its bay
+				v.y = bp.y;
+				v.yaw = yaw;
+				v.in_bay = true;
+			}
+			v.path_i = v.path.size();
+			v.arrived = true;
+			v.speed = 0.0f;
+			return;
+		}
+		if (v.stuck_tries >= VEH_STUCK_TRIES) {
+			v.path_i = v.path.size();
+			v.unreachable = true;
+			v.arrived = true;
+			v.speed = 0.0f;
+			return;
+		}
+		if (vehicle_replan_ok()) {
+			const int tries = v.stuck_tries + 1;
+			vehicle_set_goal(v, v.gx, v.gy, v.goal_in_bay); // plan again from here
+			v.stuck_tries = tries;
+			return;
+		}
+	}
 	if (v.speed <= 0.0f || dist <= 1e-4f) {
 		v.speed = std::max(0.0f, v.speed);
 		return;
@@ -1167,14 +1465,6 @@ void Game::vehicle_drive(Vehicle &v, float dt, bool night) {
 	}
 	v.x = nx;
 	v.y = ny;
-	if (moved < step * 0.2f && sp > 0.0f) {
-		v.stuck_t += dt;
-		if (v.stuck_t > 3.0f) {
-			vehicle_set_goal(v, v.gx, v.gy, v.goal_in_bay); // stuck: plan again from here
-		}
-	} else {
-		v.stuck_t = 0.0f;
-	}
 	v.speed = moved / dt;
 }
 
@@ -1295,9 +1585,9 @@ void Game::vehicle_destroyed(Vehicle &v) {
 		if (q.vehicle != v.id) {
 			continue;
 		}
-		if (q.aboard) {
-			while (!q.soldiers.empty()) {
-				lose_soldier(q, q.soldiers.size() - 1);
+		for (size_t k = q.soldiers.size(); k-- > 0;) {
+			if (q.aboard || q.soldiers[k].aboard) { // inside the hull (also those already climbed in)
+				lose_soldier(q, k);
 			}
 		}
 		q.vehicle = 0;
@@ -1353,7 +1643,9 @@ void Game::vehicle_separation() {
 			auto try_move = [&](Vehicle &v, float px, float py) {
 				const int c = static_cast<int>(clampf(py, 0.0f, static_cast<float>(terrain.h) * CELL - 0.01f) / CELL) * terrain.w +
 						static_cast<int>(clampf(px, 0.0f, static_cast<float>(terrain.w) * CELL - 0.01f) / CELL);
-				if (veh_cell_cost(c, v.home) >= 0.0f) {
+				const int32_t si = struct_at[static_cast<size_t>(c)];
+				const bool shut_gate = si >= 0 && structures[static_cast<size_t>(si)].kind == Kind::Gate && structures[static_cast<size_t>(si)].gate_t < 0.9f;
+				if (!shut_gate && veh_cell_cost(c, v.home) >= 0.0f) {
 					v.x = px;
 					v.y = py;
 				}
@@ -1580,8 +1872,7 @@ void Game::vehicle_squads(float dt) {
 		}
 		Vehicle *v = vehicle_mut(q.vehicle);
 		if (!v || !v->alive()) {
-			q.vehicle = 0;
-			q.aboard = false;
+			squad_off_vehicle(q, nullptr);
 			continue;
 		}
 		if (q.aboard) {
@@ -1663,8 +1954,8 @@ void Game::vehicle_squads(float dt) {
 void Game::noise_parts_3f(float &vehs, float &tank_gun) const {
 	vehs = NOISE_VEH_WRECK * wreck_noise_;
 	for (const Vehicle &v : vehicles_) {
-		if (!v.alive() || v.in_bay || (v.order == VehOrder::Return && v.state == VehState::Parked)) {
-			continue;
+		if (!vehicle_engine_on(v)) {
+			continue; // in a bay, parked at home, or on silent watch
 		}
 		const VehicleInfo &vi = vehicle_info(v.kind);
 		vehs += v.speed > 0.3f ? vi.noise_move : vi.noise_idle;

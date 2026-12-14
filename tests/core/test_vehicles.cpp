@@ -469,6 +469,7 @@ TEST_CASE("routing: cost table, water and bridges, slopes, mines, walls and gate
 	}
 	const CellPos bridge{ cp.x + 30, ry };
 	g.terrain.bridge[static_cast<size_t>(g.cell_index(bridge))] = 1;
+	g.invalidate_vehicle_grid(); // terrain edited directly
 	std::vector<int32_t> route;
 	const Vec2 s = centre(cp.x, ry - 5), t = centre(cp.x, ry + 5);
 	REQUIRE(g.veh_route(s.x, s.y, g.cell_index({ cp.x, ry + 5 }), -1, route));
@@ -479,8 +480,10 @@ TEST_CASE("routing: cost table, water and bridges, slopes, mines, walls and gate
 	(void)t;
 	// No bridge: unreachable.
 	g.terrain.bridge[static_cast<size_t>(g.cell_index(bridge))] = 0;
+	g.invalidate_vehicle_grid();
 	CHECK_FALSE(g.veh_route(s.x, s.y, g.cell_index({ cp.x, ry + 5 }), -1, route));
 	g.terrain.bridge[static_cast<size_t>(g.cell_index(bridge))] = 1;
+	g.invalidate_vehicle_grid();
 
 	// A steep bank (> 25 degrees) is impassable; a gentle one is not.
 	const CellPos hill{ cp.x - 20, cp.y - 20 };
@@ -541,7 +544,7 @@ TEST_CASE("orders: reasons, move (done), patrol a<->b, guard, return") {
 			g.terrain.cells[static_cast<size_t>(g.cell_index({ x, y }))] = Terrain::Water;
 		}
 	}
-	CHECK(g.check_vehicle_order(id, "move", centre(lake.x, lake.y), home).reason == "ERR_UNREACHABLE");
+	CHECK(g.check_vehicle_order(id, "move", centre(lake.x, lake.y), home).reason == "ERR_NO_ROUTE");
 	const float fuel = g.fuel;
 	g.fuel = 0.0f;
 	CHECK(g.check_vehicle_order(id, "move", centre(cp.x + 20, cp.y), home).reason == "ERR_NO_FUEL");
@@ -963,4 +966,323 @@ TEST_CASE("garage destroyed: its vehicles lose the bay and park elsewhere") {
 	run(g, 15.0f, true);
 	CHECK(g.vehicle(id)->alive());
 	CHECK(g.vehicle(id)->state == VehState::Parked);
+}
+
+// ---------------------------------------------------------------- step 3f review (DevPiet): regressions
+
+namespace {
+
+float vehicle_noise(const Game &g) {
+	for (const NoiseSourceInfo &n : g.noise_sources()) {
+		if (std::string(n.kind) == "vehicles") {
+			return n.amount;
+		}
+	}
+	return 0.0f;
+}
+
+// A closed ring of walls (no gate) round the post, radius r cells.
+void wall_ring(Game &g, CellPos cp, int r) {
+	REQUIRE(g.build_wall_line({ cp.x - r, cp.y - r }, { cp.x + r, cp.y - r }) > 0);
+	REQUIRE(g.build_wall_line({ cp.x + r, cp.y - r }, { cp.x + r, cp.y + r }) > 0);
+	REQUIRE(g.build_wall_line({ cp.x + r, cp.y + r }, { cp.x - r, cp.y + r }) > 0);
+	REQUIRE(g.build_wall_line({ cp.x - r, cp.y + r }, { cp.x - r, cp.y - r }) > 0);
+}
+
+} // namespace
+
+TEST_CASE("routing review: no route is answered without a search; orders search once; ERR_NO_ROUTE") {
+	Game g;
+	const CellPos cp = setup(g);
+	const CellPos pocket{ cp.x + 40, cp.y + 40 };
+	for (int y = pocket.y - 2; y <= pocket.y + 2; ++y) {
+		for (int x = pocket.x - 2; x <= pocket.x + 2; ++x) {
+			if (std::abs(x - pocket.x) == 2 || std::abs(y - pocket.y) == 2) {
+				REQUIRE(g.build_wall_line({ x, y }, { x, y }) == 1);
+			}
+		}
+	}
+	std::vector<int32_t> route;
+	const Vec2 s = centre(cp.x + 10, cp.y + 10);
+	CHECK_FALSE(g.veh_route(s.x, s.y, g.cell_index(pocket), -1, route));
+	CHECK_FALSE(g.veh_reachable(s, centre(pocket.x, pocket.y)));
+	CHECK(g.veh_reachable(s, centre(cp.x + 60, cp.y + 10)));
+	const int id = g.debug_spawn_vehicle(VehicleKind::Patrol4x4, s.x, s.y);
+	CHECK(g.check_vehicle_order(id, "move", centre(pocket.x, pocket.y), {}).reason == "ERR_NO_ROUTE");
+	CHECK(g.check_vehicle_order(id, "patrol", centre(cp.x + 30, cp.y + 10), centre(pocket.x, pocket.y)).reason == "ERR_NO_ROUTE");
+	// A move order plans its route once (check + order share the search).
+	const uint32_t runs = g.astar_runs();
+	REQUIRE(g.order_vehicle(id, "move", centre(cp.x + 60, cp.y + 10), {}));
+	CHECK(g.astar_runs() == runs + 1);
+	CHECK(g.vehicle(id)->path.size() > 20);
+	// A gate in the pocket wall opens a way in.
+	REQUIRE(g.place("gate", { pocket.x - 2, pocket.y }, 0));
+	CHECK(g.veh_reachable(s, centre(pocket.x, pocket.y)));
+	CHECK(g.check_vehicle_order(id, "move", centre(pocket.x, pocket.y), {}).ok);
+}
+
+TEST_CASE("routing review: re-plans after a wall cuts the routes are spread over substeps") {
+	Game g;
+	const CellPos cp = setup(g);
+	std::vector<int> ids;
+	for (int i = 0; i < 4; ++i) {
+		const Vec2 p = centre(cp.x + 10, cp.y - 6 + i * 4);
+		ids.push_back(g.debug_spawn_vehicle(VehicleKind::Mrap, p.x, p.y));
+	}
+	const Vec2 goal = centre(cp.x + 70, cp.y);
+	for (size_t k = 0; k < ids.size(); ++k) {
+		REQUIRE(g.order_vehicle(ids[k], "move", Vec2{ goal.x, goal.y - 8.0f + static_cast<float>(k) * 5.0f }, {}));
+	}
+	run(g, 1.0f, true);
+	// A wall line across every route (with a way round at its south end).
+	REQUIRE(g.build_wall_line({ cp.x + 30, cp.y - 30 }, { cp.x + 30, cp.y + 20 }) > 0);
+	uint32_t peak = 0;
+	std::vector<GameEvent> evs;
+	for (int i = 0; i < 30 * 40; ++i) {
+		const uint32_t r0 = g.astar_runs();
+		g.step(1.0f / 30.0f);
+		g.horde.clear();
+		peak = std::max(peak, g.astar_runs() - r0);
+		evs.insert(evs.end(), g.events.begin(), g.events.end());
+		g.events.clear();
+		for (const int id : ids) {
+			const Vehicle *v = g.vehicle(id);
+			CHECK(g.struct_at[static_cast<size_t>(g.cell_index({ static_cast<int>(v->x / CELL), static_cast<int>(v->y / CELL) }))] < 0);
+		}
+	}
+	CHECK(peak <= static_cast<uint32_t>(VEH_REPLANS_PER_STEP));
+	int done = 0;
+	for (const GameEvent &e : evs) {
+		done += e.type == GameEvent::VehicleOrderDone && e.key == "move" ? 1 : 0;
+	}
+	CHECK(done == 4);
+	for (const int id : ids) {
+		CHECK(g.vehicle(id)->x > centre(cp.x + 30, cp.y).x); // all went round the wall
+		CHECK_FALSE(g.vehicle(id)->unreachable);
+	}
+}
+
+TEST_CASE("routing review: two vehicles sent to the same point both settle (no endless re-planning)") {
+	Game g;
+	const CellPos cp = setup(g);
+	const Vec2 a = centre(cp.x + 10, cp.y + 10), b = centre(cp.x + 10, cp.y + 14);
+	const int v1 = g.debug_spawn_vehicle(VehicleKind::Mbt, a.x, a.y);
+	const int v2 = g.debug_spawn_vehicle(VehicleKind::Apc, b.x, b.y);
+	const Vec2 t = centre(cp.x + 40, cp.y + 12);
+	REQUIRE(g.order_vehicle(v1, "move", t, {}));
+	REQUIRE(g.order_vehicle(v2, "move", t, {}));
+	std::vector<GameEvent> evs = run(g, 30.0f, true);
+	int done = 0;
+	for (const GameEvent &e : evs) {
+		done += e.type == GameEvent::VehicleOrderDone && e.key == "move" ? 1 : 0;
+	}
+	CHECK(done == 2);
+	const uint32_t runs = g.astar_runs();
+	run(g, 10.0f, true);
+	CHECK(g.astar_runs() == runs); // settled: no more searches
+	CHECK(g.vehicle(v1)->state == VehState::Parked);
+	CHECK(g.vehicle(v2)->state == VehState::Parked);
+	CHECK(dist(*g.vehicle(v1), t.x, t.y) < 8.0f);
+	CHECK(dist(*g.vehicle(v2), t.x, t.y) < 8.0f);
+	CHECK_FALSE(g.vehicle(v1)->unreachable); // close enough counts as there
+	CHECK_FALSE(g.vehicle(v2)->unreachable);
+}
+
+TEST_CASE("idle noise review: silent watch after 10 s holding; parked home is silent; driving / firing is not") {
+	Game g;
+	const CellPos cp = setup(g);
+	const Vec2 p = centre(cp.x + 40, cp.y + 40);
+	const int id = g.debug_spawn_vehicle(VehicleKind::Mbt, p.x, p.y);
+	REQUIRE(g.order_vehicle(id, "move", centre(cp.x + 45, cp.y + 40), {}));
+	run(g, 1.0f, true);
+	CHECK(g.vehicle_engine_on(*g.vehicle(id)));
+	CHECK(vehicle_noise(g) > 0.0f);
+	run(g, 5.0f, true);
+	CHECK(g.vehicle(id)->arrived);
+	CHECK(vehicle_noise(g) == doctest::Approx(vehicle_info(VehicleKind::Mbt).noise_idle)); // idling
+	run(g, VEH_ENGINE_OFF_S + 1.0f, true);
+	CHECK_FALSE(g.vehicle_engine_on(*g.vehicle(id)));
+	CHECK(vehicle_noise(g) == 0.0f);
+	const float fuel = g.fuel;
+	run(g, 20.0f, true);
+	CHECK(g.fuel == doctest::Approx(fuel)); // engine off: no idle fuel
+	// A walker in sight: it fires, the engine runs again.
+	frozen(g, p.x + 40.0f, p.y);
+	run(g, 1.0f);
+	CHECK(g.vehicle_engine_on(*g.vehicle(id)));
+	g.horde.clear();
+	// Driving: on.
+	REQUIRE(g.order_vehicle(id, "move", centre(cp.x + 60, cp.y + 40), {}));
+	run(g, 1.0f, true);
+	CHECK(g.vehicle_engine_on(*g.vehicle(id)));
+	CHECK(vehicle_noise(g) == doctest::Approx(vehicle_info(VehicleKind::Mbt).noise_move));
+}
+
+TEST_CASE("APC review: a load whose squad is lost or re-ordered stops waiting; nobody stays flagged aboard") {
+	Game g;
+	const CellPos cp = setup(g);
+	const Vec2 p = centre(cp.x + 10, cp.y + 10);
+	const int apc = g.debug_spawn_vehicle(VehicleKind::Apc, p.x, p.y);
+	const int apc2 = g.debug_spawn_vehicle(VehicleKind::Apc, p.x + 10.0f, p.y);
+	SUBCASE("squad lost on the way") {
+		const int sq = g.debug_spawn_squad(SquadKind::Rifle, p.x - 20.0f, p.y);
+		REQUIRE(g.order_vehicle(apc, "load", p, Vec2{ static_cast<float>(sq), 0.0f }));
+		run(g, 0.5f, true);
+		CHECK(g.vehicle(apc)->state == VehState::Loading);
+		for (Squad &q : const_cast<std::vector<Squad> &>(g.squads())) {
+			for (Soldier &so : q.soldiers) {
+				so.hp = 0.0f; // all bitten to death on the way
+			}
+		}
+		run(g, 0.5f, true);
+		CHECK(g.squad(sq) == nullptr);
+		CHECK(g.vehicle(apc)->squad_loading == 0);
+		CHECK(g.vehicle(apc)->order == VehOrder::Move);
+		CHECK(g.vehicle(apc)->state == VehState::Parked);
+	}
+	SUBCASE("squad sent to another APC") {
+		const int sq = g.debug_spawn_squad(SquadKind::Rifle, p.x - 20.0f, p.y);
+		REQUIRE(g.order_vehicle(apc, "load", p, Vec2{ static_cast<float>(sq), 0.0f }));
+		run(g, 0.5f, true);
+		REQUIRE(g.order_vehicle(apc2, "load", p, Vec2{ static_cast<float>(sq), 0.0f }));
+		run(g, 0.2f, true);
+		CHECK(g.vehicle(apc)->squad_loading == 0);
+		CHECK(g.vehicle(apc)->state == VehState::Parked);
+		std::vector<GameEvent> evs = run(g, 20.0f, true);
+		REQUIRE(find(evs, GameEvent::VehicleOrderDone, "load"));
+		CHECK(find(evs, GameEvent::VehicleOrderDone, "load")->a == apc2);
+		CHECK(g.vehicle(apc2)->squad_aboard == sq);
+	}
+	SUBCASE("half boarded, then a squad order") {
+		const int sq = g.debug_spawn_squad(SquadKind::Rifle, p.x - 6.0f, p.y);
+		Squad &q = *const_cast<Squad *>(g.squad(sq));
+		REQUIRE(q.soldiers.size() >= 2);
+		q.soldiers.back().x = p.x - 40.0f; // one straggler far behind
+		REQUIRE(g.order_vehicle(apc, "load", p, Vec2{ static_cast<float>(sq), 0.0f }));
+		run(g, 3.0f, true);
+		int aboard = 0;
+		for (const Soldier &so : g.squad(sq)->soldiers) {
+			aboard += so.aboard ? 1 : 0;
+		}
+		REQUIRE(aboard > 0);
+		REQUIRE_FALSE(g.squad(sq)->aboard);
+		REQUIRE(g.order_squad(sq, "guard", { cp.x + 3, cp.y + 3 }, { cp.x + 3, cp.y + 3 }));
+		for (const Soldier &so : g.squad(sq)->soldiers) {
+			CHECK_FALSE(so.aboard);
+			CHECK_FALSE(so.inside);
+		}
+		CHECK(g.squad(sq)->vehicle == 0);
+		run(g, 0.2f, true);
+		CHECK(g.vehicle(apc)->squad_loading == 0);
+		CHECK(g.vehicle(apc)->order == VehOrder::Move);
+	}
+	SUBCASE("half boarded, then the APC is destroyed: those inside are lost") {
+		const int sq = g.debug_spawn_squad(SquadKind::Rifle, p.x - 6.0f, p.y);
+		Squad &q = *const_cast<Squad *>(g.squad(sq));
+		const size_t n = q.soldiers.size();
+		q.soldiers.back().x = p.x - 40.0f;
+		REQUIRE(g.order_vehicle(apc, "load", p, Vec2{ static_cast<float>(sq), 0.0f }));
+		run(g, 3.0f, true);
+		size_t aboard = 0;
+		for (const Soldier &so : g.squad(sq)->soldiers) {
+			aboard += so.aboard ? 1 : 0;
+		}
+		REQUIRE(aboard > 0);
+		REQUIRE(aboard < n);
+		g.ammo = 0;
+		g.vehicle_mut(apc)->hp = 0.5f;
+		frozen(g, g.vehicle(apc)->x + 2.2f, g.vehicle(apc)->y);
+		run(g, 1.0f);
+		CHECK_FALSE(g.vehicle(apc)->alive());
+		REQUIRE(g.squad(sq));
+		CHECK(g.squad(sq)->soldiers.size() == n - aboard);
+		for (const Soldier &so : g.squad(sq)->soldiers) {
+			CHECK_FALSE(so.aboard);
+		}
+		CHECK(g.squad(sq)->vehicle == 0);
+	}
+}
+
+TEST_CASE("APC review: unloading in a bay puts the squad out on the apron") {
+	Game g;
+	const CellPos cp = setup(g);
+	g.complete_research_now("motor_pool");
+	const CellPos gc = add_garage(g, cp);
+	const Vec2 p = centre(cp.x + 6, cp.y + 1);
+	const int apc = g.debug_spawn_vehicle(VehicleKind::Apc, p.x, p.y);
+	const int sq = g.debug_spawn_squad(SquadKind::Rifle, p.x - 5.0f, p.y);
+	REQUIRE(g.order_vehicle(apc, "load", p, Vec2{ static_cast<float>(sq), 0.0f }));
+	run(g, 10.0f, true);
+	REQUIRE(g.squad(sq)->aboard);
+	REQUIRE(g.order_vehicle(apc, "return", {}, {}));
+	run(g, 15.0f, true);
+	REQUIRE(g.vehicle(apc)->in_bay);
+	REQUIRE(g.order_vehicle(apc, "unload", {}, {}));
+	const int home = g.struct_at[static_cast<size_t>(g.cell_index(gc))];
+	for (const Soldier &so : g.squad(sq)->soldiers) {
+		const int c = g.cell_index({ static_cast<int>(so.x / CELL), static_cast<int>(so.y / CELL) });
+		CHECK(g.struct_at[static_cast<size_t>(c)] != home);
+	}
+}
+
+TEST_CASE("convoy review: ERR_NO_ROUTE when no drivable way reaches the base; returns park as close as they can") {
+	Game g;
+	const CellPos cp = setup(g);
+	g.complete_research_now("motor_pool");
+	add_beds(g, cp, 3);
+	g.debug_add_cp(1000.0f);
+	CHECK(std::string(req(g, "patrol_4x4").reason).empty());
+	wall_ring(g, cp, 14);
+	CHECK(std::string(req(g, "patrol_4x4").reason) == "ERR_NO_GATE");
+	// A gate, but in a separate wall stub far away: still no way in.
+	REQUIRE(g.build_wall_line({ cp.x + 40, cp.y - 3 }, { cp.x + 40, cp.y + 3 }) > 0);
+	REQUIRE(g.place("gate", { cp.x + 40, cp.y }, 0));
+	CHECK(std::string(req(g, "patrol_4x4").reason) == "ERR_NO_ROUTE");
+	CHECK_FALSE(g.requisition("patrol_4x4"));
+	// A vehicle outside told to return: it drives up to the wall, parks there (unreachable) ...
+	const Vec2 out = centre(cp.x + 30, cp.y + 30);
+	const int id = g.debug_spawn_vehicle(VehicleKind::Patrol4x4, out.x, out.y);
+	REQUIRE(g.order_vehicle(id, "return", {}, {}));
+	std::vector<GameEvent> evs = run(g, 20.0f, true);
+	const Vehicle *v = g.vehicle(id);
+	CHECK(v->arrived);
+	CHECK(v->unreachable);
+	CHECK(v->state == VehState::Parked);
+	CHECK_FALSE(g.vehicle_engine_on(*v));
+	CHECK(std::max(std::fabs(v->x / CELL - static_cast<float>(cp.x)), std::fabs(v->y / CELL - static_cast<float>(cp.y))) < 18.0f);
+	CHECK(find(evs, GameEvent::VehicleOrderDone, "return"));
+	// ... and drives in once a gate opens the ring.
+	REQUIRE(g.place("gate", { cp.x + 14, cp.y + 5 }, 0));
+	evs = run(g, 20.0f, true);
+	v = g.vehicle(id);
+	CHECK_FALSE(v->unreachable);
+	CHECK(std::max(std::fabs(v->x / CELL - static_cast<float>(cp.x)), std::fabs(v->y / CELL - static_cast<float>(cp.y))) < 14.0f);
+	CHECK_FALSE(find(evs, GameEvent::VehicleOrderDone, "return")); // no second "return done"
+	CHECK(std::string(req(g, "patrol_4x4").reason).empty());
+}
+
+TEST_CASE("new_game review: routing caches and the search counter start fresh") {
+	Game g;
+	const CellPos cp = setup(g);
+	const int id = g.debug_spawn_vehicle(VehicleKind::Patrol4x4, centre(cp.x + 5, cp.y + 5).x, centre(cp.x + 5, cp.y + 5).y);
+	REQUIRE(g.order_vehicle(id, "move", centre(cp.x + 30, cp.y + 5), {}));
+	CHECK(g.astar_runs() > 0);
+	g.new_game(43);
+	CHECK(g.astar_runs() == 0);
+	CHECK(g.vehicles().empty());
+	// The grid follows the new map: every cell's cached answer matches the direct one.
+	std::vector<int32_t> route;
+	const CellPos c2 = g.command_post_cell();
+	const Vec2 s = g.post_parking_point();
+	int checked = 0;
+	for (int k = 0; k < 40; ++k) {
+		const int goal = g.cell_index({ (c2.x + k * 37) % g.terrain.w, (c2.y + k * 53) % g.terrain.h });
+		if (g.veh_route(s.x, s.y, goal, -1, route)) {
+			for (const int32_t c : route) {
+				CHECK(g.veh_cell_cost(c, -1) >= 0.0f);
+			}
+			++checked;
+		}
+	}
+	CHECK(checked > 0);
 }

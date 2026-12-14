@@ -411,8 +411,9 @@ int Game::add_structure(Kind k, CellPos c, int rotation) {
 		for (int ox = 0; ox < s.w; ++ox) {
 			const CellPos fc{ c.x + ox, c.y + oy };
 			struct_at[static_cast<size_t>(cell_index(fc))] = idx;
-			if (terrain.clear_trees(fc.x, fc.y)) {
-				++trees_version;
+			const bool was_forest = terrain.at(fc.x, fc.y) == Terrain::Forest;
+			if (terrain.clear_trees(fc.x, fc.y) || was_forest) {
+				++trees_version; // step 3f: the vehicle cost grid keys on this too (forest -> grass)
 			}
 			rubble.erase(std::remove(rubble.begin(), rubble.end(), fc), rubble.end());
 		}
@@ -824,6 +825,7 @@ bool Game::is_blocked(int cell) const {
 }
 
 void Game::rebuild_flow() {
+	invalidate_vehicle_grid(); // step 3f: callers (tests, dev tools) may have edited the terrain
 	const size_t n = static_cast<size_t>(terrain.w * terrain.h);
 	flow_cost_.resize(n);
 	flow_diag_.resize(n);

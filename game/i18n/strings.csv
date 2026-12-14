@@ -874,6 +874,7 @@ ERR_INBOUND,The vehicle is still on its way in.,Het voertuig is nog onderweg.
 ERR_DESTROYED,The vehicle is destroyed.,Het voertuig is vernietigd.
 ERR_UNKNOWN_VEHICLE,That vehicle no longer exists.,Dat voertuig bestaat niet meer.
 ERR_ABOARD,That squad is aboard an APC. Unload it first.,Die groep zit in een pantserwagen. Laat ze eerst uitstappen.
+ERR_NO_ROUTE,"No route for vehicles: walls, water, steep slopes or minefields are in the way.","Geen route voor voertuigen: muren, water, steile hellingen of mijnenvelden zitten in de weg."
 _BLOCK_STEP_3F_UI,Step 3f UI strings (DesignPiet) start here,Stap 3f UI-teksten (DesignPiet) beginnen hier
 CAT_ROADS,Roads,Wegen
 TOOL_PATH,Gravel path,Grindpad

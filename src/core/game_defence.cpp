@@ -154,6 +154,20 @@ std::vector<RequisitionView> Game::requisitions() const {
 		const_cast<Game *>(this)->ensure_soldier_field(); // lazily rebuilt cache (logically const)
 		walled = soldier_ok_ && !soldier_open_;
 	}
+	// Step 3f review: a convoy needs a drivable route from the map edge to a vehicle building's apron or the
+	// parking spot by the post (cached routing components: no search). Gates count as open.
+	bool convoy_route = false, convoy_route_heavy = false;
+	if (!walled && !game_over) {
+		const bool post_ok = veh_reachable(convoy_entry_, post_parking_point());
+		convoy_route = convoy_route_heavy = post_ok;
+		for (const Structure &s : structures) {
+			if ((s.kind == Kind::Garage || s.kind == Kind::HeavyHangar) && !(convoy_route && convoy_route_heavy) &&
+					veh_reachable(convoy_entry_, apron_point(s, 0))) {
+				convoy_route = true;
+				convoy_route_heavy = convoy_route_heavy || s.kind == Kind::HeavyHangar;
+			}
+		}
+	}
 	const int veh_slots = static_cast<int>(vehicles_.size()); // alive, inbound and wrecks
 	for (int i = 0; i < REQ_COUNT; ++i) {
 		const ReqInfo &r = REQS[i];
@@ -169,6 +183,8 @@ std::vector<RequisitionView> Game::requisitions() const {
 			v.reason = "ERR_NO_BAY_TYPE"; // step 3f: the tank needs a heavy hangar
 		} else if (i >= REQ_VEHICLE_FIRST && walled) {
 			v.reason = "ERR_NO_GATE"; // walled base without a gate: a convoy cannot get in
+		} else if (i >= REQ_VEHICLE_FIRST && !(i == REQ_VEHICLE_FIRST + static_cast<int>(VehicleKind::Mbt) ? convoy_route_heavy : convoy_route)) {
+			v.reason = "ERR_NO_ROUTE"; // step 3f review: no drivable way from the map edge to the base
 		} else if (i >= REQ_VEHICLE_FIRST && veh_slots >= VEH_MAX) {
 			v.reason = "ERR_LIMIT_REACHED";
 		} else if (static_cast<int>(req_queue_.size()) >= REQ_QUEUE_MAX) {
@@ -584,11 +600,15 @@ bool Game::order_squad(int squad_id, const std::string &order, CellPos from, Cel
 			q = &s;
 		}
 	}
-	if (q->vehicle != 0) { // step 3f: a new order calls off boarding an APC
-		if (Vehicle *v = vehicle_mut(q->vehicle)) {
+	if (q->vehicle != 0) { // step 3f: a new order calls off boarding an APC; whoever climbed in gets out
+		Vehicle *v = vehicle_mut(q->vehicle);
+		if (v && v->squad_loading == q->id) {
 			v->squad_loading = 0;
+			if (v->order == VehOrder::Load) {
+				vehicle_hold(*v);
+			}
 		}
-		q->vehicle = 0;
+		squad_off_vehicle(*q, v);
 	}
 	for (Soldier &so : q->soldiers) {
 		so.target = -1;
