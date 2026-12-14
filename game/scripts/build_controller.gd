@@ -16,6 +16,8 @@ signal action_result(result: Dictionary)
 signal tier_changed(tier: int)
 ## Step 3d: a squad was selected (-1 = none), from the command panel or by clicking a soldier.
 signal squad_selected(id: int)
+## Step 3f: a vehicle was selected (-1 = none), from the command panel or by clicking it.
+signal vehicle_selected(id: int)
 
 const T := preload("res://ui/tokens.gd")
 const Catalog := preload("res://scripts/build_catalog.gd")
@@ -45,6 +47,11 @@ const SOLDIER_PICK_PX := 22.0
 var drone_station := Vector2i(-1, -1)
 ## Step 3e: a ground point the HUD wants marked (hovered contact): [Vector3 centre, radius m], or [].
 var highlight_point: Array = []
+## Step 3f: the vehicle the order tools act on (-1 = none) and the last get_vehicles() answer.
+var selected_vehicle := -1
+var vehicles: Array = []
+var _patrol_set := false      # the patrol tool has its first point
+var _patrol_a := Vector3.ZERO
 
 ## Last known gate states (cell -> open). get_cell_info has no "open" key yet; a new gate
 ## starts closed and toggle_gate() returns the new state.
@@ -80,8 +87,12 @@ func set_tool(t: String) -> void:
 		t = ""
 	tool = t
 	_drag_from = Vector2i(-1, -1)
+	_patrol_set = false
 	if tool != "" and not (tool in Catalog.SQUAD_TOOLS):
 		select_squad(-1)
+	# Step 3f: vehicle order tools keep the vehicle they order.
+	if tool != "" and not (tool in Catalog.VEHICLE_TOOLS):
+		select_vehicle(-1)
 	# Click tools that pick a point (Send drone, Move aerostat) keep the selection that started them.
 	if tool != "" and not (tool in Catalog.POINT_TOOLS):
 		select(Vector2i(-1, -1))
@@ -122,6 +133,8 @@ func pick_slot(slot: int) -> void:
 func select_squad(id: int) -> void:
 	if id >= 0 and selected.x >= 0:
 		select(Vector2i(-1, -1))
+	if id >= 0 and selected_vehicle >= 0:
+		select_vehicle(-1)
 	if id < 0 and tool in Catalog.SQUAD_TOOLS:
 		tool = ""
 		_drag_from = Vector2i(-1, -1)
@@ -151,6 +164,8 @@ func squad(id: int) -> Dictionary:
 func select(cell: Vector2i) -> void:
 	if cell.x >= 0 and selected_squad >= 0:
 		select_squad(-1)
+	if cell.x >= 0 and selected_vehicle >= 0:
+		select_vehicle(-1)
 	selected = cell
 	var info := {}
 	if cell.x >= 0:
@@ -183,8 +198,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event.is_action_pressed("place_rotate", true):
 		var dir := -1 if Input.is_key_pressed(KEY_SHIFT) else 1
-		if tool in Catalog.SQUAD_TOOLS or tool in Catalog.POINT_TOOLS or tool in ["ciws", "motion_sensor"]:
-			pass  # orders, click tools, the CIWS and the sensor have no rotation
+		if tool in Catalog.SQUAD_TOOLS or tool in Catalog.POINT_TOOLS or tool in ["ciws", "motion_sensor"] \
+				or tool in Catalog.VEHICLE_TOOLS or tool in Catalog.ROAD_TOOLS:
+			pass  # orders, click tools, roads, the CIWS and the sensor have no rotation
 		elif tool in Catalog.MINE_TOOLS:
 			cycle_mine_tool(dir)  # R: lay → re-arm → clear
 		elif tool in Catalog.LINE_TOOLS:
@@ -203,6 +219,11 @@ func _unhandled_input(event: InputEvent) -> void:
 			if c == selected:
 				select(selected)
 	elif event.is_action_pressed("build_secondary"):
+		# Step 3f: right-click on the ground with a vehicle selected = Move there.
+		if tool == "" and selected_vehicle >= 0 and _hover.x >= 0:
+			order_vehicle_to("move", _hover_point(), _hover_point())
+			get_viewport().set_input_as_handled()
+			return
 		if tool != "":
 			set_tool("")
 		elif selected_squad >= 0:
@@ -288,6 +309,9 @@ func cancel() -> bool:
 	if selected_squad >= 0:
 		select_squad(-1)
 		return true
+	if selected_vehicle >= 0:
+		select_vehicle(-1)
+		return true
 	if selected.x >= 0:
 		select(Vector2i(-1, -1))
 		return true
@@ -296,6 +320,10 @@ func cancel() -> bool:
 
 func _on_primary_pressed() -> void:
 	if tool == "":
+		var vid := vehicle_at(get_viewport().get_mouse_position())
+		if vid >= 0:
+			select_vehicle(vid)
+			return
 		var sid := soldier_at(get_viewport().get_mouse_position())
 		if sid >= 0:
 			select_squad(sid)
@@ -305,8 +333,10 @@ func _on_primary_pressed() -> void:
 	match tool:
 		"":
 			select(_hover)
-		"wall", "upgrade", "man_wall", "mines", "mines_rearm", "mines_clear":
+		"wall", "upgrade", "man_wall", "mines", "mines_rearm", "mines_clear", "path", "road", "road_remove":
 			_drag_from = _hover
+		"veh_move", "veh_patrol", "veh_sortie", "veh_guard":
+			_vehicle_click()
 		"drone_target":
 			_send_drone()
 		"aerostat_move":
@@ -335,6 +365,10 @@ func _on_primary_pressed() -> void:
 
 
 func _on_primary_released() -> void:
+	if tool in Catalog.ROAD_TOOLS and _drag_from.x >= 0:
+		_apply_road(_drag_from, _hover if _hover.x >= 0 else _drag_from)
+		_drag_from = Vector2i(-1, -1)
+		return
 	if tool in Catalog.MINE_TOOLS and _drag_from.x >= 0:
 		_apply_mines(_drag_from, _hover if _hover.x >= 0 else _drag_from)
 		_drag_from = Vector2i(-1, -1)
@@ -522,9 +556,16 @@ func _process(_delta: float) -> void:
 	squads = world.call("get_squads") if world.has_method("get_squads") else []
 	if selected_squad >= 0 and squad(selected_squad).is_empty():
 		select_squad(-1)  # the squad is gone (all soldiers lost)
+	vehicles = world.call("get_vehicles") if world.has_method("get_vehicles") else []
+	if selected_vehicle >= 0:
+		var sv := vehicle(selected_vehicle)
+		if sv.is_empty() or str(sv.get("state", "")) == "destroyed":
+			select_vehicle(-1)  # destroyed or gone
 	_mesh.clear_surfaces()
 	if selected_squad >= 0:
 		_draw_squad(squad(selected_squad))
+	if selected_vehicle >= 0:
+		_draw_vehicle_selection(vehicle(selected_vehicle))
 	if not highlight_cells.is_empty():
 		_cells_fill(highlight_cells, Color(highlight_color, 0.42))
 	if highlight_point.size() == 2:
@@ -540,6 +581,12 @@ func _process(_delta: float) -> void:
 
 func _draw_preview() -> void:
 	if tool == "":
+		var hv := vehicle_at(get_viewport().get_mouse_position()) if not vehicles.is_empty() and not hud_blocking \
+				and get_viewport().gui_get_hovered_control() == null else -1
+		if hv >= 0:
+			if hv != selected_vehicle:
+				_vehicle_ring(vehicle(hv), Color(T.TEXT, 0.8))
+			return
 		var hs := soldier_at(get_viewport().get_mouse_position()) if not squads.is_empty() and not hud_blocking \
 				and get_viewport().gui_get_hovered_control() == null else -1
 		if hs >= 0:
@@ -615,6 +662,18 @@ func _draw_preview() -> void:
 			info.merge({"valid": p.valid, "cost": p.cost, "refund": p.refund, "count": p.count,
 					"bad": (p.bad as Array).size(), "reason": p.reason, "requires": p.requires, "size": p.size,
 					"dragging": _drag_from.x >= 0})
+		"path", "road", "road_remove":
+			var from := _drag_from if _drag_from.x >= 0 else _hover
+			var to := _hover if _hover.x >= 0 else from
+			var rp := road_preview(tool, from, to)
+			_draw_road_preview(tool, rp)
+			info.merge({"valid": rp.valid, "cost": rp.cost, "count": rp.count, "bad": (rp.bad as Array).size(),
+					"skip": (rp.skip as Array).size(), "reason": rp.reason, "requires": rp.requires,
+					"dragging": _drag_from.x >= 0})
+		"veh_move", "veh_patrol", "veh_sortie", "veh_guard":
+			var vp := vehicle_tool_preview()
+			_draw_vehicle_tool(vp)
+			info.merge(vp)
 		"drone_target":
 			var dp := drone_target_preview(_hover)
 			_draw_drone_target(dp)
@@ -649,6 +708,8 @@ func _draw_preview() -> void:
 			var valid: bool = r.get("valid", false)
 			var cells := _result_cells(r, Catalog.footprint(tool, at, rotation_step))
 			_footprint_ghost(cells, rotation_step, valid)
+			if tool in Catalog.VEHICLE_BUILDINGS:
+				info.access = _draw_road_access(cells, rotation_step)
 			if tool == "radar_tower":
 				# Range ring around the footprint centre: what it will sweep.
 				var c0: Vector3 = world.call("cell_to_world", cells[0])
@@ -1472,4 +1533,411 @@ func _dashed(a: Vector3, b: Vector3, col: Color, dash := 2.0) -> void:
 		_mesh.surface_add_vertex(base + dir * t)
 		_mesh.surface_add_vertex(base + dir * e)
 		t += dash * 2.0
+	_mesh.surface_end()
+
+
+# --- Step 3f: roads ------------------------------------------------------------------------
+
+## What a road tool would do on the snapped line from→to. Per cell (mirrors the contract, for
+## drawing): `lay` gets the road (grass/sand/forest, no structure; a path cell under "road" is an
+## upgrade), `skip` already has it (or is a gate: gates count as road), `bad` cannot (water,
+## structures). The core's can_place_road() has the final ok / count / cost / reason.
+func road_preview(t: String, from: Vector2i, to: Vector2i) -> Dictionary:
+	var lay: Array = []
+	var skip: Array = []
+	var bad: Array = []
+	var upgrade := 0
+	for c in _snap_line(from, to):
+		var info: Dictionary = world.call("get_cell_info", c)
+		var road := str(info.get("road", ""))
+		var what := str(info.get("structure", ""))
+		var terrain := str(info.get("terrain", ""))
+		if t == "road_remove":
+			if road != "" and what != "gate":
+				lay.append(c)
+			else:
+				skip.append(c)
+			continue
+		if what == "gate" or road == t or road == "road":
+			skip.append(c)
+		elif what == "" and terrain in ["grass", "sand", "forest", "road"] and not bool(info.get("bridge", false)):
+			lay.append(c)
+			if road == "path":
+				upgrade += 1
+		else:
+			bad.append(c)
+	var unit: int = Catalog.cost(t)
+	var out := {"lay": lay, "skip": skip, "bad": bad, "count": lay.size(), "reason": "", "requires": "",
+		"cost": (lay.size() - upgrade) * unit + upgrade * (unit - Catalog.cost("path")), "valid": false}
+	if t == "road_remove":
+		out.cost = 0
+		out.reason = "" if not lay.is_empty() else "ROAD_ERR_NOTHING"
+	elif world.has_method("can_place_road"):
+		var r: Dictionary = world.call("can_place_road", from, to, t)
+		out.count = int(r.get("count", lay.size()))
+		out.cost = int(r.get("cost", out.cost))
+		out.reason = "" if bool(r.get("ok", false)) else str(r.get("reason", "ERR_NOT_BUILDABLE"))
+		if out.reason == "ERR_NOT_RESEARCHED":
+			out.requires = str(r.get("requires", "paved_roads"))
+		var raw = r.get("cells", null)
+		if raw != null and not raw.is_empty():
+			# The core names the cells it will lay: those are the green ones.
+			var keep := {}
+			for v in raw:
+				keep[Vector2i(v)] = true
+			var all: Array = lay + skip + bad
+			lay = all.filter(func(c: Vector2i) -> bool: return keep.has(c))
+			skip = skip.filter(func(c: Vector2i) -> bool: return not keep.has(c))
+			bad = bad.filter(func(c: Vector2i) -> bool: return not keep.has(c))
+			out.lay = lay
+			out.skip = skip
+			out.bad = bad
+	elif lay.is_empty():
+		out.reason = "ERR_NOT_BUILDABLE"
+	if out.reason == "" and t != "road_remove" and int(out.cost) > int(world.call("get_state").get("materials", 0)):
+		out.reason = "ERR_NO_MATERIALS"
+	out.valid = out.reason == ""
+	return out
+
+
+func _draw_road_preview(t: String, p: Dictionary) -> void:
+	_cells_outline(p.skip, Color(T.TEXT_MUTED, 0.55))
+	if t == "road_remove":
+		_cells_fill(p.lay, Color(T.DANGER, 0.38))
+		_cross_marks(p.lay, Color(T.ON_ACCENT, 0.85))
+		return
+	# Green where it will be laid (red when the core refuses the line), like the minefield tool.
+	_cells_fill(p.lay, Color(MINE_OK, 0.8) if p.valid else _tint(false, 0.5))
+	_cells_fill(p.bad, _tint(false, 0.5))
+	if p.valid and t == "road":
+		_centre_dashes(p.lay)
+
+
+## Faded centre dashes on the road preview (the asphalt look from the contract).
+func _centre_dashes(cells: Array) -> void:
+	if cells.size() < 2:
+		return
+	_mesh.surface_begin(Mesh.PRIMITIVE_LINES)
+	_mesh.surface_set_color(Color(T.TEXT, 0.8))
+	for i in range(0, cells.size() - 1, 2):
+		var a: Vector3 = world.call("cell_to_world", cells[i])
+		var b: Vector3 = world.call("cell_to_world", cells[i + 1])
+		var m := (a + b) * 0.5
+		a.y += 0.2
+		m.y += 0.2
+		_mesh.surface_add_vertex(a)
+		_mesh.surface_add_vertex(m)
+	_mesh.surface_end()
+
+
+func _apply_road(from: Vector2i, to: Vector2i) -> void:
+	var p := road_preview(tool, from, to)
+	if not bool(p.valid):
+		action_result.emit({"ok": false, "key": str(p.reason), "requires": str(p.requires), "cost": int(p.cost)})
+		return
+	if tool == "road_remove":
+		var r: Variant = world.call("remove_road", from, to) if world.has_method("remove_road") else null
+		var n: int = int(r) if r is int else (p.lay as Array).size()
+		action_result.emit({"ok": true, "key": "TOAST_ROAD_REMOVED", "n": n})
+		return
+	var laid: int = world.call("place_road", from, to, tool) if world.has_method("place_road") else 0
+	if laid > 0:
+		action_result.emit({"ok": true, "key": "TOAST_ROAD_LAID" if tool == "road" else "TOAST_PATH_LAID",
+				"n": laid, "cost": int(p.cost)})
+	else:
+		action_result.emit({"ok": false, "key": "ERR_NOT_BUILDABLE"})
+
+
+## Garage / hangar ghost: the band in front of the door where a road, path or gate must be
+## (contract: within 2 cells of the door side). Road cells there turn green. Returns how many.
+func _draw_road_access(cells: Array, rot: int) -> int:
+	if cells.is_empty():
+		return 0
+	var mn := Vector2i(1000000, 1000000)
+	var mx := Vector2i(-1000000, -1000000)
+	for c in cells:
+		mn = Vector2i(mini(mn.x, c.x), mini(mn.y, c.y))
+		mx = Vector2i(maxi(mx.x, c.x), maxi(mx.y, c.y))
+	var band: Array = []
+	var q := posmod(rot, 8) / 2
+	for d in range(1, Catalog.ROAD_ACCESS_CELLS + 1):
+		match q:
+			0:
+				for x in range(mn.x, mx.x + 1): band.append(Vector2i(x, mn.y - d))
+			1:
+				for y in range(mn.y, mx.y + 1): band.append(Vector2i(mx.x + d, y))
+			2:
+				for x in range(mn.x, mx.x + 1): band.append(Vector2i(x, mx.y + d))
+			3:
+				for y in range(mn.y, mx.y + 1): band.append(Vector2i(mn.x - d, y))
+	var good: Array = []
+	var rest: Array = []
+	for c in band:
+		var info: Dictionary = world.call("get_cell_info", c)
+		if str(info.get("road", "")) != "" or str(info.get("structure", "")) == "gate" or str(info.get("terrain", "")) == "road":
+			good.append(c)
+		else:
+			rest.append(c)
+	_cells_outline(rest, Color(T.TEXT, 0.35))
+	_cells_fill(good, Color(MINE_OK, 0.55))
+	return good.size()
+
+
+# --- Step 3f: vehicles ---------------------------------------------------------------------
+
+func vehicle(id: int) -> Dictionary:
+	for v in vehicles:
+		if int(v.get("id", -1)) == id:
+			return v
+	return {}
+
+
+## Selects a vehicle for orders (-1 = none). A vehicle, a squad and a structure are never
+## selected together.
+func select_vehicle(id: int) -> void:
+	if id >= 0:
+		if selected.x >= 0:
+			select(Vector2i(-1, -1))
+		if selected_squad >= 0:
+			select_squad(-1)
+	if id < 0 and tool in Catalog.VEHICLE_TOOLS:
+		tool = ""
+		_patrol_set = false
+		tool_changed.emit(tool)
+	if id == selected_vehicle:
+		return
+	selected_vehicle = id
+	vehicle_selected.emit(id)
+
+
+## Starts a vehicle order tool for vehicle `id` (pressing it again drops it).
+func start_vehicle_tool(t: String, id: int) -> void:
+	select_vehicle(id)
+	if tool == t:
+		set_tool("")
+		return
+	set_tool(t)
+
+
+func vehicle_pos(v: Dictionary) -> Vector3:
+	if v.has("pos"):
+		return v.pos
+	return ground_point(float(v.get("x", 0.0)), float(v.get("y", 0.0)))
+
+
+## Vehicle id under the screen point, or -1. Picks within VEHICLE_PICK_PX or the vehicle's own
+## projected size (about 3 m), whichever is larger, so a tank is easy to hit when zoomed in.
+func vehicle_at(screen: Vector2) -> int:
+	var cam := get_viewport().get_camera_3d()
+	if cam == null:
+		return -1
+	var best := -1
+	var best_d := INF
+	for v in vehicles:
+		if str(v.get("state", "")) == "destroyed":
+			continue
+		var p := vehicle_pos(v) + Vector3(0, 1.2, 0)
+		if cam.is_position_behind(p):
+			continue
+		var c := cam.unproject_position(p)
+		var reach := maxf(Catalog.VEHICLE_PICK_PX, cam.unproject_position(p + cam.global_transform.basis.x * 3.0).distance_to(c))
+		var d := c.distance_to(screen)
+		if d < reach and d < best_d:
+			best_d = d
+			best = int(v.get("id", -1))
+	return best
+
+
+func _vehicle_ring(v: Dictionary, col: Color) -> void:
+	if v.is_empty():
+		return
+	var p := vehicle_pos(v)
+	var r := 4.5 if str(v.get("kind", "")) == "mbt" else 3.6
+	_band_ring(p, r, col, 0.3, 40)
+
+
+## The [a, b] arguments of order_vehicle for two world points: ground metres (x, z).
+func _order_ab(_order: String, a: Vector3, b: Vector3) -> Array:
+	return [Catalog.ground_xy(a), Catalog.ground_xy(b)]
+
+
+## check_vehicle_order for the selected vehicle ({ok, reason}); without it (older core) every
+## point on the map is fine except water.
+func check_vehicle(order: String, a: Vector3, b: Vector3) -> Dictionary:
+	var v := vehicle(selected_vehicle)
+	if v.is_empty():
+		return {"ok": false, "reason": "VEH_ERR_NONE"}
+	if str(v.get("state", "")) == "inbound":
+		return {"ok": false, "reason": "VEH_ERR_INBOUND"}
+	if world.has_method("check_vehicle_order"):
+		var ab := _order_ab(order, a, b)
+		return world.call("check_vehicle_order", selected_vehicle, order, ab[0], ab[1])
+	return {"ok": true, "reason": ""}
+
+
+## Route preview for the active vehicle tool: the line from the vehicle (or the first patrol
+## point) to the cursor, the core's reason, distance and a rough drive time.
+func vehicle_tool_preview() -> Dictionary:
+	var v := vehicle(selected_vehicle)
+	var from := vehicle_pos(v)
+	var p := _hover_point()
+	var order: String = {"veh_move": "move", "veh_patrol": "patrol", "veh_sortie": "sortie", "veh_guard": "guard"}[tool]
+	var a := p
+	var b := p
+	if order == "patrol" and _patrol_set:
+		a = _patrol_a
+	var why := ""
+	var route: Array = []
+	if _hover.x < 0:
+		why = "ERR_OFF_MAP"
+	else:
+		var r := check_vehicle(order, a, b)
+		why = "" if bool(r.get("ok", false)) else str(r.get("reason", "ERR_UNREACHABLE"))
+		for q in r.get("route", []):
+			route.append(ground_point(float(q.x), float(q.y)))
+	if route.is_empty():
+		route = [from, a] if not (order == "patrol" and _patrol_set) else [from, a, b]
+	var dist := 0.0
+	for i in route.size() - 1:
+		dist += Vector2(route[i + 1].x - route[i].x, route[i + 1].z - route[i].z).length()
+	var speed := float(Catalog.VEHICLE_SPEED.get(str(v.get("kind", "")), 5.0))
+	return {"valid": why == "", "reason": why, "cost": 0, "count": 1, "order": order, "route": route,
+		"point": p, "a": a, "distance": dist, "eta": dist / speed, "vehicle": v, "second": _patrol_set,
+		"apc": str(v.get("kind", "")) == "apc"}
+
+
+func _draw_vehicle_tool(vp: Dictionary) -> void:
+	var v: Dictionary = vp.vehicle
+	_vehicle_ring(v, T.ACCENT)
+	if _hover.x < 0:
+		return
+	var col := _tint(vp.valid, 0.95)
+	var route: Array = vp.route
+	for i in route.size() - 1:
+		_route_dash(route[i], route[i + 1], col)
+	var p: Vector3 = vp.point
+	match str(vp.order):
+		"guard":
+			_disc(p, Catalog.VEHICLE_GUARD_RADIUS_M, _tint(vp.valid, 0.08))
+			_band_ring(p, Catalog.VEHICLE_GUARD_RADIUS_M, col, 0.4)
+		"sortie":
+			_disc(p, Catalog.VEHICLE_SORTIE_RADIUS_M, _tint(vp.valid, 0.05))
+			_band_ring(p, Catalog.VEHICLE_SORTIE_RADIUS_M, _tint(vp.valid, 0.6), 0.5, 96)
+		"patrol":
+			if _patrol_set:
+				_band_ring(_patrol_a, 1.6, col, 0.4, 20)
+	_band_ring(p, 1.6, col, 0.4, 20)
+
+
+func _vehicle_click() -> void:
+	var vp := vehicle_tool_preview()
+	if not bool(vp.valid):
+		action_result.emit({"ok": false, "key": str(vp.reason)})
+		return
+	var order: String = vp.order
+	if order == "patrol" and not _patrol_set:
+		_patrol_set = true
+		_patrol_a = vp.point
+		action_result.emit({"ok": true, "key": "TOAST_PATROL_FIRST", "quiet": true})
+		return
+	order_vehicle_to(order, vp.a, vp.point)
+
+
+## Gives the selected vehicle `order` (a, b are world points). Feedback through action_result.
+func order_vehicle_to(order: String, a: Vector3, b: Vector3) -> bool:
+	var v := vehicle(selected_vehicle)
+	if v.is_empty() or not world.has_method("order_vehicle"):
+		return false
+	var r := check_vehicle(order, a, b)
+	if not bool(r.get("ok", false)):
+		action_result.emit({"ok": false, "key": str(r.get("reason", "ERR_UNREACHABLE"))})
+		return false
+	var ab := _order_ab(order, a, b)
+	if world.call("order_vehicle", selected_vehicle, order, ab[0], ab[1]):
+		action_result.emit({"ok": true, "key": "TOAST_VORDER_" + order.to_upper(), "vehicle": v})
+		if tool in Catalog.VEHICLE_TOOLS:
+			set_tool("")
+		return true
+	action_result.emit({"ok": false, "key": "ERR_UNREACHABLE"})
+	return false
+
+
+## APC: load squad `squad_id` (b.x carries the squad id) / unload where it stands.
+func order_apc(order: String, squad_id := -1) -> bool:
+	var v := vehicle(selected_vehicle)
+	if v.is_empty() or not world.has_method("order_vehicle"):
+		return false
+	var here := Catalog.ground_xy(vehicle_pos(v))
+	var b := Vector2(squad_id, 0) if order == "load" else here
+	var r: Dictionary = world.call("check_vehicle_order", selected_vehicle, order, here, b) \
+			if world.has_method("check_vehicle_order") else {"ok": true}
+	if not bool(r.get("ok", false)):
+		action_result.emit({"ok": false, "key": str(r.get("reason", "ERR_UNREACHABLE"))})
+		return false
+	if world.call("order_vehicle", selected_vehicle, order, here, b):
+		action_result.emit({"ok": true, "key": "TOAST_VORDER_" + order.to_upper(), "vehicle": v, "squad": squad(squad_id)})
+		return true
+	return false
+
+
+## Why loading squad `squad_id` would fail ("" = fine), for the picker rows.
+func apc_load_reason(squad_id: int) -> String:
+	var v := vehicle(selected_vehicle)
+	if v.is_empty():
+		return "VEH_ERR_NONE"
+	if not world.has_method("check_vehicle_order"):
+		return ""
+	var here := Catalog.ground_xy(vehicle_pos(v))
+	var r: Dictionary = world.call("check_vehicle_order", selected_vehicle, "load", here, Vector2(squad_id, 0))
+	return "" if bool(r.get("ok", false)) else str(r.get("reason", "ERR_SQUAD_FAR"))
+
+
+## Selected vehicle in the world: a ring at it and what its order covers (patrol endpoints with
+## the leg between them, guard circle, move / sortie target). The C++ renderer draws the route.
+func _draw_vehicle_selection(v: Dictionary) -> void:
+	if v.is_empty():
+		return
+	_vehicle_ring(v, T.ACCENT)
+	var order := str(v.get("order", ""))
+	var pts: Array = []
+	for q in v.get("order_points", []):
+		pts.append(ground_point(float(q.x), float(q.y)))
+	if pts.is_empty():
+		return
+	var here := vehicle_pos(v)
+	match order:
+		"patrol":
+			if pts.size() >= 2:
+				_route_dash(pts[0], pts[1], Color(T.ACCENT, 0.85))
+				_band_ring(pts[1], 1.4, Color(T.ACCENT, 0.9), 0.35, 20)
+			_band_ring(pts[0], 1.4, Color(T.ACCENT, 0.9), 0.35, 20)
+		"guard":
+			_disc(pts[0], Catalog.VEHICLE_GUARD_RADIUS_M, Color(T.ACCENT, 0.07))
+			_band_ring(pts[0], Catalog.VEHICLE_GUARD_RADIUS_M, Color(T.ACCENT, 0.85), 0.35)
+		"move", "sortie":
+			_route_dash(here, pts[0], Color(T.ACCENT, 0.85))
+			_band_ring(pts[0], 1.4, Color(T.ACCENT, 0.9), 0.35, 20)
+
+
+## Dashed route as flat bands (1 px lines vanish on sunlit grass), at terrain height of the ends.
+func _route_dash(a: Vector3, b: Vector3, col: Color, width := 0.45, dash := 2.4) -> void:
+	var d := b - a
+	d.y = 0.0
+	var length := d.length()
+	if length < 0.1:
+		return
+	var dir := d / length
+	var side := Vector3(-dir.z, 0, dir.x) * width * 0.5
+	_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+	_mesh.surface_set_color(col)
+	var t := 0.0
+	while t < length:
+		var e := minf(t + dash, length)
+		var p0 := a.lerp(b, t / length)
+		var p1 := a.lerp(b, e / length)
+		p0.y += 0.22
+		p1.y += 0.22
+		for v in [p0 - side, p0 + side, p1 + side, p0 - side, p1 + side, p1 - side]:
+			_mesh.surface_add_vertex(v)
+		t += dash * 1.8
 	_mesh.surface_end()

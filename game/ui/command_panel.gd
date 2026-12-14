@@ -14,6 +14,7 @@ signal focus_point(pos: Vector3)
 
 const T := preload("res://ui/tokens.gd")
 const Catalog := preload("res://scripts/build_catalog.gd")
+const VehicleSection := preload("res://ui/vehicle_section.gd")
 
 var world: Node
 var build: Node  # build_controller.gd
@@ -33,6 +34,11 @@ var _later: Label
 var _orders := {}          # order footer widgets
 var _aero := {}            # step 3e aerostat row widgets
 var _state := {}
+## Step 3f: Troops / Vehicles tabs (the vehicle cards and list do not fit under the squads).
+var tab := "troops"
+var _tabs: HBoxContainer
+var _troops: VBoxContainer
+var _vehicles: VBoxContainer    # vehicle_section.gd
 
 
 ## Experience chevrons (0..3 filled of 3), drawn so they stay crisp at any size.
@@ -96,6 +102,26 @@ func _ready() -> void:
 
 	v.add_child(HSeparator.new())
 
+	# Step 3f: Troops / Vehicles.
+	_tabs = UIKit.segmented([["troops", "CMD_TAB_TROOPS"], ["vehicles", "CMD_TAB_VEHICLES"]], tab,
+			func(t: String) -> void: show_tab(t), false)
+	for b in _tabs.get_children():
+		(b as Button).size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		(b as Button).custom_minimum_size = Vector2(0, 34)
+		(b as Button).alignment = HORIZONTAL_ALIGNMENT_CENTER
+		(b as Button).icon = UIKit.icon_texture("squad" if b.get_meta("value") == "troops" else "patrol_4x4")
+	v.add_child(_tabs)
+	var outer := v
+	v = UIKit.vbox(12)
+	v.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_troops = v
+	outer.add_child(v)
+	_vehicles = VehicleSection.new()
+	_vehicles.visible = false
+	_vehicles.open_research.connect(func(node: String) -> void: open_research.emit(node))
+	_vehicles.focus_point.connect(func(p: Vector3) -> void: focus_point.emit(p))
+	outer.add_child(_vehicles)
+
 	# Requisitions.
 	var rhead := UIKit.hbox(8)
 	rhead.add_child(UIKit.label("CMD_REQUISITIONS", "HudTitle"))
@@ -140,11 +166,29 @@ func _ready() -> void:
 	_later.visible = false
 	v.add_child(_later)
 	v.add_child(_build_orders())
-	v.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	outer.size_flags_vertical = Control.SIZE_EXPAND_FILL
+
+
+## Step 3f: switches between the Troops and the Vehicles tab.
+func show_tab(t: String) -> void:
+	tab = t
+	if _tabs:
+		UIKit.set_segmented(_tabs, t)
+	if _troops:
+		_troops.visible = t == "troops"
+		_vehicles.visible = t == "vehicles"
+	if world and is_node_ready():
+		refresh(_state if not _state.is_empty() else world.call("get_state"))
+
+
+func vehicle_section() -> Node:
+	return _vehicles
 
 
 ## Focus the first control, for keyboard users who opened the panel with C.
 func focus_first() -> void:
+	if tab == "vehicles" and _vehicles.focus_first():
+		return
 	for id in _req_cards:
 		var b: Button = _req_cards[id].button
 		if not b.disabled:
@@ -362,12 +406,35 @@ func refresh(s: Dictionary) -> void:
 	_stats.soldiers.text = Settings.fmt_int(soldiers)
 	_stats.beds.text = Settings.fmt_int(maxi(0, free))
 	_stats.beds.add_theme_color_override(&"font_color", T.DANGER if free <= 0 else T.TEXT)
+	_refresh_tab_labels()
+	if tab == "vehicles":
+		_vehicles.world = world
+		_vehicles.build = build
+		_vehicles.hud = get_parent()
+		_vehicles.refresh(s, cp, free)
+		return
 	_refresh_requisitions(s, cp, free)
 	_refresh_flight(s)
 	_refresh_aerostat(s)
 	_refresh_squads()
 	_refresh_orders()
 
+
+func _refresh_tab_labels() -> void:
+	var nv := 0
+	if world.has_method("get_vehicles"):
+		for veh in world.call("get_vehicles"):
+			if str(veh.get("state", "")) not in ["destroyed", "inbound"]:
+				nv += 1
+	var ns := int(_state.get("squads", 0))
+	for b in _tabs.get_children():
+		var bt := b as Button
+		bt.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+		if bt.get_meta("value") == "troops":
+			bt.text = tr("CMD_TAB_TROOPS_N").format({"n": ns})
+		else:
+			bt.text = tr("CMD_TAB_VEHICLES_N").format({"n": nv})
+			bt.disabled = not world.has_method("get_vehicles")
 
 ## Beds still free for soldiers: housing minus survivors, soldiers and soldiers on the way.
 static func free_beds(s: Dictionary) -> int:
@@ -376,6 +443,7 @@ static func free_beds(s: Dictionary) -> int:
 	var queued := 0
 	for id in s.get("requisition_queue", []):
 		queued += int(Catalog.REQUISITIONS.get(str(id), ["", "", 0, 0])[3])
+		queued += int(Catalog.VEHICLES.get(str(id), ["", "", 0, 0])[3])
 	# The squad in the air is still in the queue until it lands (stub and contract reading).
 	return int(s.get("survivors_max_housing", 0)) - int(s.get("survivors", 0)) - int(s.get("soldiers", 0)) - queued
 
@@ -444,7 +512,8 @@ func _refresh_requisitions(s: Dictionary, cp: int, free: int) -> void:
 
 
 func _refresh_flight(s: Dictionary) -> void:
-	var q: Array = Array(s.get("requisition_queue", []))
+	# Step 3f: vehicles come by road (convoy strip in the Vehicles tab), not by helicopter.
+	var q: Array = Array(s.get("requisition_queue", [])).filter(func(id: Variant) -> bool: return not Catalog.is_vehicle(str(id)))
 	var tf: Dictionary = s.get("troop_flight", {}) if s.get("troop_flight", {}) is Dictionary else {}
 	var phase := str(tf.get("phase", "idle"))
 	var p: Control = _flight.panel

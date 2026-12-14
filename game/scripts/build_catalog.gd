@@ -12,6 +12,10 @@ const CATEGORIES := [
 	["base", "CAT_BASE", "house", ["tent", "warehouse", "research_tent", "barracks"]],
 	# Step 3e: detection. The minefield tile opens the mine tools (lay / re-arm / clear).
 	["intel", "CAT_INTEL", "radar", ["motion_sensor", "drone_station", "radar_tower", "mines"]],
+	# Step 3f: roads and the vehicle buildings. The contract puts the garage and the hangar in
+	# "Logistics/Defence"; there is no Logistics tab and Defence already has five slots, so they
+	# sit next to the roads they need (ERR_NO_ROAD_ACCESS).
+	["roads", "CAT_ROADS", "road", ["path", "road", "road_remove", "garage", "heavy_hangar"]],
 ]
 
 ## kind -> [name key, icon, fallback cost]
@@ -52,6 +56,17 @@ const KINDS := {
 	# Not build-bar kinds: click tools started from a selection or the command panel.
 	"drone_target": ["TOOL_DRONE_TARGET", "drone", 0],
 	"aerostat_move": ["TOOL_AEROSTAT_MOVE", "aerostat", 0],
+	# Step 3f: roads (drag a line; cost per cell) and the vehicle buildings.
+	"path": ["TOOL_PATH", "path", 1],
+	"road": ["TOOL_ROAD", "road", 3],
+	"road_remove": ["TOOL_ROAD_REMOVE", "road_remove", 0],
+	"garage": ["STRUCT_GARAGE", "garage", 120],
+	"heavy_hangar": ["STRUCT_HEAVY_HANGAR", "heavy_hangar", 260],
+	# Not build-bar kinds: vehicle order tools (step 3f), started from the command panel.
+	"veh_move": ["TOOL_VEH_MOVE", "veh_move", 0],
+	"veh_patrol": ["TOOL_VEH_PATROL", "patrol", 0],
+	"veh_sortie": ["TOOL_VEH_SORTIE", "sortie", 0],
+	"veh_guard": ["TOOL_VEH_GUARD", "guard", 0],
 }
 
 ## Step 3c HQ bunker (command post upgrade): footprint, cost and build time (contract values;
@@ -70,6 +85,7 @@ const SIZES := {
 	"field": Vector2i(3, 3), "farmhouse": Vector2i(2, 2), "warehouse": Vector2i(3, 2),
 	"water_tower": Vector2i(2, 2), "tent": Vector2i(2, 2), "research_tent": Vector2i(2, 2),
 	"barracks": Vector2i(3, 2), "drone_station": Vector2i(2, 2), "radar_tower": Vector2i(2, 2),
+	"garage": Vector2i(3, 4), "heavy_hangar": Vector2i(4, 5),
 }
 
 ## Tools that drag a line over the grid instead of placing one structure.
@@ -80,6 +96,10 @@ const SQUAD_TOOLS := ["man_wall", "guard"]
 const MINE_TOOLS := ["mines", "mines_rearm", "mines_clear"]
 ## Step 3e click tools that pick a point on the map (not build tools; keep the selection).
 const POINT_TOOLS := ["drone_target", "aerostat_move"]
+## Step 3f road tools: drag a snapped line like walls (no tiers, no rotation).
+const ROAD_TOOLS := ["path", "road", "road_remove"]
+## Step 3f vehicle order tools: click points on the map for the selected vehicle.
+const VEHICLE_TOOLS := ["veh_move", "veh_patrol", "veh_sortie", "veh_guard"]
 
 ## Wall tiers (step 3b contract), index = tier: [name key, max HP, cost per cell, preview colour].
 ## The colours are the main body tones of the 3D tier meshes (src/godot/dp_walls.cpp: grey
@@ -119,11 +139,16 @@ const RESEARCH_ICONS := {
 	"sniper_training": "sniper", "auto_turret": "auto_turret", "ciws": "ciws",
 	"motion_sensors": "motion_sensor", "minefields": "mines", "drones": "drone", "radar": "radar",
 	"radar_range": "radar", "aerostat": "aerostat",
+	"motor_pool": "garage", "paved_roads": "road", "heavy_armour": "mbt",
 }
+## Step 3f: the contract lets the core file the vehicle nodes under a "vehicles" branch; the UI
+## shows them under construction (motor pool, paved roads) and defence (heavy armour).
+const RESEARCH_BRANCH := {"motor_pool": "construction", "paved_roads": "construction", "heavy_armour": "defence"}
 ## Step 3e: research node that unlocks a build-bar tool, for tools whose node does not list the
 ## kind in `unlocks` (the minefield tool is not a structure kind).
 const TOOL_RESEARCH := {"mines": "minefields", "mines_rearm": "minefields", "mines_clear": "minefields",
-	"motion_sensor": "motion_sensors", "drone_station": "drones", "radar_tower": "radar"}
+	"motion_sensor": "motion_sensors", "drone_station": "drones", "radar_tower": "radar",
+	"road": "paved_roads", "garage": "motor_pool", "heavy_hangar": "heavy_armour"}
 
 ## Step 3d requisitions (High Command, paid in CP): id -> [name key, icon, CP cost, soldiers,
 ## research node]. Live cost and availability come from DPWorld.get_requisitions().
@@ -183,6 +208,68 @@ const CONTACT_SOURCES := {
 const DRONE_STATES := {"docked": "DRONE_DOCKED", "charging": "DRONE_CHARGING", "outbound": "DRONE_OUTBOUND",
 	"on_station": "DRONE_ON_STATION", "returning": "DRONE_RETURNING"}
 
+## Step 3f vehicles (requisitioned from High Command, delivered by road convoy):
+## id -> [name key, icon, CP cost, crew (beds), bay class, research node, armour, weapon key].
+## Live cost and availability come from DPWorld.get_requisitions().
+const VEHICLES := {
+	"patrol_4x4": ["VEH_PATROL_4X4", "patrol_4x4", 90, 2, "M", "motor_pool", 0.2, "VEH_WEAPON_HMG"],
+	"mrap": ["VEH_MRAP", "mrap", 160, 3, "M", "motor_pool", 0.5, "VEH_WEAPON_RWS"],
+	"apc": ["VEH_APC", "apc", 220, 3, "M", "motor_pool", 0.6, "VEH_WEAPON_30MM"],
+	"mbt": ["VEH_MBT", "mbt", 400, 4, "L", "heavy_armour", 0.9, "VEH_WEAPON_120MM"],
+}
+## Off-road speed in m/s (contract), for the rough drive time in the route tip.
+const VEHICLE_SPEED := {"patrol_4x4": 7.0, "mrap": 5.0, "apc": 5.0, "mbt": 4.0}
+## Vehicle buildings: kind -> [bays, bay class, power kW] (contract values).
+const VEHICLE_BUILDINGS := {"garage": [2, "M", 1.0], "heavy_hangar": [2, "L", 2.0]}
+## Vehicle orders: order -> [label key, icon]. "load"/"unload" are APC only.
+const VEHICLE_ORDERS := {
+	"move": ["VORDER_MOVE", "veh_move"],
+	"patrol": ["VORDER_PATROL", "patrol"],
+	"sortie": ["VORDER_SORTIE", "sortie"],
+	"guard": ["VORDER_GUARD", "guard"],
+	"return": ["VORDER_RETURN", "return"],
+	"load": ["VORDER_LOAD", "load"],
+	"unload": ["VORDER_UNLOAD", "unload"],
+}
+## Vehicle states (get_vehicles().state) -> [label key, colour role].
+const VEHICLE_STATES := {"parked": "VSTATE_PARKED", "driving": "VSTATE_DRIVING", "engaging": "VSTATE_ENGAGING",
+	"loading": "VSTATE_LOADING", "destroyed": "VSTATE_DESTROYED", "inbound": "VSTATE_INBOUND"}
+## Contract numbers the UI shows before the core answers.
+const VEHICLE_GUARD_RADIUS_M := 15.0
+const VEHICLE_SORTIE_RADIUS_M := 60.0
+const VEHICLE_SQUAD_RANGE_M := 60.0
+const ROAD_ACCESS_CELLS := 2
+const VEHICLE_PICK_PX := 30.0
+
+
+static func is_vehicle(id: String) -> bool:
+	return VEHICLES.has(id)
+
+
+static func vehicle_icon(kind: String) -> String:
+	return VEHICLES[kind][1] if VEHICLES.has(kind) else "patrol_4x4"
+
+
+## Localised vehicle name: get_vehicles().name is English from the core ("Patrol 1"); the UI keeps
+## the trailing number and uses its own word for the kind.
+static func vehicle_name(v: Dictionary) -> String:
+	var kind := str(v.get("kind", ""))
+	var raw := str(v.get("name", ""))
+	var parts := raw.split(" ")
+	var num := ""
+	if not parts.is_empty() and parts[-1].is_valid_int():
+		num = parts[-1]
+	var key := "VEH_NAME_" + kind.to_upper()
+	if TranslationServer.translate(key) == key:
+		return raw
+	return String(TranslationServer.translate(key)).format({"n": num if num != "" else str(v.get("id", ""))})
+
+
+## Ground metres (x, z) for order_vehicle / check_vehicle_order from a world point.
+static func ground_xy(p: Vector3) -> Vector2:
+	return Vector2(p.x, p.z)
+
+
 ## Researcher skill levels (get_survivors().skill): name key per level.
 const SKILLS := ["SKILL_NOVICE", "SKILL_SPECIALIST", "SKILL_EXPERT"]
 
@@ -216,6 +303,8 @@ static func cost(kind: String) -> int:
 
 
 static func category_of(kind: String) -> int:
+	if kind in VEHICLE_TOOLS:
+		return -1
 	if kind in MINE_TOOLS:
 		kind = "mines"
 	for i in CATEGORIES.size():
