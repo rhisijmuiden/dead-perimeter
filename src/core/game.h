@@ -127,6 +127,7 @@ constexpr float POINTS_DAWN_BASE = 10.0f; // + POINTS_DAWN_PER_NIGHT x night num
 constexpr float POINTS_DAWN_PER_NIGHT = 5.0f;
 constexpr float POINTS_NO_BREACH = 5.0f; // extra at dawn when no wall cell was breached that night
 constexpr float POINTS_PER_KILL = 0.2f;
+constexpr float UNLIMITED_POINTS = 99999.0f; // test option: RP and CP are topped up to this every substep
 constexpr int RESEARCH_QUEUE_MAX = 8;
 constexpr int RESEARCH_ID_MAX_LEN = 32; // longer ids are ignored (hostile input)
 constexpr int SKILL_EXPERT = 2; // 0 Novice, 1 Specialist, 2 Expert
@@ -1061,6 +1062,10 @@ public:
 	// VIS_REBUILD_S. A walker is seen when its grid cell is lit (always with fog off).
 	void set_fog_of_war(bool on);
 	bool fog_of_war() const { return fog_; }
+	// Test option (New-game screen): RP and CP never run out. On tops both up to UNLIMITED_POINTS
+	// now and every substep; off leaves the balance as it is (new_game resets it).
+	void set_unlimited_points(bool on);
+	bool unlimited_points() const { return unlimited_points_; }
 	bool walker_seen(size_t i) const {
 		if (!fog_) {
 			return true;
@@ -1678,6 +1683,7 @@ private:
 	// Step 3e detection
 	Rng detect_rng_; // own stream: roaming hordes do not shift night hordes or hit rolls
 	bool fog_ = true;
+	bool unlimited_points_ = false;
 	std::vector<uint8_t> vis_;
 	int vis_w_ = 0, vis_h_ = 0;
 	uint32_t vis_version_ = 0;

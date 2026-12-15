@@ -17,6 +17,9 @@ var edge_scroll := true
 ## Fog of war for the dead (step 3e), set on the New-game screen; default on.
 var fog_of_war := true
 
+## Test option on the New-game screen: Research and Command Points never run out. Default off.
+var unlimited_points := false
+
 ## Graphics preset: 0 Low, 1 Medium, 2 High (default, tuned for 1080p on an RTX 3060), 3 Ultra.
 ## Applied by game.gd through DPWorld.set_graphics_quality().
 const GRAPHICS_DEFAULT := 2
@@ -60,6 +63,7 @@ func load_text(text: String) -> bool:
 	reduce_motion = _cfg_bool(cfg, "accessibility", "reduce_motion", false)
 	edge_scroll = _cfg_bool(cfg, "controls", "edge_scroll", true)
 	fog_of_war = _cfg_bool(cfg, "game", "fog_of_war", true)
+	unlimited_points = _cfg_bool(cfg, "game", "unlimited_points", false)
 	graphics_quality = _cfg_int(cfg, "graphics", "quality", GRAPHICS_DEFAULT, 0, 3)
 	return true
 
@@ -103,6 +107,7 @@ func save() -> void:
 	_cfg.set_value("accessibility", "reduce_motion", reduce_motion)
 	_cfg.set_value("controls", "edge_scroll", edge_scroll)
 	_cfg.set_value("game", "fog_of_war", fog_of_war)
+	_cfg.set_value("game", "unlimited_points", unlimited_points)
 	_cfg.set_value("graphics", "quality", graphics_quality)
 	_cfg.save(PATH)
 

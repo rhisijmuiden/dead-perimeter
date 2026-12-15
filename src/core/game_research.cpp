@@ -133,6 +133,13 @@ void Game::reset_research() {
 	crew_for_upgrades_ = false;
 }
 
+void Game::set_unlimited_points(bool on) {
+	unlimited_points_ = on;
+	if (on) {
+		rp = cp = UNLIMITED_POINTS;
+	}
+}
+
 void Game::add_points(float amount) {
 	rp += amount;
 	cp += amount;

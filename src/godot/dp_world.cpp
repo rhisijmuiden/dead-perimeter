@@ -88,6 +88,7 @@ void DPWorld::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_ciws_arc_preview", "cell"), &DPWorld::get_ciws_arc_preview);
 	// Step 3e detection
 	ClassDB::bind_method(D_METHOD("set_fog_of_war", "enabled"), &DPWorld::set_fog_of_war);
+	ClassDB::bind_method(D_METHOD("set_unlimited_points", "enabled"), &DPWorld::set_unlimited_points);
 	ClassDB::bind_method(D_METHOD("get_contacts"), &DPWorld::get_contacts);
 	ClassDB::bind_method(D_METHOD("get_drones"), &DPWorld::get_drones);
 	ClassDB::bind_method(D_METHOD("drone_investigate", "station_cell", "x", "y"), &DPWorld::drone_investigate);
@@ -1023,6 +1024,7 @@ Dictionary DPWorld::get_state() const {
 	// Step 3b research + wall tiers
 	d["rp"] = static_cast<double>(game_.rp);
 	d["cp"] = static_cast<double>(game_.cp);
+	d["unlimited_points"] = game_.unlimited_points();
 	Array research;
 	for (const dp::ActiveResearch &a : game_.active_research()) {
 		Dictionary r;
@@ -1149,6 +1151,7 @@ Dictionary mine_check_dict(const dp::MineCheck &m) {
 } // namespace
 
 void DPWorld::set_fog_of_war(bool enabled) { game_.set_fog_of_war(enabled); }
+void DPWorld::set_unlimited_points(bool enabled) { game_.set_unlimited_points(enabled); }
 
 Array DPWorld::get_contacts() const {
 	Array out;

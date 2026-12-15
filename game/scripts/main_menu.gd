@@ -14,6 +14,8 @@ var _confirm: Control
 var _version: Label
 var _fog: CheckButton
 var _fog_note: Label
+var _pts: CheckButton
+var _pts_note: Label
 
 
 func _ready() -> void:
@@ -81,7 +83,23 @@ func _ready() -> void:
 	_fog_note = UIKit.value_label("BodyMuted")
 	_fog_note.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	fog_row.add_child(_fog_note)
-	col.add_child(UIKit.margin(fog_row, 0, 14, 0, 36))
+	col.add_child(UIKit.margin(fog_row, 0, 14, 0, 0))
+
+	# Test option: unlimited Research and Command Points (default off).
+	var pts_row := UIKit.hbox(12)
+	_pts = CheckButton.new()
+	_pts.text = "MENU_UNLIMITED_POINTS"
+	_pts.tooltip_text = "MENU_UNLIMITED_POINTS_TIP"
+	_pts.button_pressed = Settings.unlimited_points
+	_pts.toggled.connect(func(on: bool) -> void:
+		Settings.unlimited_points = on
+		Settings.save()
+		_refresh())
+	pts_row.add_child(_pts)
+	_pts_note = UIKit.value_label("BodyMuted")
+	_pts_note.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	pts_row.add_child(_pts_note)
+	col.add_child(UIKit.margin(pts_row, 0, 4, 0, 36))
 
 	for pair in [["MENU_INFO", _open_info], ["MENU_QUIT", _ask_quit]]:
 		var b := UIKit.button(pair[0], "ButtonMenu")
@@ -131,6 +149,7 @@ func _refresh() -> void:
 	UIKit.set_segmented(_lang, Settings.locale)
 	UIKit.set_segmented(_gfx, Settings.graphics_quality)
 	_fog_note.text = tr("MENU_FOG_ON" if Settings.fog_of_war else "MENU_FOG_OFF")
+	_pts_note.text = tr("MENU_UNLIMITED_POINTS_ON" if Settings.unlimited_points else "MENU_UNLIMITED_POINTS_OFF")
 	_version.text = tr("MENU_BUILD").format({"v": preload("res://ui/info_screen.gd").version_string()})
 
 

@@ -833,6 +833,10 @@ MENU_FOG,Fog of war,Mist van de oorlog
 MENU_FOG_TIP,"On: you only see walkers your base, soldiers, sensors, drones or aerostat can see. Off: every walker is visible.","Aan: je ziet alleen lopers die je basis, soldaten, sensoren, drones of ballon kunnen zien. Uit: elke loper is zichtbaar."
 MENU_FOG_ON,Only what your base can see,Alleen wat je basis ziet
 MENU_FOG_OFF,Every walker visible,Elke loper zichtbaar
+MENU_UNLIMITED_POINTS,Unlimited points (testing),Onbeperkte punten (testen)
+MENU_UNLIMITED_POINTS_TIP,"On: Research Points and Command Points never run out, so you can try every research and requisition. Off: you earn them by playing.","Aan: Onderzoekspunten en Commandopunten raken nooit op, zodat je elk onderzoek en elke aanvraag kunt uitproberen. Uit: je verdient ze door te spelen."
+MENU_UNLIMITED_POINTS_ON,RP and CP never run out,OP en CP raken nooit op
+MENU_UNLIMITED_POINTS_OFF,Earned by playing,Verdiend door te spelen
 RESEARCH_MOTION_SENSORS,Motion sensors,Bewegingssensoren
 RESEARCH_MOTION_SENSORS_DESC,Cheap posts that spot walkers within 18 m and raise an alert. On open ground or on a wall.,Goedkope palen die lopers binnen 18 m zien en alarm slaan. Op open grond of op een muur.
 RESEARCH_MINEFIELDS,Minefields,Mijnenvelden

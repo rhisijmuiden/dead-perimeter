@@ -1901,6 +1901,9 @@ void Game::step(float dt) {
 }
 
 void Game::substep(float dt) {
+	if (unlimited_points_) {
+		rp = cp = UNLIMITED_POINTS;
+	}
 	// Walkers killed since the last substep (turrets, tests) leave bodies; done before anything can
 	// spawn into their freed slots.
 	drain_kills();
