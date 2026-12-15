@@ -311,7 +311,7 @@ void add_trunk_head(Builder &b, bool lo, const BodyLook &L, bool hair = false) {
 			// The shader shrinks it into the skull (bald) or drops the back to the collar (long).
 			b.region = 6.0f;
 			const int h0 = static_cast<int>(b.pos.size());
-			constexpr int HS = 12;
+			constexpr int HS = 10;
 			b.tube({
 						   { V(0, 1.685f, 0.004f), 0.083f, 0.1f, 0.098f, 1, 0.0f },
 						   { V(0, 1.73f, 0.006f), 0.086f, 0.097f, 0.102f, 1, 0.35f },
