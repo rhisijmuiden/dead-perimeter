@@ -111,12 +111,29 @@ void vertex() {
 	// Snapped stakes / logs: below half HP more and more of them break off at a random height
 	// with a slanted cut (the whole piece above the cut folds down onto it, the cone tip
 	// becomes the cap). The hash is per piece: its break height is jittered per log.
-	if (brk > 0.0 && v_dmg > 0.45) {
+	if (brk > 0.0 && v_dmg > 0.35) {
 		float h = fract(sin(brk * 91.7 + v_seed * 47.3) * 43758.547);
-		if (h < (v_dmg - 0.4) * 1.5) {
-			float cut = brk - 0.08 - 0.7 * fract(h * 13.7);
+		if (h < (v_dmg - 0.3) * 1.6) {
+			float cut = brk - 0.15 - 0.9 * fract(h * 13.7);
 			float slant = (fract(h * 7.31) - 0.5) * 1.2;
 			VERTEX.y = min(VERTEX.y, cut + slant * (VERTEX.x + VERTEX.z));
+		}
+	}
+	// Chain-link (tier 3) damage: the mesh, its rails and the coil sag between the posts (most
+	// mid-span, at the cell edge) and bulge; the posts (mat 7 on nodes) bend over.
+	if ((pattern == 1 || pattern == 2 || v_mat > 6.5) && v_dmg > 0.3) {
+		float k = smoothstep(0.3, 0.85, v_dmg) * (0.65 + 0.7 * v_seed);
+		if (bz != 0.0) {
+			float along = VERTEX.z * bz + d * 0.5;
+			float mid = sin(1.5708 * clamp(along / d, 0.0, 1.0));
+			float hy = clamp(VERTEX.y / 2.2, 0.0, 1.0);
+			VERTEX.y -= 0.55 * k * mid * hy;
+			VERTEX.x -= 0.22 * k * (1.0 - mid) * hy * hy * 0.91; // follows the bent post
+			VERTEX.x += 0.22 * k * mid * sin(3.1416 * hy) * (v_seed > 0.5 ? 1.0 : -1.0);
+		} else if (v_mat > 6.5) {
+			float hy = max(VERTEX.y, 0.0) / 2.3;
+			VERTEX.x -= 0.22 * k * hy * hy;
+			VERTEX.y -= 0.06 * k * hy * hy;
 		}
 	}
 	v_lpos = VERTEX;
@@ -167,25 +184,36 @@ void fragment() {
 		vec2 g = vec2(UV.x + UV.y, UV.x - UV.y) * 9.0;
 		vec2 f = abs(fract(g) - 0.5);
 		float dist = 0.5 - max(f.x, f.y);
-		float fw = max(fwidth(g.x), fwidth(g.y));
+		float fw = max(max(fwidth(g.x), fwidth(g.y)), 1e-4); // 0 on flat derivatives: keep the edges apart
 		// Galvanised wire a touch thicker than life and a denser far-off average so the mesh
 		// still reads against grass by day; a grazing sheen picks out the diamonds.
 		float cov = 1.0 - smoothstep(0.085 - fw * 0.5, 0.085 + fw * 0.5, dist);
 		cov = mix(cov, 0.52, clamp(fw * 1.6 - 0.45, 0.0, 1.0));
+		// Damage tears holes into the mesh (ragged noise blobs that grow with damage), the wire
+		// around them frayed and dark.
+		float tear = smoothstep(0.3, 0.85, v_dmg);
+		float fray = 0.0;
+		if (tear > 0.0) {
+			float hn = texture(noise_tex, UV * 0.21 + v_seed * 5.1).r + 0.22 * (texture(noise_tex, UV * 1.9 + 0.3).g - 0.5);
+			float edge = 0.86 - 0.3 * tear;
+			cov *= 1.0 - step(edge, hn);
+			fray = smoothstep(edge - 0.08, edge, hn);
+		}
 		if (cov < bayer4(FRAGCOORD.xy)) {
 			discard;
 		}
-		metal = pat_metal;
-		rough = pat_rough;
-		RIM = 0.45;
+		metal = mix(pat_metal, 0.2, fray);
+		rough = mix(pat_rough, 0.9, fray);
+		RIM = 0.45 * (1.0 - fray);
 		RIM_TINT = 0.55;
+		base *= 1.0 - 0.6 * fray - 0.25 * tear;
 	} else if (pattern == 2) {
 		float a = UV.x + UV.y * 3.2;
 		float b = UV.x - UV.y * 3.2 + 0.5;
 		float da = 0.5 - abs(fract(a) - 0.5);
 		float db = 0.5 - abs(fract(b) - 0.5);
 		float dist = min(da, db);
-		float fw = max(fwidth(a), fwidth(b));
+		float fw = max(max(fwidth(a), fwidth(b)), 1e-4);
 		float barb = 0.035 * step(0.82, fract(UV.y * 11.0 + UV.x * 3.0));
 		float wire = 0.045 + barb;
 		float cov = 1.0 - smoothstep(wire - fw * 0.5, wire + fw * 0.5, dist);
@@ -199,7 +227,7 @@ void fragment() {
 		// Crowd barrier infill: vertical round bars every 11 cm (UV in metres along / up).
 		float u = UV.x / 0.11;
 		float dist = abs(fract(u) - 0.5) * 0.11;
-		float fw = fwidth(u) * 0.11;
+		float fw = max(fwidth(u) * 0.11, 1e-4);
 		float cov = 1.0 - smoothstep(0.012 - fw * 0.5, 0.012 + fw * 0.5, dist);
 		cov = mix(cov, 0.24, clamp(fw * 14.0 - 0.5, 0.0, 1.0));
 		if (cov < bayer4(FRAGCOORD.xy)) {
@@ -248,7 +276,7 @@ void fragment() {
 			float run = texture(noise_tex, vec2((v_wpos.x + v_wpos.z) * 2.3, v_wpos.y * 0.09)).r;
 			float r = big * 0.55 + med * 0.5 + low * 0.38 + v_dmg * 0.35 + smoothstep(0.62, 0.85, run) * side * 0.25;
 			float rm = smoothstep(0.66, 0.84, r);
-			vec3 rust = mix(vec3(0.16, 0.06, 0.025), vec3(0.32, 0.12, 0.045), med);
+			vec3 rust = mix(vec3(0.12, 0.06, 0.03), vec3(0.24, 0.12, 0.06), med);
 			c *= 0.88 + 0.22 * med;
 			c = mix(c, rust, rm);
 			// Chipped paint: little grey primer spots.
@@ -275,7 +303,7 @@ void fragment() {
 			ao *= 1.0 - 0.3 * seam;
 			bd = pr.ba * 2.0 - 1.0;
 			bk = 0.16;
-		} else if (mat == 5) {
+		} else if (mat == 5 || mat == 7) {
 			// Galvanised steel: zinc spangle, dull grey where weathered, a few white-rust spots.
 			float sp = texture(noise_tex, tp * 2.4 + 0.71).g;
 			c *= 0.84 + 0.3 * sp;
@@ -283,6 +311,14 @@ void fragment() {
 			float wr = smoothstep(0.78, 0.9, texture(noise_tex, tp * 1.3 + 0.3).r);
 			c = mix(c, vec3(0.42, 0.41, 0.38), wr * 0.5);
 			rough = mix(rough, 0.75, big * 0.6);
+		} else if (mat == 8) {
+			// Old rust runs / hazard-ish paint: dull and patchy, broken up by chips where the plate
+			// paint shows through, fading out along the run.
+			float n1 = texture(noise_tex, vec2((v_lpos.z + v_lpos.x) * 5.0, v_lpos.y * 0.7) + v_seed * 2.3).r;
+			float n2 = texture(noise_tex, tp * 2.7 + 0.17).g;
+			c = mix(c, vec3(dot(c, vec3(0.3, 0.59, 0.11))), 0.4) * (0.55 + 0.55 * n1);
+			c = mix(c, vec3(0.15, 0.17, 0.18), smoothstep(0.56, 0.68, n2) * 0.85);
+			rough = 0.95;
 		} else if (mat == 6) {
 			// Sandbag / canvas: weave and dirt.
 			float wv = texture(noise_tex, tp * 4.0).g;
@@ -304,9 +340,11 @@ void fragment() {
 			// Line width in pixels from the noise's screen gradient: thin crisp cracks at any zoom.
 			float cn = texture(noise_tex, tp * 0.45 + v_seed * 3.1).r;
 			float cr = 1.0 - smoothstep(0.6, 1.6, abs(cn - 0.5) / max(fwidth(cn), 1e-4));
-			cr *= smoothstep(0.7 - 0.12 * st, 0.85 - 0.12 * st, texture(noise_tex, tp * 0.12 + 0.6).g);
-			c = mix(c, vec3(0.02), cr * 0.85);
-			c = mix(c, vec3(0.36, 0.34, 0.3) * (0.7 + 0.5 * dn.a), pch * 0.8);
+			cr *= smoothstep(0.74 - 0.06 * st, 0.86 - 0.06 * st, texture(noise_tex, tp * 0.12 + 0.6).g);
+			c = mix(c, vec3(0.03), cr * 0.7);
+			// Spalls: fewer and closer to the concrete tone than on the other materials.
+			pch = smoothstep(0.81 - 0.025 * st, 0.86 - 0.025 * st, dn.g);
+			c = mix(c, c * 0.55 + vec3(0.12, 0.115, 0.1) * (0.7 + 0.5 * dn.a), pch * 0.75);
 			c = mix(c, vec3(0.2, 0.08, 0.03), pch * step(2.5, st) * smoothstep(0.6, 0.8, dn.b) * 0.7);
 			bd += (dn.ba * 2.0 - 1.0) * pch * 2.0;
 			bk = max(bk, 0.4 * pch);
@@ -315,10 +353,18 @@ void fragment() {
 			vec3 lp = v_lpos;
 			float sp = texture(noise_tex, vec2((mat == 1 ? lp.x + lp.z : lp.y) * 2.4, (mat == 1 ? lp.y : lp.z) * 0.25) + v_seed).r;
 			float spl = smoothstep(0.78 - 0.07 * st, 0.82 - 0.07 * st, sp);
-			c = mix(c, vec3(0.42, 0.28, 0.15), spl);
-			c = mix(c, vec3(0.02, 0.018, 0.015), pch * 0.7);
-			bd += vec2(sp - 0.5, 0.0) * spl * 3.0;
-			bk = max(bk, 0.4);
+			// Torn-out splinters: pale raw wood, darker in the gouge.
+			c = mix(c, mix(vec3(0.62, 0.45, 0.26), vec3(0.2, 0.13, 0.07), smoothstep(0.9, 1.0, sp)), spl);
+			// Char: big soot-black burns with brown scorched rims, from half damage on.
+			float chn = texture(noise_tex, tp * 0.06 + v_seed * 4.3).b + 0.12 * (dn.r - 0.5);
+			float ch_t = 0.8 - 0.05 * st;
+			float charr = smoothstep(ch_t, ch_t + 0.05, chn) * step(1.5, st);
+			float scorch = smoothstep(ch_t - 0.08, ch_t, chn) * step(1.5, st);
+			c = mix(c, c * vec3(0.45, 0.3, 0.2), scorch * 0.8);
+			c = mix(c, vec3(0.018, 0.016, 0.014), max(charr * 0.85, pch * 0.5));
+			rough = mix(rough, 1.0, charr);
+			bd += vec2(sp - 0.5, 0.0) * spl * 4.0;
+			bk = max(bk, 0.5);
 		} else if (mat == 3 || mat == 5) {
 			// Dents (bent normals), scraped bare steel, more rust.
 			bd += (dn.ba * 2.0 - 1.0) * 1.8 * st;
@@ -360,7 +406,9 @@ Ref<ShaderMaterial> wall_mat(bool cull_off, int pattern, const Ref<Texture2D> &n
 enum Surface { SOLID = 0, CHAIN = 1, COIL = 2, BARS = 3, SURFACES = 4 };
 
 // Surface material ids for the wall shader (UV2.y, see WALL_SHADER).
-enum Mat { PLAIN = 0, WOOD_V = 1, WOOD_L = 2, PAINT = 3, CONCRETE = 4, GALV = 5, FABRIC = 6 };
+// GALV_BENT: galvanised parts that sag / bend with damage (tier 3); RUST_RUN: dull, chipped rust
+// streaks (tier 5).
+enum Mat { PLAIN = 0, WOOD_V = 1, WOOD_L = 2, PAINT = 3, CONCRETE = 4, GALV = 5, FABRIC = 6, GALV_BENT = 7, RUST_RUN = 8 };
 
 // Flat-shaded triangle soup, up to four surfaces (solid, chain-link, coil, barrier bars).
 struct WB {
@@ -606,7 +654,7 @@ constexpr uint32_t T2_WOOD = 0x7A5C3A, T2_WOOD_B = 0x6A4F33, T2_TIP = 0xC4A576, 
 constexpr uint32_t T3_POST = 0xA7ADAA, T3_MESH = 0xCDD4D1, T3_COIL = 0xB2B8B6;
 constexpr uint32_t T4_LOG_A = 0x7A5D3E, T4_LOG_B = 0x6C5236, T4_LOG_C = 0x846641, T4_TIP = 0x9C805C, T4_BEAM = 0x3E3022,
 				   T4_DECK_A = 0x8F7550, T4_DECK_B = 0x806844, T4_IRON = 0x2A2826;
-constexpr uint32_t T5_PLATE = 0x7A8890, T5_RIB = 0x66747C, T5_SEAM = 0x3A4348, T5_RUST = 0x94502A, T5_RUST_D = 0x744228,
+constexpr uint32_t T5_PLATE = 0x7A8890, T5_RIB = 0x66747C, T5_SEAM = 0x3A4348, T5_RUST = 0x6A4A36, T5_RUST_D = 0x54402F,
 				   T5_POST = 0x56626A, T5_BOLT = 0x2E3236;
 constexpr uint32_t T6_CONC = 0xA3A099, T6_CONC_D = 0x8C8981, T6_HOLE = 0x3A3936, T6_PIPE = 0x7B8387, T6_BOARD_A = 0x8C7A5C,
 				   T6_BOARD_B = 0x7D6D52;
@@ -706,7 +754,7 @@ void t3_seg(WB &b, float L) {
 	const float z0 = -L * 0.5f, z1 = L * 0.5f;
 	b.set(T3_MESH, 1.0f);
 	b.chain(0.0f, 0.06f, 2.2f, z0, z1);
-	b.set(T3_POST, 1.0f, 0.15f, 0.45f, GALV);
+	b.set(T3_POST, 1.0f, 0.15f, 0.45f, GALV_BENT);
 	b.prism(Vector3(0, 2.2f, z0), Vector3(0, 2.2f, z1), 0.032f, 0.032f, 6);
 	b.prism(Vector3(0, 0.07f, z0), Vector3(0, 0.07f, z1), 0.014f, 0.014f, 4);
 	b.prism(Vector3(0, 1.15f, z0), Vector3(0, 1.15f, z1), 0.01f, 0.01f, 4);
@@ -718,7 +766,7 @@ void t3_seg(WB &b, float L) {
 void t3_node(WB &b) {
 	b.set(0x8E8B83, 1.0f, 0.0f, 0.95f, CONCRETE);
 	b.box(Vector3(-0.16f, -0.2f, -0.16f), Vector3(0.16f, 0.07f, 0.16f)); // concrete footing
-	b.set(T3_POST, 1.0f, 0.15f, 0.45f, GALV);
+	b.set(T3_POST, 1.0f, 0.15f, 0.45f, GALV_BENT);
 	b.prism(Vector3(0, -0.1f, 0), Vector3(0, 2.32f, 0), 0.05f, 0.05f, 8);
 	b.prism(Vector3(0, 2.32f, 0), Vector3(0, 2.38f, 0), 0.062f, 0.062f, 8, 0.0f, true, true);
 	b.prism(Vector3(0, 2.3f, 0), Vector3(-0.26f, 2.58f, 0), 0.025f, 0.025f, 4); // outward coil arm
@@ -828,10 +876,10 @@ void t5_seg(WB &b, float L, uint32_t seed) {
 			const float top = (side == 0 && jit(h + 2u) < 0.5f) ? 1.35f : 1.88f;
 			const float len = 0.35f + 0.9f * jit(h + 3u);
 			const float off = face;
-			b.set(jit(h + 4u) < 0.5f ? T5_RUST : T5_RUST_D, 1.0f, 0.1f, 0.95f);
+			b.set(jit(h + 4u) < 0.5f ? T5_RUST : T5_RUST_D, 1.0f, 0.1f, 0.95f, RUST_RUN);
 			b.decal(off + sx * 0.004f, sx, top - len, top, z - w, z + w);
 		}
-		b.set(T5_RUST_D, 1.0f, 0.1f, 0.95f);
+		b.set(T5_RUST_D, 1.0f, 0.1f, 0.95f, RUST_RUN);
 		b.decal(sx * 0.035f, sx, -0.05f, 0.22f, z0, z1);
 	}
 	// Sandbags weighing the foot down on the outside.
@@ -853,7 +901,7 @@ void t5_node(WB &b) {
 		const float sx = (k & 1) ? 0.15f : -0.15f, sz = (k & 2) ? 0.15f : -0.15f;
 		b.box(Vector3(sx - 0.025f, 0.04f, sz - 0.025f), Vector3(sx + 0.025f, 0.08f, sz + 0.025f)); // anchor nuts
 	}
-	b.set(T5_RUST, 1.0f, 0.1f, 0.95f);
+	b.set(T5_RUST, 1.0f, 0.1f, 0.95f, RUST_RUN);
 	b.box(Vector3(0.121f, 1.6f, -0.05f), Vector3(0.126f, 2.8f, 0.0f));
 	b.box(Vector3(-0.126f, 1.1f, 0.02f), Vector3(-0.121f, 2.8f, 0.07f));
 }

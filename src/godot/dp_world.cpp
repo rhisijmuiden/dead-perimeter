@@ -831,7 +831,7 @@ Vector3 DPWorld::attach_point(int structure_index) const {
 	float lift = 1.5f;
 	switch (s.kind) {
 		case dp::Kind::Pole:
-			lift = 5.6f;
+			lift = 6.9f; // cross-arm insulators (bld::pole)
 			break;
 		case dp::Kind::Generator:
 			lift = 1.7f;

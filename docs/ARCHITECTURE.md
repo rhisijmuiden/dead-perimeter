@@ -412,9 +412,12 @@ Numbers live in `src/core/game.h` (economy block).
   cell, max −15). Deaths and breaches recover 5 per in-game day.
 - **Storage caps** are applied to income (production, demolish refunds). Losing a warehouse/water tower clamps every
   stock to the new caps. A stock set above its cap by other means is not cut.
-- **Power:** windmills and batteries are grid carriers like a generator (12 m reach). `get_power_links()` (and the
-  drawn cables) has a link for **every carrier pair within reach, sources included** (generator, windmill, battery,
-  pole) plus each consumer's attachment. Battery efficiency 0.9 applies on charging. **Rate limit:** each battery
+- **Power:** windmills and batteries are grid carriers like a generator (12 m reach). `get_power_links()` has a link
+  for **every carrier pair within reach, sources included** (generator, windmill, battery, pole) plus each consumer's
+  attachment. The drawn cables (`rebuild_power_lines`) are a tidy subset: a minimum spanning forest over the carrier
+  links (wall-hopping spans only when nothing else joins) plus the consumer drops; they sag less where they cross a
+  wall and are not drawn where even a taut cable would pass through a wall or under a walkway's head room
+  (`cable_max_sag`). Poles are 7.3 m tall (attach 6.9 m) so pole-to-pole spans clear the tier 7 walkway. Battery efficiency 0.9 applies on charging. **Rate limit:** each battery
   charges (grid side) and discharges at most 20 kW (`BATTERY_MAX_KW`), so a grid's batteries give at most 20 kW ×
   batteries. **Generators** start when the wind is short and either the batteries are below `gen_threshold` (or there
   are none) or the batteries cannot deliver the rest (rate limit); a running generator keeps running until its

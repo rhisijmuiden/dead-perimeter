@@ -480,6 +480,7 @@ private:
 	void rebuild_walls();
 	void update_wall_colors();
 	void rebuild_power_lines();
+	float cable_max_sag(const Vector3 &a, const Vector3 &b, int sa, int sb) const;
 	void rebuild_structure_visuals();
 	StructVisual make_visual(int index);
 	void update_structures(float real_dt);

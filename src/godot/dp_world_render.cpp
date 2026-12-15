@@ -1235,19 +1235,137 @@ void DPWorld::rebuild_scaffolds() {
 	}
 }
 
+namespace {
+
+// Height a power cable must keep above the ground where it crosses this structure: walls, gates
+// and wall-mounted kit need the wall top plus a margin, and on walkway tiers a soldier's head
+// room above the deck. 0 = cables may pass (ground buildings are not checked).
+float cable_obstacle_height(const dp::Structure &s) {
+	const bool gate = s.kind == dp::Kind::Gate || is_vehicle_gate(&s);
+	if (s.kind != dp::Kind::Wall && !gate && !dp::is_wall_mount(s)) {
+		return 0.0f;
+	}
+	const int t = s.tier > 0 ? s.tier : 3;
+	float h = wall_top_height(t) + 0.3f;
+	const float deck = walkway_height(t);
+	if (deck > 0.0f) {
+		h = std::max(h, deck + 2.0f);
+	}
+	return gate ? std::max(h, 3.6f) : h;
+}
+
+struct CableDsu {
+	std::vector<int> p;
+	explicit CableDsu(size_t n) : p(n) {
+		for (size_t i = 0; i < n; ++i) {
+			p[i] = static_cast<int>(i);
+		}
+	}
+	int find(int x) {
+		while (p[static_cast<size_t>(x)] != x) {
+			x = p[static_cast<size_t>(x)] = p[static_cast<size_t>(p[static_cast<size_t>(x)])];
+		}
+		return x;
+	}
+	bool unite(int a, int b) {
+		a = find(a);
+		b = find(b);
+		if (a == b) {
+			return false;
+		}
+		p[static_cast<size_t>(a)] = b;
+		return true;
+	}
+};
+
+} // namespace
+
+float DPWorld::cable_max_sag(const Vector3 &a, const Vector3 &b, int sa, int sb) const {
+	// Samples the straight line between the attach points every half metre; returns how far the
+	// middle may sag before the cable dips into a wall / walkway it crosses, or -1 when even a
+	// taut cable would pass through one.
+	const dp::Structure *ea = &game_.structures[static_cast<size_t>(sa)];
+	const dp::Structure *eb = &game_.structures[static_cast<size_t>(sb)];
+	const float dx = b.x - a.x, dz = b.z - a.z;
+	const int n = std::max(2, static_cast<int>(std::ceil(std::sqrt(dx * dx + dz * dz) / 0.5f)));
+	float smax = 1e9f;
+	for (int i = 1; i < n; ++i) {
+		const float t = static_cast<float>(i) / static_cast<float>(n);
+		const float x = a.x + dx * t, z = a.z + dz * t;
+		const dp::Structure *s = game_.structure_at({ static_cast<int>(std::floor(x / dp::CELL)), static_cast<int>(std::floor(z / dp::CELL)) });
+		if (!s || s == ea || s == eb) {
+			continue;
+		}
+		const float h = cable_obstacle_height(*s);
+		if (h <= 0.0f) {
+			continue;
+		}
+		const float clear = a.y + (b.y - a.y) * t - (ground(x, z) + h);
+		if (clear < 0.0f) {
+			return -1.0f;
+		}
+		smax = std::min(smax, clear / (4.0f * t * (1.0f - t)));
+	}
+	return smax;
+}
+
 void DPWorld::rebuild_power_lines() {
-	// Each link drawn as two straight spans with a little sag.
-	const int n = static_cast<int>(game_.power_links.size()) * 2;
-	float *p = lines_.begin(n);
-	for (size_t i = 0; i < game_.power_links.size(); ++i) {
-		const dp::PowerLink &l = game_.power_links[i];
-		const Vector3 a = attach_point(game_.power_node_struct[static_cast<size_t>(l.a)]);
-		const Vector3 b = attach_point(game_.power_node_struct[static_cast<size_t>(l.b)]);
-		const Vector3 mid = (a + b) * 0.5f - Vector3(0, 0.25f + a.distance_to(b) * 0.02f, 0);
-		const Vector3 spans[2][2] = { { a, mid }, { mid, b } };
-		for (int k = 0; k < 2; ++k) {
-			const Vector3 d = spans[k][1] - spans[k][0];
-			put_dir(p + (i * 2 + static_cast<size_t>(k)) * 12, d, Vector3(1, 1, d.length()), (spans[k][0] + spans[k][1]) * 0.5f);
+	// The core links every carrier pair within reach (that is the real grid); drawing all of them
+	// is a web. Draw a tidy subset: a minimum spanning forest over the carrier links (short spans
+	// first, spans that have to hop a wall only when nothing else joins the two parts), plus each
+	// consumer's drop. Spans sag as a parabola, less where they cross a wall, and spans that would
+	// cut through a wall or walkway even pulled taut are left out.
+	struct Span {
+		Vector3 a, b;
+		int na, nb; // power node indices
+		float w, sag;
+	};
+	std::vector<Span> carrier, drawn;
+	const size_t nn = game_.power_nodes.size();
+	for (const dp::PowerLink &l : game_.power_links) {
+		if (l.a < 0 || l.b < 0 || static_cast<size_t>(l.a) >= nn || static_cast<size_t>(l.b) >= nn) {
+			continue;
+		}
+		Span sp;
+		sp.na = l.a;
+		sp.nb = l.b;
+		const int sa = game_.power_node_struct[static_cast<size_t>(l.a)];
+		const int sb = game_.power_node_struct[static_cast<size_t>(l.b)];
+		sp.a = attach_point(sa);
+		sp.b = attach_point(sb);
+		const float d = Vector2(sp.b.x - sp.a.x, sp.b.z - sp.a.z).length();
+		const float room = cable_max_sag(sp.a, sp.b, sa, sb);
+		if (room < 0.0f) {
+			continue; // would run through a wall: not drawn
+		}
+		sp.sag = std::min(0.15f + d * 0.03f, room);
+		const bool consumer = game_.power_nodes[static_cast<size_t>(l.a)].role == dp::PowerRole::Consumer ||
+				game_.power_nodes[static_cast<size_t>(l.b)].role == dp::PowerRole::Consumer;
+		if (consumer) {
+			drawn.push_back(sp);
+		} else {
+			sp.w = d + (room < 1e8f ? 6.0f : 0.0f); // prefer spans that do not hop a wall
+			carrier.push_back(sp);
+		}
+	}
+	std::sort(carrier.begin(), carrier.end(), [](const Span &x, const Span &y) { return x.w < y.w; });
+	CableDsu dsu(nn);
+	for (const Span &sp : carrier) {
+		if (dsu.unite(sp.na, sp.nb)) {
+			drawn.push_back(sp);
+		}
+	}
+	constexpr int SEGS = 4;
+	float *p = lines_.begin(static_cast<int>(drawn.size()) * SEGS);
+	for (size_t i = 0; i < drawn.size(); ++i) {
+		const Span &sp = drawn[i];
+		Vector3 prev = sp.a;
+		for (int k = 1; k <= SEGS; ++k) {
+			const float t = static_cast<float>(k) / static_cast<float>(SEGS);
+			const Vector3 cur = sp.a.lerp(sp.b, t) - Vector3(0, 4.0f * sp.sag * t * (1.0f - t), 0);
+			const Vector3 d = cur - prev;
+			put_dir(p + (i * SEGS + static_cast<size_t>(k - 1)) * 12, d, Vector3(1, 1, d.length()), (prev + cur) * 0.5f);
+			prev = cur;
 		}
 	}
 	lines_.end();
@@ -1413,13 +1531,13 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 			// POLE_LAMPS_MAX lit at once (update_structures).
 			v.lamp = memnew(OmniLight3D);
 			v.lamp->set_color(C_SODIUM);
-			v.lamp->set_param(Light3D::PARAM_RANGE, 9.0f);
+			v.lamp->set_param(Light3D::PARAM_RANGE, 10.5f);
 			v.lamp->set_param(Light3D::PARAM_ENERGY, 1.4f);
 			v.lamp->set_shadow(false);
 			v.lamp->set_enable_distance_fade(true);
 			v.lamp->set_distance_fade_begin(90.0f);
 			v.lamp->set_distance_fade_length(30.0f);
-			v.lamp->set_position(Vector3(0, 5.0f, -0.3f));
+			v.lamp->set_position(Vector3(0, 6.3f, -0.3f));
 			v.lamp->set_visible(false);
 			root->add_child(v.lamp);
 			break;

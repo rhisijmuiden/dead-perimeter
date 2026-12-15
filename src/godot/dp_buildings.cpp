@@ -675,16 +675,18 @@ void farmhouse(MeshBuilder &mb, MeshBuilder &glass, float W, float H) {
 }
 
 void pole(MeshBuilder &mb) {
-	cyl(mb, Vector3(0, -0.3f, 0), Vector3(0, 6.0f, 0), 0.11f, 0.08f, 7, C_TIMBER);
-	abox(mb, Vector3(-0.65f, 5.55f, -0.045f), Vector3(0.65f, 5.64f, 0.045f), C_TIMBER);
+	// Tall enough that the cables (attach_point 6.9 m) clear the tier 7 wall walkway with a soldier
+	// on it (DPWorld::cable_max_sag).
+	cyl(mb, Vector3(0, -0.3f, 0), Vector3(0, 7.3f, 0), 0.12f, 0.08f, 7, C_TIMBER);
+	abox(mb, Vector3(-0.65f, 6.85f, -0.045f), Vector3(0.65f, 6.94f, 0.045f), C_TIMBER);
 	for (float x : { -0.55f, 0.0f, 0.55f }) {
-		cyl(mb, Vector3(x, 5.64f, 0), Vector3(x, 5.78f, 0), 0.035f, 0.025f, 6, hx(0x6E7A6C)); // insulators
+		cyl(mb, Vector3(x, 6.94f, 0), Vector3(x, 7.08f, 0), 0.035f, 0.025f, 6, hx(0x6E7A6C)); // insulators
 	}
-	beam(mb, Vector3(0, 4.6f, 0), Vector3(-0.5f, 5.55f, 0), 0.025f, C_TIMBER); // brace
-	beam(mb, Vector3(0, 5.25f, 0.0f), Vector3(0, 5.25f, -0.3f), 0.02f, C_DARK); // lamp arm
-	abox(mb, Vector3(-0.08f, 5.15f, -0.35f), Vector3(0.08f, 5.25f, -0.05f), C_DARK); // lamp head
+	beam(mb, Vector3(0, 5.9f, 0), Vector3(-0.5f, 6.85f, 0), 0.025f, C_TIMBER); // brace
+	beam(mb, Vector3(0, 6.55f, 0.0f), Vector3(0, 6.55f, -0.3f), 0.02f, C_DARK); // lamp arm
+	abox(mb, Vector3(-0.08f, 6.45f, -0.35f), Vector3(0.08f, 6.55f, -0.05f), C_DARK); // lamp head
 	abox(mb, Vector3(-0.15f, 2.6f, 0.1f), Vector3(0.15f, 3.0f, 0.24f), C_OLIVE); // fuse box
-	beam(mb, Vector3(0, 3.0f, 0.17f), Vector3(0, 5.5f, 0.1f), 0.012f, C_CABLE);
+	beam(mb, Vector3(0, 3.0f, 0.17f), Vector3(0, 6.8f, 0.1f), 0.012f, C_CABLE);
 	face(mb, Vector3(-0.08f, 1.6f, 0.11f), Vector3(0.16f, 0, 0), Vector3(0, 0.08f, 0), Vector3(0, 0, 1), C_SODIUM); // number tag
 }
 
