@@ -30,6 +30,10 @@ namespace {
 const char *GROUND_COMMON = R"(
 uniform sampler2D noise_tex : filter_linear_mipmap, repeat_enable;
 uniform sampler2D splat : filter_linear, repeat_disable;
+// Player roads (DPLook::set_roads): r path, g paved = 1 - distance to the laid centre line / 2.5 m,
+// a = centre dash code of the cell. Texel i sits at world i * 0.5 m (the cell centre on a texel).
+uniform sampler2D road_tex : hint_default_black, filter_linear, repeat_disable;
+uniform float road_res = 1024.0;
 uniform float map_size = 512.0;
 uniform float water_level = -0.25;
 uniform float day = 1.0;
@@ -41,6 +45,8 @@ vec3 lin3(vec3 c) { return c * c * (c * 0.305306 + 0.682171) + c * 0.012523; }
 
 vec2 ground_warp(vec2 xz) { return (textureLod(noise_tex, xz / 14.0, 0.0).rg - 0.5) * 2.4; }
 
+vec4 player_road(vec2 xz) { return textureLod(road_tex, (xz * 2.0 + 0.5) / road_res, 0.0); }
+
 // x: bare dirt patch, y: worn ground (structures), z: road, w: shore.
 vec4 ground_masks(vec2 xz, float h) {
 	vec2 w = ground_warp(xz);
@@ -51,7 +57,10 @@ vec4 ground_masks(vec2 xz, float h) {
 	float dirt = smoothstep(0.75, 0.83, patch + (meso - 0.5) * 0.3);
 	float worn = smoothstep(0.22, 0.5, sp.a + (meso - 0.5) * 0.35);
 	float shore = 1.0 - smoothstep(water_level + 0.1, water_level + 0.5 + meso * 0.45, h);
-	return vec4(dirt, worn, smoothstep(0.1, 0.32, road), max(shore, smoothstep(0.25, 0.6, sp.b)));
+	// Player roads: no grass within ~1.5 m of the centre line (the road and its worn verge).
+	vec4 pr = player_road(xz);
+	float laid = smoothstep(0.4, 0.6, max(pr.r, pr.g) + (meso - 0.5) * 0.12);
+	return vec4(dirt, worn, max(smoothstep(0.1, 0.32, road), laid), max(shore, smoothstep(0.25, 0.6, sp.b)));
 }
 
 float forest_at(vec2 xz) { return textureLod(splat, (xz + ground_warp(xz)) / map_size, 0.0).r; }
@@ -136,6 +145,60 @@ void fragment() {
 	rough = mix(rough, 0.82, tarmac);
 	bump = mix(bump, 0.35, tarmac);
 
+	// Player-laid paths and roads, from their distance fields (metres to the laid centre line).
+	vec4 pr = player_road(xz);
+	if (pr.r + pr.g > 0.002) {
+		float en = (texture(noise_tex, xz / 2.7 + vec2(0.31, 0.17)).r - 0.5) * 0.5 + (fine2 - 0.5) * 0.2;
+		float grit = texture(noise_tex, xz * 0.93 + vec2(0.7, 0.3)).r;
+		float grit2 = texture(noise_tex, xz * 2.1 + vec2(0.2, 0.9)).g;
+		// Dirt path: packed brown sand and fine gravel, two darker wheel ruts, a softly frayed edge.
+		float dp = (1.0 - pr.r) * 2.5;
+		float pm = 1.0 - smoothstep(0.75, 1.45, dp + en * 0.9);
+		float rut = exp(-pow((dp - 0.52) / 0.17, 2.0)) * (0.7 + 0.3 * fine);
+		vec3 sandy = lin3(vec3(0.42, 0.355, 0.27)) * (0.82 + 0.3 * fine2) * mix(0.92, 1.08, grit);
+		sandy = mix(sandy, lin3(vec3(0.52, 0.49, 0.43)), smoothstep(0.66, 0.74, grit2) * 0.6); // pale stones
+		sandy = mix(sandy, lin3(vec3(0.24, 0.2, 0.15)), smoothstep(0.7, 0.78, 1.0 - grit2) * 0.35); // dark grit
+		sandy = mix(sandy, lin3(vec3(0.29, 0.23, 0.17)) * (0.85 + 0.25 * fine), rut * 0.75);
+		col = mix(col, sandy, pm * 0.95);
+		rough = mix(rough, 0.97, pm);
+		bump = mix(bump, 0.7 - rut * 0.3, pm);
+		// Paved road: worn dark asphalt with cracks, darker patch repairs, polished wheel paths,
+		// faded centre paint, crumbling edges and dirt washed onto the margins.
+		float dr = (1.0 - pr.g) * 2.5;
+		float verge = 1.0 - smoothstep(0.95, 1.75, dr + en * 1.2);
+		float tar = 1.0 - smoothstep(1.0, 1.1, dr + en * 0.35 + (grit2 - 0.5) * 0.12);
+		vec3 shoulder = mix(lin3(vec3(0.36, 0.3, 0.23)), lin3(vec3(0.42, 0.4, 0.35)), grit) * (0.8 + 0.3 * fine2);
+		col = mix(col, shoulder, verge * (1.0 - tar) * 0.9);
+		vec3 asp = lin3(vec3(0.235, 0.232, 0.225)) * (0.86 + 0.22 * fine) * mix(0.93, 1.07, grit2);
+		float wheel = exp(-pow((dr - 0.55) / 0.2, 2.0));
+		asp *= 1.0 + 0.16 * wheel * (0.6 + 0.4 * fine2);
+		// Repair patches: blocky (0.8 x 1.1 m steps), a shade darker and smoother than the old surface.
+		float pn = textureLod(noise_tex, floor(xz / vec2(0.8, 1.1)) * vec2(0.8, 1.1) / 9.0 + vec2(0.21, 0.57), 0.0).g;
+		float patchm = step(0.69, pn);
+		asp = mix(asp, lin3(vec3(0.17, 0.17, 0.168)) * (0.95 + 0.08 * fine2), patchm * 0.8);
+		float cn2 = textureLod(noise_tex, xz / 4.3 + vec2(0.57, 0.11), 0.0).g;
+		float cw2 = fwidth(cn2);
+		float crack2 = (1.0 - smoothstep(0.0, cw2 * 1.5 + 0.005, abs(cn2 - 0.5))) * (1.0 - smoothstep(0.01, 0.05, cw2));
+		float edge = smoothstep(0.65, 1.05, dr + (grit - 0.5) * 0.4);
+		asp *= 1.0 - max(crack, crack2) * (0.55 - 0.3 * patchm);
+		asp = mix(asp, lin3(vec3(0.32, 0.29, 0.24)) * (0.8 + 0.3 * fine2), edge * smoothstep(0.4, 0.75, grit) * 0.5);
+		// Centre dash (straight runs, every other cell): exact line from the cell centre.
+		vec2 cell = floor(xz * 0.5);
+		float code = texelFetch(road_tex, ivec2(cell * 4.0 + 2.0), 0).a * 255.0;
+		if (code > 25.0) {
+			int k = int(code / 50.0 + 0.5);
+			vec2 u = k == 1 ? vec2(1.0, 0.0) : (k == 2 ? vec2(0.0, 1.0) : (k == 3 ? vec2(0.7071, 0.7071) : vec2(0.7071, -0.7071)));
+			vec2 q = xz - (cell * 2.0 + 1.0);
+			float half_len = k >= 3 ? 0.7 : 0.5;
+			float line = (1.0 - smoothstep(0.055, 0.075, abs(dot(q, vec2(-u.y, u.x))))) * (1.0 - smoothstep(half_len - 0.06, half_len, abs(dot(q, u))));
+			float worn_paint = mix(0.25, 1.0, smoothstep(0.35, 0.6, texture(noise_tex, xz * 0.7 + vec2(0.4, 0.8)).r));
+			asp = mix(asp, lin3(vec3(0.56, 0.54, 0.47)), line * worn_paint * 0.6 * (1.0 - patchm * 0.6));
+		}
+		col = mix(col, asp, tar);
+		rough = mix(rough, 0.86, tar);
+		bump = mix(bump, 0.3, tar);
+	}
+
 	col *= cloud_shade(xz, TIME);
 	ALBEDO = col * albedo_gain;
 	ROUGHNESS = rough;
@@ -163,6 +226,11 @@ uniform float sway = 1.0;
 uniform float ground_tint = 1.0;
 uniform float kill_soft = 1.0; // also fold away on dirt patches and shore (grass)
 uniform float normal_up = 0.75;
+// Rotor downwash (phase 4): up to two helicopters, (x, z, radius, strength 0..1).
+uniform vec4 wash0 = vec4(0.0);
+uniform vec4 wash1 = vec4(0.0);
+// Grass pressed flat by wheels and tracks (DPLook::trample; 1 texel per metre, grass only).
+uniform sampler2D trample_tex : hint_default_black, filter_linear, repeat_disable;
 #ifdef FOLIAGE
 uniform sampler2D leaf_tex : filter_linear_mipmap, repeat_enable;
 #endif
@@ -205,9 +273,37 @@ void vertex() {
 #endif
 	local.xz += wind_dir * bend * max(local.y, 0.0);
 	local.y -= abs(bend) * bend * 0.25 * max(local.y, 0.0);
+	// Downwash: blades pressed flat and outwards under a helicopter, buffeting fast.
+	for (int wi = 0; wi < 2; wi++) {
+		vec4 w = wi == 0 ? wash0 : wash1;
+		if (w.w > 0.0) {
+			vec2 dv = o.xz - w.xy;
+			float dl = length(dv);
+			float k = w.w * (1.0 - smoothstep(w.z * 0.3, w.z, dl));
+			if (k > 0.0) {
+				float buf = 0.75 + 0.25 * sin(TIME * 23.0 + dl * 1.7 + UV.x * 6.0);
+				vec2 dir = dl > 0.01 ? dv / dl : wind_dir;
+				float hy = max(local.y, 0.0);
+				local.xz += dir * hy * k * 1.1 * buf;
+				local.y = mix(local.y, local.y * 0.35, k * buf);
+			}
+		}
+	}
+	float flat_k = 0.0;
+	if (ground_tint > 0.5) {
+		// Laid over along a vehicle's path: blades bent down and pushed out, darker and crushed.
+		flat_k = textureLod(trample_tex, o.xz / map_size, 0.0).r;
+		if (flat_k > 0.0) {
+			float hy = max(local.y, 0.0);
+			vec2 ld = normalize(vec2(sin(UV.x * 31.0 + o.x), cos(UV.x * 17.0 + o.z)));
+			local.xz += ld * hy * flat_k * 0.9;
+			local.y = mix(local.y, local.y * 0.18, flat_k);
+		}
+	}
 	VERTEX = o + local;
 	vec3 base = ground_tint > 0.5 ? grass_tint(o.xz, forest_at(o.xz)) : COLOR.rgb;
 	if (ground_tint > 0.5) {
+		base *= mix(1.0, 0.72, flat_k);
 		base *= mix(0.85, 1.2, h01) * (0.9 + 0.2 * UV.x);
 		base = mix(base, base * vec3(1.15, 1.08, 0.8), h01 * h01 * 0.6); // sun-bleached tips
 	}
@@ -1123,6 +1219,8 @@ void DPLook::init() {
 		return;
 	}
 	inited_ = true;
+	sn_wash_[0] = StringName("wash0");
+	sn_wash_[1] = StringName("wash1");
 	noise_tex_ = make_noise_texture();
 	leaf_tex_ = make_leaf_texture();
 	m_terrain_ = make_shader(String(TERRAIN_SHADER_HEAD) + GROUND_COMMON + TERRAIN_SHADER_BODY);
@@ -1207,6 +1305,22 @@ void DPLook::build(Node3D *parent, const dp::Game &g) {
 	m_water_->set_shader_parameter("corners", static_cast<float>(t.w + 1));
 	m_water_->set_shader_parameter("cell", dp::CELL);
 
+	// Player roads (none yet in a new game; a loaded one may have some) and the trample map.
+	road_img_.unref();
+	had_roads_ = fill_roads(g);
+	trample_w_ = static_cast<int>(map_m);
+	trample_.assign(static_cast<size_t>(trample_w_) * static_cast<size_t>(trample_w_), 0);
+	trample_live_ = 0;
+	trample_dirty_ = false;
+	trample_acc_ = trample_up_ = 0.0f;
+	{
+		PackedByteArray tb;
+		tb.resize(static_cast<int64_t>(trample_.size()));
+		tb.fill(0);
+		trample_img_ = Image::create_from_data(trample_w_, trample_w_, false, Image::FORMAT_R8, tb);
+		trample_tex_ = ImageTexture::create_from_image(trample_img_);
+		m_grass_->set_shader_parameter("trample_tex", trample_tex_);
+	}
 	build_grass(g);
 	rebuild_trees(g);
 
@@ -1343,6 +1457,194 @@ void DPLook::fill_splat(const dp::Game &g, bool worn_only) {
 		splat_tex_->update(splat_img_);
 	}
 	worn_rect_cells_ = (x1 - x0 + 1) * (y1 - y0 + 1);
+}
+
+// Player roads as distance fields at ROAD_RES texels per cell: for each texel near a laid cell, the
+// distance to the drawn centre lines (half-segments from each road cell's centre towards every
+// connected road / map-road neighbour; diagonals only on a clean diagonal), per kind. The shader
+// draws the road surface, ruts, wheel paths and the frayed verge from it, so a 2 m strip gets soft,
+// ragged edges at any zoom instead of a cell-stepped decal. Rebuilt only when roads change.
+bool DPLook::fill_roads(const dp::Game &g) {
+	const dp::TerrainMap &t = g.terrain;
+	const int W = t.w, H = t.h, RW = W * ROAD_RES, RH = H * ROAD_RES;
+	const std::vector<uint8_t> &r = g.roads();
+	const size_t n = static_cast<size_t>(RW) * static_cast<size_t>(RH) * 4;
+	if (road_bytes_.size() != static_cast<int64_t>(n)) {
+		road_bytes_.resize(static_cast<int64_t>(n));
+	}
+	road_bytes_.fill(0);
+	uint8_t *p = road_bytes_.ptrw();
+	const bool any = r.size() == static_cast<size_t>(W * H) && std::any_of(r.begin(), r.end(), [](uint8_t v) { return v != 0; });
+	if (any) {
+		auto road = [&](int x, int y) -> int { return (x >= 0 && y >= 0 && x < W && y < H) ? r[static_cast<size_t>(y * W + x)] : 0; };
+		auto map_road = [&](int x, int y) { return t.in_bounds(x, y) && t.at(x, y) == dp::Terrain::Road; };
+		static const int DX[8] = { 1, -1, 0, 0, 1, -1, 1, -1 }, DY[8] = { 0, 0, 1, -1, 1, 1, -1, -1 };
+		auto connects = [&](int x, int y, int d) {
+			const int nx = x + DX[d], ny = y + DY[d];
+			if (!road(nx, ny) && !map_road(nx, ny)) {
+				return false;
+			}
+			if (d >= 4) {
+				return !road(x + DX[d], y) && !road(x, y + DY[d]) && !map_road(x + DX[d], y) && !map_road(x, y + DY[d]);
+			}
+			return true;
+		};
+		constexpr float REACH = 2.5f; // metres covered by the field (road half width ~1 m + verge)
+		const float step = dp::CELL / static_cast<float>(ROAD_RES);
+		std::vector<uint8_t> done(static_cast<size_t>(W * H), 0);
+		for (int y = 0; y < H; ++y) {
+			for (int x = 0; x < W; ++x) {
+				if (!road(x, y)) {
+					continue;
+				}
+				for (int cy = std::max(0, y - 2); cy <= std::min(H - 1, y + 2); ++cy) {
+					for (int cx = std::max(0, x - 2); cx <= std::min(W - 1, x + 2); ++cx) {
+						uint8_t &dn = done[static_cast<size_t>(cy * W + cx)];
+						if (dn) {
+							continue;
+						}
+						dn = 1;
+						for (int j = 0; j < ROAD_RES; ++j) {
+							for (int i = 0; i < ROAD_RES; ++i) {
+								const int tx = cx * ROAD_RES + i, ty = cy * ROAD_RES + j;
+								const float px = static_cast<float>(tx) * step, py = static_cast<float>(ty) * step;
+								float best[3] = { 1e9f, 1e9f, 1e9f };
+								for (int qy = cy - 2; qy <= cy + 2; ++qy) {
+									for (int qx = cx - 2; qx <= cx + 2; ++qx) {
+										const int k = road(qx, qy);
+										if (!k) {
+											continue;
+										}
+										const float ax = (qx + 0.5f) * dp::CELL, ay = (qy + 0.5f) * dp::CELL;
+										float b = (px - ax) * (px - ax) + (py - ay) * (py - ay);
+										for (int d = 0; d < 8; ++d) {
+											if (!connects(qx, qy, d)) {
+												continue;
+											}
+											const float vx = DX[d] * dp::CELL * 0.5f, vy = DY[d] * dp::CELL * 0.5f;
+											const float tt = std::clamp(((px - ax) * vx + (py - ay) * vy) / (vx * vx + vy * vy), 0.0f, 1.0f);
+											const float ex = ax + vx * tt - px, ey = ay + vy * tt - py;
+											b = std::min(b, ex * ex + ey * ey);
+										}
+										best[k] = std::min(best[k], b);
+									}
+								}
+								uint8_t *o = p + (static_cast<size_t>(ty) * RW + tx) * 4;
+								for (int k = 1; k <= 2; ++k) {
+									const float v = 1.0f - std::sqrt(best[k]) / REACH;
+									o[k - 1] = static_cast<uint8_t>(std::clamp(v, 0.0f, 1.0f) * 255.0f + 0.5f);
+								}
+							}
+						}
+					}
+				}
+				// Faded centre dash on straight one-cell asphalt runs (every other cell), as a per-cell
+				// code (1 x, 2 y, 3 / 4 the diagonals) the shader draws the line from.
+				if (road(x, y) != dp::ROAD_ROAD) {
+					continue;
+				}
+				static const int PAIR[4][2] = { { 0, 1 }, { 2, 3 }, { 4, 7 }, { 5, 6 } };
+				int links = 0, code = 0;
+				for (int dd = 0; dd < 8; ++dd) {
+					links += road(x + DX[dd], y + DY[dd]) ? 1 : 0;
+				}
+				for (int pp = 0; pp < 4 && links == 2; ++pp) {
+					if (road(x + DX[PAIR[pp][0]], y + DY[PAIR[pp][0]]) >= dp::ROAD_ROAD && road(x + DX[PAIR[pp][1]], y + DY[PAIR[pp][1]]) >= dp::ROAD_ROAD) {
+						code = pp + 1;
+					}
+				}
+				const int along = code == 2 ? y : x;
+				if (code == 0 || (along & 1)) {
+					continue;
+				}
+				for (int j = 0; j < ROAD_RES; ++j) {
+					for (int i = 0; i < ROAD_RES; ++i) {
+						p[(static_cast<size_t>(y * ROAD_RES + j) * RW + static_cast<size_t>(x * ROAD_RES + i)) * 4 + 3] = static_cast<uint8_t>(code * 50);
+					}
+				}
+			}
+		}
+	}
+	if (road_img_.is_null() || road_img_->get_width() != RW || road_img_->get_height() != RH) {
+		road_img_ = Image::create_from_data(RW, RH, false, Image::FORMAT_RGBA8, road_bytes_);
+		road_tex_ = ImageTexture::create_from_image(road_img_);
+		for (const Ref<ShaderMaterial> &m : { m_terrain_, m_grass_, m_bush_, m_rock_ }) {
+			m->set_shader_parameter("road_tex", road_tex_);
+			m->set_shader_parameter("road_res", static_cast<float>(RW));
+		}
+	} else {
+		road_img_->set_data(RW, RH, false, Image::FORMAT_RGBA8, road_bytes_);
+		road_tex_->update(road_img_);
+	}
+	return any;
+}
+
+void DPLook::set_roads(const dp::Game &g) {
+	if (!parent_) {
+		return;
+	}
+	const bool had = had_roads_;
+	if (!had && !std::any_of(g.roads().begin(), g.roads().end(), [](uint8_t v) { return v != 0; })) {
+		return; // still no roads (new game): nothing to redraw
+	}
+	had_roads_ = fill_roads(g);
+	rebuild_trees(g); // trees on and overhanging the new road go
+}
+
+void DPLook::trample(float x, float z, float r, float amount) {
+	if (trample_w_ <= 0 || amount <= 0.0f) {
+		return;
+	}
+	const int W = trample_w_;
+	const int x0 = std::max(0, static_cast<int>(std::floor(x - r))), x1 = std::min(W - 1, static_cast<int>(std::floor(x + r)));
+	const int z0 = std::max(0, static_cast<int>(std::floor(z - r))), z1 = std::min(W - 1, static_cast<int>(std::floor(z + r)));
+	const uint8_t v = static_cast<uint8_t>(std::clamp(amount, 0.0f, 1.0f) * 255.0f);
+	for (int zz = z0; zz <= z1; ++zz) {
+		for (int xx = x0; xx <= x1; ++xx) {
+			const float dx = static_cast<float>(xx) + 0.5f - x, dz = static_cast<float>(zz) + 0.5f - z;
+			if (dx * dx + dz * dz > r * r) {
+				continue;
+			}
+			uint8_t &c = trample_[static_cast<size_t>(zz * W + xx)];
+			if (c < v) {
+				trample_live_ += c == 0 ? 1 : 0;
+				c = v;
+				trample_dirty_ = true;
+			}
+		}
+	}
+}
+
+void DPLook::update_trample(float dt) {
+	if (trample_w_ <= 0 || dt <= 0.0f) {
+		return;
+	}
+	// Recovery: -2 per half second (255 -> 0 in about a minute), only while anything is pressed.
+	trample_acc_ += dt;
+	if (trample_acc_ >= 0.5f) {
+		trample_acc_ = std::fmod(trample_acc_, 0.5f);
+		if (trample_live_ > 0) {
+			int live = 0;
+			for (uint8_t &c : trample_) {
+				if (c) {
+					c = c > 2 ? static_cast<uint8_t>(c - 2) : 0;
+					live += c ? 1 : 0;
+				}
+			}
+			trample_live_ = live;
+			trample_dirty_ = true;
+		}
+	}
+	trample_up_ += dt;
+	if (trample_dirty_ && trample_up_ >= 0.25f) {
+		trample_up_ = 0.0f;
+		trample_dirty_ = false;
+		PackedByteArray b;
+		b.resize(static_cast<int64_t>(trample_.size()));
+		std::copy(trample_.begin(), trample_.end(), b.ptrw());
+		trample_img_->set_data(trample_w_, trample_w_, false, Image::FORMAT_R8, b);
+		trample_tex_->update(trample_img_);
+	}
 }
 
 void DPLook::structures_changed(const dp::Game &g) {
@@ -1489,11 +1791,36 @@ void DPLook::rebuild_trees(const dp::Game &g) {
 	}
 	const std::vector<dp::Tree> &trees = g.terrain.trees;
 	const size_t nch = chunks_.size();
+	// No tree on a laid road (the core clears its cell) or with its trunk within 1.6 m of one: the
+	// crowns of the next row would otherwise close over the road through a forest.
+	const std::vector<uint8_t> &rd = g.roads();
+	const int tw = g.terrain.w, th = g.terrain.h;
+	const bool roads = rd.size() == static_cast<size_t>(tw * th);
+	auto near_road = [&](float x, float y) {
+		if (!roads) {
+			return false;
+		}
+		const int cx = static_cast<int>(x / dp::CELL), cy = static_cast<int>(y / dp::CELL);
+		for (int oy = -1; oy <= 1; ++oy) {
+			for (int ox = -1; ox <= 1; ++ox) {
+				const int qx = cx + ox, qy = cy + oy;
+				if (qx < 0 || qy < 0 || qx >= tw || qy >= th || !rd[static_cast<size_t>(qy * tw + qx)]) {
+					continue;
+				}
+				const float ex = std::max({ qx * dp::CELL - x, 0.0f, x - (qx + 1) * dp::CELL });
+				const float ey = std::max({ qy * dp::CELL - y, 0.0f, y - (qy + 1) * dp::CELL });
+				if (ex * ex + ey * ey < 1.6f * 1.6f) {
+					return true;
+				}
+			}
+		}
+		return false;
+	};
 	std::vector<std::vector<float>> per(nch * TREE_VARIANTS), shadow(nch * 2), lod(nch * 2);
 	tree_instances_ = 0;
 	for (size_t k = 0; k < trees.size(); ++k) {
 		const dp::Tree &tr = trees[k];
-		if (!tr.alive) {
+		if (!tr.alive || near_road(tr.x, tr.y)) {
 			continue;
 		}
 		const int cx = std::clamp(static_cast<int>(tr.x / dp::CELL) / CHUNK, 0, chunks_x_ - 1);
@@ -1760,6 +2087,21 @@ void DPLook::set_quality(int q, const dp::Game *g, Environment *env, Directional
 	}
 	apply_ranges();
 	apply_grass_uniforms();
+}
+
+void DPLook::set_wash(int slot, const Vector3 &pos, float radius, float strength) {
+	if (slot < 0 || slot > 1 || m_grass_.is_null()) {
+		return;
+	}
+	const Color w = strength > 0.01f ? Color(pos.x, pos.z, radius, std::min(strength, 1.0f)) : Color(0, 0, 0, 0);
+	Color &sent = sent_wash_[slot];
+	if (w.is_equal_approx(sent)) {
+		return;
+	}
+	sent = w;
+	const StringName &name = sn_wash_[slot];
+	m_grass_->set_shader_parameter(name, w);
+	m_bush_->set_shader_parameter(name, w);
 }
 
 } // namespace godot

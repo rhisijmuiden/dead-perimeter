@@ -33,6 +33,7 @@ constexpr int SPARKS = 2048; // one-shot streaks: sparks, embers, blood drops, f
 constexpr int CHUNKS = 768; // lit debris: clods, stones, splinters, shards
 constexpr int CASINGS = 512;
 constexpr int DECALS = 256; // scorch marks and charred ground (minutes)
+constexpr int TRACK_MARKS = 2048; // tyre / track print segments (phase 4)
 constexpr int MAX_FIRES = 24;
 constexpr int FIRE_FLAMES = 10, FIRE_SMOKE = 20, FIRE_EMBERS = 8; // per fire slot (looping instances)
 constexpr int FIRE_PUFFS = FIRE_FLAMES + FIRE_SMOKE;
@@ -49,9 +50,12 @@ constexpr int Q_LIGHTS[4] = { 2, 4, 8, 12 };
 constexpr int Q_FIRES[4] = { 6, 10, 16, 24 };
 constexpr int Q_IMPACTS[4] = { 4, 8, 16, 24 }; // per frame
 constexpr int Q_CASINGS[4] = { 2, 4, 8, 12 }; // per frame
+constexpr float Q_MARK_LIFE[4] = { 0.0f, 25.0f, 50.0f, 80.0f }; // tyre / track prints (s); none on Low
 
 // Particle types (shader constants; keep in sync with the shaders below).
-enum PuffType { P_FIREBALL = 0, P_SMOKE = 1, P_DUST = 2, P_MIST = 3, P_FLASH = 4, P_SHOCK = 5, P_FLAME = 6, P_FIRE_SMOKE = 7, P_DIRT = 8 };
+// P_GROUND_DUST: dust rolling along the ground (rotor wash, wheel dust); z = ground height under it,
+// so the sprite fades out above the ground instead of cutting into it (all qualities).
+enum PuffType { P_FIREBALL = 0, P_SMOKE = 1, P_DUST = 2, P_MIST = 3, P_FLASH = 4, P_SHOCK = 5, P_FLAME = 6, P_FIRE_SMOKE = 7, P_DIRT = 8, P_GROUND_DUST = 9 };
 enum SparkType { S_SPARK = 0, S_EMBER = 1, S_DROP = 2, S_FIRE_EMBER = 3, S_FLECK = 4 };
 enum ChunkType { C_CLOD = 0, C_STONE = 1, C_SPLINTER = 2, C_CASING = 3, C_SHARD = 4 };
 enum DecalType { D_SCORCH = 0, D_CHAR = 1 };
@@ -103,6 +107,7 @@ varying vec4 v_a; // age01, type, seed, age (s)
 varying float v_env;
 varying vec4 v_col;
 varying vec2 v_rot; // billboard spin (cos, sin)
+varying float v_hg; // ground dust: height of this point of the sprite above the ground (m)
 
 void vertex() {
 	vec3 o = MODEL_MATRIX[3].xyz;
@@ -123,7 +128,7 @@ void vertex() {
 	float k = 0.0, g = 0.0, wk = 0.0, sz = size;
 	if (ty == 0) { k = 2.6; g = -1.6; wk = 0.25; sz *= 0.35 + 0.9 * sqrt(f); }
 	else if (ty == 1) { k = 0.9; g = -0.25; wk = 0.9; sz *= 0.45 + 1.5 * f; }
-	else if (ty == 2) { k = 3.2; g = -0.12; wk = 0.5; sz *= 0.45 + 1.2 * sqrt(f); }
+	else if (ty == 2 || ty == 9) { k = 3.2; g = -0.12; wk = 0.5; sz *= 0.45 + 1.2 * sqrt(f); }
 	else if (ty == 3) { k = 3.5; g = 2.0; wk = 0.1; sz *= 0.4 + 1.0 * sqrt(f); }
 	else if (ty == 4) { sz *= 0.8 + 0.5 * f; }
 	else if (ty == 6) { sz *= env * (1.0 - 0.5 * f); }
@@ -135,6 +140,7 @@ void vertex() {
 	v_env = env;
 	v_col = COLOR;
 	v_rot = vec2(1.0, 0.0);
+	v_hg = 100.0;
 	NORMAL = vec3(0.0, 0.0, 1.0);
 	if (!alive || sz <= 0.0) {
 		VERTEX = vec3(0.0);
@@ -153,6 +159,9 @@ void vertex() {
 			q = mat2(vec2(v_rot.x, v_rot.y), vec2(-v_rot.y, v_rot.x)) * q;
 		}
 		VERTEX = (VIEW_MATRIX * vec4(pos, 1.0)).xyz + vec3(q * sz, 0.0);
+		if (ty == 9) {
+			v_hg = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).y - zz;
+		}
 	}
 }
 
@@ -222,6 +231,16 @@ void fragment() {
 		a = m * fade * v_col.a;
 		nv = puff_normal(p, n, n2);
 		alb = tint * mix(0.75, 1.15, n2) * dust_gain * a;
+	} else if (ty == 9) {
+		// Ground dust: a soft gaussian blob broken up by the noise, gone well inside the quad, and
+		// faded out over the lowest 0.6 m above the ground, so a sprite that dips into the terrain
+		// (looking down on a landing helicopter) leaves no straight cut and no visible plane.
+		float m = exp(-r * r * 3.2) * (0.55 + 0.9 * n) - 0.06 + (n2 - 0.5) * 0.12;
+		m = clamp(m * 1.55, 0.0, 1.0) * (1.0 - smoothstep(0.45, 0.82, r));
+		float fade = smoothstep(0.0, 0.08, f) * (1.0 - smoothstep(0.3, 1.0, f));
+		a = m * fade * v_col.a * smoothstep(-0.1, 0.6, v_hg);
+		nv = puff_normal(p, n, n2);
+		alb = tint * mix(0.75, 1.15, n2) * dust_gain * a;
 	} else if (ty == 3) {
 		float m = smoothstep(0.0, 0.5, 1.0 - r + (n - 0.5) * 0.9);
 		a = m * (1.0 - f) * (1.0 - f) * 0.85;
@@ -253,7 +272,7 @@ void fragment() {
 		// Round window: the noise pushes the puff shapes out to (and past) the quad's border, which
 		// cut dust / smoke / mist off along straight lines, a hard-edged translucent square over the
 		// horde. Every puff now fades out before the edge of its quad.
-		float win = 1.0 - smoothstep(0.7, 0.98, r);
+		float win = 1.0 - smoothstep(ty == 2 || ty == 8 ? 0.55 : 0.7, ty == 2 || ty == 8 ? 0.9 : 0.98, r);
 		a *= win;
 		alb *= win;
 		col *= win;
@@ -271,7 +290,7 @@ void fragment() {
 		vec3 ndc = vec3(SCREEN_UV * 2.0 - 1.0, d);
 #endif
 		vec4 vpos = INV_PROJECTION_MATRIX * vec4(ndc, 1.0);
-		float s = clamp((VERTEX.z - vpos.z / vpos.w) / 0.8, 0.0, 1.0);
+		float s = clamp((VERTEX.z - vpos.z / vpos.w) / (ty == 9 || ty == 2 ? 1.6 : 0.8), 0.0, 1.0);
 		col *= s;
 		alb *= s;
 		a *= s;
@@ -494,6 +513,63 @@ void fragment() {
 }
 )";
 
+// Tyre and track prints (phase 4): a flat strip on the ground along `dir`, multiplied onto the
+// terrain (darkens it the same by day and by night, no lighting). Instance data as the decals:
+//   [0] ground normal, [1] (start, life, half length), [2] (kind, direction angle, half width),
+//   COLOR.a strength. Soft ends so consecutive segments overlap without seams.
+const char *MARK_SHADER = "shader_type spatial;\n"
+						  "render_mode unshaded, blend_mul, depth_draw_never, cull_disabled, shadows_disabled, skip_vertex_transform, fog_disabled;\n"
+						  "uniform float fx_time = 0.0;\n"
+						  R"(
+uniform sampler2D noise_tex : filter_linear_mipmap, repeat_enable;
+varying vec4 v_a; // fade, kind, length (m), strength
+varying vec2 v_w; // world xz
+
+void vertex() {
+	vec3 o = MODEL_MATRIX[3].xyz;
+	vec3 nrm = normalize(MODEL_MATRIX[0].xyz + vec3(0.0, 0.001, 0.0));
+	float t0 = MODEL_MATRIX[1].x, life = MODEL_MATRIX[1].y, hl = MODEL_MATRIX[1].z;
+	float kind = MODEL_MATRIX[2].x, ang = MODEL_MATRIX[2].y, hw = MODEL_MATRIX[2].z;
+	float age = fx_time - t0;
+	bool alive = life > 0.0 && age >= 0.0 && age <= life;
+	vec3 d = vec3(cos(ang), 0.0, sin(ang));
+	vec3 t = normalize(d - nrm * dot(d, nrm));
+	vec3 b = cross(nrm, t);
+	vec3 world = o + b * (VERTEX.x * 2.0 * hw) + t * (VERTEX.y * 2.0 * hl);
+	VERTEX = alive ? (VIEW_MATRIX * vec4(world, 1.0)).xyz : vec3(0.0);
+	// Fresh prints are darkest (moist soil turned over), then dry out and fade.
+	float fade = (1.0 - smoothstep(life * 0.25, life, age)) * mix(1.0, 0.75, smoothstep(0.0, 20.0, age));
+	v_a = vec4(fade, kind, hl * 2.0, COLOR.a);
+	v_w = world.xz;
+}
+
+void fragment() {
+	float x = UV.x, y = 1.0 - UV.y; // across 0..1, along 0..1 (back to front)
+	float side = smoothstep(0.0, 0.18, x) * (1.0 - smoothstep(0.82, 1.0, x));
+	float ends = smoothstep(0.0, 0.15, y) * (1.0 - smoothstep(0.85, 1.0, y));
+	float along = y * v_a.z;
+	float pat;
+	if (v_a.y > 0.5) {
+		// Track: link plates with grousers across the belt, a guide groove in the middle.
+		float g = fract(along / 0.32);
+		pat = mix(0.68, 1.0, smoothstep(0.08, 0.16, g) * (1.0 - smoothstep(0.52, 0.6, g)));
+		pat *= mix(1.0, 0.6, 1.0 - smoothstep(0.03, 0.07, abs(x - 0.5)));
+	} else {
+		// Tyre: chevron lugs, a solid centre rib.
+		float g = fract((along + abs(x - 0.5) * 0.55) / 0.26);
+		pat = mix(0.62, 1.0, smoothstep(0.1, 0.2, g) * (1.0 - smoothstep(0.55, 0.65, g)));
+		pat = mix(pat, 0.8, 1.0 - smoothstep(0.06, 0.1, abs(x - 0.5)));
+	}
+	float n = texture(noise_tex, v_w * 0.21).r;
+	float n2 = texture(noise_tex, v_w * 0.9).g;
+	float a = side * ends * v_a.x * v_a.w * pat * mix(0.62, 1.0, smoothstep(0.2, 0.65, n * 0.7 + n2 * 0.5));
+	// Multiply blend: 1 keeps the ground, the darkest print keeps ~28 % (wet, compacted, browner):
+	// reads on pale sand, on dirt and through the pressed-down grass alike.
+	ALBEDO = mix(vec3(1.0), vec3(0.3, 0.27, 0.23), clamp(a, 0.0, 1.0));
+	ALPHA = 1.0;
+}
+)";
+
 Ref<ShaderMaterial> fx_mat(const char *code) {
 	Ref<Shader> sh;
 	sh.instantiate();
@@ -659,6 +735,9 @@ void DPFx::init(Node3D *parent, const dp::TerrainMap *terrain) {
 		m_chunk_ = fx_mat(CHUNK_SHADER);
 		m_decal_ = fx_mat(DECAL_SHADER);
 		m_decal_->set_shader_parameter("noise_tex", noise_);
+		m_mark_ = fx_mat(MARK_SHADER);
+		m_mark_->set_shader_parameter("noise_tex", noise_);
+		m_mark_->set_render_priority(-5); // under the scorch marks
 		// Draw order among transparents: decals on the ground first, then smoke, then sparks on top.
 		m_decal_->set_render_priority(-4);
 		m_puff_->set_render_priority(5);
@@ -691,6 +770,7 @@ void DPFx::init(Node3D *parent, const dp::TerrainMap *terrain) {
 		r.shown = false;
 	};
 	const Ref<ArrayMesh> quad_puff = make_quad(m_puff_), quad_spark = make_quad(m_spark_), quad_decal = make_quad(m_decal_);
+	make_ring(marks_, TRACK_MARKS, make_quad(m_mark_));
 	make_ring(decals_, DECALS, quad_decal);
 	make_ring(puffs_, PUFFS, quad_puff);
 	make_ring(fire_puffs_, MAX_FIRES * FIRE_PUFFS, quad_puff);
@@ -959,6 +1039,110 @@ void DPFx::scorch(const Vector3 &pos, float radius, float life) {
 			Color(1, 1, 1, 1));
 }
 
+// ---------------------------------------------------------------- phase 4: vehicles and helicopters
+
+void DPFx::dust_trail(const Vector3 &pos, const Vector3 &vel, float size, float alpha) {
+	if (!ready() || rnd() > std::min(1.0f, Q_SPAWN[quality_])) {
+		return;
+	}
+	const float sh = rnd(0.88f, 1.08f);
+	emit(puffs_, pos, vel, time_, rnd(1.6f, 2.6f), size * rnd(0.8f, 1.2f), P_GROUND_DUST, rnd(), ground(pos.x, pos.z), Color(0.52f * sh, 0.46f * sh, 0.36f * sh, alpha));
+}
+
+void DPFx::exhaust(const Vector3 &pos, const Vector3 &vel, float strength) {
+	if (!ready() || rnd() > std::min(1.0f, Q_SPAWN[quality_] + 0.25f)) {
+		return;
+	}
+	const float k = std::clamp(strength, 0.0f, 1.0f);
+	const float sh = rnd(0.16f, 0.24f) - 0.06f * k; // blacker under load
+	emit(puffs_, pos, vel + Vector3(rnd(-0.2f, 0.2f), rnd(0.3f, 0.7f), rnd(-0.2f, 0.2f)), time_, rnd(1.1f, 1.8f) + k, rnd(0.28f, 0.4f) * (1.0f + 0.6f * k),
+			P_SMOKE, rnd(), 0.0f, Color(sh, sh * 0.97f, sh * 0.93f, 0.22f + 0.3f * k));
+}
+
+void DPFx::track_mark(const Vector3 &pos, const Vector3 &dir, float width, float length, int kind, float strength) {
+	float life = Q_MARK_LIFE[quality_];
+	if (!ready() || life <= 0.0f) {
+		return;
+	}
+	// The ring holds TRACK_MARKS prints: with many fast vehicles it would wrap before the prints
+	// fade (2048 / ~190 per s = 11 s) and old prints would vanish mid-fade. Shorten the life to what
+	// the ring holds at the current laying rate, so every print has faded before it is reused.
+	++marks_frame_;
+	life = std::min(life, 0.8f * static_cast<float>(TRACK_MARKS) / std::max(mark_rate_, 1.0f));
+	const float g = ground(pos.x, pos.z);
+	const float ang = std::atan2(dir.z, dir.x);
+	emit(marks_, Vector3(pos.x, g + 0.035f, pos.z), ground_normal(pos.x, pos.z), time_, life * rnd(0.88f, 1.0f), 0.5f * length,
+			static_cast<float>(kind), ang, 0.5f * width, Color(1, 1, 1, std::clamp(strength, 0.0f, 1.0f)));
+}
+
+void DPFx::rotor_wash(const Vector3 &center, float radius, float strength, float dt, bool hard) {
+	if (!ready() || strength <= 0.01f || dt <= 0.0f) {
+		return;
+	}
+	// ~40 puffs/s at full strength on High: a low rolling ring, not a wall.
+	wash_acc_ += dt * 40.0f * strength * Q_SPAWN[quality_] * (hard ? 0.45f : 1.0f);
+	int n = static_cast<int>(wash_acc_);
+	wash_acc_ -= static_cast<float>(n);
+	n = std::min(n, 8);
+	for (int i = 0; i < n; ++i) {
+		const float a = rnd(0.0f, 6.2832f);
+		const Vector3 d(std::cos(a), 0.0f, std::sin(a));
+		const float r0 = radius * rnd(0.25f, 0.5f);
+		// Drag k = 3.2 for dust: a puff thrown at v travels v / 3.2 m; push it out to the rim.
+		const float v = radius * rnd(1.4f, 2.4f) * (0.6f + 0.4f * strength);
+		const float gy = hard ? center.y : ground(center.x + d.x * r0, center.z + d.z * r0);
+		const Vector3 o(center.x + d.x * r0, gy + rnd(0.8f, 1.4f), center.z + d.z * r0);
+		const float sh = rnd(0.9f, 1.06f);
+		const Color c = hard ? Color(0.56f * sh, 0.55f * sh, 0.52f * sh, 0.3f * strength) : Color(0.55f * sh, 0.48f * sh, 0.37f * sh, 0.46f * strength);
+		// Big, thin, overlapping puffs read as one rolling sheet rather than separate balls.
+		emit(puffs_, o, d * v + Vector3(0, rnd(0.3f, 1.2f), 0), time_, rnd(1.3f, 2.2f), rnd(1.8f, 3.0f) * (0.7f + 0.3f * strength), P_GROUND_DUST, rnd(), gy, c);
+	}
+}
+
+void DPFx::muzzle_blast(const Vector3 &pos, const Vector3 &dir, int size, float ground_y) {
+	if (!ready()) {
+		return;
+	}
+	const Vector3 d = dir.length_squared() > 1e-6f ? dir.normalized() : Vector3(0, 0, -1);
+	const float t = time_;
+	if (size <= 0) {
+		if (rnd() < 0.5f * Q_SPAWN[quality_]) { // light grey wisp, every other round or so
+			emit(puffs_, pos + d * 0.2f, d * rnd(1.0f, 2.0f), t, rnd(0.5f, 0.8f), rnd(0.18f, 0.26f), P_SMOKE, rnd(), 0.0f, Color(0.45f, 0.44f, 0.42f, 0.35f));
+		}
+		return;
+	}
+	if (size == 1) {
+		emit(puffs_, pos + d * 0.3f, d * rnd(3.0f, 5.0f), t, rnd(0.7f, 1.1f), rnd(0.35f, 0.5f), P_SMOKE, rnd(), 0.0f, Color(0.4f, 0.39f, 0.37f, 0.5f));
+		return;
+	}
+	// Tank gun: a big forward cone of smoke, side jets from the muzzle brake, and the blast raising
+	// dust off the ground in front of the hull.
+	const Vector3 up(0, 1, 0);
+	Vector3 side = d.cross(up);
+	side = side.length_squared() > 1e-6f ? side.normalized() : Vector3(1, 0, 0);
+	emit(puffs_, pos + d * 0.6f, Vector3(), t, 0.12f, 2.4f, P_FLASH, rnd(), 0.0f, Color(1, 1, 1, 1));
+	const int n = std::max(3, static_cast<int>(std::lround(9.0f * Q_SPAWN[quality_])));
+	for (int i = 0; i < n; ++i) {
+		const Vector3 v = (d * rnd(5.0f, 16.0f) + side * rnd(-2.0f, 2.0f) + up * rnd(0.0f, 1.5f));
+		const float sh = rnd(0.42f, 0.55f);
+		emit(puffs_, pos + d * rnd(0.3f, 1.2f), v, t + rnd(0.0f, 0.05f), rnd(1.6f, 2.8f), rnd(0.8f, 1.3f), P_SMOKE, rnd(), 0.0f, Color(sh, sh * 0.97f, sh * 0.92f, 0.55f));
+	}
+	for (int s = -1; s <= 1; s += 2) {
+		emit(puffs_, pos, side * (static_cast<float>(s) * rnd(5.0f, 8.0f)) + d * 2.0f, t, rnd(0.9f, 1.4f), rnd(0.5f, 0.7f), P_SMOKE, rnd(), 0.0f, Color(0.5f, 0.49f, 0.46f, 0.5f));
+	}
+	if (pos.y - ground_y < 4.5f) {
+		const Vector3 gp(pos.x + d.x * 2.5f, ground_y + 0.15f, pos.z + d.z * 2.5f);
+		emit(puffs_, gp, Vector3(), t, 0.55f, 6.5f, P_SHOCK, rnd(), 0.0f, Color(0.5f, 0.45f, 0.36f, 1.0f));
+		const int m = std::max(4, static_cast<int>(std::lround(12.0f * Q_SPAWN[quality_])));
+		for (int i = 0; i < m; ++i) {
+			const float a = 6.2832f * static_cast<float>(i) / static_cast<float>(m) + rnd(0.0f, 0.4f);
+			const Vector3 v = Vector3(std::cos(a), 0.06f, std::sin(a)) * rnd(10.0f, 18.0f) + d * 6.0f;
+			const float sh = rnd(0.88f, 1.06f);
+			emit(puffs_, gp + up * 0.3f, v, t + rnd(0.0f, 0.06f), rnd(1.8f, 2.8f), rnd(1.3f, 2.0f), P_DUST, rnd(), 0.0f, Color(0.5f * sh, 0.45f * sh, 0.35f * sh, 0.6f));
+		}
+	}
+}
+
 void DPFx::write_fire(int slot) {
 	const FireSlot &f = fires_[static_cast<size_t>(slot)];
 	// Deterministic per fire (re-written on extinguish without the flames jumping).
@@ -1169,6 +1353,12 @@ void DPFx::update(float dt, const Vector3 &cam, const Vector3 &focus, float dayl
 	}
 	cam_ = cam;
 	focus_ = focus;
+	// Track prints laid per game second (smoothed over ~2 s), for track_mark's life cap.
+	if (dt > 0.0f) {
+		const float k = 1.0f - std::exp(-dt / 2.0f);
+		mark_rate_ += (static_cast<float>(marks_frame_) / dt - mark_rate_) * k;
+		marks_frame_ = 0;
+	}
 	// Kept fires not refreshed this frame go out; finished fires free their slot.
 	for (int i = 0; i < MAX_FIRES; ++i) {
 		FireSlot &f = fires_[static_cast<size_t>(i)];
@@ -1206,6 +1396,7 @@ void DPFx::update(float dt, const Vector3 &cam, const Vector3 &focus, float dayl
 	m_spark_->set_shader_parameter(sn_fx_time_, time_);
 	m_chunk_->set_shader_parameter(sn_fx_time_, time_);
 	m_decal_->set_shader_parameter(sn_fx_time_, time_);
+	m_mark_->set_shader_parameter(sn_fx_time_, time_);
 	if (!wind.is_equal_approx(sent_wind_)) {
 		sent_wind_ = wind;
 		m_puff_->set_shader_parameter(sn_wind_, wind);
@@ -1273,6 +1464,7 @@ void DPFx::rebase(float d) {
 	m_spark_->set_shader_parameter(sn_fx_time_, time_);
 	m_chunk_->set_shader_parameter(sn_fx_time_, time_);
 	m_decal_->set_shader_parameter(sn_fx_time_, time_);
+	m_mark_->set_shader_parameter(sn_fx_time_, time_);
 }
 
 float DPFx::debug_skip_time(float seconds) {
@@ -1305,13 +1497,14 @@ Dictionary DPFx::stats() const {
 	d["chunks_spawned"] = chunks_.spawned;
 	d["casings_spawned"] = casings_.spawned;
 	d["decals_spawned"] = decals_.spawned;
+	d["marks_spawned"] = marks_.spawned;
 	d["shake"] = shake_;
 	d["rebases"] = rebases_;
 	d["rebase_mismatch"] = rebase_mismatch_;
 	d["flush_instance_writes"] = flush_instance_writes_;
 	d["flush_buffer_uploads"] = flush_buffer_uploads_;
 	int shown = 0;
-	for (const Ring *r : { &puffs_, &sparks_, &chunks_, &casings_, &decals_, &fire_puffs_, &fire_sparks_ }) {
+	for (const Ring *r : { &puffs_, &sparks_, &chunks_, &casings_, &decals_, &fire_puffs_, &fire_sparks_, &marks_ }) {
 		shown += r->shown ? 1 : 0;
 	}
 	d["pools_drawn"] = shown;
@@ -1387,6 +1580,7 @@ void DPWorld::update_fx(float real_dt) {
 	const dp::Vec2 wd = dp::yaw_dir(game_.wind_dir());
 	const float ws = 0.5f + 2.5f * game_.wind();
 	fx_.update(real_dt * static_cast<float>(time_scale_), cam, focus, daylight_, Vector3(wd.x * ws, 0.0f, wd.y * ws));
+	look_.update_trample(real_dt * static_cast<float>(time_scale_)); // grass flattened by wheels springs back
 	fx_.flush(); // this frame's events (drained before sync_visuals) and fires, in one go
 }
 

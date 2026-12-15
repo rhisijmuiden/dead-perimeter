@@ -3000,92 +3000,6 @@ void build_barracks(MeshBuilder &mb, MeshBuilder &glow, float L, float D) {
 	sandbag_wall(mb, Vector3(-hx + 0.1f, 0.0f, hz + 0.32f), Vector3(-hx + 1.1f, 0.0f, hz + 0.32f), 2, 607u);
 }
 
-// ---- Supply helicopter (medium transport), skids at y = 0, nose along -Z.
-constexpr float HELI_ROTOR_Y = 3.55f;
-constexpr float HELI_ROTOR_R = 4.9f;
-
-void build_heli_body(MeshBuilder &mb, MeshBuilder &lights) {
-	const Color B = K_HELI, D = K_HELI_DK;
-	// Skids: two runners with upturned tips and two arched cross tubes.
-	for (int sgn = -1; sgn <= 1; sgn += 2) {
-		const float x = sgn * 1.2f;
-		tube(mb, Vector3(x, 0.06f, 2.0f), Vector3(x, 0.06f, -1.9f), 0.06f, K_DARK);
-		tube(mb, Vector3(x, 0.06f, -1.9f), Vector3(x, 0.3f, -2.35f), 0.06f, K_DARK);
-		for (float z : { -1.0f, 1.1f }) {
-			tube(mb, Vector3(x, 0.06f, z), Vector3(x * 0.75f, 0.85f, z), 0.055f, K_DARK);
-		}
-	}
-	for (float z : { -1.0f, 1.1f }) {
-		tube(mb, Vector3(-0.9f, 0.85f, z), Vector3(0.9f, 0.85f, z), 0.055f, K_DARK);
-	}
-	// Cabin.
-	const float cb = 0.85f, ct = 2.75f, cw = 1.12f;
-	abox(mb, Vector3(-cw, cb, -2.3f), Vector3(cw, ct, 1.8f), B, true);
-	// Nose: lower nose olive, upper windscreen glass, both tapering forward.
-	{
-		const Vector3 k[8] = { Vector3(-cw, cb, -2.3f), Vector3(cw, cb, -2.3f), Vector3(0.7f, cb + 0.25f, -3.9f), Vector3(-0.7f, cb + 0.25f, -3.9f),
-			Vector3(-cw, 1.6f, -2.3f), Vector3(cw, 1.6f, -2.3f), Vector3(0.75f, 1.35f, -4.05f), Vector3(-0.75f, 1.35f, -4.05f) };
-		mb.hex(k, B, Vector2(), false);
-		const Vector3 g[8] = { Vector3(-cw, 1.6f, -2.3f), Vector3(cw, 1.6f, -2.3f), Vector3(0.75f, 1.35f, -4.05f), Vector3(-0.75f, 1.35f, -4.05f),
-			Vector3(-cw + 0.05f, ct, -2.3f), Vector3(cw - 0.05f, ct, -2.3f), Vector3(0.55f, 1.9f, -3.55f), Vector3(-0.55f, 1.9f, -3.55f) };
-		mb.hex(g, K_GLASS, Vector2(), false);
-	}
-	// Rear fuselage tapering into the tail boom.
-	{
-		const Vector3 k[8] = { Vector3(-cw, cb + 0.3f, 1.8f), Vector3(cw, cb + 0.3f, 1.8f), Vector3(0.35f, 2.05f, 3.6f), Vector3(-0.35f, 2.05f, 3.6f),
-			Vector3(-cw, ct, 1.8f), Vector3(cw, ct, 1.8f), Vector3(0.32f, 2.75f, 3.6f), Vector3(-0.32f, 2.75f, 3.6f) };
-		mb.hex(k, B, Vector2(), false);
-		// Under the cabin back edge (the gap between cb and cb + 0.3).
-		abox(mb, Vector3(-cw, cb, 1.8f), Vector3(cw, cb + 0.3f, 2.0f), B, true);
-	}
-	// Tail boom, fin, stabiliser.
-	{
-		const Vector3 k[8] = { Vector3(-0.35f, 2.05f, 3.6f), Vector3(0.35f, 2.05f, 3.6f), Vector3(0.16f, 2.35f, 7.9f), Vector3(-0.16f, 2.35f, 7.9f),
-			Vector3(-0.32f, 2.75f, 3.6f), Vector3(0.32f, 2.75f, 3.6f), Vector3(0.15f, 2.65f, 7.9f), Vector3(-0.15f, 2.65f, 7.9f) };
-		mb.hex(k, D, Vector2(), false);
-		const Vector3 f[8] = { Vector3(-0.07f, 2.4f, 7.2f), Vector3(0.07f, 2.4f, 7.2f), Vector3(0.07f, 2.4f, 8.1f), Vector3(-0.07f, 2.4f, 8.1f),
-			Vector3(-0.05f, 4.0f, 8.0f), Vector3(0.05f, 4.0f, 8.0f), Vector3(0.05f, 4.0f, 8.55f), Vector3(-0.05f, 4.0f, 8.55f) };
-		mb.hex(f, D, Vector2(), false);
-		abox(mb, Vector3(-1.1f, 2.42f, 6.15f), Vector3(1.1f, 2.5f, 6.65f), D, true);
-	}
-	// Engine housing with a dark intake and exhaust, rotor mast.
-	abox(mb, Vector3(-0.7f, ct, -1.1f), Vector3(0.7f, ct + 0.55f, 1.7f), D);
-	abox(mb, Vector3(-0.5f, ct + 0.1f, -1.13f), Vector3(0.5f, ct + 0.45f, -1.1f), K_DARK);
-	abox(mb, Vector3(-0.3f, ct + 0.12f, 1.7f), Vector3(0.3f, ct + 0.42f, 1.95f), K_DARK);
-	tube(mb, Vector3(0, ct + 0.55f, 0), Vector3(0, HELI_ROTOR_Y, 0), 0.12f, K_DARK);
-	// Open sliding door (dark opening) on the right side, the door slid back; windows left side.
-	abox(mb, Vector3(cw, cb + 0.15f, -1.3f), Vector3(cw + 0.02f, ct - 0.4f, 0.6f), K_DARK);
-	abox(mb, Vector3(cw + 0.02f, cb + 0.1f, 0.6f), Vector3(cw + 0.07f, ct - 0.35f, 2.2f), D);
-	for (float z : { -1.4f, -0.4f, 0.6f }) {
-		abox(mb, Vector3(-cw - 0.02f, 1.75f, z - 0.32f), Vector3(-cw, 2.35f, z + 0.32f), K_GLASS);
-	}
-	// Pale ID panel on the boom and a dark band, so the airframe does not read as one blob.
-	abox(mb, Vector3(-0.33f, 2.25f, 4.4f), Vector3(0.33f, 2.6f, 5.1f), hex(0x9DAA6A) * 0.9f);
-	abox(mb, Vector3(-cw - 0.01f, ct - 0.18f, -2.3f), Vector3(cw + 0.01f, ct - 0.1f, 1.8f), K_HELI_DK);
-	// Navigation lights: red left, green right (on the stabiliser tips), beacon handled apart.
-	abox(lights, Vector3(-1.16f, 2.42f, 6.3f), Vector3(-1.08f, 2.52f, 6.5f), hex(0xFF3B2F));
-	abox(lights, Vector3(1.08f, 2.42f, 6.3f), Vector3(1.16f, 2.52f, 6.5f), hex(0x3AD06A));
-}
-
-void build_heli_rotor(MeshBuilder &mb) {
-	ybox(mb, Vector3(0, -0.08f, 0), Vector2(0.28f, 0.28f), Vector2(0.18f, 0.18f), 0.22f, 0.0f, K_DARK);
-	for (int i = 0; i < 4; ++i) {
-		const float a = i * dp::PI * 0.5f;
-		const Vector3 d(std::cos(a), 0, std::sin(a)), s(-std::sin(a), 0, std::cos(a));
-		const Vector3 p0 = d * 0.25f, p1 = d * HELI_ROTOR_R + Vector3(0, -0.12f, 0);
-		const float c = 0.17f, t = 0.025f;
-		const Vector3 k[8] = { p0 - s * c, p1 - s * c, p1 + s * c, p0 + s * c, p0 - s * c + Vector3(0, t * 2, 0), p1 - s * c + Vector3(0, t * 2, 0), p1 + s * c + Vector3(0, t * 2, 0), p0 + s * c + Vector3(0, t * 2, 0) };
-		mb.hex(k, hex(0x1E201E), Vector2(), false);
-	}
-}
-
-void build_heli_tail_rotor(MeshBuilder &mb) {
-	for (int i = 0; i < 2; ++i) {
-		const float s = i ? 1.0f : -1.0f;
-		abox(mb, Vector3(-0.03f, -0.07f, -0.07f) + Vector3(0, s > 0 ? 0.0f : -0.78f, 0), Vector3(0.03f, 0.07f, 0.07f) + Vector3(0, s > 0 ? 0.78f : 0.0f, 0), K_DARK, true);
-	}
-}
-
 // Pallet with strapped crates and a cargo net look.
 void build_pallet(MeshBuilder &mb) {
 	abox(mb, Vector3(-0.7f, 0.0f, -0.55f), Vector3(0.7f, 0.14f, 0.55f), K_TIMBER, true);
@@ -3098,38 +3012,6 @@ void build_pallet(MeshBuilder &mb) {
 	}
 	abox(mb, Vector3(-0.08f, 0.62f, -0.12f), Vector3(0.6f, 0.6f + 0.04f, 0.12f), hex(0xB49A3E));
 }
-
-// Dust ring: a shallow cone-shaped annulus, alpha 0 at the inner and outer edge (vertex alpha).
-Ref<ArrayMesh> make_dust_ring_mesh(const Ref<Material> &mat) {
-	PackedVector3Array v;
-	PackedColorArray c;
-	const int n = 36;
-	// Broad opaque band (was a thin peak at 0.72): reads as a billowing dust wall from the camera.
-	const float rr[4] = { 0.3f, 0.55f, 0.82f, 1.0f }, yy[4] = { 0.0f, 0.22f, 0.6f, 0.95f }, aa[4] = { 0.0f, 1.0f, 0.85f, 0.0f };
-	for (int i = 0; i < n; ++i) {
-		const float a0 = 2.0f * dp::PI * i / n, a1 = 2.0f * dp::PI * (i + 1) / n;
-		for (int k = 0; k < 3; ++k) {
-			const Vector3 p00(std::cos(a0) * rr[k], yy[k], std::sin(a0) * rr[k]), p01(std::cos(a1) * rr[k], yy[k], std::sin(a1) * rr[k]);
-			const Vector3 p10(std::cos(a0) * rr[k + 1], yy[k + 1], std::sin(a0) * rr[k + 1]), p11(std::cos(a1) * rr[k + 1], yy[k + 1], std::sin(a1) * rr[k + 1]);
-			const Vector3 ps[6] = { p00, p10, p11, p00, p11, p01 };
-			const float as[6] = { aa[k], aa[k + 1], aa[k + 1], aa[k], aa[k + 1], aa[k] };
-			for (int j = 0; j < 6; ++j) {
-				v.push_back(ps[j]);
-				c.push_back(Color(1, 1, 1, as[j]));
-			}
-		}
-	}
-	Array arrays;
-	arrays.resize(Mesh::ARRAY_MAX);
-	arrays[Mesh::ARRAY_VERTEX] = v;
-	arrays[Mesh::ARRAY_COLOR] = c;
-	Ref<ArrayMesh> m;
-	m.instantiate();
-	m->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES, arrays);
-	m->surface_set_material(0, mat);
-	return m;
-}
-
 
 } // namespace
 
@@ -3362,140 +3244,6 @@ void DPWorld::make_barracks_visual(StructVisual &v, Node3D *root, const dp::Stru
 	body->add_child(v.glow);
 	add_built(v.glow, glow, m_lamp_glow_, Vector3(), false);
 	add_damage_overlays(v, body, L * 0.5f, D * 0.5f, 2.4f, static_cast<uint32_t>(s.x * 97 + s.y * 13), K_OLIVE);
-}
-
-void DPWorld::build_supply_heli() {
-	heli_ = memnew(Node3D);
-	heli_->set_name("SupplyHelicopter");
-	content_->add_child(heli_);
-	MeshBuilder body, lights, rotor, tail;
-	build_heli_body(body, lights);
-	build_heli_rotor(rotor);
-	build_heli_tail_rotor(tail);
-	add_built(heli_, body, m_model_);
-	Ref<StandardMaterial3D> lit = make_mat(Color(1, 1, 1), 0.5f);
-	lit->set_flag(BaseMaterial3D::FLAG_ALBEDO_FROM_VERTEX_COLOR, true);
-	lit->set_shading_mode(BaseMaterial3D::SHADING_MODE_UNSHADED);
-	add_built(heli_, lights, lit, Vector3(), false);
-	// Red anti-collision beacon on the engine housing (blinks).
-	heli_beacon_ = add_mesh(heli_, box(Vector3(0.16f, 0.12f, 0.16f), m_red_light_), Vector3(0, 3.36f, 1.3f));
-	heli_beacon_->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
-	heli_rotor_ = memnew(Node3D);
-	heli_rotor_->set_position(Vector3(0, HELI_ROTOR_Y, 0));
-	heli_->add_child(heli_rotor_);
-	add_built(heli_rotor_, rotor, m_model_);
-	// Faint rotor disc so the spinning blades read at any frame rate.
-	Ref<StandardMaterial3D> blur = make_mat(hex(0x1A1C1A, 0.16f), 1.0f);
-	blur->set_transparency(BaseMaterial3D::TRANSPARENCY_ALPHA);
-	blur->set_depth_draw_mode(BaseMaterial3D::DEPTH_DRAW_DISABLED);
-	blur->set_cull_mode(BaseMaterial3D::CULL_DISABLED);
-	MeshInstance3D *disc_mi = add_mesh(heli_, cylinder(HELI_ROTOR_R, HELI_ROTOR_R, 0.01f, blur, 32), Vector3(0, HELI_ROTOR_Y - 0.06f, 0));
-	disc_mi->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
-	heli_tail_rotor_ = memnew(Node3D);
-	heli_tail_rotor_->set_position(Vector3(-0.15f, 3.25f, 8.25f));
-	heli_->add_child(heli_tail_rotor_);
-	add_built(heli_tail_rotor_, tail, m_model_);
-	// The pallet it sets down (shown on the ground while the helicopter is there).
-	MeshBuilder pallet;
-	build_pallet(pallet);
-	heli_crate_ = add_mesh(content_, pallet.build(m_model_), Vector3());
-	heli_crate_->set_visible(false);
-	// Two expanding dust rings for the landing (own materials: their alpha is animated).
-	for (int i = 0; i < HELI_DUST_RINGS; ++i) {
-		m_dust_[i] = make_mat(hex(0xD9C79E, 0.0f), 1.0f);
-		m_dust_[i]->set_transparency(BaseMaterial3D::TRANSPARENCY_ALPHA);
-		m_dust_[i]->set_depth_draw_mode(BaseMaterial3D::DEPTH_DRAW_DISABLED);
-		m_dust_[i]->set_cull_mode(BaseMaterial3D::CULL_DISABLED);
-		m_dust_[i]->set_flag(BaseMaterial3D::FLAG_ALBEDO_FROM_VERTEX_COLOR, true);
-		heli_dust_[i] = add_mesh(content_, make_dust_ring_mesh(m_dust_[i]), Vector3());
-		heli_dust_[i]->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
-		heli_dust_[i]->set_visible(false);
-	}
-	heli_->set_visible(false);
-	heli_spin_ = 0.0f;
-	heli_dust_t_ = 0.0f;
-}
-
-void DPWorld::update_supply_heli(float real_dt) {
-	if (!heli_) {
-		return;
-	}
-	const dp::SupplyFlight &f = game_.supply_flight();
-	const bool show = f.phase > 0;
-	if (heli_->is_visible() != show) {
-		heli_->set_visible(show);
-	}
-	// Pallet: set down a moment after touchdown (beside the open door, or dropped from the hover
-	// onto the post), then shrinks away into stock over the last seconds on the ground.
-	float crate_k = 0.0f, crate_drop = 0.0f;
-	if (show && f.phase == 2) {
-		const float t = f.t;
-		crate_k = std::clamp((t - 1.5f) / 0.4f, 0.0f, 1.0f) * std::clamp((dp::SUPPLY_LEG_S - 2.0f - t) / 3.0f, 0.0f, 1.0f);
-		crate_drop = f.crate ? std::clamp((t - 1.5f) / 1.2f, 0.0f, 1.0f) : 1.0f;
-	}
-	const bool crate = crate_k > 0.0f;
-	if (heli_crate_->is_visible() != crate) {
-		heli_crate_->set_visible(crate);
-	}
-	const float dust_k = show ? std::clamp(1.0f - f.alt / 14.0f, 0.0f, 1.0f) * (f.on_helipad ? 0.6f : 1.0f) : 0.0f;
-	for (int i = 0; i < HELI_DUST_RINGS; ++i) {
-		const bool d = dust_k > 0.01f;
-		if (heli_dust_[i]->is_visible() != d) {
-			heli_dust_[i]->set_visible(d);
-		}
-	}
-	if (!show) {
-		return;
-	}
-	const float roof = f.on_helipad ? BUNKER_HEIGHT : 0.0f;
-	const float gl = ground(f.landing.x, f.landing.y);
-	const float base = gl + roof;
-	// Nose dips while flying fast, levels out over the landing.
-	const float pitch = f.phase == 2 ? 0.0f : std::clamp(f.alt / dp::SUPPLY_CRUISE_ALT, 0.0f, 1.0f) * 0.12f;
-	heli_->set_position(Vector3(f.x, base + f.alt, f.y));
-	heli_->set_rotation(Vector3(-pitch, f.yaw, 0)); // nose = -Z
-	const float sim = real_dt * static_cast<float>(time_scale_);
-	heli_spin_ = std::fmod(heli_spin_ + sim * 24.0f, 2.0f * dp::PI);
-	heli_rotor_->set_rotation(Vector3(0, heli_spin_, 0));
-	heli_tail_rotor_->set_rotation(Vector3(heli_spin_ * 1.7f, 0, 0));
-	const bool beacon = std::fmod(anim_time_, 1.2f) < 0.15f;
-	if (heli_beacon_->is_visible() != beacon) {
-		heli_beacon_->set_visible(beacon);
-	}
-	if (crate) {
-		Vector3 p;
-		if (f.crate) {
-			// Dropped onto the post roof from the hover.
-			const float top = gl + 2.85f, from = base + f.alt - 0.2f;
-			const float u = crate_drop * crate_drop;
-			p = Vector3(f.landing.x, from + (top - from) * u, f.landing.y);
-		} else {
-			// Beside the open door (right side of the airframe).
-			const float side = f.on_helipad ? 2.3f : 3.0f;
-			const float px = f.landing.x + std::cos(f.yaw) * side, pz = f.landing.y - std::sin(f.yaw) * side;
-			p = Vector3(px, f.on_helipad ? base : ground(px, pz), pz);
-		}
-		heli_crate_->set_position(p);
-		heli_crate_->set_rotation(Vector3(0, f.yaw, 0));
-		const float sc = 0.15f + 0.85f * crate_k;
-		heli_crate_->set_scale(Vector3(sc, sc, sc));
-	}
-	if (dust_k > 0.01f) {
-		heli_dust_t_ += sim;
-		const Vector3 c(f.landing.x, base + 0.08f, f.landing.y);
-		const float size = f.on_helipad ? 0.6f : 1.0f;
-		for (int i = 0; i < HELI_DUST_RINGS; ++i) {
-			const float ph = std::fmod(heli_dust_t_ / 1.8f + static_cast<float>(i) / HELI_DUST_RINGS, 1.0f);
-			const float r = (2.8f + 7.5f * ph) * size;
-			heli_dust_[i]->set_position(c);
-			heli_dust_[i]->set_rotation(Vector3(0, heli_dust_t_ * 0.7f + i * 1.3f, 0));
-			heli_dust_[i]->set_scale(Vector3(r, 1.0f + 2.2f * ph, r));
-			Color col = m_dust_[i]->get_albedo();
-			// Fades in fast, out slowly as it spreads; near opaque at its thickest.
-			col.a = dust_k * 0.9f * std::min(1.0f, ph * 6.0f) * (1.0f - ph * ph);
-			m_dust_[i]->set_albedo(col);
-		}
-	}
 }
 
 void DPWorld::build_bodies() {
@@ -4218,101 +3966,6 @@ void DPWorld::update_auto_marker(StructVisual &v, const dp::Structure &s) {
 	}
 }
 
-void DPWorld::build_troop_heli() {
-	// The supply helicopter's airframe, beacon, rotor disc and landing dust; no pallet (the squad
-	// steps out beside the door and walks to its beds: update_soldiers).
-	troop_heli_ = memnew(Node3D);
-	troop_heli_->set_name("TroopHelicopter");
-	content_->add_child(troop_heli_);
-	MeshBuilder body, lights, rotor, tail;
-	build_heli_body(body, lights);
-	build_heli_rotor(rotor);
-	build_heli_tail_rotor(tail);
-	add_built(troop_heli_, body, m_model_);
-	Ref<StandardMaterial3D> lit = make_mat(Color(1, 1, 1), 0.5f);
-	lit->set_flag(BaseMaterial3D::FLAG_ALBEDO_FROM_VERTEX_COLOR, true);
-	lit->set_shading_mode(BaseMaterial3D::SHADING_MODE_UNSHADED);
-	add_built(troop_heli_, lights, lit, Vector3(), false);
-	troop_beacon_ = add_mesh(troop_heli_, box(Vector3(0.16f, 0.12f, 0.16f), m_red_light_), Vector3(0, 3.36f, 1.3f));
-	troop_beacon_->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
-	troop_rotor_ = memnew(Node3D);
-	troop_rotor_->set_position(Vector3(0, HELI_ROTOR_Y, 0));
-	troop_heli_->add_child(troop_rotor_);
-	add_built(troop_rotor_, rotor, m_model_);
-	Ref<StandardMaterial3D> blur = make_mat(hex(0x1A1C1A, 0.16f), 1.0f);
-	blur->set_transparency(BaseMaterial3D::TRANSPARENCY_ALPHA);
-	blur->set_depth_draw_mode(BaseMaterial3D::DEPTH_DRAW_DISABLED);
-	blur->set_cull_mode(BaseMaterial3D::CULL_DISABLED);
-	MeshInstance3D *disc = add_mesh(troop_heli_, cylinder(HELI_ROTOR_R, HELI_ROTOR_R, 0.01f, blur, 32), Vector3(0, HELI_ROTOR_Y - 0.06f, 0));
-	disc->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
-	troop_tail_rotor_ = memnew(Node3D);
-	troop_tail_rotor_->set_position(Vector3(-0.15f, 3.25f, 8.25f));
-	troop_heli_->add_child(troop_tail_rotor_);
-	add_built(troop_tail_rotor_, tail, m_model_);
-	for (int i = 0; i < HELI_DUST_RINGS; ++i) {
-		m_troop_dust_[i] = make_mat(hex(0xD9C79E, 0.0f), 1.0f);
-		m_troop_dust_[i]->set_transparency(BaseMaterial3D::TRANSPARENCY_ALPHA);
-		m_troop_dust_[i]->set_depth_draw_mode(BaseMaterial3D::DEPTH_DRAW_DISABLED);
-		m_troop_dust_[i]->set_cull_mode(BaseMaterial3D::CULL_DISABLED);
-		m_troop_dust_[i]->set_flag(BaseMaterial3D::FLAG_ALBEDO_FROM_VERTEX_COLOR, true);
-		troop_dust_[i] = add_mesh(content_, make_dust_ring_mesh(m_troop_dust_[i]), Vector3());
-		troop_dust_[i]->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
-		troop_dust_[i]->set_visible(false);
-	}
-	troop_heli_->set_visible(false);
-	troop_spin_ = 0.0f;
-	troop_dust_t_ = 0.0f;
-}
-
-void DPWorld::update_troop_heli(float real_dt) {
-	if (!troop_heli_) {
-		return;
-	}
-	const dp::SupplyFlight &f = game_.troop_flight();
-	const bool show = f.phase > 0;
-	if (troop_heli_->is_visible() != show) {
-		troop_heli_->set_visible(show);
-	}
-	const float dust_k = show ? std::clamp(1.0f - f.alt / 14.0f, 0.0f, 1.0f) * (f.on_helipad ? 0.6f : 1.0f) : 0.0f;
-	for (int i = 0; i < HELI_DUST_RINGS; ++i) {
-		const bool d = dust_k > 0.01f;
-		if (troop_dust_[i]->is_visible() != d) {
-			troop_dust_[i]->set_visible(d);
-		}
-	}
-	if (!show) {
-		return;
-	}
-	const float base = ground(f.landing.x, f.landing.y) + (f.on_helipad ? BUNKER_HEIGHT : 0.0f);
-	const float pitch = f.phase == 2 ? 0.0f : std::clamp(f.alt / dp::SUPPLY_CRUISE_ALT, 0.0f, 1.0f) * 0.12f;
-	troop_heli_->set_position(Vector3(f.x, base + f.alt, f.y));
-	troop_heli_->set_rotation(Vector3(-pitch, f.yaw, 0));
-	const float sim = real_dt * static_cast<float>(time_scale_);
-	troop_spin_ = std::fmod(troop_spin_ + sim * 24.0f, 2.0f * dp::PI);
-	troop_rotor_->set_rotation(Vector3(0, troop_spin_, 0));
-	troop_tail_rotor_->set_rotation(Vector3(troop_spin_ * 1.7f, 0, 0));
-	const bool beacon = std::fmod(anim_time_ + 0.6f, 1.2f) < 0.15f; // out of step with the supply helicopter
-	if (troop_beacon_->is_visible() != beacon) {
-		troop_beacon_->set_visible(beacon);
-	}
-	if (dust_k > 0.01f) {
-		troop_dust_t_ += sim;
-		const Vector3 c(f.landing.x, base + 0.08f, f.landing.y);
-		const float size = f.on_helipad ? 0.6f : 1.0f;
-		for (int i = 0; i < HELI_DUST_RINGS; ++i) {
-			const float ph = std::fmod(troop_dust_t_ / 1.8f + static_cast<float>(i) / HELI_DUST_RINGS, 1.0f);
-			const float r = (2.8f + 7.5f * ph) * size;
-			troop_dust_[i]->set_position(c);
-			troop_dust_[i]->set_rotation(Vector3(0, troop_dust_t_ * 0.7f + i * 1.3f, 0));
-			troop_dust_[i]->set_scale(Vector3(r, 1.0f + 2.2f * ph, r));
-			Color col = m_troop_dust_[i]->get_albedo();
-			col.a = dust_k * 0.9f * std::min(1.0f, ph * 6.0f) * (1.0f - ph * ph);
-			m_troop_dust_[i]->set_albedo(col);
-		}
-	}
-}
-
-
 // ---------------------------------------------------------------- step 3e models
 // Detection slice: motion sensor (ground post / wall clamp), drone station pad + charging cabinet,
 // quadcopter (batched airframe, spinning rotors, blinking IR light, ground shadow), radar lattice
@@ -5030,6 +4683,22 @@ void DPWorld::build_detect() {
 	// Drones.
 	drone_body_mm_.init(content_, make_drone_mesh(m_model_), false, true, 8, true, false);
 	drone_rotor_mm_.init(content_, make_rotor_mesh(m_model_), false, false, 32, true, false);
+	// Phase 4: props in flight are soft blur discs (55 rad/s blades strobed at any frame rate).
+	if (m_drone_blur_.is_null() && rotor_shader_.is_valid()) {
+		m_drone_blur_.instantiate();
+		m_drone_blur_->set_shader(rotor_shader_);
+		m_drone_blur_->set_shader_parameter("blades", 2.0f);
+		m_drone_blur_->set_shader_parameter("hub", 0.15f);
+		m_drone_blur_->set_shader_parameter("strength", 1.3f);
+		m_drone_blur_->set_render_priority(7);
+	}
+	{
+		Ref<PlaneMesh> pm;
+		pm.instantiate();
+		pm->set_size(Vector2(0.46f, 0.46f));
+		pm->set_material(m_drone_blur_);
+		drone_blur_mm_.init(content_, pm, false, false, 32, true, false);
+	}
 	drone_shadow_mm_.init(content_, make_blob_shadow_mesh(m_shadow_), true, false, 8, true, false);
 	Ref<StandardMaterial3D> ir = make_mat(K_LED_ALERT, 1.0f);
 	ir->set_shading_mode(BaseMaterial3D::SHADING_MODE_UNSHADED);
@@ -5116,8 +4785,12 @@ void DPWorld::update_detect_visuals(float real_dt) {
 		}
 	}
 	drone_spin_ = std::fmod(drone_spin_ + sim * 55.0f, 2.0f * dp::PI);
+	if (nir > 0 && m_drone_blur_.is_valid()) {
+		m_drone_blur_->set_shader_parameter("spin", std::fmod(anim_time_ * 1.7f, 2.0f * dp::PI));
+	}
 	float *pb = drone_body_mm_.begin(nd);
 	float *pr = drone_rotor_mm_.begin(nd * 4);
+	float *pbl = drone_blur_mm_.begin(nd * 4);
 	float *ps = drone_shadow_mm_.begin(nd);
 	float *pi = drone_ir_mm_.begin(nir);
 	int k = 0, kir = 0;
@@ -5138,7 +4811,9 @@ void DPWorld::update_detect_visuals(float real_dt) {
 			const float sx = (r & 1) ? DRONE_MOTOR : -DRONE_MOTOR, sz = (r & 2) ? DRONE_MOTOR : -DRONE_MOTOR;
 			const Vector3 at = o + rot.xform(Vector3(sx, DRONE_ROTOR_Y, sz) * DRONE_SCALE);
 			const float spin = fly ? drone_spin_ * ((r == 0 || r == 3) ? 1.0f : -1.0f) + r : 0.6f * r + 0.4f;
-			put_basis(pr + (k * 4 + r) * drone_rotor_mm_.stride(), (rot * Basis(UP, spin)).scaled_local(Vector3(DRONE_SCALE, DRONE_SCALE, DRONE_SCALE)), at);
+			const float ps = fly ? 0.0f : DRONE_SCALE, bs = fly ? DRONE_SCALE : 0.0f; // blades parked, a blur disc in flight
+			put_basis(pr + (k * 4 + r) * drone_rotor_mm_.stride(), (rot * Basis(UP, spin)).scaled_local(Vector3(ps, ps, ps)), at);
+			put_basis(pbl + (k * 4 + r) * drone_blur_mm_.stride(), rot.scaled_local(Vector3(bs, bs, bs)), at + rot.xform(Vector3(0, 0.004f, 0)));
 		}
 		if (fly && kir < nir) {
 			const bool on = std::fmod(anim_time_ + 0.37f * k, 1.0f) < 0.14f;
@@ -5159,14 +4834,15 @@ void DPWorld::update_detect_visuals(float real_dt) {
 	drone_ir_mm_.count = kir;
 	drone_body_mm_.end();
 	drone_rotor_mm_.end();
+	drone_blur_mm_.end();
 	drone_shadow_mm_.end();
 	drone_ir_mm_.end();
 
-	// ---- Mines: rebuilt when the minefield or the roads change. Wherever the road skin covers the
-	// ground the flat patch / crater sits on top of it (playtest 3f: half of it stuck through the
+	// ---- Mines: rebuilt when the minefield or the roads change. On and next to a road the flat
+	// patch / crater sits on top of the ground (playtest 3f: half of it stuck through the
 	// asphalt, and next to a road the soft edge hid half the patch): lifted to the highest ground
-	// under its rim plus the skin's lift. The skin is drawn on every cell within one cell of a
-	// player road (build_road_chunk), so a patch counts as covered when a road is that close to its
+	// under its rim plus a small lift (the road is painted by the terrain shader now; the lift keeps
+	// the patch clear of the slope). A patch counts as on a road when one is within a cell of its
 	// cell; a crater's rim reaches into the neighbouring cells, so one more ring for craters.
 	const uint32_t mines_sig = game_.mines_version() * 2654435761u ^ (game_.roads_version() + 1u) * 40503u;
 	if (seen_mines_ != mines_sig) {
@@ -5204,7 +4880,7 @@ void DPWorld::update_detect_visuals(float real_dt) {
 				const float a = static_cast<float>(k) * dp::PI * 0.25f;
 				gmax = std::max(gmax, ground(x + std::cos(a) * r, y + std::sin(a) * r));
 			}
-			return gmax - g0 + 0.045f; // road skin is 0.03 above the terrain
+			return gmax - g0 + 0.045f;
 		};
 		for (size_t i = 0; i < m.size(); ++i) {
 			if (m[i] == 0) {
@@ -5441,22 +5117,21 @@ void DPWorld::update_detect_visuals(float real_dt) {
 }
 
 // ============================================================================ step 3f models
-// Player roads (a vertex-coloured decal skin per chunk that blends into the terrain the way map
-// roads do), garage / heavy hangar buildings with roll-up doors and an apron floodlight, and the
+// Garage / heavy hangar buildings with roll-up doors and an apron floodlight, and the
 // four vehicles. Vehicles are batched (MultiMesh per kind for hull / turret / gun, shared batches
 // for wheels, tank tracks, crew, flashes, headlights, dust and impacts); per-instance custom data
 // is only used for the track scroll phase and wreck flag (0..1, safe as half floats).
 
 namespace {
 
-const Color K_ROAD_PATH = hex(0x6F6653); // compacted gravel track (light brown-grey)
-const Color K_ROAD_PAVED = hex(0x3D3C39); // asphalt, a touch fresher than the map roads (C_ROAD)
-const Color K_ROAD_DASH = hex(0x9A968A); // faded centre dash
 const Color K_TYRE = hex(0x1D1E1C);
 const Color K_TYRE_LT = hex(0x2A2B28);
 const Color K_TRACK = hex(0x34322E);
 const Color K_MUD = hex(0x4E4434);
-const Color K_LENS = hex(0x8C8A7E); // headlight glass (off)
+// Lamp glass: alpha < 1 tells the vehicle shader it is a lamp (0.5 head, 0.25 tail, 0.75 marker).
+const Color K_HEADLAMP = Color(0.6f, 0.59f, 0.54f, 0.5f);
+const Color K_TAILLAMP = Color(0.42f, 0.1f, 0.08f, 0.25f);
+const Color K_STENCIL = hex(0xC4BFAE); // faded off-white stencil paint (brand Bone, weathered)
 const Color K_UNIFORM = hex(0x58603F);
 const Color K_VEST = hex(0x474D36);
 const Color K_HELMET = hex(0x414830);
@@ -5466,9 +5141,6 @@ const Color K_ROOF = hex(0x434947);
 const Color K_HANGAR = hex(0x58605A); // weathered arched steel
 const Color K_DOOR = hex(0x7C8382);
 const Color K_HEADLIGHT = hex(0xFFF1D6);
-
-constexpr float ROAD_LIFT = 0.03f; // decal above the terrain
-constexpr int ROAD_SUB = 3; // sub-quads per cell edge (0.67 m)
 
 // Hull length / width per kind (metres), turret pivot (hull local), gun trunnion (turret local) and
 // muzzle distance ahead of the trunnion. Pivot heights match vehicle_turret_height().
@@ -5499,36 +5171,134 @@ const WheelSet VEH_WHEELS[4] = {
 	{ 4, { -2.35f, -1.05f, 0.95f, 2.25f }, 1.18f, 0.55f, 0.55f, 0.4f },
 	{ 6, { -2.45f, -1.47f, -0.49f, 0.49f, 1.47f, 2.45f }, 1.44f, 0.4f, 0.36f, 0.5f },
 };
+constexpr float MARK_STEP = 2.4f; // m driven per tyre / track print segment (per side)
 constexpr int VEH_WHEELS_MAX = 16; // tank: 6 road wheels + idler + sprocket per side
 constexpr float TRACK_X = 1.44f, TRACK_W = 0.62f, TRACK_PITCH = 0.32f;
-constexpr int VEH_DUST_PUFFS = 12;
-constexpr float VEH_RING_LIFE = 1.1f;
 constexpr float BEAM_LEN = 16.0f, BEAM_DEG = 17.0f;
+// Phase 4: mud line (m above the ground) for the paint shader, exhaust outlet and direction
+// (hull local), rear tyre / track contact (z) for dust and prints, gun run-back (m).
+constexpr float VEH_MUD[4] = { 0.95f, 1.25f, 1.15f, 1.05f };
+const Vector3 VEH_EXHAUST[4] = { Vector3(0.7f, 0.42f, 2.35f), Vector3(1.0f, 2.78f, -1.95f), Vector3(1.45f, 1.55f, 1.9f), Vector3(1.05f, 1.25f, 3.64f) };
+const Vector3 VEH_EXHAUST_DIR[4] = { Vector3(0.1f, 0.15f, 1.0f), Vector3(0.0f, 1.0f, 0.1f), Vector3(1.0f, 0.3f, 0.2f), Vector3(0.0f, 0.5f, 1.0f) };
+constexpr float VEH_REAR[4] = { 1.45f, 1.6f, 2.25f, 3.0f };
+constexpr float VEH_RECOIL[4] = { 0.04f, 0.04f, 0.12f, 0.5f };
+constexpr float VEH_SUSP_TRAVEL = 0.16f;
+constexpr int VEH_SPOTS_Q[4] = { 2, 3, 4, 6 }; // headlight spot lights per quality (nearest the camera)
 
 Color mixc(const Color &a, const Color &b, float t) { return Color(a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t, 1.0f); }
 const Color K_OLIVE_MUD = mixc(hex(0x4E5536), hex(0x4E4434), 0.55f);
 
-// Track belt: scrolling cleats along UV.y (metres around the loop), guide groove along UV.x.
+// Track belt: scrolling link plates along UV.y (metres around the loop), guide horns and grousers,
+// caked mud on the lower run; INSTANCE_CUSTOM.x scroll phase, .y wreck.
 const char *TRACK_SHADER = R"(
 shader_type spatial;
 render_mode cull_disabled;
 uniform vec4 col : source_color = vec4(0.2, 0.196, 0.18, 1.0);
+uniform vec4 mud : source_color = vec4(0.3, 0.25, 0.19, 1.0);
 uniform float pitch = 0.32;
 varying float phase;
 varying float wreck;
+varying float low;
 void vertex() {
 	phase = INSTANCE_CUSTOM.x;
 	wreck = INSTANCE_CUSTOM.y;
+	low = 1.0 - smoothstep(0.15, 0.7, VERTEX.y);
 }
 void fragment() {
 	float s = fract(UV.y / pitch - phase);
-	float cleat = smoothstep(0.0, 0.1, s) * (1.0 - smoothstep(0.5, 0.6, s));
-	vec3 c = col.rgb * mix(0.5, 1.05, cleat);
-	c *= mix(1.0, 0.6, step(abs(UV.x - 0.5), 0.07));
+	float plate = smoothstep(0.0, 0.08, s) * (1.0 - smoothstep(0.82, 0.9, s));
+	float grouser = smoothstep(0.3, 0.36, s) * (1.0 - smoothstep(0.5, 0.56, s));
+	float horn = 1.0 - smoothstep(0.05, 0.09, abs(UV.x - 0.5));
+	vec3 c = col.rgb * mix(0.45, 1.0, plate) * mix(1.0, 1.25, grouser);
+	c *= mix(1.0, 0.65, horn);
+	// Mud packed into the links (more on the lower run and towards the edges), worn shiny grousers.
+	float m = clamp(low * 0.7 + 0.25 * abs(UV.x - 0.5) * 2.0, 0.0, 1.0) * (1.0 - grouser * 0.6);
+	c = mix(c, mud.rgb, m * 0.75);
 	c = mix(c, vec3(0.025, 0.024, 0.022), wreck * 0.75);
 	ALBEDO = c;
-	ROUGHNESS = 0.75;
-	METALLIC = 0.35;
+	ROUGHNESS = mix(0.55, 0.95, m);
+	METALLIC = mix(0.5, 0.0, m) * (1.0 - wreck);
+	NORMAL_MAP = vec3(0.5, 0.5 + (grouser - plate * 0.3) * 0.35, 1.0);
+}
+)";
+
+// Vehicle paint (phase 4): one opaque pass for hulls, turrets, guns and wheels. Vertex colours
+// (sRGB palette) times the instance tone; model-space grime so dirt sticks to the vehicle:
+// mud splashed up from the ground to about the wheel arches, dust settled on upward faces, chipped
+// paint showing worn metal, faint vertical streaks. Lamps are vertex colours with alpha < 1
+// (0.5 headlamp, 0.25 tail lamp, 0.75 amber marker): they glow when INSTANCE_CUSTOM.x (lights on).
+// INSTANCE_CUSTOM: x lights 0/1, y wreck 0/1, z model origin height above the ground (m),
+// w mud line (m above the ground).
+const char *VEHICLE_SHADER = R"(
+shader_type spatial;
+uniform sampler2D noise_tex : filter_linear_mipmap, repeat_enable;
+#ifdef STATIC_MODEL
+uniform vec4 static_custom = vec4(0.0, 0.0, 0.0, 0.0);
+#endif
+varying vec3 v_lp;
+varying vec3 v_ln;
+varying vec4 v_c;
+varying float v_lamp;
+vec3 to_lin(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }
+float tri(vec3 p, vec3 n, int ch) {
+	vec3 w = abs(n);
+	w /= (w.x + w.y + w.z + 1e-4);
+	vec4 a = texture(noise_tex, p.zy), b = texture(noise_tex, p.xz), c = texture(noise_tex, p.xy);
+	return ch == 0 ? a.r * w.x + b.r * w.y + c.r * w.z : a.g * w.x + b.g * w.y + c.g * w.z;
+}
+void vertex() {
+	v_lp = VERTEX;
+	v_ln = NORMAL;
+#ifdef STATIC_MODEL
+	v_c = static_custom; // single meshes (helicopters): no per-instance data
+#else
+	v_c = INSTANCE_CUSTOM;
+#endif
+	v_lamp = COLOR.a;
+}
+void fragment() {
+	vec3 base = to_lin(COLOR.rgb);
+	float hy = v_lp.y + v_c.z;
+	// Noise tile: 8 base cycles per UV unit (fbm, 5 octaves); scales here are per metre.
+	float n = tri(v_lp * 0.07, v_ln, 0);
+	float n2 = tri(v_lp * 0.3, v_ln, 1);
+	float n3 = tri(v_lp * 0.85 + vec3(3.1, 1.7, 0.4), v_ln, 1);
+	// Mud: thick at the bottom, splashed upward with a ragged noisy line.
+	float line = v_c.w * (0.75 + 0.5 * n) + (n2 - 0.5) * 0.35;
+	float mud = (1.0 - smoothstep(line - 0.25, line + 0.12, hy)) * 0.92;
+	mud = max(mud, (1.0 - smoothstep(0.0, 0.5, hy)) * 0.95);
+	// Dust settled on top faces; streaks running down the sides.
+	float up = smoothstep(0.55, 0.95, v_ln.y);
+	float dust = up * smoothstep(0.35, 0.85, n * 0.75 + n2 * 0.35) * 0.28;
+	float streak = (1.0 - abs(v_ln.y)) * smoothstep(0.55, 0.8, texture(noise_tex, vec2((v_lp.x + v_lp.z) * 0.9, v_lp.y * 0.03)).g) * 0.18;
+	// Chipped paint: small worn spots, more on upper edges where crews climb.
+	float chip = smoothstep(0.85, 0.9, n3 + 0.12 * n2 + 0.05 * up) * (1.0 - mud);
+	vec3 c = base;
+	c *= 1.0 - streak;
+	c = mix(c, to_lin(vec3(0.6, 0.55, 0.44)), dust);
+	c = mix(c, mix(base * 0.8, to_lin(vec3(0.3, 0.3, 0.29)), 0.6), chip * 0.6);
+	vec3 mudc = mix(to_lin(vec3(0.3, 0.25, 0.18)), to_lin(vec3(0.2, 0.16, 0.12)), smoothstep(0.3, 0.8, n2));
+	c = mix(c, mudc, mud);
+	// Wreck: burnt paint, soot over everything, some bare scorched metal.
+	float burnt = v_c.y * (0.75 + 0.25 * n);
+	c = mix(c, mix(vec3(0.012, 0.011, 0.01), vec3(0.06, 0.035, 0.02), smoothstep(0.55, 0.8, n2)), burnt);
+	float rough = mix(0.78, 0.55, chip) + mud * 0.15;
+	float metal = chip * 0.55;
+	vec3 em = vec3(0.0);
+	if (v_lamp < 0.95) {
+		// Lamps: glass when off, glowing when on (head white, tail red, marker amber).
+		float on = v_c.x * (1.0 - v_c.y);
+		vec3 lc = v_lamp > 0.6 ? vec3(1.0, 0.55, 0.12) : (v_lamp > 0.35 ? vec3(1.0, 0.93, 0.8) : vec3(1.0, 0.08, 0.04));
+		float e = v_lamp > 0.6 ? 2.0 : (v_lamp > 0.35 ? 9.0 : 3.5);
+		c = mix(base, base * 0.6, mud * 0.5);
+		em = lc * e * on;
+		rough = 0.15;
+		metal = 0.0;
+	}
+	ALBEDO = c;
+	ROUGHNESS = clamp(rough, 0.1, 1.0);
+	METALLIC = metal;
+	EMISSION = em;
 }
 )";
 
@@ -5584,19 +5354,56 @@ void mbox(MeshBuilder &mb, const Vector3 &lo, const Vector3 &hi, const Color &c)
 	abox(mb, Vector3(-hi.x, lo.y, lo.z), Vector3(-lo.x, hi.y, hi.z), c);
 }
 
-// Wheel: unit radius, unit width along X (centred), tread blocks in two shades, hub both sides.
+// Wheel: unit radius, unit width along X (centred). Tyre with chunky alternating lugs and a bulged
+// sidewall, a dished steel rim with a bead ring, hub and lug nuts on the outer face (both sides,
+// the batch mirrors nothing). ~300 triangles.
 Ref<ArrayMesh> make_wheel_mesh(const Ref<Material> &mat) {
 	MeshBuilder mb;
-	const int n = 12;
-	cyl(mb, Vector3(-0.5f, 0, 0), Vector3(0.5f, 0, 0), 1.0f, n, K_TYRE, true, &K_TYRE_LT);
+	const int n = 16;
+	const Color tread = K_TYRE, tread_lt = K_TYRE_LT, side = hex(0x232421), rim = K_OLIVE_DK, rim_lt = vary(K_OLIVE, 77u, 0.03f);
+	for (int i = 0; i < n; ++i) {
+		const float a0 = 2.0f * dp::PI * i / n, a1 = 2.0f * dp::PI * (i + 1) / n, am = 0.5f * (a0 + a1);
+		const Vector3 d0(0, std::cos(a0), std::sin(a0)), d1(0, std::cos(a1), std::sin(a1));
+		// Tread band: lug (r 1.0) on even, groove (0.93) on odd, offset per half (chevron look).
+		for (int h = 0; h < 2; ++h) {
+			const float x0 = h ? 0.0f : -0.46f, x1 = h ? 0.46f : 0.0f;
+			const bool lug = ((i + h) & 1) == 0;
+			const float r = lug ? 1.0f : 0.93f;
+			mb.quad(Vector3(x0, 0, 0) + d0 * r, Vector3(x1, 0, 0) + d0 * r, Vector3(x1, 0, 0) + d1 * r, Vector3(x0, 0, 0) + d1 * r, Vector3(0.5f * (x0 + x1), 0, 0),
+					lug ? tread : tread_lt, Vector2());
+			if (lug) { // lug walls
+				for (int e = 0; e < 2; ++e) {
+					const Vector3 &dd = e ? d1 : d0;
+					mb.quad(Vector3(x0, 0, 0) + dd * 0.93f, Vector3(x1, 0, 0) + dd * 0.93f, Vector3(x1, 0, 0) + dd * 1.0f, Vector3(x0, 0, 0) + dd * 1.0f,
+							Vector3(0.5f * (x0 + x1), 0, 0) + Vector3(0, std::cos(am), std::sin(am)) * 0.96f, tread, Vector2());
+				}
+			}
+		}
+		for (int sd = -1; sd <= 1; sd += 2) {
+			const float x = 0.46f * sd, xs = 0.5f * sd, xr = 0.44f * sd, xh = 0.52f * sd;
+			const Vector3 c(xh, 0, 0);
+			// Shoulder and bulged sidewall down to the rim bead.
+			mb.quad(Vector3(x, 0, 0) + d0 * 0.96f, Vector3(xs, 0, 0) + d0 * 0.84f, Vector3(xs, 0, 0) + d1 * 0.84f, Vector3(x, 0, 0) + d1 * 0.96f, Vector3(0, 0, 0), side,
+					Vector2());
+			mb.quad(Vector3(xs, 0, 0) + d0 * 0.84f, Vector3(x, 0, 0) + d0 * 0.64f, Vector3(x, 0, 0) + d1 * 0.64f, Vector3(xs, 0, 0) + d1 * 0.84f, Vector3(0, 0, 0), side,
+					Vector2());
+			// Rim: bead ring, dish down into the wheel, flat centre disc.
+			mb.quad(Vector3(x, 0, 0) + d0 * 0.64f, Vector3(xr, 0, 0) + d0 * 0.6f, Vector3(xr, 0, 0) + d1 * 0.6f, Vector3(x, 0, 0) + d1 * 0.64f, Vector3(0, 0, 0), rim_lt,
+					Vector2());
+			mb.quad(Vector3(xr, 0, 0) + d0 * 0.6f, Vector3(0.3f * sd, 0, 0) + d0 * 0.42f, Vector3(0.3f * sd, 0, 0) + d1 * 0.42f, Vector3(xr, 0, 0) + d1 * 0.6f,
+					Vector3(0, 0, 0), rim, Vector2());
+			mb.tri(Vector3(0.3f * sd, 0, 0) + d0 * 0.42f, Vector3(0.3f * sd, 0, 0), Vector3(0.3f * sd, 0, 0) + d1 * 0.42f, Vector3(0, 0, 0), (i & 1) ? rim : rim_lt,
+					Vector2());
+		}
+	}
 	for (int sd = -1; sd <= 1; sd += 2) {
-		const float x = sd * 0.5f;
-		cyl(mb, Vector3(x, 0, 0), Vector3(x + sd * 0.06f, 0, 0), 0.6f, 8, K_OLIVE_DK);
-		cyl(mb, Vector3(x + sd * 0.06f, 0, 0), Vector3(x + sd * 0.14f, 0, 0), 0.22f, 6, K_STEEL);
-		for (int l = 0; l < 5; ++l) { // lug nuts: show the spin
-			const float a = 2.0f * dp::PI * l / 5.0f;
-			const Vector3 c(x + sd * 0.09f, std::cos(a) * 0.38f, std::sin(a) * 0.38f);
-			abox(mb, c - Vector3(0.04f, 0.07f, 0.07f), c + Vector3(0.04f, 0.07f, 0.07f), K_DARK);
+		const float x = 0.3f * sd;
+		cyl(mb, Vector3(x, 0, 0), Vector3(x + sd * 0.1f, 0, 0), 0.17f, 8, K_STEEL); // hub
+		cyl(mb, Vector3(x + sd * 0.1f, 0, 0), Vector3(x + sd * 0.14f, 0, 0), 0.08f, 6, K_DARK);
+		for (int l = 0; l < 8; ++l) { // lug nuts show the spin
+			const float a = 2.0f * dp::PI * l / 8.0f;
+			const Vector3 c(x + sd * 0.03f, std::cos(a) * 0.27f, std::sin(a) * 0.27f);
+			abox(mb, c - Vector3(0.03f, 0.035f, 0.035f), c + Vector3(0.03f, 0.035f, 0.035f), K_DARK);
 		}
 	}
 	return mb.build(mat);
@@ -5668,6 +5475,206 @@ Ref<ArrayMesh> make_crew_mesh(const Ref<Material> &mat) {
 	return mb.build(mat);
 }
 
+// ---- Phase 4 detail kit (all into the hull / turret MeshBuilder: no extra draws).
+
+// Jerrycan standing on `b` (bottom centre); `along_x`: the narrow side faces X (stands in a row along Z).
+void jerrycan(MeshBuilder &mb, const Vector3 &b, bool along_x, const Color &col) {
+	const float hw = along_x ? 0.085f : 0.17f, hd = along_x ? 0.17f : 0.085f;
+	abox(mb, b + Vector3(-hw, 0, -hd), b + Vector3(hw, 0.44f, hd), col);
+	// Pressed X ridges on the broad faces and the three-bar handle on top.
+	const Color r = vary(col, 911u, 0.08f) * 0.86f;
+	if (along_x) {
+		abox(mb, b + Vector3(-hw - 0.012f, 0.08f, -0.012f), b + Vector3(hw + 0.012f, 0.36f, 0.012f), r);
+		abox(mb, b + Vector3(-hw - 0.012f, 0.21f, -hd + 0.03f), b + Vector3(hw + 0.012f, 0.235f, hd - 0.03f), r);
+		for (int i = -1; i <= 1; ++i) {
+			abox(mb, b + Vector3(-0.02f, 0.44f, i * 0.06f - 0.012f), b + Vector3(0.02f, 0.5f, i * 0.06f + 0.012f), K_DARK);
+		}
+	} else {
+		abox(mb, b + Vector3(-0.012f, 0.08f, -hd - 0.012f), b + Vector3(0.012f, 0.36f, hd + 0.012f), r);
+		abox(mb, b + Vector3(-hw + 0.03f, 0.21f, -hd - 0.012f), b + Vector3(hw - 0.03f, 0.235f, hd + 0.012f), r);
+		for (int i = -1; i <= 1; ++i) {
+			abox(mb, b + Vector3(i * 0.06f - 0.012f, 0.44f, -0.02f), b + Vector3(i * 0.06f + 0.012f, 0.5f, 0.02f), K_DARK);
+		}
+	}
+	abox(mb, b + Vector3(-0.025f, 0.44f, -0.025f) + Vector3(hw * 0.5f, 0, hd * 0.5f), b + Vector3(0.025f, 0.52f, 0.025f) + Vector3(hw * 0.5f, 0, hd * 0.5f), K_DARK);
+}
+
+// Flat panel (single quad) on a surface: centre c, half extents along `r` and `u`, facing `nrm`.
+void panel(MeshBuilder &mb, const Vector3 &c, const Vector3 &r, const Vector3 &u, const Vector3 &nrm, const Color &col) {
+	const Vector3 o = c + nrm * 0.006f;
+	mb.quad(o - r - u, o + r - u, o + r + u, o - r + u, o - nrm, col, Vector2());
+}
+
+// Stencilled unit code (small, faded): `chars` blocky glyphs made of 7-segment bars, picked by seed.
+// o = lower left corner on the surface, r / u unit axes along the surface, h = glyph height.
+void stencil(MeshBuilder &mb, const Vector3 &o, const Vector3 &r, const Vector3 &u, const Vector3 &nrm, float h, int chars, uint32_t seed) {
+	static const uint8_t GLYPH[12] = { 0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F, 0x77, 0x39 }; // 0-9, A, C
+	const float w = h * 0.55f, t = h * 0.13f, step = w + h * 0.3f;
+	const Color col = vary(K_STENCIL, seed, 0.05f);
+	for (int j = 0; j < chars; ++j) {
+		const uint8_t g = GLYPH[mix32(seed + 31u * static_cast<uint32_t>(j)) % 12u];
+		const Vector3 b = o + r * (j * step);
+		// Segments a..g: top, upper right, lower right, bottom, lower left, upper left, middle.
+		const struct {
+			float x0, y0, x1, y1;
+		} seg[7] = { { 0, h - t, w, h }, { w - t, h * 0.5f, w, h }, { w - t, 0, w, h * 0.5f }, { 0, 0, w, t }, { 0, 0, t, h * 0.5f }, { 0, h * 0.5f, t, h },
+			{ 0, h * 0.5f - t * 0.5f, w, h * 0.5f + t * 0.5f } };
+		for (int k = 0; k < 7; ++k) {
+			if (g & (1u << k)) {
+				// Stencil bridges: leave a small gap in the long bars.
+				const Vector3 c = b + r * (0.5f * (seg[k].x0 + seg[k].x1)) + u * (0.5f * (seg[k].y0 + seg[k].y1));
+				panel(mb, c, r * (0.5f * (seg[k].x1 - seg[k].x0)), u * (0.5f * (seg[k].y1 - seg[k].y0)), nrm, col);
+			}
+		}
+	}
+}
+
+// Same, centred on c (r must be the viewer's right on that face: -Z on +X sides, +X on the rear).
+void stencil_c(MeshBuilder &mb, const Vector3 &c, const Vector3 &r, const Vector3 &u, const Vector3 &nrm, float h, int chars, uint32_t seed) {
+	const float len = chars * (h * 0.85f) - h * 0.3f;
+	stencil(mb, c - r * (0.5f * len) - u * (0.5f * h), r, u, nrm, h, chars, seed);
+}
+
+// Small square marker in brand Sodium (convoy / recognition accent), with a dark border.
+void sodium_mark(MeshBuilder &mb, const Vector3 &c, const Vector3 &r, const Vector3 &u, const Vector3 &nrm, float hs) {
+	panel(mb, c, r * (hs * 1.25f), u * (hs * 1.25f), nrm, K_DARK);
+	panel(mb, c + nrm * 0.003f, r * hs, u * hs, nrm, K_SODIUM_MARK);
+}
+
+// Coiled tow cable lying on a deck (two loops of tube).
+void tow_cable(MeshBuilder &mb, const Vector3 &a, const Vector3 &b, float r, const Color &col) {
+	const Vector3 d = b - a;
+	tube(mb, a, b, r, col);
+	tube(mb, a + Vector3(0, r * 2.2f, 0), b + Vector3(0, r * 2.2f, 0) - d * 0.06f, r, vary(col, 5u, 0.05f));
+	abox(mb, b - Vector3(0.05f, 0.02f, 0.05f), b + Vector3(0.05f, 0.1f, 0.05f), K_STEEL); // shackle
+}
+
+// Hull details per kind (lamps, stowage, markings); appended to make_vehicle_body.
+void vehicle_details(int k, MeshBuilder &mb) {
+	const Vector3 X(1, 0, 0), Y(0, 1, 0), Z(0, 0, 1);
+	const uint32_t seed = 4021u * static_cast<uint32_t>(k + 3);
+	switch (k) {
+		case 0: { // light tactical 4x4
+			for (int sd = -1; sd <= 1; sd += 2) {
+				const float s = static_cast<float>(sd);
+				// Door seams, handles, side step, light guard, tail lamp.
+				abox(mb, Vector3(s * 0.97f - 0.012f, 1.0f, -0.48f), Vector3(s * 0.97f + 0.012f, 1.82f, -0.45f), K_DARK);
+				abox(mb, Vector3(s * 0.96f - 0.012f, 1.0f, 0.36f), Vector3(s * 0.96f + 0.012f, 1.8f, 0.39f), K_DARK);
+				abox(mb, Vector3(s * 0.99f - 0.02f, 1.3f, -0.36f), Vector3(s * 0.99f + 0.02f, 1.34f, -0.22f), K_DARK);
+				abox(mb, Vector3(s * 0.85f, 0.5f, -0.95f), Vector3(s * 1.05f, 0.56f, 0.7f), K_STEEL);
+				for (int b = 0; b < 3; ++b) {
+					abox(mb, Vector3(s * 0.6f + s * b * 0.1f, 0.88f, -2.36f), Vector3(s * 0.62f + s * b * 0.1f, 1.1f, -2.34f), K_DARK);
+				}
+				abox(mb, Vector3(s * 0.88f - 0.08f, 1.0f, 2.25f), Vector3(s * 0.88f + 0.08f, 1.12f, 2.28f), K_TAILLAMP);
+				// Jerrycans in brackets on the outside of the bed.
+				for (int j = 0; j < 2; ++j) {
+					jerrycan(mb, Vector3(s * 1.05f, 0.98f, 1.35f + j * 0.38f), true, vary(K_OLIVE_DK, seed + j + 7u * sd, 0.06f));
+					abox(mb, Vector3(s * 0.96f, 0.98f, 1.15f + j * 0.38f), Vector3(s * 1.15f, 1.02f, 1.55f + j * 0.38f), K_DARK);
+				}
+				stencil_c(mb, Vector3(s * 0.985f, 1.12f, -0.62f), Z * -s, Y, X * s, 0.13f, 4, seed + 11u);
+			}
+			// Winch on the bumper, tow eyes, hood vent, a rolled tarp in the bed, recognition mark.
+			abox(mb, Vector3(-0.35f, 0.5f, -2.56f), Vector3(0.35f, 0.72f, -2.42f), K_DARK);
+			abox(mb, Vector3(-0.22f, 1.25f, -1.95f), Vector3(0.22f, 1.28f, -1.6f), K_DARK);
+			cyl(mb, Vector3(-0.7f, 1.12f, 0.95f), Vector3(0.7f, 1.12f, 0.95f), 0.12f, 6, hex(0x5B5A44));
+			stencil_c(mb, Vector3(0.0f, 1.257f, -1.62f), X, -Z, Y, 0.16f, 3, seed + 3u);
+			sodium_mark(mb, Vector3(-0.62f, 1.25f, 2.256f), X * -1.0f, Y, Z, 0.055f);
+			cyl(mb, Vector3(0.8f, 1.9f, 0.75f), Vector3(0.8f, 1.98f, 0.76f), 0.04f, 6, K_DARK); // antenna base
+			break;
+		}
+		case 1: { // MRAP
+			for (int sd = -1; sd <= 1; sd += 2) {
+				const float s = static_cast<float>(sd);
+				for (float z : { -1.95f, -0.15f, 1.0f }) { // door seams
+					abox(mb, Vector3(s * 1.165f - 0.012f, 1.5f, z), Vector3(s * 1.165f + 0.012f, 2.5f, z + 0.03f), K_DARK);
+				}
+				abox(mb, Vector3(s * 1.17f - 0.02f, 1.95f, -1.15f), Vector3(s * 1.17f + 0.03f, 2.0f, -0.95f), K_DARK);
+				abox(mb, Vector3(s * 0.8f - 0.09f, 1.32f, 2.78f), Vector3(s * 0.8f + 0.09f, 1.46f, 2.81f), K_TAILLAMP);
+				abox(mb, Vector3(s * 1.05f, 2.25f, -2.25f), Vector3(s * 1.4f, 2.29f, -2.2f), K_DARK); // mirror arm
+				abox(mb, Vector3(s * 1.36f, 2.05f, -2.27f), Vector3(s * 1.44f, 2.38f, -2.18f), K_DARK);
+				stencil_c(mb, Vector3(s * 1.175f, 1.7f, -1.05f), Z * -s, Y, X * s, 0.15f, 4, seed + 17u);
+			}
+			// Spare wheel on the rear door, jerrycan rack, ladder, light bar.
+			cyl(mb, Vector3(0.0f, 1.95f, 2.78f), Vector3(0.0f, 1.95f, 3.06f), 0.5f, 12, K_TYRE);
+			cyl(mb, Vector3(0.0f, 1.95f, 3.05f), Vector3(0.0f, 1.95f, 3.09f), 0.3f, 8, K_OLIVE_DK);
+			for (int j = 0; j < 2; ++j) {
+				jerrycan(mb, Vector3(-0.95f + j * 0.36f, 1.27f, 2.97f), false, vary(K_OLIVE_DK, seed + 30u + j, 0.06f));
+			}
+			abox(mb, Vector3(-1.15f, 1.25f, 2.78f), Vector3(-0.55f, 1.28f, 3.15f), K_STEEL);
+			for (int r = 0; r < 4; ++r) {
+				abox(mb, Vector3(0.65f, 1.4f + r * 0.28f, 2.8f), Vector3(1.0f, 1.43f + r * 0.28f, 2.86f), K_STEEL);
+			}
+			tube(mb, Vector3(0.66f, 1.35f, 2.83f), Vector3(0.66f, 2.6f, 2.83f), 0.02f, K_STEEL);
+			tube(mb, Vector3(0.99f, 1.35f, 2.83f), Vector3(0.99f, 2.6f, 2.83f), 0.02f, K_STEEL);
+			sodium_mark(mb, Vector3(-0.85f, 2.3f, 2.786f), X * -1.0f, Y, Z, 0.06f);
+			stencil_c(mb, Vector3(0.0f, 2.606f, -1.55f), X, -Z, Y, 0.2f, 3, seed + 5u);
+			break;
+		}
+		case 2: { // 8x8 APC
+			for (int sd = -1; sd <= 1; sd += 2) {
+				const float s = static_cast<float>(sd);
+				abox(mb, Vector3(s * 1.1f - 0.1f, 1.7f, 3.3f), Vector3(s * 1.1f + 0.1f, 1.86f, 3.34f), K_TAILLAMP);
+				stencil_c(mb, Vector3(s * 1.505f, 1.39f, 0.9f), Z * -s, Y, X * s, 0.16f, 4, seed + 23u);
+				// Tow cable along the upper side, periscope blocks.
+				tow_cable(mb, Vector3(s * 1.2f, 2.14f, -1.6f), Vector3(s * 1.2f, 2.14f, 2.6f), 0.035f, hex(0x2B2A27));
+				for (int j = 0; j < 3; ++j) {
+					abox(mb, Vector3(s * 1.0f - 0.08f, 2.1f, 0.9f + j * 0.35f), Vector3(s * 1.0f + 0.08f, 2.22f, 1.0f + j * 0.35f), K_GLASS);
+				}
+			}
+			for (int j = 0; j < 3; ++j) {
+				jerrycan(mb, Vector3(-0.7f + j * 0.36f, 2.1f, 2.85f), false, vary(K_OLIVE_DK, seed + 40u + j, 0.06f));
+			}
+			abox(mb, Vector3(0.2f, 2.1f, 2.4f), Vector3(1.0f, 2.32f, 3.1f), vary(K_OLIVE_DK, seed + 3u, 0.08f)); // stowage box
+			cyl(mb, Vector3(-0.9f, 2.25f, -0.9f), Vector3(-0.2f, 2.25f, -0.9f), 0.14f, 6, hex(0x5B5A44)); // tarp roll
+			sodium_mark(mb, Vector3(0.55f, 1.5f, 3.386f), X * -1.0f, Y, Z, 0.06f);
+			stencil_c(mb, Vector3(0.0f, 1.36f, -3.165f), X * -1.0f, Y, Z * -1.0f, 0.1f, 4, seed + 9u);
+			break;
+		}
+		default: { // MBT
+			for (int sd = -1; sd <= 1; sd += 2) {
+				const float s = static_cast<float>(sd);
+				abox(mb, Vector3(s * 1.45f - 0.1f, 1.18f, 3.6f), Vector3(s * 1.45f + 0.1f, 1.3f, 3.64f), K_TAILLAMP);
+				// Headlamp guard bars, mud flaps at the rear of the skirts, tow cable on the deck edge.
+				for (int b = 0; b < 3; ++b) {
+					abox(mb, Vector3(s * (1.32f + b * 0.12f) - 0.012f, 1.15f, -3.02f), Vector3(s * (1.32f + b * 0.12f) + 0.012f, 1.36f, -2.99f), K_DARK);
+				}
+				abox(mb, Vector3(s * 1.15f, 0.25f, 3.45f), Vector3(s * 1.78f, 0.97f, 3.5f), hex(0x1F201D));
+				tow_cable(mb, Vector3(s * 1.55f, 1.36f, -1.8f), Vector3(s * 1.55f, 1.36f, 1.6f), 0.04f, hex(0x2B2A27));
+				stencil_c(mb, Vector3(s * 1.826f, 0.82f, -2.4f), Z * -s, Y, X * s, 0.18f, 4, seed + 29u);
+				jerrycan(mb, Vector3(s * 1.3f, 1.42f, 2.95f), true, vary(K_OLIVE_DK, seed + 50u + sd, 0.06f));
+			}
+			sodium_mark(mb, Vector3(-1.05f, 1.2f, 3.686f), X * -1.0f, Y, Z, 0.07f);
+			stencil_c(mb, Vector3(-0.75f, 1.12f, -3.56f), X * -1.0f, Y, Z * -1.0f, 0.12f, 3, seed + 13u);
+			break;
+		}
+	}
+}
+
+// Turret details: stencils, stowage and antenna bases (appended to make_vehicle_turret).
+void turret_details(int k, MeshBuilder &mb) {
+	const Vector3 X(1, 0, 0), Y(0, 1, 0), Z(0, 0, 1);
+	const uint32_t seed = 7717u * static_cast<uint32_t>(k + 5);
+	if (k == 2) {
+		for (int sd = -1; sd <= 1; sd += 2) {
+			stencil_c(mb, Vector3(sd * 0.8f, -0.12f, 0.1f), Z * -static_cast<float>(sd), Y, X * static_cast<float>(sd), 0.11f, 3, seed + sd);
+		}
+		cyl(mb, Vector3(-0.55f, 0.25f, 0.65f), Vector3(-0.55f, 0.32f, 0.65f), 0.05f, 6, K_DARK);
+	} else if (k == 3) {
+		for (int sd = -1; sd <= 1; sd += 2) {
+			const float s = static_cast<float>(sd);
+			stencil_c(mb, Vector3(s * 1.43f, -0.2f, 0.1f), Z * -s, Y, X * s, 0.16f, 3, seed + sd);
+		}
+		// Bustle basket load: jerrycans, ammo boxes, a kit bag.
+		for (int j = 0; j < 3; ++j) {
+			jerrycan(mb, Vector3(0.35f + j * 0.36f, 0.18f, 2.2f), false, vary(K_OLIVE_DK, seed + 60u + j, 0.06f));
+		}
+		abox(mb, Vector3(-1.15f, 0.18f, 2.06f), Vector3(-0.75f, 0.42f, 2.32f), vary(K_OLIVE, seed + 70u, 0.08f));
+		mb.block(Vector3(-0.45f, 0.18f, 2.2f), Vector2(0.22f, 0.15f), Vector2(0.18f, 0.12f), 0.26f, Vector3(), hex(0x56553F), Vector2());
+		cyl(mb, Vector3(-1.0f, 0.38f, 1.6f), Vector3(-1.0f, 0.46f, 1.61f), 0.05f, 6, K_DARK);
+		cyl(mb, Vector3(1.0f, 0.38f, 1.6f), Vector3(1.0f, 0.46f, 1.61f), 0.05f, 6, K_DARK);
+	}
+}
+
 // Hull mesh (origin on the ground at the hull centre, nose towards -Z). Wheels / tracks are batched.
 Ref<ArrayMesh> make_vehicle_body(int k, const Ref<Material> &mat) {
 	MeshBuilder mb;
@@ -5680,7 +5687,7 @@ Ref<ArrayMesh> make_vehicle_body(int k, const Ref<Material> &mat) {
 			abox(mb, Vector3(-1.0f, 0.45f, -2.44f), Vector3(1.0f, 0.75f, -2.18f), K_STEEL); // bumper
 			mb.block(Vector3(0, 0.95f, -1.6f), Vector2(0.95f, 0.62f), Vector2(0.88f, 0.55f), 0.3f, Vector3(0, 0, 0.04f), vc(K_OLIVE, 1), Vector2());
 			abox(mb, Vector3(-0.7f, 0.62f, -2.3f), Vector3(0.7f, 1.18f, -2.2f), K_DARK); // grille
-			mbox(mb, Vector3(0.6f, 0.9f, -2.33f), Vector3(0.84f, 1.08f, -2.22f), K_LENS);
+			mbox(mb, Vector3(0.6f, 0.9f, -2.33f), Vector3(0.84f, 1.08f, -2.22f), K_HEADLAMP);
 			for (int a = 0; a < 2; ++a) { // fender flares over the wheels
 				const float z = VEH_WHEELS[0].z[a];
 				mbox(mb, Vector3(0.62f, 0.95f, z - 0.6f), Vector3(1.04f, 1.06f, z + 0.6f), vc(K_OLIVE_DK, 2 + a));
@@ -5737,7 +5744,7 @@ Ref<ArrayMesh> make_vehicle_body(int k, const Ref<Material> &mat) {
 			for (int sd = -1; sd <= 1; sd += 2) {
 				tube(mb, Vector3(sd * 0.55f, 1.0f, -2.95f), Vector3(sd * 0.55f, 1.65f, -2.86f), 0.04f, K_STEEL);
 			}
-			mbox(mb, Vector3(0.6f, 1.22f, -2.88f), Vector3(0.9f, 1.4f, -2.82f), K_LENS);
+			mbox(mb, Vector3(0.6f, 1.22f, -2.88f), Vector3(0.9f, 1.4f, -2.82f), K_HEADLAMP);
 			abox(mb, Vector3(-0.55f, 1.25f, 2.65f), Vector3(0.55f, 2.45f, 2.78f), vc(K_OLIVE_DK, 5)); // rear door
 			abox(mb, Vector3(-0.42f, 0.72f, 2.7f), Vector3(0.42f, 0.84f, 3.0f), K_STEEL); // step
 			mbox(mb, Vector3(1.15f, 1.27f, -0.55f), Vector3(1.32f, 1.68f, 1.05f), vc(K_OLIVE_DK, 6)); // stowage
@@ -5757,7 +5764,7 @@ Ref<ArrayMesh> make_vehicle_body(int k, const Ref<Material> &mat) {
 			hexk(mb, Vector3(-1.4f, 1.15f, -3.3f), Vector3(1.4f, 1.15f, -3.3f), Vector3(1.4f, 1.15f, -2.2f), Vector3(-1.4f, 1.15f, -2.2f), Vector3(-1.25f, 2.1f, -2.26f),
 					Vector3(1.25f, 2.1f, -2.26f), Vector3(1.25f, 2.1f, -2.2f), Vector3(-1.25f, 2.1f, -2.2f), vc(K_OLIVE, 2));
 			abox(mb, Vector3(-1.1f, 1.3f, -3.16f), Vector3(1.1f, 1.42f, -3.0f), K_OLIVE_DK); // trim vane
-			mbox(mb, Vector3(0.9f, 1.42f, -3.03f), Vector3(1.2f, 1.6f, -2.9f), K_LENS);
+			mbox(mb, Vector3(0.9f, 1.42f, -3.03f), Vector3(1.2f, 1.6f, -2.9f), K_HEADLAMP);
 			mbox(mb, Vector3(1.36f, 1.18f, -1.6f), Vector3(1.5f, 1.6f, -0.2f), vc(K_OLIVE_DK, 3)); // side bins
 			mbox(mb, Vector3(1.36f, 1.18f, 0.2f), Vector3(1.5f, 1.6f, 1.6f), vc(K_OLIVE_DK, 4));
 			abox(mb, Vector3(-0.85f, 0.6f, 3.28f), Vector3(0.85f, 2.0f, 3.38f), vc(K_OLIVE_DK, 5)); // ramp
@@ -5782,7 +5789,7 @@ Ref<ArrayMesh> make_vehicle_body(int k, const Ref<Material> &mat) {
 				mbox(mb, Vector3(1.805f, 0.55f, z - 0.02f), Vector3(1.825f, 1.02f, z + 0.02f), K_OLIVE_DK);
 			}
 			mbox(mb, Vector3(1.13f, 0.97f, -3.78f), Vector3(1.78f, 1.02f, -3.45f), K_OLIVE); // mudguards
-			mbox(mb, Vector3(1.3f, 1.18f, -2.98f), Vector3(1.6f, 1.32f, -2.84f), K_LENS);
+			mbox(mb, Vector3(1.3f, 1.18f, -2.98f), Vector3(1.6f, 1.32f, -2.84f), K_HEADLAMP);
 			abox(mb, Vector3(-1.2f, 1.42f, 1.8f), Vector3(1.2f, 1.46f, 3.25f), K_DARK); // engine grilles
 			for (int j = 0; j < 4; ++j) {
 				abox(mb, Vector3(-1.15f, 1.46f, 1.9f + j * 0.34f), Vector3(1.15f, 1.48f, 2.04f + j * 0.34f), K_OLIVE_DK);
@@ -5795,6 +5802,7 @@ Ref<ArrayMesh> make_vehicle_body(int k, const Ref<Material> &mat) {
 			break;
 		}
 	}
+	vehicle_details(k, mb);
 	return mb.build(mat);
 }
 
@@ -5858,6 +5866,7 @@ Ref<ArrayMesh> make_vehicle_turret(int k, const Ref<Material> &mat) {
 			break;
 		}
 	}
+	turret_details(k, mb);
 	return mb.build(mat);
 }
 
@@ -5928,80 +5937,29 @@ void ribs(MeshBuilder &mb, const Vector3 &a, const Vector3 &b, float y0, float y
 	}
 }
 
-// Terrain sample used by the road skin: height, normal and vertex colour exactly as the terrain
-// mesh interpolates them (cell split along a-d, same corner colour / jitter / height shade).
-struct TerrainSampler {
-	const dp::TerrainMap *t;
-	uint32_t seed;
-	float hc(int x, int y) const { return t->corner(std::clamp(x, 0, t->w), std::clamp(y, 0, t->h)); }
-	Vector3 corner_normal(int x, int y) const { return Vector3(hc(x - 1, y) - hc(x + 1, y), 2.0f * dp::CELL, hc(x, y - 1) - hc(x, y + 1)).normalized(); }
-	Color corner_color(int x, int y) const {
-		Color c(0, 0, 0, 0);
-		float n = 0.0f;
-		for (int oy = -1; oy <= 0; ++oy) {
-			for (int ox = -1; ox <= 0; ++ox) {
-				if (t->in_bounds(x + ox, y + oy)) {
-					c += terrain_color(t->at(x + ox, y + oy));
-					n += 1.0f;
-				}
-			}
-		}
-		c = c / n;
-		const uint32_t i = static_cast<uint32_t>(y * (t->w + 1) + x);
-		const float j = 0.9f + 0.2f * hash01(i * 2654435761u + seed);
-		const float hs = std::clamp(0.9f + hc(x, y) * 0.025f, 0.75f, 1.12f);
-		return Color(c.r * j * hs, c.g * j * hs, c.b * j * hs, 1.0f);
-	}
-	// Barycentric weights of corners a (x,y), b (x+1,y), c (x,y+1), d (x+1,y+1) at local (u, v).
-	static void weights(float u, float v, float w[4]) {
-		if (u >= v) { // triangle a b d
-			w[0] = 1.0f - u;
-			w[1] = u - v;
-			w[2] = 0.0f;
-			w[3] = v;
-		} else { // triangle a d c
-			w[0] = 1.0f - v;
-			w[1] = 0.0f;
-			w[2] = v - u;
-			w[3] = u;
-		}
-	}
-	float height(float px, float py) const {
-		const int x = std::clamp(static_cast<int>(std::floor(px / dp::CELL)), 0, t->w - 1), y = std::clamp(static_cast<int>(std::floor(py / dp::CELL)), 0, t->h - 1);
-		float w[4];
-		weights(std::clamp(px / dp::CELL - x, 0.0f, 1.0f), std::clamp(py / dp::CELL - y, 0.0f, 1.0f), w);
-		return w[0] * hc(x, y) + w[1] * hc(x + 1, y) + w[2] * hc(x, y + 1) + w[3] * hc(x + 1, y + 1);
-	}
-};
-
 } // namespace
 
 void DPWorld::build_vehicles() {
 	veh_vis_.clear();
 	veh_vis_.reserve(dp::VEH_MAX + 4);
-	road_chunks_.clear(); // nodes lived under the old content_
-	roads_prev_.clear();
 	seen_roads_ = 0xFFFFFFFFu;
 	if (veh_body_mesh_[0].is_null()) {
-		for (int k = 0; k < VEH_KINDS; ++k) {
-			veh_body_mesh_[k] = make_vehicle_body(k, m_model_);
-			veh_turret_mesh_[k] = make_vehicle_turret(k, m_model_);
-			veh_gun_mesh_[k] = make_vehicle_gun(k, m_model_);
+		if (m_vehicle_.is_null()) {
+			m_vehicle_ = shader_mat(VEHICLE_SHADER);
+			m_vehicle_->set_shader_parameter("noise_tex", look_.noise_texture());
 		}
-		veh_wheel_mesh_ = make_wheel_mesh(m_model_);
+		for (int k = 0; k < VEH_KINDS; ++k) {
+			veh_body_mesh_[k] = make_vehicle_body(k, m_vehicle_);
+			veh_turret_mesh_[k] = make_vehicle_turret(k, m_vehicle_);
+			veh_gun_mesh_[k] = make_vehicle_gun(k, m_vehicle_);
+		}
+		veh_wheel_mesh_ = make_wheel_mesh(m_vehicle_);
 		m_track_ = shader_mat(TRACK_SHADER);
 		m_track_->set_shader_parameter("col", K_TRACK);
+		m_track_->set_shader_parameter("mud", K_MUD);
 		m_track_->set_shader_parameter("pitch", TRACK_PITCH);
 		veh_track_mesh_ = make_track_mesh(m_track_);
 		veh_crew_mesh_ = make_crew_mesh(m_model_);
-		m_veh_lamp_ = glow_mat(K_HEADLIGHT, 5.0f);
-		m_veh_lamp_->set_shading_mode(BaseMaterial3D::SHADING_MODE_UNSHADED);
-		veh_lamp_mesh_ = Ref<ArrayMesh>();
-		{
-			MeshBuilder lm;
-			abox(lm, Vector3(-0.13f, -0.08f, -0.03f), Vector3(0.13f, 0.08f, 0.0f), Color(1, 1, 1), true);
-			veh_lamp_mesh_ = lm.build(m_veh_lamp_);
-		}
 		m_headbeam_ = shader_mat(BEAM_SHADER);
 		m_headbeam_->set_shader_parameter("col", K_HEADLIGHT);
 		m_headbeam_->set_shader_parameter("energy", 0.24f);
@@ -6012,28 +5970,25 @@ void DPWorld::build_vehicles() {
 		veh_beam_mesh_->set_cap_top(false);
 		veh_beam_mesh_->set_cap_bottom(false);
 	}
+	// Hull / turret / gun / wheel batches carry custom data (lights, wreck, height, mud line).
 	for (int k = 0; k < VEH_KINDS; ++k) {
 		veh_body_mm_[k] = MMBatch();
-		veh_body_mm_[k].init(content_, veh_body_mesh_[k], true, true, 4, true, false);
+		veh_body_mm_[k].init(content_, veh_body_mesh_[k], true, true, 4, true, true);
 		veh_turret_mm_[k] = MMBatch();
-		veh_turret_mm_[k].init(content_, veh_turret_mesh_[k], true, true, 4, true, false);
+		veh_turret_mm_[k].init(content_, veh_turret_mesh_[k], true, true, 4, true, true);
 		veh_gun_mm_[k] = MMBatch();
-		veh_gun_mm_[k].init(content_, veh_gun_mesh_[k], true, true, 4, true, false);
+		veh_gun_mm_[k].init(content_, veh_gun_mesh_[k], true, true, 4, true, true);
 	}
 	veh_wheel_mm_ = MMBatch();
-	veh_wheel_mm_.init(content_, veh_wheel_mesh_, true, true, 32, true, false);
+	veh_wheel_mm_.init(content_, veh_wheel_mesh_, true, true, 32, true, true);
 	veh_track_mm_ = MMBatch();
 	veh_track_mm_.init(content_, veh_track_mesh_, false, true, 4, true, true);
 	veh_crew_mm_ = MMBatch();
 	veh_crew_mm_.init(content_, veh_crew_mesh_, false, true, 8, true, false);
 	veh_flash_mm_ = MMBatch();
 	veh_flash_mm_.init(content_, flash_mesh_, false, false, 8, true, false);
-	veh_lamp_mm_ = MMBatch();
-	veh_lamp_mm_.init(content_, veh_lamp_mesh_, false, false, 8, true, false);
 	veh_beam_mm_ = MMBatch();
 	veh_beam_mm_.init(content_, veh_beam_mesh_, false, false, 8, true, false);
-	veh_dust_mm_ = MMBatch();
-	veh_dust_mm_.init(content_, make_puff_quad(m_dust_puff_), true, false, VEH_DUST_PUFFS * 2, true, false);
 	Ref<SphereMesh> ball;
 	ball.instantiate();
 	ball->set_radius(1.0f);
@@ -6070,232 +6025,11 @@ void DPWorld::build_vehicles() {
 	veh_impact_light_->set_color(hex(0xFFB45A));
 }
 
-// ---- Roads
+// ---- Roads: drawn by the terrain shader from DPLook's road distance field (no decal mesh), which
+// also folds the grass away on them and drops the trees on and beside them.
 
 void DPWorld::rebuild_roads() {
-	const std::vector<uint8_t> &r = game_.roads();
-	const int w = game_.terrain.w, h = game_.terrain.h;
-	const int ncx = (w + ROAD_CHUNK - 1) / ROAD_CHUNK, ncy = (h + ROAD_CHUNK - 1) / ROAD_CHUNK;
-	if (static_cast<int>(road_chunks_.size()) != ncx * ncy) {
-		road_chunks_.assign(static_cast<size_t>(ncx * ncy), nullptr);
-	}
-	if (roads_prev_.size() != r.size()) {
-		roads_prev_.assign(r.size(), 0);
-	}
-	// A changed cell affects the skin up to 2 cells away (blend ring + dash / junction checks).
-	std::vector<uint8_t> dirty(static_cast<size_t>(ncx * ncy), 0);
-	for (int y = 0; y < h; ++y) {
-		for (int x = 0; x < w; ++x) {
-			const size_t i = static_cast<size_t>(y * w + x);
-			if (r[i] == roads_prev_[i]) {
-				continue;
-			}
-			for (int cy = std::max(0, (y - 2) / ROAD_CHUNK); cy <= std::min(ncy - 1, (y + 2) / ROAD_CHUNK); ++cy) {
-				for (int cx = std::max(0, (x - 2) / ROAD_CHUNK); cx <= std::min(ncx - 1, (x + 2) / ROAD_CHUNK); ++cx) {
-					dirty[static_cast<size_t>(cy * ncx + cx)] = 1;
-				}
-			}
-		}
-	}
-	roads_prev_ = r;
-	for (int cy = 0; cy < ncy; ++cy) {
-		for (int cx = 0; cx < ncx; ++cx) {
-			if (dirty[static_cast<size_t>(cy * ncx + cx)]) {
-				build_road_chunk(cx, cy);
-			}
-		}
-	}
-}
-
-void DPWorld::build_road_chunk(int cx, int cy) {
-	const dp::TerrainMap &t = game_.terrain;
-	const std::vector<uint8_t> &r = game_.roads();
-	const int w = t.w, h = t.h;
-	const TerrainSampler ts{ &t, static_cast<uint32_t>(game_.seed) };
-	auto road = [&](int x, int y) -> int { return (x >= 0 && y >= 0 && x < w && y < h) ? r[static_cast<size_t>(y * w + x)] : 0; };
-	auto map_road = [&](int x, int y) { return t.in_bounds(x, y) && t.at(x, y) == dp::Terrain::Road; };
-	static const int DX[8] = { 1, -1, 0, 0, 1, -1, 1, -1 }, DY[8] = { 0, 0, 1, -1, 1, 1, -1, -1 };
-	// Does cell (x, y) connect towards neighbour direction d? Diagonals only on a clean diagonal.
-	auto connects = [&](int x, int y, int d) {
-		const int nx = x + DX[d], ny = y + DY[d];
-		if (!road(nx, ny) && !map_road(nx, ny)) {
-			return false;
-		}
-		if (d >= 4) {
-			return !road(x + DX[d], y) && !road(x, y + DY[d]) && !map_road(x + DX[d], y) && !map_road(x, y + DY[d]);
-		}
-		return true;
-	};
-	// Distance from p to the drawn centre lines (half-segments from each road cell's centre to its
-	// connected neighbours) of the cells around (x, y), per road kind.
-	auto dist = [&](float px, float py, int x, int y, float out[3]) {
-		out[1] = out[2] = 1e9f;
-		for (int oy = -1; oy <= 1; ++oy) {
-			for (int ox = -1; ox <= 1; ++ox) {
-				const int qx = x + ox, qy = y + oy;
-				const int k = road(qx, qy);
-				if (!k) {
-					continue;
-				}
-				const float ax = (qx + 0.5f) * dp::CELL, ay = (qy + 0.5f) * dp::CELL;
-				float best = (px - ax) * (px - ax) + (py - ay) * (py - ay);
-				for (int d = 0; d < 8; ++d) {
-					if (!connects(qx, qy, d)) {
-						continue;
-					}
-					const float bx = ax + DX[d] * dp::CELL * 0.5f, by = ay + DY[d] * dp::CELL * 0.5f;
-					const float vx = bx - ax, vy = by - ay;
-					const float tt = std::clamp(((px - ax) * vx + (py - ay) * vy) / (vx * vx + vy * vy), 0.0f, 1.0f);
-					const float ex = ax + vx * tt - px, ey = ay + vy * tt - py;
-					best = std::min(best, ex * ex + ey * ey);
-				}
-				out[k] = std::min(out[k], std::sqrt(best));
-			}
-		}
-	};
-	auto smooth = [](float e0, float e1, float x) {
-		const float u = std::clamp((x - e0) / (e1 - e0), 0.0f, 1.0f);
-		return u * u * (3.0f - 2.0f * u);
-	};
-	PackedVector3Array verts, normals;
-	PackedColorArray colors;
-	PackedInt32Array idx;
-	const int x0 = cx * ROAD_CHUNK, y0 = cy * ROAD_CHUNK;
-	const int x1 = std::min(w, x0 + ROAD_CHUNK), y1 = std::min(h, y0 + ROAD_CHUNK);
-	const int N = ROAD_SUB + 1;
-	for (int y = y0; y < y1; ++y) {
-		for (int x = x0; x < x1; ++x) {
-			bool near = false;
-			for (int oy = -1; oy <= 1 && !near; ++oy) {
-				for (int ox = -1; ox <= 1 && !near; ++ox) {
-					near = road(x + ox, y + oy) != 0;
-				}
-			}
-			if (!near) {
-				continue;
-			}
-			const float hcorner[4] = { ts.hc(x, y), ts.hc(x + 1, y), ts.hc(x, y + 1), ts.hc(x + 1, y + 1) };
-			const Color ccorner[4] = { ts.corner_color(x, y), ts.corner_color(x + 1, y), ts.corner_color(x, y + 1), ts.corner_color(x + 1, y + 1) };
-			const Vector3 ncorner[4] = { ts.corner_normal(x, y), ts.corner_normal(x + 1, y), ts.corner_normal(x, y + 1), ts.corner_normal(x + 1, y + 1) };
-			const int base = static_cast<int>(verts.size());
-			for (int j = 0; j < N; ++j) {
-				for (int i = 0; i < N; ++i) {
-					const float u = static_cast<float>(i) / ROAD_SUB, v = static_cast<float>(j) / ROAD_SUB;
-					float wt[4];
-					TerrainSampler::weights(u, v, wt);
-					const float px = (x + u) * dp::CELL, py = (y + v) * dp::CELL;
-					const float hgt = wt[0] * hcorner[0] + wt[1] * hcorner[1] + wt[2] * hcorner[2] + wt[3] * hcorner[3];
-					Color c = ccorner[0] * wt[0] + ccorner[1] * wt[1] + ccorner[2] * wt[2] + ccorner[3] * wt[3];
-					const Vector3 nn = (ncorner[0] * wt[0] + ncorner[1] * wt[1] + ncorner[2] * wt[2] + ncorner[3] * wt[3]).normalized();
-					float d[3];
-					dist(px, py, x, y, d);
-					const uint32_t gh = static_cast<uint32_t>((y * ROAD_SUB + j) * 4099 + (x * ROAD_SUB + i)) * 2654435761u + static_cast<uint32_t>(game_.seed);
-					const float hs = std::clamp(0.9f + hgt * 0.025f, 0.75f, 1.12f);
-					// Gravel: speckled, soft wide edge. Asphalt: darker, crisper edge, slight wear.
-					const float wp = 1.0f - smooth(0.55f, 1.75f, d[1]);
-					const float wr = 1.0f - smooth(0.95f, 1.75f, d[2]);
-					if (wp > 0.0f) {
-						const float j1 = 0.82f + 0.34f * hash01(gh);
-						const Color g(K_ROAD_PATH.r * j1 * hs, K_ROAD_PATH.g * j1 * hs, K_ROAD_PATH.b * j1 * hs, 1.0f);
-						c = mixc(c, g, wp * (0.88f + 0.12f * hash01(gh + 7u)));
-					}
-					if (wr > 0.0f) {
-						const float j2 = 0.94f + 0.1f * hash01(gh + 3u);
-						const Color a(K_ROAD_PAVED.r * j2 * hs, K_ROAD_PAVED.g * j2 * hs, K_ROAD_PAVED.b * j2 * hs, 1.0f);
-						c = mixc(c, a, wr);
-					}
-					verts.push_back(Vector3(px, hgt + ROAD_LIFT, py));
-					normals.push_back(nn);
-					colors.push_back(Color(c.r, c.g, c.b, 1.0f));
-				}
-			}
-			for (int j = 0; j < ROAD_SUB; ++j) {
-				for (int i = 0; i < ROAD_SUB; ++i) {
-					const int a = base + j * N + i, b = a + 1, c = a + N, d = c + 1;
-					idx.push_back(a);
-					idx.push_back(b);
-					idx.push_back(d);
-					idx.push_back(a);
-					idx.push_back(d);
-					idx.push_back(c);
-				}
-			}
-			// Faded centre dash on straight asphalt runs (every other cell).
-			if (road(x, y) != dp::ROAD_ROAD) {
-				continue;
-			}
-			// Straight one-cell-wide run: exactly two road neighbours, on opposite sides.
-			static const int PAIR[4][2] = { { 0, 1 }, { 2, 3 }, { 4, 7 }, { 5, 6 } };
-			int dir = -1, links = 0;
-			for (int dd = 0; dd < 8; ++dd) {
-				links += road(x + DX[dd], y + DY[dd]) ? 1 : 0;
-			}
-			for (int pp = 0; pp < 4 && links == 2; ++pp) {
-				if (road(x + DX[PAIR[pp][0]], y + DY[PAIR[pp][0]]) >= dp::ROAD_ROAD && road(x + DX[PAIR[pp][1]], y + DY[PAIR[pp][1]]) >= dp::ROAD_ROAD) {
-					dir = PAIR[pp][0];
-				}
-			}
-			const int along = (dir == 2) ? y : x;
-			if (dir < 0 || (along & 1)) {
-				continue;
-			}
-			const float dxn = static_cast<float>(DX[dir]), dyn = static_cast<float>(DY[dir]);
-			const float dl = std::sqrt(dxn * dxn + dyn * dyn);
-			const float ux = dxn / dl, uy = dyn / dl;
-			const float half = dir >= 4 ? 0.7f : 0.5f, hw = 0.065f;
-			const uint32_t dh = static_cast<uint32_t>(y * w + x) * 2246822519u;
-			const Color dc = mixc(K_ROAD_PAVED, K_ROAD_DASH, 0.45f + 0.35f * hash01(dh));
-			const float ccx = (x + 0.5f) * dp::CELL, ccy = (y + 0.5f) * dp::CELL;
-			const int db = static_cast<int>(verts.size());
-			for (int s2 = 0; s2 <= 4; ++s2) {
-				const float a = -half + 2.0f * half * s2 / 4.0f;
-				for (int sd = -1; sd <= 1; sd += 2) {
-					const float px = ccx + ux * a - uy * hw * sd, py = ccy + uy * a + ux * hw * sd;
-					verts.push_back(Vector3(px, ts.height(px, py) + ROAD_LIFT + 0.03f, py));
-					normals.push_back(Vector3(0, 1, 0));
-					colors.push_back(dc);
-				}
-			}
-			for (int s2 = 0; s2 < 4; ++s2) {
-				const int a = db + s2 * 2;
-				idx.push_back(a);
-				idx.push_back(a + 3);
-				idx.push_back(a + 1);
-				idx.push_back(a);
-				idx.push_back(a + 2);
-				idx.push_back(a + 3);
-			}
-		}
-	}
-	MeshInstance3D *&mi = road_chunks_[static_cast<size_t>(cy * ((w + ROAD_CHUNK - 1) / ROAD_CHUNK) + cx)];
-	if (verts.is_empty()) {
-		if (mi) {
-			mi->set_visible(false);
-		}
-		return;
-	}
-	Array arrays;
-	arrays.resize(Mesh::ARRAY_MAX);
-	arrays[Mesh::ARRAY_VERTEX] = verts;
-	arrays[Mesh::ARRAY_NORMAL] = normals;
-	arrays[Mesh::ARRAY_COLOR] = colors;
-	arrays[Mesh::ARRAY_INDEX] = idx;
-	Ref<ArrayMesh> mesh;
-	mesh.instantiate();
-	mesh->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES, arrays);
-	if (m_road_.is_null()) { // terrain material, both faces
-		m_road_ = m_vcol_->duplicate();
-		m_road_->set_cull_mode(BaseMaterial3D::CULL_DISABLED);
-	}
-	mesh->surface_set_material(0, m_road_);
-	if (!mi) {
-		mi = memnew(MeshInstance3D);
-		mi->set_name("Roads");
-		mi->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
-		content_->add_child(mi);
-	}
-	mi->set_mesh(mesh);
-	mi->set_visible(true);
+	look_.set_roads(game_);
 }
 
 // ---- Garage / heavy hangar
@@ -6498,10 +6232,12 @@ void DPWorld::update_vehicle_visuals(float real_dt) {
 	const std::vector<dp::Vehicle> &vehs = game_.vehicles();
 	const int nv = static_cast<int>(vehs.size());
 	const bool night = game_.clock.is_night();
-	Basis bill;
+	Vector3 focus(256, 0, 256);
 	if (Viewport *vp = get_viewport()) {
 		if (Camera3D *cam = vp->get_camera_3d()) {
-			bill = cam->get_global_transform().basis.orthonormalized();
+			const Transform3D xf = cam->get_global_transform();
+			const Vector3 fwd = -xf.basis.get_column(2);
+			focus = fwd.y < -0.05f ? xf.origin + fwd * ((ground(xf.origin.x, xf.origin.z) - xf.origin.y) / fwd.y) : xf.origin;
 		}
 	}
 	// Upper bounds first (begin() only grows buffers); real counts are set before end().
@@ -6516,15 +6252,27 @@ void DPWorld::update_vehicle_visuals(float real_dt) {
 	float *ptr = veh_track_mm_.begin(nv);
 	float *pc = veh_crew_mm_.begin(nv);
 	float *pf = veh_flash_mm_.begin(nv);
-	float *pl = veh_lamp_mm_.begin(nv * 2);
 	float *pbm = veh_beam_mm_.begin(nv * 2);
-	float *pd = veh_dust_mm_.begin(nv * VEH_DUST_PUFFS);
 	float *pi = veh_impact_mm_.begin(nv);
-	int nw = 0, ntr = 0, nc = 0, nf = 0, nl = 0, nbm = 0, nd = 0, ni = 0, nspot = 0;
+	int nw = 0, ntr = 0, nc = 0, nf = 0, nbm = 0, ni = 0;
 	const dp::Vehicle *flash_src = nullptr;
 	Vector3 flash_at;
 	float flash_best = 0.0f;
 	const dp::Vehicle *impact_src = nullptr;
+	// Headlight spot candidates (lit vehicles): the nearest to the camera focus get the pooled lights.
+	struct SpotCand {
+		float d2;
+		Transform3D xf;
+	};
+	SpotCand cands[dp::VEH_MAX + 8];
+	int ncand = 0;
+	const bool fx_on = fx_.ready() && sim_dt > 0.0f;
+	auto write_custom = [](float *p, int off, float a, float b, float c, float d) {
+		p[off] = a;
+		p[off + 1] = b;
+		p[off + 2] = c;
+		p[off + 3] = d;
+	};
 	for (const dp::Vehicle &veh : vehs) {
 		VehVisual *vv = nullptr;
 		for (VehVisual &e : veh_vis_) {
@@ -6560,6 +6308,39 @@ void DPWorld::update_vehicle_visuals(float real_dt) {
 			}
 		}
 		const float vx = veh.x - f.x * bay_shift, vy = veh.y - f.y * bay_shift;
+		// Motion state: smoothed acceleration and yaw rate (game time), steering from the turn rate.
+		if (!vv->init) {
+			vv->init = true;
+			vv->prev_speed = veh.speed;
+			vv->prev_yaw = veh.yaw;
+		}
+		if (sim_dt > 0.0f) {
+			const float acc = std::clamp((veh.speed - vv->prev_speed) / sim_dt, -8.0f, 8.0f);
+			const float yr = std::clamp(dp::wrap_angle(veh.yaw - vv->prev_yaw) / sim_dt, -2.0f, 2.0f);
+			vv->accel += (acc - vv->accel) * std::min(1.0f, sim_dt * 4.0f);
+			vv->yaw_rate += (yr - vv->yaw_rate) * std::min(1.0f, sim_dt * 5.0f);
+			vv->prev_speed = veh.speed;
+			vv->prev_yaw = veh.yaw;
+		}
+		const WheelSet &ws = VEH_WHEELS[k];
+		const float wheelbase = ws.z[ws.axles - 1] - ws.z[0];
+		const float steer_t = alive && veh.speed > 0.3f ? std::clamp(std::atan(vv->yaw_rate * wheelbase / std::max(veh.speed, 1.0f)), -0.55f, 0.55f) : vv->steer;
+		vv->steer += (steer_t - vv->steer) * std::min(1.0f, real_dt * 6.0f);
+		// Body on springs: nose up when accelerating, dips when braking, leans out of the turn;
+		// tracked hulls barely move. Integrated in game time (frozen while paused), small steps.
+		const float soft = k == 3 ? 0.35f : (k == 2 ? 0.7f : 1.0f);
+		const float tp = alive ? std::clamp(vv->accel * 0.014f * soft, -0.05f, 0.05f) : 0.0f;
+		const float tr = alive ? std::clamp(-vv->yaw_rate * veh.speed * 0.014f * soft, -0.06f, 0.06f) : 0.0f;
+		for (float left = std::min(sim_dt, 0.25f); left > 1e-5f;) { // capped: a long stall must not run hundreds of sub-steps
+			const float h = std::min(left, 1.0f / 60.0f);
+			left -= h;
+			const float w = 9.0f, z2 = 2.0f * 0.35f * w;
+			vv->dpitch_v += (w * w * (tp - vv->dpitch) - z2 * vv->dpitch_v) * h;
+			vv->droll_v += (w * w * (tr - vv->droll) - z2 * vv->droll_v) * h;
+			vv->dpitch += vv->dpitch_v * h;
+			vv->droll += vv->droll_v * h;
+			vv->recoil = std::max(0.0f, vv->recoil - h * (k == 3 ? 1.6f : 7.0f));
+		}
 		// Hull: position, yaw, pitch / roll from the ground under the nose, tail and sides (smoothed).
 		const float hl = VEH_LEN[k] * 0.45f, hw = VEH_WID[k] * 0.45f;
 		const float g_front = ground(vx + f.x * hl, vy + f.y * hl), g_back = ground(vx - f.x * hl, vy - f.y * hl);
@@ -6573,30 +6354,38 @@ void DPWorld::update_vehicle_visuals(float real_dt) {
 			vv->dist += veh.speed * sim_dt;
 		}
 		const float wreck_tilt = alive ? 0.0f : 0.05f;
-		const Basis bh = Basis::from_euler(Vector3(vv->pitch, veh.yaw, vv->roll + wreck_tilt));
+		const Basis bh = Basis::from_euler(Vector3(vv->pitch + vv->dpitch, veh.yaw, vv->roll + vv->droll + wreck_tilt));
 		const Vector3 ph(vx, 0.25f * (g_front + g_back + g_left + g_right) - (alive ? 0.0f : 0.12f), vy);
 		const Transform3D th(bh, ph);
 		const float tone = 0.94f + 0.1f * hash01(static_cast<uint32_t>(veh.id) * 2654435761u);
 		const Color col = alive ? Color(tone, tone, tone, 1.0f) : Color(0.42f, 0.4f, 0.38f, 1.0f);
+		const bool lit = alive && night && veh.lights && !(veh.in_bay && veh.state == dp::VehState::Parked);
+		const float lamps = lit ? 1.0f : 0.0f, wreck = alive ? 0.0f : 1.0f;
+		const float th_y = vehicle_turret_height(veh.kind);
 		float *p = pb[k] + nb[k]++ * veh_body_mm_[k].stride();
 		put_basis(p, th.basis, th.origin);
 		put_color(p, col);
-		// Turret (yaw relative to the hull) and gun (pitch); a wreck's turret is knocked askew.
+		write_custom(p, 16, lamps, wreck, 0.0f, VEH_MUD[k]);
+		// Turret (yaw relative to the hull) and gun (pitch, run-back after a shot); a wreck's turret
+		// is knocked askew.
 		const float tyaw = bay_park ? 0.0f : (alive ? dp::wrap_angle(veh.turret_yaw - veh.yaw) : dp::wrap_angle(veh.turret_yaw - veh.yaw) + 0.35f);
-		const Transform3D tt = th * Transform3D(Basis(Vector3(0, 1, 0), tyaw), Vector3(0, vehicle_turret_height(veh.kind), VEH_TURRET_Z[k]));
+		const Transform3D tt = th * Transform3D(Basis(Vector3(0, 1, 0), tyaw), Vector3(0, th_y, VEH_TURRET_Z[k]));
 		p = pt[k] + ntu[k]++ * veh_turret_mm_[k].stride();
 		put_basis(p, tt.basis, tt.origin);
 		put_color(p, col);
+		write_custom(p, 16, lamps, wreck, th_y, VEH_MUD[k]);
 		const float gp = bay_park ? (k == 3 ? VEH_PARK_ELEV : 0.0f) : (alive ? veh.turret_pitch : -0.14f);
-		const Transform3D tg = tt * Transform3D(Basis(Vector3(1, 0, 0), gp), Vector3(0, 0, VEH_TRUNNION_Z[k]));
+		const float rb = VEH_RECOIL[k] * vv->recoil * vv->recoil * (3.0f - 2.0f * vv->recoil); // fast back, eased return
+		const Transform3D tg = tt * Transform3D(Basis(Vector3(1, 0, 0), gp), Vector3(0, 0, VEH_TRUNNION_Z[k] + rb));
 		p = pg[k] + ng[k]++ * veh_gun_mm_[k].stride();
 		put_basis(p, tg.basis, tg.origin);
 		put_color(p, col);
+		write_custom(p, 16, lamps, wreck, th_y, VEH_MUD[k]);
 		vv->muzzle = tg.xform(Vector3(0, 0, -VEH_MUZZLE[k]));
 		vv->coax = k == 3 ? tg.xform(VEH_COAX) : vv->muzzle;
 		vv->has_muzzle = true;
-		// Wheels spin with the distance driven (tank: road wheels, idler and sprocket behind the skirts).
-		const WheelSet &ws = VEH_WHEELS[k];
+		// Wheels spin with the distance driven, front axles steer, each wheel follows the ground
+		// under it within the suspension travel (tank: road wheels, idler and sprocket behind the skirts).
 		for (int a = 0; a < ws.axles + (k == 3 ? 2 : 0); ++a) {
 			float z, y, r;
 			if (a < ws.axles) {
@@ -6608,12 +6397,23 @@ void DPWorld::update_vehicle_visuals(float real_dt) {
 				y = a == ws.axles ? 0.62f : 0.6f;
 				r = a == ws.axles ? 0.3f : 0.34f;
 			}
+			const float steer_k = k == 3 ? 0.0f : (a == 0 ? 1.0f : (k == 2 && a == 1 ? 0.55f : 0.0f));
 			const Basis spin = Basis(Vector3(1, 0, 0), -vv->dist / r).scaled(Vector3(ws.w, r, r));
 			for (int sd = -1; sd <= 1; sd += 2) {
-				const Transform3D tw = th * Transform3D(spin, Vector3(sd * ws.x, y, z));
+				float off = 0.0f;
+				if (k != 3 && alive) {
+					const int wi = a * 2 + (sd > 0 ? 1 : 0);
+					const Vector3 cp = th.xform(Vector3(sd * ws.x, 0.0f, z));
+					const float want = std::clamp(ground(cp.x, cp.z) - cp.y, -VEH_SUSP_TRAVEL, VEH_SUSP_TRAVEL);
+					vv->wheel_off[wi] += (want - vv->wheel_off[wi]) * std::min(1.0f, real_dt * 14.0f);
+					off = vv->wheel_off[wi];
+				}
+				const Basis bw = steer_k != 0.0f ? Basis(Vector3(0, 1, 0), vv->steer * steer_k) * spin : spin;
+				const Transform3D tw = th * Transform3D(bw, Vector3(sd * ws.x, y + off, z));
 				p = pw + nw++ * veh_wheel_mm_.stride();
 				put_basis(p, tw.basis, tw.origin);
 				put_color(p, col);
+				write_custom(p, 16, 0.0f, wreck, 1.0f, 1.45f);
 			}
 		}
 		if (k == 3) {
@@ -6631,17 +6431,33 @@ void DPWorld::update_vehicle_visuals(float real_dt) {
 			p = pc + nc++ * veh_crew_mm_.stride();
 			put_basis(p, tc.basis, tc.origin);
 		}
-		// Muzzle flash: a new shot re-rolls the flash shape; the tank's main gun flash is big.
+		// Muzzle flash: a new shot re-rolls the flash shape; the tank's main gun flash is big. Each
+		// shot also blows smoke from the muzzle (by weapon size) and runs the gun back; the tank gun
+		// rocks the hull and kicks dust off the ground in front.
 		const bool main_flash = alive && veh.gun_flash > 0.0f;
 		const bool small_flash = alive && veh.flash > 0.0f;
-		if ((main_flash && veh.gun_flash > vv->last_gun_flash) || (small_flash && veh.flash > vv->last_flash)) {
+		const bool new_main = main_flash && veh.gun_flash > vv->last_gun_flash;
+		const bool new_small = small_flash && veh.flash > vv->last_flash;
+		if (new_main || new_small) {
 			const uint32_t hsh = static_cast<uint32_t>(veh.id * 2654435761u) ^ static_cast<uint32_t>(anim_time_ * 1000.0f);
 			vv->flash_rot = hash01(hsh + 1u) * dp::PI;
 			vv->flash_scale = 0.8f + 0.4f * hash01(hsh);
-			if (main_flash && veh.gun_flash > vv->last_gun_flash) {
-				vv->ring_t = 0.0f; // dust ring kicked up around the tank
-				vv->ring_x = veh.x;
-				vv->ring_y = veh.y;
+			const Vector3 gdir = -tg.basis.get_column(2).normalized();
+			if (new_main) {
+				vv->recoil = 1.0f;
+				const float rel = tyaw;
+				vv->dpitch_v += 0.35f * std::cos(rel);
+				vv->droll_v += 0.25f * std::sin(rel);
+				if (fx_.ready()) {
+					fx_.muzzle_blast(vv->muzzle, gdir, 2, ground(vv->muzzle.x, vv->muzzle.z));
+				}
+			} else {
+				if (k != 3) {
+					vv->recoil = 1.0f;
+				}
+				if (fx_.ready()) {
+					fx_.muzzle_blast(k == 3 ? vv->coax : vv->muzzle, gdir, k == 2 ? 1 : 0, 0.0f);
+				}
 			}
 		}
 		vv->last_flash = veh.flash;
@@ -6660,23 +6476,6 @@ void DPWorld::update_vehicle_visuals(float real_dt) {
 				flash_at = at;
 			}
 		}
-		// Dust ring after a main gun shot: puffs spreading out low around the hull, thinning out.
-		if (vv->ring_t < VEH_RING_LIFE) {
-			const float fr = vv->ring_t / VEH_RING_LIFE;
-			const float e = 1.0f - (1.0f - fr) * (1.0f - fr);
-			const float g = ground(vv->ring_x, vv->ring_y);
-			for (int i = 0; i < VEH_DUST_PUFFS; ++i) {
-				const uint32_t h = static_cast<uint32_t>(veh.id * 131 + i) * 2246822519u;
-				const float a = 2.0f * dp::PI * (i + 0.3f * hash01(h)) / VEH_DUST_PUFFS;
-				const float rr = 2.5f + 4.5f * e * (0.8f + 0.4f * hash01(h + 1u));
-				const Vector3 at(vv->ring_x + std::cos(a) * rr, g + 0.5f + 0.6f * e, vv->ring_y + std::sin(a) * rr);
-				const float sz = 1.6f + 2.4f * e;
-				p = pd + nd++ * veh_dust_mm_.stride();
-				put_basis(p, bill.scaled_local(Vector3(sz, sz, sz)), at);
-				put_color(p, Color(0.45f, 0.41f, 0.33f, 0.55f * (1.0f - fr) * std::min(1.0f, vv->ring_t / 0.05f)));
-			}
-			vv->ring_t += sim_dt;
-		}
 		// Shell / 30 mm impact flash at the last splash point.
 		const float imp_life = k == 3 ? 0.3f : 0.15f;
 		if (alive && veh.impact_t < imp_life && (k == 3 || k == 2)) {
@@ -6689,24 +6488,96 @@ void DPWorld::update_vehicle_visuals(float real_dt) {
 				impact_src = &veh;
 			}
 		}
-		// Headlights: two lamp glows and two soft cones; a spot light for the first VEH_SPOTS.
-		const bool lit = alive && night && veh.lights && !(veh.in_bay && veh.state == dp::VehState::Parked);
+		// Headlights: the lamps glow in the paint shader (custom.x); two soft cones; spot lights
+		// for the lit vehicles nearest the camera (assigned below).
 		if (lit) {
 			const Basis bb = bh * Basis(Vector3(1, 0, 0), -dp::PI * 0.5f - 0.1f);
 			for (int sd = -1; sd <= 1; sd += 2) {
 				const Vector3 lp = th.xform(Vector3(VEH_LAMP[k].x * sd, VEH_LAMP[k].y, VEH_LAMP[k].z));
-				p = pl + nl++ * veh_lamp_mm_.stride();
-				put_basis(p, bh, lp);
 				p = pbm + nbm++ * veh_beam_mm_.stride();
 				put_basis(p, bb, lp + bb.get_column(1) * (BEAM_LEN * 0.5f));
 			}
-			if (nspot < VEH_SPOTS) {
-				SpotLight3D *sl = veh_spot_[nspot++];
-				sl->set_transform(Transform3D(bh * Basis(Vector3(1, 0, 0), -0.14f), th.xform(Vector3(0, VEH_LAMP[k].y + 0.2f, VEH_LAMP[k].z - 0.1f))));
-				if (!sl->is_visible()) {
-					sl->set_visible(true);
+			if (ncand < dp::VEH_MAX + 8) {
+				cands[ncand++] = { (ph - focus).length_squared(),
+					Transform3D(bh * Basis(Vector3(1, 0, 0), -0.14f), th.xform(Vector3(0, VEH_LAMP[k].y + 0.2f, VEH_LAMP[k].z - 0.1f))) };
+			}
+		}
+		// Exhaust, dust, tyre / track prints (pooled fx; game time, so nothing while paused).
+		if (fx_on && alive && !veh.in_bay) {
+			const Vector3 fwd3 = -th.basis.get_column(2).normalized();
+			if (game_.vehicle_engine_on(veh)) {
+				const float load = std::clamp(std::max(vv->accel, 0.0f) / 1.2f + veh.speed / 12.0f * 0.35f, 0.0f, 1.0f);
+				vv->exhaust_acc += sim_dt * (1.5f + 9.0f * load);
+				for (int i = 0; i < 2 && vv->exhaust_acc >= 1.0f; ++i) {
+					vv->exhaust_acc -= 1.0f;
+					fx_.exhaust(th.xform(VEH_EXHAUST[k]), th.basis.xform(VEH_EXHAUST_DIR[k]).normalized() * (1.0f + 2.0f * load) + fwd3 * (0.5f * veh.speed), load);
+				}
+				vv->exhaust_acc = std::min(vv->exhaust_acc, 1.0f);
+			}
+			const int cx = static_cast<int>(vx / dp::CELL), cy = static_cast<int>(vy / dp::CELL);
+			const dp::TerrainMap &tm = game_.terrain;
+			if (tm.in_bounds(cx, cy) && veh.speed > 0.3f) {
+				const dp::Terrain ter = tm.at(cx, cy);
+				const int road = game_.road_at(cy * tm.w + cx);
+				const bool soft_ground = ter != dp::Terrain::Water && road < 2;
+				if (soft_ground) {
+					const bool sand = ter == dp::Terrain::Sand;
+					const float wx = k == 3 ? TRACK_X : ws.x;
+					// Dust behind the rear wheels / tracks: more with speed, less on gravel and at night.
+					if (veh.speed > 1.2f) {
+						const float rate = veh.speed * 1.1f * (night ? 0.45f : 1.0f) * (road == 1 ? 0.6f : 1.0f) * (sand ? 1.3f : 1.0f) * (k == 3 ? 1.4f : 1.0f);
+						vv->dust_acc += sim_dt * rate;
+						for (int i = 0; i < 3 && vv->dust_acc >= 1.0f; ++i) {
+							vv->dust_acc -= 1.0f;
+							const float sd = hash01(static_cast<uint32_t>(vv->dist * 97.0f) + static_cast<uint32_t>(i) * 7u) < 0.5f ? -1.0f : 1.0f;
+							const Vector3 at = th.xform(Vector3(sd * wx, 0.6f, VEH_REAR[k] + 0.3f));
+							const Vector3 side = th.basis.get_column(0).normalized() * sd;
+							const float sz = (0.9f + 0.07f * veh.speed) * (k == 3 ? 1.4f : 1.0f);
+							fx_.dust_trail(at, -fwd3 * (veh.speed * 0.3f) + Vector3(0, 0.8f, 0) + side * 0.6f, sz, 0.3f + 0.25f * std::min(1.0f, veh.speed / 10.0f));
+						}
+						vv->dust_acc = std::min(vv->dust_acc, 1.0f);
+					} else {
+						vv->dust_acc = 0.0f;
+					}
+					// Prints: one segment per side every 2.4 m (a little overlap), laid over the stretch just
+					// driven; the grass along them is pressed flat (DPLook trample map, springs back).
+					vv->mark_d += veh.speed * sim_dt;
+					if (vv->mark_d >= MARK_STEP) {
+						vv->mark_d = std::fmod(vv->mark_d, MARK_STEP);
+						const bool grass = ter == dp::Terrain::Grass || ter == dp::Terrain::Forest;
+						const float strength = sand ? 1.0f : (road == 1 ? 0.6f : (grass ? 0.85f : 0.9f));
+						const float width = k == 3 ? TRACK_W : ws.w * (k == 2 ? 1.1f : 1.0f);
+						for (int sd = -1; sd <= 1; sd += 2) {
+							const Vector3 at = th.xform(Vector3(sd * wx, 0.0f, VEH_REAR[k] + 0.5f * MARK_STEP));
+							fx_.track_mark(at, fwd3, width, MARK_STEP + 0.4f, k == 3 ? DPFx::MARK_TRACK : DPFx::MARK_TYRE, strength);
+							if (road == 0) {
+								const float tr = 0.5f * width + 0.25f;
+								for (int q = -1; q <= 1; ++q) {
+									const Vector3 c = at + fwd3 * (0.8f * static_cast<float>(q));
+									look_.trample(c.x, c.z, tr, k >= 2 ? 1.0f : 0.8f);
+								}
+							}
+						}
+					}
 				}
 			}
+		}
+	}
+	// Spot lights to the lit vehicles nearest the camera focus (count by graphics quality).
+	const int spots = std::min(VEH_SPOTS, VEH_SPOTS_Q[std::clamp(look_.quality(), 0, 3)]);
+	int nspot = 0;
+	for (; nspot < spots && nspot < ncand; ++nspot) {
+		int best = nspot;
+		for (int j = nspot + 1; j < ncand; ++j) {
+			if (cands[j].d2 < cands[best].d2) {
+				best = j;
+			}
+		}
+		std::swap(cands[nspot], cands[best]);
+		SpotLight3D *sl = veh_spot_[nspot];
+		sl->set_transform(cands[nspot].xf);
+		if (!sl->is_visible()) {
+			sl->set_visible(true);
 		}
 	}
 	for (int i = nspot; i < VEH_SPOTS; ++i) {
@@ -6730,12 +6601,8 @@ void DPWorld::update_vehicle_visuals(float real_dt) {
 	veh_crew_mm_.end();
 	veh_flash_mm_.count = nf;
 	veh_flash_mm_.end();
-	veh_lamp_mm_.count = nl;
-	veh_lamp_mm_.end();
 	veh_beam_mm_.count = nbm;
 	veh_beam_mm_.end();
-	veh_dust_mm_.count = nd;
-	veh_dust_mm_.end();
 	veh_impact_mm_.count = ni;
 	veh_impact_mm_.end();
 	// Pooled lights: one for the brightest muzzle flash, one for the newest shell impact.
@@ -7020,6 +6887,535 @@ void DPWorld::update_vehicle_gate_visual(StructVisual &v, const dp::Structure &s
 	const bool moving = t > 0.001f && t < 0.999f;
 	if (v.vg_lamp && v.vg_lamp->is_visible() != moving) {
 		v.vg_lamp->set_visible(moving);
+	}
+}
+
+// ============================================================================ phase 4 helicopters
+// Supply and troop helicopters share one airframe (meshes built once) and update_heli(); the supply
+// helicopter adds its pallet, the troop helicopter the fast-rope ropes and figures.
+
+namespace {
+
+// ---- Helicopters (medium utility transport), skids at y = 0, nose along -Z. Phase 4: lofted
+// fuselage with a framed windscreen, open sliding doors with fast-rope hoist arms, engine cowling
+// with intakes and exhausts, tail boom with fin, stabiliser and tail rotor gearbox, skids with
+// steps; stencilled serial and a small Sodium tip band on the main blades.
+constexpr float HELI_ROTOR_Y = 3.55f;
+constexpr float HELI_ROTOR_R = 4.9f;
+const Vector3 HELI_TAIL_ROTOR(-0.24f, 3.3f, 8.3f);
+const Vector3 HELI_HOIST[2] = { Vector3(1.42f, 2.55f, -0.55f), Vector3(-1.42f, 2.55f, -0.55f) }; // rope anchors (right, left)
+
+// One cross-section of the fuselage: chamfered rectangle at z (half width w, bottom y0, top y1, chamfer c).
+struct LoftRing {
+	float z, w, y0, y1, c;
+};
+
+void ring_points(const LoftRing &r, Vector3 out[8]) {
+	const float ch = r.c * std::min(2.0f * r.w, r.y1 - r.y0) * 0.5f;
+	out[0] = Vector3(-r.w + ch, r.y0, r.z);
+	out[1] = Vector3(r.w - ch, r.y0, r.z);
+	out[2] = Vector3(r.w, r.y0 + ch, r.z);
+	out[3] = Vector3(r.w, r.y1 - ch, r.z);
+	out[4] = Vector3(r.w - ch, r.y1, r.z);
+	out[5] = Vector3(-r.w + ch, r.y1, r.z);
+	out[6] = Vector3(-r.w, r.y1 - ch, r.z);
+	out[7] = Vector3(-r.w, r.y0 + ch, r.z);
+}
+
+// Lofted shell through n rings; colour per (segment, edge): edge 0 belly, 1-2 right, 3-4 top right..
+template <typename ColFn>
+void loft(MeshBuilder &mb, const LoftRing *rings, int n, ColFn col, bool cap_front, bool cap_back) {
+	Vector3 a[8], b[8];
+	for (int i = 0; i + 1 < n; ++i) {
+		ring_points(rings[i], a);
+		ring_points(rings[i + 1], b);
+		const Vector3 centre(0, 0.25f * (rings[i].y0 + rings[i].y1 + rings[i + 1].y0 + rings[i + 1].y1), 0.5f * (rings[i].z + rings[i + 1].z));
+		for (int e = 0; e < 8; ++e) {
+			const int f = (e + 1) % 8;
+			mb.quad(a[e], a[f], b[f], b[e], centre, col(i, e), Vector2());
+		}
+	}
+	for (int end = 0; end < 2; ++end) {
+		if ((end == 0 && !cap_front) || (end == 1 && !cap_back)) {
+			continue;
+		}
+		const LoftRing &r = rings[end == 0 ? 0 : n - 1];
+		ring_points(r, a);
+		const Vector3 c(0, 0.5f * (r.y0 + r.y1), r.z);
+		const Vector3 inside = c + Vector3(0, 0, end == 0 ? 1.0f : -1.0f);
+		for (int e = 0; e < 8; ++e) {
+			mb.tri(c, a[e], a[(e + 1) % 8], inside, col(end == 0 ? 0 : n - 2, e), Vector2());
+		}
+	}
+}
+
+void build_heli_body(MeshBuilder &mb, MeshBuilder &lights, MeshBuilder &cabin) {
+	const Color B = K_HELI, D = K_HELI_DK, BELLY = vary(K_HELI_DK, 3u, 0.03f) * 0.92f;
+	const Vector3 X(1, 0, 0), Y(0, 1, 0), Z(0, 0, 1);
+	// Skids: runners with upturned tips, arched cross tubes, boarding steps.
+	for (int sgn = -1; sgn <= 1; sgn += 2) {
+		const float x = sgn * 1.25f;
+		tube(mb, Vector3(x, 0.06f, 2.1f), Vector3(x, 0.06f, -1.95f), 0.06f, K_DARK);
+		tube(mb, Vector3(x, 0.06f, -1.95f), Vector3(x, 0.32f, -2.45f), 0.06f, K_DARK);
+		for (float z : { -1.05f, 1.15f }) {
+			tube(mb, Vector3(x, 0.06f, z), Vector3(x * 0.78f, 0.88f, z), 0.055f, K_DARK);
+		}
+		abox(mb, Vector3(x - 0.18f, 0.42f, -0.9f), Vector3(x + 0.18f, 0.46f, -0.3f), K_STEEL);
+		tube(mb, Vector3(x * 0.85f, 0.44f, -0.85f), Vector3(x * 0.85f, 0.86f, -0.85f), 0.025f, K_STEEL);
+	}
+	for (float z : { -1.05f, 1.15f }) {
+		tube(mb, Vector3(-0.98f, 0.88f, z), Vector3(0.98f, 0.88f, z), 0.055f, K_DARK);
+	}
+	// Fuselage loft: nose, cabin, tapering rear into the boom.
+	static const LoftRing body[] = {
+		{ -4.2f, 0.22f, 1.08f, 1.42f, 0.6f },
+		{ -3.85f, 0.62f, 0.93f, 1.78f, 0.5f },
+		{ -3.2f, 0.98f, 0.86f, 2.34f, 0.42f },
+		{ -2.4f, 1.13f, 0.85f, 2.74f, 0.32f },
+		{ -1.4f, 1.15f, 0.84f, 2.78f, 0.3f },
+		{ 1.75f, 1.15f, 0.84f, 2.78f, 0.3f },
+		{ 2.6f, 0.92f, 1.22f, 2.78f, 0.34f },
+		{ 3.6f, 0.4f, 2.02f, 2.78f, 0.4f },
+	};
+	loft(mb, body, 8, [&](int seg, int e) -> Color {
+		if (e == 0) {
+			return BELLY;
+		}
+		// Windscreen: the whole upper nose, chin windows low on the sides of the first segments.
+		if (seg <= 2 && e >= 3 && e <= 6) {
+			return (seg == 2 && (e == 4 || e == 5)) ? (e == 4 ? K_GLASS : K_GLASS) : K_GLASS;
+		}
+		if (seg == 1 && (e == 2 || e == 7)) {
+			return K_GLASS;
+		}
+		return seg == 3 ? vary(B, 11u + e, 0.02f) : B;
+	}, true, false);
+	// Windscreen frame: centre post and the roof edge bars.
+	tube(mb, Vector3(0, 1.45f, -3.98f), Vector3(0, 2.36f, -3.18f), 0.035f, D);
+	for (int s = -1; s <= 1; s += 2) {
+		tube(mb, Vector3(s * 0.62f, 1.78f, -3.85f), Vector3(s * 1.0f, 2.36f, -3.2f), 0.03f, D);
+		tube(mb, Vector3(s * 0.99f, 2.34f, -3.2f), Vector3(s * 1.14f, 2.74f, -2.4f), 0.03f, D);
+	}
+	// Tail boom, fin, stabiliser, gearbox, tail skid.
+	static const LoftRing boom[] = {
+		{ 3.6f, 0.4f, 2.02f, 2.78f, 0.4f },
+		{ 6.2f, 0.24f, 2.25f, 2.7f, 0.45f },
+		{ 8.0f, 0.15f, 2.36f, 2.66f, 0.5f },
+		{ 8.45f, 0.1f, 2.42f, 2.62f, 0.5f },
+	};
+	loft(mb, boom, 4, [&](int seg, int e) -> Color { return e == 0 ? BELLY : D; }, false, true);
+	{
+		const Vector3 f[8] = { Vector3(-0.07f, 2.5f, 7.3f), Vector3(0.07f, 2.5f, 7.3f), Vector3(0.07f, 2.5f, 8.35f), Vector3(-0.07f, 2.5f, 8.35f),
+			Vector3(-0.05f, 4.05f, 8.1f), Vector3(0.05f, 4.05f, 8.1f), Vector3(0.05f, 4.05f, 8.65f), Vector3(-0.05f, 4.05f, 8.65f) };
+		mb.hex(f, D, Vector2(), false);
+		const Vector3 st[8] = { Vector3(-1.15f, 2.48f, 6.2f), Vector3(1.15f, 2.48f, 6.2f), Vector3(1.15f, 2.48f, 6.75f), Vector3(-1.15f, 2.48f, 6.75f),
+			Vector3(-1.1f, 2.56f, 6.28f), Vector3(1.1f, 2.56f, 6.28f), Vector3(1.1f, 2.56f, 6.72f), Vector3(-1.1f, 2.56f, 6.72f) };
+		mb.hex(st, D, Vector2(), false);
+		abox(mb, Vector3(-0.16f, 3.12f, 8.15f), Vector3(0.12f, 3.45f, 8.5f), K_DARK); // tail rotor gearbox
+		tube(mb, Vector3(0, 2.45f, 7.7f), Vector3(0, 1.75f, 8.25f), 0.03f, K_DARK); // tail skid
+	}
+	// Engine cowling with intakes and exhausts, oil cooler grille, rotor mast and swashplate.
+	const float ct = 2.78f;
+	mb.block(Vector3(0, ct, 0.3f), Vector2(0.72f, 1.6f), Vector2(0.55f, 1.45f), 0.55f, Vector3(0, 0, 0.05f), D, Vector2());
+	for (int s = -1; s <= 1; s += 2) {
+		abox(mb, Vector3(s * 0.62f - 0.12f, ct + 0.12f, -1.33f), Vector3(s * 0.62f + 0.12f, ct + 0.45f, -1.27f), K_DARK); // intakes
+		tube(mb, Vector3(s * 0.4f, ct + 0.32f, 1.75f), Vector3(s * 0.62f, ct + 0.48f, 2.25f), 0.12f, hex(0x2A2724)); // exhausts
+		cyl(mb, Vector3(s * 0.62f, ct + 0.48f, 2.25f), Vector3(s * 0.66f, ct + 0.5f, 2.33f), 0.1f, 6, hex(0x141210));
+		abox(mb, Vector3(s * 0.73f - 0.01f, ct + 0.12f, 0.2f), Vector3(s * 0.73f + 0.01f, ct + 0.42f, 1.0f), K_DARK); // grille
+	}
+	tube(mb, Vector3(0, ct + 0.55f, 0), Vector3(0, HELI_ROTOR_Y - 0.1f, 0), 0.12f, K_DARK);
+	cyl(mb, Vector3(0, HELI_ROTOR_Y - 0.42f, 0), Vector3(0, HELI_ROTOR_Y - 0.32f, 0), 0.3f, 10, K_STEEL);
+	// Doors: open on both sides (dark cabin), slid back over the rear fuselage; rails; hoist arms.
+	for (int s = -1; s <= 1; s += 2) {
+		const float x = s * 1.155f;
+		panel(mb, Vector3(x, 1.72f, -0.5f), Z * 0.88f, Y * 0.78f, X * static_cast<float>(s), hex(0x121412));
+		abox(mb, Vector3(s > 0 ? x : x - 0.06f, 0.92f, 0.45f), Vector3(s > 0 ? x + 0.06f : x, 2.55f, 1.95f), vary(B, 40u + s, 0.03f));
+		abox(mb, Vector3(s > 0 ? x : x - 0.05f, 2.62f, -1.5f), Vector3(s > 0 ? x + 0.05f : x, 2.68f, 2.0f), K_DARK); // door rail
+		// Window in the slid-back door, cabin windows behind the pilots.
+		panel(mb, Vector3(s > 0 ? x + 0.062f : x - 0.062f, 2.05f, 1.2f), Z * 0.35f, Y * 0.25f, X * static_cast<float>(s), K_GLASS);
+		panel(mb, Vector3(x, 2.05f, -2.0f), Z * 0.28f, Y * 0.3f, X * static_cast<float>(s), K_GLASS);
+		tube(mb, Vector3(s * 1.1f, 2.6f, -0.55f), HELI_HOIST[s > 0 ? 0 : 1], 0.035f, K_STEEL);
+		abox(mb, HELI_HOIST[s > 0 ? 0 : 1] - Vector3(0.05f, 0.08f, 0.05f), HELI_HOIST[s > 0 ? 0 : 1] + Vector3(0.05f, 0.02f, 0.05f), K_DARK);
+		// Serial stencilled on the boom.
+		stencil_c(mb, Vector3(s * 0.33f, 2.45f, 4.6f), Z * -static_cast<float>(s), Y, X * static_cast<float>(s), 0.16f, 4, 811u + s);
+	}
+	// Belly antenna, whip on the boom, pitot on the nose, cabin step light.
+	abox(mb, Vector3(-0.02f, 0.62f, 0.4f), Vector3(0.02f, 0.85f, 0.75f), K_DARK);
+	tube(mb, Vector3(0.0f, 2.7f, 5.2f), Vector3(0.05f, 3.5f, 5.5f), 0.012f, K_DARK);
+	tube(mb, Vector3(0.35f, 1.3f, -4.0f), Vector3(0.4f, 1.3f, -4.55f), 0.015f, K_STEEL);
+	// Lamps: nav red left / green right on the stabiliser tips, white tail light, landing light.
+	abox(lights, Vector3(-1.2f, 2.46f, 6.35f), Vector3(-1.12f, 2.58f, 6.6f), hex(0xFF3B2F));
+	abox(lights, Vector3(1.12f, 2.46f, 6.35f), Vector3(1.2f, 2.58f, 6.6f), hex(0x3AD06A));
+	abox(lights, Vector3(-0.05f, 2.5f, 8.45f), Vector3(0.05f, 2.6f, 8.5f), hex(0xFFF4E0));
+	abox(lights, Vector3(-0.14f, 0.84f, -3.3f), Vector3(0.14f, 0.86f, -3.0f), hex(0xFFF4E0));
+	// Cabin glow at night (dim red tactical lighting) just inside the windows and open doors.
+	for (int s = -1; s <= 1; s += 2) {
+		panel(cabin, Vector3(s * 1.14f, 1.72f, -0.5f), Z * 0.8f, Y * 0.7f, X * static_cast<float>(s), hex(0xFF6040));
+		panel(cabin, Vector3(s * 1.13f, 2.05f, -2.0f), Z * 0.24f, Y * 0.26f, X * static_cast<float>(s), hex(0xFF6040));
+	}
+	panel(cabin, Vector3(0, 2.3f, -3.0f), X * 0.7f, Y * 0.12f, Vector3(0, 0.4f, -1).normalized(), hex(0x7FB0FF)); // instrument glow
+}
+
+// Main rotor: hub with dampers, four slightly drooping blades with lighter tip caps and a small
+// Sodium tip band (the only accent on the airframe).
+void build_heli_rotor(MeshBuilder &mb) {
+	ybox(mb, Vector3(0, -0.12f, 0), Vector2(0.3f, 0.3f), Vector2(0.2f, 0.2f), 0.24f, 0.0f, K_DARK);
+	cyl(mb, Vector3(0, 0.1f, 0), Vector3(0, 0.22f, 0), 0.08f, 6, K_STEEL);
+	for (int i = 0; i < 4; ++i) {
+		const float a = i * dp::PI * 0.5f;
+		const Vector3 d(std::cos(a), 0, std::sin(a)), s(-std::sin(a), 0, std::cos(a));
+		tube(mb, d * 0.15f, d * 0.6f - Vector3(0, 0.02f, 0), 0.06f, K_STEEL); // grip
+		const float c = 0.19f, t = 0.025f;
+		auto seg = [&](float r0, float r1, const Color &col) {
+			const Vector3 p0 = d * r0 + Vector3(0, -0.12f * r0 / HELI_ROTOR_R, 0), p1 = d * r1 + Vector3(0, -0.12f * r1 / HELI_ROTOR_R, 0);
+			const Vector3 k[8] = { p0 - s * c, p1 - s * c, p1 + s * c, p0 + s * c, p0 - s * c + Vector3(0, t * 2, 0), p1 - s * c + Vector3(0, t * 2, 0),
+				p1 + s * c + Vector3(0, t * 2, 0), p0 + s * c + Vector3(0, t * 2, 0) };
+			mb.hex(k, col, Vector2(), false);
+		};
+		seg(0.55f, HELI_ROTOR_R - 0.5f, hex(0x1E201E));
+		seg(HELI_ROTOR_R - 0.5f, HELI_ROTOR_R - 0.3f, K_SODIUM_MARK);
+		seg(HELI_ROTOR_R - 0.3f, HELI_ROTOR_R, hex(0x2C2E2B));
+	}
+}
+
+void build_heli_tail_rotor(MeshBuilder &mb) {
+	cyl(mb, Vector3(-0.08f, 0, 0), Vector3(0.06f, 0, 0), 0.1f, 6, K_DARK);
+	for (int i = 0; i < 2; ++i) {
+		const float s = i ? 1.0f : -1.0f;
+		abox(mb, Vector3(-0.02f, s > 0 ? 0.08f : -0.85f, -0.07f), Vector3(0.02f, s > 0 ? 0.85f : -0.08f, 0.07f), K_DARK, true);
+		abox(mb, Vector3(-0.021f, s > 0 ? 0.68f : -0.78f, -0.071f), Vector3(0.021f, s > 0 ? 0.78f : -0.68f, 0.071f), K_SODIUM_MARK, true);
+	}
+}
+
+// Fast-roping soldier (full figure, arms up on the rope; origin at the hands).
+void build_slider(MeshBuilder &mb) {
+	mb.limb(Vector3(-0.1f, -0.05f, 0.0f), Vector3(-0.17f, -0.55f, 0.05f), 0.045f, 0.055f, K_UNIFORM, Vector2());
+	mb.limb(Vector3(0.1f, -0.05f, 0.0f), Vector3(0.17f, -0.55f, 0.05f), 0.045f, 0.055f, K_UNIFORM, Vector2());
+	mb.block(Vector3(0, -1.2f, 0.12f), Vector2(0.19f, 0.12f), Vector2(0.22f, 0.13f), 0.62f, Vector3(), K_UNIFORM, Vector2(), false);
+	mb.block(Vector3(0, -0.95f, 0.1f), Vector2(0.23f, 0.15f), Vector2(0.24f, 0.15f), 0.36f, Vector3(), K_VEST, Vector2());
+	mb.block(Vector3(0, -0.6f, 0.1f), Vector2(0.09f, 0.1f), Vector2(0.085f, 0.095f), 0.2f, Vector3(), K_SKIN, Vector2(), false);
+	mb.block(Vector3(0, -0.45f, 0.1f), Vector2(0.135f, 0.15f), Vector2(0.09f, 0.1f), 0.14f, Vector3(), K_HELMET, Vector2(), false);
+	mb.limb(Vector3(-0.1f, -1.2f, 0.12f), Vector3(-0.14f, -1.95f, 0.2f), 0.07f, 0.06f, K_UNIFORM, Vector2());
+	mb.limb(Vector3(0.1f, -1.2f, 0.12f), Vector3(0.12f, -1.9f, 0.0f), 0.07f, 0.06f, K_UNIFORM, Vector2());
+	abox(mb, Vector3(-0.2f, -1.35f, 0.22f), Vector3(0.2f, -0.9f, 0.42f), K_OLIVE_DK); // pack
+}
+
+// Rotor blur disc: a faint lit grey circle (the blade tops catch the sky and sun, so it reads over
+// the dark airframe and ground when looking down), blade smears trailing each blade ghost, fine
+// concentric arcs and a darker tip ring. `spin` is a slow visual phase, so it never strobes at any
+// frame rate. Seen edge-on the disc thickens a little (more blade overlap along the view).
+// Drawn after the dust and smoke (render priority above the fx puffs): the wash under a hovering
+// helicopter must not paint over its rotor.
+const char *ROTOR_SHADER = R"(
+shader_type spatial;
+render_mode blend_mix, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
+uniform float spin = 0.0;
+uniform float blades = 4.0;
+uniform float strength = 1.0;
+uniform float hub = 0.12;
+uniform vec4 tint : source_color = vec4(0.4, 0.41, 0.39, 1.0);
+void fragment() {
+	vec2 p = UV * 2.0 - 1.0;
+	float r = length(p);
+	float a = atan(p.y, p.x + 1e-6);
+	float ph = fract(blades * (a - spin) / 6.2832);
+	// Smear behind each blade: a short soft rise at the blade, a long fade behind it (continuous
+	// across the wrap, so no hard radial lines).
+	float smear = exp(-ph * 5.0) * smoothstep(0.0, 0.05, ph) + 0.6 * exp(-(1.0 - ph) * 25.0);
+	float arcs = 0.5 + 0.5 * sin(r * 46.0);
+	float body = smoothstep(hub, hub + 0.08, r) * (1.0 - smoothstep(0.93, 1.0, r));
+	float tip = smoothstep(0.84, 0.93, r) * (1.0 - smoothstep(0.95, 1.0, r));
+	float facing = abs(dot(NORMAL, VIEW));
+	float alpha = strength * (body * (0.12 + 0.3 * smear + 0.02 * arcs) + tip * 0.3);
+	alpha *= mix(1.5, 1.0, facing);
+	ALBEDO = tint.rgb * (0.75 + 0.45 * smear) * (1.0 - 0.75 * tip);
+	ROUGHNESS = 0.5;
+	SPECULAR = 0.45;
+	ALPHA = clamp(alpha, 0.0, 0.85);
+}
+)";
+
+
+} // namespace
+
+void DPWorld::make_heli(HeliVis &h, const char *name) {
+	if (heli_body_mesh_.is_null()) {
+		Ref<ShaderMaterial> paint = shader_mat(String("#define STATIC_MODEL\n") + VEHICLE_SHADER);
+		paint->set_shader_parameter("noise_tex", look_.noise_texture());
+		paint->set_shader_parameter("static_custom", Color(0.0f, 0.0f, 0.0f, 0.35f)); // a little dirt on the skids only
+		MeshBuilder body, lights, cabin, rotor, tail, slider;
+		build_heli_body(body, lights, cabin);
+		build_heli_rotor(rotor);
+		build_heli_tail_rotor(tail);
+		build_slider(slider);
+		heli_body_mesh_ = body.build(paint);
+		m_heli_lights_ = make_mat(Color(1, 1, 1), 0.5f);
+		m_heli_lights_->set_flag(BaseMaterial3D::FLAG_ALBEDO_FROM_VERTEX_COLOR, true);
+		m_heli_lights_->set_shading_mode(BaseMaterial3D::SHADING_MODE_UNSHADED);
+		heli_lights_mesh_ = lights.build(m_heli_lights_);
+		m_heli_cabin_ = make_mat(Color(1, 1, 1), 0.5f);
+		m_heli_cabin_->set_flag(BaseMaterial3D::FLAG_ALBEDO_FROM_VERTEX_COLOR, true);
+		m_heli_cabin_->set_shading_mode(BaseMaterial3D::SHADING_MODE_UNSHADED);
+		m_heli_cabin_->set_albedo(Color(0.8f, 0.8f, 0.8f));
+		heli_cabin_mesh_ = cabin.build(m_heli_cabin_);
+		heli_blades_mesh_ = rotor.build(paint);
+		heli_tail_mesh_ = tail.build(paint);
+		heli_slider_mesh_ = slider.build(m_model_);
+		rotor_shader_.instantiate();
+		rotor_shader_->set_code(ROTOR_SHADER);
+		sn_spin_ = StringName("spin");
+		sn_strength_ = StringName("strength");
+		m_rope_ = make_mat(hex(0x2B2A24), 0.9f);
+	}
+	h = HeliVis();
+	h.root = memnew(Node3D);
+	h.root->set_name(name);
+	content_->add_child(h.root);
+	add_mesh(h.root, heli_body_mesh_, Vector3());
+	add_mesh(h.root, heli_lights_mesh_, Vector3())->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+	h.cabin = add_mesh(h.root, heli_cabin_mesh_, Vector3());
+	h.cabin->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+	h.cabin->set_visible(false);
+	// Red anti-collision beacon on the engine housing (blinks).
+	h.beacon = add_mesh(h.root, box(Vector3(0.16f, 0.12f, 0.16f), m_red_light_), Vector3(0, 3.4f, 1.5f));
+	h.beacon->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+	h.rotor = memnew(Node3D);
+	h.rotor->set_position(Vector3(0, HELI_ROTOR_Y, 0));
+	h.root->add_child(h.rotor);
+	h.blades = add_mesh(h.rotor, heli_blades_mesh_, Vector3());
+	auto make_disc = [&](Ref<ShaderMaterial> &mat, float r, float blades, float hub, bool side) {
+		mat.instantiate();
+		mat->set_shader(rotor_shader_);
+		mat->set_shader_parameter("blades", blades);
+		mat->set_shader_parameter("hub", hub);
+		mat->set_render_priority(7); // after the fx dust (5) and sparks (6)
+		Ref<PlaneMesh> pm;
+		pm.instantiate();
+		pm->set_size(Vector2(2.0f * r, 2.0f * r));
+		if (side) {
+			pm->set_orientation(PlaneMesh::FACE_X);
+		}
+		pm->set_material(mat);
+		return pm;
+	};
+	h.disc = add_mesh(h.root, make_disc(h.disc_mat, HELI_ROTOR_R, 4.0f, 0.1f, false), Vector3(0, HELI_ROTOR_Y - 0.02f, 0));
+	h.disc->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+	// A flat plane has a zero-height box: give it some depth so culling never drops it at a tilt.
+	h.disc->set_custom_aabb(AABB(Vector3(-HELI_ROTOR_R, -0.5f, -HELI_ROTOR_R), Vector3(2.0f * HELI_ROTOR_R, 1.0f, 2.0f * HELI_ROTOR_R)));
+	h.tail_rotor = memnew(Node3D);
+	h.tail_rotor->set_position(HELI_TAIL_ROTOR);
+	h.root->add_child(h.tail_rotor);
+	h.tail_blades = add_mesh(h.tail_rotor, heli_tail_mesh_, Vector3());
+	h.tail_disc = add_mesh(h.root, make_disc(h.tail_disc_mat, 0.86f, 2.0f, 0.14f, true), HELI_TAIL_ROTOR + Vector3(-0.03f, 0, 0));
+	h.tail_disc->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+	// Landing light under the nose (night, low).
+	h.landing = memnew(SpotLight3D);
+	h.landing->set_color(hex(0xFFF1D6));
+	h.landing->set_param(Light3D::PARAM_RANGE, 60.0f);
+	h.landing->set_param(Light3D::PARAM_ENERGY, 3.0f);
+	h.landing->set_param(Light3D::PARAM_SPOT_ANGLE, 30.0f);
+	h.landing->set_param(Light3D::PARAM_SPOT_ATTENUATION, 0.7f);
+	h.landing->set_shadow(false);
+	h.landing->set_transform(Transform3D(Basis(Vector3(1, 0, 0), -0.62f), Vector3(0, 0.8f, -3.15f)));
+	h.landing->set_visible(false);
+	h.root->add_child(h.landing);
+	// Fast-rope ropes and sliding figures (world space).
+	Ref<CylinderMesh> rope = cylinder(0.025f, 0.025f, 1.0f, m_rope_, 5);
+	for (int i = 0; i < 2; ++i) {
+		h.rope[i] = add_mesh(content_, rope, Vector3());
+		h.rope[i]->set_visible(false);
+		h.slider[i] = add_mesh(content_, heli_slider_mesh_, Vector3());
+		h.slider[i]->set_visible(false);
+	}
+	h.root->set_visible(false);
+}
+
+bool DPWorld::update_heli(HeliVis &h, const dp::SupplyFlight &f, int wash_slot, float real_dt, float beacon_phase) {
+	const bool show = f.phase > 0;
+	if (h.root->is_visible() != show) {
+		h.root->set_visible(show);
+	}
+	if (!show) {
+		look_.set_wash(wash_slot, Vector3(), 0.0f, 0.0f);
+		if (h.landing->is_visible()) {
+			h.landing->set_visible(false);
+		}
+		h.has_prev = false;
+		h.rpm = 1.0f;
+		return false;
+	}
+	const float sim = real_dt * static_cast<float>(time_scale_);
+	const float base = ground(f.landing.x, f.landing.y) + (f.on_helipad ? BUNKER_HEIGHT : 0.0f);
+	const Vector3 pos(f.x, base + f.alt, f.y);
+	// Attitude from the flight path: nose down with forward speed and acceleration, a flare when
+	// slowing down over the landing, banking with sideways acceleration; level on the ground.
+	if (h.has_prev && sim > 0.0f) {
+		const Vector3 v = (pos - h.prev) / sim;
+		const Vector3 nv = h.vel.lerp(v, std::min(1.0f, sim * 4.0f));
+		const Vector3 acc = (nv - h.vel) / sim;
+		h.vel = nv;
+		const Vector3 fwd(-std::sin(f.yaw), 0.0f, -std::cos(f.yaw)), right(std::cos(f.yaw), 0.0f, -std::sin(f.yaw));
+		const bool grounded = f.phase == 2 && f.alt < 0.3f;
+		const float tp = grounded ? 0.0f : std::clamp(-(h.vel.dot(fwd) * 0.006f + acc.dot(fwd) * 0.035f), -0.2f, 0.16f);
+		const float tr = grounded ? 0.0f : std::clamp(-acc.dot(right) * 0.05f, -0.22f, 0.22f);
+		h.pitch += (tp - h.pitch) * std::min(1.0f, sim * 2.5f);
+		h.roll += (tr - h.roll) * std::min(1.0f, sim * 2.5f);
+	}
+	h.prev = pos;
+	h.has_prev = true;
+	const Basis bas = Basis(Vector3(0, 1, 0), f.yaw) * Basis(Vector3(1, 0, 0), h.pitch) * Basis(Vector3(0, 0, 1), h.roll);
+	h.root->set_transform(Transform3D(bas, pos));
+	// Rotor speed: full in flight and in a hover, ground idle while unloading, back up before lift-off.
+	const bool idle = f.phase == 2 && !f.crate && f.t > 2.5f && f.t < dp::SUPPLY_LEG_S - 4.0f;
+	h.rpm += ((idle ? 0.3f : 1.0f) - h.rpm) * std::min(1.0f, sim * 0.9f);
+	const float omega = 26.0f * h.rpm; // rad/s at the rotor
+	h.spin = std::fmod(h.spin + sim * omega, 2.0f * dp::PI);
+	h.tail_spin = std::fmod(h.tail_spin + sim * omega * 4.6f, 2.0f * dp::PI);
+	h.ghost = std::fmod(h.ghost + real_dt * 1.3f, 2.0f * dp::PI);
+	// Blades only while the per-frame step is small (no wagon-wheel strobing); a soft disc otherwise.
+	const float step = omega * std::max(sim, 1.0f / 60.0f);
+	const bool blades = h.rpm < 0.55f && step < 0.5f;
+	const bool tail_blades = blades && step * 4.6f < 0.5f;
+	if (blades != h.blades_shown) {
+		h.blades_shown = blades;
+		h.blades->set_visible(blades);
+	}
+	if (tail_blades != h.tail_blades->is_visible()) {
+		h.tail_blades->set_visible(tail_blades);
+	}
+	if (blades) {
+		h.rotor->set_rotation(Vector3(0, h.spin, 0));
+	}
+	if (tail_blades) {
+		h.tail_rotor->set_rotation(Vector3(h.tail_spin, 0, 0));
+	}
+	const float strength = blades ? std::clamp((h.rpm - 0.15f) / 0.4f, 0.0f, 1.0f) * 0.6f : 1.0f;
+	h.disc_mat->set_shader_parameter(sn_spin_, h.ghost);
+	h.tail_disc_mat->set_shader_parameter(sn_spin_, h.ghost * 2.0f);
+	if (std::fabs(strength - h.sent_strength) > 0.01f) {
+		h.sent_strength = strength;
+		h.disc_mat->set_shader_parameter(sn_strength_, strength);
+		h.tail_disc_mat->set_shader_parameter(sn_strength_, tail_blades ? strength : 1.0f);
+	}
+	const bool beacon = std::fmod(anim_time_ + beacon_phase, 1.2f) < 0.15f;
+	if (h.beacon->is_visible() != beacon) {
+		h.beacon->set_visible(beacon);
+	}
+	// Night: dim cabin glow, landing light while low.
+	const bool night = daylight_ < 0.35f;
+	if (night != h.cabin_shown) {
+		h.cabin_shown = night;
+		h.cabin->set_visible(night);
+	}
+	const bool land_light = night && f.alt < 45.0f && f.phase != 3;
+	if (h.landing->is_visible() != land_light) {
+		h.landing->set_visible(land_light);
+	}
+	// Rotor wash: dust rolling out along the ground (pooled fx) and the grass pressed flat.
+	const float wash = std::clamp(1.0f - f.alt / 16.0f, 0.0f, 1.0f) * std::clamp((h.rpm - 0.2f) / 0.6f, 0.0f, 1.0f);
+	const Vector3 c(f.x, base, f.y);
+	if (wash > 0.01f && sim > 0.0f) {
+		fx_.rotor_wash(c, 9.0f, wash, sim, f.on_helipad);
+	}
+	look_.set_wash(wash_slot, c, 11.0f, f.on_helipad ? 0.0f : wash);
+	return true;
+}
+
+void DPWorld::build_supply_heli() {
+	make_heli(supply_vis_, "SupplyHelicopter");
+	// The pallet it sets down (shown on the ground while the helicopter is there).
+	MeshBuilder pallet;
+	build_pallet(pallet);
+	heli_crate_ = add_mesh(content_, pallet.build(m_model_), Vector3());
+	heli_crate_->set_visible(false);
+}
+
+void DPWorld::update_supply_heli(float real_dt) {
+	if (!supply_vis_.root) {
+		return;
+	}
+	const dp::SupplyFlight &f = game_.supply_flight();
+	const bool show = update_heli(supply_vis_, f, 0, real_dt, 0.0f);
+	// Pallet: set down a moment after touchdown (beside the open door, or dropped from the hover
+	// onto the post), then shrinks away into stock over the last seconds on the ground.
+	float crate_k = 0.0f, crate_drop = 0.0f;
+	if (show && f.phase == 2) {
+		const float t = f.t;
+		crate_k = std::clamp((t - 1.5f) / 0.4f, 0.0f, 1.0f) * std::clamp((dp::SUPPLY_LEG_S - 2.0f - t) / 3.0f, 0.0f, 1.0f);
+		crate_drop = f.crate ? std::clamp((t - 1.5f) / 1.2f, 0.0f, 1.0f) : 1.0f;
+	}
+	const bool crate = crate_k > 0.0f;
+	if (heli_crate_->is_visible() != crate) {
+		heli_crate_->set_visible(crate);
+	}
+	if (!crate) {
+		return;
+	}
+	const float gl = ground(f.landing.x, f.landing.y);
+	const float base = gl + (f.on_helipad ? BUNKER_HEIGHT : 0.0f);
+	Vector3 p;
+	if (f.crate) {
+		// Dropped onto the post roof from the hover.
+		const float top = gl + 2.85f, from = base + f.alt - 0.2f;
+		const float u = crate_drop * crate_drop;
+		p = Vector3(f.landing.x, from + (top - from) * u, f.landing.y);
+	} else {
+		// Beside the open door (right side of the airframe).
+		const float side = f.on_helipad ? 2.3f : 3.0f;
+		const float px = f.landing.x + std::cos(f.yaw) * side, pz = f.landing.y - std::sin(f.yaw) * side;
+		p = Vector3(px, f.on_helipad ? base : ground(px, pz), pz);
+	}
+	heli_crate_->set_position(p);
+	heli_crate_->set_rotation(Vector3(0, f.yaw, 0));
+	const float sc = 0.15f + 0.85f * crate_k;
+	heli_crate_->set_scale(Vector3(sc, sc, sc));
+}
+
+void DPWorld::build_troop_heli() {
+	// The squad steps out beside the door (update_soldiers), or fast-ropes down from a hover.
+	make_heli(troop_vis_, "TroopHelicopter");
+}
+
+void DPWorld::update_troop_heli(float real_dt) {
+	HeliVis &h = troop_vis_;
+	if (!h.root) {
+		return;
+	}
+	const dp::SupplyFlight &f = game_.troop_flight();
+	const bool show = update_heli(h, f, 1, real_dt, 0.6f); // beacon out of step with the supply helicopter
+	// Fast-rope (hover drop, no landing zone): ropes fall from the hoists over the last 3.5 s of the
+	// approach, two soldiers slide down before the squad is on the ground, ropes stay a while.
+	const float leg = dp::SUPPLY_LEG_S;
+	const float drop0 = leg - 3.5f;
+	const bool ropes = show && f.crate && ((f.phase == 1 && f.t > drop0) || (f.phase == 2 && f.t < 9.0f));
+	const Transform3D xf = h.root->get_transform();
+	for (int i = 0; i < 2; ++i) {
+		if (h.rope[i]->is_visible() != ropes) {
+			h.rope[i]->set_visible(ropes);
+		}
+		bool slide = false;
+		if (ropes) {
+			const Vector3 top = xf.xform(HELI_HOIST[i]);
+			const float g = ground(top.x, top.z);
+			const float full = std::max(0.5f, top.y - g);
+			const float u = f.phase == 1 ? std::clamp((f.t - drop0) / 0.6f, 0.05f, 1.0f) : 1.0f;
+			const float len = full * u;
+			h.rope[i]->set_transform(Transform3D(Basis().scaled(Vector3(1.0f, len, 1.0f)), top - Vector3(0, len * 0.5f, 0)));
+			if (f.phase == 1) {
+				const float st = drop0 + 0.9f + static_cast<float>(i) * 0.8f;
+				const float v = (f.t - st) / 1.4f;
+				if (v > 0.0f && v < 1.0f) {
+					slide = true;
+					const float hands = top.y - 0.25f - (v * v) * std::max(0.0f, full - 2.2f);
+					const float side = i == 0 ? 1.0f : -1.0f;
+					const Vector3 out = xf.basis.get_column(0).normalized() * (0.12f * side);
+					h.slider[i]->set_transform(Transform3D(Basis(Vector3(0, 1, 0), f.yaw + side * dp::PI * 0.5f), Vector3(top.x, hands, top.z) + out));
+				}
+			}
+		}
+		if (h.slider[i]->is_visible() != slide) {
+			h.slider[i]->set_visible(slide);
+		}
 	}
 }
 
