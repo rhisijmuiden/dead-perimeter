@@ -372,7 +372,9 @@ float Game::fuel_cap() const {
 }
 
 void Game::clamp_to_caps() {
-	materials = std::min(materials, materials_cap());
+	if (!unlimited_points_) {
+		materials = std::min(materials, materials_cap());
+	}
 	ammo = std::min(ammo, ammo_cap());
 	fuel = std::min(fuel, fuel_cap());
 	food = std::min(food, food_cap());

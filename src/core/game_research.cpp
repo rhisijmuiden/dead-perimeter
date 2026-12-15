@@ -137,6 +137,7 @@ void Game::set_unlimited_points(bool on) {
 	unlimited_points_ = on;
 	if (on) {
 		rp = cp = UNLIMITED_POINTS;
+		materials = UNLIMITED_MATERIALS;
 	}
 }
 

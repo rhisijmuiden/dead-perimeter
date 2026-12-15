@@ -1698,7 +1698,8 @@ func _refresh_points(s: Dictionary) -> void:
 
 func _refresh_top_bar() -> void:
 	var s := state
-	_set_res(_res.materials, Settings.fmt_int(int(s.get("materials", 0))), "", false)
+	var mat_txt := "∞" if bool(s.get("unlimited_points", false)) else Settings.fmt_int(int(s.get("materials", 0)))
+	_set_res(_res.materials, mat_txt, "", false)
 	var fuel: float = s.get("fuel", 0.0)
 	_set_res(_res.fuel, Settings.fmt_int(roundi(fuel)), " " + tr("UNIT_LITRE"), fuel < LOW_FUEL)
 	var ammo: int = s.get("ammo", 0)

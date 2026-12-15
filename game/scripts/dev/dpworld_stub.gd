@@ -2487,6 +2487,7 @@ func set_unlimited_points(enabled: bool) -> void:
 	if enabled:
 		_rp = 99999.0
 		_cpts = 99999.0
+		_materials = 99999
 
 
 func _seen_count() -> int:
