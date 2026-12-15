@@ -1,6 +1,7 @@
 // DPWorld rendering: terrain, trees, houses, walls, structures, zombies, tracers, lighting.
 // Primitive meshes + StandardMaterial3D only (no external assets).
 #include "dp_world.h"
+#include "dp_people.h"
 
 #include <godot_cpp/classes/array_mesh.hpp>
 #include <godot_cpp/classes/box_mesh.hpp>
@@ -202,113 +203,7 @@ Ref<ImageTexture> make_puff_texture() {
 
 // ---- shaders (spatial; all work in Forward+ and Compatibility)
 
-// Walker: UV.x = body part (0 trunk/head, 1 left leg, 2 right leg, 3 left arm, 4 right arm),
-// UV.y = 1 on skin. INSTANCE_CUSTOM = (walk phase rad, attacking 0/1, seed 0..1, jog 0..1).
-// Legs swing about the hip, arms hang forward and bob (flail when attacking), the body rolls
-// onto the stance leg and bobs; a per-walker lopsided tilt breaks up the crowd.
-const char *WALKER_SHADER = R"(
-shader_type spatial;
-render_mode cull_back, specular_schlick_ggx;
-uniform float night = 0.0;
-uniform vec3 night_tint : source_color = vec3(0.56, 0.63, 0.72);
-// 1 = survivor: straight back, arms hanging and swinging, no lopsided shamble, living skin.
-uniform float upright = 0.0;
-varying vec3 v_col;
-
-mat3 rot_x(float a) { float c = cos(a), s = sin(a); return mat3(vec3(1.0, 0.0, 0.0), vec3(0.0, c, s), vec3(0.0, -s, c)); }
-mat3 rot_z(float a) { float c = cos(a), s = sin(a); return mat3(vec3(c, s, 0.0), vec3(-s, c, 0.0), vec3(0.0, 0.0, 1.0)); }
-
-void vertex() {
-	float phase = INSTANCE_CUSTOM.x;
-	float attack = INSTANCE_CUSTOM.y;
-	float seed = INSTANCE_CUSTOM.z;
-	float jog = INSTANCE_CUSTOM.w;
-	// Gunner (survivor at an MG): custom.y = -grip height, custom.w = grip distance ahead; the
-	// arms reach the spade grips with bent elbows (two-bone IK below) and the back leans in.
-	float gun = upright * step(attack, -0.25);
-	vec2 grip = vec2(-attack, jog);
-	attack = max(attack, 0.0);
-	jog *= 1.0 - gun;
-	float part = UV.x;
-	vec3 v = VERTEX;
-	vec3 n = NORMAL;
-	float st = sin(phase);
-	if (part > 0.5 && part < 2.5) {
-		float side = part < 1.5 ? 1.0 : -1.0;
-		mat3 r = rot_x(side * st * mix(0.32, 0.62, jog));
-		vec3 hip = vec3(0.0, 0.9, 0.0);
-		v = hip + r * (v - hip);
-		n = r * n;
-	} else if (part > 2.5) {
-		float side = part < 3.5 ? 1.0 : -1.0;
-		float a = 0.10 * sin(phase + side * 1.4 + seed * 6.28) - side * st * 0.12 * jog
-			+ attack * 0.55 * sin(TIME * 8.0 + side * 1.9 + seed * 9.0);
-		a = mix(a, -1.3 + 0.35 * side * st, upright); // arms down, swinging with the stride
-		mat3 r = rot_x(a);
-		vec3 sh = vec3(0.0, 1.42, -0.06);
-		v = sh + r * (v - sh);
-		n = r * n;
-	}
-	// Whole body: lean in when attacking, roll onto the stance leg, lopsided tilt, bob.
-	float above = clamp((v.y - 0.85) / 0.9, 0.0, 1.0);
-	mat3 body = rot_z((st * 0.07 + (seed - 0.5) * 0.16) * above * (1.0 - upright)) * rot_x(-attack * 0.22 * above + upright * 0.28 * above - gun * 0.16 * above);
-	if (part < 2.5 && part > 0.5) {
-		body = rot_z(st * 0.03);
-	}
-	v = body * v;
-	n = body * n;
-	if (gun > 0.5 && part > 2.5) {
-		// Upper arm S0-E0 and forearm + hand E0-F0 of the rest mesh (make_walker_mesh), re-aimed
-		// from the leaning shoulder S through the elbow E to the grip.
-		float sx = part < 3.5 ? -0.25 : 0.25;
-		vec3 S0 = vec3(sx, 1.42, -0.08);
-		vec3 H0 = vec3(sx * 0.85, 1.28, -0.66);
-		vec3 E0 = (S0 + H0) * 0.5;
-		vec3 F0 = H0 + normalize(H0 - S0) * 0.13;
-		float l1 = length(E0 - S0);
-		float l2 = length(F0 - E0);
-		vec3 S = rot_x((0.28 - 0.16) * clamp((1.42 - 0.85) / 0.9, 0.0, 1.0)) * S0;
-		vec3 T = vec3(sx * 0.3, grip.x, -grip.y);
-		float dist = clamp(length(T - S), 0.1, l1 + l2 - 0.002);
-		vec3 dn = normalize(T - S);
-		float ea = (l1 * l1 - l2 * l2 + dist * dist) / (2.0 * dist);
-		float eh = sqrt(max(l1 * l1 - ea * ea, 0.0));
-		vec3 pole = vec3(sign(sx) * 0.35, -0.2, 1.0); // elbows back and a little out
-		pole = normalize(pole - dn * dot(pole, dn));
-		vec3 elb = S + dn * ea + pole * eh;
-		vec3 F = S + dn * dist;
-		bool fore = fract(part) > 0.1;
-		vec3 a0 = fore ? E0 : S0;
-		vec3 b0 = fore ? F0 : E0;
-		vec3 a1 = fore ? elb : S;
-		vec3 b1 = fore ? F : elb;
-		vec3 A = normalize(b0 - a0);
-		vec3 B = normalize(b1 - a1);
-		vec3 kx = cross(A, B);
-		float cs = dot(A, B);
-		vec3 r = VERTEX - a0;
-		float al = dot(r, A);
-		vec3 pp = r - A * al;
-		v = a1 + pp * cs + cross(kx, pp) + kx * dot(kx, pp) / (1.0 + cs) + B * al * (length(b1 - a1) / length(b0 - a0));
-		n = NORMAL * cs + cross(kx, NORMAL) + kx * dot(kx, NORMAL) / (1.0 + cs);
-	}
-	v.y += abs(cos(phase)) * mix(0.035, 0.07, jog) - 0.03;
-	VERTEX = v;
-	NORMAL = n;
-	// COLOR = vertex tint (trousers darker) * instance colour (clothes); skin gets its own pallor.
-	vec3 skin = mix(vec3(0.42, 0.46, 0.36), vec3(0.58, 0.57, 0.52), fract(seed * 7.13));
-	skin = mix(skin, mix(vec3(0.45, 0.32, 0.24), vec3(0.86, 0.68, 0.55), fract(seed * 7.13)), upright);
-	v_col = mix(COLOR.rgb, skin, UV.y);
-}
-
-void fragment() {
-	ALBEDO = v_col;
-	ROUGHNESS = 0.85;
-	RIM = 0.6;
-	RIM_TINT = 0.3;
-	EMISSION = night_tint * night * (0.10 + 0.06 * UV.y) * (1.0 - 0.6 * upright);
-}
-)";
+// Walker / survivor / body / soldier shaders and meshes: dp_people.cpp.
 
 const char *FLASH_SHADER = R"(
 shader_type spatial;
@@ -346,15 +241,35 @@ void fragment() { ALBEDO = col.rgb * energy * (0.08 + 0.92 * along * along); }
 )";
 
 // Cone along local +Y (CylinderMesh: narrow end at the lamp, rotated so +Y points down the beam).
+// r0 / r1 = the cone's radius at the lamp / far end (mesh units).
 const char *BEAM_SHADER = R"(
 shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled;
 uniform vec4 col : source_color = vec4(1.0, 0.706, 0.353, 1.0);
 uniform float energy = 0.55;
 uniform float height = 28.0;
+uniform float r0 = 0.16;
+uniform float r1 = 4.94;
 uniform sampler2D depth_tex : hint_depth_texture, filter_nearest;
 varying float along;
-void vertex() { along = clamp(VERTEX.y / height + 0.5, 0.0, 1.0); } // 0 at the lamp (bottom), 1 at the far end
+varying vec3 lamp_v;
+varying vec3 axis_v;
+varying float scale_v;
+varying float cam_out_v;
+void vertex() {
+	along = clamp(VERTEX.y / height + 0.5, 0.0, 1.0); // 0 at the lamp (bottom), 1 at the far end
+	lamp_v = (MODELVIEW_MATRIX * vec4(0.0, -0.5 * height, 0.0, 1.0)).xyz;
+	axis_v = (MODELVIEW_MATRIX * vec4(0.0, 0.5 * height, 0.0, 1.0)).xyz - lamp_v;
+	scale_v = length(MODELVIEW_MATRIX[0].xyz);
+	// Camera inside (or right at the skin of) the cone: every back face then faces the eye and the
+	// whole screen filled with an orange haze. Fade the shaft out there (per draw, not per pixel).
+	float L = length(axis_v);
+	vec3 ax = axis_v / max(L, 1e-4);
+	float tc = dot(-lamp_v, ax);
+	float rc = (r0 + (r1 - r0) * clamp(tc / max(L, 1e-4), 0.0, 1.0)) * scale_v;
+	float dc = length(-lamp_v - ax * tc) / max(rc, 1e-3);
+	cam_out_v = 1.0 - 0.9 * (1.0 - smoothstep(0.9, 1.6, dc)) * step(-1.0, tc) * step(tc, L + 2.0);
+}
 void fragment() {
 	float edge = pow(abs(dot(normalize(NORMAL), normalize(VIEW))), 1.6);
 	// max(): pow() of a negative base is NaN, which bloom smears into a white arc at the cone end.
@@ -367,15 +282,27 @@ void fragment() {
 	vec3 ndc = vec3(SCREEN_UV * 2.0 - 1.0, d);
 #endif
 	vec4 vpos = INV_PROJECTION_MATRIX * vec4(ndc, 1.0);
-	float soft = clamp((VERTEX.z - vpos.z / vpos.w) / 2.0, 0.0, 1.0);
-	ALBEDO = col.rgb * energy * edge * fall * soft;
+	vec3 scene = vpos.xyz / vpos.w;
+	float soft = clamp((VERTEX.z - scene.z) / 2.0, 0.0, 1.0);
+	// The scene point behind this pixel inside the cone (a walker, the ground in the light pool)
+	// is lit by the searchlight itself: drop the additive haze over it so it keeps its colour and
+	// contrast instead of washing out; the shaft still shows over everything outside the cone.
+	float L = length(axis_v);
+	vec3 ax = axis_v / max(L, 1e-4);
+	vec3 rel = scene - lamp_v;
+	float t = dot(rel, ax);
+	float rad = (r0 + (r1 - r0) * clamp(t / max(L, 1e-4), 0.0, 1.0)) * scale_v;
+	float inside = (1.0 - smoothstep(0.75, 1.05, length(rel - ax * t) / max(rad, 1e-3))) * step(0.0, t);
+	// Close to the eye the shaft is a full-screen sheet: fade it over the first metres.
+	float near = smoothstep(1.5, 9.0, -VERTEX.z);
+	ALBEDO = col.rgb * energy * edge * fall * soft * (1.0 - 0.95 * inside) * near * cam_out_v;
 }
 )";
 
-Ref<ShaderMaterial> shader_mat(const char *code) {
+Ref<ShaderMaterial> shader_mat(const String &code) {
 	Ref<Shader> sh;
 	sh.instantiate();
-	sh->set_code(String(code));
+	sh->set_code(code);
 	Ref<ShaderMaterial> m;
 	m.instantiate();
 	m->set_shader(sh);
@@ -463,34 +390,6 @@ struct MeshBuilder {
 		return m;
 	}
 };
-
-// Low-poly walker, ~1.78 m, feet at y = 0, facing -Z, hunched with arms reaching forward.
-Ref<ArrayMesh> make_walker_mesh(const Ref<Material> &mat) {
-	MeshBuilder mb;
-	const Color shirt(1, 1, 1), pants(0.62f, 0.62f, 0.66f), skin(1, 1, 1);
-	const Vector2 TRUNK(0, 0), SKIN(0, 1);
-	for (int side = 0; side < 2; ++side) {
-		const float sx = side == 0 ? -0.11f : 0.11f;
-		const Vector2 part(side == 0 ? 1.0f : 2.0f, 0.0f);
-		mb.block(Vector3(sx, 0.06f, 0.02f), Vector2(0.065f, 0.075f), Vector2(0.09f, 0.10f), 0.86f, Vector3(sx * 0.1f, 0, -0.02f), pants, part); // leg
-		mb.block(Vector3(sx, 0.0f, -0.05f), Vector2(0.06f, 0.13f), Vector2(0.06f, 0.11f), 0.08f, Vector3(), pants * 0.6f, part); // boot
-	}
-	mb.block(Vector3(0, 0.84f, 0.0f), Vector2(0.18f, 0.11f), Vector2(0.19f, 0.12f), 0.2f, Vector3(0, 0, -0.01f), pants, TRUNK); // hips
-	mb.block(Vector3(0, 1.02f, -0.01f), Vector2(0.18f, 0.11f), Vector2(0.23f, 0.13f), 0.48f, Vector3(0, 0, -0.12f), shirt, TRUNK); // hunched torso
-	mb.block(Vector3(0, 1.5f, -0.2f), Vector2(0.095f, 0.11f), Vector2(0.085f, 0.1f), 0.24f, Vector3(0.02f, 0, -0.03f), skin, SKIN, false); // head, thrust forward
-	for (int side = 0; side < 2; ++side) {
-		const float sx = side == 0 ? -0.25f : 0.25f;
-		const Vector2 part(side == 0 ? 3.0f : 4.0f, 0.0f);
-		const Vector3 sh(sx, 1.42f, -0.08f);
-		const Vector3 hand(sx * 0.85f, 1.28f, -0.66f);
-		const Vector3 elbow = (sh + hand) * 0.5f;
-		const Vector2 fore(part.x + 0.2f, 0.0f); // forearm + hand: UV.x = 3.2 / 4.2 (walker shader)
-		mb.limb(sh, elbow, 0.06f, 0.0525f, shirt, part); // arm reaching forward, in two pieces so
-		mb.limb(elbow, hand, 0.0525f, 0.045f, shirt, fore); // a gunner's elbows can bend
-		mb.limb(hand, hand + (hand - sh).normalized() * 0.13f, 0.045f, 0.035f, skin, Vector2(fore.x, 1.0f)); // hand
-	}
-	return mb.build(mat);
-}
 
 // Muzzle flash: two crossed streak quads along -Z plus one star quad facing forward.
 // COLOR.r = 1 marks the star (the shader draws the shape). Origin at the muzzle.
@@ -689,6 +588,9 @@ void DPWorld::build_materials() {
 	m_beam_ = shader_mat(BEAM_SHADER);
 	m_beam_->set_shader_parameter("col", C_SODIUM);
 	m_beam_->set_shader_parameter("energy", 0.55f);
+	m_beam_->set_shader_parameter("height", BEAM_LENGTH);
+	m_beam_->set_shader_parameter("r0", 0.16f);
+	m_beam_->set_shader_parameter("r1", BEAM_LENGTH * std::tan(BEAM_HALF_ANGLE * dp::DEG));
 	m_smoke_ = make_mat(Color(1, 1, 1, 1), 1.0f);
 	m_smoke_->set_transparency(BaseMaterial3D::TRANSPARENCY_ALPHA);
 	m_smoke_->set_texture(BaseMaterial3D::TEXTURE_ALBEDO, make_puff_texture());
@@ -706,11 +608,15 @@ void DPWorld::build_materials() {
 	m_smoke_->set_flag(BaseMaterial3D::FLAG_BILLBOARD_KEEP_SCALE, true);
 	// Walkers: humanoid mesh animated in the vertex shader (walk phase per instance), clothes from
 	// the instance colour, a faint cold self-light and rim at night for readable silhouettes.
-	m_zombie_ = shader_mat(WALKER_SHADER);
+	m_zombie_ = shader_mat(people::walker_shader_code());
 	m_zombie_->set_shader_parameter("night", 0.0f);
 	m_zombie_->set_shader_parameter("night_tint", hex(0x8FA0B8));
+	// Far LOD walkers: same look without the per-pixel noise (grime / blood / tear masks).
+	m_zombie_far_ = shader_mat(people::walker_shader_code(true));
+	m_zombie_far_->set_shader_parameter("night", 0.0f);
+	m_zombie_far_->set_shader_parameter("night_tint", hex(0x8FA0B8));
 	// Survivors: same humanoid mesh and shader, upright pose and living skin.
-	m_survivor_ = shader_mat(WALKER_SHADER);
+	m_survivor_ = shader_mat(people::walker_shader_code());
 	m_survivor_->set_shader_parameter("night", 0.0f);
 	m_survivor_->set_shader_parameter("night_tint", hex(0xFFD9A0));
 	m_survivor_->set_shader_parameter("upright", 1.0f);
@@ -788,7 +694,8 @@ void DPWorld::build_static_world() {
 	tracers_mm_.init(content_, box(Vector3(0.09f, 0.09f, 1.0f), m_tracer_), false, false);
 
 	if (walker_mesh_.is_null()) {
-		walker_mesh_ = make_walker_mesh(m_zombie_);
+		walker_mesh_ = people::make_walker_mesh(m_zombie_);
+		walker_far_mesh_ = people::make_walker_mesh(m_zombie_, 1);
 		flash_mesh_ = make_flash_mesh(m_flash_);
 		beam_mesh_ = cylinder(BEAM_LENGTH * std::tan(BEAM_HALF_ANGLE * dp::DEG), 0.16f, BEAM_LENGTH, m_beam_, 16);
 		beam_mesh_->set_cap_top(false);
@@ -797,6 +704,8 @@ void DPWorld::build_static_world() {
 	// No shadows from walkers: 2,000 of them doubled the primitive count for little visual gain
 	// under a high camera; the night key light is too soft to sell them anyway.
 	zombies_.init(content_, walker_mesh_, true, false, 2048, true, true); // GDD target: 2,000 visible
+	zombies_far_.init(content_, walker_far_mesh_, true, false, 2048, true, true);
+	zombies_far_.inst->set_material_override(m_zombie_far_);
 	survivors_mm_.init(content_, walker_mesh_, true, true, 64, true, true);
 	survivors_mm_.inst->set_material_override(m_survivor_);
 	walk_prev_.clear();
@@ -2150,16 +2059,28 @@ void DPWorld::update_structures(float real_dt) {
 }
 
 void DPWorld::update_zombies(float real_dt) {
-	static const uint32_t CLOTHES[6] = { 0x4E4A3E, 0x3C4148, 0x5A4636, 0x46503C, 0x5E5A52, 0x3A3030 };
 	const dp::Horde &h = game_.horde;
 	const float sim_dt = real_dt * static_cast<float>(time_scale_);
 	if (walk_prev_.size() < h.capacity()) {
 		walk_prev_.resize(h.capacity(), 0.0f);
 		walk_rate_.resize(h.capacity(), 0.0f);
 	}
-	float *p = zombies_.begin(h.alive_count);
+	// Near walkers get the full mesh, far ones (camera distance > WALKER_LOD_DIST) the cheap one:
+	// at that range a walker is ~30 px tall and the two read the same (the far one also gets the
+	// cheap shader without per-pixel noise: m_zombie_far_).
+	constexpr float WALKER_LOD_DIST = 42.0f;
+	Vector3 eye;
+	bool have_eye = false; // no camera (headless tools): everything gets the full mesh
+	if (is_inside_tree() && get_viewport()) {
+		if (const Camera3D *cam = get_viewport()->get_camera_3d()) {
+			eye = cam->get_global_position();
+			have_eye = true;
+		}
+	}
+	float *pn = zombies_.begin(h.alive_count);
+	float *pf = zombies_far_.begin(h.alive_count);
 	const int st = zombies_.stride();
-	int k = 0;
+	int k = 0, kn = 0, kf = 0;
 	for (size_t i = 0; i < h.capacity() && k < h.alive_count; ++i) {
 		if (!h.alive[i]) {
 			continue;
@@ -2178,26 +2099,26 @@ void DPWorld::update_zombies(float real_dt) {
 		}
 		const float jog = std::clamp((walk_rate_[i] - 3.0f) / 2.3f, 0.0f, 1.0f);
 		const Vector3 o(h.x[i], ground(h.x[i], h.y[i]), h.y[i]);
-		float *q = p + k * st;
+		const bool full = !have_eye || (o - eye).length_squared() < WALKER_LOD_DIST * WALKER_LOD_DIST;
+		float *q = full ? pn + (kn++) * st : pf + (kf++) * st;
 		put_yaw(q, h.heading[i], Vector3(1, 1, 1), o);
 		const uint32_t look = h.look[i];
-		const float shade = 0.75f + 0.45f * hash01(look);
-		const Color c = hex(CLOTHES[look % 6]);
-		put_color(q, Color(c.r * shade, c.g * shade, c.b * shade, 1.0f));
+		put_color(q, people::walker_outfit(look)); // top colour + trousers code (dp_people.h)
 		q[16] = h.anim[i];
 		q[17] = h.attacking[i] ? 1.0f : 0.0f;
 		q[18] = hash01(look * 2246822519u + 7u);
 		q[19] = jog;
 		++k;
 	}
-	zombies_.count = k;
+	zombies_.count = kn;
 	zombies_.end();
+	zombies_far_.count = kf;
+	zombies_far_.end();
 }
 
 void DPWorld::update_survivors(float real_dt) {
 	(void)real_dt;
-	// Work clothes; gunners in olive. Survivors at home at night are not drawn.
-	static const uint32_t CLOTHES[5] = { 0x3E5C7A, 0x8A6A3A, 0x6E7276, 0xB0562E, 0x4F5E3A };
+	// Civilian clothes; gunners in olive (people::survivor_outfit). Survivors at home at night are not drawn.
 	const std::vector<dp::Survivor> &svs = game_.survivors;
 	float *p = survivors_mm_.begin(static_cast<int>(svs.size()));
 	const int st = survivors_mm_.stride();
@@ -2234,9 +2155,7 @@ void DPWorld::update_survivors(float real_dt) {
 		float *q = p + k * st;
 		put_yaw(q, heading, Vector3(0.95f, 0.95f, 0.95f), Vector3(x, ground(x, y) + lift, y));
 		const uint32_t look = static_cast<uint32_t>(sv.portrait);
-		const Color c = gunner ? hex(0x4A5A30) : hex(CLOTHES[look % 5]);
-		const float shade = 0.85f + 0.3f * hash01(look * 3u + 1u);
-		put_color(q, Color(c.r * shade, c.g * shade, c.b * shade, 1.0f));
+		put_color(q, people::survivor_outfit(look, gunner));
 		q[16] = phase;
 		q[17] = pose_a;
 		q[18] = hash01(look * 2246822519u + 7u);
@@ -2328,6 +2247,12 @@ void DPWorld::update_lighting() {
 	if (m_zombie_.is_valid()) {
 		m_zombie_->set_shader_parameter("night", 1.0f - f);
 	}
+	if (m_zombie_far_.is_valid()) {
+		m_zombie_far_->set_shader_parameter("night", 1.0f - f);
+	}
+	if (m_blood_.is_valid()) {
+		m_blood_->set_shader_parameter("night", 1.0f - f);
+	}
 	if (m_survivor_.is_valid()) {
 		m_survivor_->set_shader_parameter("night", 1.0f - f);
 	}
@@ -2356,86 +2281,18 @@ void DPWorld::update_lighting() {
 
 namespace {
 
-// Lying walker: the walker mesh posed flat in the vertex shader. Same colour data as the walker
-// (instance colour = clothes, skin from the seed), so a body matches the walker it was.
-// INSTANCE_CUSTOM = (pose 0..1, sink 0..1, seed 0..1, unused): only 0..1 values (half floats
-// in the Compatibility renderer). The pose hash spreads arms and legs and turns the head.
-const char *BODY_SHADER = R"(
-shader_type spatial;
-render_mode cull_back, specular_schlick_ggx;
-uniform float night = 0.0;
-uniform vec3 night_tint : source_color = vec3(0.56, 0.63, 0.72);
-varying vec3 v_col;
+// Lying walker: the walker mesh posed flat by people::body_shader_code() (dp_people.cpp), same
+// outfit data as the walker it was.
 
-mat3 rot_x(float a) { float c = cos(a), s = sin(a); return mat3(vec3(1.0, 0.0, 0.0), vec3(0.0, c, s), vec3(0.0, -s, c)); }
-mat3 rot_y(float a) { float c = cos(a), s = sin(a); return mat3(vec3(c, 0.0, -s), vec3(0.0, 1.0, 0.0), vec3(s, 0.0, c)); }
-mat3 rot_z(float a) { float c = cos(a), s = sin(a); return mat3(vec3(c, s, 0.0), vec3(-s, c, 0.0), vec3(0.0, 0.0, 1.0)); }
-
-void vertex() {
-	float pose = INSTANCE_CUSTOM.x;
-	float sink = INSTANCE_CUSTOM.y;
-	float seed = INSTANCE_CUSTOM.z;
-	float h1 = fract(pose * 7.31 + 0.13), h2 = fract(pose * 13.7 + 0.71);
-	float h3 = fract(pose * 29.3 + 0.37), h4 = fract(pose * 51.9 + 0.53);
-	float part = UV.x;
-	vec3 v = VERTEX;
-	vec3 n = NORMAL;
-	if (part > 0.5 && part < 2.5) {
-		// Legs splayed sideways about the hip, a little scissored.
-		float side = part < 1.5 ? -1.0 : 1.0;
-		mat3 r = rot_z(side * mix(0.04, 0.42, side < 0.0 ? h1 : h2)) * rot_x(side * (h3 - 0.5) * 0.18);
-		vec3 hip = vec3(side * 0.11, 0.9, 0.0);
-		v = hip + r * (v - hip);
-		n = r * n;
-	} else if (part > 2.5) {
-		// Arms flat in the body plane: first down along the side, then swung out (0.15 .. 2.9 rad,
-		// i.e. from along the body to above the head).
-		float side = part < 3.5 ? -1.0 : 1.0;
-		float t = side < 0.0 ? h2 : h4;
-		mat3 r = rot_z(side * mix(0.15, 2.9, t)) * rot_x(-1.33);
-		vec3 sh = vec3(side * 0.25, 1.42, -0.08);
-		v = sh + r * (v - sh);
-		n = r * n;
-	} else if (UV.y > 0.5) {
-		// Head turned to one side.
-		mat3 r = rot_y((h1 - 0.5) * 2.4);
-		vec3 nk = vec3(0.0, 1.5, -0.2);
-		v = nk + r * (v - nk);
-		n = r * n;
-	}
-	if (part < 0.5 || part > 2.5) {
-		// Straighten the walker's hunch so the upper body lies flat.
-		mat3 r = rot_x(0.30 + (h3 - 0.5) * 0.25);
-		vec3 hp = vec3(0.0, 0.95, 0.0);
-		v = hp + r * (v - hp);
-		n = r * n;
-	}
-	VERTEX = v;
-	NORMAL = n;
-	vec3 skin = mix(vec3(0.42, 0.46, 0.36), vec3(0.58, 0.57, 0.52), fract(seed * 7.13));
-	vec3 col = mix(COLOR.rgb, skin, UV.y);
-	// Some shirts soaked dark at the chest; everything darkens as it sinks.
-	float stain = step(0.5, h4) * step(part, 0.5) * (1.0 - UV.y) * step(1.08, VERTEX.y + 0.0) * 0.55;
-	col = mix(col, vec3(0.22, 0.05, 0.04), stain);
-	v_col = col * (0.82 - 0.3 * sink);
-}
-
-void fragment() {
-	ALBEDO = v_col;
-	ROUGHNESS = 0.9;
-	RIM = 0.4;
-	RIM_TINT = 0.3;
-	EMISSION = night_tint * night * 0.07;
-}
-)";
-
-// Blood decal: a procedural splat on a flat quad (irregular lobed edge, a few droplets), wet red
-// drying to brown as it fades. COLOR = (shape seed, unused, unused, life 1..0). The quad follows
-// the terrain normal (update_bodies) and is pulled a little towards the camera in clip space,
-// so it never z-fights with the ground on slopes.
+// Blood pool: a procedural splat on a flat quad: irregular noise-edged pool with a few drops and
+// smears, a dark glossy wet centre, a soaked-earth fringe, drying to brown and matte as it fades;
+// darker at night. COLOR = (shape seed, unused, unused, life 1..0). The quad follows the terrain
+// normal (update_bodies) and is pulled a little towards the camera in clip space, so it never
+// z-fights with the ground on slopes.
 const char *BLOOD_SHADER = R"(
 shader_type spatial;
 render_mode blend_mix, depth_draw_never, cull_disabled, specular_schlick_ggx;
+uniform float night = 0.0;
 varying float v_seed;
 varying float v_life;
 
@@ -2447,26 +2304,66 @@ void vertex() {
 	POSITION = PROJECTION_MATRIX * vp;
 }
 
+float bh(vec2 i) { return fract(sin(dot(i, vec2(127.1, 311.7))) * 43758.5453); }
+float bn(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(bh(i), bh(i + vec2(1.0, 0.0)), f.x), mix(bh(i + vec2(0.0, 1.0)), bh(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+
 void fragment() {
 	vec2 p = UV * 2.0 - 1.0;
-	float r = length(p);
-	float a = atan(p.y, p.x);
 	float s = v_seed * 40.0;
-	float edge = 0.6 + 0.11 * sin(a * 3.0 + s) + 0.07 * sin(a * 5.0 + s * 1.7) + 0.05 * sin(a * 9.0 + s * 2.3);
-	float m = 1.0 - smoothstep(edge - 0.05, edge, r);
-	for (int i = 0; i < 4; i++) {
-		float fi = float(i);
-		vec2 c = vec2(cos(s + fi * 2.1), sin(s * 1.3 + fi * 2.1)) * (0.7 + 0.2 * fract(s * 0.37 + fi * 0.61));
-		float rr = 0.05 + 0.07 * fract(s * 0.71 + fi * 0.29);
-		m = max(m, 1.0 - smoothstep(rr - 0.03, rr, length(p - c)));
-	}
+	vec2 o = vec2(s * 1.7, s * 2.3);
+	// Slightly stretched along a random direction (the body fell that way).
+	float a = s * 0.37;
+	vec2 q = mat2(vec2(cos(a), sin(a)), vec2(-sin(a), cos(a))) * p;
+	q.x *= 0.8 + 0.25 * fract(s * 0.13);
+	// Two noise octaves (blood pools overlap a lot in a pile: keep the per-pixel cost low).
+	float nl = bn(q * 2.4 + o);
+	float nh = bn(q * 7.5 + o * 1.3);
+	float shape = 0.82 - length(q) * 1.25 + (nl - 0.5) * 0.95 + (nh - 0.5) * 0.35;
+	float pool = smoothstep(0.0, 0.09, shape);
+	// Drops and short smears around the pool.
+	pool = max(pool, smoothstep(0.8, 0.86, nh) * smoothstep(1.0, 0.55, length(q)));
+	float soak = smoothstep(-0.22, 0.04, shape); // dark wet earth just outside the blood
+	float core = smoothstep(0.08, 0.45, shape);
 	float age = 1.0 - v_life;
-	float core = 1.0 - smoothstep(0.0, edge, r);
-	vec3 wet = vec3(0.26, 0.025, 0.02);
-	vec3 dry = vec3(0.13, 0.045, 0.03);
-	ALBEDO = mix(mix(wet, dry, clamp(age * 1.8, 0.0, 1.0)), vec3(0.09, 0.01, 0.01), core * 0.6);
-	ROUGHNESS = mix(0.3, 0.95, clamp(age * 2.5, 0.0, 1.0));
-	ALPHA = m * min(1.0, v_life * 1.4) * 0.92;
+	float dry = clamp(age * 1.7, 0.0, 1.0);
+	vec3 wet = vec3(0.06, 0.008, 0.005);
+	vec3 deep = vec3(0.024, 0.004, 0.003);
+	vec3 brown = vec3(0.022, 0.01, 0.007); // dried: darker, browner
+	vec3 c = mix(wet, deep, core * 0.75);
+	c = mix(c, brown, dry * (1.0 - 0.3 * core));
+	c *= 0.75 + 0.5 * nh;
+	vec3 earth = vec3(0.03, 0.022, 0.016);
+	ALBEDO = mix(earth, c, pool) * mix(1.0, 0.55, night);
+#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
+	ALBEDO *= 1.8; // darker lighting there (see the walker shader)
+#endif
+	// Wet: a liquid surface. The camera rarely sees the key light's mirror angle on a flat quad and
+	// the plain-colour background gives no reflection to see, so it read matte: a meniscus bulge
+	// at the rim (gradient of the low octave) and a slight ripple tilt the normal so highlights
+	// catch, plus a mirror-smooth clear coat. Drying turns it matte and flat.
+	float wetk = pool * (1.0 - dry) * (0.5 + 0.5 * core);
+	vec2 e = vec2(0.03, 0.0);
+	float gx = bn((q + e.xy) * 2.4 + o) - nl;
+	float gy = bn((q + e.yx) * 2.4 + o) - nl;
+	vec2 grad = vec2(gx, gy) / e.x * 0.95 * 0.08 - q * 0.15;
+	vec2 tilt = (grad * (1.0 - core) * 1.0 + (vec2(nh, nl) - 0.5) * 0.2) * pool * (1.0 - 0.8 * dry);
+	NORMAL_MAP = normalize(vec3(-tilt, 1.0)) * 0.5 + 0.5;
+	ROUGHNESS = mix(0.9, mix(0.06, 0.75, dry), pool);
+	SPECULAR = mix(0.5, 0.75, wetk);
+	CLEARCOAT = wetk;
+	CLEARCOAT_ROUGHNESS = 0.04;
+	// A faint sheen of the sky at the glancing side of the pool (wet shine without a reflection probe).
+	float fres = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 4.0);
+	EMISSION = vec3(0.30, 0.33, 0.38) * wetk * (0.02 + 0.25 * fres) * mix(1.0, 0.15, night);
+	// Round window: the noisy pool and its soaked fringe reached the quad's border and showed it
+	// as a straight-edged translucent square under the horde.
+	float win = 1.0 - smoothstep(0.78, 0.98, length(p));
+	ALPHA = max(pool * 0.96, soak * 0.5) * min(1.0, v_life * 1.4) * win;
 }
 )";
 
@@ -2480,13 +2377,6 @@ void put_basis(float *p, const Basis &b, const Vector3 &o) {
 	}
 }
 
-// Walker clothes colour from its look seed (same as update_zombies, so a body matches its walker).
-Color walker_clothes(uint32_t look) {
-	static const uint32_t CLOTHES[6] = { 0x4E4A3E, 0x3C4148, 0x5A4636, 0x46503C, 0x5E5A52, 0x3A3030 };
-	const float shade = 0.75f + 0.45f * hash01(look);
-	const Color c = hex(CLOTHES[look % 6]);
-	return Color(c.r * shade, c.g * shade, c.b * shade, 1.0f);
-}
 
 constexpr float BUNKER_HEIGHT = 4.0f; // helipad surface above the bunker's ground (core: "~4 m")
 constexpr float BUNKER_HALF = 3.45f; // concrete block half size (berm runs out to the footprint edge)
@@ -3569,7 +3459,7 @@ void DPWorld::update_supply_heli(float real_dt) {
 
 void DPWorld::build_bodies() {
 	if (m_body_.is_null()) {
-		m_body_ = shader_mat(BODY_SHADER);
+		m_body_ = shader_mat(people::body_shader_code());
 		m_body_->set_shader_parameter("night", 0.0f);
 		m_body_->set_shader_parameter("night_tint", hex(0x8FA0B8));
 		m_blood_ = shader_mat(BLOOD_SHADER);
@@ -3611,8 +3501,8 @@ void DPWorld::update_bodies() {
 		return f;
 	};
 	// Body cache slot: [0..3] key (x, y, yaw, look bits), [4..15] transform at sink 0,
-	// [16..18] terrain normal, [19] pose hash.
-	constexpr int BC = 20;
+	// [16..18] terrain normal, [19] pose hash, [20] face down (1) / up (0).
+	constexpr int BC = 21;
 	const std::vector<dp::Body> &bodies = game_.bodies();
 	if (body_cache_.size() < bodies.size() * BC) {
 		body_cache_.resize(bodies.size() * BC, std::nanf(""));
@@ -3649,6 +3539,7 @@ void DPWorld::update_bodies() {
 			c[17] = n.y;
 			c[18] = n.z;
 			c[19] = hash01(h + 3u);
+			c[20] = down ? 1.0f : 0.0f;
 		}
 		float *q = p + k * st;
 		std::memcpy(q, c + 4, 12 * sizeof(float));
@@ -3658,11 +3549,11 @@ void DPWorld::update_bodies() {
 			q[7] -= c[17] * 0.55f * sink;
 			q[11] -= c[18] * 0.55f * sink;
 		}
-		put_color(q, walker_clothes(b.look));
+		put_color(q, people::walker_outfit(b.look));
 		q[16] = c[19];
 		q[17] = sink;
 		q[18] = hash01(b.look * 2246822519u + 7u);
-		q[19] = 0.0f;
+		q[19] = c[20];
 		++k;
 	}
 	bodies_mm_.count = k;
@@ -3709,78 +3600,19 @@ void DPWorld::update_bodies() {
 
 namespace {
 
-const Color C_OLIVE_SOLDIER = hex(0x48542E);
-const Color C_SNIPER = hex(0x5E5B3C);
+const Color C_OLIVE_SOLDIER = hex(0x4A4F33); // house olive
+const Color C_SNIPER = hex(0x4E5434); // ghillie / sniper base (greener than the rifle squads)
 const Color C_AMBER = hex(0xFFA51F);
 const Color C_CIWS_WHITE = hex(0xC8CBC6);
 const Color C_CIWS_GREY = hex(0x8E938F);
 
-// Soldier: arms + rifle (UV.x = 3) are one rigid piece turned about the shoulder line
-// (SOLDIER_PIVOT): carried low on patrol, shouldered and pitched at the target when aiming.
-// UV.x: 0 body, 1 left leg, 2 right leg, 3 arms + rifle. UV.y: 0 cloth (vertex tint * instance
-// colour), 1 skin, 2 gun metal, 3 boots / gloves.
-// INSTANCE_CUSTOM = (walk phase rad 0..2pi, aiming 0/1, seed 0..1, aim pitch rad).
-const char *SOLDIER_SHADER = R"(
-shader_type spatial;
-render_mode cull_back, specular_schlick_ggx;
-uniform float night = 0.0;
-uniform vec3 night_tint : source_color = vec3(1.0, 0.85, 0.63);
-uniform float ready = -0.4;
-varying vec3 v_col;
-varying float v_mat;
-
-mat3 rot_x(float a) { float c = cos(a), s = sin(a); return mat3(vec3(1.0, 0.0, 0.0), vec3(0.0, c, s), vec3(0.0, -s, c)); }
-mat3 rot_z(float a) { float c = cos(a), s = sin(a); return mat3(vec3(c, s, 0.0), vec3(-s, c, 0.0), vec3(0.0, 0.0, 1.0)); }
-
-void vertex() {
-	float phase = INSTANCE_CUSTOM.x;
-	float aim = INSTANCE_CUSTOM.y;
-	float seed = INSTANCE_CUSTOM.z;
-	float pitch = INSTANCE_CUSTOM.w;
-	float part = UV.x;
-	vec3 v = VERTEX;
-	vec3 n = NORMAL;
-	float st = sin(phase);
-	if (part > 0.5 && part < 2.5) {
-		float side = part < 1.5 ? 1.0 : -1.0;
-		mat3 r = rot_x(side * st * 0.42);
-		vec3 hip = vec3(0.0, 0.9, 0.0);
-		v = hip + r * (v - hip);
-		n = r * n;
-	} else if (part > 2.5) {
-		mat3 r = rot_x(mix(ready + 0.04 * st, pitch, aim));
-		vec3 sh = vec3(0.0, 1.42, -0.02);
-		v = sh + r * (v - sh);
-		n = r * n;
-	}
-	if (part < 0.5 || part > 2.5) {
-		mat3 b = rot_z(st * 0.035 * (1.0 - aim));
-		v = b * v;
-		n = b * n;
-	}
-	v.y += (abs(cos(phase)) - 1.0) * 0.04;
-	VERTEX = v;
-	NORMAL = n;
-	vec3 skin = mix(vec3(0.45, 0.32, 0.24), vec3(0.86, 0.68, 0.55), fract(seed * 7.13));
-	v_col = UV.y < 0.5 ? COLOR.rgb : (UV.y < 1.5 ? skin : (UV.y < 2.5 ? vec3(0.085, 0.09, 0.085) : vec3(0.05, 0.048, 0.044)));
-	v_mat = UV.y;
-}
-
-void fragment() {
-	ALBEDO = v_col;
-	ROUGHNESS = v_mat > 1.5 && v_mat < 2.5 ? 0.45 : 0.85;
-	METALLIC = v_mat > 1.5 && v_mat < 2.5 ? 0.5 : 0.0;
-	RIM = 0.55;
-	RIM_TINT = 0.3;
-	EMISSION = night_tint * night * 0.05 * step(v_mat, 1.5);
-}
-)";
-
+// Soldier model and pose shader: dp_people.cpp (arms + rifle pitch about the shoulder line).
 constexpr float SOLDIER_SCALE = 0.97f;
 constexpr float SOLDIER_PIVOT_Y = 1.42f, SOLDIER_PIVOT_Z = -0.02f; // shoulder line (shader `sh`)
 constexpr float SOLDIER_READY = -0.4f; // rifle pitch on patrol (shader `ready`)
-const Vector3 RIFLE_MUZZLE(0.13f, 1.45f, -0.88f);
-const Vector3 SNIPER_MUZZLE(0.13f, 1.45f, -1.2f);
+constexpr float SOLDIER_PARAPET_INSET = 0.36f; // closest a soldier steps to the wall line for a steep shot
+const Vector3 &RIFLE_MUZZLE = people::RIFLE_MUZZLE;
+const Vector3 &SNIPER_MUZZLE = people::SNIPER_MUZZLE;
 constexpr float CIWS_TIP = 1.6f; // barrel tip ahead of the elevation pivot (tracers start there)
 
 // How far inside the wall's centre line soldiers stand on the walkway (walkway_height() in
@@ -3798,82 +3630,26 @@ float walkway_inset(int tier) {
 	}
 }
 
-// Low-poly soldier, ~1.78 m, feet at y = 0, facing -Z, rifle shouldered (the shader lowers it).
-Ref<ArrayMesh> make_soldier_mesh(const Ref<Material> &mat, bool sniper) {
-	MeshBuilder mb;
-	const Color cloth(1, 1, 1), pants(0.86f, 0.86f, 0.86f), vest(0.7f, 0.7f, 0.68f), helmet(0.92f, 0.94f, 0.9f);
-	const Vector2 BODY(0, 0), SKIN(0, 1), DARK_B(0, 3), ARM(3, 0), METAL(3, 2), GLOVE(3, 3);
-	// Axis-aligned box from min to max corner.
-	auto bx = [&](const Vector3 &lo, const Vector3 &hi, const Color &c, const Vector2 &u) {
-		const Vector3 h = (hi - lo) * 0.5f;
-		mb.block(Vector3((lo.x + hi.x) * 0.5f, lo.y, (lo.z + hi.z) * 0.5f), Vector2(h.x, h.z), Vector2(h.x, h.z), hi.y - lo.y, Vector3(), c, u, false);
-	};
-	for (int side = 0; side < 2; ++side) {
-		const float sx = side == 0 ? -0.105f : 0.105f;
-		const Vector2 part(side == 0 ? 1.0f : 2.0f, 0.0f);
-		mb.block(Vector3(sx, 0.1f, 0.01f), Vector2(0.07f, 0.08f), Vector2(0.085f, 0.095f), 0.8f, Vector3(sx * 0.08f, 0, 0), pants, part); // leg
-		bx(Vector3(sx - 0.065f, 0.0f, -0.16f), Vector3(sx + 0.065f, 0.13f, 0.09f), cloth, Vector2(part.x, 3.0f)); // boot
-	}
-	mb.block(Vector3(0, 0.84f, 0.0f), Vector2(0.17f, 0.105f), Vector2(0.18f, 0.11f), 0.2f, Vector3(), pants, BODY); // hips
-	bx(Vector3(-0.185f, 0.9f, -0.12f), Vector3(0.185f, 0.96f, 0.12f), cloth, DARK_B); // belt
-	mb.block(Vector3(0, 1.0f, 0.0f), Vector2(0.17f, 0.1f), Vector2(0.21f, 0.12f), 0.46f, Vector3(0, 0, -0.01f), cloth, BODY); // torso
-	mb.block(Vector3(0, 1.04f, -0.005f), Vector2(0.19f, 0.128f), Vector2(0.205f, 0.135f), 0.36f, Vector3(0, 0, -0.01f), vest, BODY); // plate carrier
-	for (int k = 0; k < 3; ++k) { // magazine pouches on the front
-		const float x = -0.11f + 0.11f * static_cast<float>(k);
-		bx(Vector3(x - 0.045f, 1.07f, -0.175f), Vector3(x + 0.045f, 1.2f, -0.12f), vest * 0.85f, BODY);
-	}
-	bx(Vector3(-0.055f, 1.45f, -0.08f), Vector3(0.055f, 1.52f, 0.03f), cloth, SKIN); // neck
-	mb.block(Vector3(0, 1.5f, -0.03f), Vector2(0.088f, 0.1f), Vector2(0.083f, 0.095f), 0.21f, Vector3(), cloth, SKIN, false); // head
-	if (sniper) {
-		// Boonie hat: crown and a wide soft brim.
-		bx(Vector3(-0.19f, 1.66f, -0.22f), Vector3(0.19f, 1.685f, 0.16f), helmet, BODY);
-		mb.block(Vector3(0, 1.665f, -0.03f), Vector2(0.1f, 0.11f), Vector2(0.088f, 0.098f), 0.11f, Vector3(), helmet, BODY);
-		bx(Vector3(-0.15f, 1.03f, 0.12f), Vector3(0.15f, 1.3f, 0.2f), vest * 0.9f, BODY); // small pack
-	} else {
-		// Helmet: shell over the ears with a lip, and a backpack.
-		mb.block(Vector3(0, 1.6f, -0.03f), Vector2(0.125f, 0.135f), Vector2(0.095f, 0.105f), 0.15f, Vector3(), helmet, BODY, false);
-		bx(Vector3(-0.135f, 1.6f, -0.18f), Vector3(0.135f, 1.63f, 0.12f), helmet * 0.9f, BODY);
-		mb.block(Vector3(0, 1.0f, 0.15f), Vector2(0.14f, 0.07f), Vector2(0.13f, 0.065f), 0.36f, Vector3(), vest * 0.9f, BODY);
-	}
-	// Arms: right hand on the pistol grip, left hand under the handguard.
-	const float grip_z = sniper ? -0.3f : -0.235f, fore_z = sniper ? -0.64f : -0.56f;
-	const Vector3 rs(0.21f, 1.42f, -0.02f), re(0.25f, 1.2f, sniper ? -0.14f : -0.1f), rh(0.13f, 1.37f, grip_z);
-	const Vector3 ls(-0.21f, 1.42f, -0.02f), le(-0.13f, 1.22f, sniper ? -0.4f : -0.36f), lh(0.12f, 1.395f, fore_z);
-	mb.limb(rs, re, 0.055f, 0.05f, cloth, ARM);
-	mb.limb(re, rh, 0.05f, 0.042f, cloth, ARM);
-	mb.limb(ls, le, 0.055f, 0.05f, cloth, ARM);
-	mb.limb(le, lh, 0.05f, 0.042f, cloth, ARM);
-	bx(rh - Vector3(0.04f, 0.045f, 0.045f), rh + Vector3(0.04f, 0.03f, 0.045f), cloth, GLOVE);
-	bx(lh - Vector3(0.04f, 0.04f, 0.05f), lh + Vector3(0.04f, 0.025f, 0.05f), cloth, GLOVE);
-	// Rifle along -Z at x = 0.13, bore axis 1.45 m.
-	const Color g(1, 1, 1);
-	if (sniper) {
-		bx(Vector3(0.105f, 1.38f, -0.2f), Vector3(0.155f, 1.47f, 0.03f), g, METAL); // stock
-		bx(Vector3(0.1f, 1.42f, -0.52f), Vector3(0.16f, 1.49f, -0.2f), g, METAL); // receiver
-		bx(Vector3(0.112f, 1.505f, -0.5f), Vector3(0.148f, 1.55f, -0.2f), g, METAL); // scope
-		bx(Vector3(0.12f, 1.49f, -0.42f), Vector3(0.14f, 1.505f, -0.28f), g, METAL);
-		bx(Vector3(0.115f, 1.33f, -0.33f), Vector3(0.145f, 1.42f, -0.27f), g, METAL); // grip
-		bx(Vector3(0.115f, 1.36f, -0.44f), Vector3(0.145f, 1.42f, -0.38f), g, METAL); // magazine
-		bx(Vector3(0.107f, 1.425f, -0.82f), Vector3(0.153f, 1.47f, -0.52f), g, METAL); // fore-end
-		bx(Vector3(0.123f, 1.443f, -1.15f), Vector3(0.137f, 1.457f, -0.82f), g, METAL); // barrel
-		bx(Vector3(0.116f, 1.436f, -1.2f), Vector3(0.144f, 1.464f, -1.14f), g, METAL); // muzzle brake
-	} else {
-		bx(Vector3(0.105f, 1.39f, -0.17f), Vector3(0.155f, 1.47f, 0.03f), g, METAL); // stock
-		bx(Vector3(0.1f, 1.42f, -0.45f), Vector3(0.16f, 1.49f, -0.17f), g, METAL); // receiver
-		bx(Vector3(0.115f, 1.49f, -0.36f), Vector3(0.145f, 1.525f, -0.24f), g, METAL); // optic
-		bx(Vector3(0.115f, 1.34f, -0.265f), Vector3(0.145f, 1.42f, -0.205f), g, METAL); // grip
-		bx(Vector3(0.11f, 1.3f, -0.38f), Vector3(0.15f, 1.42f, -0.31f), g, METAL); // magazine
-		bx(Vector3(0.105f, 1.425f, -0.7f), Vector3(0.155f, 1.475f, -0.45f), g, METAL); // handguard
-		bx(Vector3(0.122f, 1.442f, -0.88f), Vector3(0.138f, 1.458f, -0.7f), g, METAL); // barrel
-	}
-	return mb.build(mat);
-}
-
 // Pitches a point of the rifle piece about the shoulder line (as the soldier shader does).
 Vector3 soldier_pose(const Vector3 &p, float a) {
 	const float c = std::cos(a), s = std::sin(a);
 	const float ry = p.y - SOLDIER_PIVOT_Y, rz = p.z - SOLDIER_PIVOT_Z;
 	return Vector3(p.x, SOLDIER_PIVOT_Y + c * ry - s * rz, SOLDIER_PIVOT_Z + s * ry + c * rz);
+}
+
+// Aiming pose of a point of the rifle (UV.y = 1): raised by AIM_LIFT, pitched by `a` about the
+// raised shoulder pivot, the upper body leaned forward by `lean` about the hips (soldier shader).
+Vector3 soldier_aim_pose(const Vector3 &p, float a, float lean) {
+	const Vector3 L = people::AIM_LIFT;
+	const Vector3 P = people::SHOULDER_PIVOT + L;
+	const Vector3 q = p + L;
+	const float c = std::cos(a), s = std::sin(a);
+	const float ry = q.y - P.y, rz = q.z - P.z;
+	Vector3 r(q.x, P.y + c * ry - s * rz, P.z + s * ry + c * rz);
+	const Vector3 H = people::HIP_PIVOT;
+	const float cl = std::cos(-lean), sl = std::sin(-lean);
+	const float hy = r.y - H.y, hz = r.z - H.z;
+	return Vector3(r.x, H.y + cl * hy - sl * hz, H.z + sl * hy + cl * hz);
 }
 
 // Local (put_yaw frame, unscaled) -> world offset.
@@ -3895,12 +3671,12 @@ float DPWorld::soldier_muzzle_height(int tier, bool on_mg) const {
 
 void DPWorld::build_soldiers() {
 	if (m_soldier_.is_null()) {
-		m_soldier_ = shader_mat(SOLDIER_SHADER);
+		m_soldier_ = shader_mat(people::soldier_shader_code());
 		m_soldier_->set_shader_parameter("night", 0.0f);
 		m_soldier_->set_shader_parameter("ready", SOLDIER_READY);
 	}
-	soldiers_mm_.init(content_, make_soldier_mesh(m_soldier_, false), true, true, 64, true, true);
-	snipers_mm_.init(content_, make_soldier_mesh(m_soldier_, true), true, true, 16, true, true);
+	soldiers_mm_.init(content_, people::make_soldier_mesh(m_soldier_, false), true, true, 64, true, true);
+	snipers_mm_.init(content_, people::make_soldier_mesh(m_soldier_, true), true, true, 16, true, true);
 	soldier_flash_mm_.init(content_, flash_mesh_, false, false, 16, true, false);
 	soldier_muzzles_.clear();
 }
@@ -3921,6 +3697,20 @@ void DPWorld::update_soldiers(float real_dt) {
 	const int st = soldiers_mm_.stride();
 	int kr = 0, ks = 0, kf = 0;
 	soldier_muzzles_.clear();
+	// Rifle shots fired since the last frame (not yet moved onto a muzzle): core origin = the
+	// soldier's position, end = the target's chest (or where a miss ends).
+	struct NewShot {
+		int squad;
+		float x, y, yaw;
+		bool hit;
+		Vector3 end;
+	};
+	std::vector<NewShot> new_shots;
+	for (const Tracer &t : tracers_) {
+		if (!t.snapped && t.streak == 2.5f) {
+			new_shots.push_back({ t.squad, t.origin.x, t.origin.z, t.shot_yaw, t.hit, t.origin + t.dir * t.length });
+		}
+	}
 	const dp::CellPos cpc = game_.command_post_cell();
 	const dp::Structure *cps = game_.structure_at(cpc);
 	const dp::Vec2 cp = cps ? cps->center() : dp::cell_center(cpc.x, cpc.y);
@@ -3977,6 +3767,8 @@ void DPWorld::update_soldiers(float real_dt) {
 				up = up * up * (3.0f - 2.0f * up);
 			}
 			float x = so.x, y = so.y, feet = ground(so.x, so.y);
+			Vector2 inward(0, 0);
+			float room = 0.0f; // how far the soldier may step towards the parapet for a steep shot
 			if (cell >= 0) {
 				const int cx = cell % mw, cy = cell / mw;
 				const dp::Structure *ws = game_.structure_at({ cx, cy });
@@ -3993,39 +3785,103 @@ void DPWorld::update_soldiers(float real_dt) {
 				const dp::Vec2 c = dp::cell_center(cx, cy);
 				const float deck = ground(c.x, c.y) + (on_mg ? mg_deck_height(true, tier) : walkway_height(tier));
 				feet = ground(x, y) + (deck - ground(x, y)) * up;
+				if (!on_mg && up >= 1.0f) {
+					inward = nn;
+					room = std::max(0.0f, inset - SOLDIER_PARAPET_INSET);
+				}
 			}
-			const bool aiming = so.state == 2;
+			bool aiming = so.state == 2;
+			const uint32_t key = static_cast<uint32_t>(q.id) * 64u + static_cast<uint32_t>(i);
+			// What the rifle points at: the target's chest; from the frame a shot is fired until its
+			// flash ends, the point that shot went to (a kill clears the core target at once). The
+			// shot is matched by squad, position and the core aim yaw, so two soldiers sharing a cell
+			// never take each other's shot, and a hold is only used while it is fresh.
+			bool have = false;
+			Vector3 aim_pt;
+			auto chest = [&](int ti, Vector3 &out) {
+				if (ti < 0 || static_cast<size_t>(ti) >= game_.horde.capacity() || !game_.horde.alive[static_cast<size_t>(ti)]) {
+					return false;
+				}
+				const size_t t = static_cast<size_t>(ti);
+				out = Vector3(game_.horde.x[t], ground(game_.horde.x[t], game_.horde.y[t]) + 1.1f, game_.horde.y[t]);
+				return true;
+			};
+			if (aiming) {
+				have = chest(so.target, aim_pt);
+			}
+			if (so.flash > 0.0f) {
+				for (const NewShot &ns : new_shots) {
+					if (ns.squad == q.id && (ns.x - so.x) * (ns.x - so.x) + (ns.y - so.y) * (ns.y - so.y) < 0.01f && std::fabs(ns.yaw - so.aim_yaw) < 1e-3f) {
+						Vector3 tp;
+						soldier_aim_[key] = { ns.hit || !chest(so.target, tp) ? ns.end : tp, anim_time_ };
+						break;
+					}
+				}
+				const auto it = soldier_aim_.find(key);
+				if (it != soldier_aim_.end() && anim_time_ - it->second.t < 0.3f) {
+					aim_pt = it->second.target;
+					have = true;
+				}
+			}
+			aiming = aiming && have;
+			float yaw = so.heading;
+			float a = SOLDIER_READY, lean = 0.0f;
+			Vector3 muzzle_p, barrel(0, 0, -1);
+			if (aiming) {
+				// Face the target from the drawn position, step up to the parapet and lean over it
+				// for a steep shot, then pitch the rifle so the bore line (muzzle -> target) passes
+				// through the aim point: the gun fires where the barrel points.
+				float dx = aim_pt.x - x, dz = aim_pt.z - y;
+				float dist = std::sqrt(dx * dx + dz * dz);
+				const float dh = (aim_pt.y - feet) / SOLDIER_SCALE;
+				const float th0 = std::atan2(dh - (SOLDIER_PIVOT_Y + people::AIM_LIFT.y), std::max(dist, 0.3f) / SOLDIER_SCALE);
+				const float steep = std::clamp((-th0 - 0.55f) / 0.6f, 0.0f, 1.0f);
+				if (room > 0.0f && dist > 1e-3f && -(dx * inward.x + dz * inward.y) > 0.5f * dist) {
+					const float stp = room * steep;
+					x -= inward.x * stp;
+					y -= inward.y * stp;
+					dx = aim_pt.x - x;
+					dz = aim_pt.z - y;
+					dist = std::sqrt(dx * dx + dz * dz);
+				}
+				lean = 0.6f * steep;
+				const float Dl = std::max(dist, 0.3f) / SOLDIER_SCALE;
+				const float xb = muzzle_l.x + people::AIM_LIFT.x; // the bore is right of the body axis
+				yaw = dp::yaw_of(dx, dz) + std::atan2(xb, std::sqrt(std::max(Dl * Dl - xb * xb, 0.01f)));
+				a = th0 + lean;
+				for (int it = 0; it < 3; ++it) {
+					const Vector3 m = soldier_aim_pose(muzzle_l, a, lean);
+					const float th = std::atan2(dh - m.y, std::max(Dl + m.z, 0.15f));
+					// Down to ~80 degrees below the horizon at most, and within the arms' reach.
+					a = std::clamp(th + lean, std::max(-1.3f, lean - 1.4f), 0.45f);
+				}
+				muzzle_p = soldier_aim_pose(muzzle_l, a, lean);
+				barrel = Vector3(0.0f, std::sin(a - lean), -std::cos(a - lean));
+			} else {
+				muzzle_p = soldier_pose(muzzle_l, a);
+				barrel = Vector3(0.0f, std::sin(a), -std::cos(a));
+			}
 			const bool standing = aiming || so.state == 3 || so.state == 4 || (so.state == 1 && so.pause > 0.0f);
-			// Aim pitch: from the shoulder line to the target's chest.
-			float pitch = 0.0f;
-			if (aiming && so.target >= 0 && static_cast<size_t>(so.target) < game_.horde.capacity()) {
-				const size_t t = static_cast<size_t>(so.target);
-				const float dx = game_.horde.x[t] - x, dy = game_.horde.y[t] - y;
-				const float dist = std::sqrt(dx * dx + dy * dy);
-				const float dh = ground(game_.horde.x[t], game_.horde.y[t]) + 1.1f - (feet + SOLDIER_PIVOT_Y * SOLDIER_SCALE);
-				pitch = std::clamp(std::atan2(dh, std::max(dist, 0.5f)), -0.75f, 0.35f);
-			}
-			const float yaw = so.heading;
-			const float a = aiming ? pitch : SOLDIER_READY;
 			const Vector3 base(x, feet, y);
-			const Vector3 muzzle = base + yaw_xform(soldier_pose(muzzle_l, a), yaw) * SOLDIER_SCALE;
-			soldier_muzzles_.push_back({ so.x, so.y, muzzle });
+			const Vector3 muzzle = base + yaw_xform(muzzle_p, yaw) * SOLDIER_SCALE;
+			const Vector3 bdir = yaw_xform(barrel, yaw);
+			soldier_muzzles_.push_back({ q.id, so.x, so.y, so.aim_yaw, muzzle, bdir });
 			float *qd = sniper ? ps + (ks++) * st : pr + (kr++) * st;
 			put_yaw(qd, yaw, Vector3(SOLDIER_SCALE, SOLDIER_SCALE, SOLDIER_SCALE), base);
-			const Color c = sniper ? C_SNIPER : C_OLIVE_SOLDIER; // same convention as the survivor gunners
+			// Camo base colour, linear (the shader adds the pattern); same olive as the survivor gunners.
+			const Color c = (sniper ? C_SNIPER : C_OLIVE_SOLDIER).srgb_to_linear();
 			const uint32_t h = static_cast<uint32_t>(q.id * 7919 + static_cast<int>(i) * 31);
-			const float shade = 0.9f + 0.2f * hash01(h);
+			const float shade = 0.92f + 0.16f * hash01(h);
 			put_color(qd, Color(c.r * shade, c.g * shade, c.b * shade, 1.0f));
 			qd[16] = standing ? 0.0f : std::fmod(std::fabs(so.anim), 2.0f * dp::PI);
-			qd[17] = aiming ? 1.0f : 0.0f;
+			qd[17] = aiming ? 1.0f + lean : 0.0f;
 			qd[18] = hash01(h + 1u);
-			qd[19] = pitch;
+			qd[19] = aiming ? a : 0.0f;
 			if (so.flash > 0.0f) {
 				// Muzzle flash along the barrel, re-rolled every frame.
 				const uint32_t fh = h ^ static_cast<uint32_t>(anim_time_ * 997.0f);
-				const Vector3 dir = yaw_xform(Vector3(0.0f, std::sin(a), -std::cos(a)), yaw);
 				const float sc = (sniper ? 0.55f : 0.42f) * (0.8f + 0.4f * hash01(fh));
-				put_dir(pf + (kf++) * 12, dir, Vector3(sc, sc, sc * (0.8f + 0.5f * hash01(fh + 1u))), muzzle);
+				put_dir(pf + (kf++) * 12, bdir, Vector3(sc, sc, sc * (0.8f + 0.5f * hash01(fh + 1u))), muzzle);
 			}
 		}
 	}
@@ -4055,6 +3911,9 @@ void DPWorld::snap_new_tracers() {
 			const SoldierMuzzle *best = nullptr;
 			float bd = 0.01f;
 			for (const SoldierMuzzle &m : soldier_muzzles_) {
+				if (m.squad != t.squad || std::fabs(m.yaw - t.shot_yaw) > 1e-3f) {
+					continue; // another soldier (two can share a cell)
+				}
 				const float d2 = (m.cx - t.origin.x) * (m.cx - t.origin.x) + (m.cy - t.origin.z) * (m.cy - t.origin.z);
 				if (d2 < bd) {
 					bd = d2;
@@ -4062,11 +3921,20 @@ void DPWorld::snap_new_tracers() {
 				}
 			}
 			if (best) {
-				const Vector3 span = end - best->p;
-				const float len = span.length();
+				// Out of the drawn muzzle along the drawn barrel (it is aimed at the shot's end
+				// point): up to where the line passes the end point, or meets the ground first.
+				const Vector3 &dir = best->dir;
+				float len = (end - best->p).dot(dir);
 				if (len > 0.3f) {
+					for (float d = 0.5f; d < len; d += 0.5f) {
+						const Vector3 q = best->p + dir * d;
+						if (q.y <= ground(q.x, q.z)) {
+							len = std::max(0.3f, d);
+							break;
+						}
+					}
 					t.origin = best->p;
-					t.dir = span / len;
+					t.dir = dir;
 					t.length = len;
 				}
 			}
@@ -6097,6 +5965,8 @@ void DPWorld::build_vehicles() {
 		m_headbeam_->set_shader_parameter("col", K_HEADLIGHT);
 		m_headbeam_->set_shader_parameter("energy", 0.24f);
 		m_headbeam_->set_shader_parameter("height", BEAM_LEN);
+		m_headbeam_->set_shader_parameter("r0", 0.1f);
+		m_headbeam_->set_shader_parameter("r1", BEAM_LEN * std::tan(BEAM_DEG * dp::DEG));
 		veh_beam_mesh_ = cylinder(BEAM_LEN * std::tan(BEAM_DEG * dp::DEG), 0.1f, BEAM_LEN, m_headbeam_, 12);
 		veh_beam_mesh_->set_cap_top(false);
 		veh_beam_mesh_->set_cap_bottom(false);

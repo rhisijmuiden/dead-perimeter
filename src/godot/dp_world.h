@@ -25,6 +25,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <unordered_map>
 #include <vector>
 
 #include "core/game.h"
@@ -351,6 +352,10 @@ private:
 		uint8_t kind = 0;
 		int veh = 0; // step 3f: vehicle id (snapped onto its drawn muzzle), 0 none
 		bool coax = false; // step 3f: fired by the tank's coax MG
+		// Rifle shots: firing squad, the core's aim yaw and hit flag (matched to the soldier who fired).
+		int squad = -1;
+		float shot_yaw = 0.0f;
+		bool hit = false;
 	};
 
 	// Simulation
@@ -365,6 +370,7 @@ private:
 	WorldEnvironment *world_env_ = nullptr;
 	Ref<Environment> env_;
 	MMBatch zombies_;
+	MMBatch zombies_far_; // same instance data, cheap mesh (people::make_walker_mesh lod 1) beyond WALKER_LOD_DIST
 	DPLook look_; // ground, grass, trees, water, night fog, graphics presets (dp_look.cpp)
 	// Walls: per tier (index 1..7) one batch for orthogonal half-links, one for diagonal half-links
 	// and one for the post/column at each cell centre; plus the upgrade scaffolds (by height).
@@ -428,9 +434,9 @@ private:
 	// Shared materials
 	float smoke_gain_ = -1.0f; // diesel smoke albedo gain last sent (update_lighting)
 	Ref<StandardMaterial3D> m_vcol_, m_olive_, m_dark_metal_, m_sandbag_, m_concrete_, m_smoke_, m_wire_, m_cable_, m_wood_, m_steel_;
-	Ref<ShaderMaterial> m_zombie_, m_flash_, m_tracer_, m_beam_, m_survivor_;
+	Ref<ShaderMaterial> m_zombie_, m_zombie_far_, m_flash_, m_tracer_, m_beam_, m_survivor_;
 	Ref<StandardMaterial3D> m_canvas_, m_soil_, m_tin_, m_white_, m_red_light_, m_lamp_glow_;
-	Ref<ArrayMesh> flash_mesh_, walker_mesh_;
+	Ref<ArrayMesh> flash_mesh_, walker_mesh_, walker_far_mesh_;
 	Ref<CylinderMesh> beam_mesh_;
 
 	void drain_events();
@@ -493,10 +499,20 @@ private:
 	Ref<ShaderMaterial> m_soldier_;
 	// Rifle muzzles drawn this frame (core position -> world muzzle), so rifle tracers start there.
 	struct SoldierMuzzle {
-		float cx = 0.0f, cy = 0.0f;
-		Vector3 p;
+		int squad = -1;
+		float cx = 0.0f, cy = 0.0f, yaw = 0.0f; // core position and aim yaw (to match its shots)
+		Vector3 p; // drawn muzzle
+		Vector3 dir; // drawn barrel direction
 	};
 	std::vector<SoldierMuzzle> soldier_muzzles_;
+	// Aim held from the frame a soldier fires until its muzzle flash ends (key: squad id * 64 +
+	// soldier index): a killing shot clears the core target at once, and the rifle must not snap
+	// level while its flash and tracer still leave the muzzle along the shot line.
+	struct AimHold {
+		Vector3 target; // where the shot went
+		float t = 0.0f; // anim_time_ when it was fired
+	};
+	std::unordered_map<uint32_t, AimHold> soldier_aim_;
 	Node3D *troop_heli_ = nullptr;
 	Node3D *troop_rotor_ = nullptr, *troop_tail_rotor_ = nullptr;
 	MeshInstance3D *troop_beacon_ = nullptr;

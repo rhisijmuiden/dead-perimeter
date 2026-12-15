@@ -318,6 +318,9 @@ void DPWorld::drain_events() {
 		if (s.source == dp::ShotEvent::Soldier) {
 			t.origin = Vector3(s.ox, ground(s.ox, s.oy) + soldier_muzzle_height(s.tier, s.on_mg), s.oy);
 			t.streak = 2.5f;
+			t.squad = s.turret;
+			t.shot_yaw = s.yaw;
+			t.hit = s.hit;
 		} else if (s.source == dp::ShotEvent::Vehicle) {
 			// Step 3f: from the turret (core: the hull centre), a little ahead along the barrel.
 			const dp::Vehicle *v = game_.vehicle(s.turret);
