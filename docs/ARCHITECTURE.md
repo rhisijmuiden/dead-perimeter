@@ -2039,3 +2039,46 @@ two steps of a changed footprint are recomputed; same values as the full pass).
 `debug_render_stats()` also has `fx_usec`, `drain_usec` (last frame), `worn_usec`, `worn_updates`,
 `worn_rect_cells` (last worn-ground refresh). It adds `grass_instances`, `tree_instances`, `graphics_quality`, `draw_calls`,
 `primitives`, `objects`, `video_mem` and `fps`.
+
+## Vehicles and helicopters look (graphics phase 4, DesignPiet, `dp_world_render.cpp`)
+
+Presentation only; no gameplay or `get_state()` change.
+
+- **Paint shader** (`VEHICLE_SHADER`, one material `m_vehicle_` for body, turret, gun and wheel
+  batches): vertex colours (sRGB) plus model-space triplanar noise (`look_.noise_texture()`): mud
+  splashed up to a ragged line, dust on up faces, rain streaks, chipped paint, soot on wrecks.
+  Vertex alpha < 0.95 marks lamp glass (0.5 head white, 0.25 tail red, 0.75 amber marker), lit by
+  `INSTANCE_CUSTOM.x`. Per-instance custom data: `x` lights on, `y` wreck, `z` part height offset
+  above the hull origin (turret/gun), `w` mud line height (per kind, `VEH_MUD`). Helicopters use the
+  same source compiled with `#define STATIC_MODEL` (uniform `static_custom` instead of instance data).
+- **Models**: detail kit appended to the existing bodies/turrets (door seams, handles, steps,
+  jerrycans, stowage boxes, tow cables, mud flaps, antenna bases, periscopes, spare wheel, small
+  7-segment stencil numbers in `K_STENCIL`, one small Sodium marker per vehicle). Wheels: 16-segment
+  tyre with alternating lugs, dished rim, hub and nuts. Track shader: plates, grousers, guide horns,
+  mud on the lower run, scrolls with distance travelled.
+- **Motion** (`update_vehicle_visuals`, all visual, smoothed per vehicle in `VehVisual`): wheel spin
+  from travelled distance, front-axle steering from yaw rate (APC 2nd axle at 0.55), spring-damped
+  body pitch/roll from acceleration and turning (w 9, zeta 0.35, fixed 1/60 substeps), gun-shot kick
+  and barrel recoil run-back (`VEH_RECOIL`), per-wheel suspension following the ground (+-0.16 m,
+  wheeled kinds).
+- **FX** (pooled `DPFx`, see FX contract): `fx_.exhaust` (engine on, more under load),
+  `fx_.dust_trail` (speed > 1.2 m/s, none on paved roads and water, 0.45x at night, less on paths,
+  more on sand and for tracks; cap 3 per frame), `fx_.track_mark` (pool `marks_`, 2048 strips, one
+  per side every 1.6 m, life by quality 0 / 25 / 50 / 80 s, none on Low; multiply-blended, fades out),
+  `fx_.muzzle_blast(pos, dir, size)` per weapon (0 HMG/coax, 1 autocannon, 2 tank gun: flash,
+  smoke cone, side jets, ground shock and dust ring when close to the ground),
+  `fx_.rotor_wash(center, radius, strength, dt, hard)` (soft dust ring under a low rotor; grey on
+  pads and paved ground). All spawns scale with the fx quality spawn factor.
+- **Lights**: emissive lamps on all lit vehicles; real SpotLights (pool of 6) only for the lit
+  vehicles nearest the camera focus: 2 / 3 / 4 / 6 by Low..Ultra.
+- **Helicopters** (`HeliVis`, one per flight kind: supply and troop): lofted fuselage with glazed
+  nose, open doors, hoist arms, boom, fin, gear, antennas, nav/anti-collision/landing lamps, cabin
+  glow at night; landing SpotLight at night below 45 m. Rotors: real blades while slow
+  (rpm < 0.55 and < 0.5 rad per frame), otherwise a `ROTOR_SHADER` disc (ghost blades, arcs, tip
+  ring; unshaded alpha) so they never strobe. Body pitches/rolls with its velocity. Rotor wash below
+  ~14 m: `fx_.rotor_wash` plus `look_.set_wash(slot, pos, radius, strength)` which bends and
+  flattens grass and bushes (clutter shader uniforms `wash0`/`wash1`, sent only on change). The old
+  tan dust-ring meshes (hard edge where they cut the terrain) are gone.
+- **Fast-rope** (troop flight): two ropes drop from the hoist arms over the last 3.5 s of the
+  inbound leg, two figures slide down, ropes stay while hovering and are cut early in the ground phase.
+- **Drones**: flying drones swap their props for a small rotor-shader blur disc (one MultiMesh).
