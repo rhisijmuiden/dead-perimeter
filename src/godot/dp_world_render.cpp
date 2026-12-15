@@ -295,7 +295,7 @@ void fragment() {
 	float inside = (1.0 - smoothstep(0.75, 1.05, length(rel - ax * t) / max(rad, 1e-3))) * step(0.0, t);
 	// Close to the eye the shaft is a full-screen sheet: fade it over the first metres.
 	float near = smoothstep(1.5, 9.0, -VERTEX.z);
-	ALBEDO = col.rgb * energy * edge * fall * soft * (1.0 - 0.85 * inside) * near * cam_out_v;
+	ALBEDO = col.rgb * energy * edge * fall * soft * (1.0 - 0.95 * inside) * near * cam_out_v;
 }
 )";
 
