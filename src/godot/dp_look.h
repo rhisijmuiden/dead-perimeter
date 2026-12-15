@@ -56,6 +56,9 @@ public:
 	// new density. Null env/sun/viewport are skipped.
 	void set_quality(int q, const dp::Game *g, Environment *env, DirectionalLight3D *sun, Viewport *vp);
 	int quality() const { return quality_; }
+	// Rotor downwash on grass and bushes (phase 4): slot 0/1 (one per helicopter), ground point,
+	// radius (m), strength 0..1 (0 switches it off). Sends the uniform only when it changes.
+	void set_wash(int slot, const Vector3 &pos, float radius, float strength);
 	// Stats for debug_render_stats.
 	int grass_instances() const { return grass_instances_; }
 	int tree_instances() const { return tree_instances_; }
@@ -100,6 +103,7 @@ private:
 	float sent_day_ = -1.0f, sent_wind_ = -1.0f, sent_wind_dir_ = 1e9f, sent_fog_ = -1.0f;
 	float sent_contrast_ = -1.0f, sent_saturation_ = -1.0f;
 	float sent_shadow_ = -1.0f; // sun shadow max distance last set (follows the zoom)
+	Color sent_wash_[2]; // rotor downwash last sent per slot
 	std::vector<uint8_t> worn_src_; // worn-ground source per cell at the last refresh (0 / 230 house / 255 structure)
 	int worn_rect_cells_ = 0; // cells rewritten by the last refresh (stats)
 	int vol_fog_on_ = -1;

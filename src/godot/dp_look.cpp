@@ -163,6 +163,9 @@ uniform float sway = 1.0;
 uniform float ground_tint = 1.0;
 uniform float kill_soft = 1.0; // also fold away on dirt patches and shore (grass)
 uniform float normal_up = 0.75;
+// Rotor downwash (phase 4): up to two helicopters, (x, z, radius, strength 0..1).
+uniform vec4 wash0 = vec4(0.0);
+uniform vec4 wash1 = vec4(0.0);
 #ifdef FOLIAGE
 uniform sampler2D leaf_tex : filter_linear_mipmap, repeat_enable;
 #endif
@@ -205,6 +208,22 @@ void vertex() {
 #endif
 	local.xz += wind_dir * bend * max(local.y, 0.0);
 	local.y -= abs(bend) * bend * 0.25 * max(local.y, 0.0);
+	// Downwash: blades pressed flat and outwards under a helicopter, buffeting fast.
+	for (int wi = 0; wi < 2; wi++) {
+		vec4 w = wi == 0 ? wash0 : wash1;
+		if (w.w > 0.0) {
+			vec2 dv = o.xz - w.xy;
+			float dl = length(dv);
+			float k = w.w * (1.0 - smoothstep(w.z * 0.3, w.z, dl));
+			if (k > 0.0) {
+				float buf = 0.75 + 0.25 * sin(TIME * 23.0 + dl * 1.7 + UV.x * 6.0);
+				vec2 dir = dl > 0.01 ? dv / dl : wind_dir;
+				float hy = max(local.y, 0.0);
+				local.xz += dir * hy * k * 1.1 * buf;
+				local.y = mix(local.y, local.y * 0.35, k * buf);
+			}
+		}
+	}
 	VERTEX = o + local;
 	vec3 base = ground_tint > 0.5 ? grass_tint(o.xz, forest_at(o.xz)) : COLOR.rgb;
 	if (ground_tint > 0.5) {
@@ -1760,6 +1779,21 @@ void DPLook::set_quality(int q, const dp::Game *g, Environment *env, Directional
 	}
 	apply_ranges();
 	apply_grass_uniforms();
+}
+
+void DPLook::set_wash(int slot, const Vector3 &pos, float radius, float strength) {
+	if (slot < 0 || slot > 1 || m_grass_.is_null()) {
+		return;
+	}
+	const Color w = strength > 0.01f ? Color(pos.x, pos.z, radius, std::min(strength, 1.0f)) : Color(0, 0, 0, 0);
+	Color &sent = sent_wash_[slot];
+	if (w.is_equal_approx(sent)) {
+		return;
+	}
+	sent = w;
+	const StringName name = slot == 0 ? StringName("wash0") : StringName("wash1");
+	m_grass_->set_shader_parameter(name, w);
+	m_bush_->set_shader_parameter(name, w);
 }
 
 } // namespace godot
