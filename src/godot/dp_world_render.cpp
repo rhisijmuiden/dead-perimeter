@@ -241,15 +241,26 @@ void fragment() { ALBEDO = col.rgb * energy * (0.08 + 0.92 * along * along); }
 )";
 
 // Cone along local +Y (CylinderMesh: narrow end at the lamp, rotated so +Y points down the beam).
+// r0 / r1 = the cone's radius at the lamp / far end (mesh units).
 const char *BEAM_SHADER = R"(
 shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled;
 uniform vec4 col : source_color = vec4(1.0, 0.706, 0.353, 1.0);
 uniform float energy = 0.55;
 uniform float height = 28.0;
+uniform float r0 = 0.16;
+uniform float r1 = 4.94;
 uniform sampler2D depth_tex : hint_depth_texture, filter_nearest;
 varying float along;
-void vertex() { along = clamp(VERTEX.y / height + 0.5, 0.0, 1.0); } // 0 at the lamp (bottom), 1 at the far end
+varying vec3 lamp_v;
+varying vec3 axis_v;
+varying float scale_v;
+void vertex() {
+	along = clamp(VERTEX.y / height + 0.5, 0.0, 1.0); // 0 at the lamp (bottom), 1 at the far end
+	lamp_v = (MODELVIEW_MATRIX * vec4(0.0, -0.5 * height, 0.0, 1.0)).xyz;
+	axis_v = (MODELVIEW_MATRIX * vec4(0.0, 0.5 * height, 0.0, 1.0)).xyz - lamp_v;
+	scale_v = length(MODELVIEW_MATRIX[0].xyz);
+}
 void fragment() {
 	float edge = pow(abs(dot(normalize(NORMAL), normalize(VIEW))), 1.6);
 	// max(): pow() of a negative base is NaN, which bloom smears into a white arc at the cone end.
@@ -262,8 +273,18 @@ void fragment() {
 	vec3 ndc = vec3(SCREEN_UV * 2.0 - 1.0, d);
 #endif
 	vec4 vpos = INV_PROJECTION_MATRIX * vec4(ndc, 1.0);
-	float soft = clamp((VERTEX.z - vpos.z / vpos.w) / 2.0, 0.0, 1.0);
-	ALBEDO = col.rgb * energy * edge * fall * soft;
+	vec3 scene = vpos.xyz / vpos.w;
+	float soft = clamp((VERTEX.z - scene.z) / 2.0, 0.0, 1.0);
+	// The scene point behind this pixel inside the cone (a walker, the ground in the light pool)
+	// is lit by the searchlight itself: drop the additive haze over it so it keeps its colour and
+	// contrast instead of washing out; the shaft still shows over everything outside the cone.
+	float L = length(axis_v);
+	vec3 ax = axis_v / max(L, 1e-4);
+	vec3 rel = scene - lamp_v;
+	float t = dot(rel, ax);
+	float rad = (r0 + (r1 - r0) * clamp(t / max(L, 1e-4), 0.0, 1.0)) * scale_v;
+	float inside = (1.0 - smoothstep(0.75, 1.05, length(rel - ax * t) / max(rad, 1e-3))) * step(0.0, t);
+	ALBEDO = col.rgb * energy * edge * fall * soft * (1.0 - 0.85 * inside);
 }
 )";
 
@@ -556,6 +577,9 @@ void DPWorld::build_materials() {
 	m_beam_ = shader_mat(BEAM_SHADER);
 	m_beam_->set_shader_parameter("col", C_SODIUM);
 	m_beam_->set_shader_parameter("energy", 0.55f);
+	m_beam_->set_shader_parameter("height", BEAM_LENGTH);
+	m_beam_->set_shader_parameter("r0", 0.16f);
+	m_beam_->set_shader_parameter("r1", BEAM_LENGTH * std::tan(BEAM_HALF_ANGLE * dp::DEG));
 	m_smoke_ = make_mat(Color(1, 1, 1, 1), 1.0f);
 	m_smoke_->set_transparency(BaseMaterial3D::TRANSPARENCY_ALPHA);
 	m_smoke_->set_texture(BaseMaterial3D::TEXTURE_ALBEDO, make_puff_texture());
@@ -5781,6 +5805,8 @@ void DPWorld::build_vehicles() {
 		m_headbeam_->set_shader_parameter("col", K_HEADLIGHT);
 		m_headbeam_->set_shader_parameter("energy", 0.24f);
 		m_headbeam_->set_shader_parameter("height", BEAM_LEN);
+		m_headbeam_->set_shader_parameter("r0", 0.1f);
+		m_headbeam_->set_shader_parameter("r1", BEAM_LEN * std::tan(BEAM_DEG * dp::DEG));
 		veh_beam_mesh_ = cylinder(BEAM_LEN * std::tan(BEAM_DEG * dp::DEG), 0.1f, BEAM_LEN, m_headbeam_, 12);
 		veh_beam_mesh_->set_cap_top(false);
 		veh_beam_mesh_->set_cap_bottom(false);
