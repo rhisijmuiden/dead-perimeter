@@ -418,10 +418,10 @@ Ref<ArrayMesh> make_soldier_mesh(const Ref<Material> &mat, bool sniper) {
 		b.region = S_HELMET;
 		const int h0 = static_cast<int>(b.pos.size());
 		b.tube({
-					   { V(0, 1.645f, -0.01f), 0.128f, 0.142f, 0.138f },
-					   { V(0, 1.665f, -0.01f), 0.131f, 0.146f, 0.141f },
-					   { V(0, 1.735f, -0.01f), 0.122f, 0.134f, 0.13f },
-					   { V(0, 1.795f, -0.01f), 0.094f, 0.1f, 0.1f },
+					   { V(0, 1.645f, -0.01f), 0.128f, 0.142f, 0.138f, 1 },
+					   { V(0, 1.665f, -0.01f), 0.131f, 0.146f, 0.141f, 1 },
+					   { V(0, 1.735f, -0.01f), 0.122f, 0.134f, 0.13f, 1 },
+					   { V(0, 1.795f, -0.01f), 0.094f, 0.1f, 0.1f, 1 },
 			   },
 				10, false, true, 0.0f, 0.03f);
 		for (size_t i = static_cast<size_t>(h0); i < b.pos.size(); ++i) {
@@ -432,10 +432,10 @@ Ref<ArrayMesh> make_soldier_mesh(const Ref<Material> &mat, bool sniper) {
 		}
 		b.region = S_POLY;
 		for (int s = 0; s < 2; ++s) {
-			b.box(V(s == 0 ? -0.09f : 0.09f, 1.665f, 0.005f), V(0.022f, 0.036f, 0.036f), Basis(), 0.0f);
+			b.box(V(s == 0 ? -0.09f : 0.09f, 1.665f, 0.005f), V(0.022f, 0.036f, 0.036f), Basis(), 1.0f);
 		}
 		b.region = S_METAL;
-		b.box(V(0, 1.75f, -0.142f), V(0.026f, 0.024f, 0.012f), Basis(), 0.0f);
+		b.box(V(0, 1.75f, -0.142f), V(0.026f, 0.024f, 0.012f), Basis(), 1.0f);
 	} else {
 		// Small pack and a ghillie hood + cape: shaggy, open at the face.
 		b.tube({ { V(0, 1.02f, 0.18f), 0.12f, 0.06f, 0.065f }, { V(0, 1.3f, 0.185f), 0.125f, 0.06f, 0.065f } }, 6, true, true, 0.02f, 0.02f);
@@ -444,9 +444,9 @@ Ref<ArrayMesh> make_soldier_mesh(const Ref<Material> &mat, bool sniper) {
 					   { V(0, 1.05f, 0.08f), 0.24f, 0.08f, 0.17f },
 					   { V(0, 1.3f, 0.04f), 0.27f, 0.1f, 0.18f },
 					   { V(0, 1.47f, 0.0f), 0.25f, 0.08f, 0.16f },
-					   { V(0, 1.6f, 0.0f), 0.135f, 0.005f, 0.13f },
-					   { V(0, 1.72f, 0.0f), 0.13f, 0.02f, 0.125f },
-					   { V(0, 1.82f, 0.0f), 0.085f, 0.06f, 0.09f },
+					   { V(0, 1.6f, 0.0f), 0.135f, 0.005f, 0.13f, 0.6f },
+					   { V(0, 1.72f, 0.0f), 0.13f, 0.02f, 0.125f, 1 },
+					   { V(0, 1.82f, 0.0f), 0.085f, 0.06f, 0.09f, 1 },
 			   },
 				10, false, true, 0.0f, 0.04f, Vector3(1, 0, 0), 0.32f, 77u);
 	}
@@ -1093,6 +1093,11 @@ void vertex() {
 		rotp(v, n, vec3(ax, 0.95, 0.0), rot_x(0.42 * sin(lp) * moving));
 	} else if (part > 2.5) {
 		rotp(v, n, vec3(0.0, 1.42, -0.02), rot_x(mix(ready + 0.04 * st, pitch, aim)));
+	} else if (w > 0.0) {
+		// Head (and helmet / hood): aiming, the cheek goes down onto the stock and the eye behind
+		// the optic, following the rifle's pitch; on patrol a slight look down the wall.
+		float hp = mix(-0.08, -0.3 + min(pitch, 0.15) * 0.8, aim);
+		rotp(v, n, vec3(0.0, 1.5, -0.01), rot_y(-0.1 * aim * w) * rot_z(-0.27 * aim * w) * rot_x(hp * w));
 	}
 	if (part < 0.5 || part > 2.5) {
 		mat3 b = rot_z(st * 0.035 * (1.0 - aim));
