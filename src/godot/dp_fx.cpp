@@ -249,6 +249,15 @@ void fragment() {
 		col = hot(h * 0.72) * h * 0.75 * tint;
 		a = h * 0.18;
 	}
+	if (ty != 6) {
+		// Round window: the noise pushes the puff shapes out to (and past) the quad's border, which
+		// cut dust / smoke / mist off along straight lines, a hard-edged translucent square over the
+		// horde. Every puff now fades out before the edge of its quad.
+		float win = 1.0 - smoothstep(0.7, 0.98, r);
+		a *= win;
+		alb *= win;
+		col *= win;
+	}
 #ifdef SOFT_PARTICLES
 	// Soft edge where the sprite cuts into the ground or a wall (High and Ultra). The Low/Medium
 	// variant is compiled without the depth texture, so it never asks for a depth copy either.
@@ -474,7 +483,7 @@ void fragment() {
 	float r = length(p) / max(v_a.x, 0.05);
 	float n = texture(noise_tex, UV * 0.8 + v_a.w * 5.0).r;
 	float n2 = texture(noise_tex, UV * 2.6 + v_a.w * 9.0).g;
-	float m = smoothstep(0.95, 0.3, r + (n - 0.5) * 0.7);
+	float m = smoothstep(0.95, 0.3, r + (n - 0.5) * 0.7) * (1.0 - smoothstep(0.75, 0.98, length(p))); // never cut by the quad edge
 	float a = m * 0.88 * v_a.y;
 	vec3 col = mix(vec3(0.012, 0.01, 0.009), vec3(0.06, 0.05, 0.04), n2) * a;
 	float n3 = texture(noise_tex, UV * 5.0 + v_a.w * 13.0).g;
