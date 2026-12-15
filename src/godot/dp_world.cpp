@@ -1036,6 +1036,7 @@ Dictionary DPWorld::get_state() const {
 	d["survivors_rating_per_day"] = static_cast<double>(dp::SURVIVORS_PER_RATING * static_cast<float>(game_.command_rating()));
 	d["survivors_radio_per_day"] = static_cast<double>(dp::SURVIVORS_PER_RADIO * static_cast<float>(std::min(dp::RADIO_MAX, game_.radio_masts_on())));
 	d["arrivals_left_today"] = game_.arrivals_left_today();
+	d["survivors_expected_today"] = static_cast<double>(game_.survivors_expected_today()); // after food / death penalties
 	d["turned_away_today"] = game_.turned_away_today();
 	d["radio_masts"] = game_.radio_masts();
 	d["ammo_cap"] = game_.ammo_cap();

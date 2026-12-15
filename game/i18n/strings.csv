@@ -478,7 +478,7 @@ HINT_BARRACKS,"3×2. Sleeps 8, soldiers first. Lit at night (2 kW).","3×2. Slaa
 SEL_NOTE_BARRACKS,Beds for 8 survivors. The lights draw 2 kW at night.,Bedden voor 8 overlevenden. De verlichting gebruikt 's nachts 2 kW.
 STRUCT_HQ_BUNKER,HQ bunker,HQ-bunker
 HINT_HQ_BUNKER,"Move the 4×4 footprint so it covers the command post, then click. Esc cancels.",Schuif de 4×4 plattegrond over de commandopost en klik. Esc annuleert.
-SEL_NOTE_HQ_BUNKER,"Beds for 8, 4 research desks and a roof helipad. Lose it and the base falls.","Bedden voor 8, 4 onderzoeksplekken en een helikopterplatform op het dak. Valt de bunker, dan valt de basis."
+SEL_NOTE_HQ_BUNKER,"Beds for 12, 4 research desks and a roof helipad. Lose it and the base falls.","Bedden voor 12, 4 onderzoeksplekken en een helikopterplatform op het dak. Valt de bunker, dan valt de basis."
 SEL_BEDS,Beds,Bedden
 SEL_BEDS_VALUE,{n} beds,{n} bedden
 SEL_HQ_UPGRADE,Upgrade to HQ bunker,Uitbouwen tot HQ-bunker
@@ -505,7 +505,7 @@ ALERT_SUPPLY_DONE_TITLE,Supplies delivered,Bevoorrading geleverd
 ALERT_SUPPLY_DONE_BODY,{list},{list}
 ALERT_SUPPLY_DONE_BODY_FULL,"{list}. Storage was full, the rest flew back.","{list}. De opslag was vol, de rest ging terug."
 ALERT_HQ_DONE_TITLE,HQ bunker complete,HQ-bunker klaar
-ALERT_HQ_DONE_BODY,"Beds for 8, 4 research desks, and supply flights now land on the roof.","Bedden voor 8, 4 onderzoeksplekken, en bevoorradingsvluchten landen nu op het dak."
+ALERT_HQ_DONE_BODY,"Beds for 12, 4 research desks, and supply flights now land on the roof.","Bedden voor 12, 4 onderzoeksplekken, en bevoorradingsvluchten landen nu op het dak."
 ALERT_RESEARCH_DONE_HQ,Select the command post to upgrade it to an HQ bunker.,Selecteer de commandopost om hem uit te bouwen tot HQ-bunker.
 NOISE_SRC_HELICOPTER,Helicopter,Helikopter
 RESEARCH_HQ_BUNKER,HQ bunker,HQ-bunker

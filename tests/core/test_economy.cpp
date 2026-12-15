@@ -367,7 +367,7 @@ TEST_CASE("economy: survivors arrive through the day, need a bed, are turned awa
 	Game g;
 	g.new_game(42);
 	g.materials = 5000;
-	// Balance pass 2: 6 survivors, the post sleeps 8 (+2 outside): room for 4.
+	// Balance pass 2: 6 survivors, the post sleeps 8: room for 2 (nobody is let in to sleep outside).
 	CHECK(g.housing() == COMMAND_POST_HOUSING);
 	CHECK(g.survivors_per_day() == doctest::Approx(SURVIVORS_PER_DAY));
 	int arrived = 0, away = 0, during_day = 0;
@@ -387,10 +387,11 @@ TEST_CASE("economy: survivors arrive through the day, need a bed, are turned awa
 			g.events.clear();
 		}
 	}
-	CHECK(arrived == 4); // the free beds fill up ...
+	CHECK(arrived == 2); // the free beds fill up ...
 	CHECK(during_day == arrived); // ... by day, not all at dawn
 	CHECK(away >= 1); // ... and the rest is turned away (with an event)
-	CHECK(static_cast<int>(g.survivors.size()) == g.housing() + SLEEP_OUTSIDE_MAX);
+	CHECK(static_cast<int>(g.survivors.size()) == g.housing());
+	CHECK(g.free_beds() == 0);
 	put(g, "tent");
 	put(g, "tent");
 	CHECK(g.housing() == COMMAND_POST_HOUSING + 2 * TENT_HOUSING);
@@ -404,7 +405,7 @@ TEST_CASE("economy: survivors arrive through the day, need a bed, are turned awa
 		arrived += count(evs, GameEvent::SurvivorArrived);
 	}
 	CHECK(arrived >= 4);
-	CHECK(static_cast<int>(g.survivors.size()) <= g.housing() + SLEEP_OUTSIDE_MAX);
+	CHECK(static_cast<int>(g.survivors.size()) <= g.housing());
 }
 
 TEST_CASE("economy: radio mast adds arrivals and noise while powered, max two") {

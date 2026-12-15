@@ -2147,12 +2147,13 @@ towers took every hand. Now:
   rating + `SURVIVORS_PER_RADIO` (2) × powered radio masts, max 12; −1 per death in the last 3 days;
   halved when food would not last a day. Whole part certain, fraction a chance. Day 1 gets the share
   of the day that is left.
-- **No bed, no entry**: an arrival with no free bed (housing + `SLEEP_OUTSIDE_MAX`) is turned away:
+- **No bed, no entry**: an arrival with no free bed (`free_beds()`, so beds held for ordered soldiers
+  count as taken; nobody is let in to sleep outside) is turned away:
   event `SurvivorTurnedAway` -> signal `survivor_turned_away()`, counted in `turned_away_today()`.
 - **Radio mast** (`radio_mast`, 1×1, 80 materials, 120 HP, 1 kW, max `RADIO_MAX` = 2): while powered
   +2 arrivals a day and noise source `radio_mast` (+6).
 - Housing: command post 4 -> 8 beds, HQ bunker 8 -> 12.
 - `get_state()`: `survivors_per_day`, `survivors_base_per_day`, `survivors_rating_per_day`,
-  `survivors_radio_per_day`, `arrivals_left_today`, `turned_away_today`, `radio_masts`.
+  `survivors_radio_per_day`, `arrivals_left_today`, `survivors_expected_today`, `turned_away_today`, `radio_masts`.
   `get_cell_info` on a mast: `on_air`.
 - Tests that count survivors exactly call `Game::set_survivor_arrivals(false)`.

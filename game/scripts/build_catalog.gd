@@ -81,7 +81,7 @@ const KINDS := {
 const HQ_SIZE := Vector2i(4, 4)
 const HQ_COST := 300
 const HQ_HOURS := 6
-## Beds per housing kind (contract: post 4, bunker 8, tent 4, barracks 8).
+## Beds per housing kind (balance pass 2: post 8, bunker 12; tent 4, barracks 8).
 const HOUSING := {"command_post": 8, "hq_bunker": 12, "tent": 4, "barracks": 8}  # balance pass 2: post 8, bunker 12
 ## Whole-wall upgrade discount (contract: ceil(0.9 x sum)).
 const LOOP_DISCOUNT := 0.10

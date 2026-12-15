@@ -2194,7 +2194,7 @@ func _refresh_selection() -> void:
 	_sel.grid.text = tr("SEL_GRID").format({"x": cell.x, "y": cell.y})
 	var powered: bool = info.get("powered", false)
 	var needs_power := kind in ["mg_nest", "gate", "vehicle_gate", "pole", "water_pump", "barracks", "ciws", "motion_sensor",
-			"drone_station", "radar_tower", "garage", "heavy_hangar"]
+			"drone_station", "radar_tower", "garage", "heavy_hangar", "radio_mast"]
 	if Catalog.is_gate(kind):
 		var open: bool = build.is_gate_open(cell, info)
 		_sel.status.text = tr("SEL_OPEN" if open else "SEL_CLOSED")
@@ -2749,7 +2749,7 @@ var _away_alert: Variant = null
 func _on_survivor_turned_away() -> void:
 	var st: Dictionary = world.call("get_state")
 	var n := int(st.get("turned_away_today", 1))
-	if _away_alert != null and is_instance_valid(_away_alert):
+	if _away_alert != null and is_instance_valid(_away_alert) and not (_away_alert as Node).is_queued_for_deletion():
 		_alerts.set_body(_away_alert, ["ALERT_TURNED_AWAY_BODY", {"n": n}])
 		return
 	_away_alert = _alerts.push("intel", "people", ["ALERT_TURNED_AWAY_TITLE"], ["ALERT_TURNED_AWAY_BODY", {"n": n}],

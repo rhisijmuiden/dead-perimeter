@@ -460,8 +460,9 @@ void Game::schedule_arrivals(float from_min) {
 }
 
 void Game::survivor_arrival() {
-	const bool room = static_cast<int>(survivors.size()) + soldier_count() < housing() + SLEEP_OUTSIDE_MAX;
-	if (!room) {
+	// A real free bed only (beds held for ordered soldiers count as taken): arrivals never push the
+	// base into sleeping outside or block requisitions.
+	if (free_beds() <= 0) {
 		if (turned_away_day_ != clock.day) {
 			turned_away_day_ = clock.day;
 			turned_away_ = 0;

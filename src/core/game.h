@@ -192,7 +192,7 @@ constexpr int DEPOT_COST = 100;
 // arrivals are scheduled between ARRIVAL_FROM_MIN and ARRIVAL_TO_MIN: SURVIVORS_PER_DAY + rating x
 // SURVIVORS_PER_RATING + radio masts x SURVIVORS_PER_RADIO, then -1 per death in the last 3 days and
 // halved while food runs out within a day (whole part sure, the fraction a chance). Without a free bed
-// (housing + SLEEP_OUTSIDE_MAX) an arrival is turned away (event, so the player knows why).
+// (free_beds(): beds held for ordered soldiers count as taken) an arrival is turned away (event, so the player knows why).
 constexpr float SURVIVORS_PER_DAY = 3.0f;
 constexpr float SURVIVORS_PER_RATING = 0.25f;
 constexpr float SURVIVORS_PER_RADIO = 2.0f;
