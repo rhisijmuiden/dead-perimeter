@@ -3610,6 +3610,7 @@ const Color C_CIWS_GREY = hex(0x8E938F);
 constexpr float SOLDIER_SCALE = 0.97f;
 constexpr float SOLDIER_PIVOT_Y = 1.42f, SOLDIER_PIVOT_Z = -0.02f; // shoulder line (shader `sh`)
 constexpr float SOLDIER_READY = -0.4f; // rifle pitch on patrol (shader `ready`)
+constexpr float SOLDIER_PARAPET_INSET = 0.36f; // closest a soldier steps to the wall line for a steep shot
 const Vector3 &RIFLE_MUZZLE = people::RIFLE_MUZZLE;
 const Vector3 &SNIPER_MUZZLE = people::SNIPER_MUZZLE;
 constexpr float CIWS_TIP = 1.6f; // barrel tip ahead of the elevation pivot (tracers start there)
@@ -3634,6 +3635,21 @@ Vector3 soldier_pose(const Vector3 &p, float a) {
 	const float c = std::cos(a), s = std::sin(a);
 	const float ry = p.y - SOLDIER_PIVOT_Y, rz = p.z - SOLDIER_PIVOT_Z;
 	return Vector3(p.x, SOLDIER_PIVOT_Y + c * ry - s * rz, SOLDIER_PIVOT_Z + s * ry + c * rz);
+}
+
+// Aiming pose of a point of the rifle (UV.y = 1): raised by AIM_LIFT, pitched by `a` about the
+// raised shoulder pivot, the upper body leaned forward by `lean` about the hips (soldier shader).
+Vector3 soldier_aim_pose(const Vector3 &p, float a, float lean) {
+	const Vector3 L = people::AIM_LIFT;
+	const Vector3 P = people::SHOULDER_PIVOT + L;
+	const Vector3 q = p + L;
+	const float c = std::cos(a), s = std::sin(a);
+	const float ry = q.y - P.y, rz = q.z - P.z;
+	Vector3 r(q.x, P.y + c * ry - s * rz, P.z + s * ry + c * rz);
+	const Vector3 H = people::HIP_PIVOT;
+	const float cl = std::cos(-lean), sl = std::sin(-lean);
+	const float hy = r.y - H.y, hz = r.z - H.z;
+	return Vector3(r.x, H.y + cl * hy - sl * hz, H.z + sl * hy + cl * hz);
 }
 
 // Local (put_yaw frame, unscaled) -> world offset.
@@ -3684,13 +3700,15 @@ void DPWorld::update_soldiers(float real_dt) {
 	// Rifle shots fired since the last frame (not yet moved onto a muzzle): core origin = the
 	// soldier's position, end = the target's chest (or where a miss ends).
 	struct NewShot {
-		float x, y;
+		int squad;
+		float x, y, yaw;
+		bool hit;
 		Vector3 end;
 	};
 	std::vector<NewShot> new_shots;
 	for (const Tracer &t : tracers_) {
 		if (!t.snapped && t.streak == 2.5f) {
-			new_shots.push_back({ t.origin.x, t.origin.z, t.origin + t.dir * t.length });
+			new_shots.push_back({ t.squad, t.origin.x, t.origin.z, t.shot_yaw, t.hit, t.origin + t.dir * t.length });
 		}
 	}
 	const dp::CellPos cpc = game_.command_post_cell();
@@ -3749,6 +3767,8 @@ void DPWorld::update_soldiers(float real_dt) {
 				up = up * up * (3.0f - 2.0f * up);
 			}
 			float x = so.x, y = so.y, feet = ground(so.x, so.y);
+			Vector2 inward(0, 0);
+			float room = 0.0f; // how far the soldier may step towards the parapet for a steep shot
 			if (cell >= 0) {
 				const int cx = cell % mw, cy = cell / mw;
 				const dp::Structure *ws = game_.structure_at({ cx, cy });
@@ -3765,43 +3785,87 @@ void DPWorld::update_soldiers(float real_dt) {
 				const dp::Vec2 c = dp::cell_center(cx, cy);
 				const float deck = ground(c.x, c.y) + (on_mg ? mg_deck_height(true, tier) : walkway_height(tier));
 				feet = ground(x, y) + (deck - ground(x, y)) * up;
+				if (!on_mg && up >= 1.0f) {
+					inward = nn;
+					room = std::max(0.0f, inset - SOLDIER_PARAPET_INSET);
+				}
 			}
 			bool aiming = so.state == 2;
-			// Aim pitch: from the shoulder line to the target's chest.
-			auto pitch_to = [&](float tx, float ty, float th) {
-				const float dx = tx - x, dy = ty - y;
-				const float dist = std::sqrt(dx * dx + dy * dy);
-				const float dh = th - (feet + SOLDIER_PIVOT_Y * SOLDIER_SCALE);
-				return std::clamp(std::atan2(dh, std::max(dist, 0.5f)), -1.05f, 0.35f); // down to the wall foot
-			};
-			float pitch = 0.0f;
-			float yaw = so.heading;
 			const uint32_t key = static_cast<uint32_t>(q.id) * 64u + static_cast<uint32_t>(i);
-			if (aiming && so.target >= 0 && static_cast<size_t>(so.target) < game_.horde.capacity()) {
-				const size_t t = static_cast<size_t>(so.target);
-				pitch = pitch_to(game_.horde.x[t], game_.horde.y[t], ground(game_.horde.x[t], game_.horde.y[t]) + 1.1f);
+			// What the rifle points at: the target's chest; from the frame a shot is fired until its
+			// flash ends, the point that shot went to (a kill clears the core target at once). The
+			// shot is matched by squad, position and the core aim yaw, so two soldiers sharing a cell
+			// never take each other's shot, and a hold is only used while it is fresh.
+			bool have = false;
+			Vector3 aim_pt;
+			auto chest = [&](int ti, Vector3 &out) {
+				if (ti < 0 || static_cast<size_t>(ti) >= game_.horde.capacity() || !game_.horde.alive[static_cast<size_t>(ti)]) {
+					return false;
+				}
+				const size_t t = static_cast<size_t>(ti);
+				out = Vector3(game_.horde.x[t], ground(game_.horde.x[t], game_.horde.y[t]) + 1.1f, game_.horde.y[t]);
+				return true;
+			};
+			if (aiming) {
+				have = chest(so.target, aim_pt);
 			}
 			if (so.flash > 0.0f) {
-				// Shot this frame: aim along its line (a kill has already cleared the target);
-				// then hold that aim while the flash lasts.
 				for (const NewShot &ns : new_shots) {
-					if ((ns.x - so.x) * (ns.x - so.x) + (ns.y - so.y) * (ns.y - so.y) < 0.01f) {
-						soldier_aim_[key] = { pitch_to(ns.end.x, ns.end.z, ns.end.y), dp::yaw_of(ns.end.x - x, ns.end.z - y) };
+					if (ns.squad == q.id && (ns.x - so.x) * (ns.x - so.x) + (ns.y - so.y) * (ns.y - so.y) < 0.01f && std::fabs(ns.yaw - so.aim_yaw) < 1e-3f) {
+						Vector3 tp;
+						soldier_aim_[key] = { ns.hit || !chest(so.target, tp) ? ns.end : tp, anim_time_ };
 						break;
 					}
 				}
 				const auto it = soldier_aim_.find(key);
-				if (it != soldier_aim_.end()) {
-					pitch = it->second.pitch;
-					yaw = it->second.yaw;
-					aiming = true;
+				if (it != soldier_aim_.end() && anim_time_ - it->second.t < 0.3f) {
+					aim_pt = it->second.target;
+					have = true;
 				}
 			}
+			aiming = aiming && have;
+			float yaw = so.heading;
+			float a = SOLDIER_READY, lean = 0.0f;
+			Vector3 muzzle_p, barrel(0, 0, -1);
+			if (aiming) {
+				// Face the target from the drawn position, step up to the parapet and lean over it
+				// for a steep shot, then pitch the rifle so the bore line (muzzle -> target) passes
+				// through the aim point: the gun fires where the barrel points.
+				float dx = aim_pt.x - x, dz = aim_pt.z - y;
+				float dist = std::sqrt(dx * dx + dz * dz);
+				const float dh = (aim_pt.y - feet) / SOLDIER_SCALE;
+				const float th0 = std::atan2(dh - (SOLDIER_PIVOT_Y + people::AIM_LIFT.y), std::max(dist, 0.3f) / SOLDIER_SCALE);
+				const float steep = std::clamp((-th0 - 0.55f) / 0.6f, 0.0f, 1.0f);
+				if (room > 0.0f && dist > 1e-3f && -(dx * inward.x + dz * inward.y) > 0.5f * dist) {
+					const float stp = room * steep;
+					x -= inward.x * stp;
+					y -= inward.y * stp;
+					dx = aim_pt.x - x;
+					dz = aim_pt.z - y;
+					dist = std::sqrt(dx * dx + dz * dz);
+				}
+				lean = 0.6f * steep;
+				const float Dl = std::max(dist, 0.3f) / SOLDIER_SCALE;
+				const float xb = muzzle_l.x + people::AIM_LIFT.x; // the bore is right of the body axis
+				yaw = dp::yaw_of(dx, dz) + std::atan2(xb, std::sqrt(std::max(Dl * Dl - xb * xb, 0.01f)));
+				a = th0 + lean;
+				for (int it = 0; it < 3; ++it) {
+					const Vector3 m = soldier_aim_pose(muzzle_l, a, lean);
+					const float th = std::atan2(dh - m.y, std::max(Dl + m.z, 0.15f));
+					// Down to ~80 degrees below the horizon at most, and within the arms' reach.
+					a = std::clamp(th + lean, std::max(-1.3f, lean - 1.4f), 0.45f);
+				}
+				muzzle_p = soldier_aim_pose(muzzle_l, a, lean);
+				barrel = Vector3(0.0f, std::sin(a - lean), -std::cos(a - lean));
+			} else {
+				muzzle_p = soldier_pose(muzzle_l, a);
+				barrel = Vector3(0.0f, std::sin(a), -std::cos(a));
+			}
 			const bool standing = aiming || so.state == 3 || so.state == 4 || (so.state == 1 && so.pause > 0.0f);
-			const float a = aiming ? pitch : SOLDIER_READY;
 			const Vector3 base(x, feet, y);
-			const Vector3 muzzle = base + yaw_xform(soldier_pose(muzzle_l, a), yaw) * SOLDIER_SCALE;
-			soldier_muzzles_.push_back({ so.x, so.y, muzzle });
+			const Vector3 muzzle = base + yaw_xform(muzzle_p, yaw) * SOLDIER_SCALE;
+			const Vector3 bdir = yaw_xform(barrel, yaw);
+			soldier_muzzles_.push_back({ q.id, so.x, so.y, so.aim_yaw, muzzle, bdir });
 			float *qd = sniper ? ps + (ks++) * st : pr + (kr++) * st;
 			put_yaw(qd, yaw, Vector3(SOLDIER_SCALE, SOLDIER_SCALE, SOLDIER_SCALE), base);
 			// Camo base colour, linear (the shader adds the pattern); same olive as the survivor gunners.
@@ -3810,15 +3874,14 @@ void DPWorld::update_soldiers(float real_dt) {
 			const float shade = 0.92f + 0.16f * hash01(h);
 			put_color(qd, Color(c.r * shade, c.g * shade, c.b * shade, 1.0f));
 			qd[16] = standing ? 0.0f : std::fmod(std::fabs(so.anim), 2.0f * dp::PI);
-			qd[17] = aiming ? 1.0f : 0.0f;
+			qd[17] = aiming ? 1.0f + lean : 0.0f;
 			qd[18] = hash01(h + 1u);
-			qd[19] = pitch;
+			qd[19] = aiming ? a : 0.0f;
 			if (so.flash > 0.0f) {
 				// Muzzle flash along the barrel, re-rolled every frame.
 				const uint32_t fh = h ^ static_cast<uint32_t>(anim_time_ * 997.0f);
-				const Vector3 dir = yaw_xform(Vector3(0.0f, std::sin(a), -std::cos(a)), yaw);
 				const float sc = (sniper ? 0.55f : 0.42f) * (0.8f + 0.4f * hash01(fh));
-				put_dir(pf + (kf++) * 12, dir, Vector3(sc, sc, sc * (0.8f + 0.5f * hash01(fh + 1u))), muzzle);
+				put_dir(pf + (kf++) * 12, bdir, Vector3(sc, sc, sc * (0.8f + 0.5f * hash01(fh + 1u))), muzzle);
 			}
 		}
 	}
@@ -3848,6 +3911,9 @@ void DPWorld::snap_new_tracers() {
 			const SoldierMuzzle *best = nullptr;
 			float bd = 0.01f;
 			for (const SoldierMuzzle &m : soldier_muzzles_) {
+				if (m.squad != t.squad || std::fabs(m.yaw - t.shot_yaw) > 1e-3f) {
+					continue; // another soldier (two can share a cell)
+				}
 				const float d2 = (m.cx - t.origin.x) * (m.cx - t.origin.x) + (m.cy - t.origin.z) * (m.cy - t.origin.z);
 				if (d2 < bd) {
 					bd = d2;
@@ -3855,11 +3921,20 @@ void DPWorld::snap_new_tracers() {
 				}
 			}
 			if (best) {
-				const Vector3 span = end - best->p;
-				const float len = span.length();
+				// Out of the drawn muzzle along the drawn barrel (it is aimed at the shot's end
+				// point): up to where the line passes the end point, or meets the ground first.
+				const Vector3 &dir = best->dir;
+				float len = (end - best->p).dot(dir);
 				if (len > 0.3f) {
+					for (float d = 0.5f; d < len; d += 0.5f) {
+						const Vector3 q = best->p + dir * d;
+						if (q.y <= ground(q.x, q.z)) {
+							len = std::max(0.3f, d);
+							break;
+						}
+					}
 					t.origin = best->p;
-					t.dir = span / len;
+					t.dir = dir;
 					t.length = len;
 				}
 			}

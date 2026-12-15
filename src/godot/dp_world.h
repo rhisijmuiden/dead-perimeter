@@ -351,6 +351,10 @@ private:
 		uint8_t kind = 0;
 		int veh = 0; // step 3f: vehicle id (snapped onto its drawn muzzle), 0 none
 		bool coax = false; // step 3f: fired by the tank's coax MG
+		// Rifle shots: firing squad, the core's aim yaw and hit flag (matched to the soldier who fired).
+		int squad = -1;
+		float shot_yaw = 0.0f;
+		bool hit = false;
 	};
 
 	// Simulation
@@ -494,15 +498,18 @@ private:
 	Ref<ShaderMaterial> m_soldier_;
 	// Rifle muzzles drawn this frame (core position -> world muzzle), so rifle tracers start there.
 	struct SoldierMuzzle {
-		float cx = 0.0f, cy = 0.0f;
-		Vector3 p;
+		int squad = -1;
+		float cx = 0.0f, cy = 0.0f, yaw = 0.0f; // core position and aim yaw (to match its shots)
+		Vector3 p; // drawn muzzle
+		Vector3 dir; // drawn barrel direction
 	};
 	std::vector<SoldierMuzzle> soldier_muzzles_;
 	// Aim held from the frame a soldier fires until its muzzle flash ends (key: squad id * 64 +
 	// soldier index): a killing shot clears the core target at once, and the rifle must not snap
 	// level while its flash and tracer still leave the muzzle along the shot line.
 	struct AimHold {
-		float pitch = 0.0f, yaw = 0.0f;
+		Vector3 target; // where the shot went
+		float t = 0.0f; // anim_time_ when it was fired
 	};
 	std::unordered_map<uint32_t, AimHold> soldier_aim_;
 	Node3D *troop_heli_ = nullptr;

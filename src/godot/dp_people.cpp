@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <vector>
 
 using namespace godot;
@@ -18,6 +19,9 @@ namespace people {
 
 const Vector3 RIFLE_MUZZLE(0.13f, 1.45f, -0.88f);
 const Vector3 SNIPER_MUZZLE(0.13f, 1.45f, -1.2f);
+const Vector3 AIM_LIFT(-0.045f, 0.13f, 0.03f);
+const Vector3 SHOULDER_PIVOT(0.0f, 1.42f, -0.02f);
+const Vector3 HIP_PIVOT(0.0f, 0.93f, 0.0f);
 
 namespace {
 
@@ -472,8 +476,10 @@ Ref<ArrayMesh> make_soldier_mesh(const Ref<Material> &mat, bool sniper) {
 					   { h + (h - e).normalized() * -0.04f, 0.036f, 0.036f, 0.036f } },
 				6, true, false, 0.03f);
 	};
+	const int arm0 = static_cast<int>(b.pos.size());
 	arm(rs, re, rh);
 	arm(ls, le, lh);
+	const int arm1 = static_cast<int>(b.pos.size());
 	b.region = S_BOOT; // gloves
 	b.box(rh + V(0.0f, -0.008f, 0.0f), V(0.038f, 0.04f, 0.048f), Basis(), 0.0f);
 	b.box(lh + V(0.0f, -0.012f, 0.0f), V(0.036f, 0.034f, 0.052f), Basis(), 0.0f);
@@ -517,6 +523,17 @@ Ref<ArrayMesh> make_soldier_mesh(const Ref<Material> &mat, bool sniper) {
 		along_z(-0.83f, -0.88f, Y, 0.014f, 6); // muzzle device
 	}
 	(void)zx;
+	// Aim weight (UV.y) of the arms + rifle piece: 1 for the hands and rifle (raised into the
+	// shoulder when aiming), the upper arms blended from 0 at the shoulder to 1 near the elbow.
+	for (int i = arm0; i < static_cast<int>(b.pos.size()); ++i) {
+		float w = 1.0f;
+		if (i < arm1) {
+			const Vector3 &p = b.pos[static_cast<size_t>(i)];
+			const float d = std::min(p.distance_to(rs), p.distance_to(ls));
+			w = std::clamp((d - 0.03f) / 0.2f, 0.0f, 1.0f);
+		}
+		b.uv[static_cast<size_t>(i)].y = w;
+	}
 	return b.build(mat);
 }
 
@@ -1087,9 +1104,11 @@ const char *BODY_END = R"(
 
 // Soldier. Arms + rifle (UV.x = 3) are one rigid piece turned about the shoulder line: carried
 // low on patrol, shouldered and pitched at the target when aiming. UV.x: 0 body, 1 left leg,
-// 2 right leg, 3 arms + rifle; UV.y: knee weight; UV2.x: region (0 skin, 1 camo uniform, 2 gear,
+// 2 right leg, 3 arms + rifle; UV.y: knee / neck weight, on the arms + rifle the aim weight (see
+// people::AIM_LIFT); UV2.x: region (0 skin, 1 camo uniform, 2 gear,
 // 3 gun metal, 4 boots / gloves, 5 helmet cover, 6 ghillie, 7 polymer).
-// INSTANCE_CUSTOM = (walk phase rad 0..2pi, aiming 0/1, seed 0..1, aim pitch rad); instance colour =
+// INSTANCE_CUSTOM = (walk phase rad 0..2pi, 0 patrol / 1 + lean aiming, seed 0..1, aim pitch rad
+// relative to the leaned torso); instance colour =
 // camo base (linear).
 const char *SOLDIER_HEAD = R"(
 shader_type spatial;
@@ -1106,7 +1125,8 @@ varying flat vec3 v_skin;
 const char *SOLDIER_MAIN = R"(
 void vertex() {
 	float phase = INSTANCE_CUSTOM.x;
-	float aim = INSTANCE_CUSTOM.y;
+	float aim = step(0.5, INSTANCE_CUSTOM.y);
+	float lean = max(INSTANCE_CUSTOM.y - 1.0, 0.0);
 	float seed = INSTANCE_CUSTOM.z;
 	float pitch = INSTANCE_CUSTOM.w;
 	float part = UV.x;
@@ -1127,14 +1147,21 @@ void vertex() {
 		rotp(v, n, vec3(ax, 0.5, 0.0), rot_x(-knee * w));
 		rotp(v, n, vec3(ax, 0.95, 0.0), rot_x(0.42 * sin(lp) * moving));
 	} else if (part > 2.5) {
-		rotp(v, n, vec3(0.0, 1.42, -0.02), rot_x(mix(ready + 0.04 * st, pitch, aim)));
+		// Aiming: hands and rifle up into the shoulder pocket, optic at the eye (the upper arms
+		// stretch from the shoulder, elbows come up), then pitched about the raised stock.
+		vec3 lift = AIM_LIFT * aim;
+		v += lift * w;
+		rotp(v, n, SHOULDER + lift * w, rot_x(mix(ready + 0.04 * st, pitch, aim)));
 	} else if (w > 0.0) {
-		// Head (and helmet / hood): aiming, the cheek goes down onto the stock and the eye behind
-		// the optic, following the rifle's pitch; on patrol a slight look down the wall.
-		float hp = mix(-0.08, -0.3 + min(pitch, 0.15) * 0.8, aim);
-		rotp(v, n, vec3(0.0, 1.5, -0.01), rot_y(-0.1 * aim * w) * rot_z(-0.27 * aim * w) * rot_x(hp * w));
+		// Head (and helmet / hood): aiming, the cheek goes down onto the stock and the eye looks
+		// along the optic, tilted with the barrel; on patrol a slight look down the wall.
+		float hp = mix(-0.08, clamp(pitch * 0.9 - 0.14, -1.0, 0.3), aim);
+		rotp(v, n, vec3(0.0, 1.5, -0.01), rot_y(-0.12 * aim * w) * rot_z(-0.3 * aim * w) * rot_x(hp * w));
 	}
 	if (part < 0.5 || part > 2.5) {
+		// Lean over the parapet for steep shots: the upper body bends forward at the hips.
+		float above = part > 2.5 ? 1.0 : clamp((VERTEX.y - 0.93) / 0.45, 0.0, 1.0);
+		rotp(v, n, HIP, rot_x(-lean * above));
 		mat3 b = rot_z(st * 0.035 * (1.0 - aim));
 		v = b * v;
 		n = b * n;
@@ -1204,6 +1231,13 @@ String body_shader_code() {
 	return String(BODY_HEAD) + G_UTIL + G_OUTFIT + G_VARY + BODY_MAIN + G_FRAG + BODY_END;
 }
 
-String soldier_shader_code() { return String(SOLDIER_HEAD) + G_UTIL + SOLDIER_MAIN; }
+String soldier_shader_code() {
+	auto v3 = [](const char *name, const Vector3 &v) {
+		char buf[128];
+		std::snprintf(buf, sizeof buf, "const vec3 %s = vec3(%.4f, %.4f, %.4f);\n", name, v.x, v.y, v.z);
+		return String(buf);
+	};
+	return String(SOLDIER_HEAD) + v3("AIM_LIFT", AIM_LIFT) + v3("SHOULDER", SHOULDER_PIVOT) + v3("HIP", HIP_PIVOT) + G_UTIL + SOLDIER_MAIN;
+}
 
 } // namespace people

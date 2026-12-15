@@ -43,5 +43,13 @@ godot::Color survivor_outfit(uint32_t look, bool gunner);
 // rifle piece pitches about the shoulder line (0, 1.42, -0.02).
 extern const godot::Vector3 RIFLE_MUZZLE;
 extern const godot::Vector3 SNIPER_MUZZLE;
+// Soldier pose (must match the soldier shader). Aiming: the hands and rifle (UV.y = 1, the upper
+// arms blended to 0 at the shoulder) are raised by AIM_LIFT into the shoulder / cheek, the optic
+// at the eye, and the piece pitches about AIM_LIFT + SHOULDER_PIVOT; the upper body can lean
+// forward over the parapet about the hips (HIP_PIVOT), the lean packed into INSTANCE_CUSTOM.y
+// (0 patrol, 1 + lean aiming). Patrol: pitched to the `ready` angle about SHOULDER_PIVOT.
+extern const godot::Vector3 AIM_LIFT;
+extern const godot::Vector3 SHOULDER_PIVOT;
+extern const godot::Vector3 HIP_PIVOT;
 
 } // namespace people
