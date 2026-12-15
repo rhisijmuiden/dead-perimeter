@@ -817,6 +817,13 @@ const char *G_FRAG = R"(
 	// Low, albedo-tinted rim: a strong white rim lifted every top towards white from above.
 	RIM = 0.22;
 	RIM_TINT = 0.7;
+#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
+	// The Compatibility renderer lights the scene darker (no SDFGI / SSAO balance): the dirty
+	// palette went near-black there, so lift it and keep the old rim.
+	ALBEDO *= mix(1.4, 2.4, cloth);
+	RIM = 0.5;
+	RIM_TINT = 0.4;
+#endif
 )";
 
 // Walker / survivor. INSTANCE_CUSTOM = (walk phase rad, attacking 0/1, seed 0..1, jog 0..1);

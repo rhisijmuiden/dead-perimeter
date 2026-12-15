@@ -2328,6 +2328,9 @@ void fragment() {
 	c *= 0.75 + 0.5 * nh;
 	vec3 earth = vec3(0.03, 0.022, 0.016);
 	ALBEDO = mix(earth, c, pool) * mix(1.0, 0.55, night);
+#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
+	ALBEDO *= 1.8; // darker lighting there (see the walker shader)
+#endif
 	ROUGHNESS = mix(0.9, mix(0.1, 0.65, dry), pool * (0.4 + 0.6 * core));
 	SPECULAR = 0.6;
 	ALPHA = max(pool * 0.96, soak * 0.5) * min(1.0, v_life * 1.4);
