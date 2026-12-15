@@ -90,7 +90,7 @@ constexpr float WATER_PUMP_KW = 3.0f;
 constexpr float FIELD_TRAMPLE_DPS = 0.5f; // HP/s per walker standing in a field
 // Housing.
 constexpr int TENT_HOUSING = 4;
-constexpr int COMMAND_POST_HOUSING = 4; // the command post sleeps the first 4
+constexpr int COMMAND_POST_HOUSING = 8; // the command post sleeps the first 8 (balance pass 2: was 4, the start crew of 6 had no room)
 constexpr int SLEEP_OUTSIDE_MAX = 2; // arrivals may exceed housing by this many (morale penalty)
 // Morale.
 constexpr float MORALE_START = 70.0f;
@@ -159,7 +159,7 @@ constexpr int HQ_COST = 300; // materials, paid at order
 constexpr float HQ_BUILD_HOURS = 6.0f; // in-game hours, no crew needed
 constexpr float HQ_SITE_HP = 400.0f; // the construction site adds this to the post's HP pool
 constexpr float HQ_BUNKER_HP = 4000.0f;
-constexpr int HQ_BUNKER_HOUSING = 8;
+constexpr int HQ_BUNKER_HOUSING = 12; // balance pass 2: was 8 (the post now sleeps 8)
 constexpr int HQ_RESEARCH_SLOTS = 4; // researchers in the bunker (category research)
 // Barracks (houses 8; lights draw 2 kW at night).
 constexpr int BARRACKS_HOUSING = 8;
@@ -188,6 +188,20 @@ constexpr int RATING_KILLS_PER_LEVEL = 250; // every this many kills: rating +1 
 constexpr float DEPOT_PER_MIN = 20.0f; // per supply depot
 constexpr int DEPOT_MAX = 3;
 constexpr int DEPOT_COST = 100;
+// Balance pass 2 (playtest 2026-12-15): steady survivor flow. Each dawn (and at the start) the day's
+// arrivals are scheduled between ARRIVAL_FROM_MIN and ARRIVAL_TO_MIN: SURVIVORS_PER_DAY + rating x
+// SURVIVORS_PER_RATING + radio masts x SURVIVORS_PER_RADIO, then -1 per death in the last 3 days and
+// halved while food runs out within a day (whole part sure, the fraction a chance). Without a free bed
+// (housing + SLEEP_OUTSIDE_MAX) an arrival is turned away (event, so the player knows why).
+constexpr float SURVIVORS_PER_DAY = 3.0f;
+constexpr float SURVIVORS_PER_RATING = 0.25f;
+constexpr float SURVIVORS_PER_RADIO = 2.0f;
+constexpr float SURVIVORS_PER_DAY_MAX = 12.0f;
+constexpr float ARRIVAL_FROM_MIN = 7.0f * 60.0f, ARRIVAL_TO_MIN = 19.0f * 60.0f;
+constexpr int RADIO_MAX = 2;
+constexpr int RADIO_COST = 80;
+constexpr float RADIO_KW = 1.0f;
+constexpr float NOISE_RADIO = 6.0f; // loudspeaker loop + beacon: survivors find the gate, so do the dead
 // Whole-wall upgrade.
 constexpr int UPGRADE_LOOP_MAX = 4096; // cells per upgrade_loop()
 constexpr int UPGRADE_LOOP_DISCOUNT_PCT = 10; // cost = ceil(0.9 x sum of the cell differences)
@@ -937,7 +951,8 @@ struct GameEvent {
 		VehicleArrived, // step 3f: a = vehicle id
 		VehicleLost, // a = vehicle id, name
 		VehicleOrderDone, // a = vehicle id, key = order
-		SupplyRatingUp // balance pass 1: a = new command rating, key = reason
+		SupplyRatingUp, // balance pass 1: a = new command rating, key = reason
+		SurvivorTurnedAway // balance pass 2: no free bed for an arrival
 	};
 	Type type = DayStarted;
 	int a = 0, b = 0;
@@ -1071,6 +1086,8 @@ public:
 	void debug_add_kills(int n) { if (n > 0 && n <= 1000000) { add_kills(n); } }
 	// Tests that count materials exactly switch the steady income off (new_game turns it back on).
 	void set_supply_line(bool on) { supply_line_on_ = on; }
+	// Tests that count survivors exactly switch the arrivals off (new_game turns them back on).
+	void set_survivor_arrivals(bool on) { arrivals_on_ = on; }
 	// Dev/test: a squad appears at (x, y) metres now (no CP, beds or flight). Returns its id.
 	int debug_spawn_squad(SquadKind kind, float x, float y);
 	Squad *squad_mut(int id); // tests
@@ -1119,6 +1136,13 @@ public:
 	float supply_line_per_min() const { return SUPPLY_LINE_PER_MIN + RATING_PER_LEVEL_PER_MIN * static_cast<float>(command_rating_); }
 	float depots_per_min() const { return DEPOT_PER_MIN * static_cast<float>(std::min(DEPOT_MAX, supply_depots())); }
 	float materials_per_min() const { return supply_line_per_min() + depots_per_min(); }
+	// Balance pass 2: survivor flow (see SURVIVORS_PER_DAY).
+	int radio_masts() const; // powered ones count for arrivals and noise
+	int radio_masts_on() const;
+	float survivors_per_day() const; // before the food / death penalties
+	float survivors_expected_today() const { return arrivals_expected_; }
+	int arrivals_left_today() const { return static_cast<int>(arrival_times_.size()); }
+	int turned_away_today() const { return turned_away_day_ == clock.day ? turned_away_ : 0; }
 	// Minefields (rectangle from..to, max MINE_RECT_MAX cells a side).
 	MineCheck can_place_mines(CellPos from, CellPos to) const;
 	int place_mines(CellPos from, CellPos to);
@@ -1567,6 +1591,15 @@ private:
 	int rating_kills_ = 0;
 	float materials_acc_ = 0.0f;
 	bool supply_line_on_ = true;
+	// Balance pass 2: today's survivor arrivals (clock minutes, unsorted) and what was planned.
+	std::vector<float> arrival_times_;
+	Rng arrival_rng_{ 1 }; // own stream: arrivals do not shift the economy RNG
+	float arrivals_expected_ = 0.0f;
+	bool arrivals_on_ = true;
+	int turned_away_ = 0, turned_away_day_ = 0;
+	void schedule_arrivals(float from_min);
+	void survivor_arrival();
+	float noise_radio() const;
 	void rating_up(const char *reason);
 	void materials_income(float dt);
 	bool supply_signalled_ = false; // between 09:30 and the flight start

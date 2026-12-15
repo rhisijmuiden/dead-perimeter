@@ -143,6 +143,7 @@ void DPWorld::_bind_methods() {
 	ADD_SIGNAL(MethodInfo("out_of_fuel"));
 	ADD_SIGNAL(MethodInfo("game_over", PropertyInfo(Variant::STRING, "reason_key")));
 	ADD_SIGNAL(MethodInfo("survivor_arrived", PropertyInfo(Variant::STRING, "name")));
+	ADD_SIGNAL(MethodInfo("survivor_turned_away")); // balance pass 2: no free bed
 	ADD_SIGNAL(MethodInfo("survivor_left", PropertyInfo(Variant::STRING, "name"), PropertyInfo(Variant::STRING, "reason_key")));
 	ADD_SIGNAL(MethodInfo("survivor_died", PropertyInfo(Variant::STRING, "name"), PropertyInfo(Variant::STRING, "cause_key")));
 	ADD_SIGNAL(MethodInfo("shortage", PropertyInfo(Variant::STRING, "resource")));
@@ -414,6 +415,9 @@ void DPWorld::drain_events() {
 			case dp::GameEvent::HqCompleted:
 				emit_signal("hq_completed");
 				break;
+			case dp::GameEvent::SurvivorTurnedAway:
+				emit_signal("survivor_turned_away");
+				break;
 			case dp::GameEvent::SupplyRatingUp:
 				emit_signal("supply_rating_up", e.a, String(e.key.c_str()));
 				break;
@@ -635,6 +639,8 @@ Dictionary DPWorld::get_cell_info(const Vector2i &cell) const {
 			d["sensor_count"] = s->sensor_count;
 			d["range_m"] = static_cast<double>(dp::SENSOR_RANGE);
 			d["alerted"] = s->sensor_alert_t < 3.0f;
+		} else if (s->kind == dp::Kind::RadioMast) {
+			d["on_air"] = s->powered; // balance pass 2
 		} else if (s->kind == dp::Kind::SupplyDepot) {
 			d["materials_per_min"] = static_cast<double>(dp::DEPOT_PER_MIN); // balance pass 1
 		} else if (s->kind == dp::Kind::RadarTower) {
@@ -1024,6 +1030,14 @@ Dictionary DPWorld::get_state() const {
 	d["command_rating_max"] = dp::RATING_MAX;
 	d["rating_kills"] = game_.rating_kills();
 	d["rating_kills_per_level"] = dp::RATING_KILLS_PER_LEVEL;
+	// Balance pass 2: survivor flow and its parts (before the food / death penalties).
+	d["survivors_per_day"] = static_cast<double>(game_.survivors_per_day());
+	d["survivors_base_per_day"] = static_cast<double>(dp::SURVIVORS_PER_DAY);
+	d["survivors_rating_per_day"] = static_cast<double>(dp::SURVIVORS_PER_RATING * static_cast<float>(game_.command_rating()));
+	d["survivors_radio_per_day"] = static_cast<double>(dp::SURVIVORS_PER_RADIO * static_cast<float>(std::min(dp::RADIO_MAX, game_.radio_masts_on())));
+	d["arrivals_left_today"] = game_.arrivals_left_today();
+	d["turned_away_today"] = game_.turned_away_today();
+	d["radio_masts"] = game_.radio_masts();
 	d["ammo_cap"] = game_.ammo_cap();
 	d["fuel_cap"] = static_cast<double>(game_.fuel_cap());
 	d["food_rate"] = static_cast<double>(game_.food_rate());

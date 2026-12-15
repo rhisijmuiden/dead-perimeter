@@ -346,6 +346,7 @@ TEST_CASE("economy: unmanned MG tower does not fire; a gunner dies with the towe
 TEST_CASE("economy: shortage signals once, a full day at 0 makes someone leave") {
 	Game g;
 	g.new_game(42);
+	g.set_survivor_arrivals(false); // counts who leaves
 	unlock_farming(g);
 	g.water = 0.05f;
 	auto evs = run(g, day_hours(1.0f));
@@ -362,34 +363,70 @@ TEST_CASE("economy: shortage signals once, a full day at 0 makes someone leave")
 	CHECK(g.survivors.size() < START_SURVIVORS);
 }
 
-TEST_CASE("economy: arrivals at dawn need housing room; repair crew sets repaired cells") {
+TEST_CASE("economy: survivors arrive through the day, need a bed, are turned away without one") {
 	Game g;
 	g.new_game(42);
-	unlock_farming(g);
 	g.materials = 5000;
-	// 6 survivors, housing 4 + 2 outside: no arrivals without a tent.
-	g.food = 100.0f;
-	g.water = 100.0f;
-	for (int d = 0; d < 2; ++d) {
-		g.skip_to_night();
-		auto evs = run_safe(g, 245.0f);
-		CHECK(count(evs, GameEvent::SurvivorArrived) == 0);
-	}
-	CHECK(g.survivors.size() == START_SURVIVORS);
-	put(g, "tent");
-	put(g, "tent");
-	CHECK(g.housing() == COMMAND_POST_HOUSING + 2 * TENT_HOUSING);
-	int arrived = 0;
+	// Balance pass 2: 6 survivors, the post sleeps 8 (+2 outside): room for 4.
+	CHECK(g.housing() == COMMAND_POST_HOUSING);
+	CHECK(g.survivors_per_day() == doctest::Approx(SURVIVORS_PER_DAY));
+	int arrived = 0, away = 0, during_day = 0;
 	for (int d = 0; d < 4; ++d) {
 		g.food = 100.0f;
 		g.water = 100.0f;
-		g.skip_to_night();
-		arrived += count(run_safe(g, 245.0f), GameEvent::SurvivorArrived);
+		for (int i = 0; i < 720 * 30; ++i) { // a full day and night
+			g.step(1.0f / 30.0f);
+			g.horde.clear();
+			for (const GameEvent &e : g.events) {
+				if (e.type == GameEvent::SurvivorArrived) {
+					++arrived;
+					during_day += g.clock.is_night() ? 0 : 1;
+				}
+				away += e.type == GameEvent::SurvivorTurnedAway ? 1 : 0;
+			}
+			g.events.clear();
+		}
 	}
-	CHECK(arrived >= 1); // 0.9 chance per dawn with lots of food
-	CHECK(g.survivors.size() == START_SURVIVORS + static_cast<size_t>(arrived));
-	// Survivors without a job never exceed housing + 2.
+	CHECK(arrived == 4); // the free beds fill up ...
+	CHECK(during_day == arrived); // ... by day, not all at dawn
+	CHECK(away >= 1); // ... and the rest is turned away (with an event)
+	CHECK(static_cast<int>(g.survivors.size()) == g.housing() + SLEEP_OUTSIDE_MAX);
+	put(g, "tent");
+	put(g, "tent");
+	CHECK(g.housing() == COMMAND_POST_HOUSING + 2 * TENT_HOUSING);
+	arrived = 0;
+	for (int d = 0; d < 3; ++d) {
+		g.food = 100.0f;
+		g.water = 100.0f;
+		g.skip_to_night();
+		auto evs = run_safe(g, 245.0f); // to the next morning ...
+		evs = run_safe(g, 480.0f); // ... and through the day
+		arrived += count(evs, GameEvent::SurvivorArrived);
+	}
+	CHECK(arrived >= 4);
 	CHECK(static_cast<int>(g.survivors.size()) <= g.housing() + SLEEP_OUTSIDE_MAX);
+}
+
+TEST_CASE("economy: radio mast adds arrivals and noise while powered, max two") {
+	Game g;
+	g.new_game(42);
+	g.materials = 5000;
+	const CellPos m = free_spot(g, 1, 1, 6);
+	REQUIRE(g.place("radio_mast", m, 0));
+	g.ensure_jobs();
+	CHECK(g.radio_masts() == 1);
+	CHECK(g.radio_masts_on() == 0); // no power yet
+	CHECK(g.survivors_per_day() == doctest::Approx(SURVIVORS_PER_DAY));
+	g.structures[static_cast<size_t>(g.struct_at[static_cast<size_t>(g.cell_index(m))])].powered = true;
+	CHECK(g.radio_masts_on() == 1);
+	CHECK(g.survivors_per_day() == doctest::Approx(SURVIVORS_PER_DAY + SURVIVORS_PER_RADIO));
+	bool listed = false;
+	for (const NoiseSourceInfo &n : g.noise_sources()) {
+		listed = listed || std::string(n.kind) == "radio_mast";
+	}
+	CHECK(listed);
+	REQUIRE(g.place("radio_mast", free_spot(g, 1, 1, 6), 0));
+	CHECK(g.can_place("radio_mast", free_spot(g, 1, 1, 6), 0).reason == "ERR_LIMIT_REACHED");
 }
 
 TEST_CASE("economy: repair crew of one repairs one cell at a time, none repairs nothing") {

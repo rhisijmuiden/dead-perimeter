@@ -49,6 +49,8 @@ enum class Kind : uint8_t {
 	VehicleGate,
 	// Balance pass 1: supply depot (materials income), max DEPOT_MAX.
 	SupplyDepot,
+	// Balance pass 2: radio mast (survivor arrivals), max RADIO_MAX.
+	RadioMast,
 	Count
 };
 

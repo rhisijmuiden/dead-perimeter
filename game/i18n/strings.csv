@@ -484,7 +484,7 @@ SEL_BEDS_VALUE,{n} beds,{n} bedden
 SEL_HQ_UPGRADE,Upgrade to HQ bunker,Uitbouwen tot HQ-bunker
 SEL_HQ_LOCKED_TIP,Open the research panel on HQ bunker,Open het onderzoekspaneel bij HQ-bunker
 SEL_HQ_NEEDS,Research {name} first ({rp} RP). Click to open research.,Onderzoek eerst {name} ({rp} OP). Klik om onderzoek te openen.
-SEL_HQ_FACTS,"4×4 around the post · {cost} materials, paid now · {h} h to build. Beds for 8, 4 research desks, a roof helipad.","4×4 om de post · {cost} materiaal, nu betaald · {h} u bouwtijd. Bedden voor 8, 4 onderzoeksplekken, een helikopterplatform op het dak."
+SEL_HQ_FACTS,"4×4 around the post · {cost} materials, paid now · {h} h to build. Beds for 12, 4 research desks, a roof helipad.","4×4 om de post · {cost} materiaal, nu betaald · {h} u bouwtijd. Bedden voor 12, 4 onderzoeksplekken, een helikopterplatform op het dak."
 SEL_HQ_FACTS_SHORT,4×4 around the post · {cost} materials. Need {short} more.,4×4 om de post · {cost} materiaal. Je komt er {short} tekort.
 SEL_HQ_BUILDING,Building the HQ bunker,HQ-bunker in aanbouw
 SEL_HQ_BUILDING_STATUS,Upgrading,Wordt uitgebouwd
@@ -509,7 +509,7 @@ ALERT_HQ_DONE_BODY,"Beds for 8, 4 research desks, and supply flights now land on
 ALERT_RESEARCH_DONE_HQ,Select the command post to upgrade it to an HQ bunker.,Selecteer de commandopost om hem uit te bouwen tot HQ-bunker.
 NOISE_SRC_HELICOPTER,Helicopter,Helikopter
 RESEARCH_HQ_BUNKER,HQ bunker,HQ-bunker
-RESEARCH_HQ_BUNKER_DESC,"Plans for a 4×4 concrete bunker around the command post: beds for 8, research desks and a helipad.","Bouwtekeningen voor een betonnen bunker van 4×4 om de commandopost: bedden voor 8, onderzoeksplekken en een helikopterplatform."
+RESEARCH_HQ_BUNKER_DESC,"Plans for a 4×4 concrete bunker around the command post: beds for 12, research desks and a helipad.","Bouwtekeningen voor een betonnen bunker van 4×4 om de commandopost: bedden voor 12, onderzoeksplekken en een helikopterplatform."
 RESEARCH_BARRACKS,Barracks,Barakken
 RESEARCH_BARRACKS_DESC,Prefab huts that sleep 8 each. Soldiers will live here.,Geprefabriceerde barakken met elk 8 slaapplaatsen. Hier gaan soldaten wonen.
 RESEARCH_SELF_SUFFICIENCY,Self-sufficiency,Zelfvoorziening
@@ -1076,3 +1076,10 @@ ALERT_RATING_UP_BODY,"{why}. Command rating {n}: the supply line now brings {rat
 RATING_NIGHT_HELD,Night held,Nacht standgehouden
 RATING_NO_BREACH,No breach all night,De hele nacht geen doorbraak
 RATING_KILLS,Kill tally reported,Aantal doden gemeld
+STRUCT_RADIO_MAST,Radio mast,Radiomast
+HINT_RADIO_MAST,"Broadcasts where the safe zone is: +2 survivors a day while powered (1 kW). The loudspeakers draw the dead too (noise 6). Max 2.","Zendt uit waar de veilige zone is: +2 overlevenden per dag zolang hij stroom heeft (1 kW). De luidsprekers trekken ook de doden aan (geluid 6). Max. 2."
+SEL_NOTE_RADIO_MAST,"On the air: +2 survivors a day. Off without power, and then quiet.","In de lucht: +2 overlevenden per dag. Zonder stroom uit, en dan ook stil."
+NOISE_SRC_RADIO_MAST,Radio mast,Radiomast
+TIP_SURVIVOR_FLOW,"About {day} arrive a day, by day (base {base}, command rating +{rating}, radio +{radio}). {left} more expected today. Turned away today for lack of beds: {away}.","Er komen er ongeveer {day} per dag, overdag (basis {base}, commandowaardering +{rating}, radio +{radio}). Vandaag nog {left} verwacht. Vandaag weggestuurd wegens geen bed: {away}."
+ALERT_TURNED_AWAY_TITLE,Survivor turned away,Overlevende weggestuurd
+ALERT_TURNED_AWAY_BODY,"No bed left, so they walked on ({n} today). Build a tent or barracks.","Geen bed meer vrij, dus liep diegene door ({n} vandaag). Bouw een tent of barak."

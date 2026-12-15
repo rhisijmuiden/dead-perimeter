@@ -49,6 +49,8 @@ void farmhouse(MeshBuilder &mb, MeshBuilder &glass, float W, float H);
 void pole(MeshBuilder &mb);
 // Balance pass 1: fenced supply yard (W x H metres, gateway on +Z), loads varied by seed.
 void supply_depot(MeshBuilder &mb, float W, float H, uint32_t seed);
+// Balance pass 2: lattice radio mast with guy wires, loudspeakers and a beacon (1 cell, ~13 m).
+void radio_mast(MeshBuilder &mb);
 
 } // namespace bld
 } // namespace godot

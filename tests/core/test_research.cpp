@@ -506,8 +506,7 @@ TEST_CASE("research: arrivals are specialists about 1 in 6") {
 		}
 		g.food = 100.0f;
 		const size_t before = g.survivors.size();
-		g.skip_to_night();
-		run(g, 250.0f);
+		run(g, 400.0f); // balance pass 2: arrivals come by day
 		for (size_t i = before; i < g.survivors.size(); ++i) {
 			++arrivals;
 			specialists += g.survivors[i].skill == 1 ? 1 : 0;

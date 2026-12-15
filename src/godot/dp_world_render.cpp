@@ -1618,6 +1618,12 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 			}
 			break;
 		}
+		case dp::Kind::RadioMast: { // balance pass 2
+			MeshBuilder mb;
+			bld::radio_mast(mb);
+			add_built(root, mb, m_model_);
+			break;
+		}
 		case dp::Kind::SupplyDepot: { // balance pass 1
 			const float W = static_cast<float>(s.w) * dp::CELL, H = static_cast<float>(s.h) * dp::CELL;
 			MeshBuilder mb;

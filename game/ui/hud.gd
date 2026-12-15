@@ -132,7 +132,7 @@ func setup(p_world: Node, p_build: Node, p_rig: Node3D) -> void:
 	build = p_build
 	rig = p_rig
 	for sig in ["day_started", "night_started", "wall_breached", "structure_destroyed", "out_of_ammo", "out_of_fuel",
-			"survivor_arrived", "survivor_left", "survivor_died", "shortage",
+			"survivor_arrived", "survivor_left", "survivor_died", "shortage", "survivor_turned_away",
 			"research_started", "research_completed", "points_earned", "researcher_promoted",
 			"hq_completed", "supply_inbound", "supply_delivered", "supply_rating_up",
 			"requisition_inbound", "squad_arrived", "soldier_lost", "turret_alert", "squad_promoted",
@@ -1779,6 +1779,14 @@ func _refresh_economy(s: Dictionary) -> void:
 	if s.has("soldiers"):
 		_res.survivors.wrap.tooltip_text = tr("TIP_SURVIVORS_SOLDIERS").format({"n": Settings.fmt_int(n),
 				"s": Settings.fmt_int(soldiers), "cap": Settings.fmt_int(beds), "idle": Settings.fmt_int(idle)})
+	# Balance pass 2: where new people come from, and why they might not.
+	if s.has("survivors_per_day"):
+		_res.survivors.wrap.tooltip_text += "\n" + tr("TIP_SURVIVOR_FLOW").format({
+			"day": Settings.fmt_float(float(s.get("survivors_per_day", 0.0)), 1),
+			"base": Settings.fmt_float(float(s.get("survivors_base_per_day", 0.0)), 0),
+			"rating": Settings.fmt_float(float(s.get("survivors_rating_per_day", 0.0)), 1),
+			"radio": Settings.fmt_float(float(s.get("survivors_radio_per_day", 0.0)), 0),
+			"left": int(s.get("arrivals_left_today", 0)), "away": int(s.get("turned_away_today", 0))})
 	var m: float = s.get("morale", 0.0)
 	var mc := BasePanel.morale_color(m)
 	_set_res(_res.morale, Settings.fmt_int(roundi(m)), " " + tr(BasePanel.morale_key(m)), m < 30.0)
@@ -1889,6 +1897,7 @@ func _noise_icon(kind: String) -> String:
 		"mines": return "mines"
 		"vehicles": return "apc"
 		"tank_gun": return "mbt"
+		"radio_mast": return "radio_mast"
 	return "noise"
 
 
@@ -2730,6 +2739,21 @@ func _on_survivor_arrived(p_name: String) -> void:
 	_alerts.push("info", "people", ["ALERT_ARRIVED_TITLE", {"name": p_name}],
 			["ALERT_ARRIVED_BODY", {"n": int(st.get("survivors", 0)), "cap": int(st.get("survivors_max_housing", 0))}],
 			[], [["BASE_TITLE"], func() -> void: open_base_panel()], 9.0)
+
+
+## Balance pass 2: someone came to the gate but every bed (+2 outside) was taken. One alert at a
+## time; the count says how many today, so a full base reads as a choice, not a bug.
+var _away_alert: Variant = null
+
+
+func _on_survivor_turned_away() -> void:
+	var st: Dictionary = world.call("get_state")
+	var n := int(st.get("turned_away_today", 1))
+	if _away_alert != null and is_instance_valid(_away_alert):
+		_alerts.set_body(_away_alert, ["ALERT_TURNED_AWAY_BODY", {"n": n}])
+		return
+	_away_alert = _alerts.push("intel", "people", ["ALERT_TURNED_AWAY_TITLE"], ["ALERT_TURNED_AWAY_BODY", {"n": n}],
+			[], [["BASE_TITLE"], func() -> void: open_base_panel()], 12.0)
 
 
 func _on_survivor_left(p_name: String, reason_key: String) -> void:
