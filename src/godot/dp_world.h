@@ -10,6 +10,7 @@
 #include <godot_cpp/classes/multi_mesh_instance3d.hpp>
 #include <godot_cpp/classes/node3d.hpp>
 #include <godot_cpp/classes/omni_light3d.hpp>
+#include <godot_cpp/classes/shader.hpp>
 #include <godot_cpp/classes/shader_material.hpp>
 #include <godot_cpp/classes/array_mesh.hpp>
 #include <godot_cpp/classes/cylinder_mesh.hpp>
@@ -398,15 +399,33 @@ private:
 	Ref<StandardMaterial3D> m_model_;
 	// Window panes of the merged houses (dark, glossy; phase 3).
 	Ref<StandardMaterial3D> m_glass_;
-	// Step 3c: supply helicopter (one, shown while a flight is under way), its dust rings and pallet.
-	Node3D *heli_ = nullptr;
-	Node3D *heli_rotor_ = nullptr, *heli_tail_rotor_ = nullptr;
+	// Helicopters (step 3c supply, 3d troop; phase 4 look): one node tree each, shown while a flight
+	// is under way. Body tilts with acceleration; main / tail rotors spin as blades at low rotor speed
+	// and as a soft blur disc at flight speed (never strobing); rotor wash goes to the pooled fx dust
+	// and the grass shader; cabin glow, nav / beacon lights and a pooled landing light at night;
+	// fast-rope ropes and sliding figures for a hover drop (troop helicopter).
+	struct HeliVis {
+		Node3D *root = nullptr;
+		Node3D *rotor = nullptr, *tail_rotor = nullptr;
+		MeshInstance3D *blades = nullptr, *tail_blades = nullptr, *disc = nullptr, *tail_disc = nullptr;
+		MeshInstance3D *beacon = nullptr, *cabin = nullptr;
+		Ref<ShaderMaterial> disc_mat, tail_disc_mat;
+		SpotLight3D *landing = nullptr;
+		MeshInstance3D *rope[2] = {}, *slider[2] = {};
+		float spin = 0.0f, tail_spin = 0.0f, ghost = 0.0f, rpm = 1.0f;
+		float pitch = 0.0f, roll = 0.0f;
+		Vector3 prev, vel;
+		bool has_prev = false, blades_shown = true, disc_shown = true, cabin_shown = false;
+		float sent_strength = -1.0f;
+	};
+	HeliVis supply_vis_, troop_vis_;
 	MeshInstance3D *heli_crate_ = nullptr;
-	MeshInstance3D *heli_beacon_ = nullptr;
-	static constexpr int HELI_DUST_RINGS = 3;
-	MeshInstance3D *heli_dust_[HELI_DUST_RINGS] = {};
-	Ref<StandardMaterial3D> m_dust_[HELI_DUST_RINGS];
-	float heli_spin_ = 0.0f, heli_dust_t_ = 0.0f;
+	Ref<ArrayMesh> heli_body_mesh_, heli_lights_mesh_, heli_blades_mesh_, heli_tail_mesh_, heli_cabin_mesh_, heli_slider_mesh_;
+	Ref<Shader> rotor_shader_;
+	Ref<StandardMaterial3D> m_heli_lights_, m_heli_cabin_, m_rope_;
+	void make_heli(HeliVis &h, const char *name);
+	// Shared per-frame pose, rotors, lights and rotor wash; returns false while hidden.
+	bool update_heli(HeliVis &h, const dp::SupplyFlight &f, int wash_slot, float real_dt, float beacon_phase);
 	std::vector<StructVisual> visuals_;
 	std::vector<Tracer> tracers_;
 	std::vector<float> walk_prev_, walk_rate_; // per horde slot: last phase, smoothed phase rate
@@ -517,12 +536,6 @@ private:
 		float t = 0.0f; // anim_time_ when it was fired
 	};
 	std::unordered_map<uint32_t, AimHold> soldier_aim_;
-	Node3D *troop_heli_ = nullptr;
-	Node3D *troop_rotor_ = nullptr, *troop_tail_rotor_ = nullptr;
-	MeshInstance3D *troop_beacon_ = nullptr;
-	MeshInstance3D *troop_dust_[HELI_DUST_RINGS] = {};
-	Ref<StandardMaterial3D> m_troop_dust_[HELI_DUST_RINGS];
-	float troop_spin_ = 0.0f, troop_dust_t_ = 0.0f;
 	void build_soldiers();
 	void update_soldiers(float real_dt);
 	float soldier_muzzle_height(int tier, bool on_mg) const; // above the cell's ground
@@ -536,7 +549,8 @@ private:
 	// stations and radar towers are structure visuals; drones, mines, contacts, blasts and the
 	// aerostat are batched (MultiMesh) or single nodes. Per-instance data is transform + colour
 	// only (no custom data).
-	MMBatch drone_body_mm_, drone_rotor_mm_, drone_shadow_mm_, drone_ir_mm_;
+	MMBatch drone_body_mm_, drone_rotor_mm_, drone_shadow_mm_, drone_ir_mm_, drone_blur_mm_;
+	Ref<ShaderMaterial> m_drone_blur_; // phase 4: prop blur discs (rotor shader)
 	MMBatch mines_armed_mm_, mines_spent_mm_;
 	// Contacts: solid ring + expanding ping (live), dashed ring (last seen), dark badge and one
 	// glyph batch per source (radar, sensor, mine, drone).
@@ -572,27 +586,35 @@ private:
 	struct VehVisual {
 		int id = 0;
 		float dist = 0.0f; // metres driven (wheel spin, track scroll)
-		float pitch = 0.0f, roll = 0.0f; // smoothed hull tilt
+		float pitch = 0.0f, roll = 0.0f; // smoothed hull tilt (ground)
 		float last_flash = 0.0f, last_gun_flash = 0.0f;
 		float flash_rot = 0.0f, flash_scale = 1.0f;
-		float ring_t = 1e9f, ring_x = 0.0f, ring_y = 0.0f; // tank gun dust ring (seconds since)
 		Vector3 muzzle, coax; // drawn muzzle positions this frame (vehicle tracers start there)
 		bool has_muzzle = false;
 		bool seen = false;
+		// Phase 4 motion: smoothed speed / acceleration / yaw rate, steering, body pitch and roll on
+		// springs (accelerating, braking, cornering, gun recoil), per-wheel suspension, fx emitters.
+		bool init = false;
+		float prev_speed = 0.0f, prev_yaw = 0.0f, accel = 0.0f, yaw_rate = 0.0f, steer = 0.0f;
+		float dpitch = 0.0f, dpitch_v = 0.0f, droll = 0.0f, droll_v = 0.0f;
+		float recoil = 0.0f; // 0..1 gun run-back (main gun / cannon)
+		float wheel_off[12] = {}; // smoothed suspension offset per wheel (2 sides x up to 6 axles)
+		float exhaust_acc = 0.0f, dust_acc = 0.0f, mark_d = 0.0f;
 	};
 	static constexpr int VEH_KINDS = 4;
-	static constexpr int VEH_SPOTS = 6; // headlight spot lights (+ 2 flash lights = 8 vehicle lights)
+	static constexpr int VEH_SPOTS = 6; // headlight spot lights, nearest the camera (+ 2 flash lights = 8 vehicle lights)
 	std::vector<VehVisual> veh_vis_;
 	MMBatch veh_body_mm_[VEH_KINDS], veh_turret_mm_[VEH_KINDS], veh_gun_mm_[VEH_KINDS];
-	MMBatch veh_wheel_mm_, veh_track_mm_, veh_crew_mm_, veh_flash_mm_, veh_lamp_mm_, veh_beam_mm_;
-	MMBatch veh_dust_mm_, veh_impact_mm_;
+	MMBatch veh_wheel_mm_, veh_track_mm_, veh_crew_mm_, veh_flash_mm_, veh_beam_mm_;
+	MMBatch veh_impact_mm_;
+	Ref<ShaderMaterial> m_vehicle_; // phase 4 vehicle paint (grime, wear, lamps)
 	SpotLight3D *veh_spot_[VEH_SPOTS] = {};
 	OmniLight3D *veh_flash_light_ = nullptr, *veh_impact_light_ = nullptr;
 	Ref<ArrayMesh> veh_body_mesh_[VEH_KINDS], veh_turret_mesh_[VEH_KINDS], veh_gun_mesh_[VEH_KINDS];
-	Ref<ArrayMesh> veh_wheel_mesh_, veh_track_mesh_, veh_crew_mesh_, veh_lamp_mesh_;
+	Ref<ArrayMesh> veh_wheel_mesh_, veh_track_mesh_, veh_crew_mesh_;
 	Ref<CylinderMesh> veh_beam_mesh_;
 	Ref<ShaderMaterial> m_track_, m_headbeam_;
-	Ref<StandardMaterial3D> m_veh_lamp_, m_road_;
+	Ref<StandardMaterial3D> m_road_;
 	// Roads: one vertex-coloured mesh per ROAD_CHUNK x ROAD_CHUNK cells, rebuilt where the road grid changed.
 	static constexpr int ROAD_CHUNK = 32;
 	std::vector<MeshInstance3D *> road_chunks_;
