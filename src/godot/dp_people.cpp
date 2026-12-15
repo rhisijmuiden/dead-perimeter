@@ -300,32 +300,43 @@ void add_trunk_head(Builder &b, bool lo, const BodyLook &L, bool hair = false) {
 					Vector3(0, 0, 1));
 		}
 		if (hair) {
-			// Hair shell (region 6) over the skull: tufted, jittered radii for a messy silhouette, a
-			// ragged lower edge (alternate strands hang lower) that follows a hairline sloping from
-			// the forehead down to the nape. The shader shrinks it into the skull (bald) or drops
-			// the back to the collar (long hair).
+			// Hair shell (region 6) hugging the skull: five rings that round off into a dome a
+			// centimetre or two above the scalp (a straight-sided shell read as a bucket from above
+			// and behind), a ragged lower edge (alternate strands hang lower) that follows a
+			// hairline sloping from the forehead down to the nape and tucks in against the neck.
+			// The shader shrinks it into the skull (bald) or drops the back to the collar (long).
 			b.region = 6.0f;
 			const int h0 = static_cast<int>(b.pos.size());
+			constexpr int HS = 12;
 			b.tube({
-						   { V(0, 1.69f, 0.004f), 0.086f, 0.094f, 0.1f, 1, 0.0f },
-						   { V(0, 1.75f, 0.006f), 0.088f, 0.096f, 0.104f, 1, 0.5f },
-						   { V(0, 1.8f, 0.01f), 0.073f, 0.08f, 0.09f, 1, 1.0f },
+						   { V(0, 1.685f, 0.004f), 0.083f, 0.1f, 0.098f, 1, 0.0f },
+						   { V(0, 1.73f, 0.006f), 0.086f, 0.097f, 0.102f, 1, 0.35f },
+						   { V(0, 1.77f, 0.008f), 0.082f, 0.086f, 0.098f, 1, 0.6f },
+						   { V(0, 1.8f, 0.01f), 0.068f, 0.072f, 0.083f, 1, 0.8f },
+						   { V(0, 1.821f, 0.012f), 0.04f, 0.043f, 0.05f, 1, 1.0f },
 				   },
-					12, false, true, 0.0f, 0.035f, Vector3(1, 0, 0), 0.1f, 311u);
-			for (int i = h0; i < h0 + 12; ++i) {
+					HS, false, true, 0.0f, 0.011f, Vector3(1, 0, 0), 0.06f, 311u);
+			for (int i = h0; i < h0 + HS; ++i) {
 				Vector3 &p = b.pos[static_cast<size_t>(i)];
 				const float front = std::clamp(-p.z / 0.09f, -1.0f, 1.0f);
-				p.y += front * 0.055f - 0.03f * hash01(static_cast<uint32_t>(i) * 613u) + (front > 0.5f ? 0.004f : -0.012f);
+				const bool lo_strand = ((i - h0) & 1) == 0;
+				p.y += front * 0.055f - 0.022f * hash01(static_cast<uint32_t>(i) * 613u) + (front > 0.5f ? 0.004f : (lo_strand ? -0.016f : -0.002f));
 				if (front > 0.3f) {
 					p.z += 0.012f; // forehead fringe sits on the brow, not out in the air
+				} else if (front < 0.0f) {
+					// Nape and sides: tuck the edge in against the narrower back of the head / neck.
+					const float k = 1.0f + 0.16f * front;
+					p.x *= k;
+					p.z = 0.004f + (p.z - 0.004f) * k;
 				}
 			}
-			// Tufts: the widest ring and the crown pushed out / up at random.
-			for (int i = h0 + 12; i < h0 + 37; ++i) {
+			// Tufts: small random in / out pushes on the upper rings, the crown a little up.
+			const int h1 = static_cast<int>(b.pos.size());
+			for (int i = h0 + HS; i < h1; ++i) {
 				Vector3 &p = b.pos[static_cast<size_t>(i)];
-				const float out = (hash01(static_cast<uint32_t>(i) * 977u) - 0.35f) * 0.02f;
-				const Vector3 r(p.x, 0.0f, p.z - 0.006f);
-				p += (r.length_squared() > 1e-6f ? r.normalized() : Vector3()) * out + Vector3(0, (i - h0) >= 24 ? std::fabs(out) : 0.0f, 0);
+				const float out = (hash01(static_cast<uint32_t>(i) * 977u) - 0.4f) * 0.012f;
+				const Vector3 r(p.x, 0.0f, p.z - 0.008f);
+				p += (r.length_squared() > 1e-6f ? r.normalized() : Vector3()) * out + Vector3(0, (i - h0) >= 3 * HS ? std::fabs(out) * 0.6f : 0.0f, 0);
 			}
 		}
 	}
@@ -626,7 +637,7 @@ const vec3 BOTTOMS[16] = vec3[16](
 	vec3(0.14, 0.15, 0.19), vec3(0.42, 0.38, 0.31), vec3(0.22, 0.29, 0.30), vec3(0.12, 0.13, 0.17),
 	vec3(0.21, 0.25, 0.33), vec3(0.23, 0.23, 0.21), vec3(0.25, 0.22, 0.19), vec3(1.0, 1.0, 1.0));
 const vec3 HAIRS[6] = vec3[6](vec3(0.07, 0.06, 0.055), vec3(0.17, 0.11, 0.07), vec3(0.32, 0.23, 0.15),
-	vec3(0.55, 0.45, 0.28), vec3(0.52, 0.51, 0.48), vec3(0.42, 0.20, 0.10));
+	vec3(0.46, 0.37, 0.23), vec3(0.40, 0.39, 0.36), vec3(0.42, 0.20, 0.10));
 const vec3 SHOES[5] = vec3[5](vec3(0.08, 0.075, 0.07), vec3(0.24, 0.16, 0.10), vec3(0.40, 0.38, 0.34),
 	vec3(0.25, 0.25, 0.26), vec3(0.40, 0.31, 0.20));
 
@@ -638,7 +649,7 @@ void outfit(float seed, vec4 ic, float living, out vec3 top, out vec3 bot, out v
 	bot = bi == 15 ? top * 0.9 : pow(BOTTOMS[bi], vec3(2.2)) * (0.85 + 0.3 * hs(seed, 2.3));
 	float t = hs(seed, 7.13);
 	vec3 dead = mix(vec3(0.37, 0.40, 0.33), vec3(0.5, 0.5, 0.44), t);
-	dead = mix(dead, vec3(0.42, 0.42, 0.45), step(0.78, hs(seed, 1.9)) * 0.7);
+	dead = mix(dead, vec3(0.40, 0.41, 0.40), step(0.78, hs(seed, 1.9)) * 0.55);
 	vec3 alive = mix(vec3(0.36, 0.24, 0.17), vec3(0.88, 0.70, 0.58), t);
 	skin = pow(mix(dead, alive, living), vec3(2.2));
 	hair = pow(HAIRS[int(hs(seed, 4.7) * 5.99)] * mix(0.72, 1.0, living), vec3(2.2)); // the dead: matted, dirty
@@ -688,12 +699,13 @@ vec3 hair_shape(vec3 v, float region, float along, float style, float seed) {
 	if (region > 5.5) {
 		vec3 c = vec3(0.0, 1.71, 0.0);
 		if (style > 1.5) {
-			v = c + (v - c) * 0.8;
+			v = c + (v - c) * 0.68; // bald: well inside the skull (0.8 poked through at the crown)
 		} else {
-			// Messy strands: each shell vertex pushed out by its own amount per head.
-			float tuft = h1(dot(v, vec3(113.1, 71.7, 37.3)) + seed * 97.0) - 0.3;
-			v = c + (v - c) * vec3(1.0 + 0.07 * hs(seed, 5.9), 1.0 + 0.1 * hs(seed, 6.9), 1.0 + 0.06 * hs(seed, 5.9));
-			v += normalize(v - c) * tuft * 0.042;
+			// Messy strands: each shell vertex pushed out by its own small amount per head; the
+			// volume stays close to the skull (thick shells read as a helmet / bucket).
+			float tuft = h1(dot(v, vec3(113.1, 71.7, 37.3)) + seed * 97.0) - 0.35;
+			v = c + (v - c) * vec3(1.0 + 0.04 * hs(seed, 5.9), 1.0 + 0.05 * hs(seed, 6.9), 1.0 + 0.035 * hs(seed, 5.9));
+			v += normalize(v - c) * tuft * 0.016;
 			v.y -= style * step(along, 0.25) * 0.12 * smoothstep(-0.03, 0.07, v.z);
 		}
 	}
@@ -754,6 +766,9 @@ const char *G_FRAG = R"(
 		float line = mix(v_a.w, mix(1.665, 1.55, step(0.5, v_b.x)), back);
 		float hair = step(line, p.y + (n2 - 0.5) * 0.016) * step(v_b.x, 1.5);
 		col = mix(col, v_hair * (0.8 + 0.4 * n2), hair);
+		// Bare scalp (bald heads, the crown above a receding line): dirty, blotchy skin, a shade
+		// darker than the face, so a bald crown lit from above never reads as a pale patch.
+		col *= 1.0 - (1.0 - hair) * smoothstep(1.73, 1.8, p.y) * (0.2 + 0.2 * n1);
 		float face = smoothstep(-0.045, -0.075, p.z) * (1.0 - hair);
 		vec2 e = vec2(abs(p.x) - 0.032, (p.y - 1.7) * 1.4);
 		col *= 1.0 - face * smoothstep(0.026, 0.01, length(e)) * mix(0.8, 0.45, living);
@@ -812,7 +827,7 @@ const char *G_FRAG = R"(
 		col = mix(col, bc, blood * 0.92);
 	}
 	ALBEDO = col;
-	ROUGHNESS = mix(mix(0.92, 0.6, 1.0 - cloth), 0.3, blood);
+	ROUGHNESS = mix(mix(0.92, mix(0.78, 0.6, living), 1.0 - cloth), 0.3, blood); // dead skin: dry, no shiny scalp
 	SPECULAR = mix(0.4, 0.6, blood);
 	// Low, albedo-tinted rim: a strong white rim lifted every top towards white from above.
 	RIM = 0.22;
