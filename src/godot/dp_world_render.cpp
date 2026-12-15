@@ -576,6 +576,10 @@ void DPWorld::build_materials() {
 	m_zombie_ = shader_mat(people::walker_shader_code());
 	m_zombie_->set_shader_parameter("night", 0.0f);
 	m_zombie_->set_shader_parameter("night_tint", hex(0x8FA0B8));
+	// Far LOD walkers: same look without the per-pixel noise (grime / blood / tear masks).
+	m_zombie_far_ = shader_mat(people::walker_shader_code(true));
+	m_zombie_far_->set_shader_parameter("night", 0.0f);
+	m_zombie_far_->set_shader_parameter("night_tint", hex(0x8FA0B8));
 	// Survivors: same humanoid mesh and shader, upright pose and living skin.
 	m_survivor_ = shader_mat(people::walker_shader_code());
 	m_survivor_->set_shader_parameter("night", 0.0f);
@@ -666,6 +670,7 @@ void DPWorld::build_static_world() {
 	// under a high camera; the night key light is too soft to sell them anyway.
 	zombies_.init(content_, walker_mesh_, true, false, 2048, true, true); // GDD target: 2,000 visible
 	zombies_far_.init(content_, walker_far_mesh_, true, false, 2048, true, true);
+	zombies_far_.inst->set_material_override(m_zombie_far_);
 	survivors_mm_.init(content_, walker_mesh_, true, true, 64, true, true);
 	survivors_mm_.inst->set_material_override(m_survivor_);
 	walk_prev_.clear();
@@ -2026,8 +2031,9 @@ void DPWorld::update_zombies(float real_dt) {
 		walk_rate_.resize(h.capacity(), 0.0f);
 	}
 	// Near walkers get the full mesh, far ones (camera distance > WALKER_LOD_DIST) the cheap one:
-	// at that range a walker is ~25 px tall and the two read the same.
-	constexpr float WALKER_LOD_DIST = 48.0f;
+	// at that range a walker is ~30 px tall and the two read the same (the far one also gets the
+	// cheap shader without per-pixel noise: m_zombie_far_).
+	constexpr float WALKER_LOD_DIST = 42.0f;
 	Vector3 eye;
 	bool have_eye = false; // no camera (headless tools): everything gets the full mesh
 	if (is_inside_tree() && get_viewport()) {
@@ -2205,6 +2211,12 @@ void DPWorld::update_lighting() {
 	env_->set_fog_density(0.0006f + 0.0016f * (1.0f - f)); // clear days, hazy nights
 	if (m_zombie_.is_valid()) {
 		m_zombie_->set_shader_parameter("night", 1.0f - f);
+	}
+	if (m_zombie_far_.is_valid()) {
+		m_zombie_far_->set_shader_parameter("night", 1.0f - f);
+	}
+	if (m_blood_.is_valid()) {
+		m_blood_->set_shader_parameter("night", 1.0f - f);
 	}
 	if (m_survivor_.is_valid()) {
 		m_survivor_->set_shader_parameter("night", 1.0f - f);

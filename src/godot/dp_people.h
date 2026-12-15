@@ -29,7 +29,8 @@ godot::Ref<godot::ArrayMesh> make_walker_mesh(const godot::Ref<godot::Material> 
 // Soldier: rifleman (helmet, plate carrier, pack, rifle with optic) or sniper (ghillie hood, long rifle).
 godot::Ref<godot::ArrayMesh> make_soldier_mesh(const godot::Ref<godot::Material> &mat, bool sniper);
 
-godot::String walker_shader_code(); // the dead (upright = 0) and survivors (upright = 1)
+// the dead (upright = 0) and survivors (upright = 1); far = the far-LOD variant (no per-pixel noise)
+godot::String walker_shader_code(bool far = false);
 godot::String body_shader_code(); // fallen walkers lying on the ground
 godot::String soldier_shader_code();
 

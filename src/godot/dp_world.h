@@ -428,7 +428,7 @@ private:
 	// Shared materials
 	float smoke_gain_ = -1.0f; // diesel smoke albedo gain last sent (update_lighting)
 	Ref<StandardMaterial3D> m_vcol_, m_olive_, m_dark_metal_, m_sandbag_, m_concrete_, m_smoke_, m_wire_, m_cable_, m_wood_, m_steel_;
-	Ref<ShaderMaterial> m_zombie_, m_flash_, m_tracer_, m_beam_, m_survivor_;
+	Ref<ShaderMaterial> m_zombie_, m_zombie_far_, m_flash_, m_tracer_, m_beam_, m_survivor_;
 	Ref<StandardMaterial3D> m_canvas_, m_soil_, m_tin_, m_white_, m_red_light_, m_lamp_glow_;
 	Ref<ArrayMesh> flash_mesh_, walker_mesh_, walker_far_mesh_;
 	Ref<CylinderMesh> beam_mesh_;

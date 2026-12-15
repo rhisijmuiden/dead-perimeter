@@ -519,18 +519,21 @@ struct OutfitTables {
 	static constexpr int N_CASUAL = 16, N_WORK = 6, N_SHIRT = 6, N_SCRUBS = 4, N_UNIFORM = 3;
 	Color casual[N_CASUAL], work[N_WORK], shirt[N_SHIRT], scrubs[N_SCRUBS], uniform[N_UNIFORM], coat;
 	OutfitTables() {
-		static const uint32_t CASUAL[N_CASUAL] = { 0x6E6E6C, 0x3A3B3E, 0x26324A, 0x7A2E2A, 0x34452F, 0x9A7B32, 0xB8B2A2, 0x1F1F21, 0x6A3228,
-			0x5A4030, 0x4A5F7A, 0x9C8E72, 0x4E2228, 0x4F5236, 0x7C7F86, 0x2F4F5A };
-		static const uint32_t WORK[N_WORK] = { 0xB0602A, 0x34465E, 0x5A4030, 0x4F5236, 0x8A7A40, 0x3C3C3C };
-		static const uint32_t SHIRT[N_SHIRT] = { 0x8FA3B8, 0xC4C0B4, 0x9C8E72, 0xA8A8A4, 0x6C7E96, 0xB8A89A };
-		static const uint32_t SCRUBS[N_SCRUBS] = { 0x3F7F86, 0x7FA3B8, 0x5E8A6A, 0x3A4E7A };
+		// The dead wear what they died in, months ago: faded, sun-bleached, mud-soaked. No candy
+		// colours; the brightest top (dingy shirt / white coat) stays a grey-beige well under the
+		// ground's brightness so it never outshines the scene.
+		static const uint32_t CASUAL[N_CASUAL] = { 0x5C5A55, 0x38383A, 0x2E3545, 0x5A302B, 0x3A4131, 0x6E6340, 0x7E786A, 0x232222, 0x573429,
+			0x4E3C2E, 0x46505F, 0x6F6754, 0x44282A, 0x484834, 0x5B5E62, 0x2E4144 };
+		static const uint32_t WORK[N_WORK] = { 0x74513A, 0x343E4B, 0x523D2F, 0x484A36, 0x67603F, 0x3A3A39 };
+		static const uint32_t SHIRT[N_SHIRT] = { 0x667280, 0x7E796D, 0x726956, 0x75726B, 0x535E6C, 0x7A7064 };
+		static const uint32_t SCRUBS[N_SCRUBS] = { 0x3C5557, 0x56666E, 0x4A5C4E, 0x363F55 };
 		static const uint32_t UNIFORM[N_UNIFORM] = { 0x1E2638, 0x202022, 0x2C3440 };
 		for (int i = 0; i < N_CASUAL; ++i) casual[i] = hex(CASUAL[i]).srgb_to_linear();
 		for (int i = 0; i < N_WORK; ++i) work[i] = hex(WORK[i]).srgb_to_linear();
 		for (int i = 0; i < N_SHIRT; ++i) shirt[i] = hex(SHIRT[i]).srgb_to_linear();
 		for (int i = 0; i < N_SCRUBS; ++i) scrubs[i] = hex(SCRUBS[i]).srgb_to_linear();
 		for (int i = 0; i < N_UNIFORM; ++i) uniform[i] = hex(UNIFORM[i]).srgb_to_linear();
-		coat = hex(0xC9C6BE).srgb_to_linear(); // white coat
+		coat = hex(0x837E72).srgb_to_linear(); // once-white coat, now dingy grey-beige
 	}
 };
 
@@ -570,18 +573,24 @@ Color walker_outfit(uint32_t look) {
 		top = T.coat;
 		bot = 8;
 	}
-	const float shade = 0.78f + 0.3f * static_cast<float>((r >> 3) & 0xFFFFu) / 65535.0f;
-	return Color(top.r * shade, top.g * shade, top.b * shade, (static_cast<float>(bot) + 0.5f) / 16.0f);
+	const float shade = 0.72f + 0.24f * static_cast<float>((r >> 3) & 0xFFFFu) / 65535.0f;
+	// Faded towards grey, light tops pulled down hardest (dingy, never the brightest thing on screen).
+	const float lum = 0.3f * top.r + 0.59f * top.g + 0.11f * top.b;
+	const float k = shade / (1.0f + 3.0f * lum);
+	const float fade = 0.3f;
+	return Color((top.r + (lum - top.r) * fade) * k, (top.g + (lum - top.g) * fade) * k, (top.b + (lum - top.b) * fade) * k,
+			(static_cast<float>(bot) + 0.5f) / 16.0f);
 }
 
 Color survivor_outfit(uint32_t look, bool gunner) {
-	static const uint32_t CLOTHES[] = { 0x3E5C7A, 0x8A6A3A, 0x6E7276, 0xB0562E, 0x4F5E3A, 0x7A2E2A, 0xB8B2A2, 0x34465E };
+	// Living, washed now and then, but months into the collapse: muted, no neon.
+	static const uint32_t CLOTHES[] = { 0x3E5670, 0x7A6038, 0x66696C, 0x8A5232, 0x4A5838, 0x6A302B, 0x948E80, 0x34445A };
 	const uint32_t h = mix32(look * 0x85EBCA6Bu + 3u);
 	if (gunner) {
 		const Color c = hex(0x4A4F33).srgb_to_linear();
 		return Color(c.r, c.g, c.b, (7.0f + 0.5f) / 16.0f);
 	}
-	const float shade = 0.85f + 0.3f * hash01(h >> 4);
+	const float shade = 0.82f + 0.2f * hash01(h >> 4);
 	const Color c = hex(CLOTHES[h % 8u]).srgb_to_linear();
 	static const int BOT[] = { 0, 1, 2, 4, 6, 7, 13 };
 	return Color(c.r * shade, c.g * shade, c.b * shade, (static_cast<float>(BOT[(h >> 9) % 7u]) + 0.5f) / 16.0f);
@@ -612,13 +621,13 @@ float vn(vec3 p) {
 // Outfit palettes (sRGB, converted to linear in outfit()) and the per-instance build.
 const char *G_OUTFIT = R"(
 const vec3 BOTTOMS[16] = vec3[16](
-	vec3(0.20, 0.27, 0.40), vec3(0.13, 0.17, 0.27), vec3(0.33, 0.41, 0.53), vec3(0.08, 0.08, 0.09),
-	vec3(0.45, 0.40, 0.29), vec3(0.30, 0.30, 0.30), vec3(0.33, 0.25, 0.18), vec3(0.29, 0.31, 0.21),
-	vec3(0.13, 0.15, 0.21), vec3(0.50, 0.45, 0.36), vec3(0.20, 0.36, 0.40), vec3(0.11, 0.13, 0.19),
-	vec3(0.20, 0.27, 0.40), vec3(0.24, 0.24, 0.22), vec3(0.26, 0.23, 0.20), vec3(1.0, 1.0, 1.0));
+	vec3(0.21, 0.25, 0.33), vec3(0.14, 0.16, 0.23), vec3(0.30, 0.34, 0.41), vec3(0.09, 0.09, 0.09),
+	vec3(0.39, 0.35, 0.27), vec3(0.28, 0.28, 0.27), vec3(0.31, 0.24, 0.18), vec3(0.27, 0.28, 0.20),
+	vec3(0.14, 0.15, 0.19), vec3(0.42, 0.38, 0.31), vec3(0.22, 0.29, 0.30), vec3(0.12, 0.13, 0.17),
+	vec3(0.21, 0.25, 0.33), vec3(0.23, 0.23, 0.21), vec3(0.25, 0.22, 0.19), vec3(1.0, 1.0, 1.0));
 const vec3 HAIRS[6] = vec3[6](vec3(0.07, 0.06, 0.055), vec3(0.17, 0.11, 0.07), vec3(0.32, 0.23, 0.15),
 	vec3(0.55, 0.45, 0.28), vec3(0.52, 0.51, 0.48), vec3(0.42, 0.20, 0.10));
-const vec3 SHOES[5] = vec3[5](vec3(0.08, 0.075, 0.07), vec3(0.24, 0.16, 0.10), vec3(0.58, 0.56, 0.52),
+const vec3 SHOES[5] = vec3[5](vec3(0.08, 0.075, 0.07), vec3(0.24, 0.16, 0.10), vec3(0.40, 0.38, 0.34),
 	vec3(0.25, 0.25, 0.26), vec3(0.40, 0.31, 0.20));
 
 // ic = instance colour (linear top colour, alpha = bottoms code). a = (sleeve end, shorts end,
@@ -628,11 +637,11 @@ void outfit(float seed, vec4 ic, float living, out vec3 top, out vec3 bot, out v
 	int bi = int(clamp(ic.a * 16.0, 0.0, 15.0));
 	bot = bi == 15 ? top * 0.9 : pow(BOTTOMS[bi], vec3(2.2)) * (0.85 + 0.3 * hs(seed, 2.3));
 	float t = hs(seed, 7.13);
-	vec3 dead = mix(vec3(0.42, 0.46, 0.37), vec3(0.58, 0.59, 0.51), t);
-	dead = mix(dead, vec3(0.48, 0.48, 0.52), step(0.78, hs(seed, 1.9)) * 0.7);
+	vec3 dead = mix(vec3(0.37, 0.40, 0.33), vec3(0.5, 0.5, 0.44), t);
+	dead = mix(dead, vec3(0.42, 0.42, 0.45), step(0.78, hs(seed, 1.9)) * 0.7);
 	vec3 alive = mix(vec3(0.36, 0.24, 0.17), vec3(0.88, 0.70, 0.58), t);
 	skin = pow(mix(dead, alive, living), vec3(2.2));
-	hair = pow(HAIRS[int(hs(seed, 4.7) * 5.99)], vec3(2.2));
+	hair = pow(HAIRS[int(hs(seed, 4.7) * 5.99)] * mix(0.72, 1.0, living), vec3(2.2)); // the dead: matted, dirty
 	shoe = pow(SHOES[int(hs(seed, 6.1) * 4.99)], vec3(2.2));
 	float sl = hs(seed, 3.7);
 	a.x = sl < 0.55 ? 1.2 : (sl < 0.85 ? 0.3 : 0.62);
@@ -710,8 +719,14 @@ const char *G_FRAG = R"(
 	float along = v_reg.y;
 	vec3 p = v_rest;
 	float sd = v_b.w;
+#ifdef FAR
+	// Far LOD (~25 px tall): no per-pixel noise, flat grime / blood terms only.
+	float n1 = 0.5;
+	float n2 = 0.5;
+#else
 	float n1 = vn(p * 8.0 + sd * 37.0);
 	float n2 = vn(p * 21.0 + sd * 13.0);
+#endif
 	vec3 col = v_skin;
 	float cloth = 1.0;
 	if (reg < 0.5) {
@@ -733,38 +748,75 @@ const char *G_FRAG = R"(
 	} else if (reg < 4.5) {
 		col = v_shoe;
 		cloth = 0.5;
-	} else {
+	} else if (reg < 5.5) {
 		cloth = 0.0;
 		float back = smoothstep(-0.04, 0.05, p.z);
 		float line = mix(v_a.w, mix(1.665, 1.55, step(0.5, v_b.x)), back);
 		float hair = step(line, p.y + (n2 - 0.5) * 0.016) * step(v_b.x, 1.5);
 		col = mix(col, v_hair * (0.8 + 0.4 * n2), hair);
 		float face = smoothstep(-0.045, -0.075, p.z) * (1.0 - hair);
-		vec2 e = vec2(abs(p.x) - 0.032, (p.y - 1.705) * 1.4);
+		vec2 e = vec2(abs(p.x) - 0.032, (p.y - 1.7) * 1.4);
 		col *= 1.0 - face * smoothstep(0.026, 0.01, length(e)) * mix(0.8, 0.45, living);
-		float mouth = face * smoothstep(0.03, 0.012, length(vec2(p.x, (p.y - 1.618) * 2.4)));
+		float mouth = face * smoothstep(0.03, 0.012, length(vec2(p.x, (p.y - 1.615) * 2.4)));
 		col = mix(col, mix(vec3(0.03, 0.005, 0.004), col * 0.55, living), mouth * mix(0.9, 0.5, living));
+	} else {
+		// Hair shell: strands across the skull, darker at the roots.
+		cloth = 0.0;
+		col = v_hair * (0.35 + 1.1 * n2 * n1) * mix(0.7, 1.0, along);
 	}
 	col *= mix(0.84 + 0.3 * n1, 0.9 + 0.2 * n1, 1.0 - cloth);
 	float blood = 0.0;
+	{
+		// Fade the cloth towards a muddy grey (the dead: months of sun and rain; survivors a little).
+		float l = dot(col, vec3(0.3, 0.59, 0.11));
+		col = mix(col, vec3(l) * vec3(1.06, 0.98, 0.84), mix(0.22, 0.1, living) * cloth);
+		// Grime: mud from the shoes up to the thighs, dirty knees, dark sweat / dirt patches.
+		float mud = smoothstep(0.8, 0.08, p.y + (n1 - 0.5) * 0.3);
+		float knee = step(2.5, reg) * step(reg, 3.5) * smoothstep(0.1, 0.03, abs(p.y - 0.5 + (n2 - 0.5) * 0.06)) * smoothstep(0.0, -0.035, p.z);
+#ifdef FAR
+		float patchy = 0.0;
+#else
+		float patchy = smoothstep(0.58, 0.8, n1 * 0.7 + n2 * 0.45);
+#endif
+		float dirt = clamp(mud * 0.95 + knee * 0.75 + patchy * 0.55, 0.0, 1.0) * mix(1.0, 0.35, living);
+		col = mix(col, col * vec3(0.4, 0.34, 0.26), dirt * mix(0.35, 1.0, cloth));
+	}
 	if (living < 0.5) {
-		// Grime towards the feet, torn cloth showing skin, blood from the mouth down the chest,
-		// on the hands and forearms, and soaked patches.
-		col = mix(col, col * vec3(0.5, 0.45, 0.38), clamp(smoothstep(0.55, 0.0, p.y) + n1 * 0.4 - 0.2, 0.0, 1.0) * cloth);
-		float tear = cloth * step(1.0 - 0.2 * v_b.z, n2 * (0.55 + 0.6 * n1));
+		float bl = v_b.y;
+		float front = smoothstep(0.0, -0.05, p.z);
+		float upper = step(1.0, p.y) * (step(reg, 1.5) + step(4.5, reg) * step(reg, 5.5));
+#ifdef FAR
+		// One soft bib of blood under the mouth.
+		blood = upper * front * smoothstep(0.1, 0.04, abs(p.x)) * smoothstep(1.2, 1.45, p.y) * smoothstep(1.66, 1.6, p.y) * step(0.3, bl) * 0.8;
+#else
+		// Torn cloth showing skin.
+		float tear = cloth * smoothstep(0.92 - 0.2 * v_b.z, 1.0 - 0.2 * v_b.z, n2 * (0.55 + 0.6 * n1));
 		col = mix(col, v_skin * 0.6, tear);
-		float chest = step(reg, 1.5) * smoothstep(0.0, -0.06, p.z) * smoothstep(1.55, 1.38 - 0.3 * v_b.y, p.y) * step(abs(p.x), 0.1 + 0.05 * v_b.y);
-		float drip = step(0.42, vn(vec3(p.x * 38.0, p.y * 3.5, sd * 50.0)));
-		float mouthb = reg > 4.5 ? smoothstep(-0.05, -0.08, p.z) * smoothstep(1.665, 1.6, p.y) * step(0.3, n2) : 0.0;
-		float hands = (reg < 0.5 && p.y < 1.0) ? step(0.55, n2) : 0.0;
-		float soak = step(0.8 - 0.12 * v_b.y, n1) * cloth;
-		blood = max(max(chest * drip, mouthb), max(hands, soak)) * step(0.12, v_b.y);
-		col = mix(col, mix(vec3(0.085, 0.006, 0.004), vec3(0.035, 0.01, 0.007), n2), blood);
+		// Drip streaks from the mouth over the chin down the chest: narrow at the chin, fanning out,
+		// each streak running its own length (stretched noise), soft-edged.
+		float st = vn(vec3(p.x * 44.0, p.y * 2.4, sd * 50.0 + p.z * 3.0));
+		float below = 1.63 - p.y;
+		float width = 0.03 + max(below, 0.0) * (0.2 + 0.25 * bl);
+		float len = 0.1 + 0.42 * bl;
+		float drip = upper * front * smoothstep(width, width * 0.45, abs(p.x)) * smoothstep(-0.02, 0.02, below)
+				* smoothstep(len, len * 0.35, below + (0.55 - st) * 0.35) * smoothstep(0.32, 0.55, st + 0.12 * (1.0 - below));
+		// Hands and forearms up to the sleeve ends, the cuff soaked.
+		float lim = (reg > 1.5 && reg < 2.5) || (reg < 0.5 && p.y < 1.0) ? along : 0.0;
+		float hands = smoothstep(0.78, 0.97, lim + (n2 - 0.5) * 0.3 + (st - 0.5) * 0.2) * step(0.25, bl);
+		// Soaked patches on the clothes: soft edges, running down (stretched streak noise).
+		float soak = smoothstep(0.74 - 0.14 * bl, 0.86 - 0.14 * bl, n1 * 0.75 + st * 0.45 - (n2 - 0.5) * 0.2) * cloth;
+		blood = clamp(max(max(drip, hands), soak) * smoothstep(0.08, 0.2, bl), 0.0, 1.0);
+#endif
+		// Dark wet red-brown, drying darker at the edges; never black.
+		vec3 bc = mix(vec3(0.085, 0.012, 0.008), vec3(0.045, 0.014, 0.009), clamp(n2 * 1.4 - 0.2, 0.0, 1.0));
+		col = mix(col, bc, blood * 0.92);
 	}
 	ALBEDO = col;
-	ROUGHNESS = mix(mix(0.92, 0.6, 1.0 - cloth), 0.32, blood);
-	RIM = 0.6;
-	RIM_TINT = 0.3;
+	ROUGHNESS = mix(mix(0.92, 0.6, 1.0 - cloth), 0.3, blood);
+	SPECULAR = mix(0.4, 0.6, blood);
+	// Low, albedo-tinted rim: a strong white rim lifted every top towards white from above.
+	RIM = 0.22;
+	RIM_TINT = 0.7;
 )";
 
 // Walker / survivor. INSTANCE_CUSTOM = (walk phase rad, attacking 0/1, seed 0..1, jog 0..1);
@@ -914,7 +966,10 @@ const char *WALKER_END = R"(
 	// Night: dark silhouettes with only a faint cold edge (fresnel), no body glow; searchlights,
 	// lamps and fire light them properly.
 	float fres = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
-	ALBEDO *= mix(1.0, 0.45, night * (1.0 - upright));
+	// Light clothes are compressed at night (no pale shirt outshines the scene); blood keeps more
+	// of its red so it reads as dark wet red, not black.
+	float lum = dot(ALBEDO, vec3(0.3, 0.59, 0.11));
+	ALBEDO *= mix(1.0, mix(mix(0.6, 0.85, upright), 0.85, blood) / (1.0 + 2.5 * lum), night);
 	EMISSION = night_tint * night * (0.006 + 0.05 * fres) * (1.0 - 0.6 * upright);
 }
 )";
@@ -989,7 +1044,8 @@ void fragment() {
 )";
 
 const char *BODY_END = R"(
-	ALBEDO *= (0.85 - 0.35 * v_sink) * mix(1.0, 0.6, night);
+	float lum = dot(ALBEDO, vec3(0.3, 0.59, 0.11));
+	ALBEDO *= (0.85 - 0.35 * v_sink) * mix(1.0, mix(0.6, 0.85, blood) / (1.0 + 2.5 * lum), night);
 	EMISSION = night_tint * night * (0.004 + 0.03 * pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0));
 }
 )";
@@ -1100,8 +1156,8 @@ void fragment() {
 
 } // namespace
 
-String walker_shader_code() {
-	return String(WALKER_VERTEX) + G_UTIL + G_OUTFIT + G_VARY + WALKER_MAIN + G_FRAG + WALKER_END;
+String walker_shader_code(bool far) {
+	return String(WALKER_VERTEX) + (far ? "#define FAR\n" : "") + G_UTIL + G_OUTFIT + G_VARY + WALKER_MAIN + G_FRAG + WALKER_END;
 }
 
 String body_shader_code() {
