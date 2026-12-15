@@ -63,6 +63,23 @@ public:
 	// Scorch mark on the ground (fades over `life` seconds).
 	void scorch(const Vector3 &pos, float radius, float life = 240.0f);
 
+	// Phase 4 (vehicles and helicopters). All one-shot pooled particles; callers own the rates.
+	enum MarkKind { MARK_TYRE = 0, MARK_TRACK = 1 };
+	// Dust kicked up behind a wheel or track (light brown, drifts with the wind).
+	void dust_trail(const Vector3 &pos, const Vector3 &vel, float size, float alpha);
+	// Exhaust puff (grey-black diesel smoke, `strength` 0..1 = idle .. full throttle).
+	void exhaust(const Vector3 &pos, const Vector3 &vel, float strength);
+	// One tyre / track print segment on the ground: centred at pos, along the unit XZ direction `dir`,
+	// `width` x `length` metres, darkening by `strength` 0..1; fades over minutes (life by quality,
+	// none on Low). Ring of TRACK_MARKS, oldest overwritten.
+	void track_mark(const Vector3 &pos, const Vector3 &dir, float width, float length, int kind, float strength);
+	// Rotor downwash: dust pushed out along the ground from `center` (ground point), reaching about
+	// `radius`, for one frame of `dt` seconds at `strength` 0..1. `hard` = concrete pad (grey, less).
+	void rotor_wash(const Vector3 &center, float radius, float strength, float dt, bool hard);
+	// Muzzle blast smoke along `dir` (unit) by weapon size: 0 HMG wisp, 1 autocannon, 2 tank gun (with
+	// a flash, a ground shock ring and dust when `ground_y` is within reach).
+	void muzzle_blast(const Vector3 &pos, const Vector3 &dir, int size, float ground_y);
+
 	// Per frame. dt = game-time step (0 while paused); cam = camera position and its ground focus;
 	// daylight 0..1; wind = drift velocity of smoke (m/s, world XZ).
 	void update(float dt, const Vector3 &cam, const Vector3 &focus, float daylight, const Vector3 &wind);
@@ -154,15 +171,16 @@ private:
 	Vector3 last_wind_, last_amb_ = Vector3(1, 1, 1);
 	float sent_day_ = -1.0f; // last daylight sent to the puff shader (`night`)
 
-	Ring puffs_, sparks_, chunks_, casings_, decals_, fire_puffs_, fire_sparks_;
-	static constexpr int RING_COUNT = 7;
-	std::array<Ring *, RING_COUNT> rings() { return { &puffs_, &sparks_, &chunks_, &casings_, &decals_, &fire_puffs_, &fire_sparks_ }; }
+	Ring puffs_, sparks_, chunks_, casings_, decals_, fire_puffs_, fire_sparks_, marks_;
+	static constexpr int RING_COUNT = 8;
+	std::array<Ring *, RING_COUNT> rings() { return { &puffs_, &sparks_, &chunks_, &casings_, &decals_, &fire_puffs_, &fire_sparks_, &marks_ }; }
+	float wash_acc_ = 0.0f; // fractional rotor-wash puffs carried between frames
 	std::vector<FireSlot> fires_;
 	std::vector<LightSrc> light_srcs_;
 	std::vector<OmniLight3D *> lights_;
 
 	// Shared across games (built once).
-	Ref<ShaderMaterial> m_puff_, m_spark_, m_chunk_, m_decal_;
+	Ref<ShaderMaterial> m_puff_, m_spark_, m_chunk_, m_decal_, m_mark_;
 	Ref<Shader> sh_puff_soft_, sh_puff_hard_; // with / without the soft-particle depth read (High+ / Low-Medium)
 	Ref<Texture2D> noise_;
 	StringName sn_fx_time_, sn_wind_, sn_ambient_, sn_density_;
