@@ -2113,6 +2113,7 @@ Presentation only; no gameplay or `get_state()` change.
 - **Fast-rope** (troop flight): two ropes drop from the hoist arms over the last 3.5 s of the
   inbound leg, two figures slide down, ropes stay while hovering and are cut early in the ground phase.
 - **Drones**: flying drones swap their props for a small rotor-shader blur disc (one MultiMesh).
+
 ## Balance pass 1: steady materials income (playtest 2026-12-15)
 
 Playtest: materials only came from the 600 start stock and demolition refunds, so a base stalled
