@@ -2273,13 +2273,15 @@ namespace {
 // Lying walker: the walker mesh posed flat by people::body_shader_code() (dp_people.cpp), same
 // outfit data as the walker it was.
 
-// Blood decal: a procedural splat on a flat quad (irregular lobed edge, a few droplets), wet red
-// drying to brown as it fades. COLOR = (shape seed, unused, unused, life 1..0). The quad follows
-// the terrain normal (update_bodies) and is pulled a little towards the camera in clip space,
-// so it never z-fights with the ground on slopes.
+// Blood pool: a procedural splat on a flat quad: irregular noise-edged pool with a few drops and
+// smears, a dark glossy wet centre, a soaked-earth fringe, drying to brown and matte as it fades;
+// darker at night. COLOR = (shape seed, unused, unused, life 1..0). The quad follows the terrain
+// normal (update_bodies) and is pulled a little towards the camera in clip space, so it never
+// z-fights with the ground on slopes.
 const char *BLOOD_SHADER = R"(
 shader_type spatial;
 render_mode blend_mix, depth_draw_never, cull_disabled, specular_schlick_ggx;
+uniform float night = 0.0;
 varying float v_seed;
 varying float v_life;
 
@@ -2291,26 +2293,44 @@ void vertex() {
 	POSITION = PROJECTION_MATRIX * vp;
 }
 
+float bh(vec2 i) { return fract(sin(dot(i, vec2(127.1, 311.7))) * 43758.5453); }
+float bn(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(bh(i), bh(i + vec2(1.0, 0.0)), f.x), mix(bh(i + vec2(0.0, 1.0)), bh(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+
 void fragment() {
 	vec2 p = UV * 2.0 - 1.0;
-	float r = length(p);
-	float a = atan(p.y, p.x);
 	float s = v_seed * 40.0;
-	float edge = 0.6 + 0.11 * sin(a * 3.0 + s) + 0.07 * sin(a * 5.0 + s * 1.7) + 0.05 * sin(a * 9.0 + s * 2.3);
-	float m = 1.0 - smoothstep(edge - 0.05, edge, r);
-	for (int i = 0; i < 4; i++) {
-		float fi = float(i);
-		vec2 c = vec2(cos(s + fi * 2.1), sin(s * 1.3 + fi * 2.1)) * (0.7 + 0.2 * fract(s * 0.37 + fi * 0.61));
-		float rr = 0.05 + 0.07 * fract(s * 0.71 + fi * 0.29);
-		m = max(m, 1.0 - smoothstep(rr - 0.03, rr, length(p - c)));
-	}
+	vec2 o = vec2(s * 1.7, s * 2.3);
+	// Slightly stretched along a random direction (the body fell that way).
+	float a = s * 0.37;
+	vec2 q = mat2(vec2(cos(a), sin(a)), vec2(-sin(a), cos(a))) * p;
+	q.x *= 0.8 + 0.25 * fract(s * 0.13);
+	// Two noise octaves (blood pools overlap a lot in a pile: keep the per-pixel cost low).
+	float nl = bn(q * 2.4 + o);
+	float nh = bn(q * 7.5 + o * 1.3);
+	float shape = 0.82 - length(q) * 1.25 + (nl - 0.5) * 0.95 + (nh - 0.5) * 0.35;
+	float pool = smoothstep(0.0, 0.09, shape);
+	// Drops and short smears around the pool.
+	pool = max(pool, smoothstep(0.8, 0.86, nh) * smoothstep(1.0, 0.55, length(q)));
+	float soak = smoothstep(-0.22, 0.04, shape); // dark wet earth just outside the blood
+	float core = smoothstep(0.08, 0.45, shape);
 	float age = 1.0 - v_life;
-	float core = 1.0 - smoothstep(0.0, edge, r);
-	vec3 wet = vec3(0.26, 0.025, 0.02);
-	vec3 dry = vec3(0.13, 0.045, 0.03);
-	ALBEDO = mix(mix(wet, dry, clamp(age * 1.8, 0.0, 1.0)), vec3(0.09, 0.01, 0.01), core * 0.6);
-	ROUGHNESS = mix(0.3, 0.95, clamp(age * 2.5, 0.0, 1.0));
-	ALPHA = m * min(1.0, v_life * 1.4) * 0.92;
+	float dry = clamp(age * 1.7, 0.0, 1.0);
+	vec3 wet = vec3(0.055, 0.007, 0.005);
+	vec3 deep = vec3(0.022, 0.004, 0.003);
+	vec3 brown = vec3(0.04, 0.018, 0.011);
+	vec3 c = mix(wet, deep, core * 0.75);
+	c = mix(c, brown, dry * (1.0 - 0.5 * core));
+	c *= 0.75 + 0.5 * nh;
+	vec3 earth = vec3(0.03, 0.022, 0.016);
+	ALBEDO = mix(earth, c, pool) * mix(1.0, 0.55, night);
+	ROUGHNESS = mix(0.9, mix(0.1, 0.65, dry), pool * (0.4 + 0.6 * core));
+	SPECULAR = 0.6;
+	ALPHA = max(pool * 0.96, soak * 0.5) * min(1.0, v_life * 1.4);
 }
 )";
 
