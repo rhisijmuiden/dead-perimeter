@@ -9,7 +9,7 @@ const CATEGORIES := [
 	["defence", "CAT_DEFENCE", "shield", ["wall", "gate", "mg_nest", "upgrade", "ciws"]],
 	["power", "CAT_POWER", "power", ["generator", "pole", "windmill", "battery"]],
 	["food", "CAT_FOOD_WATER", "food", ["field", "farmhouse", "hand_pump", "water_pump", "water_tower"]],
-	["base", "CAT_BASE", "house", ["tent", "warehouse", "research_tent", "barracks"]],
+	["base", "CAT_BASE", "house", ["tent", "warehouse", "research_tent", "barracks", "supply_depot"]],
 	# Step 3e: detection. The minefield tile opens the mine tools (lay / re-arm / clear).
 	["intel", "CAT_INTEL", "radar", ["motion_sensor", "drone_station", "radar_tower", "mines"]],
 	# Step 3f: roads and the vehicle buildings. The contract puts the garage and the hangar in
@@ -37,6 +37,8 @@ const KINDS := {
 	"warehouse": ["STRUCT_WAREHOUSE", "warehouse", 80],
 	"research_tent": ["STRUCT_RESEARCH_TENT", "research_tent", 40],
 	"barracks": ["STRUCT_BARRACKS", "barracks", 120],
+	# Balance pass 1: supply depot (+20 materials a minute, max 3).
+	"supply_depot": ["STRUCT_SUPPLY_DEPOT", "supply_depot", 100],
 	"ciws": ["STRUCT_CIWS", "ciws", 250],
 	# Not a structure: the wall upgrade tool (drag along a wall, step 3b).
 	"upgrade": ["TOOL_UPGRADE", "upgrade", 0],
@@ -88,7 +90,7 @@ const SIZES := {
 	"field": Vector2i(3, 3), "farmhouse": Vector2i(2, 2), "warehouse": Vector2i(3, 2),
 	"water_tower": Vector2i(2, 2), "tent": Vector2i(2, 2), "research_tent": Vector2i(2, 2),
 	"barracks": Vector2i(3, 2), "drone_station": Vector2i(2, 2), "radar_tower": Vector2i(2, 2),
-	"garage": Vector2i(3, 4), "heavy_hangar": Vector2i(4, 5),
+	"garage": Vector2i(3, 4), "heavy_hangar": Vector2i(4, 5), "supply_depot": Vector2i(3, 3),
 }
 
 ## Vehicle gate: cells along the wall line, centred on the anchor (contract: 3).

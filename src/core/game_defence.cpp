@@ -118,6 +118,12 @@ void Game::add_kills(int n) {
 	if (n > 0) {
 		zombies_killed += n;
 		add_points(POINTS_PER_KILL * static_cast<float>(n));
+		// Balance pass 1: High Command rewards results with a faster supply line.
+		rating_kills_ += n;
+		while (rating_kills_ >= RATING_KILLS_PER_LEVEL) {
+			rating_kills_ -= RATING_KILLS_PER_LEVEL;
+			rating_up("RATING_KILLS");
+		}
 	}
 }
 

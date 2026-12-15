@@ -47,6 +47,8 @@ void hand_pump(MeshBuilder &mb);
 void water_pump(MeshBuilder &mb);
 void farmhouse(MeshBuilder &mb, MeshBuilder &glass, float W, float H);
 void pole(MeshBuilder &mb);
+// Balance pass 1: fenced supply yard (W x H metres, gateway on +Z), loads varied by seed.
+void supply_depot(MeshBuilder &mb, float W, float H, uint32_t seed);
 
 } // namespace bld
 } // namespace godot

@@ -47,6 +47,8 @@ enum class Kind : uint8_t {
 	HeavyHangar,
 	// Step 3f playtest: 3-cell vehicle gate in a straight wall line (wide vehicles: APC, tank).
 	VehicleGate,
+	// Balance pass 1: supply depot (materials income), max DEPOT_MAX.
+	SupplyDepot,
 	Count
 };
 

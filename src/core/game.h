@@ -20,7 +20,7 @@
 namespace dp {
 
 // Prototype numbers (docs/ARCHITECTURE.md "Gameplay rules").
-constexpr int START_MATERIALS = 600;
+constexpr int START_MATERIALS = 1000; // balance pass 1 (playtest 2026-12-15): was 600
 constexpr float START_FUEL = 400.0f;
 constexpr int START_AMMO = 3000;
 constexpr float ZOMBIE_SHAMBLE = 1.1f;
@@ -70,7 +70,7 @@ constexpr float WATER_PER_SURVIVOR_DAY = 1.5f;
 // Storage caps: command post base + per storage building.
 constexpr float BASE_FOOD_CAP = 100.0f;
 constexpr float BASE_WATER_CAP = 100.0f;
-constexpr int BASE_MATERIALS_CAP = 600;
+constexpr int BASE_MATERIALS_CAP = 1500; // balance pass 1: was 600
 constexpr int BASE_AMMO_CAP = 4000;
 constexpr float BASE_FUEL_CAP = 400.0f;
 constexpr int WAREHOUSE_MATERIALS = 400;
@@ -177,6 +177,17 @@ constexpr int SUPPLY_ZONE_CLEAR = 3; // no structure within this many cells of t
 constexpr int SUPPLY_ZONE_TAIL = 5; // and none within this many cells along the tail (boom + tail rotor reach ~9 m back)
 constexpr int SUPPLY_ZONE_OPEN = 2; // open ground (no trees, water, houses) within this many cells
 constexpr float SUPPLY_CRUISE_ALT = 45.0f; // metres above the landing point at the map edge (renderer)
+
+// Balance pass 1 (playtest 2026-12-15): steady materials income. High Command's supply line delivers
+// materials all the time (day and night), faster as the command rating rises; supply depots add their
+// own share. Rates are per minute of game time at x1 (= real minutes at normal speed).
+constexpr float SUPPLY_LINE_PER_MIN = 60.0f;
+constexpr float RATING_PER_LEVEL_PER_MIN = 10.0f; // + this per command rating level
+constexpr int RATING_MAX = 20;
+constexpr int RATING_KILLS_PER_LEVEL = 250; // every this many kills: rating +1 (also +1 per night held, +1 without breach)
+constexpr float DEPOT_PER_MIN = 20.0f; // per supply depot
+constexpr int DEPOT_MAX = 3;
+constexpr int DEPOT_COST = 100;
 // Whole-wall upgrade.
 constexpr int UPGRADE_LOOP_MAX = 4096; // cells per upgrade_loop()
 constexpr int UPGRADE_LOOP_DISCOUNT_PCT = 10; // cost = ceil(0.9 x sum of the cell differences)
@@ -925,7 +936,8 @@ struct GameEvent {
 		AerostatArrived,
 		VehicleArrived, // step 3f: a = vehicle id
 		VehicleLost, // a = vehicle id, name
-		VehicleOrderDone // a = vehicle id, key = order
+		VehicleOrderDone, // a = vehicle id, key = order
+		SupplyRatingUp // balance pass 1: a = new command rating, key = reason
 	};
 	Type type = DayStarted;
 	int a = 0, b = 0;
@@ -1055,6 +1067,10 @@ public:
 	bool line_of_sight(float ax, float ay, float bx, float by, bool *see_through = nullptr) const;
 	// Dev/test: add command points (debug builds only from script).
 	void debug_add_cp(float amount);
+	// Balance pass 1 (tests, debug): counts kills like the defences do (points, command rating).
+	void debug_add_kills(int n) { if (n > 0 && n <= 1000000) { add_kills(n); } }
+	// Tests that count materials exactly switch the steady income off (new_game turns it back on).
+	void set_supply_line(bool on) { supply_line_on_ = on; }
 	// Dev/test: a squad appears at (x, y) metres now (no CP, beds or flight). Returns its id.
 	int debug_spawn_squad(SquadKind kind, float x, float y);
 	Squad *squad_mut(int id); // tests
@@ -1096,6 +1112,13 @@ public:
 	int drones_flying() const;
 	float radar_range() const { return RADAR_RANGE * (research_done(Research::RadarRange) ? RADAR_RANGE_MULT : 1.0f); }
 	int radar_towers() const;
+	// Balance pass 1: steady materials income (see SUPPLY_LINE_PER_MIN).
+	int command_rating() const { return command_rating_; }
+	int rating_kills() const { return rating_kills_; } // kills towards the next rating level
+	int supply_depots() const;
+	float supply_line_per_min() const { return SUPPLY_LINE_PER_MIN + RATING_PER_LEVEL_PER_MIN * static_cast<float>(command_rating_); }
+	float depots_per_min() const { return DEPOT_PER_MIN * static_cast<float>(std::min(DEPOT_MAX, supply_depots())); }
+	float materials_per_min() const { return supply_line_per_min() + depots_per_min(); }
 	// Minefields (rectangle from..to, max MINE_RECT_MAX cells a side).
 	MineCheck can_place_mines(CellPos from, CellPos to) const;
 	int place_mines(CellPos from, CellPos to);
@@ -1539,6 +1562,13 @@ private:
 	int supply_day_ = 0; // day of the last 10:00 flight started
 	int supply_signal_day_ = 0; // day supply_inbound was sent
 	int supply_delivered_day_ = 0; // day the 10:00 delivery was handed in
+	// Balance pass 1: command rating, kills towards its next level, materials income not yet whole.
+	int command_rating_ = 0;
+	int rating_kills_ = 0;
+	float materials_acc_ = 0.0f;
+	bool supply_line_on_ = true;
+	void rating_up(const char *reason);
+	void materials_income(float dt);
 	bool supply_signalled_ = false; // between 09:30 and the flight start
 	Vec2 supply_entry_;
 	mutable uint32_t landing_version_ = ~0u; // structures_version the cached landing was found for

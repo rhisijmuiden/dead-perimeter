@@ -29,6 +29,8 @@ TEST_CASE("terrain generation is deterministic per seed") {
 TEST_CASE("game: build ring, night horde attacks walls and the MG kills") {
 	Game g;
 	g.new_game(42);
+	g.set_supply_line(false); // runs out of the old 600 start materials on purpose
+	g.materials = 600;
 	const CellPos cp = g.command_post_cell();
 	CHECK(g.structure_at(cp)->kind == Kind::CommandPost);
 	const int x0 = cp.x - 6, x1 = cp.x + 7, y0 = cp.y - 6, y1 = cp.y + 7;

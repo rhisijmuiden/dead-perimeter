@@ -388,6 +388,39 @@ void Game::add_materials_capped(int amount) {
 	}
 }
 
+// ---------------------------------------------------------------- balance pass 1: materials income
+
+int Game::supply_depots() const {
+	int n = 0;
+	for (const Structure &s : structures) {
+		n += s.kind == Kind::SupplyDepot ? 1 : 0;
+	}
+	return n;
+}
+
+void Game::materials_income(float dt) {
+	// Whole materials only (the stock is an int); the fraction carries over. At a full store the
+	// delivery is lost, like a full warehouse at the 10:00 heli.
+	materials_acc_ += materials_per_min() * dt / 60.0f;
+	if (materials_acc_ >= 1.0f) {
+		const int whole = static_cast<int>(materials_acc_);
+		materials_acc_ -= static_cast<float>(whole);
+		add_materials_capped(whole);
+	}
+}
+
+void Game::rating_up(const char *reason) {
+	if (command_rating_ >= RATING_MAX) {
+		return;
+	}
+	++command_rating_;
+	GameEvent e;
+	e.type = GameEvent::SupplyRatingUp;
+	e.a = command_rating_;
+	e.key = reason;
+	events.push_back(e);
+}
+
 // ---------------------------------------------------------------- per step
 
 float Game::farmhouse_boost(const Structure &field) const {

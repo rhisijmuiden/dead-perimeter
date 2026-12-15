@@ -1706,6 +1706,7 @@ void DPWorld::fx_event(const dp::GameEvent &e) {
 		case dp::Kind::Farmhouse:
 		case dp::Kind::Warehouse:
 		case dp::Kind::Barracks:
+		case dp::Kind::SupplyDepot:
 		case dp::Kind::Field:
 			boom = 0.7f;
 			fire = std::clamp(0.6f + 0.2f * static_cast<float>(std::max(w, h)), 0.8f, 1.6f);

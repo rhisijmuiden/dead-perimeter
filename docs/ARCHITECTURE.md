@@ -2113,3 +2113,24 @@ Presentation only; no gameplay or `get_state()` change.
 - **Fast-rope** (troop flight): two ropes drop from the hoist arms over the last 3.5 s of the
   inbound leg, two figures slide down, ropes stay while hovering and are cut early in the ground phase.
 - **Drones**: flying drones swap their props for a small rotor-shader blur disc (one MultiMesh).
+
+## Balance pass 1: steady materials income (playtest 2026-12-15)
+
+Playtest: materials only came from the 600 start stock and demolition refunds, so a base stalled
+after a wall and a few MG towers. Now:
+
+- **Supply line** from High Command: `SUPPLY_LINE_PER_MIN` = 60 materials a minute (game time at x1,
+  so real minutes at normal speed), day and night, added whole each substep (`materials_income`,
+  fraction carried in `materials_acc_`). A full store loses the delivery; no backlog.
+- **Command rating** 0..`RATING_MAX` (20): +1 at each dawn (`RATING_NIGHT_HELD`), +1 more when no wall
+  cell was breached (`RATING_NO_BREACH`), +1 every `RATING_KILLS_PER_LEVEL` (250) kills (`RATING_KILLS`).
+  Each level adds `RATING_PER_LEVEL_PER_MIN` (10/min). Event `SupplyRatingUp` (a = rating, key = reason)
+  -> signal `supply_rating_up(rating, reason_key)`.
+- **Supply depot** (`supply_depot`, 3×3, 100 materials, 250 HP, max `DEPOT_MAX` = 3, `ERR_LIMIT_REACHED`):
+  +`DEPOT_PER_MIN` (20/min) each. Blocks like other buildings, burns like a warehouse.
+- `START_MATERIALS` 600 -> 1000, `BASE_MATERIALS_CAP` 600 -> 1500.
+- `get_state()`: `materials_per_min`, `supply_line_per_min`, `depots_per_min`, `supply_depots`,
+  `supply_depots_max`, `command_rating`, `command_rating_max`, `rating_kills`, `rating_kills_per_level`.
+  `get_cell_info` on a depot: `materials_per_min`.
+- The unlimited test option is unchanged (materials topped up, no income added). Tests that count
+  materials exactly call `Game::set_supply_line(false)`.

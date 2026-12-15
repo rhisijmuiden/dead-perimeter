@@ -49,18 +49,18 @@ const COSTS := {"wall": 5, "gate": 20, "mg_nest": 80, "generator": 60, "pole": 4
 	"field": 15, "farmhouse": 60, "hand_pump": 20, "water_pump": 50, "warehouse": 80,
 	"water_tower": 60, "tent": 25, "windmill": 70, "battery": 60, "research_tent": 40, "barracks": 120, "ciws": 250,
 	"motion_sensor": 15, "drone_station": 80, "radar_tower": 120,
-	"garage": 120, "heavy_hangar": 260, "vehicle_gate": 60}  # step 3f
+	"garage": 120, "heavy_hangar": 260, "vehicle_gate": 60, "supply_depot": 100}  # step 3f, balance pass 1
 const MAX_HP := {"wall": 100.0, "gate": 150.0, "mg_nest": 200.0, "generator": 120.0, "pole": 40.0, "command_post": 1500.0,
 	"field": 60.0, "farmhouse": 200.0, "hand_pump": 80.0, "water_pump": 120.0, "warehouse": 300.0,
 	"water_tower": 200.0, "tent": 80.0, "windmill": 120.0, "battery": 100.0, "research_tent": 100.0, "barracks": 400.0, "ciws": 400.0,
 	"motion_sensor": 40.0, "drone_station": 150.0, "radar_tower": 200.0,
-	"garage": 300.0, "heavy_hangar": 600.0, "vehicle_gate": 450.0}  # step 3f
+	"garage": 300.0, "heavy_hangar": 600.0, "vehicle_gate": 450.0, "supply_depot": 250.0}  # step 3f, balance pass 1
 ## Step 3a footprints (unrotated w x h). Rotation quarter = rotation / 2; odd quarters swap w and h.
 ## The anchor cell passed to place/can_place is the top-left of the rotated footprint.
 const SIZES := {"field": Vector2i(3, 3), "farmhouse": Vector2i(2, 2), "warehouse": Vector2i(3, 2),
 	"water_tower": Vector2i(2, 2), "tent": Vector2i(2, 2), "research_tent": Vector2i(2, 2),
 	"barracks": Vector2i(3, 2), "drone_station": Vector2i(2, 2), "radar_tower": Vector2i(2, 2),
-	"garage": Vector2i(3, 4), "heavy_hangar": Vector2i(4, 5)}  # step 3f
+	"garage": Vector2i(3, 4), "heavy_hangar": Vector2i(4, 5), "supply_depot": Vector2i(3, 3)}  # step 3f, balance pass 1
 const JOBS := {"field": 1, "farmhouse": 2, "hand_pump": 1, "water_pump": 1, "mg_nest": 1, "research_tent": 3}
 const JOB_CATEGORY := {"field": "food", "farmhouse": "food", "hand_pump": "water", "water_pump": "water", "mg_nest": "defence",
 	"research_tent": "research", "command_post": "research"}
@@ -732,7 +732,12 @@ func get_state() -> Dictionary:
 		"food_cap": 100.0 + 200.0 * _cells_of("warehouse").size(),
 		"water": _water,
 		"water_cap": 100.0 + 300.0 * _cells_of("water_tower").size(),
-		"materials_cap": 600 + 400 * _cells_of("warehouse").size(),
+		"materials_cap": 1500 + 400 * _cells_of("warehouse").size(),
+		# Balance pass 1: steady income (the stub shows the figures; it does not add materials).
+		"materials_per_min": 60.0 + 20.0 * mini(3, _cells_of("supply_depot").size()),
+		"supply_line_per_min": 60.0, "depots_per_min": 20.0 * mini(3, _cells_of("supply_depot").size()),
+		"supply_depots": _cells_of("supply_depot").size(), "supply_depots_max": 3,
+		"command_rating": 0, "command_rating_max": 20, "rating_kills": 0, "rating_kills_per_level": 250,
 		"ammo_cap": 4000 + 3000 * _cells_of("warehouse").size(),
 		"fuel_cap": 400.0 + 300.0 * _cells_of("warehouse").size(),
 		"food_rate": _food_rate(),

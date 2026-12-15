@@ -690,5 +690,95 @@ void pole(MeshBuilder &mb) {
 	face(mb, Vector3(-0.08f, 1.6f, 0.11f), Vector3(0.16f, 0, 0), Vector3(0, 0.08f, 0), Vector3(0, 0, 1), C_SODIUM); // number tag
 }
 
+
+// Balance pass 1: supply depot. Fenced gravel yard where High Command's convoys drop building
+// loads: a concrete pad, chain-link fence on posts with an open gateway, pallets of cement bags,
+// lumber stacks, a 20 ft container with sodium stripes, a forklift-ish tug and drums.
+void supply_depot(MeshBuilder &mb, float W, float H, uint32_t seed) {
+	const float hx2 = W * 0.5f - 0.15f, hz2 = H * 0.5f - 0.15f;
+	abox(mb, Vector3(-hx2, -0.2f, -hz2), Vector3(hx2, 0.06f, hz2), hx(0x77746B)); // gravel pad
+	abox(mb, Vector3(-hx2 + 0.6f, 0.06f, -hz2 + 0.6f), Vector3(hx2 - 0.6f, 0.1f, -0.2f), C_CONC); // unloading slab
+	// Fence: posts every ~1.5 m, two rails, a gap of 2.4 m in the +Z side (gateway).
+	auto fence = [&](const Vector3 &a, const Vector3 &b, float gap_lo, float gap_hi) {
+		const float len = (b - a).length();
+		const Vector3 d = (b - a) / len;
+		const int n = std::max(2, static_cast<int>(len / 1.5f));
+		for (int i = 0; i <= n; ++i) {
+			const float t = len * static_cast<float>(i) / static_cast<float>(n);
+			if (t > gap_lo + 0.05f && t < gap_hi - 0.05f) {
+				continue;
+			}
+			const Vector3 p = a + d * t;
+			cyl(mb, p, p + Vector3(0, 1.9f, 0), 0.05f, 0.05f, 6, C_GALV);
+		}
+		auto rail = [&](float t0, float t1) {
+			if (t1 - t0 < 0.1f) {
+				return;
+			}
+			for (const float y : { 0.15f, 1.85f }) {
+				const Vector3 p0 = a + d * t0 + Vector3(0, y, 0), p1 = a + d * t1 + Vector3(0, y, 0);
+				cyl(mb, p0, p1, 0.03f, 0.03f, 5, C_GALV, false);
+			}
+			// Mesh panel: a thin dark face both ways (reads as chain-link from the game camera).
+			const Vector3 out(-d.z, 0, d.x);
+			const Vector3 p = a + d * t0 + Vector3(0, 0.15f, 0);
+			face(mb, p, d * (t1 - t0), Vector3(0, 1.7f, 0), out, hx(0x4E534F));
+			face(mb, p + d * (t1 - t0), -d * (t1 - t0), Vector3(0, 1.7f, 0), -out, hx(0x4E534F));
+		};
+		rail(0.0f, std::min(len, gap_lo));
+		rail(std::max(0.0f, gap_hi), len);
+	};
+	const float gx = W * 0.5f - 0.3f; // gateway centred on +Z
+	fence(Vector3(-hx2, 0, -hz2), Vector3(hx2, 0, -hz2), 1e9f, 1e9f);
+	fence(Vector3(hx2, 0, -hz2), Vector3(hx2, 0, hz2), 1e9f, 1e9f);
+	fence(Vector3(-hx2, 0, hz2), Vector3(-hx2, 0, -hz2), 1e9f, 1e9f);
+	fence(Vector3(-hx2, 0, hz2), Vector3(hx2, 0, hz2), gx - 1.2f, gx + 1.2f);
+	// Container along -X with door bars and sodium hazard stripes.
+	const Vector3 c0(-hx2 + 0.4f, 0.06f, -hz2 + 0.5f), c1(-hx2 + 2.85f, 2.65f, -hz2 + 0.5f + 1.2f * 0 + 4.2f);
+	abox(mb, c0, c1, hx(0x4F5A3C));
+	for (int k = 1; k < 14; ++k) {
+		const float z = c0.z + (c1.z - c0.z) * static_cast<float>(k) / 14.0f;
+		face(mb, Vector3(c1.x + 0.01f, 0.2f, z - 0.05f), Vector3(0, 0, 0.1f), Vector3(0, 2.3f, 0), Vector3(1, 0, 0), hx(0x434D33));
+	}
+	for (int k = 0; k < 6; ++k) {
+		face(mb, Vector3(c0.x + 0.25f + 0.4f * k, 2.66f, c1.z - 0.35f), Vector3(0.2f, 0, 0), Vector3(0, 0, 0.3f), Vector3(0, 1, 0), k % 2 ? C_HAZ_DK : C_SODIUM);
+	}
+	// Pallets of cement bags and lumber stacks, varied per depot.
+	uint32_t h = seed * 2654435761u + 17u;
+	auto rnd = [&]() { h = h * 1664525u + 1013904223u; return static_cast<float>((h >> 8) & 0xFFFF) / 65535.0f; };
+	for (int i = 0; i < 4; ++i) {
+		const float x = -0.2f + 1.3f * static_cast<float>(i % 2), z = -hz2 + 0.9f + 1.4f * static_cast<float>(i / 2);
+		abox(mb, Vector3(x - 0.55f, 0.1f, z - 0.55f), Vector3(x + 0.55f, 0.25f, z + 0.55f), C_PLANK); // pallet
+		const int layers = 2 + static_cast<int>(rnd() * 3.0f);
+		for (int l = 0; l < layers; ++l) {
+			abox(mb, Vector3(x - 0.5f, 0.25f + 0.22f * l, z - 0.5f), Vector3(x + 0.5f, 0.45f + 0.22f * l, z + 0.5f), vary(C_BAG[(i + l) % 3], h, 0.06f));
+		}
+	}
+	for (int i = 0; i < 2; ++i) {
+		const float x = hx2 - 1.0f, z = -hz2 + 1.0f + 2.0f * static_cast<float>(i);
+		const int layers = 3 + static_cast<int>(rnd() * 3.0f);
+		for (int l = 0; l < layers; ++l) {
+			abox(mb, Vector3(x - 0.15f, 0.1f + 0.06f + 0.16f * l, z - 0.75f), Vector3(x + 0.6f, 0.1f + 0.06f + 0.16f * l + 0.04f, z + 0.75f), C_TIMBER_LT); // bearer
+			for (int b = 0; b < 4; ++b) {
+				const float bx = x - 0.1f + 0.17f * b;
+				abox(mb, Vector3(bx, 0.1f + 0.1f + 0.16f * l, z - 0.9f), Vector3(bx + 0.14f, 0.1f + 0.22f + 0.16f * l, z + 0.9f), vary(C_PLANK, h + b + l * 7u, 0.08f));
+			}
+		}
+	}
+	// Drums and a small site tug by the gateway.
+	for (int i = 0; i < 3; ++i) {
+		const Vector3 p(hx2 - 0.5f - 0.6f * i, 0.06f, hz2 - 0.6f);
+		cyl(mb, p, p + Vector3(0, 0.9f, 0), 0.29f, 0.29f, 10, i == 1 ? C_RUST : hx(0x3E5A3A));
+	}
+	abox(mb, Vector3(-1.2f, 0.35f, hz2 - 2.2f), Vector3(0.0f, 1.0f, hz2 - 1.2f), C_SODIUM); // tug body
+	abox(mb, Vector3(-1.1f, 1.0f, hz2 - 2.1f), Vector3(-0.5f, 1.9f, hz2 - 1.3f), C_DARK); // cab
+	for (const float x : { -1.05f, -0.15f }) {
+		for (const float z : { hz2 - 2.15f, hz2 - 1.25f }) {
+			cyl(mb, Vector3(x, 0.3f, z), Vector3(x + 0.0f, 0.3f, z) + Vector3(0, 0, z > hz2 - 1.7f ? 0.1f : -0.1f), 0.28f, 0.28f, 10, C_DARK);
+		}
+	}
+	ground_ao(mb, 0.0f, 0.9f, 0.6f);
+}
+
 } // namespace bld
 } // namespace godot

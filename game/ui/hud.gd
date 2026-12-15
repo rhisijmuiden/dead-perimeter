@@ -134,7 +134,7 @@ func setup(p_world: Node, p_build: Node, p_rig: Node3D) -> void:
 	for sig in ["day_started", "night_started", "wall_breached", "structure_destroyed", "out_of_ammo", "out_of_fuel",
 			"survivor_arrived", "survivor_left", "survivor_died", "shortage",
 			"research_started", "research_completed", "points_earned", "researcher_promoted",
-			"hq_completed", "supply_inbound", "supply_delivered",
+			"hq_completed", "supply_inbound", "supply_delivered", "supply_rating_up",
 			"requisition_inbound", "squad_arrived", "soldier_lost", "turret_alert", "squad_promoted",
 			"sensor_alert", "mine_blast", "drone_report", "roaming_horde_spawned", "aerostat_arrived",
 			"vehicle_arrived", "vehicle_lost", "vehicle_order_done"]:
@@ -1698,8 +1698,12 @@ func _refresh_points(s: Dictionary) -> void:
 
 func _refresh_top_bar() -> void:
 	var s := state
-	var mat_txt := "∞" if bool(s.get("unlimited_points", false)) else Settings.fmt_int(int(s.get("materials", 0)))
-	_set_res(_res.materials, mat_txt, "", false)
+	var unlimited := bool(s.get("unlimited_points", false))
+	var mat_txt := "∞" if unlimited else Settings.fmt_int(int(s.get("materials", 0)))
+	# Balance pass 1: the steady income sits next to the stock ("+60/min"), like food and water.
+	var mat_rate: float = s.get("materials_per_min", 0.0)
+	var mat_small := "" if unlimited or mat_rate <= 0.0 else "+" + Settings.fmt_int(roundi(mat_rate)) + tr("UNIT_PER_MIN")
+	_set_res(_res.materials, mat_txt, mat_small, false)
 	var fuel: float = s.get("fuel", 0.0)
 	_set_res(_res.fuel, Settings.fmt_int(roundi(fuel)), " " + tr("UNIT_LITRE"), fuel < LOW_FUEL)
 	var ammo: int = s.get("ammo", 0)
@@ -1708,7 +1712,16 @@ func _refresh_top_bar() -> void:
 	var dem: float = s.get("power_demand", 0.0)
 	var bat_ok: bool = float(s.get("battery", 0.0)) > 0.05
 	_set_res(_res.power, Settings.fmt_float(dem, 0), "/" + Settings.fmt_float(prod, 0) + " " + tr("UNIT_KW"), dem > prod + 0.01 and not bat_ok)
-	_stock_tip(_res.materials, "RES_MATERIALS", float(s.get("materials", 0)), s.get("materials_cap", null))
+	if s.has("materials_per_min"):
+		_res.materials.wrap.tooltip_text = tr("TIP_MATERIALS_INCOME").format({
+			"v": Settings.fmt_int(int(s.get("materials", 0))), "cap": Settings.fmt_int(int(s.get("materials_cap", 0))),
+			"rate": Settings.fmt_int(roundi(mat_rate)), "line": Settings.fmt_int(roundi(float(s.get("supply_line_per_min", 0.0)))),
+			"rating": int(s.get("command_rating", 0)), "rating_max": int(s.get("command_rating_max", 20)),
+			"depots": int(s.get("supply_depots", 0)), "depots_max": int(s.get("supply_depots_max", 3)),
+			"dep": Settings.fmt_int(roundi(float(s.get("depots_per_min", 0.0)))),
+			"kpl": int(s.get("rating_kills_per_level", 250)), "k": int(s.get("rating_kills", 0))})
+	else:
+		_stock_tip(_res.materials, "RES_MATERIALS", float(s.get("materials", 0)), s.get("materials_cap", null))
 	_stock_tip(_res.ammo, "RES_AMMO", float(ammo), s.get("ammo_cap", null))
 	_stock_tip(_res.fuel, "RES_FUEL", fuel, s.get("fuel_cap", null))
 	_refresh_economy(s)
@@ -2784,6 +2797,13 @@ func _show_command_post() -> void:
 	build.set_tool("")
 	_focus_cell(cp)
 	build.select(cp)
+
+
+## Balance pass 1: the command rating rose, so the materials supply line runs faster.
+func _on_supply_rating_up(rating: int, reason_key: String) -> void:
+	var st: Dictionary = world.call("get_state")
+	_alerts.push("info", "materials", ["ALERT_RATING_UP_TITLE"], ["ALERT_RATING_UP_BODY", {"why": [reason_key],
+			"n": rating, "rate": Settings.fmt_int(roundi(float(st.get("materials_per_min", 0.0))))}], [], [], 8.0)
 
 
 func _on_hq_completed() -> void:

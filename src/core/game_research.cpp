@@ -164,6 +164,11 @@ void Game::research_dawn() {
 	if (walls_breached == 0) {
 		earn(POINTS_NO_BREACH, "POINTS_NO_BREACH");
 	}
+	// Balance pass 1: the command rating (materials supply line) rises with every night held.
+	rating_up("RATING_NIGHT_HELD");
+	if (walls_breached == 0) {
+		rating_up("RATING_NO_BREACH");
+	}
 }
 
 // ---------------------------------------------------------------- queries

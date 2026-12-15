@@ -959,7 +959,7 @@ void DPWorld::rebuild_walls() {
 		range.structure = static_cast<int>(si);
 		range.tier = clamp_tier(s.tier);
 		range.shade = wall_shade(s);
-		range.seed = hash01(static_cast<uint32_t>(s.x * 73856093) ^ static_cast<uint32_t>(s.y * 19349663));
+		range.seed = hash01(static_cast<uint32_t>(s.x) * 73856093u ^ static_cast<uint32_t>(s.y) * 19349663u);
 		const int t = range.tier;
 		const float dmg = shade_damage(range.shade);
 		range.first[0] = static_cast<int>(segs[t][0].size());
@@ -1404,7 +1404,7 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 			const float deck = mg_deck_height(ow, s.tier);
 			const float leg = mg_leg_offset(ow, s.tier); // leg offset from the cell centre
 			const float base = mg_leg_base(ow, s.tier); // tier 7: the stand sits on the wall top
-			const uint32_t seed = static_cast<uint32_t>(s.x * 73856093) ^ static_cast<uint32_t>(s.y * 19349663);
+			const uint32_t seed = static_cast<uint32_t>(s.x) * 73856093u ^ static_cast<uint32_t>(s.y) * 19349663u;
 			{
 				MeshBuilder mb;
 				bld::mg_tower(mb, ow, deck, leg, base, MG_PIVOT_ABOVE_DECK, seed);
@@ -1616,6 +1616,13 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 				bld::warehouse(mb, W, H, s.w >= s.h);
 				add_built(root, mb, m_model_);
 			}
+			break;
+		}
+		case dp::Kind::SupplyDepot: { // balance pass 1
+			const float W = static_cast<float>(s.w) * dp::CELL, H = static_cast<float>(s.h) * dp::CELL;
+			MeshBuilder mb;
+			bld::supply_depot(mb, W, H, static_cast<uint32_t>(s.x) * 73856093u ^ static_cast<uint32_t>(s.y) * 19349663u);
+			add_built(root, mb, m_model_);
 			break;
 		}
 		case dp::Kind::WaterTower: {
@@ -6042,7 +6049,7 @@ void DPWorld::make_vehicle_bay_visual(StructVisual &v, Node3D *root, const dp::S
 	const float D = static_cast<float>(q % 2 == 0 ? s.h : s.w) * dp::CELL; // depth
 	const float hx = W * 0.5f, hz = D * 0.5f, t = 0.25f;
 	const float wall_h = hangar ? 3.4f : 3.9f, door_h = hangar ? 3.4f : 3.35f;
-	const uint32_t seed = static_cast<uint32_t>(s.x * 73856093) ^ static_cast<uint32_t>(s.y * 19349663);
+	const uint32_t seed = static_cast<uint32_t>(s.x) * 73856093u ^ static_cast<uint32_t>(s.y) * 19349663u;
 	Node3D *shell = memnew(Node3D);
 	shell->set_rotation(Vector3(0, yaw, 0));
 	root->add_child(shell);

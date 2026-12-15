@@ -1058,3 +1058,21 @@ SEL_NOTE_VEHICLE_GATE,"6 m wide: every vehicle fits, the tank too. The motor ope
 VEH_BUILD_VEHICLE_GATE,Build vehicle gate,Bouw voertuigpoort
 VEH_GATE_ANY_TIP,Fits through any gate.,Past door elke poort.
 VEH_GATE_WIDE_TIP,Too wide for a gate: needs a vehicle gate (6 m).,Te breed voor een poort: heeft een voertuigpoort (6 m) nodig.
+STRUCT_SUPPLY_DEPOT,Supply depot,Bevoorradingsdepot
+HINT_SUPPLY_DEPOT,"3×3. Unloading yard for High Command's convoys: +20 materials a minute. Max 3.","3×3. Losplaats voor de konvooien van het Hoofdkwartier: +20 materiaal per minuut. Max. 3."
+SEL_NOTE_SUPPLY_DEPOT,"Convoys unload building loads here: +20 materials a minute, day and night.","Konvooien laden hier bouwmateriaal uit: +20 materiaal per minuut, dag en nacht."
+UNIT_PER_MIN,/min,/min
+TIP_MATERIALS_INCOME,"Materials: {v} of {cap} stored. +{rate} a minute, day and night.
+Supply line from High Command: +{line}/min (rating {rating} of {rating_max}).
+Supply depots ({depots} of {depots_max}): +{dep}/min.
+Rating +1 for every night held, +1 more without a breach, +1 every {kpl} kills ({k} of {kpl} towards the next).
+A full store loses the delivery: build a warehouse.","Materiaal: {v} van {cap} opgeslagen. +{rate} per minuut, dag en nacht.
+Bevoorradingslijn van het Hoofdkwartier: +{line}/min (waardering {rating} van {rating_max}).
+Bevoorradingsdepots ({depots} van {depots_max}): +{dep}/min.
+Waardering +1 voor elke overleefde nacht, +1 extra zonder doorbraak, +1 per {kpl} doden ({k} van {kpl} naar de volgende).
+Is de opslag vol, dan gaat de levering verloren: bouw een opslagloods."
+ALERT_RATING_UP_TITLE,High Command is impressed,Het Hoofdkwartier is onder de indruk
+ALERT_RATING_UP_BODY,"{why}. Command rating {n}: the supply line now brings {rate} materials a minute.","{why}. Commandowaardering {n}: de bevoorradingslijn brengt nu {rate} materiaal per minuut."
+RATING_NIGHT_HELD,Night held,Nacht standgehouden
+RATING_NO_BREACH,No breach all night,De hele nacht geen doorbraak
+RATING_KILLS,Kill tally reported,Aantal doden gemeld

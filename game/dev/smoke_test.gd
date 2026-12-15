@@ -246,7 +246,12 @@ func _economy(w: Node3D) -> void:
 	print("economy built: materials=%d survivors=%d housing=%d idle=%d prio=%s" % [st["materials"], st["survivors"],
 		st["survivors_max_housing"], st["idle"], st["job_priority"]])
 	_check(st["survivors_max_housing"] == 4 + 8, "housing: command post 4 + 2 tents (%s)" % st["survivors_max_housing"])
-	_check(st["food_cap"] == 300.0 and st["materials_cap"] == 1000, "warehouse raises caps")
+	_check(st["food_cap"] == 300.0 and st["materials_cap"] == 1900, "warehouse raises caps")
+	# Balance pass 1: steady materials income, a supply depot adds to it.
+	_check(float(st.get("materials_per_min", 0.0)) == 60.0, "supply line 60/min (%s)" % st.get("materials_per_min"))
+	var depot := _find_free(w, "supply_depot", 0, cp, 6)
+	_check(depot.x >= 0 and w.place("supply_depot", depot, 0), "place supply depot")
+	_check(float(w.get_state()["materials_per_min"]) == 80.0, "depot adds 20/min")
 	# defence 1 > water 2 > food 3 > repair 0: everyone has a job.
 	_check(w.get_cell_info(mg)["jobs_filled"] == 1, "MG tower manned")
 	_check(w.get_cell_info(field)["jobs_filled"] == 1, "field staffed")
