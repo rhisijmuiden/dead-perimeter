@@ -408,6 +408,23 @@ TEST_CASE("economy: survivors arrive through the day, need a bed, are turned awa
 	CHECK(static_cast<int>(g.survivors.size()) <= g.housing());
 }
 
+TEST_CASE("economy: arrivals never take beds held for ordered soldiers") {
+	Game g;
+	g.new_game(42);
+	g.materials = 5000;
+	put(g, "tent"); // 12 beds, 6 survivors: 6 free
+	g.debug_add_cp(1000.0f);
+	REQUIRE(g.requisition("rifle_squad")); // 4 beds held
+	CHECK(g.free_beds() == 2);
+	for (int i = 0; i < 720 * 30; ++i) { // a day and a night: arrivals, squad lands
+		g.step(1.0f / 30.0f);
+		g.horde.clear();
+		g.events.clear();
+	}
+	CHECK(g.people() <= g.housing());
+	CHECK(g.free_beds() >= 0);
+}
+
 TEST_CASE("economy: radio mast adds arrivals and noise while powered, max two") {
 	Game g;
 	g.new_game(42);

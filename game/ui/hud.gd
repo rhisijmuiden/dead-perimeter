@@ -2741,7 +2741,7 @@ func _on_survivor_arrived(p_name: String) -> void:
 			[], [["BASE_TITLE"], func() -> void: open_base_panel()], 9.0)
 
 
-## Balance pass 2: someone came to the gate but every bed (+2 outside) was taken. One alert at a
+## Balance pass 2: someone came to the gate but every bed was taken (or held for ordered soldiers). One alert at a
 ## time; the count says how many today, so a full base reads as a choice, not a bug.
 var _away_alert: Variant = null
 

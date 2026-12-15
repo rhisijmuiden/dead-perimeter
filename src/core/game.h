@@ -91,7 +91,7 @@ constexpr float FIELD_TRAMPLE_DPS = 0.5f; // HP/s per walker standing in a field
 // Housing.
 constexpr int TENT_HOUSING = 4;
 constexpr int COMMAND_POST_HOUSING = 8; // the command post sleeps the first 8 (balance pass 2: was 4, the start crew of 6 had no room)
-constexpr int SLEEP_OUTSIDE_MAX = 2; // arrivals may exceed housing by this many (morale penalty)
+constexpr int SLEEP_OUTSIDE_MAX = 2; // balance pass 2: arrivals need a real bed; kept for older callers
 // Morale.
 constexpr float MORALE_START = 70.0f;
 constexpr float MORALE_BASE = 60.0f; // target before the reasons below
