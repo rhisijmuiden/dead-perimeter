@@ -219,7 +219,6 @@ void add_legs(Builder &b, bool lo, const BodyLook &L, bool soldier) {
 		} else {
 			leg = {
 				{ V(x, 0.97f, 0), 0.085f, 0.09f, 0.095f, 0, 0 },
-				{ V(x, 0.80f, 0), 0.08f, 0.085f, 0.085f, 0, al(0.8f) },
 				{ V(x, 0.63f, -0.005f), 0.066f, 0.07f, 0.064f, 0, al(0.63f) },
 				{ V(x, 0.50f, -0.01f), 0.056f, 0.058f, 0.052f, 0.5f, al(0.5f) },
 				{ V(x, 0.40f, 0.0f), 0.056f, 0.054f, 0.068f, 1, al(0.4f) },
@@ -251,44 +250,84 @@ void add_legs(Builder &b, bool lo, const BodyLook &L, bool soldier) {
 	}
 }
 
-void add_trunk_head(Builder &b, bool lo, const BodyLook &L) {
+void add_trunk_head(Builder &b, bool lo, const BodyLook &L, bool hair = false) {
 	b.part = 0.0f;
 	b.region = L.torso;
+	// Trunk up to broad, sloping shoulders: the deltoid rings (y 1.39 - 1.47) reach out over the
+	// arm roots (x 0.235, radius 0.06) so the arms grow out of the shoulder instead of hanging
+	// beside it; a trapezius ring slopes up into a short, thick neck.
 	if (lo) {
-		b.tube({ { V(0, 0.86f, 0), 0.135f, 0.085f, 0.095f }, { V(0, 1.1f, 0), 0.16f, 0.1f, 0.105f }, { V(0, 1.3f, 0), 0.18f, 0.11f, 0.1f },
-					   { V(0, 1.465f, 0.01f), 0.165f, 0.07f, 0.075f }, { V(0, 1.52f, 0.0f), 0.07f, 0.055f, 0.055f } },
+		b.tube({ { V(0, 0.86f, 0), 0.135f, 0.085f, 0.095f }, { V(0, 1.1f, 0), 0.16f, 0.1f, 0.105f }, { V(0, 1.3f, 0), 0.185f, 0.11f, 0.1f },
+					   { V(0, 1.44f, 0.01f), 0.235f, 0.085f, 0.085f }, { V(0, 1.505f, 0.01f), 0.12f, 0.065f, 0.065f } },
 				6, true, false, 0.03f);
 	} else {
 		b.tube({
 					   { V(0, 0.86f, 0), 0.135f, 0.085f, 0.095f },
 					   { V(0, 0.96f, 0), 0.175f, 0.1f, 0.115f },
 					   { V(0, 1.1f, 0), 0.155f, 0.095f, 0.095f },
-					   { V(0, 1.27f, -0.005f), 0.175f, 0.115f, 0.1f },
-					   { V(0, 1.39f, 0.0f), 0.19f, 0.1f, 0.095f },
-					   { V(0, 1.465f, 0.01f), 0.165f, 0.07f, 0.075f },
-					   { V(0, 1.52f, 0.0f), 0.07f, 0.055f, 0.055f },
+					   { V(0, 1.27f, -0.005f), 0.178f, 0.115f, 0.1f },
+					   { V(0, 1.38f, 0.0f), 0.215f, 0.105f, 0.098f },
+					   { V(0, 1.445f, 0.008f), 0.24f, 0.082f, 0.085f },
+					   { V(0, 1.49f, 0.012f), 0.17f, 0.07f, 0.072f },
+					   { V(0, 1.52f, 0.008f), 0.09f, 0.06f, 0.06f },
 			   },
 				10, true, false, 0.03f);
 	}
-	// Neck: blends into the head's turn.
+	// Neck: short and thick, blends into the head's turn.
 	b.region = L.skin;
-	b.tube({ { V(0, 1.49f, 0.0f), 0.05f, 0.05f, 0.05f, 0.0f, 0 }, { V(0, 1.6f, -0.01f), 0.045f, 0.045f, 0.045f, 0.7f, 0 } }, lo ? 4 : 6, false, false);
-	// Head: chin, jaw, cheeks, brow, crown.
+	b.tube({ { V(0, 1.5f, 0.005f), 0.062f, 0.058f, 0.06f, 0.0f, 0 }, { V(0, 1.585f, -0.008f), 0.054f, 0.05f, 0.054f, 0.7f, 0 } }, lo ? 4 : 6, false, false);
+	// Head: chin, jaw, cheekbones, brow ridge, skull.
 	b.region = L.head;
 	if (lo) {
-		b.tube({ { V(0, 1.58f, -0.03f), 0.05f, 0.05f, 0.03f, 1 }, { V(0, 1.68f, -0.005f), 0.077f, 0.09f, 0.085f, 1 }, { V(0, 1.78f, 0.005f), 0.066f, 0.07f, 0.075f, 1 } },
-				5, true, true, 0.01f, 0.03f);
+		b.tube({ { V(0, 1.575f, -0.035f), 0.05f, 0.05f, 0.03f, 1 }, { V(0, 1.665f, -0.008f), 0.075f, 0.092f, 0.08f, 1 }, { V(0, 1.775f, 0.005f), 0.075f, 0.08f, 0.085f, 1 } },
+				5, true, true, 0.01f, 0.035f);
 	} else {
 		b.tube({
-					   { V(0, 1.575f, -0.035f), 0.04f, 0.035f, 0.03f, 1 },
-					   { V(0, 1.615f, -0.02f), 0.068f, 0.075f, 0.06f, 1 },
-					   { V(0, 1.675f, -0.005f), 0.077f, 0.09f, 0.085f, 1 },
-					   { V(0, 1.735f, 0.0f), 0.079f, 0.09f, 0.09f, 1 },
-					   { V(0, 1.79f, 0.005f), 0.062f, 0.068f, 0.072f, 1 },
+					   { V(0, 1.565f, -0.042f), 0.034f, 0.03f, 0.03f, 1 }, // chin
+					   { V(0, 1.6f, -0.022f), 0.062f, 0.072f, 0.052f, 1 }, // jaw line
+					   { V(0, 1.65f, -0.01f), 0.072f, 0.088f, 0.075f, 1 }, // cheekbones
+					   { V(0, 1.705f, -0.004f), 0.076f, 0.096f, 0.088f, 1 }, // brow ridge
+					   { V(0, 1.75f, 0.004f), 0.08f, 0.086f, 0.094f, 1 }, // skull
+					   { V(0, 1.795f, 0.008f), 0.066f, 0.07f, 0.08f, 1 },
 			   },
 				8, true, true, 0.012f, 0.025f);
 		b.region = L.skin;
-		b.box(V(0, 1.665f, -0.098f), V(0.011f, 0.022f, 0.014f), Basis(Vector3(1, 0, 0), 0.25f), 1.0f); // nose
+		// Nose and ears: small capped tubes (a flat-shaded box costs 24 vertices).
+		b.tube({ { V(0, 1.695f, -0.088f), 0.01f, 0.006f, 0.006f, 1 }, { V(0, 1.648f, -0.108f), 0.013f, 0.01f, 0.008f, 1 } }, 4, false, true, 0.0f, 0.006f);
+		for (int s = 0; s < 2; ++s) {
+			const float sx = s == 0 ? -1.0f : 1.0f;
+			b.tube({ { V(sx * 0.07f, 1.655f, 0.014f), 0.014f, 0.006f, 0.006f, 1 }, { V(sx * 0.084f, 1.69f, 0.02f), 0.012f, 0.005f, 0.005f, 1 } }, 3, true, true, 0.0f, 0.004f,
+					Vector3(0, 0, 1));
+		}
+		if (hair) {
+			// Hair shell (region 6) over the skull: tufted, jittered radii for a messy silhouette, a
+			// ragged lower edge (alternate strands hang lower) that follows a hairline sloping from
+			// the forehead down to the nape. The shader shrinks it into the skull (bald) or drops
+			// the back to the collar (long hair).
+			b.region = 6.0f;
+			const int h0 = static_cast<int>(b.pos.size());
+			b.tube({
+						   { V(0, 1.69f, 0.004f), 0.086f, 0.094f, 0.1f, 1, 0.0f },
+						   { V(0, 1.75f, 0.006f), 0.088f, 0.096f, 0.104f, 1, 0.5f },
+						   { V(0, 1.8f, 0.01f), 0.073f, 0.08f, 0.09f, 1, 1.0f },
+				   },
+					12, false, true, 0.0f, 0.035f, Vector3(1, 0, 0), 0.1f, 311u);
+			for (int i = h0; i < h0 + 12; ++i) {
+				Vector3 &p = b.pos[static_cast<size_t>(i)];
+				const float front = std::clamp(-p.z / 0.09f, -1.0f, 1.0f);
+				p.y += front * 0.055f - 0.03f * hash01(static_cast<uint32_t>(i) * 613u) + (front > 0.5f ? 0.004f : -0.012f);
+				if (front > 0.3f) {
+					p.z += 0.012f; // forehead fringe sits on the brow, not out in the air
+				}
+			}
+			// Tufts: the widest ring and the crown pushed out / up at random.
+			for (int i = h0 + 12; i < h0 + 37; ++i) {
+				Vector3 &p = b.pos[static_cast<size_t>(i)];
+				const float out = (hash01(static_cast<uint32_t>(i) * 977u) - 0.35f) * 0.02f;
+				const Vector3 r(p.x, 0.0f, p.z - 0.006f);
+				p += (r.length_squared() > 1e-6f ? r.normalized() : Vector3()) * out + Vector3(0, (i - h0) >= 24 ? std::fabs(out) : 0.0f, 0);
+			}
+		}
 	}
 }
 
@@ -301,7 +340,7 @@ Ref<ArrayMesh> make_walker_mesh(const Ref<Material> &mat, int lod) {
 	const bool lo = lod > 0;
 	const BodyLook L{ R_LEG, R_SHOE, R_TORSO, R_SKIN, R_HEAD };
 	add_legs(b, lo, L, false);
-	add_trunk_head(b, lo, L);
+	add_trunk_head(b, lo, L, !lo);
 	// Arms hanging straight down at x = +-0.235 (rest pose); the shader raises and bends them.
 	const int SIDES = lo ? 4 : 6;
 	for (int s = 0; s < 2; ++s) {
@@ -315,8 +354,9 @@ Ref<ArrayMesh> make_walker_mesh(const Ref<Material> &mat, int lod) {
 					SIDES, true, false, 0.03f);
 		} else {
 			b.tube({
-						   { V(x, 1.47f, 0.0f), 0.062f, 0.06f, 0.06f, 0, 0 },
-						   { V(x, 1.36f, 0.0f), 0.055f, 0.055f, 0.055f, 0, al(1.36f) },
+						   { V(x, 1.48f, 0.0f), 0.062f, 0.064f, 0.064f, 0, 0 },
+						   { V(x, 1.42f, 0.0f), 0.066f, 0.066f, 0.066f, 0, al(1.42f) },
+						   { V(x, 1.34f, 0.0f), 0.056f, 0.056f, 0.056f, 0, al(1.34f) },
 						   { V(x, 1.24f, 0.0f), 0.046f, 0.048f, 0.048f, 0, al(1.24f) },
 						   { V(x, 1.165f, 0.0f), 0.042f, 0.042f, 0.042f, 0.5f, al(1.165f) },
 						   { V(x, 1.08f, 0.0f), 0.045f, 0.046f, 0.044f, 1, al(1.08f) },
@@ -633,6 +673,23 @@ vec3 shape(vec3 v, float part, float region, float heavy) {
 	return v;
 }
 float build_of(float seed) { float h = hs(seed, 3.1) * 2.0 - 1.0; return h * abs(h); }
+// Hair shell (region 6): bald -> tucked inside the skull, otherwise some volume per head; long
+// hair drops the back of the ragged lower edge to the collar.
+vec3 hair_shape(vec3 v, float region, float along, float style, float seed) {
+	if (region > 5.5) {
+		vec3 c = vec3(0.0, 1.71, 0.0);
+		if (style > 1.5) {
+			v = c + (v - c) * 0.8;
+		} else {
+			// Messy strands: each shell vertex pushed out by its own amount per head.
+			float tuft = h1(dot(v, vec3(113.1, 71.7, 37.3)) + seed * 97.0) - 0.3;
+			v = c + (v - c) * vec3(1.0 + 0.07 * hs(seed, 5.9), 1.0 + 0.1 * hs(seed, 6.9), 1.0 + 0.06 * hs(seed, 5.9));
+			v += normalize(v - c) * tuft * 0.042;
+			v.y -= style * step(along, 0.25) * 0.12 * smoothstep(-0.03, 0.07, v.z);
+		}
+	}
+	return v;
+}
 )";
 
 const char *G_VARY = R"(
@@ -748,7 +805,7 @@ void vertex() {
 	v_a = o_a;
 	v_b = o_b;
 	float heavy = build_of(seed);
-	vec3 v = shape(VERTEX, part, UV2.x, heavy);
+	vec3 v = hair_shape(shape(VERTEX, part, UV2.x, heavy), UV2.x, UV2.y, o_b.x, seed);
 	vec3 v0 = v;
 	vec3 n = NORMAL;
 	float st = sin(phase);
@@ -786,8 +843,11 @@ void vertex() {
 		el = mix(el, 0.22 + 0.2 * max(0.0, sin(ap)), upright);
 		float ab = 0.07 + zb * 0.1 * (1.0 - reach) * (1.0 - attack);
 		vec3 S = vec3(side * (0.235 + 0.04 * heavy), 1.45, 0.0);
+		// The top of the upper arm is skinned to the shoulder: the deltoid rings follow the swing
+		// only partly, so the arm root stays inside the trunk's shoulder in every pose.
+		float ws = mix(0.35, 1.0, smoothstep(0.0, 0.28, UV2.y));
 		rotp(v, n, vec3(S.x, 1.165, 0.0), rot_x(el * w));
-		rotp(v, n, S, rot_z(side * ab) * rot_x(sh));
+		rotp(v, n, S, rot_z(side * ab * ws) * rot_x(sh * ws));
 	} else if (w > 0.0) {
 		// Head lolls to one side and hangs forward (the dead), pushes forward when attacking.
 		float tilt = zb * ((hs(seed, 9.2) - 0.5) * 0.8 + 0.07 * sin(phase));
@@ -894,7 +954,7 @@ void vertex() {
 	v_b = o_b;
 	v_b.y = max(o_b.y, 0.55);
 	float heavy = build_of(seed);
-	vec3 v = shape(VERTEX, part, UV2.x, heavy);
+	vec3 v = hair_shape(shape(VERTEX, part, UV2.x, heavy), UV2.x, UV2.y, o_b.x, seed);
 	vec3 n = NORMAL;
 	if (part > 0.5 && part < 2.5) {
 		// Legs splayed in the body plane; face up: a knee raised, face down: shins lifted a little.

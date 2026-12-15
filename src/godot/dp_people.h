@@ -6,8 +6,9 @@
 //   UV.x  = part: 0 trunk + neck + head, 1 left leg, 2 right leg, 3 left arm, 4 right arm
 //   UV.y  = child weight: 0 thigh / upper arm / trunk, 1 shin + foot / forearm + hand / head,
 //           blended over the knee, elbow and neck rings so joints bend smoothly
-//   UV2.x = region: 0 skin, 1 torso, 2 arm, 3 leg, 4 shoe, 5 head (shader picks hair / sleeves /
-//           shorts / belt line per instance from the rest position and UV2.y)
+//   UV2.x = region: 0 skin, 1 torso, 2 arm, 3 leg, 4 shoe, 5 head, 6 hair shell (lod 0 only; the
+//           shader picks hair style / sleeves / shorts / belt line per instance from the rest
+//           position and UV2.y)
 //   UV2.y = along the limb, 0 at the shoulder / hip, 1 at the wrist / ankle
 //   COLOR = white, so the shader's COLOR is the instance colour.
 // Walker instance colour = walker_outfit(look): rgb = top (shirt, hoodie, jacket...), a = code of
@@ -23,7 +24,7 @@
 
 namespace people {
 
-// lod 0: full mesh (~650 triangles); lod 1: cheap far mesh (same layout, fewer sides).
+// lod 0: full mesh (~800 triangles, hair shell, ears); lod 1: cheap far mesh (same layout, fewer sides).
 godot::Ref<godot::ArrayMesh> make_walker_mesh(const godot::Ref<godot::Material> &mat, int lod = 0);
 // Soldier: rifleman (helmet, plate carrier, pack, rifle with optic) or sniper (ghillie hood, long rifle).
 godot::Ref<godot::ArrayMesh> make_soldier_mesh(const godot::Ref<godot::Material> &mat, bool sniper);
