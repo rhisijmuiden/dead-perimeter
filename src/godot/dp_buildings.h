@@ -1,0 +1,52 @@
+// Merged, vertex-coloured models for the base structures and the map's houses (graphics phase 3).
+// Each builder appends the static parts of one model to a MeshBuilder in the structure's local
+// frame (origin on the ground at the footprint centre); moving parts (MG turret, gate leaf, rotor)
+// get their own builders and stay separate nodes. DPWorld draws them with its weathered vertex
+// colour material (one draw call per model instead of one per box), see dp_world_render.cpp.
+#pragma once
+
+#include "dp_mesh.h"
+
+#include <cstdint>
+
+namespace godot {
+namespace bld {
+
+// Darkens vertices towards the ground (cheap contact AO; y in the model's frame): factor k at
+// y <= y0, none above y1. Applied once per finished model.
+void ground_ao(MeshBuilder &mb, float y0 = 0.0f, float y1 = 0.9f, float k = 0.6f);
+
+// MG tower body: legs, braces, ladder (free-standing), deck, sandbag ring, ammo boxes, junction
+// box with conduit, pintle. `deck`, `leg`, `base` from mg_deck_height / mg_leg_offset /
+// mg_leg_base (dp_world.h).
+void mg_tower(MeshBuilder &mb, bool on_wall, float deck, float leg, float base, float pivot_above_deck, uint32_t seed);
+// MG gun (in the gun node's frame: barrel along -Z, axis at y = 0), searchlight bracket (turret
+// frame) and lamp housing (lamp frame), see make_visual.
+void mg_gun(MeshBuilder &mb, float grip_above, float grip_behind);
+void mg_lamp_bracket(MeshBuilder &mb);
+void mg_lamp(MeshBuilder &mb);
+
+// Gate: posts, motor, lamp, kerb (root frame, gate across local Z) and the swinging leaf (hinge
+// frame, leaf along -Z from the hinge).
+void gate_frame(MeshBuilder &mb);
+void gate_leaf(MeshBuilder &mb);
+
+// Map house: walls, gable roof with overhang, door, framed windows, chimney, gutters, plinth,
+// a few props; `glass` gets the window panes (dark, glossy material). wx/wz footprint metres.
+void house(MeshBuilder &mb, MeshBuilder &glass, float wx, float wz, float roof_h, const Color &wall, const Color &roof, uint32_t seed);
+
+void generator(MeshBuilder &mb);
+void battery(MeshBuilder &mb);
+void windmill_mast(MeshBuilder &mb, float mast);
+void windmill_head(MeshBuilder &mb);
+void windmill_blade(MeshBuilder &mb);
+void warehouse(MeshBuilder &mb, float W, float H, bool long_x);
+void water_tower(MeshBuilder &mb);
+void tent(MeshBuilder &mb, float W, float H);
+void hand_pump(MeshBuilder &mb);
+void water_pump(MeshBuilder &mb);
+void farmhouse(MeshBuilder &mb, MeshBuilder &glass, float W, float H);
+void pole(MeshBuilder &mb);
+
+} // namespace bld
+} // namespace godot

@@ -53,7 +53,7 @@ inline bool is_vehicle_gate(const dp::Structure *s) { return s && KIND_VEHICLE_G
 // Visual top of a wall of each tier above the ground (dp_walls.cpp builds the meshes to these).
 // 1 crowd barriers, 2 stakes, 3 chain-link + coil, 4 palisade, 5 steel, 6 T-walls, 7 poured wall.
 inline float wall_top_height(int tier) {
-	static constexpr float TOP[8] = { 1.3f, 1.3f, 1.8f, 2.75f, 3.55f, 2.68f, 3.6f, 5.05f };
+	static constexpr float TOP[8] = { 1.3f, 1.3f, 1.8f, 2.75f, 3.35f, 2.68f, 3.6f, 5.05f };
 	return TOP[tier < 1 ? 1 : (tier > 7 ? 7 : tier)];
 }
 
@@ -380,9 +380,10 @@ private:
 	// Shadow-only proxies with the same instance data (the batches above cast no shadow); an
 	// invalid mm means that piece casts none (tier 3 links).
 	MMBatch wall_seg_sh_[WALL_TIER_COUNT + 1][2], wall_node_sh_[WALL_TIER_COUNT + 1];
-	MMBatch scaffold_[SCAFFOLD_SIZES];
+	MMBatch wall_cap_[WALL_TIER_COUNT + 1][walls::CAP_VARIANTS][2]; // walkway end caps (invalid mm: none)
+	MMBatch scaffold_[SCAFFOLD_SIZES], scaffold_sh_[SCAFFOLD_SIZES]; // visible / shadow-only proxy
 	walls::TierMeshes wall_meshes_[WALL_TIER_COUNT + 1];
-	Ref<ArrayMesh> scaffold_meshes_[SCAFFOLD_SIZES];
+	Ref<ArrayMesh> scaffold_meshes_[SCAFFOLD_SIZES], scaffold_shadow_meshes_[SCAFFOLD_SIZES];
 	MMBatch rubble_;
 	MMBatch lines_;
 	MMBatch tracers_mm_;
@@ -395,6 +396,8 @@ private:
 	std::vector<float> body_cache_, decal_cache_;
 	// Step 3c models: vertex-coloured, sRGB vertex colours (same palette as the flat materials).
 	Ref<StandardMaterial3D> m_model_;
+	// Window panes of the merged houses (dark, glossy; phase 3).
+	Ref<StandardMaterial3D> m_glass_;
 	// Step 3c: supply helicopter (one, shown while a flight is under way), its dust rings and pallet.
 	Node3D *heli_ = nullptr;
 	Node3D *heli_rotor_ = nullptr, *heli_tail_rotor_ = nullptr;
@@ -477,6 +480,7 @@ private:
 	void rebuild_walls();
 	void update_wall_colors();
 	void rebuild_power_lines();
+	float cable_max_sag(const Vector3 &a, const Vector3 &b, int sa, int sb) const;
 	void rebuild_structure_visuals();
 	StructVisual make_visual(int index);
 	void update_structures(float real_dt);

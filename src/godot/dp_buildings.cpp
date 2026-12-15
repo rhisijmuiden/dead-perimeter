@@ -1,0 +1,694 @@
+// Merged building models (graphics phase 3), see dp_buildings.h. House style: muted military
+// olive, concrete greys, timber, galvanised steel; Sodium #F2A33A only as small markings.
+#include "dp_buildings.h"
+
+namespace godot {
+namespace bld {
+
+namespace {
+
+constexpr float PI_F = 3.14159265f;
+
+Color hx(uint32_t rgb) {
+	return Color(static_cast<float>((rgb >> 16) & 0xFF) / 255.0f, static_cast<float>((rgb >> 8) & 0xFF) / 255.0f,
+			static_cast<float>(rgb & 0xFF) / 255.0f, 1.0f);
+}
+
+float h01(uint32_t h) {
+	h ^= h >> 16;
+	h *= 0x7feb352dU;
+	h ^= h >> 15;
+	h *= 0x846ca68bU;
+	h ^= h >> 16;
+	return static_cast<float>(h & 0xFFFFu) / 65535.0f;
+}
+
+Color vary(const Color &c, uint32_t h, float amt) {
+	const float k = 1.0f + (h01(h) - 0.5f) * 2.0f * amt;
+	return Color(c.r * k, c.g * k, c.b * k, c.a);
+}
+
+const Color C_TIMBER = hx(0x4A3A2A);
+const Color C_TIMBER_LT = hx(0x5E4A34);
+const Color C_PLANK = hx(0x6B5739);
+const Color C_OLIVE = hx(0x4A4F33);
+const Color C_OLIVE_DK = hx(0x3B402A);
+const Color C_DARK = hx(0x2A2C2A);
+const Color C_STEEL = hx(0x3E4440);
+const Color C_GALV = hx(0x8A8E88);
+const Color C_CONC = hx(0x6E6C66);
+const Color C_CONC_LT = hx(0x85837B);
+const Color C_BAG[3] = { hx(0x7A6E52), hx(0x86795A), hx(0x6B6148) };
+const Color C_TIN = hx(0x5F6A6E);
+const Color C_WHITE = hx(0xC9C6BC);
+const Color C_CABLE = hx(0x161616);
+const Color C_SODIUM = hx(0xF2A33A);
+const Color C_HAZ_DK = hx(0x1C1C1A);
+const Color C_RUST = hx(0x6E3F22);
+
+void abox(MeshBuilder &mb, const Vector3 &lo, const Vector3 &hi, const Color &c, bool bottom = false) {
+	const Vector3 h = (hi - lo) * 0.5f;
+	mb.block(Vector3(lo.x + h.x, lo.y, lo.z + h.z), Vector2(h.x, h.z), Vector2(h.x, h.z), hi.y - lo.y, Vector3(), c, Vector2(), !bottom);
+}
+
+// n-sided cylinder from a to b (any direction), optional caps.
+void cyl(MeshBuilder &mb, const Vector3 &a, const Vector3 &b, float r0, float r1, int n, const Color &col, bool caps = true) {
+	Vector3 d = b - a;
+	if (d.length_squared() < 1e-10f) {
+		return;
+	}
+	d = d.normalized();
+	Vector3 u = std::fabs(d.y) < 0.95f ? d.cross(Vector3(0, 1, 0)) : d.cross(Vector3(1, 0, 0));
+	u = u.normalized();
+	const Vector3 w = d.cross(u).normalized();
+	const Vector3 ctr = (a + b) * 0.5f;
+	for (int i = 0; i < n; ++i) {
+		const float t0 = 2.0f * PI_F * static_cast<float>(i) / static_cast<float>(n);
+		const float t1 = 2.0f * PI_F * static_cast<float>(i + 1) / static_cast<float>(n);
+		const Vector3 e0 = u * std::cos(t0) + w * std::sin(t0), e1 = u * std::cos(t1) + w * std::sin(t1);
+		if (r1 > 1e-4f) {
+			mb.quad(a + e0 * r0, a + e1 * r0, b + e1 * r1, b + e0 * r1, ctr, col, Vector2());
+		} else {
+			mb.tri(a + e0 * r0, a + e1 * r0, b, ctr, col, Vector2());
+		}
+		if (caps) {
+			mb.tri(a, a + e1 * r0, a + e0 * r0, b, col, Vector2());
+			if (r1 > 1e-4f) {
+				mb.tri(b, b + e0 * r1, b + e1 * r1, a, col, Vector2());
+			}
+		}
+	}
+}
+
+// Square-section beam from a to b (half thickness r).
+void beam(MeshBuilder &mb, const Vector3 &a, const Vector3 &b, float r, const Color &c) { mb.limb(a, b, r, r, c, Vector2()); }
+
+// One-sided quad facing `out` (stencils, panes, seams): corners p, p+u, p+u+v, p+v.
+void face(MeshBuilder &mb, const Vector3 &p, const Vector3 &u, const Vector3 &v, const Vector3 &out, const Color &c) {
+	const Vector3 ctr = p + (u + v) * 0.5f - out * 0.1f;
+	mb.quad(p, p + u, p + u + v, p + v, ctr, c, Vector2());
+}
+
+// A sandbag: pillow turned by yaw, bottom centre b.
+void sandbag(MeshBuilder &mb, const Vector3 &b, float yaw, float hl, float hw, float ht, uint32_t h) {
+	const float cs = std::cos(yaw), sn = std::sin(yaw);
+	auto P = [&](float x, float y, float z) { return b + Vector3(x * cs + z * sn, y, -x * sn + z * cs); };
+	const Color col = vary(C_BAG[h % 3], h * 7u + 1u, 0.07f);
+	const Vector3 k[8] = { P(-hl, 0, -hw), P(hl, 0, -hw), P(hl, 0, hw), P(-hl, 0, hw), P(-hl * 0.86f, ht, -hw * 0.75f), P(hl * 0.86f, ht, -hw * 0.75f),
+		P(hl * 0.86f, ht, hw * 0.75f), P(-hl * 0.86f, ht, hw * 0.75f) };
+	mb.hex(k, col, Vector2(), true);
+}
+
+// Ring of sandbags round (0, y, 0): `rows` courses, bricked.
+void bag_ring(MeshBuilder &mb, float y, float r, int rows, int per_row, uint32_t seed) {
+	for (int row = 0; row < rows; ++row) {
+		const float rr = r - 0.02f * static_cast<float>(row);
+		const float off = (row & 1) ? 0.5f : 0.0f;
+		for (int i = 0; i < per_row; ++i) {
+			const float a = 2.0f * PI_F * (static_cast<float>(i) + off) / static_cast<float>(per_row);
+			const uint32_t h = seed + static_cast<uint32_t>(row * 37 + i);
+			const float hl = PI_F * rr / static_cast<float>(per_row) + 0.02f;
+			sandbag(mb, Vector3(std::cos(a) * rr, y + 0.17f * static_cast<float>(row), std::sin(a) * rr), -a + PI_F * 0.5f + (h01(h) - 0.5f) * 0.1f, hl, 0.14f, 0.18f, h);
+		}
+	}
+}
+
+// Ladder: two stiles from a to b (bottom / top centre), rungs every `pitch`, width 2 * hw along `side`.
+void ladder(MeshBuilder &mb, const Vector3 &a, const Vector3 &b, const Vector3 &side, float hw, float r, float pitch, const Color &c) {
+	beam(mb, a - side * hw, b - side * hw, r, c);
+	beam(mb, a + side * hw, b + side * hw, r, c);
+	const int n = std::max(1, static_cast<int>((b - a).length() / pitch));
+	for (int i = 1; i < n; ++i) {
+		const Vector3 p = a.lerp(b, static_cast<float>(i) / static_cast<float>(n));
+		beam(mb, p - side * hw, p + side * hw, r * 0.6f, c);
+	}
+}
+
+// Hazard stripes (alternating dark / colour) on a face: p origin, u along, v up, n stripes.
+void hazard(MeshBuilder &mb, const Vector3 &p, const Vector3 &u, const Vector3 &v, const Vector3 &out, int n, const Color &c) {
+	for (int i = 0; i < n; ++i) {
+		face(mb, p + u * (static_cast<float>(i) / n) + out * 0.004f, u / static_cast<float>(n), v, out, (i & 1) ? C_HAZ_DK : c);
+	}
+}
+
+} // namespace
+
+void ground_ao(MeshBuilder &mb, float y0, float y1, float k) {
+	const int64_t n = mb.v.size();
+	Color *c = mb.c.ptrw();
+	const Vector3 *v = mb.v.ptr();
+	for (int64_t i = 0; i < n; ++i) {
+		const float t = std::clamp((v[i].y - y0) / (y1 - y0), 0.0f, 1.0f);
+		const float f = k + (1.0f - k) * t * t * (3.0f - 2.0f * t);
+		c[i] = Color(c[i].r * f, c[i].g * f, c[i].b * f, c[i].a);
+	}
+}
+
+// ------------------------------------------------------------------ MG tower
+void mg_tower(MeshBuilder &mb, bool ow, float deck, float leg, float base, float piv, uint32_t seed) {
+	const Color leg_c = ow ? C_STEEL : C_TIMBER;
+	const float lw = ow ? 0.05f : 0.08f;
+	const float splay = ow ? 0.0f : 0.1f;
+	const float top_y = deck - 0.14f;
+	auto leg_at = [&](float sx, float sz, float y) {
+		const float t = std::clamp((y - base) / std::max(top_y - base, 0.01f), 0.0f, 1.0f);
+		const float s = leg * (1.0f + splay * (1.0f - t));
+		return Vector3(sx * s, y, sz * s);
+	};
+	for (int i = 0; i < 4; ++i) {
+		const float sx = (i & 1) ? 1.0f : -1.0f, sz = (i & 2) ? 1.0f : -1.0f;
+		beam(mb, leg_at(sx, sz, base), leg_at(sx, sz, top_y), lw, vary(leg_c, seed + static_cast<uint32_t>(i), 0.08f));
+		const Vector3 f = leg_at(sx, sz, base);
+		if (base > 0.0f) {
+			abox(mb, f + Vector3(-0.11f, 0, -0.11f), f + Vector3(0.11f, 0.03f, 0.11f), C_DARK); // base plate
+		} else {
+			abox(mb, f + Vector3(-0.2f, -0.2f, -0.2f), f + Vector3(0.2f, 0.12f, 0.2f), vary(C_CONC, seed + 9u + i, 0.05f)); // footing
+			abox(mb, f + Vector3(-0.1f, 0.12f, -0.1f), f + Vector3(0.1f, 0.16f, 0.1f), C_DARK); // shoe
+		}
+	}
+	if (!ow) {
+		// X-braces (steel) on all four faces, a timber ring beam, a ladder up the back (+Z).
+		const float y0 = 0.35f, y1 = top_y - 0.25f, ym = deck * 0.45f;
+		for (int side = 0; side < 4; ++side) {
+			auto P = [&](float t, float y) {
+				const float sgn = side < 2 ? (side == 0 ? -1.0f : 1.0f) : (side == 2 ? -1.0f : 1.0f);
+				return side < 2 ? leg_at(t, sgn, y) : leg_at(sgn, t, y);
+			};
+			const Vector3 in_off = side < 2 ? Vector3(0, 0, side == 0 ? -0.09f : 0.09f) : Vector3(side == 2 ? -0.09f : 0.09f, 0, 0);
+			beam(mb, P(-1.0f, y0) + in_off, P(1.0f, ym) + in_off, 0.03f, C_STEEL);
+			beam(mb, P(1.0f, y0) + in_off, P(-1.0f, ym) + in_off, 0.03f, C_STEEL);
+			beam(mb, P(-1.0f, ym) + in_off, P(1.0f, y1) + in_off, 0.03f, C_STEEL);
+			beam(mb, P(1.0f, ym) + in_off, P(-1.0f, y1) + in_off, 0.03f, C_STEEL);
+			beam(mb, P(-1.08f, ym) + in_off * 0.6f, P(1.08f, ym) + in_off * 0.6f, 0.05f, vary(C_TIMBER, seed + 20u + side, 0.06f));
+		}
+		ladder(mb, Vector3(0, 0.0f, leg + 0.42f), Vector3(0, deck + 0.5f, leg + 0.3f), Vector3(1, 0, 0), 0.22f, 0.025f, 0.3f, C_TIMBER_LT);
+	} else {
+		const float yb = base + (deck - base) * 0.55f;
+		for (float z : { -leg, leg }) {
+			beam(mb, Vector3(-leg - 0.05f, yb, z), Vector3(leg + 0.05f, yb, z), 0.04f, C_STEEL);
+			beam(mb, Vector3(-leg, base + 0.15f, z), Vector3(leg, yb, z), 0.025f, C_STEEL);
+		}
+		for (float x : { -leg, leg }) {
+			beam(mb, Vector3(x, yb, -leg), Vector3(x, yb, leg), 0.035f, C_STEEL);
+		}
+		// Steps up from the walkway side (+X inside is unknown here: short ladder on +Z).
+		ladder(mb, Vector3(0, base, leg + 0.12f), Vector3(0, deck, leg + 0.06f), Vector3(1, 0, 0), 0.18f, 0.02f, 0.3f, C_GALV);
+	}
+	// Deck: joists and planks (steel chequer plate on the wall stand).
+	const float ds = (ow ? 1.84f : std::max(leg * 2.0f + 0.36f, 1.96f)) * 0.5f;
+	if (ow) {
+		abox(mb, Vector3(-ds, deck - 0.14f, -ds), Vector3(ds, deck, ds), C_STEEL, true);
+		for (int k = 0; k < 6; ++k) {
+			const float z = -ds + 0.15f + k * (2.0f * ds - 0.3f) / 5.0f;
+			face(mb, Vector3(-ds + 0.05f, deck + 0.002f, z), Vector3(2.0f * ds - 0.1f, 0, 0), Vector3(0, 0, 0.02f), Vector3(0, 1, 0), C_DARK);
+		}
+	} else {
+		for (float z : { -ds + 0.12f, ds - 0.12f }) {
+			abox(mb, Vector3(-ds, deck - 0.3f, z - 0.06f), Vector3(ds, deck - 0.12f, z + 0.06f), C_TIMBER, true);
+		}
+		const int np = 7;
+		for (int k = 0; k < np; ++k) {
+			const float z0 = -ds + 2.0f * ds * static_cast<float>(k) / np, z1 = -ds + 2.0f * ds * static_cast<float>(k + 1) / np - 0.015f;
+			const float over = (h01(seed + 40u + k) - 0.5f) * 0.08f;
+			abox(mb, Vector3(-ds - 0.04f + over, deck - 0.12f, z0), Vector3(ds + 0.04f + over, deck, z1), vary(C_PLANK, seed + 50u + k, 0.1f), true);
+		}
+	}
+	// Sandbag parapet: three courses of single bags.
+	bag_ring(mb, deck, ow ? 0.79f : 0.84f, 3, 10, seed * 13u + 5u);
+	// Junction box where the power cable lands (attach_point), conduit up to the deck.
+	abox(mb, Vector3(leg - 0.02f, deck - 0.43f, leg + 0.03f), Vector3(leg + 0.22f, deck - 0.13f, leg + 0.17f), C_OLIVE);
+	face(mb, Vector3(leg + 0.04f, deck - 0.24f, leg + 0.172f), Vector3(0.1f, 0, 0), Vector3(0, 0.05f, 0), Vector3(0, 0, 1), C_SODIUM); // warning label
+	cyl(mb, Vector3(leg + 0.1f, deck - 0.2f, leg + 0.1f), Vector3(leg + 0.1f, deck + 0.3f, leg + 0.1f), 0.025f, 0.025f, 5, C_CABLE, false);
+	// Pintle on a base plate.
+	abox(mb, Vector3(-0.16f, deck, -0.16f), Vector3(0.16f, deck + 0.03f, 0.16f), C_DARK);
+	cyl(mb, Vector3(0, deck + 0.03f, 0), Vector3(0, deck + piv, 0), 0.1f, 0.07f, 8, C_DARK);
+	// Ammo boxes stacked against the parapet inside.
+	abox(mb, Vector3(-0.62f, deck, -0.2f), Vector3(-0.36f, deck + 0.16f, 0.12f), C_OLIVE_DK);
+	abox(mb, Vector3(-0.6f, deck + 0.16f, -0.16f), Vector3(-0.38f, deck + 0.3f, 0.1f), C_OLIVE);
+}
+
+void mg_gun(MeshBuilder &mb, float ga, float gb) {
+	abox(mb, Vector3(-0.1f, -0.1f, -0.35f), Vector3(0.1f, 0.1f, 0.25f), C_DARK, true); // receiver
+	abox(mb, Vector3(-0.07f, 0.1f, -0.25f), Vector3(0.07f, 0.13f, 0.1f), C_STEEL); // feed cover
+	beam(mb, Vector3(0, 0.17f, -0.2f), Vector3(0, 0.17f, 0.05f), 0.012f, C_DARK); // carry handle
+	abox(mb, Vector3(-0.375f, -0.19f, -0.4f), Vector3(0.375f, 0.26f, -0.36f), C_OLIVE, true); // shield
+	abox(mb, Vector3(-0.39f, 0.24f, -0.41f), Vector3(0.39f, 0.27f, -0.35f), C_OLIVE_DK); // shield rim
+	abox(mb, Vector3(0.1f, -0.12f, -0.07f), Vector3(0.26f, 0.02f, 0.17f), C_OLIVE); // ammo can
+	face(mb, Vector3(0.261f, -0.08f, -0.03f), Vector3(0, 0, 0.16f), Vector3(0, 0.03f, 0), Vector3(1, 0, 0), C_SODIUM);
+	abox(mb, Vector3(-0.1f, -0.08f, 0.24f), Vector3(0.1f, 0.08f, 0.32f), C_DARK); // back plate
+	for (int g = 0; g < 2; ++g) {
+		const float x = g ? 0.075f : -0.075f;
+		abox(mb, Vector3(x - 0.02f, ga - 0.075f, gb - 0.04f), Vector3(x + 0.02f, ga + 0.055f, gb), C_DARK); // spade grips
+	}
+	cyl(mb, Vector3(0, 0, -0.35f), Vector3(0, 0, -0.7f), 0.05f, 0.05f, 8, C_STEEL, false); // barrel jacket
+	cyl(mb, Vector3(0, 0, -0.7f), Vector3(0, 0, -1.1f), 0.035f, 0.035f, 8, C_DARK, false); // barrel
+	cyl(mb, Vector3(0, 0, -1.1f), Vector3(0, 0, -1.22f), 0.05f, 0.045f, 8, C_DARK); // flash hider
+	abox(mb, Vector3(-0.008f, 0.035f, -1.05f), Vector3(0.008f, 0.09f, -1.02f), C_DARK); // front sight
+}
+
+void mg_lamp_bracket(MeshBuilder &mb) { abox(mb, Vector3(0.33f, 0.0f, -0.13f), Vector3(0.39f, 0.4f, -0.07f), C_DARK); }
+
+void mg_lamp(MeshBuilder &mb) {
+	cyl(mb, Vector3(0, 0, 0.2f), Vector3(0, 0, -0.08f), 0.12f, 0.16f, 12, C_DARK);
+	cyl(mb, Vector3(0, 0, -0.08f), Vector3(0, 0, -0.11f), 0.17f, 0.17f, 12, C_STEEL); // bezel
+	for (int k = 0; k < 3; ++k) { // cooling fins on the back
+		cyl(mb, Vector3(0, 0, 0.06f + k * 0.05f), Vector3(0, 0, 0.08f + k * 0.05f), 0.15f - k * 0.01f, 0.15f - k * 0.01f, 12, C_STEEL, false);
+	}
+	face(mb, Vector3(-0.1f, -0.1f, -0.112f), Vector3(0.2f, 0, 0), Vector3(0, 0.2f, 0), Vector3(0, 0, -1), hx(0xD9D6C8)); // lens
+	beam(mb, Vector3(-0.17f, 0, 0), Vector3(0.17f, 0, 0), 0.02f, C_DARK); // yoke pin
+}
+
+// ------------------------------------------------------------------ gate
+void gate_frame(MeshBuilder &mb) {
+	for (float z : { -0.95f, 0.95f }) {
+		abox(mb, Vector3(-0.26f, -0.3f, z - 0.26f), Vector3(0.26f, 0.06f, z + 0.26f), C_CONC); // footing
+		abox(mb, Vector3(-0.11f, 0.06f, z - 0.11f), Vector3(0.11f, 2.2f, z + 0.11f), C_STEEL); // post
+		abox(mb, Vector3(-0.14f, 2.2f, z - 0.14f), Vector3(0.14f, 2.25f, z + 0.14f), C_DARK); // cap
+		hazard(mb, Vector3(-0.112f, 0.06f, z - 0.11f), Vector3(0, 0.6f, 0), Vector3(0, 0, 0.22f), Vector3(-1, 0, 0), 4, C_SODIUM);
+		hazard(mb, Vector3(0.112f, 0.06f, z - 0.11f), Vector3(0, 0.6f, 0), Vector3(0, 0, 0.22f), Vector3(1, 0, 0), 4, C_SODIUM);
+	}
+	// Motor housing with vents beside the hinge post, a cable conduit, an amber warning lamp.
+	abox(mb, Vector3(0.12f, 0.06f, 0.8f), Vector3(0.44f, 0.62f, 1.12f), C_OLIVE);
+	for (int k = 0; k < 4; ++k) {
+		face(mb, Vector3(0.441f, 0.3f + k * 0.06f, 0.86f), Vector3(0, 0, 0.2f), Vector3(0, 0.025f, 0), Vector3(1, 0, 0), C_OLIVE_DK);
+	}
+	cyl(mb, Vector3(0.28f, 0.62f, 0.95f), Vector3(0.28f, 2.1f, 0.95f), 0.025f, 0.025f, 5, C_CABLE, false);
+	cyl(mb, Vector3(0, 2.25f, 0.95f), Vector3(0, 2.33f, 0.95f), 0.07f, 0.07f, 8, C_DARK);
+	cyl(mb, Vector3(0, 2.33f, 0.95f), Vector3(0, 2.45f, 0.95f), 0.06f, 0.045f, 8, C_SODIUM); // lamp dome
+	// Kerb stones across the opening.
+	abox(mb, Vector3(-0.2f, -0.1f, -0.84f), Vector3(0.2f, 0.04f, 0.84f), C_CONC_LT);
+}
+
+void gate_leaf(MeshBuilder &mb) {
+	const float L = 1.76f, y0 = 0.18f, y1 = 1.75f;
+	// Frame: rails and stiles (box section), a diagonal brace.
+	beam(mb, Vector3(0, y0, -0.02f), Vector3(0, y0, -L), 0.04f, C_OLIVE);
+	beam(mb, Vector3(0, y1, -0.02f), Vector3(0, y1, -L), 0.04f, C_OLIVE);
+	beam(mb, Vector3(0, 0.97f, -0.02f), Vector3(0, 0.97f, -L), 0.03f, C_OLIVE);
+	beam(mb, Vector3(0, y0 - 0.04f, -0.04f), Vector3(0, y1 + 0.04f, -0.04f), 0.04f, C_OLIVE);
+	beam(mb, Vector3(0, y0 - 0.04f, -L), Vector3(0, y1 + 0.04f, -L), 0.04f, C_OLIVE);
+	beam(mb, Vector3(0, y0 + 0.05f, -0.1f), Vector3(0, y1 - 0.05f, -L + 0.08f), 0.03f, C_DARK);
+	// Lower anti-climb sheet, upper bars.
+	abox(mb, Vector3(-0.015f, y0, -L + 0.03f), Vector3(0.015f, 0.95f, -0.05f), vary(C_OLIVE, 3u, 0.06f), true);
+	const int nb = 13;
+	for (int i = 1; i < nb; ++i) {
+		const float z = -0.04f - (L - 0.04f) * static_cast<float>(i) / nb;
+		beam(mb, Vector3(0, 0.97f, z), Vector3(0, y1 + 0.18f, z), 0.012f, C_DARK);
+	}
+	// Hinges, a rust patch, a small sign plate (Bone on Flare-free dark).
+	for (float y : { 0.4f, 1.5f }) {
+		abox(mb, Vector3(-0.06f, y - 0.05f, -0.06f), Vector3(0.06f, y + 0.05f, 0.04f), C_DARK);
+	}
+	face(mb, Vector3(0.017f, 0.25f, -1.4f), Vector3(0, 0, 0.5f), Vector3(0, 0.35f, 0), Vector3(1, 0, 0), C_RUST);
+	face(mb, Vector3(0.018f, 0.5f, -1.15f), Vector3(0, 0, 0.36f), Vector3(0, 0.24f, 0), Vector3(1, 0, 0), hx(0xD9D3C2));
+	face(mb, Vector3(-0.018f, 0.5f, -0.79f), Vector3(0, 0, -0.36f), Vector3(0, 0.24f, 0), Vector3(-1, 0, 0), hx(0xD9D3C2));
+}
+
+// ------------------------------------------------------------------ house
+void house(MeshBuilder &mb, MeshBuilder &glass, float wx, float wz, float roof_h, const Color &wall, const Color &roof, uint32_t seed) {
+	const float hx2 = wx * 0.5f - 0.2f, hz2 = wz * 0.5f - 0.2f; // wall half sizes
+	const float wh = 2.8f;
+	const Color plinth = vary(C_CONC, seed, 0.06f);
+	abox(mb, Vector3(-hx2 - 0.06f, -0.4f, -hz2 - 0.06f), Vector3(hx2 + 0.06f, 0.4f, hz2 + 0.06f), plinth);
+	abox(mb, Vector3(-hx2, 0.4f, -hz2), Vector3(hx2, wh, hz2), wall);
+	// Gables (ridge along Z).
+	const float ov = 0.3f; // roof overhang
+	for (float sz : { -1.0f, 1.0f }) {
+		const float z = sz * hz2;
+		mb.tri(Vector3(-hx2, wh, z), Vector3(hx2, wh, z), Vector3(0, wh + roof_h * (hx2 / (hx2 + ov)), z), Vector3(0, wh, 0), wall, Vector2());
+	}
+	// Roof: two slabs from the eaves to the ridge, banded into tile courses; a ridge cap.
+	const float ex = hx2 + ov, ey = wh - 0.05f, ry = wh + roof_h, zz = hz2 + ov;
+	const int courses = std::max(4, static_cast<int>(std::sqrt(ex * ex + roof_h * roof_h) / 0.32f));
+	for (float sx : { -1.0f, 1.0f }) {
+		for (int k = 0; k < courses; ++k) {
+			const float t0 = static_cast<float>(k) / courses, t1 = static_cast<float>(k + 1) / courses;
+			const Vector3 a(sx * ex * (1.0f - t0), ey + (ry - ey) * t0, -zz), b(sx * ex * (1.0f - t1), ey + (ry - ey) * t1, -zz);
+			const Color cc = vary(roof, seed * 31u + static_cast<uint32_t>(k) * 7u + (sx > 0 ? 3u : 0u), 0.07f);
+			// Each course slightly overlaps the next (a lip catches light like tiles).
+			mb.quad(a, b + Vector3(0, 0.03f, 0), b + Vector3(0, 0.03f, 2.0f * zz), a + Vector3(0, 0, 2.0f * zz), Vector3(0, ry - 2.0f, 0), cc, Vector2());
+		}
+		// Underside / fascia so the overhang has thickness.
+		mb.quad(Vector3(sx * ex, ey, -zz), Vector3(sx * ex, ey - 0.16f, -zz), Vector3(sx * ex, ey - 0.16f, zz), Vector3(sx * ex, ey, zz), Vector3(0, ey, 0), hx(0x3A3632), Vector2());
+		// Gutter and a downpipe.
+		cyl(mb, Vector3(sx * (ex + 0.05f), ey - 0.1f, -zz), Vector3(sx * (ex + 0.05f), ey - 0.1f, zz), 0.06f, 0.06f, 5, hx(0x55585A), false);
+		const float pz = (h01(seed + (sx > 0 ? 5u : 9u)) < 0.5f ? -1.0f : 1.0f) * (zz - 0.15f);
+		cyl(mb, Vector3(sx * (ex + 0.05f), ey - 0.1f, pz), Vector3(sx * (hx2 + 0.06f), 0.1f, pz), 0.04f, 0.04f, 5, hx(0x55585A), false);
+	}
+	for (float sz : { -1.0f, 1.0f }) { // gable end boards
+		mb.quad(Vector3(-ex, ey, sz * zz), Vector3(0, ry + 0.02f, sz * zz), Vector3(0, ry - 0.14f, sz * zz), Vector3(-ex, ey - 0.16f, sz * zz), Vector3(0, ey, 0), hx(0x3A3632), Vector2());
+		mb.quad(Vector3(ex, ey, sz * zz), Vector3(0, ry + 0.02f, sz * zz), Vector3(0, ry - 0.14f, sz * zz), Vector3(ex, ey - 0.16f, sz * zz), Vector3(0, ey, 0), hx(0x3A3632), Vector2());
+	}
+	beam(mb, Vector3(0, ry + 0.03f, -zz), Vector3(0, ry + 0.03f, zz), 0.07f, vary(roof, seed + 77u, 0.15f) * 0.8f);
+	// Chimney (brick) through the roof near the ridge.
+	{
+		const float cz = (h01(seed + 11u) - 0.5f) * wz * 0.5f, cx = (h01(seed + 12u) < 0.5f ? -1.0f : 1.0f) * ex * 0.3f;
+		const Color brick = vary(hx(0x6A3E30), seed + 13u, 0.08f);
+		abox(mb, Vector3(cx - 0.25f, wh + roof_h * 0.3f, cz - 0.25f), Vector3(cx + 0.25f, ry + 0.6f, cz + 0.25f), brick);
+		abox(mb, Vector3(cx - 0.29f, ry + 0.6f, cz - 0.29f), Vector3(cx + 0.29f, ry + 0.68f, cz + 0.29f), C_CONC);
+		face(mb, Vector3(cx - 0.12f, ry + 0.681f, cz - 0.12f), Vector3(0.24f, 0, 0), Vector3(0, 0, 0.24f), Vector3(0, 1, 0), hx(0x141414));
+	}
+	// Windows on the long sides: frame, sill, pane (glass batch); some boarded up.
+	const int nwin = std::max(1, static_cast<int>((wz - 0.4f) / 2.0f));
+	const Color frame = hx(0xB9B3A4), board = hx(0x6E5B40);
+	for (float sx : { -1.0f, 1.0f }) {
+		const Vector3 out(sx, 0, 0);
+		const float x = sx * (hx2 + 0.005f);
+		for (int i = 0; i < nwin; ++i) {
+			const float z = -hz2 + (static_cast<float>(i) + 0.5f) * (2.0f * hz2) / static_cast<float>(nwin);
+			const uint32_t h = seed * 97u + static_cast<uint32_t>(i) * 13u + (sx > 0 ? 1u : 0u);
+			abox(mb, Vector3(x - 0.04f, 1.12f, z - 0.45f), Vector3(x + 0.04f, 1.18f, z + 0.45f), C_CONC_LT); // sill
+			abox(mb, Vector3(x - 0.03f, 1.18f, z - 0.42f), Vector3(x + 0.03f, 2.12f, z - 0.36f), frame);
+			abox(mb, Vector3(x - 0.03f, 1.18f, z + 0.36f), Vector3(x + 0.03f, 2.12f, z + 0.42f), frame);
+			abox(mb, Vector3(x - 0.03f, 2.06f, z - 0.42f), Vector3(x + 0.03f, 2.12f, z + 0.42f), frame);
+			abox(mb, Vector3(x - 0.02f, 1.62f, z - 0.36f), Vector3(x + 0.02f, 1.66f, z + 0.36f), frame); // transom
+			face(glass, Vector3(x + sx * 0.005f, 1.18f, z - 0.36f), Vector3(0, 0, 0.72f), Vector3(0, 0.88f, 0), out, Color(1, 1, 1));
+			if (h01(h) < 0.35f) { // boarded up
+				for (int b = 0; b < 3; ++b) {
+					const float y = 1.3f + b * 0.28f + (h01(h + b) - 0.5f) * 0.06f;
+					const float tilt = (h01(h + 7u + b) - 0.5f) * 0.18f;
+					abox(mb, Vector3(x + sx * 0.03f - 0.02f, y - 0.07f + tilt, z - 0.5f), Vector3(x + sx * 0.03f + 0.02f, y + 0.07f - tilt, z + 0.5f), vary(board, h + b, 0.12f));
+				}
+			}
+		}
+	}
+	// Door on the +Z gable with a frame, step and a small porch roof.
+	{
+		const float z = hz2 + 0.005f, dx = (h01(seed + 21u) - 0.5f) * (hx2 - 0.7f);
+		abox(mb, Vector3(dx - 0.5f, 0.4f, z - 0.03f), Vector3(dx + 0.5f, 2.3f, z + 0.04f), frame);
+		abox(mb, Vector3(dx - 0.42f, 0.4f, z + 0.04f), Vector3(dx + 0.42f, 2.22f, z + 0.07f), vary(hx(0x4E3A2A), seed + 22u, 0.12f));
+		abox(mb, Vector3(dx + 0.25f, 1.2f, z + 0.07f), Vector3(dx + 0.31f, 1.26f, z + 0.11f), C_DARK); // handle
+		abox(mb, Vector3(dx - 0.6f, 0.0f, z), Vector3(dx + 0.6f, 0.3f, z + 0.5f), C_CONC_LT); // step
+		abox(mb, Vector3(dx - 0.7f, 2.45f, z), Vector3(dx + 0.7f, 2.52f, z + 0.7f), vary(roof, seed + 23u, 0.1f)); // porch roof
+	}
+	// Props: a rain barrel by a downpipe, a woodpile or bins against the -Z gable.
+	{
+		const float bx = (h01(seed + 31u) < 0.5f ? -1.0f : 1.0f) * (hx2 + 0.35f);
+		cyl(mb, Vector3(bx, 0.0f, hz2 - 0.4f), Vector3(bx, 0.85f, hz2 - 0.4f), 0.3f, 0.3f, 10, vary(hx(0x3F4A3C), seed + 32u, 0.1f));
+		if (h01(seed + 33u) < 0.5f) {
+			for (int k = 0; k < 6; ++k) {
+				const float y = 0.1f + (k / 3) * 0.2f, x = -0.6f + (k % 3) * 0.22f + (k / 3) * 0.11f;
+				cyl(mb, Vector3(x, y, -hz2 - 0.1f), Vector3(x, y, -hz2 - 0.7f), 0.1f, 0.1f, 6, vary(C_TIMBER_LT, seed + 40u + k, 0.15f));
+			}
+		} else {
+			abox(mb, Vector3(-0.9f, 0.0f, -hz2 - 0.75f), Vector3(-0.3f, 1.0f, -hz2 - 0.15f), vary(hx(0x3E4A44), seed + 41u, 0.08f));
+			abox(mb, Vector3(-0.2f, 0.0f, -hz2 - 0.75f), Vector3(0.4f, 1.0f, -hz2 - 0.15f), vary(hx(0x5A4E3A), seed + 42u, 0.08f));
+		}
+	}
+	ground_ao(mb, 0.0f, 1.0f, 0.62f);
+}
+
+// ------------------------------------------------------------------ power, storage, water
+void generator(MeshBuilder &mb) {
+	abox(mb, Vector3(-0.47f, 0.0f, -0.87f), Vector3(0.47f, 0.18f, 0.87f), C_DARK); // skid
+	for (float x : { -0.38f, 0.38f }) { // fork pockets
+		face(mb, Vector3(x - 0.1f, 0.04f, 0.871f), Vector3(0.2f, 0, 0), Vector3(0, 0.1f, 0), Vector3(0, 0, 1), hx(0x0E0F0E));
+	}
+	abox(mb, Vector3(-0.425f, 0.18f, -0.75f), Vector3(0.425f, 1.18f, 0.75f), C_OLIVE); // canopy
+	abox(mb, Vector3(-0.44f, 1.18f, -0.77f), Vector3(0.44f, 1.22f, 0.77f), C_OLIVE_DK); // roof lip
+	// Louvres on both long sides, door seams, a control panel with an amber label.
+	for (float sx : { -1.0f, 1.0f }) {
+		const Vector3 out(sx, 0, 0);
+		for (int k = 0; k < 6; ++k) {
+			face(mb, Vector3(sx * 0.426f, 0.75f + k * 0.065f, -0.62f), Vector3(0, 0, 0.5f), Vector3(0, 0.03f, 0), out, C_OLIVE_DK);
+		}
+		face(mb, Vector3(sx * 0.427f, 0.25f, 0.0f), Vector3(0, 0, 0.012f), Vector3(0, 0.88f, 0), out, C_OLIVE_DK);
+		face(mb, Vector3(sx * 0.427f, 0.25f, 0.6f), Vector3(0, 0, 0.012f), Vector3(0, 0.88f, 0), out, C_OLIVE_DK);
+	}
+	abox(mb, Vector3(0.425f, 0.55f, 0.12f), Vector3(0.47f, 0.95f, 0.52f), hx(0x8C7A2A)); // panel
+	face(mb, Vector3(0.471f, 0.86f, 0.2f), Vector3(0, 0, 0.24f), Vector3(0, 0.05f, 0), Vector3(1, 0, 0), C_SODIUM);
+	abox(mb, Vector3(-0.3f, 1.22f, -0.6f), Vector3(0.3f, 1.3f, -0.1f), C_DARK); // vent
+	// Exhaust: pipe with a rain cap and a soot stain on the roof.
+	cyl(mb, Vector3(0.25f, 1.15f, 0.5f), Vector3(0.25f, 2.05f, 0.5f), 0.06f, 0.06f, 8, C_DARK, false);
+	cyl(mb, Vector3(0.25f, 2.05f, 0.5f), Vector3(0.25f, 2.1f, 0.5f), 0.08f, 0.08f, 8, hx(0x1A1A19), false);
+	face(mb, Vector3(0.05f, 1.222f, 0.3f), Vector3(0.4f, 0, 0), Vector3(0, 0, 0.42f), Vector3(0, 1, 0), hx(0x22241E));
+	// Fuel can and a drip tray beside it.
+	abox(mb, Vector3(-0.75f, 0.0f, 0.3f), Vector3(-0.55f, 0.42f, 0.6f), hx(0x5B2A20));
+	abox(mb, Vector3(-0.8f, 0.0f, 0.25f), Vector3(-0.5f, 0.03f, 0.65f), C_DARK);
+	ground_ao(mb, 0.0f, 0.7f, 0.6f);
+}
+
+void battery(MeshBuilder &mb) {
+	abox(mb, Vector3(-0.75f, 0.0f, -0.55f), Vector3(0.75f, 0.12f, 0.55f), C_CONC);
+	const Color grey = hx(0x9A9C98);
+	abox(mb, Vector3(-0.65f, 0.12f, -0.45f), Vector3(0.65f, 1.22f, 0.45f), grey);
+	abox(mb, Vector3(-0.67f, 1.22f, -0.47f), Vector3(0.67f, 1.27f, 0.47f), hx(0x7E807C)); // lid
+	hazard(mb, Vector3(-0.651f, 0.95f, 0.451f), Vector3(1.302f, 0, 0), Vector3(0, 0.14f, 0), Vector3(0, 0, 1), 10, hx(0xD9A62B));
+	hazard(mb, Vector3(-0.651f, 0.95f, -0.451f), Vector3(1.302f, 0, 0), Vector3(0, 0.14f, 0), Vector3(0, 0, -1), 10, hx(0xD9A62B));
+	for (int i = 0; i < 4; ++i) { // ribs
+		abox(mb, Vector3(-0.525f + i * 0.33f, 0.17f, -0.47f), Vector3(-0.475f + i * 0.33f, 1.17f, 0.47f), C_DARK);
+	}
+	for (int i = 0; i < 3; ++i) { // door handles, vents
+		abox(mb, Vector3(-0.38f + i * 0.33f, 0.6f, 0.45f), Vector3(-0.34f + i * 0.33f, 0.75f, 0.48f), C_DARK);
+		face(mb, Vector3(-0.44f + i * 0.33f, 0.25f, 0.452f), Vector3(0.2f, 0, 0), Vector3(0, 0.12f, 0), Vector3(0, 0, 1), hx(0x5E605C));
+	}
+	cyl(mb, Vector3(-0.5f, 1.27f, 0.2f), Vector3(-0.5f, 1.45f, 0.2f), 0.03f, 0.03f, 6, C_CABLE); // cable gland
+	ground_ao(mb, 0.0f, 0.6f, 0.62f);
+}
+
+void windmill_mast(MeshBuilder &mb, float mast) {
+	const float base = 0.7f, topw = 0.18f;
+	auto L = [&](float sx, float sz, float y) {
+		const float w = base + (topw - base) * (y / mast);
+		return Vector3(sx * w, y, sz * w);
+	};
+	for (int i = 0; i < 4; ++i) {
+		const float sx = (i & 1) ? 1.0f : -1.0f, sz = (i & 2) ? 1.0f : -1.0f;
+		beam(mb, L(sx, sz, 0.0f), L(sx, sz, mast), 0.04f, C_GALV);
+		abox(mb, L(sx, sz, 0.0f) + Vector3(-0.18f, -0.25f, -0.18f), L(sx, sz, 0.0f) + Vector3(0.18f, 0.1f, 0.18f), C_CONC);
+	}
+	const int bays = 5;
+	for (int k = 0; k < bays; ++k) {
+		const float y0 = mast * k / bays, y1 = mast * (k + 1) / bays;
+		for (int f = 0; f < 4; ++f) {
+			const float a = (f == 0 || f == 3) ? -1.0f : 1.0f;
+			const bool along_x = f < 2;
+			auto P = [&](float t, float y) { return along_x ? L(t, a, y) : L(a, t, y); };
+			beam(mb, P(-1.0f, y0), P(1.0f, y1), 0.02f, C_GALV);
+			beam(mb, P(1.0f, y0), P(-1.0f, y1), 0.02f, C_GALV);
+			beam(mb, P(-1.0f, y1), P(1.0f, y1), 0.022f, C_GALV);
+		}
+	}
+	// Junction box (cable attach point), a ladder up the south face, a work platform under the head.
+	abox(mb, Vector3(-0.25f, 1.0f, 0.55f), Vector3(0.25f, 1.6f, 0.95f), C_OLIVE);
+	face(mb, Vector3(-0.1f, 1.45f, 0.951f), Vector3(0.2f, 0, 0), Vector3(0, 0.06f, 0), Vector3(0, 0, 1), C_SODIUM);
+	ladder(mb, Vector3(0, 0.0f, base + 0.08f), Vector3(0, mast - 0.2f, topw + 0.08f), Vector3(1, 0, 0), 0.15f, 0.015f, 0.35f, C_GALV);
+	abox(mb, Vector3(-0.5f, mast - 0.3f, -0.5f), Vector3(0.5f, mast - 0.24f, 0.5f), C_STEEL, true);
+	for (float s : { -0.5f, 0.5f }) {
+		beam(mb, Vector3(s, mast - 0.24f, -0.5f), Vector3(s, mast + 0.5f, -0.5f), 0.015f, C_GALV);
+		beam(mb, Vector3(s, mast - 0.24f, 0.5f), Vector3(s, mast + 0.5f, 0.5f), 0.015f, C_GALV);
+		beam(mb, Vector3(s, mast + 0.5f, -0.5f), Vector3(s, mast + 0.5f, 0.5f), 0.015f, C_GALV);
+		beam(mb, Vector3(-0.5f, mast + 0.5f, s), Vector3(0.5f, mast + 0.5f, s), 0.015f, C_GALV);
+	}
+	ground_ao(mb, 0.0f, 0.6f, 0.65f);
+}
+
+void windmill_head(MeshBuilder &mb) {
+	// Nacelle (rounded by chamfered corners), tail boom and vane, hub cone.
+	cyl(mb, Vector3(0, 0, 0.65f), Vector3(0, 0, -0.45f), 0.2f, 0.18f, 8, C_WHITE);
+	cyl(mb, Vector3(0, 0, -0.45f), Vector3(0, 0, -0.55f), 0.18f, 0.12f, 8, C_WHITE);
+	beam(mb, Vector3(0, 0.05f, 0.6f), Vector3(0, 0.1f, 1.15f), 0.03f, C_GALV);
+	abox(mb, Vector3(-0.02f, -0.15f, 0.9f), Vector3(0.02f, 0.45f, 1.3f), C_WHITE);
+	face(mb, Vector3(0.021f, 0.3f, 1.0f), Vector3(0, 0, 0.25f), Vector3(0, 0.06f, 0), Vector3(1, 0, 0), C_SODIUM);
+	cyl(mb, Vector3(0, -0.2f, 0.1f), Vector3(0, -0.5f, 0.1f), 0.09f, 0.11f, 8, C_STEEL); // yaw bearing
+	face(mb, Vector3(-0.08f, 0.15f, 0.2f), Vector3(0.16f, 0, 0), Vector3(0, 0, 0.3f), Vector3(0, 1, 0), hx(0x9A968C)); // grime on top
+}
+
+void windmill_blade(MeshBuilder &mb) {
+	// Slightly twisted, tapering blade along +Y from the hub (arm frame), with a darker root.
+	cyl(mb, Vector3(0, 0.0f, 0), Vector3(0, 0.35f, 0), 0.06f, 0.05f, 6, C_STEEL, false);
+	const Vector3 k[8] = { Vector3(-0.09f, 0.3f, -0.03f), Vector3(0.13f, 0.3f, -0.01f), Vector3(0.13f, 0.3f, 0.02f), Vector3(-0.09f, 0.3f, 0.02f),
+		Vector3(-0.02f, 2.5f, -0.012f), Vector3(0.06f, 2.5f, 0.0f), Vector3(0.06f, 2.5f, 0.012f), Vector3(-0.02f, 2.5f, 0.012f) };
+	mb.hex(k, C_WHITE, Vector2(), true);
+	abox(mb, Vector3(-0.02f, 2.2f, -0.02f), Vector3(0.07f, 2.5f, 0.02f), hx(0xB34A33)); // tip marking
+}
+
+void warehouse(MeshBuilder &mb, float W, float H, bool long_x) {
+	const float hx2 = W * 0.5f - 0.25f, hz2 = H * 0.5f - 0.25f, wh = 3.1f;
+	abox(mb, Vector3(-W * 0.5f + 0.15f, -0.2f, -H * 0.5f + 0.15f), Vector3(W * 0.5f - 0.15f, 0.2f, H * 0.5f - 0.15f), C_CONC); // slab
+	abox(mb, Vector3(-hx2, 0.2f, -hz2), Vector3(hx2, wh, hz2), C_TIN);
+	// Corrugation: vertical ribs on all four walls, a darker base rail.
+	auto ribs = [&](const Vector3 &a, const Vector3 &b, const Vector3 &out) {
+		const float len = (b - a).length();
+		const int n = static_cast<int>(len / 0.25f);
+		const Vector3 d = (b - a) / len;
+		for (int i = 1; i < n; ++i) {
+			const Vector3 p = a + d * (len * i / n) + out * 0.01f;
+			face(mb, p - d * 0.04f + Vector3(0, 0.25f, 0), d * 0.08f, Vector3(0, wh - 0.3f, 0), out, vary(hx(0x566064), i, 0.05f));
+		}
+		face(mb, a + out * 0.012f + Vector3(0, 0.2f, 0), b - a, Vector3(0, 0.25f, 0), out, hx(0x3E4446));
+	};
+	ribs(Vector3(-hx2, 0, hz2), Vector3(hx2, 0, hz2), Vector3(0, 0, 1));
+	ribs(Vector3(hx2, 0, -hz2), Vector3(-hx2, 0, -hz2), Vector3(0, 0, -1));
+	ribs(Vector3(hx2, 0, hz2), Vector3(hx2, 0, -hz2), Vector3(1, 0, 0));
+	ribs(Vector3(-hx2, 0, -hz2), Vector3(-hx2, 0, hz2), Vector3(-1, 0, 0));
+	// Low-pitched roof with an overhang, ridge vents, rust streaks.
+	const float ov = 0.25f;
+	const bool rx = W >= H; // ridge along the long axis
+	const float ra = (rx ? hx2 : hz2) + ov, rb = (rx ? hz2 : hx2) + ov;
+	auto R = [&](float a, float b, float y) { return rx ? Vector3(a, y, b) : Vector3(b, y, a); };
+	for (float s : { -1.0f, 1.0f }) {
+		mb.quad(R(-ra, s * rb, wh), R(ra, s * rb, wh), R(ra, 0, wh + 0.5f), R(-ra, 0, wh + 0.5f), Vector3(0, wh - 1.0f, 0), hx(0x4C5456), Vector2());
+		mb.quad(R(-ra, s * rb, wh), R(ra, s * rb, wh), R(ra, s * rb, wh - 0.1f), R(-ra, s * rb, wh - 0.1f), Vector3(0, wh, 0), hx(0x333A3C), Vector2());
+	}
+	for (float s : { -1.0f, 1.0f }) {
+		const float a = s * (rx ? hx2 : hz2);
+		mb.tri(R(a, -rb + ov, wh), R(a, rb - ov, wh), R(a, 0, wh + 0.5f), Vector3(0, wh, 0), C_TIN, Vector2());
+	}
+	for (int k = -1; k <= 1; ++k) {
+		const Vector3 c = R(k * ra * 0.5f, 0, wh + 0.5f);
+		cyl(mb, c, c + Vector3(0, 0.35f, 0), 0.16f, 0.16f, 8, C_GALV);
+		cyl(mb, c + Vector3(0, 0.35f, 0), c + Vector3(0, 0.45f, 0), 0.22f, 0.05f, 8, C_STEEL);
+	}
+	// Roller door with frame, slats and a guide; a side door; crates, a pallet, drums.
+	const float dz = long_x ? hz2 : hx2;
+	auto D = [&](float a, float y, float b) { return long_x ? Vector3(a, y, b) : Vector3(b, y, a); };
+	const Vector3 dout = long_x ? Vector3(0, 0, 1) : Vector3(1, 0, 0);
+	abox(mb, D(-1.2f, 0.2f, dz) - dout * 0.02f + (long_x ? Vector3(0, 0, 0) : Vector3(0, 0, 0)), D(1.2f, 2.55f, dz) + dout * 0.06f, hx(0x2E3432));
+	{
+		const Vector3 lo = D(-1.1f, 0.2f, dz) + dout * 0.06f;
+		const Vector3 u = long_x ? Vector3(2.2f, 0, 0) : Vector3(0, 0, 2.2f);
+		for (int k = 0; k < 11; ++k) {
+			face(mb, lo + Vector3(0, k * 0.21f, 0) + dout * 0.002f, u, Vector3(0, 0.19f, 0), dout, vary(C_OLIVE, k * 3u + 1u, 0.05f));
+		}
+		face(mb, lo + Vector3(0, 0.0f, 0) + dout * 0.004f + (long_x ? Vector3(0.9f, 0, 0) : Vector3(0, 0, 0.9f)), long_x ? Vector3(0.4f, 0, 0) : Vector3(0, 0, 0.4f),
+				Vector3(0, 0.08f, 0), dout, C_SODIUM); // kick strip
+	}
+	abox(mb, D(-1.32f, 2.55f, dz), D(1.32f, 2.8f, dz) + dout * 0.3f, hx(0x3A4244)); // drum housing
+	abox(mb, D(1.6f, 0.2f, dz) + dout * 0.0f, D(2.4f, 2.2f, dz) + dout * 0.04f, hx(0x485052)); // side door
+	for (int i = 0; i < 3; ++i) {
+		const Vector3 p = D(-2.4f + 0.1f * i, 0.0f + 0.6f * (i == 2), dz + 0.55f);
+		abox(mb, p - Vector3(0.3f, 0, 0.3f), p + Vector3(0.3f, 0.6f, 0.3f), vary(hx(0x6B5536), 60u + i, 0.1f));
+		face(mb, p + Vector3(-0.2f, 0.2f, 0.301f), Vector3(0.4f, 0, 0), Vector3(0, 0.2f, 0), Vector3(0, 0, 1), hx(0x3F3020));
+	}
+	for (int i = 0; i < 2; ++i) {
+		const Vector3 p = D(2.8f + 0.6f * i, 0.0f, dz + 0.5f);
+		cyl(mb, p, p + Vector3(0, 0.88f, 0), 0.28f, 0.28f, 10, i ? hx(0x2F4A5A) : hx(0x6A2A20));
+	}
+	ground_ao(mb, 0.0f, 0.9f, 0.62f);
+}
+
+void water_tower(MeshBuilder &mb) {
+	const float leg = 1.2f, top = 5.0f;
+	for (int i = 0; i < 4; ++i) {
+		const float sx = (i & 1) ? leg : -leg, sz = (i & 2) ? leg : -leg;
+		beam(mb, Vector3(sx * 1.08f, 0.0f, sz * 1.08f), Vector3(sx, top, sz), 0.07f, C_STEEL);
+		abox(mb, Vector3(sx * 1.08f - 0.22f, -0.2f, sz * 1.08f - 0.22f), Vector3(sx * 1.08f + 0.22f, 0.15f, sz * 1.08f + 0.22f), C_CONC);
+	}
+	for (int k = 0; k < 2; ++k) {
+		const float y0 = 0.4f + k * 2.3f, y1 = y0 + 2.2f;
+		for (int f = 0; f < 4; ++f) {
+			const float a = (f & 1) ? leg : -leg;
+			if (f < 2) {
+				beam(mb, Vector3(-leg, y0, a), Vector3(leg, y1, a), 0.03f, C_STEEL);
+				beam(mb, Vector3(leg, y0, a), Vector3(-leg, y1, a), 0.03f, C_STEEL);
+			} else {
+				beam(mb, Vector3(a, y0, -leg), Vector3(a, y1, leg), 0.03f, C_STEEL);
+				beam(mb, Vector3(a, y0, leg), Vector3(a, y1, -leg), 0.03f, C_STEEL);
+			}
+		}
+	}
+	// Catwalk ring with a rail, tank with bands, cone roof with a hatch, ladder, down pipe.
+	abox(mb, Vector3(-1.75f, top - 0.08f, -1.75f), Vector3(1.75f, top, 1.75f), C_STEEL, true);
+	for (float s : { -1.75f, 1.75f }) {
+		beam(mb, Vector3(-1.75f, top + 0.9f, s), Vector3(1.75f, top + 0.9f, s), 0.02f, C_GALV);
+	}
+	for (float s : { -1.75f, 1.75f }) {
+		beam(mb, Vector3(s, top + 0.9f, -1.75f), Vector3(s, top + 0.9f, 1.75f), 0.02f, C_GALV);
+		for (float t : { -1.75f, 1.75f }) {
+			beam(mb, Vector3(s, top, t), Vector3(s, top + 0.9f, t), 0.02f, C_GALV);
+		}
+	}
+	cyl(mb, Vector3(0, top, 0), Vector3(0, top + 2.2f, 0), 1.5f, 1.5f, 16, C_WHITE);
+	for (float y : { top + 0.55f, top + 1.65f }) {
+		cyl(mb, Vector3(0, y, 0), Vector3(0, y + 0.06f, 0), 1.52f, 1.52f, 16, hx(0x9E9B92), false);
+	}
+	cyl(mb, Vector3(0, top + 2.2f, 0), Vector3(0, top + 2.9f, 0), 1.6f, 0.1f, 16, C_DARK);
+	face(mb, Vector3(-0.4f, top + 1.0f, 1.505f), Vector3(0.8f, 0, 0), Vector3(0, 0.5f, 0), Vector3(0, 0, 1), hx(0x8E7F64)); // rust bloom
+	ladder(mb, Vector3(0, 0.0f, leg + 0.15f), Vector3(0, top + 0.9f, leg + 0.15f), Vector3(1, 0, 0), 0.2f, 0.02f, 0.3f, C_GALV);
+	cyl(mb, Vector3(0.4f, 0.0f, 0.4f), Vector3(0.4f, top, 0.4f), 0.08f, 0.08f, 6, C_DARK, false);
+	abox(mb, Vector3(0.2f, 0.0f, 0.2f), Vector3(0.6f, 0.5f, 0.6f), C_OLIVE); // valve box
+	ground_ao(mb, 0.0f, 0.8f, 0.62f);
+}
+
+void tent(MeshBuilder &mb, float W, float H) {
+	const float hw = W * 0.5f - 0.25f, hd = H * 0.5f - 0.15f, ht = 1.9f, wall = 0.5f;
+	const Color can = hx(0x4A563C), can_dk = hx(0x3A4430);
+	// Low side walls, a ridge roof in two slopes, end walls, ridge pole, door flap rolled up.
+	for (float sx : { -1.0f, 1.0f }) {
+		mb.quad(Vector3(sx * hw, 0.0f, -hd), Vector3(sx * hw, wall, -hd), Vector3(sx * hw, wall, hd), Vector3(sx * hw, 0.0f, hd), Vector3(0, 0.5f, 0), can_dk, Vector2());
+		mb.quad(Vector3(sx * (hw + 0.1f), wall - 0.05f, -hd - 0.1f), Vector3(0, ht, -hd - 0.1f), Vector3(0, ht, hd + 0.1f), Vector3(sx * (hw + 0.1f), wall - 0.05f, hd + 0.1f), Vector3(0, 0.0f, 0), can, Vector2());
+	}
+	for (float sz : { -1.0f, 1.0f }) {
+		const Vector3 c(0, 0.6f, 0);
+		mb.quad(Vector3(-hw, 0.0f, sz * hd), Vector3(hw, 0.0f, sz * hd), Vector3(hw, wall, sz * hd), Vector3(-hw, wall, sz * hd), c, can_dk, Vector2());
+		mb.tri(Vector3(-hw, wall, sz * hd), Vector3(hw, wall, sz * hd), Vector3(0, ht, sz * hd), c, can_dk, Vector2());
+	}
+	face(mb, Vector3(-0.35f, 0.0f, hd + 0.005f), Vector3(0.7f, 0, 0), Vector3(0, 1.2f, 0), Vector3(0, 0, 1), hx(0x1E2318)); // doorway
+	cyl(mb, Vector3(-0.4f, 1.25f, hd + 0.06f), Vector3(0.4f, 1.25f, hd + 0.06f), 0.08f, 0.08f, 6, can_dk); // rolled flap
+	beam(mb, Vector3(0, ht + 0.02f, -hd - 0.2f), Vector3(0, ht + 0.02f, hd + 0.2f), 0.035f, C_TIMBER);
+	for (float sz : { -1.0f, 1.0f }) {
+		beam(mb, Vector3(0, 0.0f, sz * (hd + 0.12f)), Vector3(0, ht + 0.05f, sz * (hd + 0.12f)), 0.03f, C_TIMBER);
+		beam(mb, Vector3(0, ht, sz * (hd + 0.12f)), Vector3(0, 0.02f, sz * (hd + 0.9f)), 0.008f, hx(0x8C8268)); // guy rope
+	}
+	// Seams over the roof (darker bands), pegs and ropes along the sides, a sandbag on the skirt.
+	for (int k = 0; k < 3; ++k) {
+		const float z = -hd + 0.25f + k * (2.0f * hd - 0.5f) * 0.5f;
+		for (float sx : { -1.0f, 1.0f }) {
+			face(mb, Vector3(sx * (hw + 0.1f), wall - 0.04f, z - 0.04f) + Vector3(0, 0.01f, 0), Vector3(-sx * (hw + 0.1f), ht - wall + 0.04f, 0), Vector3(0, 0, 0.08f),
+					Vector3(sx * 0.7f, 0.7f, 0).normalized(), can_dk);
+			beam(mb, Vector3(sx * (hw + 0.1f), wall, z), Vector3(sx * (hw + 0.5f), 0.02f, z), 0.008f, hx(0x8C8268));
+			abox(mb, Vector3(sx * (hw + 0.5f) - 0.03f, 0.0f, z - 0.03f), Vector3(sx * (hw + 0.5f) + 0.03f, 0.12f, z + 0.03f), C_TIMBER);
+		}
+	}
+	sandbag(mb, Vector3(hw + 0.12f, 0.0f, -hd + 0.3f), 1.57f, 0.24f, 0.13f, 0.15f, 3u);
+	sandbag(mb, Vector3(-hw - 0.12f, 0.0f, hd - 0.4f), 1.57f, 0.24f, 0.13f, 0.15f, 4u);
+	ground_ao(mb, 0.0f, 0.6f, 0.66f);
+}
+
+void hand_pump(MeshBuilder &mb) {
+	abox(mb, Vector3(-0.6f, -0.1f, -0.6f), Vector3(0.6f, 0.15f, 0.6f), C_CONC);
+	face(mb, Vector3(-0.4f, 0.151f, -0.55f), Vector3(0.6f, 0, 0), Vector3(0, 0, 0.5f), Vector3(0, 1, 0), hx(0x4E4C46)); // wet patch
+	cyl(mb, Vector3(0, 0.15f, 0), Vector3(0, 1.15f, 0), 0.15f, 0.12f, 8, C_DARK);
+	cyl(mb, Vector3(0, 1.15f, 0), Vector3(0, 1.25f, 0), 0.14f, 0.08f, 8, C_DARK);
+	cyl(mb, Vector3(0, 0.9f, -0.05f), Vector3(0, 0.88f, -0.45f), 0.04f, 0.035f, 6, C_DARK);
+	beam(mb, Vector3(0, 1.2f, -0.05f), Vector3(0, 1.45f, 0.75f), 0.03f, C_DARK);
+	cyl(mb, Vector3(0, 0.15f, -0.55f), Vector3(0, 0.45f, -0.55f), 0.22f, 0.25f, 10, C_TIMBER_LT);
+	ground_ao(mb, 0.0f, 0.5f, 0.65f);
+}
+
+void water_pump(MeshBuilder &mb) {
+	abox(mb, Vector3(-0.8f, -0.1f, -0.8f), Vector3(0.8f, 0.15f, 0.8f), C_CONC);
+	abox(mb, Vector3(-0.6f, 0.15f, -0.5f), Vector3(0.6f, 1.45f, 0.5f), C_OLIVE);
+	abox(mb, Vector3(-0.675f, 1.45f, -0.575f), Vector3(0.675f, 1.53f, 0.575f), C_DARK);
+	face(mb, Vector3(-0.25f, 0.2f, 0.501f), Vector3(0.5f, 0, 0), Vector3(0, 1.0f, 0), Vector3(0, 0, 1), C_OLIVE_DK); // door
+	face(mb, Vector3(-0.15f, 1.2f, 0.502f), Vector3(0.3f, 0, 0), Vector3(0, 0.08f, 0), Vector3(0, 0, 1), C_SODIUM);
+	cyl(mb, Vector3(0.6f, 0.5f, 0), Vector3(1.45f, 0.5f, 0), 0.09f, 0.09f, 8, C_STEEL, false);
+	cyl(mb, Vector3(0.9f, 0.5f, 0), Vector3(0.9f, 0.85f, 0), 0.06f, 0.06f, 6, C_STEEL); // valve stem
+	cyl(mb, Vector3(0.9f, 0.88f, 0), Vector3(0.9f, 0.9f, 0), 0.14f, 0.14f, 8, hx(0x7A2A20)); // red hand wheel
+	ground_ao(mb, 0.0f, 0.6f, 0.62f);
+}
+
+void farmhouse(MeshBuilder &mb, MeshBuilder &glass, float W, float H) {
+	// Same build as the map houses, a little smaller (keeps the old 2.4 m wall feel close enough).
+	house(mb, glass, W - 0.2f, H - 0.2f, 1.6f, hx(0x8A8172), hx(0x5A2E26), 0x5EEDu);
+}
+
+void pole(MeshBuilder &mb) {
+	// Tall enough that the cables (attach_point 6.9 m) clear the tier 7 wall walkway with a soldier
+	// on it (DPWorld::cable_max_sag).
+	cyl(mb, Vector3(0, -0.3f, 0), Vector3(0, 7.3f, 0), 0.12f, 0.08f, 7, C_TIMBER);
+	abox(mb, Vector3(-0.65f, 6.85f, -0.045f), Vector3(0.65f, 6.94f, 0.045f), C_TIMBER);
+	for (float x : { -0.55f, 0.0f, 0.55f }) {
+		cyl(mb, Vector3(x, 6.94f, 0), Vector3(x, 7.08f, 0), 0.035f, 0.025f, 6, hx(0x6E7A6C)); // insulators
+	}
+	beam(mb, Vector3(0, 5.9f, 0), Vector3(-0.5f, 6.85f, 0), 0.025f, C_TIMBER); // brace
+	beam(mb, Vector3(0, 6.55f, 0.0f), Vector3(0, 6.55f, -0.3f), 0.02f, C_DARK); // lamp arm
+	abox(mb, Vector3(-0.08f, 6.45f, -0.35f), Vector3(0.08f, 6.55f, -0.05f), C_DARK); // lamp head
+	abox(mb, Vector3(-0.15f, 2.6f, 0.1f), Vector3(0.15f, 3.0f, 0.24f), C_OLIVE); // fuse box
+	beam(mb, Vector3(0, 3.0f, 0.17f), Vector3(0, 6.8f, 0.1f), 0.012f, C_CABLE);
+	face(mb, Vector3(-0.08f, 1.6f, 0.11f), Vector3(0.16f, 0, 0), Vector3(0, 0.08f, 0), Vector3(0, 0, 1), C_SODIUM); // number tag
+}
+
+} // namespace bld
+} // namespace godot

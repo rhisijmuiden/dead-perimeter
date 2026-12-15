@@ -412,9 +412,12 @@ Numbers live in `src/core/game.h` (economy block).
   cell, max −15). Deaths and breaches recover 5 per in-game day.
 - **Storage caps** are applied to income (production, demolish refunds). Losing a warehouse/water tower clamps every
   stock to the new caps. A stock set above its cap by other means is not cut.
-- **Power:** windmills and batteries are grid carriers like a generator (12 m reach). `get_power_links()` (and the
-  drawn cables) has a link for **every carrier pair within reach, sources included** (generator, windmill, battery,
-  pole) plus each consumer's attachment. Battery efficiency 0.9 applies on charging. **Rate limit:** each battery
+- **Power:** windmills and batteries are grid carriers like a generator (12 m reach). `get_power_links()` has a link
+  for **every carrier pair within reach, sources included** (generator, windmill, battery, pole) plus each consumer's
+  attachment. The drawn cables (`rebuild_power_lines`) are a tidy subset: a minimum spanning forest over the carrier
+  links (wall-hopping spans only when nothing else joins) plus the consumer drops; they sag less where they cross a
+  wall and are not drawn where even a taut cable would pass through a wall or under a walkway's head room
+  (`cable_max_sag`). Poles are 7.3 m tall (attach 6.9 m) so pole-to-pole spans clear the tier 7 walkway. Battery efficiency 0.9 applies on charging. **Rate limit:** each battery
   charges (grid side) and discharges at most 20 kW (`BATTERY_MAX_KW`), so a grid's batteries give at most 20 kW ×
   batteries. **Generators** start when the wind is short and either the batteries are below `gen_threshold` (or there
   are none) or the batteries cannot deliver the rest (rate limit); a running generator keeps running until its
@@ -685,6 +688,20 @@ Numbers live in `src/core/game.h` (step 3b block); the research logic is in `src
   `mg_deck_height(on_wall, tier)` = max(1.9, top + 0.15) (tier 7: 5.2 m, the stand sits on the wall top), and
   tracers, arc preview, cable attach point and the gunner figure follow it. Research tent: olive army tent
   with awning, field table, lantern and antenna; doorway/windows/lantern glow and a warm light at night.
+- **Render, graphics phase 3 (DesignPiet):** the wall shader reads a surface material id per vertex
+  (UV2.y: plain, wood across / along, painted steel, concrete, galvanised, fabric; plus a break height for
+  stakes and logs) and draws procedural detail from the shared DPLook noise tile: grain, knots, rust runs,
+  chips, concrete mottle, cell-edge seams, rain streaks, moss, ground grime, vertex AO. Damage from HP adds
+  pixel-wide cracks and spalls (concrete), splinters and char (wood), dents (steel) and broken stakes/logs
+  above 45 % damage. `walls::set_detail(meshes, quality)` turns the detail off on Low (set on preset change).
+  Walkway ends (tiers 4, 6, 7) get cap meshes per [variant][side] (railing, ladder to a higher walkway, step
+  block to a slightly lower one), batched like the links and chosen in `rebuild_walls()`. Scaffolds have a
+  shadow-only proxy batch. Tier 4 tops at 3.28 m (`wall_top_height` 3.35) so a soldier's rifle clears the
+  stake tips; tier 6/7 feet reach 0.6 m below ground (no light gaps on slopes).
+  MG towers, gates, generator, battery, windmill, warehouse, water tower, tent, pumps, farmhouse, poles and
+  the map houses are merged vertex-colour models (`src/godot/dp_buildings.*`, MeshBuilder in `dp_mesh.h`,
+  drawn with the weathered `m_model_`; house panes with `m_glass_`): one draw call per model (per moving part
+  for turret, gun, lamp, gate leaf, windmill head and blades) instead of one per box.
 - **Dev helpers (debug builds only, visual testing):** `debug_add_materials(amount)` (ignores the cap; the total saturates at 1 000 000) and
   `debug_damage(cell, hp_fraction_lost)`.
 - **Dev helper (debug builds only):** `debug_complete_research(id)` completes a node and its prerequisites now,

@@ -284,6 +284,7 @@ void DPWorld::set_graphics_quality(int quality) {
 	}
 	look_.set_quality(quality, started_ ? &game_ : nullptr, env_.ptr(), sun_, is_inside_tree() ? get_viewport() : nullptr);
 	fx_.set_quality(quality); // FX: particle counts, lights, fires (dp_fx.cpp)
+	walls::set_detail(wall_meshes_, look_.quality()); // wall surface detail (dp_walls.cpp)
 }
 
 int DPWorld::get_graphics_quality() const { return look_.quality(); }
@@ -830,7 +831,7 @@ Vector3 DPWorld::attach_point(int structure_index) const {
 	float lift = 1.5f;
 	switch (s.kind) {
 		case dp::Kind::Pole:
-			lift = 5.6f;
+			lift = 6.9f; // cross-arm insulators (bld::pole)
 			break;
 		case dp::Kind::Generator:
 			lift = 1.7f;

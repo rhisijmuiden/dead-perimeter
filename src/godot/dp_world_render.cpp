@@ -1,6 +1,8 @@
 // DPWorld rendering: terrain, trees, houses, walls, structures, zombies, tracers, lighting.
 // Primitive meshes + StandardMaterial3D only (no external assets).
 #include "dp_world.h"
+#include "dp_buildings.h"
+#include "dp_mesh.h"
 #include "dp_people.h"
 
 #include <godot_cpp/classes/array_mesh.hpp>
@@ -173,6 +175,18 @@ MeshInstance3D *add_mesh(Node3D *parent, const Ref<Mesh> &mesh, const Vector3 &p
 	return mi;
 }
 
+// Adds a merged MeshBuilder model (dp_mesh.h) as one mesh instance.
+MeshInstance3D *add_built(Node3D *parent, const MeshBuilder &mb, const Ref<Material> &mat, const Vector3 &pos = Vector3(), bool shadows = true) {
+	if (mb.v.is_empty()) {
+		return nullptr;
+	}
+	MeshInstance3D *mi = add_mesh(parent, mb.build(mat), pos);
+	if (!shadows) {
+		mi->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+	}
+	return mi;
+}
+
 // Soft, slightly lumpy smoke puff (white; tinted by the particle colour ramp). Radial falloff times
 // a little value noise so the puffs read as smoke rather than discs.
 Ref<ImageTexture> make_puff_texture() {
@@ -308,88 +322,6 @@ Ref<ShaderMaterial> shader_mat(const String &code) {
 	m->set_shader(sh);
 	return m;
 }
-
-// Builds triangles for a hexahedron from 8 corners (bottom 4 then top 4, both in the same order
-// around the side), flat shaded, outward normals, clockwise front faces (Godot convention).
-struct MeshBuilder {
-	PackedVector3Array v, n;
-	PackedColorArray c;
-	PackedVector2Array uv;
-	void tri(const Vector3 &a, const Vector3 &b, const Vector3 &d, const Vector3 &centre, const Color &col, const Vector2 &u) {
-		Vector3 nn = (b - a).cross(d - a).normalized();
-		const Vector3 mid = (a + b + d) / 3.0f;
-		Vector3 p0 = a, p1 = b, p2 = d;
-		if (nn.dot(mid - centre) > 0.0f) {
-			std::swap(p1, p2); // cross product pointed outward: flip so the front face is clockwise
-		} else {
-			nn = -nn;
-		}
-		const Vector3 ps[3] = { p0, p1, p2 };
-		for (const Vector3 &p : ps) {
-			v.push_back(p);
-			n.push_back(nn);
-			c.push_back(col);
-			uv.push_back(u);
-		}
-	}
-	void quad(const Vector3 &a, const Vector3 &b, const Vector3 &cc, const Vector3 &d, const Vector3 &centre, const Color &col, const Vector2 &u) {
-		tri(a, b, cc, centre, col, u);
-		tri(a, cc, d, centre, col, u);
-	}
-	// k: corners; skip_bottom drops the bottom face (hidden ones save 2 tris each).
-	void hex(const Vector3 k[8], const Color &col, const Vector2 &u, bool skip_bottom = true) {
-		Vector3 centre;
-		for (int i = 0; i < 8; ++i) {
-			centre += k[i];
-		}
-		centre /= 8.0f;
-		for (int i = 0; i < 4; ++i) {
-			const int j = (i + 1) % 4;
-			quad(k[i], k[j], k[j + 4], k[i + 4], centre, col, u);
-		}
-		quad(k[4], k[5], k[6], k[7], centre, col, u);
-		if (!skip_bottom) {
-			quad(k[0], k[1], k[2], k[3], centre, col, u);
-		}
-	}
-	// Axis-aligned tapered block: bottom centre b, bottom/top half sizes (x, z), height h, top shifted by shear.
-	void block(const Vector3 &b, const Vector2 &lo, const Vector2 &hi, float h, const Vector3 &shear, const Color &col, const Vector2 &u, bool skip_bottom = true) {
-		const Vector3 t = b + Vector3(0, h, 0) + shear;
-		const Vector3 k[8] = {
-			b + Vector3(-lo.x, 0, -lo.y), b + Vector3(lo.x, 0, -lo.y), b + Vector3(lo.x, 0, lo.y), b + Vector3(-lo.x, 0, lo.y),
-			t + Vector3(-hi.x, 0, -hi.y), t + Vector3(hi.x, 0, -hi.y), t + Vector3(hi.x, 0, hi.y), t + Vector3(-hi.x, 0, hi.y)
-		};
-		hex(k, col, u, skip_bottom);
-	}
-	// Square-section limb from a to b (thickness r at a, r2 at b).
-	void limb(const Vector3 &a, const Vector3 &b, float r, float r2, const Color &col, const Vector2 &u) {
-		const Vector3 d = (b - a).normalized();
-		Vector3 side = d.cross(Vector3(0, 1, 0));
-		if (side.length_squared() < 1e-4f) {
-			side = Vector3(1, 0, 0);
-		}
-		side = side.normalized();
-		const Vector3 up = side.cross(d).normalized();
-		const Vector3 k[8] = {
-			a + (-side - up) * r, a + (side - up) * r, a + (side + up) * r, a + (-side + up) * r,
-			b + (-side - up) * r2, b + (side - up) * r2, b + (side + up) * r2, b + (-side + up) * r2
-		};
-		hex(k, col, u, false);
-	}
-	Ref<ArrayMesh> build(const Ref<Material> &mat) const {
-		Array arrays;
-		arrays.resize(Mesh::ARRAY_MAX);
-		arrays[Mesh::ARRAY_VERTEX] = v;
-		arrays[Mesh::ARRAY_NORMAL] = n;
-		arrays[Mesh::ARRAY_COLOR] = c;
-		arrays[Mesh::ARRAY_TEX_UV] = uv;
-		Ref<ArrayMesh> m;
-		m.instantiate();
-		m->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES, arrays);
-		m->surface_set_material(0, mat);
-		return m;
-	}
-};
 
 // Muzzle flash: two crossed streak quads along -Z plus one star quad facing forward.
 // COLOR.r = 1 marks the star (the shader draws the shape). Origin at the muzzle.
@@ -638,6 +570,7 @@ void DPWorld::build_materials() {
 	m_model_ = make_mat(Color(1, 1, 1), 0.92f);
 	m_model_->set_flag(BaseMaterial3D::FLAG_ALBEDO_FROM_VERTEX_COLOR, true);
 	m_model_->set_flag(BaseMaterial3D::FLAG_SRGB_VERTEX_COLOR, true);
+	m_glass_ = make_mat(hex(0x1A1F22), 0.15f, 0.4f);
 	// Weathering overlay on the house-style building materials (dp_look.cpp).
 	for (const Ref<StandardMaterial3D> &m : { m_concrete_, m_wood_, m_sandbag_, m_model_, m_canvas_, m_tin_ }) {
 		look_.weather(m);
@@ -664,10 +597,11 @@ void DPWorld::build_static_world() {
 	Ref<Material> vcol = m_vcol_;
 
 	if (wall_meshes_[1].node.is_null()) {
-		walls::build(wall_meshes_, scaffold_meshes_);
+		walls::build(wall_meshes_, scaffold_meshes_, scaffold_shadow_meshes_, look_.noise_texture());
+		walls::set_detail(wall_meshes_, look_.quality());
 	}
-	// Visible wall meshes cast no shadow; low-poly inset proxies do (walls::TierMeshes). The
-	// upgrade scaffolds (pipes, tape, netting) cast none at all.
+	// Visible wall meshes cast no shadow; low-poly inset proxies do (walls::TierMeshes), the
+	// upgrade scaffolds too (standards, platforms, netting).
 	auto init_shadow = [&](MMBatch &b, const Ref<ArrayMesh> &m) {
 		b = MMBatch();
 		if (m.is_valid()) {
@@ -682,9 +616,19 @@ void DPWorld::build_static_world() {
 		}
 		wall_node_[t].init(content_, wall_meshes_[t].node, true, false, 0, false, true);
 		init_shadow(wall_node_sh_[t], wall_meshes_[t].shadow_node);
+		for (int var = 0; var < walls::CAP_VARIANTS; ++var) {
+			for (int side = 0; side < 2; ++side) {
+				MMBatch &cb = wall_cap_[t][var][side];
+				cb = MMBatch();
+				if (wall_meshes_[t].cap[var][side].is_valid()) {
+					cb.init(content_, wall_meshes_[t].cap[var][side], true, false, 0, false, true);
+				}
+			}
+		}
 	}
 	for (int i = 0; i < SCAFFOLD_SIZES; ++i) {
 		scaffold_[i].init(content_, scaffold_meshes_[i], true, false, 0, false, true);
+		init_shadow(scaffold_sh_[i], scaffold_shadow_meshes_[i]);
 	}
 	seen_upgrades_ = ~0ull;
 	Ref<BoxMesh> chunk = box(Vector3(0.7f, 0.25f, 0.5f), vcol);
@@ -855,22 +799,11 @@ void DPWorld::build_water_mesh() {
 }
 
 void DPWorld::build_houses() {
+	// Merged per house (dp_buildings.cpp): plinth, walls, tiled gable roof with overhang, gutters,
+	// downpipes, chimney, framed windows (some boarded up), door with porch, a few props. One
+	// model draw call plus one for the panes; m_model_ carries the weathering overlay.
 	static const uint32_t WALLS[4] = { 0x8A8172, 0x6F6A60, 0x7D5E4B, 0x5E6258 };
 	static const uint32_t ROOFS[3] = { 0x5A2E26, 0x3B3C3E, 0x4A3B30 };
-	Ref<StandardMaterial3D> wm[4], rm[3];
-	for (int i = 0; i < 4; ++i) {
-		wm[i] = make_mat(hex(WALLS[i]), 0.95f);
-	}
-	for (int i = 0; i < 3; ++i) {
-		rm[i] = make_mat(hex(ROOFS[i]), 0.85f);
-	}
-	for (int i = 0; i < 4; ++i) {
-		look_.weather(wm[i]); // grime at the base, rain streaks (dp_look.cpp)
-	}
-	for (int i = 0; i < 3; ++i) {
-		look_.weather(rm[i]);
-	}
-	Ref<StandardMaterial3D> window = make_mat(hex(0x15181A), 0.3f, 0.3f);
 	for (const dp::House &h : game_.terrain.houses) {
 		const float wx = static_cast<float>(h.w) * dp::CELL, wz = static_cast<float>(h.h) * dp::CELL;
 		const float cx = static_cast<float>(h.x) * dp::CELL + wx * 0.5f, cz = static_cast<float>(h.y) * dp::CELL + wz * 0.5f;
@@ -878,20 +811,10 @@ void DPWorld::build_houses() {
 		Node3D *root = memnew(Node3D);
 		root->set_position(Vector3(cx, gy, cz));
 		content_->add_child(root);
-		const float wall_h = 2.8f;
-		add_mesh(root, box(Vector3(wx - 0.4f, wall_h, wz - 0.4f), wm[h.color_seed % 4]), Vector3(0, wall_h * 0.5f, 0));
-		Ref<PrismMesh> roof;
-		roof.instantiate();
-		roof->set_size(Vector3(wx, h.roof_height, wz));
-		roof->set_material(rm[(h.color_seed >> 8) % 3]);
-		add_mesh(root, roof, Vector3(0, wall_h + h.roof_height * 0.5f, 0));
-		// Dark windows on the long sides.
-		const int nwin = std::max(1, h.h - 1);
-		for (int i = 0; i < nwin; ++i) {
-			const float z = -wz * 0.5f + 0.2f + (static_cast<float>(i) + 0.5f) * (wz - 0.4f) / static_cast<float>(nwin);
-			add_mesh(root, box(Vector3(0.05f, 0.8f, 0.7f), window), Vector3(wx * 0.5f - 0.18f, 1.6f, z));
-			add_mesh(root, box(Vector3(0.05f, 0.8f, 0.7f), window), Vector3(-wx * 0.5f + 0.18f, 1.6f, z));
-		}
+		MeshBuilder mb, glass;
+		bld::house(mb, glass, wx, wz, h.roof_height, hex(WALLS[h.color_seed % 4]), hex(ROOFS[(h.color_seed >> 8) % 3]), static_cast<uint32_t>(h.color_seed));
+		add_built(root, mb, m_model_);
+		add_built(root, glass, m_glass_, Vector3(), false);
 	}
 }
 
@@ -933,10 +856,15 @@ void DPWorld::rebuild_walls() {
 		float c[4];
 	};
 	static thread_local std::vector<Inst> segs[WALL_TIER_COUNT + 1][2], nodes[WALL_TIER_COUNT + 1];
+	static thread_local std::vector<Inst> caps[WALL_TIER_COUNT + 1][walls::CAP_VARIANTS][2];
 	for (int t = 0; t <= WALL_TIER_COUNT; ++t) {
 		segs[t][0].clear();
 		segs[t][1].clear();
 		nodes[t].clear();
+		for (auto &cv : caps[t]) {
+			cv[0].clear();
+			cv[1].clear();
+		}
 	}
 	auto is_wallish = [&](int x, int y) {
 		const dp::Structure *s = game_.structure_at({ x, y });
@@ -1069,6 +997,36 @@ void DPWorld::rebuild_walls() {
 			in.c[2] = bz * d;
 			in.c[3] = walls::encode_mitre(li.k, kn);
 			segs[t][diag ? 1 : 0].push_back(in);
+			// Walkway end cap at this joint (see walls::TierMeshes::cap): a railing where the
+			// walkway stops, a ladder up to a much higher one, a step block under a slightly
+			// higher end. Same tier: the walkways simply continue.
+			const float wh = walkway_height(t);
+			if (wh > 0.0f) {
+				int var = -1;
+				if (!ns || !draws_wall(*ns)) {
+					var = 0; // gate, vehicle gate
+				} else if (clamp_tier(ns->tier) != t) {
+					const float dh = walkway_height(clamp_tier(ns->tier)) - wh;
+					if (walkway_height(clamp_tier(ns->tier)) <= 0.0f || dh < -0.35f) {
+						var = 0;
+					} else if (dh > 1.0f) {
+						var = 1;
+					} else if (dh < 0.0f) {
+						var = 2;
+					}
+				}
+				if (var >= 0 && wall_meshes_[t].cap[var][0].is_valid()) {
+					Inst ci;
+					ci.o = Vector3(c.x + hx, he, c.y + hy);
+					ci.yaw = li.yaw;
+					ci.shear = 0.0f;
+					ci.c[0] = 0.0f;
+					ci.c[1] = range.seed;
+					ci.c[2] = 0.0f;
+					ci.c[3] = 0.0f;
+					caps[t][var][li.flipped ? 0 : 1].push_back(ci); // edge at local -Z unless flipped
+				}
+			}
 			if (!have_node_yaw && !diag) {
 				node_yaw = li.yaw;
 				have_node_yaw = true;
@@ -1077,6 +1035,28 @@ void DPWorld::rebuild_walls() {
 		if (!have_node_yaw) {
 			bool f = false;
 			node_yaw = inward_yaw(dp::PI * 0.25f, cpx - c.x, cpy - c.y, f);
+		}
+		// Dead end: close the walkway at the cell centre (own walkway towards the only link).
+		int only_link = -1;
+		for (int k = 0; k < 8; ++k) {
+			if (mask & (1 << k)) {
+				only_link = only_link == -1 ? k : -2;
+			}
+		}
+		if (walkway_height(t) > 0.0f && only_link >= 0) {
+			const int k = only_link;
+			const LinkInfo &li = info_cache[si][static_cast<size_t>(k)];
+			if (wall_meshes_[t].cap[0][0].is_valid()) {
+				Inst ci;
+				ci.o = Vector3(c.x, hc, c.y);
+				ci.yaw = li.yaw;
+				ci.shear = 0.0f;
+				ci.c[0] = 0.0f;
+				ci.c[1] = range.seed;
+				ci.c[2] = 0.0f;
+				ci.c[3] = 0.0f;
+				caps[t][0][li.flipped ? 1 : 0].push_back(ci);
+			}
 		}
 		range.count[0] = static_cast<int>(segs[t][0].size()) - range.first[0];
 		range.count[1] = static_cast<int>(segs[t][1].size()) - range.first[1];
@@ -1129,6 +1109,14 @@ void DPWorld::rebuild_walls() {
 		write(wall_seg_[t][0], wall_seg_sh_[t][0], segs[t][0]);
 		write(wall_seg_[t][1], wall_seg_sh_[t][1], segs[t][1]);
 		write(wall_node_[t], wall_node_sh_[t], nodes[t]);
+		for (int var = 0; var < walls::CAP_VARIANTS; ++var) {
+			for (int side = 0; side < 2; ++side) {
+				if (wall_cap_[t][var][side].mm.is_valid()) {
+					MMBatch none;
+					write(wall_cap_[t][var][side], none, caps[t][var][side]);
+				}
+			}
+		}
 	}
 
 	// Rubble: 4 chunks per destroyed cell.
@@ -1238,22 +1226,146 @@ void DPWorld::rebuild_scaffolds() {
 			q[19] = 1.0f;
 		}
 		b.end();
+		MMBatch &sh = scaffold_sh_[i];
+		if (sh.mm.is_valid()) {
+			float *ps = sh.begin(static_cast<int>(per[i].size()));
+			std::copy(p, p + static_cast<int64_t>(per[i].size()) * b.stride(), ps);
+			sh.end();
+		}
 	}
 }
 
+namespace {
+
+// Height a power cable must keep above the ground where it crosses this structure: walls, gates
+// and wall-mounted kit need the wall top plus a margin, and on walkway tiers a soldier's head
+// room above the deck. 0 = cables may pass (ground buildings are not checked).
+float cable_obstacle_height(const dp::Structure &s) {
+	const bool gate = s.kind == dp::Kind::Gate || is_vehicle_gate(&s);
+	if (s.kind != dp::Kind::Wall && !gate && !dp::is_wall_mount(s)) {
+		return 0.0f;
+	}
+	const int t = s.tier > 0 ? s.tier : 3;
+	float h = wall_top_height(t) + 0.3f;
+	const float deck = walkway_height(t);
+	if (deck > 0.0f) {
+		h = std::max(h, deck + 2.0f);
+	}
+	return gate ? std::max(h, 3.6f) : h;
+}
+
+struct CableDsu {
+	std::vector<int> p;
+	explicit CableDsu(size_t n) : p(n) {
+		for (size_t i = 0; i < n; ++i) {
+			p[i] = static_cast<int>(i);
+		}
+	}
+	int find(int x) {
+		while (p[static_cast<size_t>(x)] != x) {
+			x = p[static_cast<size_t>(x)] = p[static_cast<size_t>(p[static_cast<size_t>(x)])];
+		}
+		return x;
+	}
+	bool unite(int a, int b) {
+		a = find(a);
+		b = find(b);
+		if (a == b) {
+			return false;
+		}
+		p[static_cast<size_t>(a)] = b;
+		return true;
+	}
+};
+
+} // namespace
+
+float DPWorld::cable_max_sag(const Vector3 &a, const Vector3 &b, int sa, int sb) const {
+	// Samples the straight line between the attach points every half metre; returns how far the
+	// middle may sag before the cable dips into a wall / walkway it crosses, or -1 when even a
+	// taut cable would pass through one.
+	const dp::Structure *ea = &game_.structures[static_cast<size_t>(sa)];
+	const dp::Structure *eb = &game_.structures[static_cast<size_t>(sb)];
+	const float dx = b.x - a.x, dz = b.z - a.z;
+	const int n = std::max(2, static_cast<int>(std::ceil(std::sqrt(dx * dx + dz * dz) / 0.5f)));
+	float smax = 1e9f;
+	for (int i = 1; i < n; ++i) {
+		const float t = static_cast<float>(i) / static_cast<float>(n);
+		const float x = a.x + dx * t, z = a.z + dz * t;
+		const dp::Structure *s = game_.structure_at({ static_cast<int>(std::floor(x / dp::CELL)), static_cast<int>(std::floor(z / dp::CELL)) });
+		if (!s || s == ea || s == eb) {
+			continue;
+		}
+		const float h = cable_obstacle_height(*s);
+		if (h <= 0.0f) {
+			continue;
+		}
+		const float clear = a.y + (b.y - a.y) * t - (ground(x, z) + h);
+		if (clear < 0.0f) {
+			return -1.0f;
+		}
+		smax = std::min(smax, clear / (4.0f * t * (1.0f - t)));
+	}
+	return smax;
+}
+
 void DPWorld::rebuild_power_lines() {
-	// Each link drawn as two straight spans with a little sag.
-	const int n = static_cast<int>(game_.power_links.size()) * 2;
-	float *p = lines_.begin(n);
-	for (size_t i = 0; i < game_.power_links.size(); ++i) {
-		const dp::PowerLink &l = game_.power_links[i];
-		const Vector3 a = attach_point(game_.power_node_struct[static_cast<size_t>(l.a)]);
-		const Vector3 b = attach_point(game_.power_node_struct[static_cast<size_t>(l.b)]);
-		const Vector3 mid = (a + b) * 0.5f - Vector3(0, 0.25f + a.distance_to(b) * 0.02f, 0);
-		const Vector3 spans[2][2] = { { a, mid }, { mid, b } };
-		for (int k = 0; k < 2; ++k) {
-			const Vector3 d = spans[k][1] - spans[k][0];
-			put_dir(p + (i * 2 + static_cast<size_t>(k)) * 12, d, Vector3(1, 1, d.length()), (spans[k][0] + spans[k][1]) * 0.5f);
+	// The core links every carrier pair within reach (that is the real grid); drawing all of them
+	// is a web. Draw a tidy subset: a minimum spanning forest over the carrier links (short spans
+	// first, spans that have to hop a wall only when nothing else joins the two parts), plus each
+	// consumer's drop. Spans sag as a parabola, less where they cross a wall, and spans that would
+	// cut through a wall or walkway even pulled taut are left out.
+	struct Span {
+		Vector3 a, b;
+		int na, nb; // power node indices
+		float w, sag;
+	};
+	std::vector<Span> carrier, drawn;
+	const size_t nn = game_.power_nodes.size();
+	for (const dp::PowerLink &l : game_.power_links) {
+		if (l.a < 0 || l.b < 0 || static_cast<size_t>(l.a) >= nn || static_cast<size_t>(l.b) >= nn) {
+			continue;
+		}
+		Span sp;
+		sp.na = l.a;
+		sp.nb = l.b;
+		const int sa = game_.power_node_struct[static_cast<size_t>(l.a)];
+		const int sb = game_.power_node_struct[static_cast<size_t>(l.b)];
+		sp.a = attach_point(sa);
+		sp.b = attach_point(sb);
+		const float d = Vector2(sp.b.x - sp.a.x, sp.b.z - sp.a.z).length();
+		const float room = cable_max_sag(sp.a, sp.b, sa, sb);
+		if (room < 0.0f) {
+			continue; // would run through a wall: not drawn
+		}
+		sp.sag = std::min(0.15f + d * 0.03f, room);
+		const bool consumer = game_.power_nodes[static_cast<size_t>(l.a)].role == dp::PowerRole::Consumer ||
+				game_.power_nodes[static_cast<size_t>(l.b)].role == dp::PowerRole::Consumer;
+		if (consumer) {
+			drawn.push_back(sp);
+		} else {
+			sp.w = d + (room < 1e8f ? 6.0f : 0.0f); // prefer spans that do not hop a wall
+			carrier.push_back(sp);
+		}
+	}
+	std::sort(carrier.begin(), carrier.end(), [](const Span &x, const Span &y) { return x.w < y.w; });
+	CableDsu dsu(nn);
+	for (const Span &sp : carrier) {
+		if (dsu.unite(sp.na, sp.nb)) {
+			drawn.push_back(sp);
+		}
+	}
+	constexpr int SEGS = 4;
+	float *p = lines_.begin(static_cast<int>(drawn.size()) * SEGS);
+	for (size_t i = 0; i < drawn.size(); ++i) {
+		const Span &sp = drawn[i];
+		Vector3 prev = sp.a;
+		for (int k = 1; k <= SEGS; ++k) {
+			const float t = static_cast<float>(k) / static_cast<float>(SEGS);
+			const Vector3 cur = sp.a.lerp(sp.b, t) - Vector3(0, 4.0f * sp.sag * t * (1.0f - t), 0);
+			const Vector3 d = cur - prev;
+			put_dir(p + (i * SEGS + static_cast<size_t>(k - 1)) * 12, d, Vector3(1, 1, d.length()), (prev + cur) * 0.5f);
+			prev = cur;
 		}
 	}
 	lines_.end();
@@ -1284,69 +1396,23 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 
 	switch (s.kind) {
 		case dp::Kind::MgNest: {
-			// MG tower: timber legs with steel X-braces, a deck with a sandbag parapet, the gun on a
-			// pintle and a searchlight beside it, so the muzzle sits well above the wall. On a wall
-			// cell it is a lower steel stand straddling the wall (the wall panels stay drawn).
+			// MG tower: timber legs with steel X-braces, a plank deck with a sandbag parapet, the gun
+			// on a pintle and a searchlight beside it, so the muzzle sits well above the wall. On a
+			// wall cell it is a lower steel stand straddling the wall (the wall panels stay drawn).
+			// Static parts are one merged model (dp_buildings.cpp); turret, gun and lamp stay nodes.
 			const bool ow = s.on_wall;
 			const float deck = mg_deck_height(ow, s.tier);
 			const float leg = mg_leg_offset(ow, s.tier); // leg offset from the cell centre
 			const float base = mg_leg_base(ow, s.tier); // tier 7: the stand sits on the wall top
-			const Ref<Material> leg_mat = ow ? Ref<Material>(m_steel_) : Ref<Material>(m_wood_);
-			const float lw = ow ? 0.1f : 0.16f;
-			for (int i = 0; i < 4; ++i) {
-				const float sx = (i & 1) ? leg : -leg, sz = (i & 2) ? leg : -leg;
-				// Slight splay: feet a little wider than the deck.
-				const float splay = ow ? 0.0f : 0.1f;
-				MeshInstance3D *l = add_mesh(root, box(Vector3(lw, deck - base, lw), leg_mat), Vector3(sx * (1.0f + splay * 0.5f), (deck + base) * 0.5f, sz * (1.0f + splay * 0.5f)));
-				l->set_rotation(Vector3((i & 2 ? -1.0f : 1.0f) * splay * leg / deck, 0, (i & 1 ? 1.0f : -1.0f) * splay * leg / deck));
-				add_mesh(root, box(Vector3(base > 0.0f ? 0.2f : 0.36f, 0.16f, base > 0.0f ? 0.2f : 0.36f), base > 0.0f ? Ref<Material>(m_steel_) : Ref<Material>(m_concrete_)),
-						Vector3(sx * (1.0f + splay), base + 0.08f, sz * (1.0f + splay))); // footing / base plate
+			const uint32_t seed = static_cast<uint32_t>(s.x * 73856093) ^ static_cast<uint32_t>(s.y * 19349663);
+			{
+				MeshBuilder mb;
+				bld::mg_tower(mb, ow, deck, leg, base, MG_PIVOT_ABOVE_DECK, seed);
+				if (!ow) {
+					bld::ground_ao(mb, 0.0f, 0.8f, 0.62f);
+				}
+				add_built(root, mb, m_model_);
 			}
-			if (!ow) {
-				// X-braces on all four sides plus a mid-height ring beam.
-				const float span = leg * 2.0f, rise = deck - 0.5f;
-				const float diag = std::sqrt(span * span + rise * rise);
-				const float tilt = std::atan2(rise, span);
-				for (int side = 0; side < 4; ++side) {
-					Node3D *face = memnew(Node3D);
-					face->set_rotation(Vector3(0, side * dp::PI * 0.5f, 0));
-					root->add_child(face);
-					for (int d = 0; d < 2; ++d) {
-						add_mesh(face, box(Vector3(diag, 0.07f, 0.05f), m_steel_), Vector3(0, 0.3f + rise * 0.5f, leg + 0.06f), Vector3(0, 0, d ? tilt : -tilt));
-					}
-					add_mesh(face, box(Vector3(span + 0.2f, 0.1f, 0.1f), m_wood_), Vector3(0, deck * 0.45f, leg));
-				}
-				// Ladder up the back.
-				for (int r = 0; r < 2; ++r) {
-					add_mesh(root, box(Vector3(0.05f, deck + 0.3f, 0.05f), m_wood_), Vector3(r ? 0.22f : -0.22f, (deck + 0.3f) * 0.5f, leg + 0.32f));
-				}
-				for (int r = 0; r < 7; ++r) {
-					add_mesh(root, box(Vector3(0.44f, 0.04f, 0.04f), m_wood_), Vector3(0, 0.35f + r * 0.45f, leg + 0.32f));
-				}
-			} else {
-				const float yb = base + (deck - base) * 0.55f;
-				add_mesh(root, box(Vector3(leg * 2.0f + 0.1f, 0.08f, 0.08f), m_steel_), Vector3(0, yb, leg));
-				add_mesh(root, box(Vector3(leg * 2.0f + 0.1f, 0.08f, 0.08f), m_steel_), Vector3(0, yb, -leg));
-			}
-			// Deck and sandbag ring roomy enough for the gunner to stand inside, behind the gun.
-			const float dsz = ow ? 1.84f : std::max(leg * 2.0f + 0.36f, 1.96f);
-			add_mesh(root, box(Vector3(dsz, 0.14f, dsz), ow ? Ref<Material>(m_steel_) : Ref<Material>(m_wood_)), Vector3(0, deck - 0.07f, 0)); // deck
-			Ref<TorusMesh> ring;
-			ring.instantiate();
-			ring->set_inner_radius(0.7f);
-			ring->set_outer_radius(0.96f);
-			ring->set_rings(14);
-			ring->set_ring_segments(6);
-			ring->set_material(m_sandbag_);
-			const float rs = ow ? 0.93f : 1.0f;
-			MeshInstance3D *r1 = add_mesh(root, ring, Vector3(0, deck + 0.17f, 0));
-			r1->set_scale(Vector3(rs, 1.3f, rs));
-			MeshInstance3D *r2 = add_mesh(root, ring, Vector3(0, deck + 0.42f, 0));
-			r2->set_scale(Vector3(rs * 0.93f, 1.1f, rs * 0.93f));
-			// Junction box where the power cable lands (attach_point), with a conduit up to the deck.
-			add_mesh(root, box(Vector3(0.24f, 0.3f, 0.14f), m_olive_), Vector3(leg + 0.1f, deck - 0.28f, leg + 0.1f));
-			add_mesh(root, cylinder(0.025f, 0.025f, 0.5f, m_cable_, 6), Vector3(leg + 0.1f, deck + 0.05f, leg + 0.1f));
-			add_mesh(root, cylinder(0.07f, 0.1f, MG_PIVOT_ABOVE_DECK, m_dark_metal_, 8), Vector3(0, deck + MG_PIVOT_ABOVE_DECK * 0.5f, 0)); // pintle
 			Node3D *turret = memnew(Node3D);
 			turret->set_position(Vector3(0, deck + MG_PIVOT_ABOVE_DECK, 0));
 			turret->set_rotation(Vector3(0, s.mg.yaw, 0));
@@ -1357,16 +1423,11 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 			gun->set_position(Vector3(0, MG_BARREL_ABOVE_PIVOT, 0));
 			gun->set_rotation(Vector3(-mg_gun_pitch(ow), 0, 0));
 			turret->add_child(gun);
-			add_mesh(gun, box(Vector3(0.2f, 0.2f, 0.6f), m_dark_metal_), Vector3(0, 0, -0.05f));
-			add_mesh(gun, box(Vector3(0.75f, 0.45f, 0.04f), m_olive_), Vector3(0, 0.03f, -0.38f)); // shield
-			add_mesh(gun, box(Vector3(0.16f, 0.14f, 0.24f), m_olive_), Vector3(0.18f, -0.05f, 0.05f)); // ammo can
-			// Back plate with two spade grips: where the gunner's hands go (MG_GRIP_*).
-			add_mesh(gun, box(Vector3(0.2f, 0.16f, 0.08f), m_dark_metal_), Vector3(0, 0, 0.28f));
-			for (int g = 0; g < 2; ++g) {
-				add_mesh(gun, box(Vector3(0.04f, 0.13f, 0.04f), m_dark_metal_), Vector3(g ? 0.075f : -0.075f, MG_GRIP_ABOVE - 0.01f, MG_GRIP_BEHIND - 0.02f));
+			{
+				MeshBuilder mb;
+				bld::mg_gun(mb, MG_GRIP_ABOVE, MG_GRIP_BEHIND); // spade grips where the gunner's hands go
+				add_built(gun, mb, m_model_);
 			}
-			add_mesh(gun, cylinder(0.035f, 0.035f, 1.0f, m_dark_metal_, 8), Vector3(0, 0, -0.7f), Vector3(dp::PI * 0.5f, 0, 0));
-			add_mesh(gun, cylinder(0.05f, 0.05f, 0.12f, m_dark_metal_, 8), Vector3(0, 0, -1.16f), Vector3(dp::PI * 0.5f, 0, 0));
 			v.flash_mesh = add_mesh(gun, flash_mesh_, Vector3(0, 0, -1.22f));
 			v.flash_mesh->set_visible(false);
 			v.flash_mesh->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
@@ -1385,8 +1446,13 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 			const float lamp_h = deck + MG_PIVOT_ABOVE_DECK + 0.42f;
 			lamp->set_rotation(Vector3(-std::atan2(lamp_h - 0.3f, ow ? 18.0f : 22.0f), 0, 0));
 			turret->add_child(lamp);
-			add_mesh(turret, box(Vector3(0.06f, 0.4f, 0.06f), m_dark_metal_), Vector3(0.36f, 0.2f, -0.1f)); // bracket
-			add_mesh(lamp, cylinder(0.16f, 0.12f, 0.3f, m_dark_metal_, 12), Vector3(0, 0, 0.05f), Vector3(dp::PI * 0.5f, 0, 0));
+			{
+				MeshBuilder br, lm;
+				bld::mg_lamp_bracket(br);
+				add_built(turret, br, m_model_);
+				bld::mg_lamp(lm);
+				add_built(lamp, lm, m_model_);
+			}
 			v.searchlight = memnew(SpotLight3D);
 			v.searchlight->set_color(C_SODIUM);
 			v.searchlight->set_param(Light3D::PARAM_RANGE, 62.0f);
@@ -1404,11 +1470,11 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 			break;
 		}
 		case dp::Kind::Generator: {
-			add_mesh(root, box(Vector3(0.9f, 0.18f, 1.7f), m_dark_metal_), Vector3(0, 0.09f, 0)); // skid
-			add_mesh(root, box(Vector3(0.85f, 1.0f, 1.5f), m_olive_), Vector3(0, 0.68f, 0));
-			add_mesh(root, box(Vector3(0.6f, 0.08f, 0.5f), m_dark_metal_), Vector3(0, 1.22f, -0.35f)); // vent
-			add_mesh(root, box(Vector3(0.05f, 0.3f, 0.4f), make_mat(hex(0x8C7A2A))), Vector3(0.44f, 0.75f, 0.3f)); // panel
-			add_mesh(root, cylinder(0.06f, 0.06f, 0.9f, m_dark_metal_, 8), Vector3(0.25f, 1.6f, 0.5f)); // exhaust
+			{
+				MeshBuilder mb;
+				bld::generator(mb);
+				add_built(root, mb, m_model_);
+			}
 			// Black diesel smoke: soft round puffs that start small and dense at the exhaust, then grow,
 			// thin out and drift downwind (GDD 2.2).
 			CPUParticles3D *smoke = memnew(CPUParticles3D);
@@ -1456,34 +1522,41 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 			break;
 		}
 		case dp::Kind::Pole: {
-			add_mesh(root, cylinder(0.08f, 0.11f, 6.0f, m_wood_, 6), Vector3(0, 3.0f, 0));
-			add_mesh(root, box(Vector3(1.3f, 0.09f, 0.09f), m_wood_), Vector3(0, 5.6f, 0));
-			add_mesh(root, box(Vector3(0.16f, 0.1f, 0.3f), m_dark_metal_), Vector3(0, 5.2f, -0.2f)); // lamp head
+			{
+				MeshBuilder mb;
+				bld::pole(mb);
+				add_built(root, mb, m_model_);
+			}
 			// Many poles: cheap lights. No shadows, short range, faded out with distance, and at most
 			// POLE_LAMPS_MAX lit at once (update_structures).
 			v.lamp = memnew(OmniLight3D);
 			v.lamp->set_color(C_SODIUM);
-			v.lamp->set_param(Light3D::PARAM_RANGE, 9.0f);
+			v.lamp->set_param(Light3D::PARAM_RANGE, 10.5f);
 			v.lamp->set_param(Light3D::PARAM_ENERGY, 1.4f);
 			v.lamp->set_shadow(false);
 			v.lamp->set_enable_distance_fade(true);
 			v.lamp->set_distance_fade_begin(90.0f);
 			v.lamp->set_distance_fade_length(30.0f);
-			v.lamp->set_position(Vector3(0, 5.0f, -0.3f));
+			v.lamp->set_position(Vector3(0, 6.3f, -0.3f));
 			v.lamp->set_visible(false);
 			root->add_child(v.lamp);
 			break;
 		}
 		case dp::Kind::Gate: {
 			root->set_rotation(Vector3(0, s.gate_yaw, 0));
-			add_mesh(root, box(Vector3(0.22f, 2.2f, 0.22f), m_dark_metal_), Vector3(0, 1.1f, 0.95f));
-			add_mesh(root, box(Vector3(0.22f, 2.2f, 0.22f), m_dark_metal_), Vector3(0, 1.1f, -0.95f));
-			add_mesh(root, box(Vector3(0.3f, 0.3f, 0.3f), m_olive_), Vector3(0.2f, 0.4f, 0.95f)); // motor
+			{
+				MeshBuilder mb;
+				bld::gate_frame(mb);
+				add_built(root, mb, m_model_);
+			}
 			Node3D *hinge = memnew(Node3D);
 			hinge->set_position(Vector3(0, 0, 0.88f));
 			root->add_child(hinge);
-			add_mesh(hinge, box(Vector3(0.08f, 1.6f, 1.76f), m_olive_), Vector3(0, 0.95f, -0.88f));
-			add_mesh(hinge, box(Vector3(0.1f, 0.1f, 2.2f), m_dark_metal_), Vector3(0, 0.95f, -0.88f), Vector3(0.72f, 0, 0)); // brace
+			{
+				MeshBuilder mb;
+				bld::gate_leaf(mb);
+				add_built(hinge, mb, m_model_);
+			}
 			v.gate_hinge = hinge;
 			break;
 		}
@@ -1530,56 +1603,36 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 		}
 		case dp::Kind::Farmhouse: {
 			const float W = static_cast<float>(s.w) * dp::CELL, H = static_cast<float>(s.h) * dp::CELL;
-			Ref<StandardMaterial3D> wall = make_mat(hex(0x8A8172), 0.95f);
-			add_mesh(root, box(Vector3(W - 0.6f, 2.4f, H - 0.6f), wall), Vector3(0, 1.2f, 0));
-			Ref<PrismMesh> roof;
-			roof.instantiate();
-			roof->set_size(Vector3(W - 0.2f, 1.6f, H - 0.2f));
-			roof->set_material(make_mat(hex(0x5A2E26), 0.85f));
-			add_mesh(root, roof, Vector3(0, 2.4f + 0.8f, 0));
-			add_mesh(root, box(Vector3(0.9f, 1.8f, 0.06f), m_wood_), Vector3(0.5f, 0.9f, H * 0.5f - 0.28f)); // door
-			add_mesh(root, box(Vector3(0.7f, 0.6f, 0.05f), make_mat(hex(0x15181A), 0.3f, 0.3f)), Vector3(-0.8f, 1.5f, H * 0.5f - 0.28f));
-			add_mesh(root, box(Vector3(0.4f, 1.0f, 0.4f), m_concrete_), Vector3(-0.9f, 3.5f, -0.5f)); // chimney
+			MeshBuilder mb, glass;
+			bld::farmhouse(mb, glass, W, H);
+			add_built(root, mb, m_model_);
+			add_built(root, glass, m_glass_, Vector3(), false);
 			break;
 		}
 		case dp::Kind::Warehouse: {
 			const float W = static_cast<float>(s.w) * dp::CELL, H = static_cast<float>(s.h) * dp::CELL;
-			add_mesh(root, box(Vector3(W - 0.3f, 0.2f, H - 0.3f), m_concrete_), Vector3(0, 0.1f, 0)); // slab
-			add_mesh(root, box(Vector3(W - 0.5f, 3.0f, H - 0.5f), m_tin_), Vector3(0, 1.6f, 0));
-			add_mesh(root, box(Vector3(W - 0.3f, 0.15f, H - 0.3f), m_dark_metal_), Vector3(0, 3.15f, 0)); // roof
-			const bool long_x = s.w >= s.h;
-			add_mesh(root, box(long_x ? Vector3(2.2f, 2.3f, 0.06f) : Vector3(0.06f, 2.3f, 2.2f), m_olive_),
-					long_x ? Vector3(0, 1.25f, H * 0.5f - 0.24f) : Vector3(W * 0.5f - 0.24f, 1.25f, 0)); // roller door
-			for (int i = 0; i < 3; ++i) { // crates by the door
-				add_mesh(root, box(Vector3(0.6f, 0.6f, 0.6f), m_wood_),
-						long_x ? Vector3(1.6f + 0.1f * i, 0.4f + 0.6f * (i == 2), H * 0.5f + 0.25f) : Vector3(W * 0.5f + 0.25f, 0.4f + 0.6f * (i == 2), 1.6f + 0.1f * i));
+			{
+				MeshBuilder mb;
+				bld::warehouse(mb, W, H, s.w >= s.h);
+				add_built(root, mb, m_model_);
 			}
 			break;
 		}
 		case dp::Kind::WaterTower: {
-			const float leg = 1.2f, top = 5.0f;
-			for (int i = 0; i < 4; ++i) {
-				const float sx = (i & 1) ? leg : -leg, sz = (i & 2) ? leg : -leg;
-				add_mesh(root, box(Vector3(0.14f, top, 0.14f), m_steel_), Vector3(sx, top * 0.5f, sz));
+			{
+				MeshBuilder mb;
+				bld::water_tower(mb);
+				add_built(root, mb, m_model_);
 			}
-			for (int side = 0; side < 2; ++side) { // cross braces
-				add_mesh(root, box(Vector3(leg * 2.0f, 0.06f, 0.06f), m_steel_), Vector3(0, top * 0.5f, side ? leg : -leg), Vector3(0, 0, 0.9f));
-				add_mesh(root, box(Vector3(0.06f, 0.06f, leg * 2.0f), m_steel_), Vector3(side ? leg : -leg, top * 0.5f, 0), Vector3(0.9f, 0, 0));
-			}
-			add_mesh(root, cylinder(1.5f, 1.5f, 2.2f, m_white_, 16), Vector3(0, top + 1.1f, 0)); // tank
-			add_mesh(root, cylinder(0.1f, 1.6f, 0.7f, m_dark_metal_, 16), Vector3(0, top + 2.55f, 0)); // cone roof
-			add_mesh(root, cylinder(0.08f, 0.08f, top, m_dark_metal_, 6), Vector3(0.4f, top * 0.5f, 0.4f)); // pipe
 			break;
 		}
 		case dp::Kind::Tent: {
 			const float W = static_cast<float>(s.w) * dp::CELL, H = static_cast<float>(s.h) * dp::CELL;
-			Ref<PrismMesh> tent;
-			tent.instantiate();
-			tent->set_size(Vector3(W - 0.5f, 1.9f, H - 0.3f));
-			tent->set_material(m_canvas_);
-			add_mesh(root, tent, Vector3(0, 0.95f, 0));
-			add_mesh(root, box(Vector3(0.7f, 1.2f, 0.04f), make_mat(hex(0x2A3020), 1.0f)), Vector3(0, 0.6f, H * 0.5f - 0.13f)); // flap
-			add_mesh(root, cylinder(0.03f, 0.03f, 2.1f, m_wood_, 5), Vector3(0, 1.05f, H * 0.5f - 0.1f)); // pole
+			{
+				MeshBuilder mb;
+				bld::tent(mb, W, H);
+				add_built(root, mb, m_model_);
+			}
 			break;
 		}
 		case dp::Kind::ResearchTent: {
@@ -1696,53 +1749,53 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 			break;
 		}
 		case dp::Kind::HandPump: {
-			add_mesh(root, box(Vector3(1.2f, 0.15f, 1.2f), m_concrete_), Vector3(0, 0.08f, 0));
-			add_mesh(root, cylinder(0.12f, 0.15f, 1.0f, m_dark_metal_, 8), Vector3(0, 0.65f, 0));
-			add_mesh(root, cylinder(0.04f, 0.04f, 0.4f, m_dark_metal_, 6), Vector3(0, 0.9f, -0.25f), Vector3(dp::PI * 0.5f, 0, 0)); // spout
-			add_mesh(root, box(Vector3(0.06f, 0.06f, 0.9f), m_dark_metal_), Vector3(0, 1.2f, 0.35f), Vector3(-0.35f, 0, 0)); // handle
-			add_mesh(root, cylinder(0.25f, 0.22f, 0.3f, m_wood_, 10), Vector3(0, 0.3f, -0.55f)); // bucket
+			{
+				MeshBuilder mb;
+				bld::hand_pump(mb);
+				add_built(root, mb, m_model_);
+			}
 			break;
 		}
 		case dp::Kind::WaterPump: {
-			add_mesh(root, box(Vector3(1.6f, 0.15f, 1.6f), m_concrete_), Vector3(0, 0.08f, 0));
-			add_mesh(root, box(Vector3(1.2f, 1.3f, 1.0f), m_olive_), Vector3(0, 0.8f, 0)); // pump house
-			add_mesh(root, box(Vector3(1.35f, 0.08f, 1.15f), m_dark_metal_), Vector3(0, 1.49f, 0));
-			add_mesh(root, cylinder(0.09f, 0.09f, 1.4f, m_steel_, 8), Vector3(0.75f, 0.5f, 0), Vector3(0, 0, dp::PI * 0.5f)); // pipe
+			{
+				MeshBuilder mb;
+				bld::water_pump(mb);
+				add_built(root, mb, m_model_);
+			}
 			break;
 		}
 		case dp::Kind::Windmill: {
 			// Lattice mast: four tapered legs with braces; nacelle on top turns into the wind and
 			// carries a three-blade rotor.
-			const float mast = 8.0f, base = 0.7f, topw = 0.18f;
-			for (int i = 0; i < 4; ++i) {
-				const float sx = (i & 1) ? 1.0f : -1.0f, sz = (i & 2) ? 1.0f : -1.0f;
-				const float mid = (base + topw) * 0.5f;
-				const float tilt = std::atan2(base - topw, mast);
-				add_mesh(root, box(Vector3(0.07f, mast, 0.07f), m_steel_), Vector3(sx * mid, mast * 0.5f, sz * mid), Vector3(-sz * tilt, 0, sx * tilt));
+			const float mast = 8.0f;
+			{
+				MeshBuilder mb;
+				bld::windmill_mast(mb, mast);
+				add_built(root, mb, m_model_);
 			}
-			for (int k = 1; k < 5; ++k) {
-				const float y = mast * static_cast<float>(k) / 5.0f;
-				const float wdt = (base + (topw - base) * (y / mast)) * 2.0f;
-				add_mesh(root, box(Vector3(wdt, 0.04f, 0.04f), m_steel_), Vector3(0, y, wdt * 0.5f));
-				add_mesh(root, box(Vector3(wdt, 0.04f, 0.04f), m_steel_), Vector3(0, y, -wdt * 0.5f));
-				add_mesh(root, box(Vector3(0.04f, 0.04f, wdt), m_steel_), Vector3(wdt * 0.5f, y, 0));
-				add_mesh(root, box(Vector3(0.04f, 0.04f, wdt), m_steel_), Vector3(-wdt * 0.5f, y, 0));
-			}
-			add_mesh(root, box(Vector3(0.5f, 0.6f, 0.4f), m_olive_), Vector3(0.0f, 1.3f, base + 0.05f)); // junction box (cable)
 			v.head = memnew(Node3D);
 			v.head->set_position(Vector3(0, mast + 0.2f, 0));
 			root->add_child(v.head);
-			add_mesh(v.head, box(Vector3(0.35f, 0.35f, 1.1f), m_white_), Vector3(0, 0, 0.1f)); // nacelle
-			add_mesh(v.head, box(Vector3(0.04f, 0.6f, 0.5f), m_white_), Vector3(0, 0.1f, 0.8f)); // tail vane
+			{
+				MeshBuilder mb;
+				bld::windmill_head(mb);
+				add_built(v.head, mb, m_model_);
+			}
 			v.rotor = memnew(Node3D);
 			v.rotor->set_position(Vector3(0, 0, -0.55f)); // rotor faces local -Z (into the wind)
 			v.head->add_child(v.rotor);
 			add_mesh(v.rotor, cylinder(0.12f, 0.16f, 0.3f, m_dark_metal_, 8), Vector3(), Vector3(dp::PI * 0.5f, 0, 0)); // hub
+			Ref<ArrayMesh> blade_mesh;
+			{
+				MeshBuilder mb;
+				bld::windmill_blade(mb);
+				blade_mesh = mb.build(m_model_);
+			}
 			for (int b = 0; b < 3; ++b) {
 				Node3D *arm = memnew(Node3D);
 				arm->set_rotation(Vector3(0, 0, static_cast<float>(b) * 2.0f * dp::PI / 3.0f));
 				v.rotor->add_child(arm);
-				add_mesh(arm, box(Vector3(0.22f, 2.4f, 0.04f), m_white_), Vector3(0.05f, 1.3f, 0), Vector3(0, 0.25f, 0));
+				add_mesh(arm, blade_mesh, Vector3(), Vector3(0, 0.25f, 0));
 			}
 			v.beacon_mesh = add_mesh(v.head, cylinder(0.07f, 0.07f, 0.12f, m_red_light_, 8), Vector3(0, 0.25f, 0.2f));
 			v.beacon_mesh->set_visible(false);
@@ -1757,12 +1810,10 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 			break;
 		}
 		case dp::Kind::Battery: {
-			add_mesh(root, box(Vector3(1.5f, 0.12f, 1.1f), m_concrete_), Vector3(0, 0.06f, 0));
-			// Light grey cabinet with a yellow hazard band, so it does not read as the olive generator.
-			add_mesh(root, box(Vector3(1.3f, 1.1f, 0.9f), make_mat(hex(0x9A9C98), 0.6f, 0.3f)), Vector3(0, 0.67f, 0));
-			add_mesh(root, box(Vector3(1.32f, 0.14f, 0.92f), make_mat(hex(0xD9A62B), 0.6f)), Vector3(0, 1.02f, 0));
-			for (int i = 0; i < 4; ++i) { // ribs
-				add_mesh(root, box(Vector3(0.05f, 1.0f, 0.94f), m_dark_metal_), Vector3(-0.5f + i * 0.33f, 0.67f, 0));
+			{
+				MeshBuilder mb;
+				bld::battery(mb);
+				add_built(root, mb, m_model_);
 			}
 			v.led_mat = make_mat(hex(0x3AD06A), 0.4f);
 			v.led_mat->set_feature(BaseMaterial3D::FEATURE_EMISSION, true);
@@ -3079,16 +3130,6 @@ Ref<ArrayMesh> make_dust_ring_mesh(const Ref<Material> &mat) {
 	return m;
 }
 
-MeshInstance3D *add_built(Node3D *parent, const MeshBuilder &mb, const Ref<Material> &mat, const Vector3 &pos = Vector3(), bool shadows = true) {
-	if (mb.v.is_empty()) {
-		return nullptr;
-	}
-	MeshInstance3D *mi = add_mesh(parent, mb.build(mat), pos);
-	if (!shadows) {
-		mi->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
-	}
-	return mi;
-}
 
 } // namespace
 
