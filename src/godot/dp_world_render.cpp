@@ -6606,7 +6606,7 @@ void DPWorld::update_vehicle_visuals(float real_dt) {
 		const float soft = k == 3 ? 0.35f : (k == 2 ? 0.7f : 1.0f);
 		const float tp = alive ? std::clamp(vv->accel * 0.014f * soft, -0.05f, 0.05f) : 0.0f;
 		const float tr = alive ? std::clamp(-vv->yaw_rate * veh.speed * 0.014f * soft, -0.06f, 0.06f) : 0.0f;
-		for (float left = sim_dt; left > 1e-5f;) {
+		for (float left = std::min(sim_dt, 0.25f); left > 1e-5f;) { // capped: a long stall must not run hundreds of sub-steps
 			const float h = std::min(left, 1.0f / 60.0f);
 			left -= h;
 			const float w = 9.0f, z2 = 2.0f * 0.35f * w;
@@ -7379,7 +7379,7 @@ uniform vec4 tint : source_color = vec4(0.09, 0.1, 0.09, 1.0);
 void fragment() {
 	vec2 p = UV * 2.0 - 1.0;
 	float r = length(p);
-	float a = atan(p.y, p.x);
+	float a = atan(p.y, p.x + 1e-6);
 	float ghost = pow(0.5 + 0.5 * cos(blades * (a - spin)), 10.0);
 	float arcs = 0.5 + 0.5 * sin(r * 38.0 + a * 0.0);
 	float body = smoothstep(hub, hub + 0.08, r) * (1.0 - smoothstep(0.94, 1.0, r));
