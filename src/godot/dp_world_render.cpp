@@ -2351,7 +2351,7 @@ void fragment() {
 	float gx = bn((q + e.xy) * 2.4 + o) - nl;
 	float gy = bn((q + e.yx) * 2.4 + o) - nl;
 	vec2 grad = vec2(gx, gy) / e.x * 0.95 * 0.08 - q * 0.15;
-	vec2 tilt = (grad * (1.0 - core) * 1.6 + (vec2(nh, nl) - 0.5) * 0.25) * pool * (1.0 - 0.8 * dry);
+	vec2 tilt = (grad * (1.0 - core) * 1.0 + (vec2(nh, nl) - 0.5) * 0.2) * pool * (1.0 - 0.8 * dry);
 	NORMAL_MAP = normalize(vec3(-tilt, 1.0)) * 0.5 + 0.5;
 	ROUGHNESS = mix(0.9, mix(0.06, 0.75, dry), pool);
 	SPECULAR = mix(0.5, 0.75, wetk);
