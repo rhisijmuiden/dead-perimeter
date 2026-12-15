@@ -2331,20 +2331,39 @@ void fragment() {
 	float core = smoothstep(0.08, 0.45, shape);
 	float age = 1.0 - v_life;
 	float dry = clamp(age * 1.7, 0.0, 1.0);
-	vec3 wet = vec3(0.055, 0.007, 0.005);
-	vec3 deep = vec3(0.022, 0.004, 0.003);
-	vec3 brown = vec3(0.04, 0.018, 0.011);
+	vec3 wet = vec3(0.06, 0.008, 0.005);
+	vec3 deep = vec3(0.024, 0.004, 0.003);
+	vec3 brown = vec3(0.022, 0.01, 0.007); // dried: darker, browner
 	vec3 c = mix(wet, deep, core * 0.75);
-	c = mix(c, brown, dry * (1.0 - 0.5 * core));
+	c = mix(c, brown, dry * (1.0 - 0.3 * core));
 	c *= 0.75 + 0.5 * nh;
 	vec3 earth = vec3(0.03, 0.022, 0.016);
 	ALBEDO = mix(earth, c, pool) * mix(1.0, 0.55, night);
 #if CURRENT_RENDERER == RENDERER_COMPATIBILITY
 	ALBEDO *= 1.8; // darker lighting there (see the walker shader)
 #endif
-	ROUGHNESS = mix(0.9, mix(0.1, 0.65, dry), pool * (0.4 + 0.6 * core));
-	SPECULAR = 0.6;
-	ALPHA = max(pool * 0.96, soak * 0.5) * min(1.0, v_life * 1.4);
+	// Wet: a liquid surface. The camera rarely sees the key light's mirror angle on a flat quad and
+	// the plain-colour background gives no reflection to see, so it read matte: a meniscus bulge
+	// at the rim (gradient of the low octave) and a slight ripple tilt the normal so highlights
+	// catch, plus a mirror-smooth clear coat. Drying turns it matte and flat.
+	float wetk = pool * (1.0 - dry) * (0.5 + 0.5 * core);
+	vec2 e = vec2(0.03, 0.0);
+	float gx = bn((q + e.xy) * 2.4 + o) - nl;
+	float gy = bn((q + e.yx) * 2.4 + o) - nl;
+	vec2 grad = vec2(gx, gy) / e.x * 0.95 * 0.08 - q * 0.15;
+	vec2 tilt = (grad * (1.0 - core) * 1.6 + (vec2(nh, nl) - 0.5) * 0.25) * pool * (1.0 - 0.8 * dry);
+	NORMAL_MAP = normalize(vec3(-tilt, 1.0)) * 0.5 + 0.5;
+	ROUGHNESS = mix(0.9, mix(0.06, 0.75, dry), pool);
+	SPECULAR = mix(0.5, 0.75, wetk);
+	CLEARCOAT = wetk;
+	CLEARCOAT_ROUGHNESS = 0.04;
+	// A faint sheen of the sky at the glancing side of the pool (wet shine without a reflection probe).
+	float fres = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 4.0);
+	EMISSION = vec3(0.30, 0.33, 0.38) * wetk * (0.02 + 0.25 * fres) * mix(1.0, 0.15, night);
+	// Round window: the noisy pool and its soaked fringe reached the quad's border and showed it
+	// as a straight-edged translucent square under the horde.
+	float win = 1.0 - smoothstep(0.78, 0.98, length(p));
+	ALPHA = max(pool * 0.96, soak * 0.5) * min(1.0, v_life * 1.4) * win;
 }
 )";
 
