@@ -396,6 +396,8 @@ private:
 	std::vector<float> body_cache_, decal_cache_;
 	// Step 3c models: vertex-coloured, sRGB vertex colours (same palette as the flat materials).
 	Ref<StandardMaterial3D> m_model_;
+	// Window panes of the merged houses (dark, glossy; phase 3).
+	Ref<StandardMaterial3D> m_glass_;
 	// Step 3c: supply helicopter (one, shown while a flight is under way), its dust rings and pallet.
 	Node3D *heli_ = nullptr;
 	Node3D *heli_rotor_ = nullptr, *heli_tail_rotor_ = nullptr;

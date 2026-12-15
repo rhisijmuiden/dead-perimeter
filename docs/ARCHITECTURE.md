@@ -685,6 +685,20 @@ Numbers live in `src/core/game.h` (step 3b block); the research logic is in `src
   `mg_deck_height(on_wall, tier)` = max(1.9, top + 0.15) (tier 7: 5.2 m, the stand sits on the wall top), and
   tracers, arc preview, cable attach point and the gunner figure follow it. Research tent: olive army tent
   with awning, field table, lantern and antenna; doorway/windows/lantern glow and a warm light at night.
+- **Render, graphics phase 3 (DesignPiet):** the wall shader reads a surface material id per vertex
+  (UV2.y: plain, wood across / along, painted steel, concrete, galvanised, fabric; plus a break height for
+  stakes and logs) and draws procedural detail from the shared DPLook noise tile: grain, knots, rust runs,
+  chips, concrete mottle, cell-edge seams, rain streaks, moss, ground grime, vertex AO. Damage from HP adds
+  pixel-wide cracks and spalls (concrete), splinters and char (wood), dents (steel) and broken stakes/logs
+  above 45 % damage. `walls::set_detail(meshes, quality)` turns the detail off on Low (set on preset change).
+  Walkway ends (tiers 4, 6, 7) get cap meshes per [variant][side] (railing, ladder to a higher walkway, step
+  block to a slightly lower one), batched like the links and chosen in `rebuild_walls()`. Scaffolds have a
+  shadow-only proxy batch. Tier 4 tops at 3.28 m (`wall_top_height` 3.35) so a soldier's rifle clears the
+  stake tips; tier 6/7 feet reach 0.6 m below ground (no light gaps on slopes).
+  MG towers, gates, generator, battery, windmill, warehouse, water tower, tent, pumps, farmhouse, poles and
+  the map houses are merged vertex-colour models (`src/godot/dp_buildings.*`, MeshBuilder in `dp_mesh.h`,
+  drawn with the weathered `m_model_`; house panes with `m_glass_`): one draw call per model (per moving part
+  for turret, gun, lamp, gate leaf, windmill head and blades) instead of one per box.
 - **Dev helpers (debug builds only, visual testing):** `debug_add_materials(amount)` (ignores the cap; the total saturates at 1 000 000) and
   `debug_damage(cell, hp_fraction_lost)`.
 - **Dev helper (debug builds only):** `debug_complete_research(id)` completes a node and its prerequisites now,
