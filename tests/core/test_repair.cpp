@@ -27,6 +27,7 @@ void run(Game &g, float seconds) {
 TEST_CASE("repair: damaged wall heals at 10 HP/s and costs 5 materials per 100 HP when no zombie is near") {
 	Game g;
 	g.new_game(42);
+	g.set_supply_line(false); // counts materials exactly
 	Structure &w = damaged_wall(g, 50.0f);
 	const int m0 = g.materials;
 	run(g, 2.0f);
@@ -41,6 +42,7 @@ TEST_CASE("repair: damaged wall heals at 10 HP/s and costs 5 materials per 100 H
 TEST_CASE("repair: stops while a zombie is within 15 m, and can be switched off") {
 	Game g;
 	g.new_game(42);
+	g.set_supply_line(false); // counts materials exactly
 	Structure &w = damaged_wall(g, 50.0f);
 	const CellPos cp = g.command_post_cell();
 	const Vec2 c = cell_center(cp.x, cp.y - 20); // 8 m north of the wall
@@ -62,6 +64,7 @@ TEST_CASE("repair: stops while a zombie is within 15 m, and can be switched off"
 TEST_CASE("repair: stops when materials run out") {
 	Game g;
 	g.new_game(42);
+	g.set_supply_line(false); // counts materials exactly
 	Structure &w = damaged_wall(g, 50.0f);
 	g.materials = 0;
 	run(g, 2.0f);
@@ -76,6 +79,7 @@ TEST_CASE("repair: stops when materials run out") {
 TEST_CASE("repair: destroyed cells (rubble) are not rebuilt, at most 4 cells at once") {
 	Game g;
 	g.new_game(42);
+	g.set_supply_line(false); // counts materials exactly
 	const CellPos cp = g.command_post_cell();
 	// Long line so the zombie below breaks through instead of walking around it.
 	g.materials = 1000;

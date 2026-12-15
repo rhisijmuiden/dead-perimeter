@@ -243,6 +243,7 @@ TEST_CASE("power: fuel burn is shared, one generator still burns 4 L/h under dem
 TEST_CASE("rotate_structure: MG nest only, free, barrel swings into the new arc before firing") {
 	Game g;
 	g.new_game(7);
+	g.set_supply_line(false); // counts materials exactly
 	const CellPos cp = g.command_post_cell();
 	const CellPos mg_cell{ cp.x, cp.y - 8 };
 	REQUIRE(g.place("mg_nest", mg_cell, 6)); // facing west

@@ -264,7 +264,7 @@ Seven physical resources, kept deliberately small. All shown in the top bar.
 | **Food** | **Ration deliveries from High Command** (default), scavenging; fields + farmhouse, greenhouse, livestock pen only after the *Self-sufficiency* research | Survivors eat daily |
 | **Water** | Groundwater pump (power or hand pump), rain collector, water tower for storage | Survivors drink, fields irrigate |
 | **Power** | Windmill, diesel generator, solar (late), captured coal plant | Pumps, searchlights, workshops, greenhouses |
-| **Materials** | Scavenging, sawmill (wood), scrapyard, later the coal mine supplies steel | Building and repairs |
+| **Materials** | **Supply line from High Command** (steady per minute, faster with command rating), supply depots; later scavenging, sawmill (wood), scrapyard, the coal mine supplies steel | Building and repairs |
 | **Ammo** | Ammo workshop (needs materials + power), High Command supply drops, scavenging | Defences and units |
 | **Fuel** | Petrol stations on the map, High Command deliveries, scavenging, small refinery (late) | Generators, vehicles, helicopters |
 | **Survivors** | Arrivals | Workforce, researchers and units |

@@ -288,6 +288,7 @@ TEST_CASE("vehicle buildings: research, road access, bays, power") {
 TEST_CASE("bays: a vehicle returns to a free bay, is repaired there (materials), apron when full") {
 	Game g;
 	const CellPos cp = setup(g);
+	g.set_supply_line(false); // repair is limited by materials on purpose
 	g.complete_research_now("heavy_armour");
 	const CellPos gc = add_garage(g, cp);
 	const int id = g.debug_spawn_vehicle(VehicleKind::Patrol4x4, (cp.x + 6) * CELL, (cp.y - 6) * CELL);

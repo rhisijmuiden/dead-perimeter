@@ -64,6 +64,8 @@ KindInfo kind_info(Kind k) {
 			return { HANGAR_COST, HANGAR_HP, "heavy_hangar", 4, 5 };
 		case Kind::VehicleGate: // step 3f playtest: 3 cells along x at rotation 0 (z at 2 / 6)
 			return { VGATE_COST, VGATE_HP_CELL * 3.0f, "vehicle_gate", 3, 1 };
+		case Kind::SupplyDepot: // balance pass 1: fenced yard with stacked loads
+			return { DEPOT_COST, 250.0f, "supply_depot", 3, 3 };
 		default:
 			return { 0, 0.0f, "" };
 	}
@@ -173,6 +175,7 @@ bool blocks_movement(Kind k, const Structure &s) {
 		case Kind::RadarTower:
 		case Kind::Garage: // step 3f
 		case Kind::HeavyHangar:
+		case Kind::SupplyDepot: // balance pass 1
 			return true;
 		case Kind::MotionSensor: // a post on open ground is walked past; on a wall it is the wall
 			return s.on_wall;
@@ -204,6 +207,7 @@ bool has_hp_cost(Kind k) {
 		case Kind::MotionSensor:
 		case Kind::Garage:
 		case Kind::HeavyHangar:
+		case Kind::SupplyDepot:
 			return true;
 		default:
 			return false;
@@ -250,6 +254,10 @@ void Game::new_game(uint64_t p_seed) {
 	clock = DayClock();
 	noise = NoiseLevel();
 	materials = START_MATERIALS;
+	command_rating_ = 0;
+	rating_kills_ = 0;
+	materials_acc_ = 0.0f;
+	supply_line_on_ = true;
 	fuel = START_FUEL;
 	ammo = START_AMMO;
 	zombies_killed = 0;
@@ -757,6 +765,10 @@ PlaceCheck Game::can_place(const std::string &kind_name, CellPos cell, int rotat
 	}
 	if (k == Kind::RadarTower && radar_towers() >= RADAR_MAX) {
 		r.reason = "ERR_LIMIT_REACHED"; // step 3e: max 2 radar towers
+		return r;
+	}
+	if (k == Kind::SupplyDepot && supply_depots() >= DEPOT_MAX) {
+		r.reason = "ERR_LIMIT_REACHED"; // balance pass 1: max 3 supply depots
 		return r;
 	}
 	if (materials < r.cost) {
@@ -1904,6 +1916,8 @@ void Game::substep(float dt) {
 	if (unlimited_points_) {
 		rp = cp = UNLIMITED_POINTS;
 		materials = UNLIMITED_MATERIALS;
+	} else if (supply_line_on_) {
+		materials_income(dt);
 	}
 	// Walkers killed since the last substep (turrets, tests) leave bodies; done before anything can
 	// spawn into their freed slots.

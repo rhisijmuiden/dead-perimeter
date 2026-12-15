@@ -152,6 +152,8 @@ void DPWorld::_bind_methods() {
 			PropertyInfo(Variant::STRING, "reason_key")));
 	ADD_SIGNAL(MethodInfo("researcher_promoted", PropertyInfo(Variant::STRING, "name"), PropertyInfo(Variant::INT, "skill")));
 	ADD_SIGNAL(MethodInfo("hq_completed"));
+	// Balance pass 1: command rating rose (materials supply line faster).
+	ADD_SIGNAL(MethodInfo("supply_rating_up", PropertyInfo(Variant::INT, "rating"), PropertyInfo(Variant::STRING, "reason_key")));
 	ADD_SIGNAL(MethodInfo("supply_inbound", PropertyInfo(Variant::FLOAT, "eta_seconds")));
 	ADD_SIGNAL(MethodInfo("supply_delivered", PropertyInfo(Variant::FLOAT, "food"), PropertyInfo(Variant::INT, "ammo"),
 			PropertyInfo(Variant::FLOAT, "fuel")));
@@ -412,6 +414,9 @@ void DPWorld::drain_events() {
 			case dp::GameEvent::HqCompleted:
 				emit_signal("hq_completed");
 				break;
+			case dp::GameEvent::SupplyRatingUp:
+				emit_signal("supply_rating_up", e.a, String(e.key.c_str()));
+				break;
 			case dp::GameEvent::SupplyInbound:
 				emit_signal("supply_inbound", static_cast<double>(e.f));
 				break;
@@ -630,6 +635,8 @@ Dictionary DPWorld::get_cell_info(const Vector2i &cell) const {
 			d["sensor_count"] = s->sensor_count;
 			d["range_m"] = static_cast<double>(dp::SENSOR_RANGE);
 			d["alerted"] = s->sensor_alert_t < 3.0f;
+		} else if (s->kind == dp::Kind::SupplyDepot) {
+			d["materials_per_min"] = static_cast<double>(dp::DEPOT_PER_MIN); // balance pass 1
 		} else if (s->kind == dp::Kind::RadarTower) {
 			d["radar_range_m"] = static_cast<double>(game_.radar_range());
 			d["dish_angle"] = static_cast<double>(s->dish);
@@ -1007,6 +1014,16 @@ Dictionary DPWorld::get_state() const {
 	d["water"] = static_cast<double>(game_.water);
 	d["water_cap"] = static_cast<double>(game_.water_cap());
 	d["materials_cap"] = game_.materials_cap();
+	// Balance pass 1: steady materials income (per minute at x1) and where it comes from.
+	d["materials_per_min"] = static_cast<double>(game_.materials_per_min());
+	d["supply_line_per_min"] = static_cast<double>(game_.supply_line_per_min());
+	d["depots_per_min"] = static_cast<double>(game_.depots_per_min());
+	d["supply_depots"] = game_.supply_depots();
+	d["supply_depots_max"] = dp::DEPOT_MAX;
+	d["command_rating"] = game_.command_rating();
+	d["command_rating_max"] = dp::RATING_MAX;
+	d["rating_kills"] = game_.rating_kills();
+	d["rating_kills_per_level"] = dp::RATING_KILLS_PER_LEVEL;
 	d["ammo_cap"] = game_.ammo_cap();
 	d["fuel_cap"] = static_cast<double>(game_.fuel_cap());
 	d["food_rate"] = static_cast<double>(game_.food_rate());
