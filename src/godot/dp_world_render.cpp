@@ -3648,6 +3648,18 @@ void DPWorld::update_soldiers(float real_dt) {
 	const int st = soldiers_mm_.stride();
 	int kr = 0, ks = 0, kf = 0;
 	soldier_muzzles_.clear();
+	// Rifle shots fired since the last frame (not yet moved onto a muzzle): core origin = the
+	// soldier's position, end = the target's chest (or where a miss ends).
+	struct NewShot {
+		float x, y;
+		Vector3 end;
+	};
+	std::vector<NewShot> new_shots;
+	for (const Tracer &t : tracers_) {
+		if (!t.snapped && t.streak == 2.5f) {
+			new_shots.push_back({ t.origin.x, t.origin.z, t.origin + t.dir * t.length });
+		}
+	}
 	const dp::CellPos cpc = game_.command_post_cell();
 	const dp::Structure *cps = game_.structure_at(cpc);
 	const dp::Vec2 cp = cps ? cps->center() : dp::cell_center(cpc.x, cpc.y);
@@ -3721,18 +3733,38 @@ void DPWorld::update_soldiers(float real_dt) {
 				const float deck = ground(c.x, c.y) + (on_mg ? mg_deck_height(true, tier) : walkway_height(tier));
 				feet = ground(x, y) + (deck - ground(x, y)) * up;
 			}
-			const bool aiming = so.state == 2;
-			const bool standing = aiming || so.state == 3 || so.state == 4 || (so.state == 1 && so.pause > 0.0f);
+			bool aiming = so.state == 2;
 			// Aim pitch: from the shoulder line to the target's chest.
+			auto pitch_to = [&](float tx, float ty, float th) {
+				const float dx = tx - x, dy = ty - y;
+				const float dist = std::sqrt(dx * dx + dy * dy);
+				const float dh = th - (feet + SOLDIER_PIVOT_Y * SOLDIER_SCALE);
+				return std::clamp(std::atan2(dh, std::max(dist, 0.5f)), -1.05f, 0.35f); // down to the wall foot
+			};
 			float pitch = 0.0f;
+			float yaw = so.heading;
+			const uint32_t key = static_cast<uint32_t>(q.id) * 64u + static_cast<uint32_t>(i);
 			if (aiming && so.target >= 0 && static_cast<size_t>(so.target) < game_.horde.capacity()) {
 				const size_t t = static_cast<size_t>(so.target);
-				const float dx = game_.horde.x[t] - x, dy = game_.horde.y[t] - y;
-				const float dist = std::sqrt(dx * dx + dy * dy);
-				const float dh = ground(game_.horde.x[t], game_.horde.y[t]) + 1.1f - (feet + SOLDIER_PIVOT_Y * SOLDIER_SCALE);
-				pitch = std::clamp(std::atan2(dh, std::max(dist, 0.5f)), -0.75f, 0.35f);
+				pitch = pitch_to(game_.horde.x[t], game_.horde.y[t], ground(game_.horde.x[t], game_.horde.y[t]) + 1.1f);
 			}
-			const float yaw = so.heading;
+			if (so.flash > 0.0f) {
+				// Shot this frame: aim along its line (a kill has already cleared the target);
+				// then hold that aim while the flash lasts.
+				for (const NewShot &ns : new_shots) {
+					if ((ns.x - so.x) * (ns.x - so.x) + (ns.y - so.y) * (ns.y - so.y) < 0.01f) {
+						soldier_aim_[key] = { pitch_to(ns.end.x, ns.end.z, ns.end.y), dp::yaw_of(ns.end.x - x, ns.end.z - y) };
+						break;
+					}
+				}
+				const auto it = soldier_aim_.find(key);
+				if (it != soldier_aim_.end()) {
+					pitch = it->second.pitch;
+					yaw = it->second.yaw;
+					aiming = true;
+				}
+			}
+			const bool standing = aiming || so.state == 3 || so.state == 4 || (so.state == 1 && so.pause > 0.0f);
 			const float a = aiming ? pitch : SOLDIER_READY;
 			const Vector3 base(x, feet, y);
 			const Vector3 muzzle = base + yaw_xform(soldier_pose(muzzle_l, a), yaw) * SOLDIER_SCALE;

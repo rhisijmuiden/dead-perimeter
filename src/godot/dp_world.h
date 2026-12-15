@@ -25,6 +25,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <unordered_map>
 #include <vector>
 
 #include "core/game.h"
@@ -497,6 +498,13 @@ private:
 		Vector3 p;
 	};
 	std::vector<SoldierMuzzle> soldier_muzzles_;
+	// Aim held from the frame a soldier fires until its muzzle flash ends (key: squad id * 64 +
+	// soldier index): a killing shot clears the core target at once, and the rifle must not snap
+	// level while its flash and tracer still leave the muzzle along the shot line.
+	struct AimHold {
+		float pitch = 0.0f, yaw = 0.0f;
+	};
+	std::unordered_map<uint32_t, AimHold> soldier_aim_;
 	Node3D *troop_heli_ = nullptr;
 	Node3D *troop_rotor_ = nullptr, *troop_tail_rotor_ = nullptr;
 	MeshInstance3D *troop_beacon_ = nullptr;
