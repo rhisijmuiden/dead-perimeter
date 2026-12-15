@@ -255,11 +255,20 @@ varying float along;
 varying vec3 lamp_v;
 varying vec3 axis_v;
 varying float scale_v;
+varying float cam_out_v;
 void vertex() {
 	along = clamp(VERTEX.y / height + 0.5, 0.0, 1.0); // 0 at the lamp (bottom), 1 at the far end
 	lamp_v = (MODELVIEW_MATRIX * vec4(0.0, -0.5 * height, 0.0, 1.0)).xyz;
 	axis_v = (MODELVIEW_MATRIX * vec4(0.0, 0.5 * height, 0.0, 1.0)).xyz - lamp_v;
 	scale_v = length(MODELVIEW_MATRIX[0].xyz);
+	// Camera inside (or right at the skin of) the cone: every back face then faces the eye and the
+	// whole screen filled with an orange haze. Fade the shaft out there (per draw, not per pixel).
+	float L = length(axis_v);
+	vec3 ax = axis_v / max(L, 1e-4);
+	float tc = dot(-lamp_v, ax);
+	float rc = (r0 + (r1 - r0) * clamp(tc / max(L, 1e-4), 0.0, 1.0)) * scale_v;
+	float dc = length(-lamp_v - ax * tc) / max(rc, 1e-3);
+	cam_out_v = 1.0 - 0.9 * (1.0 - smoothstep(0.9, 1.6, dc)) * step(-1.0, tc) * step(tc, L + 2.0);
 }
 void fragment() {
 	float edge = pow(abs(dot(normalize(NORMAL), normalize(VIEW))), 1.6);
@@ -284,7 +293,9 @@ void fragment() {
 	float t = dot(rel, ax);
 	float rad = (r0 + (r1 - r0) * clamp(t / max(L, 1e-4), 0.0, 1.0)) * scale_v;
 	float inside = (1.0 - smoothstep(0.75, 1.05, length(rel - ax * t) / max(rad, 1e-3))) * step(0.0, t);
-	ALBEDO = col.rgb * energy * edge * fall * soft * (1.0 - 0.85 * inside);
+	// Close to the eye the shaft is a full-screen sheet: fade it over the first metres.
+	float near = smoothstep(1.5, 9.0, -VERTEX.z);
+	ALBEDO = col.rgb * energy * edge * fall * soft * (1.0 - 0.85 * inside) * near * cam_out_v;
 }
 )";
 
