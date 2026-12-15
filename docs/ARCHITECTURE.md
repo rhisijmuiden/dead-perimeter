@@ -1659,7 +1659,8 @@ What the 3f C++ slice does differently from or on top of the contract above. Num
 
 **Rendering (placeholders)**
 - Roads: one flat tile per player road cell tilted to the terrain (path light brown-grey, road dark grey), one
-  MultiMesh rebuilt on `roads_version`. No edge softening or centre dashes yet.
+  MultiMesh rebuilt on `roads_version`. No edge softening or centre dashes yet. (Superseded: roads are now painted
+  by the terrain shader from a distance field, see "World look and graphics quality", player roads.)
 - Garage (tin) / heavy hangar (concrete): open-front shell with roof, slab + apron with lane marks, one roller door per
   bay that rolls up while its vehicle is near and not parked inside. No floodlight.
 - Vehicles: one small node tree each (hull, turret yaw node, gun pitch node), placeholder hulls per kind, body
@@ -1939,6 +1940,26 @@ gameplay state; `dp_world_render.cpp` only calls into it (`build_static_world`, 
   full value, a two-cell soft ring round them) and re-uploads the 256 KB texture. Grass, bushes and
   rocks read the same mask in their vertex shader and shrink away, so placing or removing a structure
   never rebuilds grass meshes.
+- **Player roads and paths** (phase 4 fix): `set_roads(game)` (from `DPWorld::rebuild_roads` on
+  `roads_version`) bakes a 1024x1024 RGBA8 distance field (`road_tex`, 4 texels per cell, texel i at
+  world i * 0.5 m so a cell centre lies on a texel): r path / g paved = 1 - distance to the laid centre
+  lines / 2.5 m (half-segments from each road cell's centre to its connected road or map-road
+  neighbours; diagonals only on a clean diagonal), a = centre-dash code of the cell (1 x, 2 y, 3/4
+  diagonals; straight one-cell paved runs, every other cell). Only cells within two of a road are
+  written; the whole texture (4 MB) is uploaded once per road change. The terrain shader paints from
+  it: paths as packed brown sand / fine gravel with two darker wheel ruts (at 0.52 m from the centre
+  line, so they follow bends) and a frayed soft edge; paved roads as worn dark asphalt with cracks,
+  blocky darker repair patches, lighter polished wheel paths, a faded centre dash (drawn exactly from
+  the cell centre, `texelFetch` of the code), crumbling edges with dirt and a gravel / dirt verge.
+  `ground_masks().z` includes it, so grass, bushes and rocks fold away within ~1.5 m of a laid centre
+  line. Trees with their trunk on or within 1.6 m of a laid road cell are not drawn (`rebuild_trees`;
+  the core already kills the trees in the cell itself). The old vertex-coloured decal skin
+  (`build_road_chunk`) is gone.
+- **Trampled grass** (phase 4 fix): `trample(x, z, r, amount)` stamps a 512x512 R8 map (1 texel per
+  metre) along tyre / track prints off roads; the grass vertex shader lays blades flat (to ~18 %
+  height, pushed out) and darkens them by its value. `update_trample(dt)` (game time, from
+  `update_fx`) lowers every pressed texel by 2 per 0.5 s (full -> 0 in ~64 s) and re-uploads the
+  256 KB texture at most 4 times a second while anything changed.
 - **Grass and clutter**: per 32x32-cell chunk (64 m, 8x8 chunks) one `MultiMeshInstance3D` each for grass
   tufts (8 blades, 24 tris), bushes and rocks, with a chunk `custom_aabb` (frustum culling per chunk)
   and `visibility_range_end` (whole far chunks skipped). Transform-only instance data, no shadows,
@@ -2040,6 +2061,58 @@ two steps of a changed footprint are recomputed; same values as the full pass).
 `worn_rect_cells` (last worn-ground refresh). It adds `grass_instances`, `tree_instances`, `graphics_quality`, `draw_calls`,
 `primitives`, `objects`, `video_mem` and `fps`.
 
+## Vehicles and helicopters look (graphics phase 4, DesignPiet, `dp_world_render.cpp`)
+
+Presentation only; no gameplay or `get_state()` change.
+
+- **Paint shader** (`VEHICLE_SHADER`, one material `m_vehicle_` for body, turret, gun and wheel
+  batches): vertex colours (sRGB) plus model-space triplanar noise (`look_.noise_texture()`): mud
+  splashed up to a ragged line, dust on up faces, rain streaks, chipped paint, soot on wrecks.
+  Vertex alpha < 0.95 marks lamp glass (0.5 head white, 0.25 tail red, 0.75 amber marker), lit by
+  `INSTANCE_CUSTOM.x`. Per-instance custom data: `x` lights on, `y` wreck, `z` part height offset
+  above the hull origin (turret/gun), `w` mud line height (per kind, `VEH_MUD`). Helicopters use the
+  same source compiled with `#define STATIC_MODEL` (uniform `static_custom` instead of instance data).
+- **Models**: detail kit appended to the existing bodies/turrets (door seams, handles, steps,
+  jerrycans, stowage boxes, tow cables, mud flaps, antenna bases, periscopes, spare wheel, small
+  7-segment stencil numbers in `K_STENCIL`, one small Sodium marker per vehicle). Wheels: 16-segment
+  tyre with alternating lugs, dished rim, hub and nuts. Track shader: plates, grousers, guide horns,
+  mud on the lower run, scrolls with distance travelled.
+- **Motion** (`update_vehicle_visuals`, all visual, smoothed per vehicle in `VehVisual`): wheel spin
+  from travelled distance, front-axle steering from yaw rate (APC 2nd axle at 0.55), spring-damped
+  body pitch/roll from acceleration and turning (w 9, zeta 0.35, fixed 1/60 substeps), gun-shot kick
+  and barrel recoil run-back (`VEH_RECOIL`), per-wheel suspension following the ground (+-0.16 m,
+  wheeled kinds).
+- **FX** (pooled `DPFx`, see FX contract): `fx_.exhaust` (engine on, more under load),
+  `fx_.dust_trail` (speed > 1.2 m/s, none on paved roads and water, 0.45x at night, less on paths,
+  more on sand and for tracks; cap 3 per frame; ground dust like the wash), `fx_.track_mark` (pool `marks_`, 2048 strips, one
+  per side every 2.4 m (`MARK_STEP`, 2.8 m long, overlapping soft ends), life by quality
+  0 / 25 / 50 / 80 s, none on Low, capped at 0.8 * 2048 / (prints laid per game second, smoothed over
+  ~2 s) so a print has always faded before the ring reuses it; multiply-blended down to ~28 % of the
+  ground (darker on sand, dirt and through the trampled grass), fades out),
+  `fx_.muzzle_blast(pos, dir, size)` per weapon (0 HMG/coax, 1 autocannon, 2 tank gun: flash,
+  smoke cone, side jets, ground shock and dust ring when close to the ground),
+  `fx_.rotor_wash(center, radius, strength, dt, hard)` (soft dust ring under a low rotor; grey on
+  pads and paved ground). Wash and wheel dust are `P_GROUND_DUST` puffs (z = ground height): a
+  gaussian blob gone by 0.82 of the quad radius, faded out over the lowest 0.6 m above the ground
+  (analytic, all qualities) plus a 1.6 m soft-particle depth fade on High/Ultra, so looking down on a
+  landing helicopter shows no square planes and no straight cut where a sprite meets the terrain. All spawns scale with the fx quality spawn factor.
+- **Lights**: emissive lamps on all lit vehicles; real SpotLights (pool of 6) only for the lit
+  vehicles nearest the camera focus: 2 / 3 / 4 / 6 by Low..Ultra.
+- **Helicopters** (`HeliVis`, one per flight kind: supply and troop): lofted fuselage with glazed
+  nose, open doors, hoist arms, boom, fin, gear, antennas, nav/anti-collision/landing lamps, cabin
+  glow at night; landing SpotLight at night below 45 m. Rotors: real blades while slow
+  (rpm < 0.55 and < 0.5 rad per frame), otherwise a `ROTOR_SHADER` disc so they never strobe: lit
+  light-grey alpha (blade tops catch the sky, so it reads over the dark airframe and ground from
+  above), blade smears trailing each ghost blade, faint arcs, darker tip ring, a little denser
+  edge-on. Render priority 7 (after the fx puffs 5 and sparks 6: the wash dust under a hover used to
+  paint over the disc, so from above it vanished), custom AABB with 1 m depth. `spin` / `strength`
+  (and the grass `wash0`/`wash1`) are sent with cached StringNames. Body pitches/rolls with its velocity. Rotor wash below
+  ~14 m: `fx_.rotor_wash` plus `look_.set_wash(slot, pos, radius, strength)` which bends and
+  flattens grass and bushes (clutter shader uniforms `wash0`/`wash1`, sent only on change). The old
+  tan dust-ring meshes (hard edge where they cut the terrain) are gone.
+- **Fast-rope** (troop flight): two ropes drop from the hoist arms over the last 3.5 s of the
+  inbound leg, two figures slide down, ropes stay while hovering and are cut early in the ground phase.
+- **Drones**: flying drones swap their props for a small rotor-shader blur disc (one MultiMesh).
 ## Balance pass 1: steady materials income (playtest 2026-12-15)
 
 Playtest: materials only came from the 600 start stock and demolition refunds, so a base stalled
