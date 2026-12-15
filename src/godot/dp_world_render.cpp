@@ -4690,7 +4690,7 @@ void DPWorld::build_detect() {
 		m_drone_blur_->set_shader_parameter("blades", 2.0f);
 		m_drone_blur_->set_shader_parameter("hub", 0.15f);
 		m_drone_blur_->set_shader_parameter("strength", 1.3f);
-		m_drone_blur_->set_render_priority(4);
+		m_drone_blur_->set_render_priority(7);
 	}
 	{
 		Ref<PlaneMesh> pm;
@@ -4838,11 +4838,11 @@ void DPWorld::update_detect_visuals(float real_dt) {
 	drone_shadow_mm_.end();
 	drone_ir_mm_.end();
 
-	// ---- Mines: rebuilt when the minefield or the roads change. Wherever the road skin covers the
-	// ground the flat patch / crater sits on top of it (playtest 3f: half of it stuck through the
+	// ---- Mines: rebuilt when the minefield or the roads change. On and next to a road the flat
+	// patch / crater sits on top of the ground (playtest 3f: half of it stuck through the
 	// asphalt, and next to a road the soft edge hid half the patch): lifted to the highest ground
-	// under its rim plus the skin's lift. The skin is drawn on every cell within one cell of a
-	// player road (build_road_chunk), so a patch counts as covered when a road is that close to its
+	// under its rim plus a small lift (the road is painted by the terrain shader now; the lift keeps
+	// the patch clear of the slope). A patch counts as on a road when one is within a cell of its
 	// cell; a crater's rim reaches into the neighbouring cells, so one more ring for craters.
 	const uint32_t mines_sig = game_.mines_version() * 2654435761u ^ (game_.roads_version() + 1u) * 40503u;
 	if (seen_mines_ != mines_sig) {
@@ -4880,7 +4880,7 @@ void DPWorld::update_detect_visuals(float real_dt) {
 				const float a = static_cast<float>(k) * dp::PI * 0.25f;
 				gmax = std::max(gmax, ground(x + std::cos(a) * r, y + std::sin(a) * r));
 			}
-			return gmax - g0 + 0.045f; // road skin is 0.03 above the terrain
+			return gmax - g0 + 0.045f;
 		};
 		for (size_t i = 0; i < m.size(); ++i) {
 			if (m[i] == 0) {
@@ -5117,17 +5117,13 @@ void DPWorld::update_detect_visuals(float real_dt) {
 }
 
 // ============================================================================ step 3f models
-// Player roads (a vertex-coloured decal skin per chunk that blends into the terrain the way map
-// roads do), garage / heavy hangar buildings with roll-up doors and an apron floodlight, and the
+// Garage / heavy hangar buildings with roll-up doors and an apron floodlight, and the
 // four vehicles. Vehicles are batched (MultiMesh per kind for hull / turret / gun, shared batches
 // for wheels, tank tracks, crew, flashes, headlights, dust and impacts); per-instance custom data
 // is only used for the track scroll phase and wreck flag (0..1, safe as half floats).
 
 namespace {
 
-const Color K_ROAD_PATH = hex(0x6F6653); // compacted gravel track (light brown-grey)
-const Color K_ROAD_PAVED = hex(0x3D3C39); // asphalt, a touch fresher than the map roads (C_ROAD)
-const Color K_ROAD_DASH = hex(0x9A968A); // faded centre dash
 const Color K_TYRE = hex(0x1D1E1C);
 const Color K_TYRE_LT = hex(0x2A2B28);
 const Color K_TRACK = hex(0x34322E);
@@ -5145,9 +5141,6 @@ const Color K_ROOF = hex(0x434947);
 const Color K_HANGAR = hex(0x58605A); // weathered arched steel
 const Color K_DOOR = hex(0x7C8382);
 const Color K_HEADLIGHT = hex(0xFFF1D6);
-
-constexpr float ROAD_LIFT = 0.03f; // decal above the terrain
-constexpr int ROAD_SUB = 3; // sub-quads per cell edge (0.67 m)
 
 // Hull length / width per kind (metres), turret pivot (hull local), gun trunnion (turret local) and
 // muzzle distance ahead of the trunnion. Pivot heights match vehicle_turret_height().
@@ -5178,6 +5171,7 @@ const WheelSet VEH_WHEELS[4] = {
 	{ 4, { -2.35f, -1.05f, 0.95f, 2.25f }, 1.18f, 0.55f, 0.55f, 0.4f },
 	{ 6, { -2.45f, -1.47f, -0.49f, 0.49f, 1.47f, 2.45f }, 1.44f, 0.4f, 0.36f, 0.5f },
 };
+constexpr float MARK_STEP = 2.4f; // m driven per tyre / track print segment (per side)
 constexpr int VEH_WHEELS_MAX = 16; // tank: 6 road wheels + idler + sprocket per side
 constexpr float TRACK_X = 1.44f, TRACK_W = 0.62f, TRACK_PITCH = 0.32f;
 constexpr float BEAM_LEN = 16.0f, BEAM_DEG = 17.0f;
@@ -5943,59 +5937,11 @@ void ribs(MeshBuilder &mb, const Vector3 &a, const Vector3 &b, float y0, float y
 	}
 }
 
-// Terrain sample used by the road skin: height, normal and vertex colour exactly as the terrain
-// mesh interpolates them (cell split along a-d, same corner colour / jitter / height shade).
-struct TerrainSampler {
-	const dp::TerrainMap *t;
-	uint32_t seed;
-	float hc(int x, int y) const { return t->corner(std::clamp(x, 0, t->w), std::clamp(y, 0, t->h)); }
-	Vector3 corner_normal(int x, int y) const { return Vector3(hc(x - 1, y) - hc(x + 1, y), 2.0f * dp::CELL, hc(x, y - 1) - hc(x, y + 1)).normalized(); }
-	Color corner_color(int x, int y) const {
-		Color c(0, 0, 0, 0);
-		float n = 0.0f;
-		for (int oy = -1; oy <= 0; ++oy) {
-			for (int ox = -1; ox <= 0; ++ox) {
-				if (t->in_bounds(x + ox, y + oy)) {
-					c += terrain_color(t->at(x + ox, y + oy));
-					n += 1.0f;
-				}
-			}
-		}
-		c = c / n;
-		const uint32_t i = static_cast<uint32_t>(y * (t->w + 1) + x);
-		const float j = 0.9f + 0.2f * hash01(i * 2654435761u + seed);
-		const float hs = std::clamp(0.9f + hc(x, y) * 0.025f, 0.75f, 1.12f);
-		return Color(c.r * j * hs, c.g * j * hs, c.b * j * hs, 1.0f);
-	}
-	// Barycentric weights of corners a (x,y), b (x+1,y), c (x,y+1), d (x+1,y+1) at local (u, v).
-	static void weights(float u, float v, float w[4]) {
-		if (u >= v) { // triangle a b d
-			w[0] = 1.0f - u;
-			w[1] = u - v;
-			w[2] = 0.0f;
-			w[3] = v;
-		} else { // triangle a d c
-			w[0] = 1.0f - v;
-			w[1] = 0.0f;
-			w[2] = v - u;
-			w[3] = u;
-		}
-	}
-	float height(float px, float py) const {
-		const int x = std::clamp(static_cast<int>(std::floor(px / dp::CELL)), 0, t->w - 1), y = std::clamp(static_cast<int>(std::floor(py / dp::CELL)), 0, t->h - 1);
-		float w[4];
-		weights(std::clamp(px / dp::CELL - x, 0.0f, 1.0f), std::clamp(py / dp::CELL - y, 0.0f, 1.0f), w);
-		return w[0] * hc(x, y) + w[1] * hc(x + 1, y) + w[2] * hc(x, y + 1) + w[3] * hc(x + 1, y + 1);
-	}
-};
-
 } // namespace
 
 void DPWorld::build_vehicles() {
 	veh_vis_.clear();
 	veh_vis_.reserve(dp::VEH_MAX + 4);
-	road_chunks_.clear(); // nodes lived under the old content_
-	roads_prev_.clear();
 	seen_roads_ = 0xFFFFFFFFu;
 	if (veh_body_mesh_[0].is_null()) {
 		if (m_vehicle_.is_null()) {
@@ -6079,232 +6025,11 @@ void DPWorld::build_vehicles() {
 	veh_impact_light_->set_color(hex(0xFFB45A));
 }
 
-// ---- Roads
+// ---- Roads: drawn by the terrain shader from DPLook's road distance field (no decal mesh), which
+// also folds the grass away on them and drops the trees on and beside them.
 
 void DPWorld::rebuild_roads() {
-	const std::vector<uint8_t> &r = game_.roads();
-	const int w = game_.terrain.w, h = game_.terrain.h;
-	const int ncx = (w + ROAD_CHUNK - 1) / ROAD_CHUNK, ncy = (h + ROAD_CHUNK - 1) / ROAD_CHUNK;
-	if (static_cast<int>(road_chunks_.size()) != ncx * ncy) {
-		road_chunks_.assign(static_cast<size_t>(ncx * ncy), nullptr);
-	}
-	if (roads_prev_.size() != r.size()) {
-		roads_prev_.assign(r.size(), 0);
-	}
-	// A changed cell affects the skin up to 2 cells away (blend ring + dash / junction checks).
-	std::vector<uint8_t> dirty(static_cast<size_t>(ncx * ncy), 0);
-	for (int y = 0; y < h; ++y) {
-		for (int x = 0; x < w; ++x) {
-			const size_t i = static_cast<size_t>(y * w + x);
-			if (r[i] == roads_prev_[i]) {
-				continue;
-			}
-			for (int cy = std::max(0, (y - 2) / ROAD_CHUNK); cy <= std::min(ncy - 1, (y + 2) / ROAD_CHUNK); ++cy) {
-				for (int cx = std::max(0, (x - 2) / ROAD_CHUNK); cx <= std::min(ncx - 1, (x + 2) / ROAD_CHUNK); ++cx) {
-					dirty[static_cast<size_t>(cy * ncx + cx)] = 1;
-				}
-			}
-		}
-	}
-	roads_prev_ = r;
-	for (int cy = 0; cy < ncy; ++cy) {
-		for (int cx = 0; cx < ncx; ++cx) {
-			if (dirty[static_cast<size_t>(cy * ncx + cx)]) {
-				build_road_chunk(cx, cy);
-			}
-		}
-	}
-}
-
-void DPWorld::build_road_chunk(int cx, int cy) {
-	const dp::TerrainMap &t = game_.terrain;
-	const std::vector<uint8_t> &r = game_.roads();
-	const int w = t.w, h = t.h;
-	const TerrainSampler ts{ &t, static_cast<uint32_t>(game_.seed) };
-	auto road = [&](int x, int y) -> int { return (x >= 0 && y >= 0 && x < w && y < h) ? r[static_cast<size_t>(y * w + x)] : 0; };
-	auto map_road = [&](int x, int y) { return t.in_bounds(x, y) && t.at(x, y) == dp::Terrain::Road; };
-	static const int DX[8] = { 1, -1, 0, 0, 1, -1, 1, -1 }, DY[8] = { 0, 0, 1, -1, 1, 1, -1, -1 };
-	// Does cell (x, y) connect towards neighbour direction d? Diagonals only on a clean diagonal.
-	auto connects = [&](int x, int y, int d) {
-		const int nx = x + DX[d], ny = y + DY[d];
-		if (!road(nx, ny) && !map_road(nx, ny)) {
-			return false;
-		}
-		if (d >= 4) {
-			return !road(x + DX[d], y) && !road(x, y + DY[d]) && !map_road(x + DX[d], y) && !map_road(x, y + DY[d]);
-		}
-		return true;
-	};
-	// Distance from p to the drawn centre lines (half-segments from each road cell's centre to its
-	// connected neighbours) of the cells around (x, y), per road kind.
-	auto dist = [&](float px, float py, int x, int y, float out[3]) {
-		out[1] = out[2] = 1e9f;
-		for (int oy = -1; oy <= 1; ++oy) {
-			for (int ox = -1; ox <= 1; ++ox) {
-				const int qx = x + ox, qy = y + oy;
-				const int k = road(qx, qy);
-				if (!k) {
-					continue;
-				}
-				const float ax = (qx + 0.5f) * dp::CELL, ay = (qy + 0.5f) * dp::CELL;
-				float best = (px - ax) * (px - ax) + (py - ay) * (py - ay);
-				for (int d = 0; d < 8; ++d) {
-					if (!connects(qx, qy, d)) {
-						continue;
-					}
-					const float bx = ax + DX[d] * dp::CELL * 0.5f, by = ay + DY[d] * dp::CELL * 0.5f;
-					const float vx = bx - ax, vy = by - ay;
-					const float tt = std::clamp(((px - ax) * vx + (py - ay) * vy) / (vx * vx + vy * vy), 0.0f, 1.0f);
-					const float ex = ax + vx * tt - px, ey = ay + vy * tt - py;
-					best = std::min(best, ex * ex + ey * ey);
-				}
-				out[k] = std::min(out[k], std::sqrt(best));
-			}
-		}
-	};
-	auto smooth = [](float e0, float e1, float x) {
-		const float u = std::clamp((x - e0) / (e1 - e0), 0.0f, 1.0f);
-		return u * u * (3.0f - 2.0f * u);
-	};
-	PackedVector3Array verts, normals;
-	PackedColorArray colors;
-	PackedInt32Array idx;
-	const int x0 = cx * ROAD_CHUNK, y0 = cy * ROAD_CHUNK;
-	const int x1 = std::min(w, x0 + ROAD_CHUNK), y1 = std::min(h, y0 + ROAD_CHUNK);
-	const int N = ROAD_SUB + 1;
-	for (int y = y0; y < y1; ++y) {
-		for (int x = x0; x < x1; ++x) {
-			bool near = false;
-			for (int oy = -1; oy <= 1 && !near; ++oy) {
-				for (int ox = -1; ox <= 1 && !near; ++ox) {
-					near = road(x + ox, y + oy) != 0;
-				}
-			}
-			if (!near) {
-				continue;
-			}
-			const float hcorner[4] = { ts.hc(x, y), ts.hc(x + 1, y), ts.hc(x, y + 1), ts.hc(x + 1, y + 1) };
-			const Color ccorner[4] = { ts.corner_color(x, y), ts.corner_color(x + 1, y), ts.corner_color(x, y + 1), ts.corner_color(x + 1, y + 1) };
-			const Vector3 ncorner[4] = { ts.corner_normal(x, y), ts.corner_normal(x + 1, y), ts.corner_normal(x, y + 1), ts.corner_normal(x + 1, y + 1) };
-			const int base = static_cast<int>(verts.size());
-			for (int j = 0; j < N; ++j) {
-				for (int i = 0; i < N; ++i) {
-					const float u = static_cast<float>(i) / ROAD_SUB, v = static_cast<float>(j) / ROAD_SUB;
-					float wt[4];
-					TerrainSampler::weights(u, v, wt);
-					const float px = (x + u) * dp::CELL, py = (y + v) * dp::CELL;
-					const float hgt = wt[0] * hcorner[0] + wt[1] * hcorner[1] + wt[2] * hcorner[2] + wt[3] * hcorner[3];
-					Color c = ccorner[0] * wt[0] + ccorner[1] * wt[1] + ccorner[2] * wt[2] + ccorner[3] * wt[3];
-					const Vector3 nn = (ncorner[0] * wt[0] + ncorner[1] * wt[1] + ncorner[2] * wt[2] + ncorner[3] * wt[3]).normalized();
-					float d[3];
-					dist(px, py, x, y, d);
-					const uint32_t gh = static_cast<uint32_t>((y * ROAD_SUB + j) * 4099 + (x * ROAD_SUB + i)) * 2654435761u + static_cast<uint32_t>(game_.seed);
-					const float hs = std::clamp(0.9f + hgt * 0.025f, 0.75f, 1.12f);
-					// Gravel: speckled, soft wide edge. Asphalt: darker, crisper edge, slight wear.
-					const float wp = 1.0f - smooth(0.55f, 1.75f, d[1]);
-					const float wr = 1.0f - smooth(0.95f, 1.75f, d[2]);
-					if (wp > 0.0f) {
-						const float j1 = 0.82f + 0.34f * hash01(gh);
-						const Color g(K_ROAD_PATH.r * j1 * hs, K_ROAD_PATH.g * j1 * hs, K_ROAD_PATH.b * j1 * hs, 1.0f);
-						c = mixc(c, g, wp * (0.88f + 0.12f * hash01(gh + 7u)));
-					}
-					if (wr > 0.0f) {
-						const float j2 = 0.94f + 0.1f * hash01(gh + 3u);
-						const Color a(K_ROAD_PAVED.r * j2 * hs, K_ROAD_PAVED.g * j2 * hs, K_ROAD_PAVED.b * j2 * hs, 1.0f);
-						c = mixc(c, a, wr);
-					}
-					verts.push_back(Vector3(px, hgt + ROAD_LIFT, py));
-					normals.push_back(nn);
-					colors.push_back(Color(c.r, c.g, c.b, 1.0f));
-				}
-			}
-			for (int j = 0; j < ROAD_SUB; ++j) {
-				for (int i = 0; i < ROAD_SUB; ++i) {
-					const int a = base + j * N + i, b = a + 1, c = a + N, d = c + 1;
-					idx.push_back(a);
-					idx.push_back(b);
-					idx.push_back(d);
-					idx.push_back(a);
-					idx.push_back(d);
-					idx.push_back(c);
-				}
-			}
-			// Faded centre dash on straight asphalt runs (every other cell).
-			if (road(x, y) != dp::ROAD_ROAD) {
-				continue;
-			}
-			// Straight one-cell-wide run: exactly two road neighbours, on opposite sides.
-			static const int PAIR[4][2] = { { 0, 1 }, { 2, 3 }, { 4, 7 }, { 5, 6 } };
-			int dir = -1, links = 0;
-			for (int dd = 0; dd < 8; ++dd) {
-				links += road(x + DX[dd], y + DY[dd]) ? 1 : 0;
-			}
-			for (int pp = 0; pp < 4 && links == 2; ++pp) {
-				if (road(x + DX[PAIR[pp][0]], y + DY[PAIR[pp][0]]) >= dp::ROAD_ROAD && road(x + DX[PAIR[pp][1]], y + DY[PAIR[pp][1]]) >= dp::ROAD_ROAD) {
-					dir = PAIR[pp][0];
-				}
-			}
-			const int along = (dir == 2) ? y : x;
-			if (dir < 0 || (along & 1)) {
-				continue;
-			}
-			const float dxn = static_cast<float>(DX[dir]), dyn = static_cast<float>(DY[dir]);
-			const float dl = std::sqrt(dxn * dxn + dyn * dyn);
-			const float ux = dxn / dl, uy = dyn / dl;
-			const float half = dir >= 4 ? 0.7f : 0.5f, hw = 0.065f;
-			const uint32_t dh = static_cast<uint32_t>(y * w + x) * 2246822519u;
-			const Color dc = mixc(K_ROAD_PAVED, K_ROAD_DASH, 0.45f + 0.35f * hash01(dh));
-			const float ccx = (x + 0.5f) * dp::CELL, ccy = (y + 0.5f) * dp::CELL;
-			const int db = static_cast<int>(verts.size());
-			for (int s2 = 0; s2 <= 4; ++s2) {
-				const float a = -half + 2.0f * half * s2 / 4.0f;
-				for (int sd = -1; sd <= 1; sd += 2) {
-					const float px = ccx + ux * a - uy * hw * sd, py = ccy + uy * a + ux * hw * sd;
-					verts.push_back(Vector3(px, ts.height(px, py) + ROAD_LIFT + 0.03f, py));
-					normals.push_back(Vector3(0, 1, 0));
-					colors.push_back(dc);
-				}
-			}
-			for (int s2 = 0; s2 < 4; ++s2) {
-				const int a = db + s2 * 2;
-				idx.push_back(a);
-				idx.push_back(a + 3);
-				idx.push_back(a + 1);
-				idx.push_back(a);
-				idx.push_back(a + 2);
-				idx.push_back(a + 3);
-			}
-		}
-	}
-	MeshInstance3D *&mi = road_chunks_[static_cast<size_t>(cy * ((w + ROAD_CHUNK - 1) / ROAD_CHUNK) + cx)];
-	if (verts.is_empty()) {
-		if (mi) {
-			mi->set_visible(false);
-		}
-		return;
-	}
-	Array arrays;
-	arrays.resize(Mesh::ARRAY_MAX);
-	arrays[Mesh::ARRAY_VERTEX] = verts;
-	arrays[Mesh::ARRAY_NORMAL] = normals;
-	arrays[Mesh::ARRAY_COLOR] = colors;
-	arrays[Mesh::ARRAY_INDEX] = idx;
-	Ref<ArrayMesh> mesh;
-	mesh.instantiate();
-	mesh->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES, arrays);
-	if (m_road_.is_null()) { // terrain material, both faces
-		m_road_ = m_vcol_->duplicate();
-		m_road_->set_cull_mode(BaseMaterial3D::CULL_DISABLED);
-	}
-	mesh->surface_set_material(0, m_road_);
-	if (!mi) {
-		mi = memnew(MeshInstance3D);
-		mi->set_name("Roads");
-		mi->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
-		content_->add_child(mi);
-	}
-	mi->set_mesh(mesh);
-	mi->set_visible(true);
+	look_.set_roads(game_);
 }
 
 // ---- Garage / heavy hangar
@@ -6805,7 +6530,7 @@ void DPWorld::update_vehicle_visuals(float real_dt) {
 						for (int i = 0; i < 3 && vv->dust_acc >= 1.0f; ++i) {
 							vv->dust_acc -= 1.0f;
 							const float sd = hash01(static_cast<uint32_t>(vv->dist * 97.0f) + static_cast<uint32_t>(i) * 7u) < 0.5f ? -1.0f : 1.0f;
-							const Vector3 at = th.xform(Vector3(sd * wx, 0.35f, VEH_REAR[k] + 0.3f));
+							const Vector3 at = th.xform(Vector3(sd * wx, 0.6f, VEH_REAR[k] + 0.3f));
 							const Vector3 side = th.basis.get_column(0).normalized() * sd;
 							const float sz = (0.9f + 0.07f * veh.speed) * (k == 3 ? 1.4f : 1.0f);
 							fx_.dust_trail(at, -fwd3 * (veh.speed * 0.3f) + Vector3(0, 0.8f, 0) + side * 0.6f, sz, 0.3f + 0.25f * std::min(1.0f, veh.speed / 10.0f));
@@ -6814,15 +6539,24 @@ void DPWorld::update_vehicle_visuals(float real_dt) {
 					} else {
 						vv->dust_acc = 0.0f;
 					}
-					// Prints: one segment per side every 1.6 m, laid over the stretch just driven.
+					// Prints: one segment per side every 2.4 m (a little overlap), laid over the stretch just
+					// driven; the grass along them is pressed flat (DPLook trample map, springs back).
 					vv->mark_d += veh.speed * sim_dt;
-					if (vv->mark_d >= 1.6f) {
-						vv->mark_d = std::fmod(vv->mark_d, 1.6f);
-						const float strength = sand ? 1.0f : (road == 1 ? 0.45f : 0.75f);
+					if (vv->mark_d >= MARK_STEP) {
+						vv->mark_d = std::fmod(vv->mark_d, MARK_STEP);
+						const bool grass = ter == dp::Terrain::Grass || ter == dp::Terrain::Forest;
+						const float strength = sand ? 1.0f : (road == 1 ? 0.6f : (grass ? 0.85f : 0.9f));
 						const float width = k == 3 ? TRACK_W : ws.w * (k == 2 ? 1.1f : 1.0f);
 						for (int sd = -1; sd <= 1; sd += 2) {
-							const Vector3 at = th.xform(Vector3(sd * wx, 0.0f, VEH_REAR[k] + 0.8f));
-							fx_.track_mark(at, fwd3, width, 1.9f, k == 3 ? DPFx::MARK_TRACK : DPFx::MARK_TYRE, strength);
+							const Vector3 at = th.xform(Vector3(sd * wx, 0.0f, VEH_REAR[k] + 0.5f * MARK_STEP));
+							fx_.track_mark(at, fwd3, width, MARK_STEP + 0.4f, k == 3 ? DPFx::MARK_TRACK : DPFx::MARK_TYRE, strength);
+							if (road == 0) {
+								const float tr = 0.5f * width + 0.25f;
+								for (int q = -1; q <= 1; ++q) {
+									const Vector3 c = at + fwd3 * (0.8f * static_cast<float>(q));
+									look_.trample(c.x, c.z, tr, k >= 2 ? 1.0f : 0.8f);
+								}
+							}
 						}
 					}
 				}
@@ -7366,27 +7100,38 @@ void build_slider(MeshBuilder &mb) {
 	abox(mb, Vector3(-0.2f, -1.35f, 0.22f), Vector3(0.2f, -0.9f, 0.42f), K_OLIVE_DK); // pack
 }
 
-// Rotor blur disc: soft radial alpha, faint blade ghosts and motion arcs that turn slowly
-// (`spin`, a slow visual phase, so it never strobes at any frame rate), darker tip ring.
+// Rotor blur disc: a faint lit grey circle (the blade tops catch the sky and sun, so it reads over
+// the dark airframe and ground when looking down), blade smears trailing each blade ghost, fine
+// concentric arcs and a darker tip ring. `spin` is a slow visual phase, so it never strobes at any
+// frame rate. Seen edge-on the disc thickens a little (more blade overlap along the view).
+// Drawn after the dust and smoke (render priority above the fx puffs): the wash under a hovering
+// helicopter must not paint over its rotor.
 const char *ROTOR_SHADER = R"(
 shader_type spatial;
-render_mode unshaded, blend_mix, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
+render_mode blend_mix, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
 uniform float spin = 0.0;
 uniform float blades = 4.0;
 uniform float strength = 1.0;
 uniform float hub = 0.12;
-uniform vec4 tint : source_color = vec4(0.09, 0.1, 0.09, 1.0);
+uniform vec4 tint : source_color = vec4(0.4, 0.41, 0.39, 1.0);
 void fragment() {
 	vec2 p = UV * 2.0 - 1.0;
 	float r = length(p);
 	float a = atan(p.y, p.x + 1e-6);
-	float ghost = pow(0.5 + 0.5 * cos(blades * (a - spin)), 10.0);
-	float arcs = 0.5 + 0.5 * sin(r * 38.0 + a * 0.0);
-	float body = smoothstep(hub, hub + 0.08, r) * (1.0 - smoothstep(0.94, 1.0, r));
-	float tip = smoothstep(0.84, 0.95, r) * (1.0 - smoothstep(0.95, 1.0, r));
-	float alpha = strength * (body * (0.17 + 0.2 * ghost + 0.05 * arcs) + tip * 0.3);
-	ALBEDO = tint.rgb * (1.0 + 0.6 * tip);
-	ALPHA = clamp(alpha, 0.0, 1.0);
+	float ph = fract(blades * (a - spin) / 6.2832);
+	// Smear behind each blade: a short soft rise at the blade, a long fade behind it (continuous
+	// across the wrap, so no hard radial lines).
+	float smear = exp(-ph * 5.0) * smoothstep(0.0, 0.05, ph) + 0.6 * exp(-(1.0 - ph) * 25.0);
+	float arcs = 0.5 + 0.5 * sin(r * 46.0);
+	float body = smoothstep(hub, hub + 0.08, r) * (1.0 - smoothstep(0.93, 1.0, r));
+	float tip = smoothstep(0.84, 0.93, r) * (1.0 - smoothstep(0.95, 1.0, r));
+	float facing = abs(dot(NORMAL, VIEW));
+	float alpha = strength * (body * (0.12 + 0.3 * smear + 0.02 * arcs) + tip * 0.3);
+	alpha *= mix(1.5, 1.0, facing);
+	ALBEDO = tint.rgb * (0.75 + 0.45 * smear) * (1.0 - 0.75 * tip);
+	ROUGHNESS = 0.5;
+	SPECULAR = 0.45;
+	ALPHA = clamp(alpha, 0.0, 0.85);
 }
 )";
 
@@ -7418,6 +7163,8 @@ void DPWorld::make_heli(HeliVis &h, const char *name) {
 		heli_slider_mesh_ = slider.build(m_model_);
 		rotor_shader_.instantiate();
 		rotor_shader_->set_code(ROTOR_SHADER);
+		sn_spin_ = StringName("spin");
+		sn_strength_ = StringName("strength");
 		m_rope_ = make_mat(hex(0x2B2A24), 0.9f);
 	}
 	h = HeliVis();
@@ -7441,7 +7188,7 @@ void DPWorld::make_heli(HeliVis &h, const char *name) {
 		mat->set_shader(rotor_shader_);
 		mat->set_shader_parameter("blades", blades);
 		mat->set_shader_parameter("hub", hub);
-		mat->set_render_priority(4);
+		mat->set_render_priority(7); // after the fx dust (5) and sparks (6)
 		Ref<PlaneMesh> pm;
 		pm.instantiate();
 		pm->set_size(Vector2(2.0f * r, 2.0f * r));
@@ -7453,6 +7200,8 @@ void DPWorld::make_heli(HeliVis &h, const char *name) {
 	};
 	h.disc = add_mesh(h.root, make_disc(h.disc_mat, HELI_ROTOR_R, 4.0f, 0.1f, false), Vector3(0, HELI_ROTOR_Y - 0.02f, 0));
 	h.disc->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+	// A flat plane has a zero-height box: give it some depth so culling never drops it at a tilt.
+	h.disc->set_custom_aabb(AABB(Vector3(-HELI_ROTOR_R, -0.5f, -HELI_ROTOR_R), Vector3(2.0f * HELI_ROTOR_R, 1.0f, 2.0f * HELI_ROTOR_R)));
 	h.tail_rotor = memnew(Node3D);
 	h.tail_rotor->set_position(HELI_TAIL_ROTOR);
 	h.root->add_child(h.tail_rotor);
@@ -7541,12 +7290,12 @@ bool DPWorld::update_heli(HeliVis &h, const dp::SupplyFlight &f, int wash_slot, 
 		h.tail_rotor->set_rotation(Vector3(h.tail_spin, 0, 0));
 	}
 	const float strength = blades ? std::clamp((h.rpm - 0.15f) / 0.4f, 0.0f, 1.0f) * 0.6f : 1.0f;
-	h.disc_mat->set_shader_parameter("spin", h.ghost);
-	h.tail_disc_mat->set_shader_parameter("spin", h.ghost * 2.0f);
+	h.disc_mat->set_shader_parameter(sn_spin_, h.ghost);
+	h.tail_disc_mat->set_shader_parameter(sn_spin_, h.ghost * 2.0f);
 	if (std::fabs(strength - h.sent_strength) > 0.01f) {
 		h.sent_strength = strength;
-		h.disc_mat->set_shader_parameter("strength", strength);
-		h.tail_disc_mat->set_shader_parameter("strength", tail_blades ? strength : 1.0f);
+		h.disc_mat->set_shader_parameter(sn_strength_, strength);
+		h.tail_disc_mat->set_shader_parameter(sn_strength_, tail_blades ? strength : 1.0f);
 	}
 	const bool beacon = std::fmod(anim_time_ + beacon_phase, 1.2f) < 0.15f;
 	if (h.beacon->is_visible() != beacon) {

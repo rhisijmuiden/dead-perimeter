@@ -422,6 +422,7 @@ private:
 	MeshInstance3D *heli_crate_ = nullptr;
 	Ref<ArrayMesh> heli_body_mesh_, heli_lights_mesh_, heli_blades_mesh_, heli_tail_mesh_, heli_cabin_mesh_, heli_slider_mesh_;
 	Ref<Shader> rotor_shader_;
+	StringName sn_spin_, sn_strength_; // rotor disc uniforms, set every frame
 	Ref<StandardMaterial3D> m_heli_lights_, m_heli_cabin_, m_rope_;
 	void make_heli(HeliVis &h, const char *name);
 	// Shared per-frame pose, rotors, lights and rotor wash; returns false while hidden.
@@ -614,15 +615,10 @@ private:
 	Ref<ArrayMesh> veh_wheel_mesh_, veh_track_mesh_, veh_crew_mesh_;
 	Ref<CylinderMesh> veh_beam_mesh_;
 	Ref<ShaderMaterial> m_track_, m_headbeam_;
-	Ref<StandardMaterial3D> m_road_;
-	// Roads: one vertex-coloured mesh per ROAD_CHUNK x ROAD_CHUNK cells, rebuilt where the road grid changed.
-	static constexpr int ROAD_CHUNK = 32;
-	std::vector<MeshInstance3D *> road_chunks_;
-	std::vector<uint8_t> roads_prev_;
+	// Roads: the terrain shader paints them from DPLook's road field (set_roads) when the grid changes.
 	uint32_t seen_roads_ = 0xFFFFFFFFu;
 	void build_vehicles();
 	void rebuild_roads();
-	void build_road_chunk(int cx, int cy);
 	void update_vehicle_visuals(float real_dt);
 	void make_vehicle_bay_visual(StructVisual &v, Node3D *root, const dp::Structure &s);
 	void update_vehicle_bay_visual(StructVisual &v, const dp::Structure &s, int index, float real_dt);

@@ -59,6 +59,15 @@ public:
 	// Rotor downwash on grass and bushes (phase 4): slot 0/1 (one per helicopter), ground point,
 	// radius (m), strength 0..1 (0 switches it off). Sends the uniform only when it changes.
 	void set_wash(int slot, const Vector3 &pos, float radius, float strength);
+	// Player roads and paths changed: rebuilds the road distance field the terrain shader paints
+	// asphalt / packed sand from (and grass folds away on), and the tree batches (no trees on or
+	// overhanging a laid road).
+	void set_roads(const dp::Game &g);
+	// Grass pressed flat by a wheel or track at world (x, z), radius r (m), amount 0..1; springs
+	// back over about a minute (update_trample).
+	void trample(float x, float z, float r, float amount);
+	// Per frame, game time: lets trampled grass recover and uploads the trample map (at most 4 Hz).
+	void update_trample(float dt);
 	// Stats for debug_render_stats.
 	int grass_instances() const { return grass_instances_; }
 	int tree_instances() const { return tree_instances_; }
@@ -80,6 +89,7 @@ private:
 
 	void build_grass(const dp::Game &g);
 	void fill_splat(const dp::Game &g, bool worn_only);
+	bool fill_roads(const dp::Game &g); // true if any player road is laid
 	// Box: chunk (cx, cy), or with sub >= 0 its grass quarter `sub` (GRASS_SUB x GRASS_SUB grid).
 	MultiMeshInstance3D *make_batch(Node3D *parent, const Ref<Mesh> &mesh, const PackedFloat32Array &buf, int count,
 			bool colors, int cx, int cy, bool shadow_only, bool cast_shadow, MultiMeshInstance3D *reuse, int sub = -1);
@@ -95,6 +105,20 @@ private:
 	Ref<Image> splat_img_;
 	PackedByteArray splat_bytes_;
 	Ref<ImageTexture> splat_tex_, height_tex_, noise_tex_, leaf_tex_;
+	// Player roads (set_roads): ROAD_RES texels per cell side, texel i at world i * CELL / ROAD_RES.
+	// r path / g paved: 1 - distance to the laid centre lines / ROAD_REACH (m); a: centre dash code.
+	static constexpr int ROAD_RES = 4;
+	Ref<Image> road_img_;
+	PackedByteArray road_bytes_;
+	Ref<ImageTexture> road_tex_;
+	bool had_roads_ = false;
+	// Trampled grass (1 texel per metre, 255 = flat), decays over ~a minute.
+	std::vector<uint8_t> trample_;
+	int trample_w_ = 0, trample_live_ = 0;
+	float trample_acc_ = 0.0f, trample_up_ = 0.0f;
+	bool trample_dirty_ = false;
+	Ref<Image> trample_img_;
+	Ref<ImageTexture> trample_tex_;
 	Ref<ShaderMaterial> m_terrain_, m_water_, m_grass_, m_bush_, m_rock_, m_tree_, m_tree_lod_mat_, m_grime_;
 	Ref<ArrayMesh> grass_mesh_, bush_mesh_, rock_mesh_, tree_mesh_[TREE_VARIANTS], tree_proxy_[2], tree_lod_[2];
 	FogVolume *fog_ = nullptr;
@@ -104,6 +128,7 @@ private:
 	float sent_contrast_ = -1.0f, sent_saturation_ = -1.0f;
 	float sent_shadow_ = -1.0f; // sun shadow max distance last set (follows the zoom)
 	Color sent_wash_[2]; // rotor downwash last sent per slot
+	StringName sn_wash_[2]; // "wash0" / "wash1" (set_wash runs every frame while a helicopter is up)
 	std::vector<uint8_t> worn_src_; // worn-ground source per cell at the last refresh (0 / 230 house / 255 structure)
 	int worn_rect_cells_ = 0; // cells rewritten by the last refresh (stats)
 	int vol_fog_on_ = -1;

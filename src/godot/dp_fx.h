@@ -70,8 +70,9 @@ public:
 	// Exhaust puff (grey-black diesel smoke, `strength` 0..1 = idle .. full throttle).
 	void exhaust(const Vector3 &pos, const Vector3 &vel, float strength);
 	// One tyre / track print segment on the ground: centred at pos, along the unit XZ direction `dir`,
-	// `width` x `length` metres, darkening by `strength` 0..1; fades over minutes (life by quality,
-	// none on Low). Ring of TRACK_MARKS, oldest overwritten.
+	// `width` x `length` metres, darkening by `strength` 0..1; fades over up to 80 s (life by quality,
+	// none on Low; shortened while many are laid, so a print has faded before the ring of
+	// TRACK_MARKS reuses it).
 	void track_mark(const Vector3 &pos, const Vector3 &dir, float width, float length, int kind, float strength);
 	// Rotor downwash: dust pushed out along the ground from `center` (ground point), reaching about
 	// `radius`, for one frame of `dt` seconds at `strength` 0..1. `hard` = concrete pad (grey, less).
@@ -175,6 +176,8 @@ private:
 	static constexpr int RING_COUNT = 8;
 	std::array<Ring *, RING_COUNT> rings() { return { &puffs_, &sparks_, &chunks_, &casings_, &decals_, &fire_puffs_, &fire_sparks_, &marks_ }; }
 	float wash_acc_ = 0.0f; // fractional rotor-wash puffs carried between frames
+	float mark_rate_ = 0.0f; // track prints laid per game second (smoothed)
+	int marks_frame_ = 0; // track prints laid since the last update()
 	std::vector<FireSlot> fires_;
 	std::vector<LightSrc> light_srcs_;
 	std::vector<OmniLight3D *> lights_;
