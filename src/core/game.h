@@ -128,6 +128,7 @@ constexpr float POINTS_DAWN_PER_NIGHT = 5.0f;
 constexpr float POINTS_NO_BREACH = 5.0f; // extra at dawn when no wall cell was breached that night
 constexpr float POINTS_PER_KILL = 0.2f;
 constexpr float UNLIMITED_POINTS = 99999.0f; // test option: RP and CP are topped up to this every substep
+constexpr int UNLIMITED_MATERIALS = 99999; // same test option: materials topped up, storage cap ignored
 constexpr int RESEARCH_QUEUE_MAX = 8;
 constexpr int RESEARCH_ID_MAX_LEN = 32; // longer ids are ignored (hostile input)
 constexpr int SKILL_EXPERT = 2; // 0 Novice, 1 Specialist, 2 Expert
@@ -1062,8 +1063,9 @@ public:
 	// VIS_REBUILD_S. A walker is seen when its grid cell is lit (always with fog off).
 	void set_fog_of_war(bool on);
 	bool fog_of_war() const { return fog_; }
-	// Test option (New-game screen): RP and CP never run out. On tops both up to UNLIMITED_POINTS
-	// now and every substep; off leaves the balance as it is (new_game resets it).
+	// Test option (New-game screen): RP, CP and materials never run out. On tops RP and CP up to
+	// UNLIMITED_POINTS and materials to UNLIMITED_MATERIALS (storage cap ignored) now and every
+	// substep; off leaves the balance as it is (new_game resets it; the next cap clamp trims materials).
 	void set_unlimited_points(bool on);
 	bool unlimited_points() const { return unlimited_points_; }
 	bool walker_seen(size_t i) const {

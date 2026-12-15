@@ -904,21 +904,25 @@ TEST_CASE("upgrade: section preview is breadth first from the cell, capped, and 
 	CHECK(g.preview_upgrade_section({ cp.x - 12, cp.y - 40 }, 2).cells.size() == static_cast<size_t>(UPGRADE_SECTION_MAX));
 }
 
-TEST_CASE("research: unlimited points test option keeps RP and CP topped up") {
+TEST_CASE("research: unlimited points test option keeps RP, CP and materials topped up") {
 	Game g;
 	g.new_game(42);
 	CHECK_FALSE(g.unlimited_points());
 	g.set_unlimited_points(true);
 	CHECK(g.rp == doctest::Approx(UNLIMITED_POINTS));
 	CHECK(g.cp == doctest::Approx(UNLIMITED_POINTS));
+	CHECK(g.materials == UNLIMITED_MATERIALS);
 	research_tent(g);
 	CHECK(g.queue_research("wall_t3"));
 	run(g, 1.0f);
 	CHECK_FALSE(g.active_research().empty());
 	CHECK(g.rp == doctest::Approx(UNLIMITED_POINTS)); // paid, then topped up again
 	g.cp = 5.0f; // a spend between substeps is refilled on the next one
+	g.materials = 3;
 	run(g, 0.1f);
 	CHECK(g.cp == doctest::Approx(UNLIMITED_POINTS));
+	CHECK(g.materials == UNLIMITED_MATERIALS); // above the storage cap while on
+	CHECK(g.materials > g.materials_cap());
 	g.set_unlimited_points(false);
 	g.cp = 5.0f;
 	run(g, 0.1f);
