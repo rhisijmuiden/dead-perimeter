@@ -970,14 +970,21 @@ void fragment() {
 )";
 
 const char *WALKER_END = R"(
-	// Night: dark silhouettes with only a faint cold edge (fresnel), no body glow; searchlights,
-	// lamps and fire light them properly.
+	// Night: moonlight is seen desaturated and a little cool, but the outfits must keep their value
+	// differences (a horde of identical black shapes read as a blob). Pull the colours partly
+	// towards their grey, lift the dark palette, compress only the lightest tops; a cool fill on the
+	// albedo keeps the shadow side varied, a faint fresnel edge separates walkers from the ground.
+	// Searchlights, lamps and fire then light the lifted albedo properly.
 	float fres = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
-	// Light clothes are compressed at night (no pale shirt outshines the scene); blood keeps more
-	// of its red so it reads as dark wet red, not black.
 	float lum = dot(ALBEDO, vec3(0.3, 0.59, 0.11));
-	ALBEDO *= mix(1.0, mix(mix(0.6, 0.85, upright), 0.85, blood) / (1.0 + 2.5 * lum), night);
-	EMISSION = night_tint * night * (0.006 + 0.05 * fres) * (1.0 - 0.6 * upright);
+	vec3 moon = mix(ALBEDO, vec3(lum) * vec3(0.93, 0.98, 1.06), mix(0.4, 0.25, upright) * (1.0 - 0.6 * blood));
+#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
+	moon *= 0.8 / (1.0 + 1.5 * lum);
+#else
+	moon *= mix(1.35, 1.15, upright) / (1.0 + 1.5 * lum);
+#endif
+	ALBEDO = mix(ALBEDO, moon, night);
+	EMISSION = night * (night_tint * 0.04 * fres * (1.0 - 0.6 * upright) + ALBEDO * night_tint * 0.14);
 }
 )";
 
@@ -1052,8 +1059,14 @@ void fragment() {
 
 const char *BODY_END = R"(
 	float lum = dot(ALBEDO, vec3(0.3, 0.59, 0.11));
-	ALBEDO *= (0.85 - 0.35 * v_sink) * mix(1.0, mix(0.6, 0.85, blood) / (1.0 + 2.5 * lum), night);
-	EMISSION = night_tint * night * (0.004 + 0.03 * pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0));
+	vec3 moon = mix(ALBEDO, vec3(lum) * vec3(0.93, 0.98, 1.06), 0.4 * (1.0 - 0.6 * blood));
+#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
+	moon *= 0.8 / (1.0 + 1.5 * lum);
+#else
+	moon *= 1.25 / (1.0 + 1.5 * lum);
+#endif
+	ALBEDO = mix(ALBEDO, moon, night) * (0.85 - 0.35 * v_sink);
+	EMISSION = night * (night_tint * 0.025 * pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0) + ALBEDO * night_tint * 0.12);
 }
 )";
 
