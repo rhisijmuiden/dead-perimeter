@@ -1,6 +1,7 @@
 // DPWorld rendering: terrain, trees, houses, walls, structures, zombies, tracers, lighting.
 // Primitive meshes + StandardMaterial3D only (no external assets).
 #include "dp_world.h"
+#include "dp_mesh.h"
 #include "dp_people.h"
 
 #include <godot_cpp/classes/array_mesh.hpp>
@@ -309,88 +310,6 @@ Ref<ShaderMaterial> shader_mat(const String &code) {
 	return m;
 }
 
-// Builds triangles for a hexahedron from 8 corners (bottom 4 then top 4, both in the same order
-// around the side), flat shaded, outward normals, clockwise front faces (Godot convention).
-struct MeshBuilder {
-	PackedVector3Array v, n;
-	PackedColorArray c;
-	PackedVector2Array uv;
-	void tri(const Vector3 &a, const Vector3 &b, const Vector3 &d, const Vector3 &centre, const Color &col, const Vector2 &u) {
-		Vector3 nn = (b - a).cross(d - a).normalized();
-		const Vector3 mid = (a + b + d) / 3.0f;
-		Vector3 p0 = a, p1 = b, p2 = d;
-		if (nn.dot(mid - centre) > 0.0f) {
-			std::swap(p1, p2); // cross product pointed outward: flip so the front face is clockwise
-		} else {
-			nn = -nn;
-		}
-		const Vector3 ps[3] = { p0, p1, p2 };
-		for (const Vector3 &p : ps) {
-			v.push_back(p);
-			n.push_back(nn);
-			c.push_back(col);
-			uv.push_back(u);
-		}
-	}
-	void quad(const Vector3 &a, const Vector3 &b, const Vector3 &cc, const Vector3 &d, const Vector3 &centre, const Color &col, const Vector2 &u) {
-		tri(a, b, cc, centre, col, u);
-		tri(a, cc, d, centre, col, u);
-	}
-	// k: corners; skip_bottom drops the bottom face (hidden ones save 2 tris each).
-	void hex(const Vector3 k[8], const Color &col, const Vector2 &u, bool skip_bottom = true) {
-		Vector3 centre;
-		for (int i = 0; i < 8; ++i) {
-			centre += k[i];
-		}
-		centre /= 8.0f;
-		for (int i = 0; i < 4; ++i) {
-			const int j = (i + 1) % 4;
-			quad(k[i], k[j], k[j + 4], k[i + 4], centre, col, u);
-		}
-		quad(k[4], k[5], k[6], k[7], centre, col, u);
-		if (!skip_bottom) {
-			quad(k[0], k[1], k[2], k[3], centre, col, u);
-		}
-	}
-	// Axis-aligned tapered block: bottom centre b, bottom/top half sizes (x, z), height h, top shifted by shear.
-	void block(const Vector3 &b, const Vector2 &lo, const Vector2 &hi, float h, const Vector3 &shear, const Color &col, const Vector2 &u, bool skip_bottom = true) {
-		const Vector3 t = b + Vector3(0, h, 0) + shear;
-		const Vector3 k[8] = {
-			b + Vector3(-lo.x, 0, -lo.y), b + Vector3(lo.x, 0, -lo.y), b + Vector3(lo.x, 0, lo.y), b + Vector3(-lo.x, 0, lo.y),
-			t + Vector3(-hi.x, 0, -hi.y), t + Vector3(hi.x, 0, -hi.y), t + Vector3(hi.x, 0, hi.y), t + Vector3(-hi.x, 0, hi.y)
-		};
-		hex(k, col, u, skip_bottom);
-	}
-	// Square-section limb from a to b (thickness r at a, r2 at b).
-	void limb(const Vector3 &a, const Vector3 &b, float r, float r2, const Color &col, const Vector2 &u) {
-		const Vector3 d = (b - a).normalized();
-		Vector3 side = d.cross(Vector3(0, 1, 0));
-		if (side.length_squared() < 1e-4f) {
-			side = Vector3(1, 0, 0);
-		}
-		side = side.normalized();
-		const Vector3 up = side.cross(d).normalized();
-		const Vector3 k[8] = {
-			a + (-side - up) * r, a + (side - up) * r, a + (side + up) * r, a + (-side + up) * r,
-			b + (-side - up) * r2, b + (side - up) * r2, b + (side + up) * r2, b + (-side + up) * r2
-		};
-		hex(k, col, u, false);
-	}
-	Ref<ArrayMesh> build(const Ref<Material> &mat) const {
-		Array arrays;
-		arrays.resize(Mesh::ARRAY_MAX);
-		arrays[Mesh::ARRAY_VERTEX] = v;
-		arrays[Mesh::ARRAY_NORMAL] = n;
-		arrays[Mesh::ARRAY_COLOR] = c;
-		arrays[Mesh::ARRAY_TEX_UV] = uv;
-		Ref<ArrayMesh> m;
-		m.instantiate();
-		m->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES, arrays);
-		m->surface_set_material(0, mat);
-		return m;
-	}
-};
-
 // Muzzle flash: two crossed streak quads along -Z plus one star quad facing forward.
 // COLOR.r = 1 marks the star (the shader draws the shape). Origin at the muzzle.
 Ref<ArrayMesh> make_flash_mesh(const Ref<Material> &mat) {
@@ -664,10 +583,11 @@ void DPWorld::build_static_world() {
 	Ref<Material> vcol = m_vcol_;
 
 	if (wall_meshes_[1].node.is_null()) {
-		walls::build(wall_meshes_, scaffold_meshes_);
+		walls::build(wall_meshes_, scaffold_meshes_, scaffold_shadow_meshes_, look_.noise_texture());
+		walls::set_detail(wall_meshes_, look_.quality());
 	}
-	// Visible wall meshes cast no shadow; low-poly inset proxies do (walls::TierMeshes). The
-	// upgrade scaffolds (pipes, tape, netting) cast none at all.
+	// Visible wall meshes cast no shadow; low-poly inset proxies do (walls::TierMeshes), the
+	// upgrade scaffolds too (standards, platforms, netting).
 	auto init_shadow = [&](MMBatch &b, const Ref<ArrayMesh> &m) {
 		b = MMBatch();
 		if (m.is_valid()) {
@@ -682,9 +602,19 @@ void DPWorld::build_static_world() {
 		}
 		wall_node_[t].init(content_, wall_meshes_[t].node, true, false, 0, false, true);
 		init_shadow(wall_node_sh_[t], wall_meshes_[t].shadow_node);
+		for (int var = 0; var < walls::CAP_VARIANTS; ++var) {
+			for (int side = 0; side < 2; ++side) {
+				MMBatch &cb = wall_cap_[t][var][side];
+				cb = MMBatch();
+				if (wall_meshes_[t].cap[var][side].is_valid()) {
+					cb.init(content_, wall_meshes_[t].cap[var][side], true, false, 0, false, true);
+				}
+			}
+		}
 	}
 	for (int i = 0; i < SCAFFOLD_SIZES; ++i) {
 		scaffold_[i].init(content_, scaffold_meshes_[i], true, false, 0, false, true);
+		init_shadow(scaffold_sh_[i], scaffold_shadow_meshes_[i]);
 	}
 	seen_upgrades_ = ~0ull;
 	Ref<BoxMesh> chunk = box(Vector3(0.7f, 0.25f, 0.5f), vcol);
@@ -933,10 +863,15 @@ void DPWorld::rebuild_walls() {
 		float c[4];
 	};
 	static thread_local std::vector<Inst> segs[WALL_TIER_COUNT + 1][2], nodes[WALL_TIER_COUNT + 1];
+	static thread_local std::vector<Inst> caps[WALL_TIER_COUNT + 1][walls::CAP_VARIANTS][2];
 	for (int t = 0; t <= WALL_TIER_COUNT; ++t) {
 		segs[t][0].clear();
 		segs[t][1].clear();
 		nodes[t].clear();
+		for (auto &cv : caps[t]) {
+			cv[0].clear();
+			cv[1].clear();
+		}
 	}
 	auto is_wallish = [&](int x, int y) {
 		const dp::Structure *s = game_.structure_at({ x, y });
@@ -1069,6 +1004,36 @@ void DPWorld::rebuild_walls() {
 			in.c[2] = bz * d;
 			in.c[3] = walls::encode_mitre(li.k, kn);
 			segs[t][diag ? 1 : 0].push_back(in);
+			// Walkway end cap at this joint (see walls::TierMeshes::cap): a railing where the
+			// walkway stops, a ladder up to a much higher one, a step block under a slightly
+			// higher end. Same tier: the walkways simply continue.
+			const float wh = walkway_height(t);
+			if (wh > 0.0f) {
+				int var = -1;
+				if (!ns || !draws_wall(*ns)) {
+					var = 0; // gate, vehicle gate
+				} else if (clamp_tier(ns->tier) != t) {
+					const float dh = walkway_height(clamp_tier(ns->tier)) - wh;
+					if (walkway_height(clamp_tier(ns->tier)) <= 0.0f || dh < -0.35f) {
+						var = 0;
+					} else if (dh > 1.0f) {
+						var = 1;
+					} else if (dh < 0.0f) {
+						var = 2;
+					}
+				}
+				if (var >= 0 && wall_meshes_[t].cap[var][0].is_valid()) {
+					Inst ci;
+					ci.o = Vector3(c.x + hx, he, c.y + hy);
+					ci.yaw = li.yaw;
+					ci.shear = 0.0f;
+					ci.c[0] = 0.0f;
+					ci.c[1] = range.seed;
+					ci.c[2] = 0.0f;
+					ci.c[3] = 0.0f;
+					caps[t][var][li.flipped ? 0 : 1].push_back(ci); // edge at local -Z unless flipped
+				}
+			}
 			if (!have_node_yaw && !diag) {
 				node_yaw = li.yaw;
 				have_node_yaw = true;
@@ -1077,6 +1042,28 @@ void DPWorld::rebuild_walls() {
 		if (!have_node_yaw) {
 			bool f = false;
 			node_yaw = inward_yaw(dp::PI * 0.25f, cpx - c.x, cpy - c.y, f);
+		}
+		// Dead end: close the walkway at the cell centre (own walkway towards the only link).
+		int only_link = -1;
+		for (int k = 0; k < 8; ++k) {
+			if (mask & (1 << k)) {
+				only_link = only_link == -1 ? k : -2;
+			}
+		}
+		if (walkway_height(t) > 0.0f && only_link >= 0) {
+			const int k = only_link;
+			const LinkInfo &li = info_cache[si][static_cast<size_t>(k)];
+			if (wall_meshes_[t].cap[0][0].is_valid()) {
+				Inst ci;
+				ci.o = Vector3(c.x, hc, c.y);
+				ci.yaw = li.yaw;
+				ci.shear = 0.0f;
+				ci.c[0] = 0.0f;
+				ci.c[1] = range.seed;
+				ci.c[2] = 0.0f;
+				ci.c[3] = 0.0f;
+				caps[t][0][li.flipped ? 1 : 0].push_back(ci);
+			}
 		}
 		range.count[0] = static_cast<int>(segs[t][0].size()) - range.first[0];
 		range.count[1] = static_cast<int>(segs[t][1].size()) - range.first[1];
@@ -1129,6 +1116,14 @@ void DPWorld::rebuild_walls() {
 		write(wall_seg_[t][0], wall_seg_sh_[t][0], segs[t][0]);
 		write(wall_seg_[t][1], wall_seg_sh_[t][1], segs[t][1]);
 		write(wall_node_[t], wall_node_sh_[t], nodes[t]);
+		for (int var = 0; var < walls::CAP_VARIANTS; ++var) {
+			for (int side = 0; side < 2; ++side) {
+				if (wall_cap_[t][var][side].mm.is_valid()) {
+					MMBatch none;
+					write(wall_cap_[t][var][side], none, caps[t][var][side]);
+				}
+			}
+		}
 	}
 
 	// Rubble: 4 chunks per destroyed cell.
@@ -1238,6 +1233,12 @@ void DPWorld::rebuild_scaffolds() {
 			q[19] = 1.0f;
 		}
 		b.end();
+		MMBatch &sh = scaffold_sh_[i];
+		if (sh.mm.is_valid()) {
+			float *ps = sh.begin(static_cast<int>(per[i].size()));
+			std::copy(p, p + static_cast<int64_t>(per[i].size()) * b.stride(), ps);
+			sh.end();
+		}
 	}
 }
 

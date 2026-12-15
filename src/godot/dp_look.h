@@ -38,6 +38,12 @@ public:
 	void weather(const Ref<Material> &m);
 	Ref<ShaderMaterial> terrain_material() const { return m_terrain_; }
 	Ref<ShaderMaterial> water_material() const { return m_water_; }
+	// Shared 512 px tiling noise (r/g fbm, b/a detail normal), for other procedural materials
+	// (wall surfaces in dp_walls.cpp). Valid after init().
+	Ref<ImageTexture> noise_texture() {
+		init();
+		return noise_tex_;
+	}
 	// Trees changed (cleared for building, later destroyed): rebuild the tree batches.
 	void rebuild_trees(const dp::Game &g);
 	// Structures added/removed: refresh the worn-ground channel (dirt around buildings and walls;
