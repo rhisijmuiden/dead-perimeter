@@ -84,6 +84,9 @@ func _start(seed: int) -> void:
 	# Step 3e: the New-game "Fog of war" toggle (default on).
 	if world.has_method("set_fog_of_war"):
 		world.call("set_fog_of_war", Settings.fog_of_war)
+	# Test option: unlimited Research and Command Points (New-game screen, default off).
+	if world.has_method("set_unlimited_points"):
+		world.call("set_unlimited_points", Settings.unlimited_points)
 	_paused = false
 	_speed = 1.0
 	world.call("set_time_scale", 1.0)

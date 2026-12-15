@@ -1682,8 +1682,12 @@ func _refresh_points(s: Dictionary) -> void:
 	_points.sep.visible = has
 	if not has:
 		return
-	_points.rp.text = Settings.fmt_int(floori(float(s.get("rp", 0.0))))
-	_points.cp.text = Settings.fmt_int(floori(float(s.get("cp", 0.0))))
+	if bool(s.get("unlimited_points", false)):
+		_points.rp.text = "∞"
+		_points.cp.text = "∞"
+	else:
+		_points.rp.text = Settings.fmt_int(floori(float(s.get("rp", 0.0))))
+		_points.cp.text = Settings.fmt_int(floori(float(s.get("cp", 0.0))))
 	_points.rp_u.text = tr("UNIT_RP")
 	_points.cp_u.text = tr("UNIT_CP")
 	# The button holds the cell as a child: size it to the content.

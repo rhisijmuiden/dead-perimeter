@@ -746,6 +746,7 @@ func get_state() -> Dictionary:
 		# Step 3b.
 		"rp": _rp,
 		"cp": _cpts,
+		"unlimited_points": _unlimited_points,
 		"research": _research_state(),
 		"research_queue": PackedStringArray(_queue),
 		"research_waiting_rp": _waiting_rp,
@@ -2476,6 +2477,16 @@ func _reset_3e() -> void:
 
 func set_fog_of_war(enabled: bool) -> void:
 	_fog = enabled
+
+
+var _unlimited_points := false
+
+
+func set_unlimited_points(enabled: bool) -> void:
+	_unlimited_points = enabled
+	if enabled:
+		_rp = 99999.0
+		_cpts = 99999.0
 
 
 func _seen_count() -> int:

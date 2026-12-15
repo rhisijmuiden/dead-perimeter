@@ -202,6 +202,7 @@ public:
 	Dictionary get_ciws_arc_preview(const Vector2i &cell) const;
 	// Step 3e detection
 	void set_fog_of_war(bool enabled);
+	void set_unlimited_points(bool enabled);
 	Array get_contacts() const;
 	Array get_drones() const;
 	bool drone_investigate(const Vector2i &station_cell, double x, double y);
