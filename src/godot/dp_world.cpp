@@ -40,6 +40,7 @@ void DPWorld::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_graphics_quality", "quality"), &DPWorld::set_graphics_quality);
 	ClassDB::bind_method(D_METHOD("get_graphics_quality"), &DPWorld::get_graphics_quality);
 	ClassDB::bind_method(D_METHOD("world_to_cell", "pos"), &DPWorld::world_to_cell);
+	ClassDB::bind_method(D_METHOD("pick_cell", "origin", "dir"), &DPWorld::pick_cell);
 	ClassDB::bind_method(D_METHOD("cell_to_world", "cell"), &DPWorld::cell_to_world);
 	ClassDB::bind_method(D_METHOD("get_map_size"), &DPWorld::get_map_size);
 	ClassDB::bind_method(D_METHOD("get_command_post_cell"), &DPWorld::get_command_post_cell);
@@ -494,6 +495,40 @@ Vector2i DPWorld::world_to_cell(const Vector3 &pos) const {
 		return Vector2i(-1, -1);
 	}
 	return Vector2i(cx, cy);
+}
+
+// Cell under a screen ray, walls included: the ray is marched from about 10 m above the ground down to
+// the ground, and the first wall / gate / wall-mounted cell whose top it passes below wins. Without
+// this, pointing at the top of a 5 m concrete wall picks the ground cell a few cells behind it, so an
+// MG tower could not be put on the wall. Falls back to the ground cell; (-1, -1) off the map.
+Vector2i DPWorld::pick_cell(const Vector3 &origin, const Vector3 &dir) const {
+	if (!started_ || dir.y > -0.0001f) {
+		return Vector2i(-1, -1);
+	}
+	const Vector3 d = dir.normalized();
+	constexpr float ABOVE = 10.0f, STEP = 0.25f;
+	// Start where the ray is ABOVE m over sea-level ground (terrain is near 0), clamped to the origin.
+	float t = std::max(0.0f, (origin.y - ABOVE) / -d.y - 2.0f);
+	for (int i = 0; i < 1200; ++i, t += STEP) {
+		const Vector3 p = origin + d * t;
+		const Vector2i c = world_to_cell(p);
+		const float g = c.x >= 0 ? ground(p.x, p.z) : 0.0f;
+		if (p.y <= g) {
+			return c; // ground hit
+		}
+		if (c.x < 0 || p.y > g + ABOVE) {
+			continue;
+		}
+		const dp::Structure *s = game_.structure_at({ c.x, c.y });
+		if (!s || !(s->kind == dp::Kind::Wall || dp::is_gate(s->kind) || dp::is_wall_mount(*s))) {
+			continue;
+		}
+		const float top = wall_top_height(std::max(1, s->tier)) + (dp::is_wall_mount(*s) ? 1.2f : 0.0f);
+		if (p.y <= g + top) {
+			return c;
+		}
+	}
+	return world_to_cell(origin + d * ((origin.y - 0.0f) / -d.y));
 }
 
 Vector3 DPWorld::cell_to_world(const Vector2i &cell) const {

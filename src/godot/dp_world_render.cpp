@@ -1909,6 +1909,9 @@ void DPWorld::sync_visuals(float real_dt) {
 	// A finished upgrade only changes a wall's tier (same layout): rebuild the wall geometry, nothing else.
 	if (structs_changed || seen_wall_tiers_ != game_.walls_tier_version) {
 		seen_wall_tiers_ = game_.walls_tier_version;
+		if (!structs_changed) {
+			rebuild_structure_visuals(); // wall-mounted MG towers / CIWS rise with the wall under them (diffed by tier)
+		}
 		// Vehicle gate posts follow the tier of the walls beside them.
 		for (size_t i = 0; i < visuals_.size() && i < game_.structures.size(); ++i) {
 			StructVisual &gv = visuals_[i];

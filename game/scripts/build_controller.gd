@@ -593,15 +593,24 @@ func _wall_reason(p: Dictionary, fallback := "ERR_NOT_BUILDABLE") -> String:
 
 # --- Per-frame preview and overlay ---------------------------------------------
 
+## Cell under the mouse. Walls count by their real height (DPWorld.pick_cell), so pointing at the top
+## of a tall wall picks that wall cell and not the ground behind it (MG towers go on walls).
+func _pick_hover(vp: Viewport) -> Vector2i:
+	var mouse := vp.get_mouse_position()
+	var cam := vp.get_camera_3d()
+	if cam != null and world.has_method("pick_cell"):
+		return world.call("pick_cell", cam.project_ray_origin(mouse), cam.project_ray_normal(mouse))
+	var p = rig.ground_point(mouse)
+	return world.call("world_to_cell", p) if p != null else Vector2i(-1, -1)
+
+
 func _process(_delta: float) -> void:
 	if world == null or rig == null:
 		return
 	_hover = Vector2i(-1, -1)
 	var vp := get_viewport()
 	if not hud_blocking and vp.gui_get_hovered_control() == null:
-		var p = rig.ground_point(vp.get_mouse_position())
-		if p != null:
-			_hover = world.call("world_to_cell", p)
+		_hover = _pick_hover(vp)
 	squads = world.call("get_squads") if world.has_method("get_squads") else []
 	if selected_squad >= 0 and squad(selected_squad).is_empty():
 		select_squad(-1)  # the squad is gone (all soldiers lost)

@@ -6,6 +6,7 @@
 #include <climits>
 #include <cmath>
 #include <limits>
+#include <algorithm>
 #include <set>
 #include <string>
 #include <vector>
@@ -705,7 +706,8 @@ TEST_CASE("upgrade loop: connected through gates and wall MGs, 10 % cheaper, ord
 	const int n = 18;
 	wall_ring(g, c0, n);
 	const int walls = 4 * (n - 1);
-	// A gate and a wall-mounted MG break the section but not the loop.
+	// A gate breaks the section but not the loop; a wall-mounted MG is upgraded with the wall (it rises
+	// with it), so it neither breaks the section nor is skipped.
 	const CellPos gate{ c0.x + 5, c0.y };
 	const CellPos mg{ c0.x + n - 1, c0.y + 6 };
 	REQUIRE(g.place("gate", gate, 0));
@@ -713,8 +715,9 @@ TEST_CASE("upgrade loop: connected through gates and wall MGs, 10 % cheaper, ord
 	const CellPos start{ c0.x + 2, c0.y };
 	const WallPreview sec = g.preview_upgrade_section(start, 2);
 	const WallPreview p = g.preview_upgrade_loop(start, 2);
-	CHECK(sec.cells.size() < p.cells.size());
-	CHECK(p.cells.size() == static_cast<size_t>(walls - 2));
+	CHECK(sec.cells.size() == p.cells.size()); // one gate in a ring: the section runs all the way round
+	CHECK(p.cells.size() == static_cast<size_t>(walls - 1));
+	CHECK(std::find(p.cells.begin(), p.cells.end(), mg) != p.cells.end());
 	CHECK(p.valid);
 	CHECK(p.tier == 2);
 	const int sum = static_cast<int>(p.cells.size()) * (WALL_TIER_COST[2] - WALL_TIER_COST[1]);

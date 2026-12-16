@@ -153,6 +153,7 @@ public:
 	// --- Contract API
 	void new_game(int64_t seed);
 	Vector2i world_to_cell(const Vector3 &pos) const;
+	Vector2i pick_cell(const Vector3 &origin, const Vector3 &dir) const;
 	Vector3 cell_to_world(const Vector2i &cell) const;
 	Vector2i get_map_size() const;
 	Vector2i get_command_post_cell() const; // top-left cell of the 2x2 command post
