@@ -2157,3 +2157,24 @@ towers took every hand. Now:
   `survivors_radio_per_day`, `arrivals_left_today`, `survivors_expected_today`, `turned_away_today`, `radio_masts`.
   `get_cell_info` on a mast: `on_air`.
 - Tests that count survivors exactly call `Game::set_survivor_arrivals(false)`.
+
+## Balance pass 3: bigger map (playtest 2026-12-15)
+
+Playtest: the 512 m map was too tight for artillery ranges and roaming hordes. Now:
+
+- **Map 384 × 384 cells (768 m a side)**, `MAP_W`/`MAP_H` in `types.h` (was 256). Everything that
+  sizes from the map (flow field, visibility grid at half resolution = 192 × 192, roads grid, render
+  chunks) follows; UI and tests read `get_map_size()` instead of hard-coding 256.
+- **Second river** on maps of 320+ cells: same axis as the first, on the other side of the centre,
+  so the start area sits between two water lines with bridges as chokepoints. `water_dist` takes
+  the nearer river.
+- **Villages scale with the area** (4 per 256² → 9 on 384²) and are never placed within 28 cells
+  of the centre, so the command post always has room for a first wall ring.
+- Horde balance checked on 8 seeds, 256 vs 384: first kill and wall damage times match (night hordes
+  spawn on a ring around the command post, not at the map edge).
+- Cost: full flow-field rebuild 3.3 → ~6 ms (only when wall HP bands change); mean sim step with 5000
+  walkers unchanged (~1.1 ms).
+- Vehicle fixes found by the new layout (`game_vehicles.cpp`): a hull wedged against another now
+  takes a free step along its route instead of re-planning forever; `pose_clear` only allows the
+  rounding margin for hulls that already overlap; "spot taken, close enough" only counts a vehicle
+  that is really parked, not one waiting for the gate lane.
