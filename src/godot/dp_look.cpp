@@ -387,6 +387,7 @@ varying vec3 v_col;
 varying vec3 v_wp;
 varying vec3 v_wn;
 varying vec3 v_cn; // lobe direction (world); zero off the lobes
+varying float v_far; // 0 near .. 1 far (narrower sun-shadow range in light())
 
 void vertex() {
 	vec3 o = MODEL_MATRIX[3].xyz;
@@ -394,6 +395,7 @@ void vertex() {
 	float hsh = fract(sin(dot(o.xz, vec2(12.9898, 78.233))) * 43758.5453);
 	float d = distance(CAMERA_POSITION_WORLD, o) + (hsh - 0.5) * lod_spread;
 	float t = clamp((d - lod_dist) / lod_band + 0.5, 0.0, 1.0);
+	v_far = max(smoothstep(55.0, 130.0, d), lod_side * 0.6);
 	float k = lod_side > 0.5 ? mix(0.8, 1.0, smoothstep(0.0, 0.55, t)) : mix(1.0, 0.86, smoothstep(0.45, 1.0, t));
 	vec3 pivot = o + vec3(0.0, 4.4 * sc, 0.0);
 	vec3 v = pivot + (VERTEX - pivot) * k;
@@ -471,8 +473,10 @@ void light() {
 	float att = ATTENUATION;
 	if (LIGHT_IS_DIRECTIONAL) {
 		// Foliage shadows stay soft and never black (light leaks through gaps between clumps); the
-		// shallower range also keeps the soft-shadow filter's grain off the crowns.
-		att = mix(0.3, 1.0, att);
+		// shallower range also keeps the soft-shadow filter's grain off the crowns. Far away (coarser
+		// shadow splits, the far LOD) the range narrows further: the grain read as dotted shadows on
+		// distant pines (phase 5).
+		att = mix(mix(0.3, 0.68, v_far), 1.0, att);
 	}
 	// Thin foliage glows when lit from behind.
 	float back = pow(clamp(dot(VIEW, -LIGHT), 0.0, 1.0), 3.0) * 0.35 + clamp(-ndl, 0.0, 1.0) * 0.12;
@@ -484,7 +488,7 @@ void light() {
 		// Written through DIFFUSE_LIGHT divided by the albedo (the renderer multiplies it back), so it
 		// comes out the same in Forward+ and Compatibility (their specular paths scale differently).
 		float top = clamp(ndl, 0.0, 1.0);
-		vec3 sheen = vec3(0.72, 0.84, 1.0) * (top * top * ATTENUATION * 0.035 * night);
+		vec3 sheen = vec3(0.72, 0.84, 1.0) * (top * top * att * att * 0.035 * night);
 		DIFFUSE_LIGHT += l * (wrap * 0.25 * night + sheen / max(ALBEDO, vec3(0.02)));
 	}
 }
@@ -507,13 +511,34 @@ varying vec3 v_wpos;
 
 vec3 lin3(vec3 c) { return c * c * (c * 0.305306 + 0.682171) + c * 0.012523; }
 
+// Cubic B-spline height from four bilinear taps: bilinear heights bent the shoreline (and the
+// foam drawn along it) into kinks at every 2 m grid corner, visible close up (phase 5).
+vec4 bspline(float v) {
+	vec4 n = vec4(1.0, 2.0, 3.0, 4.0) - v;
+	vec4 s = n * n * n;
+	float x = s.x, y = s.y - 4.0 * s.x, z = s.z - 4.0 * s.y + 6.0 * s.x;
+	return vec4(x, y, z, 6.0 - x - y - z) * (1.0 / 6.0);
+}
+float height_smooth(vec2 coord) { // coord in texels (corner i at i + 0.5)
+	vec2 tc = coord - 0.5;
+	vec2 f = fract(tc);
+	tc -= f;
+	vec4 xc = bspline(f.x), yc = bspline(f.y);
+	vec4 c = tc.xxyy + vec2(-0.5, 1.5).xyxy;
+	vec4 sw = vec4(xc.xz + xc.yw, yc.xz + yc.yw);
+	vec4 o = (c + vec4(xc.yw, yc.yw) / sw) / corners;
+	float s0 = texture(heights, o.xz).r, s1 = texture(heights, o.yz).r, s2 = texture(heights, o.xw).r, s3 = texture(heights, o.yw).r;
+	float sx = sw.x / (sw.x + sw.y), sy = sw.z / (sw.z + sw.w);
+	return mix(mix(s3, s2, sx), mix(s1, s0, sx), sy);
+}
+
 void vertex() {
 	v_wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 }
 
 void fragment() {
 	vec2 xz = v_wpos.xz;
-	float ground = texture(heights, (xz / cell + 0.5) / corners).r;
+	float ground = height_smooth(xz / cell + 0.5);
 	float depth = max(water_level - ground, 0.0);
 	vec2 flow = vec2(0.018, 0.011);
 	vec2 n1 = texture(noise_tex, xz / 7.0 + TIME * flow).ba - 0.5;
@@ -1846,25 +1871,27 @@ void DPLook::rebuild_trees(const dp::Game &g) {
 	}
 	const std::vector<dp::Tree> &trees = g.terrain.trees;
 	const size_t nch = chunks_.size();
-	// No tree on a laid road (the core clears its cell) or with its trunk within 1.6 m of one: the
-	// crowns of the next row would otherwise close over the road through a forest.
+	// No tree on a laid road (the core clears its cell) or with its crown reaching over one: a trunk
+	// 1.6 m away still closed its canopy over the road through a forest (phase 5). A tree is kept
+	// only when its crown (radius by variant and scale, 85 %) stays off every road cell.
 	const std::vector<uint8_t> &rd = g.roads();
 	const int tw = g.terrain.w, th = g.terrain.h;
 	const bool roads = rd.size() == static_cast<size_t>(tw * th);
-	auto near_road = [&](float x, float y) {
+	auto near_road = [&](float x, float y, float reach) {
 		if (!roads) {
 			return false;
 		}
 		const int cx = static_cast<int>(x / dp::CELL), cy = static_cast<int>(y / dp::CELL);
-		for (int oy = -1; oy <= 1; ++oy) {
-			for (int ox = -1; ox <= 1; ++ox) {
+		const int n = static_cast<int>(std::ceil(reach / dp::CELL));
+		for (int oy = -n; oy <= n; ++oy) {
+			for (int ox = -n; ox <= n; ++ox) {
 				const int qx = cx + ox, qy = cy + oy;
 				if (qx < 0 || qy < 0 || qx >= tw || qy >= th || !rd[static_cast<size_t>(qy * tw + qx)]) {
 					continue;
 				}
 				const float ex = std::max({ qx * dp::CELL - x, 0.0f, x - (qx + 1) * dp::CELL });
 				const float ey = std::max({ qy * dp::CELL - y, 0.0f, y - (qy + 1) * dp::CELL });
-				if (ex * ex + ey * ey < 1.6f * 1.6f) {
+				if (ex * ex + ey * ey < reach * reach) {
 					return true;
 				}
 			}
@@ -1875,18 +1902,22 @@ void DPLook::rebuild_trees(const dp::Game &g) {
 	tree_instances_ = 0;
 	for (size_t k = 0; k < trees.size(); ++k) {
 		const dp::Tree &tr = trees[k];
-		if (!tr.alive || near_road(tr.x, tr.y)) {
+		if (!tr.alive) {
 			continue;
 		}
-		const int cx = std::clamp(static_cast<int>(tr.x / dp::CELL) / CHUNK, 0, chunks_x_ - 1);
-		const int cy = std::clamp(static_cast<int>(tr.y / dp::CELL) / CHUNK, 0, chunks_y_ - 1);
-		const size_t ci = static_cast<size_t>(cy * chunks_x_ + cx);
 		const uint32_t h = static_cast<uint32_t>(k) * 2654435761u + 77u;
 		// Mostly pines; broadleaves cluster where a slow noise says so (stands, not salt and pepper).
 		const float stand = std::sin(tr.x * 0.021f + 1.3f) * std::cos(tr.y * 0.017f - 0.4f);
 		const bool broad = hash01(h) < 0.22f + 0.45f * std::max(stand, 0.0f);
 		const int variant = broad ? PINE_VARIANTS + static_cast<int>(hash01(h * 3u) * BROAD_VARIANTS) % BROAD_VARIANTS
 								  : static_cast<int>(hash01(h * 5u) * PINE_VARIANTS) % PINE_VARIANTS;
+		const float crown = (broad ? broad_r(variant - PINE_VARIANTS) : pine_r(variant)) * tr.scale;
+		if (near_road(tr.x, tr.y, std::max(1.6f, crown * 0.85f))) {
+			continue;
+		}
+		const int cx = std::clamp(static_cast<int>(tr.x / dp::CELL) / CHUNK, 0, chunks_x_ - 1);
+		const int cy = std::clamp(static_cast<int>(tr.y / dp::CELL) / CHUNK, 0, chunks_y_ - 1);
+		const size_t ci = static_cast<size_t>(cy * chunks_x_ + cx);
 		const float yaw = hash01(h * 7u) * 6.2831853f;
 		const float s = tr.scale;
 		const Vector3 o(tr.x, g.terrain.height_at(tr.x, tr.y), tr.y);
