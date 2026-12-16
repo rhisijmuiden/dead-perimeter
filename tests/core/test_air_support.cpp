@@ -241,12 +241,12 @@ TEST_CASE("air support: a decoy pulls a group away from the base, then lets it g
 	Game g;
 	const Vec2 base = setup(g);
 	ready(g);
-	const float dx = base.x + 200.0f, dy = base.y;
-	// 30 walkers 100 m from the decoy, 100 m from the base: on their way to the post.
+	const float dx = base.x + 240.0f, dy = base.y;
+	// 30 walkers 90 m from the decoy, 150 m from the base (nearer the decoy: they may be pulled).
 	std::vector<int> ids;
 	for (int i = 0; i < 30; ++i) {
 		const float a = static_cast<float>(i) * 2.4f, r = 1.0f + static_cast<float>(i % 6);
-		ids.push_back(g.horde.spawn(dx - 100.0f + std::cos(a) * r, dy + std::sin(a) * r, 1.0f, 300u + static_cast<uint32_t>(i)));
+		ids.push_back(g.horde.spawn(dx - 90.0f + std::cos(a) * r, dy + std::sin(a) * r, 1.0f, 300u + static_cast<uint32_t>(i)));
 	}
 	const float to_decoy0 = mean_dist(g, ids, dx, dy), to_base0 = mean_dist(g, ids, base.x, base.y);
 	REQUIRE(g.air_support("lure_drop", dx, dy));
@@ -299,13 +299,15 @@ TEST_CASE("air support: walkers that come within the pull radius later join; dus
 	Game g;
 	const Vec2 base = setup(g);
 	ready(g);
-	const float dx = base.x + 240.0f, dy = base.y; // the walker below stands 85 m out (LURE_SIEGE_M: 60 m)
+	// The walker below stands 156 m from the base (beyond LURE_SIEGE_M, inside ROAM_JOIN_RADIUS) and
+	// 100 m from the decoy (nearer the decoy than the base, so it may be pulled).
+	const float dx = base.x + 120.0f, dy = base.y;
 	REQUIRE(g.air_support("lure_drop", dx, dy));
 	run(g, 10.0f);
 	REQUIRE(decoy(g) != nullptr);
 	CHECK(decoy(g)->members == 0);
 	// One walker steps inside the pull radius: it joins within LURE_SCAN_S.
-	const int w = g.horde.spawn(dx - DECOY_PULL_M + 5.0f, dy, 1.0f, 77u);
+	const int w = g.horde.spawn(dx, dy + 100.0f, 1.0f, 77u);
 	run(g, LURE_SCAN_S + 0.2f);
 	CHECK(g.horde.roam[static_cast<size_t>(w)] != 0);
 	CHECK(decoy(g)->members == 1);
@@ -406,11 +408,12 @@ TEST_CASE("air support: a decoy that goes quiet at night hands its group back to
 	Game g;
 	const Vec2 base = setup(g);
 	ready(g);
-	const float dx = base.x + 200.0f, dy = base.y;
+	// Within ROAM_JOIN_RADIUS of the base: the group rejoins the siege when the decoy goes quiet.
+	const float dx = base.x + 130.0f, dy = base.y;
 	std::vector<int> ids;
 	for (int i = 0; i < 20; ++i) {
 		const float a = static_cast<float>(i) * 2.4f, r = 1.0f + static_cast<float>(i % 6);
-		ids.push_back(g.horde.spawn(dx - 60.0f + std::cos(a) * r, dy + std::sin(a) * r, 1.0f, 700u + static_cast<uint32_t>(i)));
+		ids.push_back(g.horde.spawn(dx - 30.0f + std::cos(a) * r, dy + std::sin(a) * r, 1.0f, 700u + static_cast<uint32_t>(i)));
 	}
 	REQUIRE(g.air_support("lure_drop", dx, dy));
 	run(g, 10.0f);
@@ -432,6 +435,52 @@ TEST_CASE("air support: a decoy that goes quiet at night hands its group back to
 		if (g.horde.alive[static_cast<size_t>(i)]) {
 			CHECK(g.horde.roam[static_cast<size_t>(i)] == 0);
 		}
+	}
+}
+
+TEST_CASE("air support: a decoy that goes quiet at night leaves a far group roaming") {
+	Game g;
+	const Vec2 base = setup(g);
+	ready(g);
+	const float dx = base.x + 300.0f, dy = base.y; // far beyond ROAM_JOIN_RADIUS
+	std::vector<int> ids;
+	for (int i = 0; i < 20; ++i) {
+		const float a = static_cast<float>(i) * 2.4f, r = 1.0f + static_cast<float>(i % 6);
+		ids.push_back(g.horde.spawn(dx - 40.0f + std::cos(a) * r, dy + std::sin(a) * r, 1.0f, 900u + static_cast<uint32_t>(i)));
+	}
+	REQUIRE(g.air_support("lure_drop", dx, dy));
+	run(g, 10.0f);
+	REQUIRE(decoy(g) != nullptr);
+	REQUIRE(decoy(g)->members == 20);
+	const int slot = decoy(g)->slot;
+	g.skip_to_night();
+	run(g, 1.0f);
+	REQUIRE(decoy(g) != nullptr);
+	run(g, decoy(g)->t_left + 0.5f);
+	REQUIRE(g.clock.is_night());
+	CHECK(decoy(g) == nullptr);
+	int roaming = 0;
+	for (const int i : ids) {
+		roaming += g.horde.alive[static_cast<size_t>(i)] && g.horde.roam[static_cast<size_t>(i)] == slot + 1 ? 1 : 0;
+	}
+	CHECK(roaming == 20); // a decoy never sends a distant horde at the base
+}
+
+TEST_CASE("air support: walkers nearer the base than the decoy are not pulled through the base") {
+	Game g;
+	const Vec2 base = setup(g);
+	ready(g);
+	// 70 m west of the base (outside LURE_SIEGE_M), decoy 85 m east: within the pull radius, but the
+	// way to the decoy runs through the base. They stay on the siege.
+	std::vector<int> ids;
+	for (int i = 0; i < 20; ++i) {
+		const float a = static_cast<float>(i) * 2.4f, r = 1.0f + static_cast<float>(i % 6);
+		ids.push_back(g.horde.spawn(base.x - 70.0f + std::cos(a) * r, base.y + std::sin(a) * r, 1.0f, 950u + static_cast<uint32_t>(i)));
+	}
+	REQUIRE(g.air_support("lure_drop", base.x + 85.0f, base.y));
+	run(g, 10.0f);
+	for (const int i : ids) {
+		CHECK(g.horde.roam[static_cast<size_t>(i)] == 0);
 	}
 }
 

@@ -325,8 +325,10 @@ void Game::lure_scan(Lure &l) {
 			continue;
 		}
 		const float bx = horde.x[i] - base.x, by = horde.y[i] - base.y;
-		if (horde.attacking[i] || bx * bx + by * by < s2) {
-			continue; // the siege stays on
+		// The siege stays on: attackers, walkers near the base, and walkers nearer the base than the
+		// decoy (they would walk straight through the base and wait at the far wall, unharmed).
+		if (horde.attacking[i] || bx * bx + by * by < s2 || bx * bx + by * by < dx * dx + dy * dy) {
+			continue;
 		}
 		if (l.slot < 0) {
 			l.slot = take_roam_slot(l.id, l.x, l.y);
@@ -350,12 +352,27 @@ void Game::end_lure(const Lure &l) {
 		return;
 	}
 	if (clock.is_night()) {
+		// Like dusk detection: only members within ROAM_JOIN_RADIUS of the base join the siege; a far
+		// group keeps roaming (a decoy must never send a distant horde at the base).
 		const uint8_t tag = static_cast<uint8_t>(l.slot + 1);
+		const Vec2 base = cp_center();
+		const float j2 = ROAM_JOIN_RADIUS * ROAM_JOIN_RADIUS;
+		bool left = false;
 		for (size_t i = 0; i < horde.capacity(); ++i) {
-			horde.roam[i] = horde.roam[i] == tag ? 0 : horde.roam[i];
+			if (horde.roam[i] != tag) {
+				continue;
+			}
+			const float bx = horde.x[i] - base.x, by = horde.y[i] - base.y;
+			if (!horde.alive[i] || bx * bx + by * by <= j2) {
+				horde.roam[i] = 0;
+			} else {
+				left = true;
+			}
 		}
-		roam_[l.slot] = RoamGroup();
-		return;
+		if (!left) {
+			roam_[l.slot] = RoamGroup();
+			return;
+		}
 	}
 	roam_[l.slot].lure_id = 0;
 	roam_route(roam_[l.slot], l.x, l.y);

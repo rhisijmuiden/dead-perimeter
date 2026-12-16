@@ -2232,9 +2232,11 @@ enum so saved ids stay put) unlocks two High Command orders flown by the scout h
   on a wall, in reserve or aboard), a survivor outside or a vehicle out of its bay within `BOMB_HURT_R`
   18 m. A wall built after the order is still hit (the blast spares nothing).
 - **The siege stays on** (`LURE_SIEGE_M` 60 m): a walker that is attacking a structure (`horde.attacking`)
-  or stands within 60 m of `cp_center` never joins a lure group, decoy or bomb site alike. A lure that
-  goes quiet at night hands its group back to the flow field (see above), so a decoy can delay the night's
-  attackers but never switch the siege off.
+  or stands within 60 m of `cp_center`, or is nearer the base than the lure (its way there would run
+  through the base and leave it waiting at the far wall), never joins a lure group, decoy or bomb site
+  alike. A lure that goes quiet at night hands the members within `ROAM_JOIN_RADIUS` back to the flow
+  field (like dusk detection); members farther out keep roaming, so a decoy never sends a distant horde
+  at the base. A decoy can delay the night's attackers but never switch the siege off.
 - **Roam slots**: `ROAM_SLOTS` 16 (ordinary roaming hordes and lure groups share them; `Horde::roam` is
   slot + 1 in a `uint8_t`). A lure never evicts a roaming group (`take_roam_slot` only takes a free slot:
   releasing a horde would send it marching on the base); with every slot in use a lure pulls nobody. The
