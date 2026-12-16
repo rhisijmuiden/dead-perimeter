@@ -97,6 +97,8 @@ AirCheck Game::can_air_support(const std::string &kind, float x, float y) const 
 		c.reason = "ERR_OFF_MAP";
 	} else if (k == AirKind::Bomb && std::hypot(x - base.x, y - base.y) < BOMB_MIN_BASE_M) {
 		c.reason = "ERR_TOO_CLOSE_TO_BASE";
+	} else if (k == AirKind::Lure && std::hypot(x - base.x, y - base.y) < DECOY_MIN_BASE_M) {
+		c.reason = "ERR_DECOY_TOO_CLOSE";
 	} else if (scout_.phase > 0 || air_cooldown_ > 0.0f) {
 		c.reason = "ERR_FLIGHT_BUSY";
 	} else if (cp < static_cast<float>(c.cost)) {

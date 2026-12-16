@@ -3665,6 +3665,8 @@ func can_air_support(kind: String, x: float, y: float) -> Dictionary:
 		why = "ERR_OFF_MAP"
 	elif kind == "bomb_run" and Vector2(x - cp.x, y - cp.z).length() < 60.0:
 		why = "ERR_TOO_CLOSE_TO_BASE"
+	elif kind == "lure_drop" and Vector2(x - cp.x, y - cp.z).length() < 80.0:
+		why = "ERR_DECOY_TOO_CLOSE"
 	elif not _scout.is_empty() or _air_cool > 0.0:
 		why = "ERR_FLIGHT_BUSY"
 	elif _cpts < cost:

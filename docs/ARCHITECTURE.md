@@ -2208,7 +2208,7 @@ enum so saved ids stay put) unlocks two High Command orders flown by the scout h
   (`air_entry`) at `SCOUT_SPEED` 45 m/s and `SUPPLY_CRUISE_ALT`, `SCOUT_OVER_S` 2 s over the target, the
   same way back. When it has gone: `AIR_COOLDOWN_S` 60 s cooldown. The scout is neither an attractor nor
   base noise (as an attractor it would release roaming groups under its flight path).
-- **`lure_drop`, 30 CP**: drops a decoy (`Lure`, `DECOY_S` 180 s). Every `LURE_SCAN_S` 2 s the walkers
+- **`lure_drop`, 30 CP**: refused within `DECOY_MIN_BASE_M` 80 m of the base (`ERR_DECOY_TOO_CLOSE`: a decoy at the wall would park the dead there unharmed). Drops a decoy (`Lure`, `DECOY_S` 180 s). Every `LURE_SCAN_S` 2 s the walkers
   within `DECOY_PULL_M` 160 m that no other lure holds join one roam group for that lure (`RoamGroup::lure_id`;
   a free slot, else the oldest non-lure group is released). The group jogs (`ZOMBIE_JOG`) to the decoy and
   mills about within `DECOY_SPREAD_M` 12 m. When the decoy runs out, `end_lure` gives the group a fresh

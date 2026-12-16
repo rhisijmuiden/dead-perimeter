@@ -251,6 +251,7 @@ const BOMB_KILL_M := 10.0
 const BOMB_HURT_M := 18.0
 const BOMB_SPACING_M := 6.0
 const BOMB_MIN_BASE_M := 60.0
+const DECOY_MIN_BASE_M := 80.0
 const AIR_COOLDOWN_S := 60.0
 const SCOUT_SPEED_MS := 45.0
 ## Drone states (get_drones().state) -> label key.

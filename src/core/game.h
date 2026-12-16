@@ -368,6 +368,8 @@ constexpr float BOMB_KILL_R = 10.0f, BOMB_HURT_R = 18.0f, BOMB_HURT_DMG = 90.0f;
 constexpr float BOMB_STRUCT_R = 8.0f, BOMB_STRUCT_DMG = 150.0f;
 constexpr float BOMB_LURE_S = 60.0f, BOMB_PULL_M = 40.0f;
 constexpr float BOMB_MIN_BASE_M = 60.0f; // bomb_run refused this close to the command post (ERR_TOO_CLOSE_TO_BASE)
+// lure_drop refused this close (ERR_DECOY_TOO_CLOSE): a decoy at the wall would park the dead there unharmed.
+constexpr float DECOY_MIN_BASE_M = 80.0f;
 
 // ---------------------------------------------------------------- step 3f vehicles and roads
 // Numbers from docs/ARCHITECTURE.md "Step 3f contract: vehicles outside the fort and roads" (first pass).

@@ -158,7 +158,7 @@ TEST_CASE("air support: one flight at a time, then a cooldown") {
 	CHECK(e.x == doctest::Approx(static_cast<float>(g.terrain.w) * CELL)); // east of the post: east edge
 }
 
-TEST_CASE("air support: no bombs near the base, decoys allowed") {
+TEST_CASE("air support: no bombs near the base, decoys only from 80 m") {
 	Game g;
 	const Vec2 base = setup(g);
 	ready(g);
@@ -170,7 +170,10 @@ TEST_CASE("air support: no bombs near the base, decoys allowed") {
 	CHECK(g.cp == doctest::Approx(500.0f));
 	CHECK(g.scout_flight().phase == 0);
 	CHECK(g.can_air_support("bomb_run", base.x + BOMB_MIN_BASE_M + 5.0f, y).ok);
-	CHECK(g.can_air_support("lure_drop", x, y).ok);
+	const AirCheck d = g.can_air_support("lure_drop", x, y); // 55 m: a decoy would park the dead at the wall
+	CHECK_FALSE(d.ok);
+	CHECK(d.reason == "ERR_DECOY_TOO_CLOSE");
+	CHECK(g.can_air_support("lure_drop", base.x + DECOY_MIN_BASE_M + 5.0f, y).ok);
 }
 
 TEST_CASE("air support: a bomb run kills walkers in the radius and counts the kills") {

@@ -1594,6 +1594,10 @@ func _draw_air_target(ap: Dictionary) -> void:
 	var p: Vector3 = ap.point
 	_dashed(ap.from, p, _tint(valid, 0.9), 3.0)
 	if ap.kind == "lure_drop":
+		var near := str(ap.reason) == "ERR_DECOY_TOO_CLOSE"
+		_band_ring(ap.base, Catalog.DECOY_MIN_BASE_M, Color(T.DANGER, 0.95 if near else 0.45), 0.5, 96)
+		if near:
+			_disc(ap.base, Catalog.DECOY_MIN_BASE_M, Color(T.DANGER, 0.08))
 		_disc(p, Catalog.DECOY_PULL_M, _tint(valid, 0.05))
 		_band_ring(p, Catalog.DECOY_PULL_M, _tint(valid, 0.95), 0.8, 128)
 		_ring(p, 1.5, _tint(valid, 1.0), 16)
