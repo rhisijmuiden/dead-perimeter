@@ -43,7 +43,7 @@ signal vehicle_arrived(id: int)
 signal vehicle_lost(id: int, name: String)
 signal vehicle_order_done(id: int, order: String)
 
-const MAP := Vector2i(256, 256)
+const MAP := Vector2i(384, 384)  # balance pass 3: bigger map
 const CELL := 2.0
 const COSTS := {"wall": 5, "gate": 20, "mg_nest": 80, "generator": 60, "pole": 4,
 	"field": 15, "farmhouse": 60, "hand_pump": 20, "water_pump": 50, "warehouse": 80,

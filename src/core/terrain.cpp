@@ -185,6 +185,12 @@ void generate_terrain(TerrainMap &map, uint64_t seed, int w, int h) {
 	const float river_frac = rng.chance(0.5f) ? rng.range(0.15f, 0.3f) : rng.range(0.7f, 0.85f);
 	const Polyline river = meander(rng, w, h, river_axis, river_frac, rng.range(8.0f, 18.0f));
 	const float river_half = rng.range(2.0f, 3.2f);
+	// Balance pass 3 (bigger map): a second river on the far side of the base, same axis, so both
+	// roads that cross them get a bridge (two chokepoints). Only on maps of 320+ cells.
+	const bool two_rivers = std::min(w, h) >= 320;
+	const float river2_frac = river_frac < 0.5f ? rng.range(0.72f, 0.86f) : rng.range(0.14f, 0.28f);
+	const Polyline river2 = two_rivers ? meander(rng, w, h, river_axis, river2_frac, rng.range(8.0f, 18.0f)) : Polyline();
+	const float river2_half = rng.range(1.8f, 2.8f);
 	Vec2 lake{ rng.range(0.2f, 0.8f) * static_cast<float>(w), rng.range(0.2f, 0.8f) * static_cast<float>(h) };
 	// Keep the lake out of the central build area.
 	if (std::fabs(lake.x - w * 0.5f) < 40.0f && std::fabs(lake.y - h * 0.5f) < 40.0f) {
@@ -195,10 +201,16 @@ void generate_terrain(TerrainMap &map, uint64_t seed, int w, int h) {
 	// Signed distance to water surface edge (cells), sampled at corners. Its users only tell values
 	// apart below 3 (bank smoothstep -1.5..3; water < 0, sand < 1.3), so the river distance only has
 	// to be exact below river_half + 3 (one cell of slack on top).
-	PolylineIndex river_index;
+	PolylineIndex river_index, river2_index;
 	river_index.build(river, w, h, river_half + 4.0f);
+	if (two_rivers) {
+		river2_index.build(river2, w, h, river2_half + 4.0f);
+	}
 	auto water_dist = [&](float x, float y) {
-		const float dr = river_index.dist(x, y) - river_half;
+		float dr = river_index.dist(x, y) - river_half;
+		if (two_rivers) {
+			dr = std::min(dr, river2_index.dist(x, y) - river2_half);
+		}
 		const float lx = x - lake.x, ly = y - lake.y;
 		const float wobble = (value_noise(x * 0.15f, y * 0.15f, s32 + 11u) - 0.5f) * 0.5f * lake_r;
 		const float dl = std::sqrt(lx * lx + ly * ly) - (lake_r + wobble);
@@ -269,8 +281,9 @@ void generate_terrain(TerrainMap &map, uint64_t seed, int w, int h) {
 		}
 	}
 
-	// --- Villages: houses next to the roads.
-	for (int v = 0; v < 4; ++v) {
+	// --- Villages: houses next to the roads (4 on a 256 map, more on bigger maps: same density).
+	const int villages = std::max(4, static_cast<int>(4.0f * static_cast<float>(w * h) / (256.0f * 256.0f) + 0.5f));
+	for (int v = 0; v < villages; ++v) {
 		const Polyline &road = roads[static_cast<size_t>(v % 2)];
 		const Vec2 anchor = road.pts[static_cast<size_t>(rng.range_i(10, static_cast<int>(road.pts.size()) - 10))];
 		const int count = rng.range_i(3, 7);
