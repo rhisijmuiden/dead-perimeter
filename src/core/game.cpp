@@ -66,6 +66,8 @@ KindInfo kind_info(Kind k) {
 			return { VGATE_COST, VGATE_HP_CELL * 3.0f, "vehicle_gate", 3, 1 };
 		case Kind::SupplyDepot: // balance pass 1: fenced yard with stacked loads
 			return { DEPOT_COST, 250.0f, "supply_depot", 3, 3 };
+		case Kind::RadioMast: // balance pass 2: lattice mast, loudspeakers, beacon
+			return { RADIO_COST, 120.0f, "radio_mast" };
 		default:
 			return { 0, 0.0f, "" };
 	}
@@ -176,6 +178,7 @@ bool blocks_movement(Kind k, const Structure &s) {
 		case Kind::Garage: // step 3f
 		case Kind::HeavyHangar:
 		case Kind::SupplyDepot: // balance pass 1
+		case Kind::RadioMast: // balance pass 2
 			return true;
 		case Kind::MotionSensor: // a post on open ground is walked past; on a wall it is the wall
 			return s.on_wall;
@@ -208,6 +211,7 @@ bool has_hp_cost(Kind k) {
 		case Kind::Garage:
 		case Kind::HeavyHangar:
 		case Kind::SupplyDepot:
+		case Kind::RadioMast:
 			return true;
 		default:
 			return false;
@@ -283,6 +287,11 @@ void Game::new_game(uint64_t p_seed) {
 	find_supply_entry();
 	reset_vehicles(); // step 3f (own RNG stream); needs the terrain and the post
 	reset_economy();
+	// Balance pass 2: survivor arrivals for the rest of day 1 (own RNG stream).
+	arrival_rng_ = Rng(p_seed * 0xD1B54A32D192ED03ull + 7u);
+	turned_away_ = turned_away_day_ = 0;
+	arrivals_on_ = true;
+	schedule_arrivals(clock.minutes + 30.0f);
 	// A few wanderers for the rest of day 1.
 	const int n = rng_.range_i(2, 6);
 	for (int i = 0; i < n; ++i) {
@@ -767,6 +776,10 @@ PlaceCheck Game::can_place(const std::string &kind_name, CellPos cell, int rotat
 		r.reason = "ERR_LIMIT_REACHED"; // step 3e: max 2 radar towers
 		return r;
 	}
+	if (k == Kind::RadioMast && radio_masts() >= RADIO_MAX) {
+		r.reason = "ERR_LIMIT_REACHED"; // balance pass 2: max 2 radio masts
+		return r;
+	}
 	if (k == Kind::SupplyDepot && supply_depots() >= DEPOT_MAX) {
 		r.reason = "ERR_LIMIT_REACHED"; // balance pass 1: max 3 supply depots
 		return r;
@@ -1029,7 +1042,7 @@ void Game::rebuild_power_nodes() {
 			n.role = PowerRole::Pole;
 		} else if (s.kind == Kind::MgNest || is_gate(s.kind) || s.kind == Kind::WaterPump || s.kind == Kind::Barracks || s.kind == Kind::Ciws ||
 				s.kind == Kind::MotionSensor || s.kind == Kind::DroneStation || s.kind == Kind::RadarTower || s.kind == Kind::Garage ||
-				s.kind == Kind::HeavyHangar) {
+				s.kind == Kind::HeavyHangar || s.kind == Kind::RadioMast) {
 			n.role = PowerRole::Consumer;
 		} else {
 			continue;
@@ -1100,6 +1113,8 @@ void Game::update_power(float game_hours) {
 				return GARAGE_KW;
 			case Kind::HeavyHangar:
 				return HANGAR_KW;
+			case Kind::RadioMast: // balance pass 2
+				return RADIO_KW;
 			default:
 				return 0.0f;
 		}
@@ -1146,7 +1161,7 @@ void Game::update_power(float game_hours) {
 	for (Structure &s : structures) {
 		if (s.kind != Kind::MgNest && !is_gate(s.kind) && s.kind != Kind::WaterPump && s.kind != Kind::Barracks && s.kind != Kind::Ciws &&
 				s.kind != Kind::MotionSensor && s.kind != Kind::DroneStation && s.kind != Kind::RadarTower && s.kind != Kind::Garage &&
-				s.kind != Kind::HeavyHangar) {
+				s.kind != Kind::HeavyHangar && s.kind != Kind::RadioMast) {
 			continue;
 		}
 		const float need = need_of(s);
@@ -1932,6 +1947,17 @@ void Game::substep(float dt) {
 		on_dawn();
 	}
 	if (!clock.is_night()) {
+		for (size_t i = 0; i < arrival_times_.size();) { // balance pass 2
+			if (clock.minutes >= arrival_times_[i]) {
+				arrival_times_[i] = arrival_times_.back();
+				arrival_times_.pop_back();
+				if (arrivals_on_) {
+					survivor_arrival();
+				}
+			} else {
+				++i;
+			}
+		}
 		for (size_t i = 0; i < wanderer_times_.size();) {
 			if (clock.minutes >= wanderer_times_[i]) {
 				spawn_wanderer();
@@ -2074,8 +2100,9 @@ void Game::substep(float dt) {
 	noise_parts_3d(rifles, ciws);
 	noise_parts_3e(drones, mines);
 	noise_parts_3f(vehs, tank_gun);
+	const float radio = noise_radio(); // balance pass 2
 	float target = 0.0f;
-	for (const float a : { gen, mg, wind, heli, build, rifles, ciws, drones, mines, vehs, tank_gun }) {
+	for (const float a : { gen, mg, wind, heli, build, rifles, ciws, drones, mines, vehs, tank_gun, radio }) {
 		if (a > 0.0f) {
 			target += a;
 		}
@@ -2140,6 +2167,10 @@ std::vector<NoiseSourceInfo> Game::noise_sources() const {
 	}
 	if (tank_gun > 0.0f) {
 		out.push_back({ "tank_gun", tank_gun });
+	}
+	const float radio = noise_radio();
+	if (radio > 0.0f) {
+		out.push_back({ "radio_mast", radio });
 	}
 	return out;
 }

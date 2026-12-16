@@ -7,8 +7,8 @@
 namespace dp {
 
 constexpr float CELL = 2.0f; // metres per grid cell
-constexpr int MAP_W = 256;
-constexpr int MAP_H = 256;
+constexpr int MAP_W = 384; // balance pass 3: was 256 (768 m a side)
+constexpr int MAP_H = 384;
 constexpr float PI = 3.14159265358979323846f;
 constexpr float DEG = PI / 180.0f;
 
@@ -49,6 +49,8 @@ enum class Kind : uint8_t {
 	VehicleGate,
 	// Balance pass 1: supply depot (materials income), max DEPOT_MAX.
 	SupplyDepot,
+	// Balance pass 2: radio mast (survivor arrivals), max RADIO_MAX.
+	RadioMast,
 	Count
 };
 

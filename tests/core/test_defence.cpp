@@ -130,13 +130,13 @@ TEST_CASE("requisitions: costs, reasons (beds, CP, research, queue) and the orde
 	CHECK(std::string(r[1].id) == "sniper_team");
 	CHECK(r[1].cost == 60);
 	CHECK(r[1].soldiers == 2);
-	// 6 survivors, the post sleeps 4: no beds.
+	// 6 survivors, the post sleeps 8: 2 free, a squad of 4 does not fit.
 	CHECK(std::string(r[0].reason) == "ERR_NO_BEDS");
 	CHECK(std::string(r[1].reason) == "ERR_NOT_RESEARCHED");
 	CHECK(std::string(r[1].required) == "sniper_training");
 	CHECK_FALSE(g.requisition("rifle_squad"));
 	add_barracks(g);
-	CHECK(g.free_beds() == 6);
+	CHECK(g.free_beds() == 10);
 	CHECK(std::string(g.requisitions()[0].reason) == "ERR_NO_CP"); // 20 CP at start
 	g.debug_add_cp(1000.0f);
 	CHECK(g.requisitions()[0].available);
@@ -144,8 +144,7 @@ TEST_CASE("requisitions: costs, reasons (beds, CP, research, queue) and the orde
 	REQUIRE(g.requisition("rifle_squad"));
 	CHECK(g.cp == doctest::Approx(cp0 - 40.0f));
 	CHECK(g.requisition_queue().size() == 1);
-	CHECK(g.free_beds() == 2); // the ordered soldiers already have their beds
-	CHECK(std::string(g.requisitions()[0].reason) == "ERR_NO_BEDS");
+	CHECK(g.free_beds() == 6); // the ordered soldiers already have their beds
 	const GameEvent *in = find(g.events, GameEvent::RequisitionInbound);
 	REQUIRE(in);
 	CHECK(in->key == "rifle_squad");
@@ -220,7 +219,7 @@ TEST_CASE("rations and beds: soldiers eat like survivors and share housing") {
 	g.debug_spawn_squad(SquadKind::Rifle, g.command_post_cell().x * CELL, (g.command_post_cell().y + 6) * CELL);
 	g.ensure_jobs();
 	CHECK(g.people() == 10);
-	CHECK(g.free_beds() == 2);
+	CHECK(g.free_beds() == 6); // post 8 + barracks 8
 	// Supply rations: 1.5 x (survivors + soldiers).
 	g.food = 10.0f;
 	g.events.clear();
@@ -823,7 +822,7 @@ TEST_CASE("defence: hostile input") {
 	g.complete_research_now("ciws");
 	g.complete_research_now("sniper_training");
 	const int id = g.debug_spawn_squad(SquadKind::Rifle, (cp.x + 0.5f) * CELL, (cp.y + 5.5f) * CELL);
-	const CellPos bad[] = { { INT_MIN, INT_MIN }, { INT_MAX, INT_MAX }, { -1, 0 }, { 0, -1 }, { 256, 256 }, { INT_MIN, 5 } };
+	const CellPos bad[] = { { INT_MIN, INT_MIN }, { INT_MAX, INT_MAX }, { -1, 0 }, { 0, -1 }, { MAP_W, MAP_H }, { INT_MIN, 5 } };
 	for (const CellPos &a : bad) {
 		for (const CellPos &b : bad) {
 			CHECK_FALSE(g.order_squad(id, "man_wall", a, b));

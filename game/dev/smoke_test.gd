@@ -68,7 +68,7 @@ func _run() -> void:
 	_destroyed.clear()
 	w.new_game(1234)
 	var size: Vector2i = w.get_map_size()
-	_check(size == Vector2i(256, 256), "map size %s" % size)
+	_check(size == Vector2i(384, 384), "map size %s" % size)
 	# Graphics presets: every level applies (grass rebuilt per density), back to the default.
 	if w.has_method("set_graphics_quality"):
 		var grass := {}
@@ -81,8 +81,9 @@ func _run() -> void:
 
 	# Find the command post near the centre.
 	var cp := Vector2i(-1, -1)
-	for y in range(96, 160):
-		for x in range(96, 160):
+	var mid := size / 2
+	for y in range(mid.y - 32, mid.y + 32):
+		for x in range(mid.x - 32, mid.x + 32):
 			if cp.x < 0 and w.get_cell_info(Vector2i(x, y))["structure"] == "command_post":
 				cp = Vector2i(x, y)
 	_check(cp.x >= 0, "command post found")
@@ -245,7 +246,7 @@ func _economy(w: Node3D) -> void:
 	st = w.get_state()
 	print("economy built: materials=%d survivors=%d housing=%d idle=%d prio=%s" % [st["materials"], st["survivors"],
 		st["survivors_max_housing"], st["idle"], st["job_priority"]])
-	_check(st["survivors_max_housing"] == 4 + 8, "housing: command post 4 + 2 tents (%s)" % st["survivors_max_housing"])
+	_check(st["survivors_max_housing"] == 8 + 8, "housing: command post 8 + 2 tents (%s)" % st["survivors_max_housing"])
 	_check(st["food_cap"] == 300.0 and st["materials_cap"] == 1900, "warehouse raises caps")
 	# Balance pass 1: steady materials income, a supply depot adds to it.
 	_check(float(st.get("materials_per_min", 0.0)) == 60.0, "supply line 60/min (%s)" % st.get("materials_per_min"))
@@ -454,16 +455,16 @@ func _hq(w: Node3D) -> void:
 	print("hq: %s supply %s helipads %d housing %s noise %s" % [st["hq"], st["supply"], st["helipads"], st["housing"], st["noise_sources"]])
 	_check(hs.has("inbound"), "supply_inbound at 09:30")
 	_check(st["hq"]["stage"] == 2 and hs.has("hq_completed"), "hq bunker completed %s" % st["hq"])
-	_check(st["helipads"] == 1 and st["survivors_max_housing"] == 8 and st["housing"]["post"] == 8, "bunker houses 8, helipad")
+	_check(st["helipads"] == 1 and st["survivors_max_housing"] == 12 and st["housing"]["post"] == 12, "bunker houses 12, helipad")
 	var bunker: Dictionary = w.get_cell_info(anchor)
-	_check(bunker["max_hp"] == 4000.0 and bunker["jobs"] == 4 and bunker["housing"] == 8, "bunker cell info %s" % bunker)
+	_check(bunker["max_hp"] == 4000.0 and bunker["jobs"] == 4 and bunker["housing"] == 12, "bunker cell info %s" % bunker)
 	_check(w.get_command_post_cell() == anchor, "command post cell = bunker anchor")
 	_check(str(st["supply"]["landing"]) != "", "supply landing")
 	# Barracks.
 	w.debug_complete_research("barracks")
 	var bk := _find_free(w, "barracks", 0, anchor, 5)
 	_check(bk.x >= 0 and w.place("barracks", bk, 0), "place barracks at %s" % bk)
-	_check(w.get_state()["survivors_max_housing"] == 16 and w.get_cell_info(bk)["housing"] == 8, "barracks houses 8")
+	_check(w.get_state()["survivors_max_housing"] == 20 and w.get_cell_info(bk)["housing"] == 8, "barracks houses 8")
 	# Whole-wall upgrade: a ring with a gate, upgraded in one order, 10 % cheaper than per section.
 	w.debug_complete_research("wall_t3")
 	w.debug_add_materials(5000)
@@ -648,7 +649,8 @@ func _detection(w: Node3D) -> void:
 	_check(st["seen_walkers"] == st["zombies_alive"], "fog off: all seen")
 	w.set_fog_of_war(true)
 	var vis: PackedByteArray = w.get_visibility()
-	_check(vis.size() == 128 * 128 and w.get_visibility_size() == Vector2i(128, 128), "visibility grid")
+	var vsz: Vector2i = w.get_map_size() / 2
+	_check(vis.size() == vsz.x * vsz.y and w.get_visibility_size() == vsz, "visibility grid")
 	# Radar picks the walkers up as contacts within a sweep.
 	w.debug_advance(4.5)
 	var contacts: Array = w.get_contacts()
@@ -717,7 +719,7 @@ func _vehicles(w: Node3D) -> void:
 	_check(chk["ok"] and chk["count"] == 6 and chk["cells"].size() == 6, "path preview %s" % chk)
 	var v0: int = w.get_roads_version()
 	_check(w.place_road(r, r + Vector2i(5, 0), "path") == 6, "path laid")
-	_check(w.get_roads_version() != v0 and w.get_roads()[r.y * 256 + r.x] == 1, "roads grid updated")
+	_check(w.get_roads_version() != v0 and w.get_roads()[r.y * w.get_map_size().x + r.x] == 1, "roads grid updated")
 	_check(w.get_cell_info(r)["road"] == "path", "cell info road %s" % w.get_cell_info(r).get("road"))
 	_check(w.get_state()["road_cells"] == 6, "road_cells 6")
 	_check(not w.can_place("pole", r, 0)["valid"] and w.can_place("pole", r, 0)["reason"] == "ERR_ROAD", "ERR_ROAD on a path")

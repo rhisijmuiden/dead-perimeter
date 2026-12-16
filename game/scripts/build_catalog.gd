@@ -9,7 +9,7 @@ const CATEGORIES := [
 	["defence", "CAT_DEFENCE", "shield", ["wall", "gate", "mg_nest", "upgrade", "ciws"]],
 	["power", "CAT_POWER", "power", ["generator", "pole", "windmill", "battery"]],
 	["food", "CAT_FOOD_WATER", "food", ["field", "farmhouse", "hand_pump", "water_pump", "water_tower"]],
-	["base", "CAT_BASE", "house", ["tent", "warehouse", "research_tent", "barracks", "supply_depot"]],
+	["base", "CAT_BASE", "house", ["tent", "warehouse", "research_tent", "barracks", "supply_depot", "radio_mast"]],
 	# Step 3e: detection. The minefield tile opens the mine tools (lay / re-arm / clear).
 	["intel", "CAT_INTEL", "radar", ["motion_sensor", "drone_station", "radar_tower", "mines"]],
 	# Step 3f: roads and the vehicle buildings. The contract puts the garage and the hangar in
@@ -39,6 +39,8 @@ const KINDS := {
 	"barracks": ["STRUCT_BARRACKS", "barracks", 120],
 	# Balance pass 1: supply depot (+20 materials a minute, max 3).
 	"supply_depot": ["STRUCT_SUPPLY_DEPOT", "supply_depot", 100],
+	# Balance pass 2: radio mast (+2 survivors a day while powered, noise 6, max 2).
+	"radio_mast": ["STRUCT_RADIO_MAST", "radio_mast", 80],
 	"ciws": ["STRUCT_CIWS", "ciws", 250],
 	# Not a structure: the wall upgrade tool (drag along a wall, step 3b).
 	"upgrade": ["TOOL_UPGRADE", "upgrade", 0],
@@ -79,8 +81,8 @@ const KINDS := {
 const HQ_SIZE := Vector2i(4, 4)
 const HQ_COST := 300
 const HQ_HOURS := 6
-## Beds per housing kind (contract: post 4, bunker 8, tent 4, barracks 8).
-const HOUSING := {"command_post": 4, "hq_bunker": 8, "tent": 4, "barracks": 8}
+## Beds per housing kind (balance pass 2: post 8, bunker 12; tent 4, barracks 8).
+const HOUSING := {"command_post": 8, "hq_bunker": 12, "tent": 4, "barracks": 8}  # balance pass 2: post 8, bunker 12
 ## Whole-wall upgrade discount (contract: ceil(0.9 x sum)).
 const LOOP_DISCOUNT := 0.10
 

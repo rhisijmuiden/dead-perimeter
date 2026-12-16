@@ -1922,7 +1922,10 @@ void Game::vehicle_drive(Vehicle &v, float dt, bool night) {
 				cur_hull = vehicle_hull(v);
 				have_cur = true;
 			}
-			if (dn < hull_clearance(cur_hull, oc) - 1e-4f) {
+			// Clear of it now: no overlap at all (the 1e-4 rounding slack, meant for hulls already overlapping,
+			// let two touching hulls slide into each other). Already overlapping: not more (within rounding).
+			const float dc = hull_clearance(cur_hull, oc);
+			if (dc >= 0.0f || dn < dc - 1e-4f) {
 				return false;
 			}
 		}
@@ -2478,8 +2481,20 @@ void Game::vehicle_drive(Vehicle &v, float dt, bool night) {
 			}
 		}
 		if (!hull_clear(nx, ny)) {
-			nx = v.x;
-			ny = v.y;
+			// Refused by a hull it touches (towards the next waypoint it would overlap it, if only by float
+			// rounding): drive along the way instead when that pose is clear. The avoidance sweep looks along
+			// the way, so it did not count that one as in the way and nothing else got it moving: it stood
+			// wedged there, not blocked, until its stuck re-plans gave up (unreachable; map 384: a returning
+			// tank in the gate lane, wedged against the next one in line). Not while it steers round one or
+			// waits for a gate lane.
+			const float fx = v.x + ux * step, fy = v.y + uy * step;
+			if (!steer && !lane_hold && (fx != nx || fy != ny) && ok_cell(fx, fy) && hull_clear(fx, fy)) {
+				nx = fx;
+				ny = fy;
+			} else {
+				nx = v.x;
+				ny = v.y;
+			}
 		}
 		// Hull fix: progress is what it drove along its way (sliding to and fro beside another hull is not).
 		const float px0 = v.x, py0 = v.y;
@@ -2512,7 +2527,10 @@ void Game::vehicle_drive(Vehicle &v, float dt, bool night) {
 	v.blocker = blk->id;
 	v.block_t += dt;
 	const bool blk_still = !veh_moving(*blk);
-	if (blk_still && remain < 1.5f * blk_rr + 3.0f && v.block_t > 1.0f && !in_gate_mouth()) {
+	// Only parked (no goal, or arrived): one merely standing (waiting for a gate lane, queued) drives on,
+	// and taking it as "spot taken" parked vehicles 8+ m off their goals (map 384, gate lanes).
+	const bool blk_parked = blk_still && (!blk->has_goal || blk->arrived);
+	if (blk_parked && remain < 1.5f * blk_rr + 3.0f && v.block_t > 1.0f && !in_gate_mouth()) {
 		arrive(); // its spot is taken: close enough
 		return;
 	}

@@ -1820,6 +1820,12 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 			}
 			break;
 		}
+		case dp::Kind::RadioMast: { // balance pass 2
+			MeshBuilder mb;
+			bld::radio_mast(mb);
+			add_built(root, mb, m_model_);
+			break;
+		}
 		case dp::Kind::SupplyDepot: { // balance pass 1
 			const float W = static_cast<float>(s.w) * dp::CELL, H = static_cast<float>(s.h) * dp::CELL;
 			MeshBuilder mb;
@@ -6554,7 +6560,8 @@ void DPWorld::update_vehicle_visuals(float real_dt) {
 	const std::vector<dp::Vehicle> &vehs = game_.vehicles();
 	const int nv = static_cast<int>(vehs.size());
 	const bool night = game_.clock.is_night();
-	Vector3 focus(256, 0, 256);
+	const float mid_m = 0.5f * static_cast<float>(dp::MAP_W) * dp::CELL;
+	Vector3 focus(mid_m, 0, mid_m);
 	if (Viewport *vp = get_viewport()) {
 		if (Camera3D *cam = vp->get_camera_3d()) {
 			const Transform3D xf = cam->get_global_transform();

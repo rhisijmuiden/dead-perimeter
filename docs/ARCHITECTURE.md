@@ -22,7 +22,7 @@ Gameplay rules live in C++. GDScript only does camera, input, HUD and menus.
 
 ## Units and coordinates
 
-- Grid cell = **2 m**. Prototype map = **256 × 256 cells** (512 m). Cell `(x, y)` maps to world
+- Grid cell = **2 m**. Map = **384 × 384 cells** (768 m; 256 × 256 until balance pass 3). Cell `(x, y)` maps to world
   `Vector3(x*2+1, height, y*2+1)` (cell centre). World Y is up. Grid y = world Z.
 - Time: one in-game day = 720 real seconds at ×1. Day phase 06:00–20:00 (480 s), night 20:00–06:00 (240 s).
   A new game starts on day 1 at 08:00. The UI only reads `clock` from `get_state()`.
@@ -2193,3 +2193,47 @@ Presentation only: no gameplay or `get_state()` change. Searchlights keep their 
   pressed box only and the box empties when everything has sprung back. Both boxes go to the shaders as
   `Vector4`: sent as a `Color` the box came out wrong and clipped every road away.
 
+
+## Balance pass 2: steady survivor flow (playtest 2026-12-15)
+
+Playtest: arrivals were one dice roll at dawn and the start crew of 6 already filled the post's
+4 beds + 2 outside, so nobody could join until tents were built and research stalled once the MG
+towers took every hand. Now:
+
+- **Arrivals through the day**: at each dawn (and at the start, for the rest of day 1) the day's
+  arrivals are scheduled at random times between 07:00 and 19:00 (`schedule_arrivals`, own RNG
+  stream `arrival_rng_`). Count = `SURVIVORS_PER_DAY` (3) + `SURVIVORS_PER_RATING` (0.25) × command
+  rating + `SURVIVORS_PER_RADIO` (2) × powered radio masts, max 12; −1 per death in the last 3 days;
+  halved when food would not last a day. Whole part certain, fraction a chance. Day 1 gets the share
+  of the day that is left.
+- **No bed, no entry**: an arrival with no free bed (`free_beds()`, so beds held for ordered soldiers
+  count as taken; nobody is let in to sleep outside) is turned away:
+  event `SurvivorTurnedAway` -> signal `survivor_turned_away()`, counted in `turned_away_today()`.
+- **Radio mast** (`radio_mast`, 1×1, 80 materials, 120 HP, 1 kW, max `RADIO_MAX` = 2): while powered
+  +2 arrivals a day and noise source `radio_mast` (+6).
+- Housing: command post 4 -> 8 beds, HQ bunker 8 -> 12.
+- `get_state()`: `survivors_per_day`, `survivors_base_per_day`, `survivors_rating_per_day`,
+  `survivors_radio_per_day`, `arrivals_left_today`, `survivors_expected_today`, `turned_away_today`, `radio_masts`.
+  `get_cell_info` on a mast: `on_air`.
+- Tests that count survivors exactly call `Game::set_survivor_arrivals(false)`.
+
+## Balance pass 3: bigger map (playtest 2026-12-15)
+
+Playtest: the 512 m map was too tight for artillery ranges and roaming hordes. Now:
+
+- **Map 384 × 384 cells (768 m a side)**, `MAP_W`/`MAP_H` in `types.h` (was 256). Everything that
+  sizes from the map (flow field, visibility grid at half resolution = 192 × 192, roads grid, render
+  chunks) follows; UI and tests read `get_map_size()` instead of hard-coding 256.
+- **Second river** on maps of 320+ cells: same axis as the first, on the other side of the centre,
+  so the start area sits between two water lines with bridges as chokepoints. `water_dist` takes
+  the nearer river.
+- **Villages scale with the area** (4 per 256² → 9 on 384²) and are never placed within 28 cells
+  of the centre, so the command post always has room for a first wall ring.
+- Horde balance checked on 8 seeds, 256 vs 384: first kill and wall damage times match (night hordes
+  spawn on a ring around the command post, not at the map edge).
+- Cost: full flow-field rebuild 3.3 → ~6 ms (only when wall HP bands change); mean sim step with 5000
+  walkers unchanged (~1.1 ms).
+- Vehicle fixes found by the new layout (`game_vehicles.cpp`): a hull wedged against another now
+  takes a free step along its route instead of re-planning forever; `pose_clear` only allows the
+  rounding margin for hulls that already overlap; "spot taken, close enough" only counts a vehicle
+  that is really parked, not one waiting for the gate lane.

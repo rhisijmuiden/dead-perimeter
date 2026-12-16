@@ -1690,7 +1690,8 @@ void DPWorld::update_fx(float real_dt) {
 		const float sz = std::clamp(0.45f + 0.18f * static_cast<float>(std::max(s.w, s.h)), 0.5f, 1.3f);
 		fx_.keep_fire(static_cast<uint32_t>(s.x) * 65536u + static_cast<uint32_t>(s.y) + 1u, Vector3(c.x, y, c.y), sz);
 	}
-	Vector3 cam(256, 80, 256), focus(256, 0, 256);
+	const float mid_m = 0.5f * static_cast<float>(dp::MAP_W) * dp::CELL;
+	Vector3 cam(mid_m, 80, mid_m), focus(mid_m, 0, mid_m);
 	if (Viewport *vp = get_viewport()) {
 		if (Camera3D *c = vp->get_camera_3d()) {
 			const Transform3D xf = c->get_global_transform();
@@ -1836,6 +1837,7 @@ void DPWorld::fx_event(const dp::GameEvent &e) {
 			break;
 		case dp::Kind::Windmill:
 		case dp::Kind::RadarTower:
+		case dp::Kind::RadioMast:
 		case dp::Kind::DroneStation:
 			boom = 0.8f;
 			fire = 0.7f;
