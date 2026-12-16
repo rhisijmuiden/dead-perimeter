@@ -2405,3 +2405,100 @@ speed instead of `FOREST_SPEED`, the zombie flow cost drops from 1.5 to 1, and t
 - Repairs and upgrades still run at night; clearing does not (chainsaws in the dark draw the horde).
 - `clearing_done` fires once when the queue empties, not per flush.
 - The dev stub (`dpworld_stub.gd`) flips cells to grass but leaves its scenery trees standing.
+
+## Trenches
+
+Player request: "trenches as a first line that trap the dead until they pile over each other". The
+player marks open ground; the repair crew digs it by day. A dug cell is a trap: the dead walk straight
+in, stay stuck until the cell is full of them (alive or dead), then the rest climb over the pile. Core:
+`src/core/game_trench.cpp`; numbers in `game.h` ("trenches" block).
+
+- **Order**: a rectangle of at most `TRENCH_RECT_MAX` (= `MINE_RECT_MAX`, 12) cells a side, same rectangle
+  rules as the minefield tool (`mine_rect`: clipped to the map, `ERR_OFF_MAP` when nothing is left). A cell
+  counts when `trench_site_ok`: grass or sand (no water, forest, map road, house), no structure, no player
+  road, no mine (armed or spent), no bridge, not a garage / hangar exit cell (`bay_exit_cell`) and no gate
+  or vehicle gate within `TRENCH_GATE_KEEP` 2 cells (Chebyshev; the gate's way in and out). Anything else
+  in the rectangle is skipped for free. `TRENCH_COST` 3 materials per counted cell, paid when ordering.
+  Queue cap `TRENCH_QUEUE_MAX` 2048 (`ERR_TRENCH_QUEUE_FULL`).
+- **Nothing goes on a trench**: `cell_buildable` is false on marked and dug cells, so walls, multi-cell
+  buildings, mines and the bunker upgrade refuse them; single-cell kinds, the vehicle gate and roads/paths
+  check `trench_at` too (`ERR_NOT_BUILDABLE`). Cancel / fill in first.
+- **Work**: the repair crew (`JobCat::Repair`, `REPAIR_CREW_SLOTS` 4), its own queue after the others:
+  repairs, then upgrades, then forest clearing, then trenches with whoever is left (`pick_trench_targets`
+  at the 0.5 s repair scan; a finished cell tops up at once). With auto repair off the crew is staffed while
+  the trench queue has work (`crew_for_upgrades_`). One crew member digs one cell in `TRENCH_S_PER_CELL`
+  6 game seconds. Day only. A cell with a walker within `REPAIR_SAFE_RADIUS` or a vehicle on it is skipped
+  for now (round-robin pick like clearing). Noise source `"trenching"`, `NOISE_TRENCH` 2 per digger, day only.
+- **Refunds / fill in**: `cancel_trench` returns `TRENCH_COST` for every marked cell still waiting in the
+  rectangle (a cell being dug too, its work is lost) and **fills dug cells in** (free, no refund; walkers
+  trapped there climb out). The return value counts both.
+- **The dead**: the flow field does not know about trenches (dead are dumb: no cost, no detour; the field is
+  bit-identical with or without them). `update_horde` checks each walker's cell while any cell is dug or a
+  walker is still down (`update_horde_trench`):
+  - A walker entering a dug cell whose fill is below `TRENCH_FILL` 4 falls in: `Horde::trench[i]` = the cell,
+    the fill goes up by one, it stops moving (also not pushed by separation; never attacks). A roaming walker
+    that falls in becomes an ordinary one.
+  - Fill = walkers that fell in (alive or since killed) + bodies of walkers killed in the cell while crossing
+    it (`trench_on_kill` from `drain_kills`; capped at `TRENCH_FILL`). A trapped walker that is shot leaves its
+    body in the fill (no change).
+  - At `TRENCH_FILL` the cell is **bridged**: the trapped walkers climb out (they stay counted: the pile they
+    climb over) and everyone crosses at `TRENCH_BRIDGE_SPEED` 0.5 of their speed while on the cell.
+  - Live trapped counts are recounted every horde update (`begin_horde_trench`), so a slot that dies and is
+    reused never leaves a stale count.
+- **Bodies cleared by day** (automatic burial detail, no crew): by day every `TRENCH_CLEAR_S / TRENCH_FILL`
+  (60 / 4 = 15 game s) each dug cell loses one unit of fill, never below the walkers still alive in it. A full
+  cell is empty after `TRENCH_CLEAR_S` 60 game s of daylight and traps again next night. At night the fill stays.
+- **Vehicles**: own vehicles never cross a dug cell (bridged or not): `veh_cell_cost` and the cached vehicle
+  grids treat it like an armed mine (impassable). Vehicle routes re-plan through `veh_block_ver()`
+  (= `mines_version_` + trench route version, bumped when a cell is dug or filled in). Marked cells are still
+  drivable. Soldiers and survivors on foot ignore trenches.
+- `new_game` resets everything (`reset_trenches`). No save system yet.
+
+### API (DPWorld)
+
+- `can_mark_trench(a, b) -> {ok, reason, count, cost, eta}`. Check order: `ERR_GAME_OVER`,
+  `ERR_TRENCH_TOO_LARGE`, `ERR_OFF_MAP`, `ERR_NO_OPEN_GROUND`, `ERR_TRENCH_QUEUE_FULL`, `ERR_NO_MATERIALS`.
+  `eta` in game seconds (best case: whole rounds of `crew` cells for the trench queue ahead plus these
+  cells; repairs, upgrades, clearing and nights ignored), -1 while nobody is on the crew.
+- `mark_trench(a, b) -> int` cells marked (0 = refused); `cancel_trench(a, b) -> int` marks cancelled +
+  dug cells filled in.
+- `get_trenches() -> PackedInt32Array`: `cell * 16 + code`, code 1 marked, 2 being dug, `3 + fill`
+  (fill 0..`TRENCH_FILL`) dug. `get_trench_version()` changes with marks, digs, fills and fill-ins (the UI
+  caches on it).
+- `get_state()`: `trench_queued`, `trenches_dug`, `trench_trapped` (live walkers stuck in trenches),
+  `trench_working` (crew members digging).
+- `get_cell_info()`: `trench` (marked), `trench_progress` (0..1, while marked), `trench_dug`, and on a dug
+  cell `trench_fill`, `trench_capacity`, `trench_trapped`, `trench_bridged`.
+- Signal `trench_dug(cells)` when the dig queue runs empty (`GameEvent::TrenchDug`).
+- Tests / bench: `Game::debug_dig_trench(a, b)` digs open ground at once, free (not bound to GDScript).
+
+### Render and UI
+
+- `dp_world_render.cpp` (`build_trenches` / `update_trench_visuals`, rebuilt on `trench_version`, no
+  per-frame work): marked cells get a pale string outline with corner pegs (MultiMesh), dug cells a dark pit
+  slab (instance colour from near-black empty to dull red-brown full) plus low spoil banks, both tilted to the
+  terrain. Trapped walkers are drawn 0.75 m lower (chest-deep in the pit) in the attack pose.
+- `dp_look.cpp`: dug cells count as worn ground (like structures) in the splat map, so grass folds away
+  and a ring of bare earth surrounds the trench; refreshed via `structures_changed` when the set of dug
+  cells changes (`trench_dug_version`).
+- Build menu, Base tab, 8th tile "Trench" (key 8, `TILE_SLOTS` 8, input `build_slot_8`). Left drag marks,
+  right drag cancels / fills in, R switches between Trench and Cancel / fill in (seg buttons). Preview like
+  clearing: green/red cells with count, cost and ETA in the tooltip; cancel shows refund and how many dug
+  cells get filled in. HUD: "Trench to dig: N" / "Trench: N to dig · M trapped" in the build head, noise
+  source "Digging", alert on `trench_dug`, base panel repair row shows the trench cells left.
+- i18n keys: `TOOL_TRENCH[_CANCEL]`, `HINT_TRENCH[_CANCEL]`, `HUD_TRENCH_LINE_*`, `TIP_TRENCH_*`,
+  `TOAST_TRENCH_*`, `ERR_NO_OPEN_GROUND`, `ERR_TRENCH_QUEUE_FULL`, `ERR_TRENCH_TOO_LARGE`,
+  `HUD_TRENCH[_TRAPPED|_TOOLTIP]`, `ALERT_TRENCH_DUG_*`, `NOISE_SRC_TRENCHING`, `BASE_WORKERS_DIGGING[_ONLY]` (EN + NL).
+  Icon `game/ui/icons/trench.svg` (+ `art/`).
+- Dev stub (`dpworld_stub.gd`): marks, digs (crew left after felling), cancels / fills in and reports the
+  same keys; its dead never fall in (fill stays 0).
+- Bench: `core_bench 60 trench` (the 6-MG base with a 126-cell trench ring vs 5,000 walkers, next to the
+  plain 5,000 scenario).
+
+### Known limits
+
+- Bodies are cleared automatically by day; the crew does not do it and it costs nothing.
+- Vehicles cannot cross a trench even when it is bridged with bodies; fill it in to open a way.
+- A walker killed and its slot reused by a spawn in the same substep before `drain_kills` counts as a body
+  crossing (one extra unit of fill at most).
+- Walkers do not path around trenches at all, also not when a cell next to it would be equally short.

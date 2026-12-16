@@ -49,8 +49,9 @@ public:
 	// Forest clearing felled `cells` (now grass, trees dead): rebuilds the forest channel of the biome
 	// map around them and only the chunks they lie in (grass, clutter, trees), not the whole map.
 	void forest_cleared(const dp::Game &g, const int *cells, size_t n);
-	// Structures added/removed: refresh the worn-ground channel (dirt around buildings and walls;
-	// grass and clutter under and next to structures fold away in the shader, no mesh rebuild).
+	// Structures added/removed (or trench cells dug / filled in): refresh the worn-ground channel (dirt
+	// around buildings, walls and trenches; grass and clutter under and next to them fold away in the
+	// shader, no mesh rebuild).
 	void structures_changed(const dp::Game &g);
 	// Per frame from update_lighting: shader uniforms (day factor, wind), night fog and grading.
 	// Only writes values that changed.

@@ -504,6 +504,7 @@ void Game::drain_kills() {
 		const size_t i = static_cast<size_t>(k);
 		if (k >= 0 && i < horde.capacity()) {
 			add_body(horde.x[i], horde.y[i], horde.heading[i], horde.look[i]);
+			trench_on_kill(i); // a body in a trench fills it (game_trench.cpp)
 		}
 	}
 	horde.killed.clear();

@@ -284,7 +284,7 @@ void Game::clearing_emptied() {
 		events.push_back(e);
 	}
 	clear_done_cells_ = clear_done_wood_ = 0;
-	if (crew_for_upgrades_ && upgrade_queue_.empty()) {
+	if (crew_for_upgrades_ && upgrade_queue_.empty() && trench_queue_.empty()) {
 		jobs_dirty_ = true;
 	}
 }

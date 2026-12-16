@@ -643,7 +643,7 @@ void Game::upgrade_removed(int idx) {
 	s.upgrade_paid = 0;
 	upgrade_queue_.erase(std::remove(upgrade_queue_.begin(), upgrade_queue_.end(), idx), upgrade_queue_.end());
 	add_materials_capped(refund);
-	if (upgrade_queue_.empty() && clear_queue_.empty() && crew_for_upgrades_) {
+	if (upgrade_queue_.empty() && clear_queue_.empty() && trench_queue_.empty() && crew_for_upgrades_) {
 		jobs_dirty_ = true;
 	}
 }

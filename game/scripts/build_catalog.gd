@@ -10,7 +10,9 @@ const CATEGORIES := [
 	["power", "CAT_POWER", "power", ["generator", "pole", "windmill", "battery"]],
 	["food", "CAT_FOOD_WATER", "food", ["field", "farmhouse", "hand_pump", "water_pump", "water_tower"]],
 	# Forest clearing: the seventh Base slot opens the clearing tools (mark / cancel), like the minefield tile.
-	["base", "CAT_BASE", "house", ["tent", "warehouse", "research_tent", "barracks", "supply_depot", "radio_mast", "clear_forest"]],
+	# Trenches: the eighth opens the trench tools (mark / cancel or fill in).
+	["base", "CAT_BASE", "house", ["tent", "warehouse", "research_tent", "barracks", "supply_depot", "radio_mast", "clear_forest",
+		"trench"]],
 	# Step 3e: detection. The minefield tile opens the mine tools (lay / re-arm / clear).
 	["intel", "CAT_INTEL", "radar", ["motion_sensor", "drone_station", "radar_tower", "mines"]],
 	# Step 3f: roads and the vehicle buildings. The contract puts the garage and the hangar in
@@ -62,6 +64,9 @@ const KINDS := {
 	# Not structures: the forest clearing rectangle tools (cost per forest cell; cancel refunds).
 	"clear_forest": ["TOOL_CLEAR_FOREST", "clear_forest", 2],
 	"clear_forest_cancel": ["TOOL_CLEAR_FOREST_CANCEL", "clear_forest", 0],
+	# Not structures: the trench rectangle tools (cost per cell; cancel refunds marks, fills dug cells in).
+	"trench": ["TOOL_TRENCH", "trench", 3],
+	"trench_cancel": ["TOOL_TRENCH_CANCEL", "trench", 0],
 	# Not build-bar kinds: click tools started from a selection or the command panel.
 	"drone_target": ["TOOL_DRONE_TARGET", "drone", 0],
 	"aerostat_move": ["TOOL_AEROSTAT_MOVE", "aerostat", 0],
@@ -131,6 +136,8 @@ const MINE_TOOLS := ["mines", "mines_rearm", "mines_clear"]
 ## Forest clearing tools: drag a rectangle (max CLEAR_MAX × CLEAR_MAX cells), in sub-tool order.
 ## Right-drag with the mark tool cancels too.
 const CLEAR_TOOLS := ["clear_forest", "clear_forest_cancel"]
+## Trench tools: drag a rectangle (max TRENCH_MAX × TRENCH_MAX cells), in sub-tool order. Right-drag cancels.
+const TRENCH_TOOLS := ["trench", "trench_cancel"]
 ## Step 3e click tools that pick a point on the map (not build tools; keep the selection).
 const POINT_TOOLS := ["drone_target", "aerostat_move", "air_lure", "air_bomb"]
 ## Air support click tools -> the DPWorld.air_support() kind they order.
@@ -239,6 +246,12 @@ const CLEAR_COST := 2
 const CLEAR_WOOD := 1
 const CLEAR_S_PER_CELL := 4.0
 const CLEAR_MAX := 12
+## Trenches (contract values; DPWorld.can_mark_trench has the live answer): materials per cell at order,
+## game seconds per cell per builder, rectangle side, walkers (alive or dead) that fill one cell.
+const TRENCH_COST := 3
+const TRENCH_S_PER_CELL := 6.0
+const TRENCH_MAX := 12
+const TRENCH_FILL := 4
 ## Power draw (kW) of the detection kinds, for tiles and selection.
 const INTEL_POWER := {"motion_sensor": 0.2, "drone_station": 2.0, "radar_tower": 4.0}
 ## Contact source -> [label key, icon].
@@ -391,6 +404,8 @@ static func category_of(kind: String) -> int:
 		kind = "mines"
 	if kind in CLEAR_TOOLS:
 		kind = "clear_forest"
+	if kind in TRENCH_TOOLS:
+		kind = "trench"
 	for i in CATEGORIES.size():
 		if kind in CATEGORIES[i][3]:
 			return i

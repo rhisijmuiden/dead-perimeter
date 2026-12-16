@@ -27,7 +27,7 @@ const POWER_USE := {"water_pump": 3, "barracks": 2, "ciws": 8, "motion_sensor": 
 const LOW_FUEL := 60.0
 const LOW_AMMO := 400
 const TILE_W := 124
-const TILE_SLOTS := 7  # Base has seven tools since forest clearing (Roads six since the vehicle gate)
+const TILE_SLOTS := 8  # Base has eight tools since trenches (seven since forest clearing, Roads six)
 
 var world: Node
 var build: Node     # build_controller.gd
@@ -92,10 +92,11 @@ var _contacts: PanelContainer     # contacts_list.gd under the alerts
 var _mine_row: VBoxContainer      # lay / re-arm / clear switch over the build tiles
 var _mine_btns := {}
 var _mine_detail: Label
-var _clear_row: VBoxContainer     # forest clearing: mark / cancel switch over the build tiles
-var _clear_btns := {}
-var _clear_detail: Label
+# Forest clearing and trenches: mark / cancel switch over the build tiles, one per tool group
+# ("clear_forest" / "trench" -> {row: VBoxContainer, btns: {tool: Button}, detail: Label}).
+var _rect_rows := {}
 var _clear_label: Label           # "Felling forest: N cells" caption in the build bar head
+var _trench_label: Label          # "Trenches: N to dig · M trapped" caption in the build bar head
 var _roaming_watch := false       # a roaming horde spawned and has not been spotted yet
 # Mine blasts within 10 s / 15 m share one alert (chain reactions send one signal per blast).
 var _blast_alert: Variant = null
@@ -142,7 +143,7 @@ func setup(p_world: Node, p_build: Node, p_rig: Node3D) -> void:
 			"requisition_inbound", "squad_arrived", "soldier_lost", "turret_alert", "squad_promoted",
 			"sensor_alert", "mine_blast", "drone_report", "roaming_horde_spawned", "aerostat_arrived",
 			"vehicle_arrived", "vehicle_lost", "vehicle_order_done",
-			"air_support_inbound", "decoy_dropped", "bomb_dropped", "clearing_done"]:
+			"air_support_inbound", "decoy_dropped", "bomb_dropped", "clearing_done", "trench_dug"]:
 		if world.has_signal(sig):
 			world.connect(sig, Callable(self, "_on_" + sig))
 	build.tool_changed.connect(_on_tool_changed)
@@ -1012,6 +1013,9 @@ func _build_build_bar() -> void:
 	_clear_label = UIKit.value_label("HudCaption", T.ACCENT)
 	_clear_label.visible = false
 	head.add_child(_clear_label)
+	_trench_label = UIKit.value_label("HudCaption", T.ACCENT)
+	_trench_label.visible = false
+	head.add_child(_trench_label)
 	_repair_btn = UIKit.button("HUD_AUTO_REPAIR", "ButtonSeg", "walls")
 	_repair_btn.toggle_mode = true
 	_repair_btn.button_pressed = true # core default: on
@@ -1219,6 +1223,8 @@ func _make_tile(tool: String, hotkey: String) -> Button:
 		if tool == "mines" and build.tool in Catalog.MINE_TOOLS:
 			build.set_tool("")
 		elif tool == "clear_forest" and build.tool in Catalog.CLEAR_TOOLS:
+			build.set_tool("")
+		elif tool == "trench" and build.tool in Catalog.TRENCH_TOOLS:
 			build.set_tool("")
 		else:
 			build.set_tool(tool))
@@ -1761,7 +1767,14 @@ func _refresh_top_bar() -> void:
 	_clear_label.text = tr("HUD_CLEARING").format({"n": Settings.fmt_int(felling)})
 	_clear_label.add_theme_color_override(&"font_color", T.ACCENT if int(s.get("clearing_working", 0)) > 0 else T.TEXT_MUTED)
 	_clear_label.tooltip_text = tr("HUD_CLEARING_TOOLTIP")
-	if _clear_row and _clear_row.visible:
+	var digging: int = s.get("trench_queued", 0)
+	var trapped: int = s.get("trench_trapped", 0)
+	_trench_label.visible = digging > 0 or trapped > 0
+	_trench_label.text = tr("HUD_TRENCH" if trapped <= 0 else "HUD_TRENCH_TRAPPED").format(
+			{"n": Settings.fmt_int(digging), "t": Settings.fmt_int(trapped)})
+	_trench_label.add_theme_color_override(&"font_color", T.ACCENT if int(s.get("trench_working", 0)) > 0 or trapped > 0 else T.TEXT_MUTED)
+	_trench_label.tooltip_text = tr("HUD_TRENCH_TOOLTIP")
+	if build and (build.tool in Catalog.CLEAR_TOOLS or build.tool in Catalog.TRENCH_TOOLS):
 		_refresh_clear_row()  # the marked-cell count in its line
 
 	var night: bool = s.get("is_night", false)
@@ -1929,6 +1942,7 @@ func _noise_icon(kind: String) -> String:
 		"tank_gun": return "mbt"
 		"radio_mast": return "radio_mast"
 		"clearing": return "clear_forest"
+		"trenching": return "trench"
 	return "noise"
 
 
@@ -1991,7 +2005,7 @@ func _refresh_affordability() -> void:
 		var cost: int = Catalog.tier_cost(tier) if tool == "wall" else Catalog.cost(tool)
 		lbl.text = Settings.fmt_int(cost) if tool != "wall" else tr("HUD_PER_CELL_TIER").format(
 				{"n": Settings.fmt_int(cost), "tier": tier})
-		if tool == "mines" or tool == "clear_forest":
+		if tool == "mines" or tool == "clear_forest" or tool == "trench":
 			lbl.text = tr("HUD_PER_CELL").format({"n": Settings.fmt_int(cost)})
 		lbl.add_theme_color_override(&"font_color", T.DANGER if cost > mats else T.TEXT_MUTED)
 
@@ -2004,7 +2018,7 @@ func _on_tool_changed(tool: String) -> void:
 	for t in _tiles:
 		var b: Button = _tiles[t].button
 		var on: bool = t == tool or (t == "mines" and tool in Catalog.MINE_TOOLS) \
-				or (t == "clear_forest" and tool in Catalog.CLEAR_TOOLS)
+				or (t == "clear_forest" and tool in Catalog.CLEAR_TOOLS) or (t == "trench" and tool in Catalog.TRENCH_TOOLS)
 		b.set_pressed_no_signal(on)
 		_tiles[t].art.modulate = T.ACCENT if on else T.TEXT
 	var n_tools: int = Catalog.CATEGORIES[build.category][3].size() if build else 5
@@ -2032,7 +2046,7 @@ func _on_preview_changed(info: Dictionary) -> void:
 	if tool in Catalog.MINE_TOOLS:
 		_mine_tip(tool, info)
 		return
-	if tool in Catalog.CLEAR_TOOLS:
+	if tool in Catalog.CLEAR_TOOLS or tool in Catalog.TRENCH_TOOLS:
 		_clear_tip(tool, info)
 		return
 	if tool in Catalog.POINT_TOOLS:
@@ -2166,7 +2180,7 @@ func _on_action_result(r: Dictionary) -> void:
 		if key == "TOAST_BUILT" or key == "TOAST_HQ_ORDERED":
 			show_toast(tr(key).format({"n": Settings.fmt_int(int(r.get("cost", 0)))}), T.OK)
 		elif key in ["TOAST_MINES_LAID", "TOAST_MINES_REARMED", "TOAST_MINES_CLEARED", "TOAST_CLEARING_ORDERED",
-				"TOAST_CLEARING_CANCELLED"]:
+				"TOAST_CLEARING_CANCELLED", "TOAST_TRENCH_ORDERED", "TOAST_TRENCH_CANCELLED"]:
 			show_toast(tr(key).format({"n": Settings.fmt_int(int(r.get("n", 0))),
 					"cost": Settings.fmt_int(int(r.get("cost", 0)))}), T.OK)
 		elif key in ["TOAST_DRONE_SENT", "TOAST_AEROSTAT_MOVING", "TOAST_AEROSTAT_LATER", "TOAST_AIR_ORDERED"]:
@@ -3372,14 +3386,21 @@ func _mine_tip(tool: String, info: Dictionary) -> void:
 
 ## Mark / Cancel switch, shown over the tiles while a clearing tool is on (like the mine modes).
 ## The line under it says what the mode does and costs; R switches, right-drag always cancels.
+## Trenches use the same row (Mark / Cancel) with their own tools and line.
 func _build_clear_row(v: VBoxContainer) -> void:
-	_clear_row = UIKit.vbox(6)
-	_clear_row.visible = false
+	_build_rect_row(v, "clear_forest", Catalog.CLEAR_TOOLS)
+	_build_rect_row(v, "trench", Catalog.TRENCH_TOOLS)
+
+
+func _build_rect_row(v: VBoxContainer, key: String, tools: Array) -> void:
+	var box := UIKit.vbox(6)
+	box.visible = false
+	var btns := {}
 	var row := UIKit.hbox(6)
 	var group := ButtonGroup.new()
 	group.allow_unpress = false
-	for t in Catalog.CLEAR_TOOLS:
-		var b := UIKit.button("", "ButtonSeg", {"clear_forest": "clear_forest", "clear_forest_cancel": "close"}[t])
+	for t in tools:
+		var b := UIKit.button("", "ButtonSeg", key if t == tools[0] else "close")
 		b.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
 		b.toggle_mode = true
 		b.button_group = group
@@ -3389,34 +3410,45 @@ func _build_clear_row(v: VBoxContainer) -> void:
 		b.alignment = HORIZONTAL_ALIGNMENT_CENTER
 		b.pressed.connect(func() -> void: build.set_tool(t))
 		row.add_child(b)
-		_clear_btns[t] = b
-	_clear_row.add_child(row)
+		btns[t] = b
+	box.add_child(row)
 	var foot := UIKit.hbox(8)
-	_clear_detail = UIKit.value_label("HudLabel")
-	_clear_detail.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_clear_detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	foot.add_child(_clear_detail)
+	var detail := UIKit.value_label("HudLabel")
+	detail.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	foot.add_child(detail)
 	foot.add_child(UIKit.key_chip("R"))
 	foot.add_child(UIKit.label("HUD_MINE_CYCLE", "HudCaption"))
-	_clear_row.add_child(foot)
-	v.add_child(_clear_row)
+	box.add_child(foot)
+	v.add_child(box)
+	_rect_rows[key] = {"row": box, "btns": btns, "detail": detail}
 
 
 func _refresh_clear_row() -> void:
-	if _clear_row == null or build == null:
+	if _rect_rows.is_empty() or build == null:
 		return
-	var show: bool = build.tool in Catalog.CLEAR_TOOLS
-	_clear_row.visible = show
-	if not show:
-		return
-	for t in _clear_btns:
-		var b: Button = _clear_btns[t]
-		b.text = tr(Catalog.name_key(t))
-		b.tooltip_text = tr("HINT_" + t.to_upper())
-		b.set_pressed_no_signal(t == build.tool)
-	_clear_detail.text = tr("HUD_CLEAR_LINE_" + str(build.tool).to_upper()).format({
-			"n": Catalog.CLEAR_COST, "wood": Catalog.CLEAR_WOOD, "max": Catalog.CLEAR_MAX,
-			"queued": Settings.fmt_int(int(state.get("clearing_queued", 0)))})
+	for key in _rect_rows:
+		var r: Dictionary = _rect_rows[key]
+		var tools: Array = Catalog.CLEAR_TOOLS if key == "clear_forest" else Catalog.TRENCH_TOOLS
+		var show: bool = build.tool in tools
+		(r.row as Control).visible = show
+		if not show:
+			continue
+		for t in r.btns:
+			var b: Button = r.btns[t]
+			b.text = tr(Catalog.name_key(t))
+			b.tooltip_text = tr("HINT_" + t.to_upper())
+			b.set_pressed_no_signal(t == build.tool)
+		var label: Label = r.detail
+		if key == "clear_forest":
+			label.text = tr("HUD_CLEAR_LINE_" + str(build.tool).to_upper()).format({
+					"n": Catalog.CLEAR_COST, "wood": Catalog.CLEAR_WOOD, "max": Catalog.CLEAR_MAX,
+					"queued": Settings.fmt_int(int(state.get("clearing_queued", 0)))})
+		else:
+			label.text = tr("HUD_TRENCH_LINE_" + str(build.tool).to_upper()).format({
+					"n": Catalog.TRENCH_COST, "max": Catalog.TRENCH_MAX, "fill": Catalog.TRENCH_FILL,
+					"queued": Settings.fmt_int(int(state.get("trench_queued", 0))),
+					"dug": Settings.fmt_int(int(state.get("trenches_dug", 0)))})
 
 
 ## In-game duration of `game_s` game seconds (one game second is 1.75 in-game minutes by day), as
@@ -3432,16 +3464,20 @@ func _game_duration(game_s: float) -> String:
 ## needs (or the refund when cancelling), why not.
 func _clear_tip(tool: String, info: Dictionary) -> void:
 	var cancel: bool = info.get("cancel", false)
+	var trench: bool = tool in Catalog.TRENCH_TOOLS  # same tip, its own texts
 	_tip_labels.tier_row.visible = false
-	_tip_labels.name.text = tr(Catalog.name_key("clear_forest_cancel" if cancel else tool))
+	_tip_labels.name.text = tr(Catalog.name_key(("trench_cancel" if trench else "clear_forest_cancel") if cancel else tool))
 	var n: int = info.get("count", 0)
 	var sz: Vector2i = info.get("size", Vector2i.ONE)
 	var eta := float(info.get("eta", 0.0))
-	var line := tr("TIP_CLEAR_COUNT_ONE" if n == 1 else "TIP_CLEAR_COUNT").format({"n": Settings.fmt_int(n), "w": sz.x, "h": sz.y})
+	var pre := "TIP_TRENCH_" if trench else "TIP_CLEAR_"
+	var line := tr(pre + ("COUNT_ONE" if n == 1 else "COUNT")).format({"n": Settings.fmt_int(n), "w": sz.x, "h": sz.y})
 	if cancel:
-		line = tr("TIP_CLEAR_CANCEL_COUNT").format({"n": Settings.fmt_int(n), "w": sz.x, "h": sz.y})
+		line = tr(pre + "CANCEL_COUNT").format({"n": Settings.fmt_int(n), "w": sz.x, "h": sz.y})
+		if trench and int(info.get("filled", 0)) > 0:
+			line += "\n" + tr("TIP_TRENCH_FILL_IN").format({"n": Settings.fmt_int(int(info.get("filled", 0)))})
 	elif n > 0:
-		line += "\n" + (tr("TIP_CLEAR_ETA").format({"t": _game_duration(eta)}) if eta > 0.0 else tr("TIP_CLEAR_NO_CREW"))
+		line += "\n" + (tr(pre + "ETA").format({"t": _game_duration(eta)}) if eta > 0.0 else tr("TIP_CLEAR_NO_CREW"))
 	_tip_labels.count.text = line
 	_tip_labels.count.add_theme_color_override(&"font_color", T.TEXT_MUTED)
 	var mats: int = state.get("materials", 0)
@@ -3463,6 +3499,12 @@ func _clear_tip(tool: String, info: Dictionary) -> void:
 	_tip.visible = true
 	_tip.reset_size()
 	_place_tip()
+
+
+## Trenches: the dig queue ran empty.
+func _on_trench_dug(cells: int) -> void:
+	_alerts.push("info", "trench", ["ALERT_TRENCH_DUG_TITLE", {"n": cells}],
+			["ALERT_TRENCH_DUG_BODY", {"n": cells, "fill": Catalog.TRENCH_FILL}], [], [], 8.0)
 
 
 ## Forest clearing: the queue ran empty (alert with what it brought back).

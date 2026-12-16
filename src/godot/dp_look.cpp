@@ -1446,7 +1446,7 @@ void DPLook::fill_splat(const dp::Game &g, bool worn_only) {
 			}
 		}
 	}
-	// Worn ground: structures (255) and houses (230), then a soft ring of trampled earth round them
+	// Worn ground: structures and dug trenches (255) and houses (230), then a soft ring of trampled earth round them
 	// (value - 95 per cell step, two steps: a 4-neighbour max dilation applied twice). Only cells
 	// within two steps of a changed source cell can change, so a structure change rewrites that
 	// rectangle instead of the whole map.
@@ -1456,6 +1456,8 @@ void DPLook::fill_splat(const dp::Game &g, bool worn_only) {
 			src[i] = 255;
 		} else if (t.cells[i] == dp::Terrain::House) {
 			src[i] = 230;
+		} else if (g.trench_at(static_cast<int>(i)) == 2) {
+			src[i] = 255; // a dug trench: bare earth, grass folds away (spoil ring round it)
 		}
 	}
 	int x0 = 0, y0 = 0, x1 = W - 1, y1 = H - 1;

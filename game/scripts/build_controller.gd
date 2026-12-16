@@ -131,6 +131,9 @@ func pick_slot(slot: int) -> void:
 		if tools[slot - 1] == "clear_forest" and tool in Catalog.CLEAR_TOOLS:
 			set_tool("")  # same for the clearing tile: mark or cancel, pressing it again drops it
 			return
+		if tools[slot - 1] == "trench" and tool in Catalog.TRENCH_TOOLS:
+			set_tool("")  # and for the trench tile
+			return
 		set_tool(tools[slot - 1])
 
 
@@ -189,7 +192,7 @@ func rotate_placement(dir := 1) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if world == null or hud_blocking:
 		return
-	for i in range(1, 8):
+	for i in range(1, 9):
 		if InputMap.has_action("build_slot_%d" % i) and event.is_action_pressed("build_slot_%d" % i):
 			pick_slot(i)
 			get_viewport().set_input_as_handled()
@@ -211,6 +214,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			cycle_mine_tool(dir)  # R: lay → re-arm → clear
 		elif tool in Catalog.CLEAR_TOOLS:
 			set_tool(Catalog.CLEAR_TOOLS[posmod(Catalog.CLEAR_TOOLS.find(tool) + dir, Catalog.CLEAR_TOOLS.size())])
+		elif tool in Catalog.TRENCH_TOOLS:
+			set_tool(Catalog.TRENCH_TOOLS[posmod(Catalog.TRENCH_TOOLS.find(tool) + dir, Catalog.TRENCH_TOOLS.size())])
 		elif tool in Catalog.LINE_TOOLS:
 			cycle_tier(dir)  # walls have no rotation: R picks the tier instead
 		elif tool == "" and selected.x >= 0:
@@ -229,7 +234,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event.is_action_pressed("build_secondary"):
 		# Forest clearing: right-drag takes marked cells off the queue (a plain right-click on
 		# unmarked ground still drops the tool, see _on_cancel_released).
-		if tool in Catalog.CLEAR_TOOLS and _hover.x >= 0:
+		if (tool in Catalog.CLEAR_TOOLS or tool in Catalog.TRENCH_TOOLS) and _hover.x >= 0:
 			_cancel_from = _hover
 			get_viewport().set_input_as_handled()
 			return
@@ -351,7 +356,7 @@ func _on_primary_pressed() -> void:
 		"":
 			select(_hover)
 		"wall", "upgrade", "man_wall", "mines", "mines_rearm", "mines_clear", "path", "road", "road_remove", \
-				"clear_forest", "clear_forest_cancel":
+				"clear_forest", "clear_forest_cancel", "trench", "trench_cancel":
 			_drag_from = _hover
 		"veh_move", "veh_patrol", "veh_sortie", "veh_guard":
 			_vehicle_click()
@@ -397,6 +402,10 @@ func _on_primary_released() -> void:
 		return
 	if tool in Catalog.CLEAR_TOOLS and _drag_from.x >= 0:
 		_apply_clearing(_drag_from, _hover if _hover.x >= 0 else _drag_from, tool == "clear_forest_cancel")
+		_drag_from = Vector2i(-1, -1)
+		return
+	if tool in Catalog.TRENCH_TOOLS and _drag_from.x >= 0:
+		_apply_trench(_drag_from, _hover if _hover.x >= 0 else _drag_from, tool == "trench_cancel")
 		_drag_from = Vector2i(-1, -1)
 		return
 	if tool == "man_wall" and _drag_from.x >= 0:
@@ -745,6 +754,17 @@ func _draw_preview() -> void:
 			_draw_clear_preview(cancel, cp)
 			info.merge({"valid": cp.valid, "cost": cp.cost, "refund": cp.refund, "count": cp.count, "eta": cp.eta,
 					"reason": cp.reason, "size": cp.size, "cancel": cancel, "dragging": start.x >= 0})
+		"trench", "trench_cancel":
+			# Same as the clearing tools: right-drag cancels with either tool.
+			var cancel := tool == "trench_cancel" or _cancel_from.x >= 0
+			var start := _cancel_from if _cancel_from.x >= 0 else _drag_from
+			var from := start if start.x >= 0 else _hover
+			var to := _hover if _hover.x >= 0 else from
+			var tp := trench_preview(cancel, from, to)
+			_draw_trench_marks()
+			_draw_clear_preview(cancel, tp)
+			info.merge({"valid": tp.valid, "cost": tp.cost, "refund": tp.refund, "count": tp.count, "eta": tp.eta,
+					"filled": tp.filled, "reason": tp.reason, "size": tp.size, "cancel": cancel, "dragging": start.x >= 0})
 		"path", "road", "road_remove":
 			var from := _drag_from if _drag_from.x >= 0 else _hover
 			var to := _hover if _hover.x >= 0 else from
@@ -1513,7 +1533,7 @@ func _draw_clear_preview(cancel: bool, p: Dictionary) -> void:
 		_cells_fill(p.ok, Color(T.DANGER, 0.42))
 		_cross_marks(p.ok, Color(T.ON_ACCENT, 0.85))
 	else:
-		var blocked := str(p.reason) in ["ERR_NO_MATERIALS", "ERR_CLEAR_QUEUE_FULL"]
+		var blocked := str(p.reason) in ["ERR_NO_MATERIALS", "ERR_CLEAR_QUEUE_FULL", "ERR_TRENCH_QUEUE_FULL"]
 		_cells_fill(p.ok, Color(T.DANGER, 0.45) if blocked else Color(MINE_OK, 0.55))
 		_cells_outline(p.marked, Color(T.DANGER, 0.7))
 	_rect_outline(p.from, p.to, Color(T.TEXT, 0.8))
@@ -1559,11 +1579,112 @@ func _on_cancel_released() -> void:
 	var from := _cancel_from
 	_cancel_from = Vector2i(-1, -1)
 	var to := _hover if _hover.x >= 0 else from
-	var p := clear_preview(true, from, to)
+	var trench := tool in Catalog.TRENCH_TOOLS
+	var p := trench_preview(true, from, to) if trench else clear_preview(true, from, to)
 	if from == to and not bool(p.valid):
 		set_tool("")
 		return
-	_apply_clearing(from, to, true)
+	if trench:
+		_apply_trench(from, to, true)
+	else:
+		_apply_clearing(from, to, true)
+
+
+# Trenches ---------------------------------------------------------------------------------
+
+## What a trench tool would do on the rectangle from→to (clamped like the mine tools). Mark: open
+## buildable grass / sand not yet marked is `ok`, marked or dug cells are `marked`, the rest is skipped
+## for free. Cancel: marked cells (refunded) and dug cells (filled in, free) are `ok`.
+## DPWorld.can_mark_trench() has the final count, cost, estimate and reason.
+func trench_preview(cancel: bool, from: Vector2i, to: Vector2i) -> Dictionary:
+	var rect := mine_rect(from, to)
+	var ok: Array = []
+	var marked: Array = []
+	var dug := 0
+	for y in range(rect.position.y, rect.end.y):
+		for x in range(rect.position.x, rect.end.x):
+			var c := Vector2i(x, y)
+			var info: Dictionary = world.call("get_cell_info", c)
+			if bool(info.get("trench", false)):
+				marked.append(c)
+			elif bool(info.get("trench_dug", false)):
+				marked.append(c)
+				dug += 1
+			elif not cancel and str(info.get("terrain", "")) in ["grass", "sand"] and bool(info.get("buildable", false)):
+				ok.append(c)
+	var out := {"ok": ok, "marked": marked, "count": ok.size(), "cost": 0, "refund": 0, "eta": 0.0, "filled": 0,
+		"reason": "", "valid": false, "size": rect.size, "from": rect.position, "to": rect.end - Vector2i.ONE}
+	if cancel:
+		out.ok = marked
+		out.marked = []
+		out.count = marked.size()
+		out.filled = dug
+		out.refund = (marked.size() - dug) * Catalog.TRENCH_COST
+		out.valid = not marked.is_empty()
+		out.reason = "" if out.valid else "ERR_NOTHING_MARKED"
+		return out
+	out.cost = ok.size() * Catalog.TRENCH_COST
+	if world.has_method("can_mark_trench"):
+		var r: Dictionary = world.call("can_mark_trench", out.from, out.to)
+		out.valid = bool(r.get("ok", false))
+		out.count = int(r.get("count", ok.size()))
+		out.cost = int(r.get("cost", out.cost))
+		out.eta = float(r.get("eta", 0.0))
+		out.reason = str(r.get("reason", ""))
+	else:
+		out.valid = not ok.is_empty()
+		out.reason = "" if out.valid else "ERR_NO_OPEN_GROUND"
+	return out
+
+
+# Marked and dug trench cells while a trench tool is on. Cached per get_trench_version().
+var _trench_seen := -1
+var _trench_queued: Array = []
+var _trench_active: Array = []
+var _trench_dug: Array = []
+
+
+func _draw_trench_marks() -> void:
+	if world == null or not world.has_method("get_trenches"):
+		return
+	var ver: int = world.call("get_trench_version")
+	if ver != _trench_seen:
+		_trench_seen = ver
+		_trench_queued.clear()
+		_trench_active.clear()
+		_trench_dug.clear()
+		var w: int = (world.call("get_map_size") as Vector2i).x
+		for v in world.call("get_trenches"):
+			var idx: int = v >> 4
+			var code: int = v & 15
+			var c := Vector2i(idx % w, idx / w)
+			if code == 2:
+				_trench_active.append(c)
+			elif code == 1:
+				_trench_queued.append(c)
+			else:
+				_trench_dug.append(c)
+	_square_dots(_trench_queued, Color(T.DANGER, 0.7), 0.22)
+	_square_dots(_trench_active, Color(T.ACCENT, 0.95), 0.32)
+	_cells_outline(_trench_dug, Color(T.TEXT, 0.5))
+
+
+func _apply_trench(from: Vector2i, to: Vector2i, cancel: bool) -> void:
+	var p := trench_preview(cancel, from, to)
+	if not bool(p.valid):
+		action_result.emit({"ok": false, "key": str(p.reason) if str(p.reason) != "" else "ERR_NO_OPEN_GROUND", "cost": int(p.cost)})
+		return
+	if cancel:
+		var before := int(world.call("get_state").get("materials", 0))
+		var n: int = world.call("cancel_trench", p.from, p.to) if world.has_method("cancel_trench") else 0
+		var back := maxi(0, int(world.call("get_state").get("materials", 0)) - before)
+		action_result.emit({"ok": true, "key": "TOAST_TRENCH_CANCELLED", "n": n, "cost": back})
+		return
+	var m: int = world.call("mark_trench", p.from, p.to) if world.has_method("mark_trench") else 0
+	if m > 0:
+		action_result.emit({"ok": true, "key": "TOAST_TRENCH_ORDERED", "n": m, "cost": m * Catalog.TRENCH_COST})
+	else:
+		action_result.emit({"ok": false, "key": "ERR_NO_OPEN_GROUND"})
 
 
 # Drones and the aerostat ----------------------------------------------------------------

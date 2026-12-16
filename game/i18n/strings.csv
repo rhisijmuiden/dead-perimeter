@@ -1148,3 +1148,27 @@ ALERT_CLEARING_DONE_TITLE,Forest cleared: {n} cells,Bos gekapt: {n} vakken
 ALERT_CLEARING_DONE_BODY,+{m} materials from the wood. The ground is open for building.,+{m} materialen uit het hout. De grond ligt open om te bouwen.
 NOISE_SRC_CLEARING,Chainsaws,Kettingzagen
 BASE_WORKERS_FELLING,{n} on the crew (repairs first) · {left} cells to fell,{n} in de ploeg (eerst reparaties) · {left} vakken te kappen
+TOOL_TRENCH,Trench,Loopgraaf
+TOOL_TRENCH_CANCEL,Cancel / fill in,Annuleren / dichtgooien
+HINT_TRENCH,"Drag over open ground (max 12×12) to mark a trench. 3 materials a cell. Builders dig it by day. The dead walk straight in and stay stuck until 4 fill a cell (alive or dead); then the rest climb over, slowed. Your vehicles cannot cross it. Right-drag cancels.","Sleep over open terrein (max. 12×12) om een loopgraaf te markeren. 3 materialen per vak. Bouwers graven hem overdag. De doden lopen er recht in en blijven vastzitten tot 4 een vak vullen (levend of dood); daarna klimt de rest eroverheen, trager. Je voertuigen kunnen er niet over. Rechts slepen annuleert."
+HINT_TRENCH_CANCEL,"Drag over marked cells to take them off the list (materials back), or over a dug trench to fill it in (free).","Sleep over gemarkeerde vakken om ze van de lijst te halen (materialen terug), of over een gegraven loopgraaf om hem dicht te gooien (gratis)."
+HUD_TRENCH_LINE_TRENCH,{n} materials a cell · max {max}×{max} · {fill} of the dead fill a cell · {queued} marked · {dug} dug,{n} materialen per vak · max. {max}×{max} · {fill} doden vullen een vak · {queued} gemarkeerd · {dug} gegraven
+HUD_TRENCH_LINE_TRENCH_CANCEL,Takes marks off the list ({n} back each) and fills dug trench in · {queued} marked · {dug} dug,Haalt markeringen van de lijst ({n} terug per vak) en gooit gegraven loopgraaf dicht · {queued} gemarkeerd · {dug} gegraven
+TIP_TRENCH_COUNT,{n} cells of trench · {w}×{h},{n} vakken loopgraaf · {w}×{h}
+TIP_TRENCH_COUNT_ONE,1 cell of trench · {w}×{h},1 vak loopgraaf · {w}×{h}
+TIP_TRENCH_CANCEL_COUNT,{n} marked or dug · {w}×{h},{n} gemarkeerd of gegraven · {w}×{h}
+TIP_TRENCH_FILL_IN,{n} dug cells get filled in (no refund),{n} gegraven vakken worden dichtgegooid (geen terugbetaling)
+TIP_TRENCH_ETA,About {t} of digging for the builders (by day),Ongeveer {t} graafwerk voor de bouwers (overdag)
+TOAST_TRENCH_ORDERED,{n} trench cells marked. {cost} materials,{n} loopgraafvakken gemarkeerd. {cost} materialen
+TOAST_TRENCH_CANCELLED,{n} trench cells cancelled or filled in. +{cost} materials back,{n} loopgraafvakken geannuleerd of dichtgegooid. +{cost} materialen terug
+ERR_NO_OPEN_GROUND,"No open ground for a trench here. Not on forest, water, roads, buildings or mines, and not next to a gate.","Geen open terrein voor een loopgraaf hier. Niet op bos, water, wegen, gebouwen of mijnen, en niet naast een poort."
+ERR_TRENCH_QUEUE_FULL,Too much trench marked already. Let the builders catch up.,Er is al te veel loopgraaf gemarkeerd. Laat de bouwers eerst bijkomen.
+ERR_TRENCH_TOO_LARGE,Too large. Mark at most 12 by 12 cells at a time.,Te groot. Markeer hoogstens 12 bij 12 vakken tegelijk.
+HUD_TRENCH,Trench to dig: {n},Loopgraaf te graven: {n}
+HUD_TRENCH_TRAPPED,Trench: {n} to dig · {t} trapped,Loopgraaf: {n} te graven · {t} vast
+HUD_TRENCH_TOOLTIP,"Trench cells left to dig, and the dead stuck in trenches right now. The repair crew digs by day, after repairs, upgrades and felling.","Loopgraafvakken die nog gegraven moeten worden, en de doden die nu in loopgraven vastzitten. De reparatieploeg graaft overdag, na reparaties, verbeteringen en kapwerk."
+ALERT_TRENCH_DUG_TITLE,Trench dug: {n} cells,Loopgraaf gegraven: {n} vakken
+ALERT_TRENCH_DUG_BODY,The dead that walk in stay stuck until {fill} fill a cell. Keep it under fire.,Doden die erin lopen blijven vastzitten tot {fill} een vak vullen. Houd hem onder vuur.
+NOISE_SRC_TRENCHING,Digging,Graafwerk
+BASE_WORKERS_DIGGING,· {left} trench cells to dig,· {left} loopgraafvakken te graven
+BASE_WORKERS_DIGGING_ONLY,{n} on the crew (repairs first) · {left} trench cells to dig,{n} in de ploeg (eerst reparaties) · {left} loopgraafvakken te graven

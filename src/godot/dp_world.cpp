@@ -113,6 +113,12 @@ void DPWorld::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("cancel_clearing", "a", "b"), &DPWorld::cancel_clearing);
 	ClassDB::bind_method(D_METHOD("get_clearing"), &DPWorld::get_clearing);
 	ClassDB::bind_method(D_METHOD("get_clearing_version"), &DPWorld::get_clearing_version);
+	// Trenches
+	ClassDB::bind_method(D_METHOD("can_mark_trench", "a", "b"), &DPWorld::can_mark_trench);
+	ClassDB::bind_method(D_METHOD("mark_trench", "a", "b"), &DPWorld::mark_trench);
+	ClassDB::bind_method(D_METHOD("cancel_trench", "a", "b"), &DPWorld::cancel_trench);
+	ClassDB::bind_method(D_METHOD("get_trenches"), &DPWorld::get_trenches);
+	ClassDB::bind_method(D_METHOD("get_trench_version"), &DPWorld::get_trench_version);
 	ClassDB::bind_method(D_METHOD("get_visibility"), &DPWorld::get_visibility);
 	ClassDB::bind_method(D_METHOD("get_visibility_size"), &DPWorld::get_visibility_size);
 	// Step 3f vehicles and roads
@@ -186,6 +192,8 @@ void DPWorld::_bind_methods() {
 	ADD_SIGNAL(MethodInfo("decoy_dropped", PropertyInfo(Variant::FLOAT, "x"), PropertyInfo(Variant::FLOAT, "y")));
 	// Forest clearing: the queue ran empty after felling `cells` cells (`materials` back as wood).
 	ADD_SIGNAL(MethodInfo("clearing_done", PropertyInfo(Variant::INT, "cells"), PropertyInfo(Variant::INT, "materials")));
+	// Trenches: the dig queue ran empty after digging `cells` cells.
+	ADD_SIGNAL(MethodInfo("trench_dug", PropertyInfo(Variant::INT, "cells")));
 	ADD_SIGNAL(MethodInfo("bomb_dropped", PropertyInfo(Variant::INT, "kills"), PropertyInfo(Variant::FLOAT, "x"), PropertyInfo(Variant::FLOAT, "y")));
 	// Step 3f
 	ADD_SIGNAL(MethodInfo("vehicle_arrived", PropertyInfo(Variant::INT, "vehicle_id")));
@@ -499,6 +507,9 @@ void DPWorld::drain_events() {
 			case dp::GameEvent::ClearingDone:
 				emit_signal("clearing_done", e.a, e.b);
 				break;
+			case dp::GameEvent::TrenchDug:
+				emit_signal("trench_dug", e.a);
+				break;
 			case dp::GameEvent::VehicleArrived:
 				emit_signal("vehicle_arrived", e.a);
 				break;
@@ -620,6 +631,19 @@ Dictionary DPWorld::get_cell_info(const Vector2i &cell) const {
 			d["clearing_progress"] = static_cast<double>(game_.clearing_progress(ci));
 		}
 		d["cleared"] = cl == 2;
+		// Trenches: marked (and how far dug), or dug with its fill (bridged when full).
+		const uint8_t tr = game_.trench_at(ci);
+		d["trench"] = tr == 1;
+		if (tr == 1) {
+			d["trench_progress"] = static_cast<double>(game_.trench_progress(ci));
+		}
+		d["trench_dug"] = tr == 2;
+		if (tr == 2) {
+			d["trench_fill"] = game_.trench_fill(ci);
+			d["trench_capacity"] = dp::TRENCH_FILL;
+			d["trench_trapped"] = game_.trench_live(ci);
+			d["trench_bridged"] = game_.trench_bridged(ci);
+		}
 	}
 	if (s) {
 		// Step 3a: job slots; `production` (per in-game hour, windmill/generator: kW) and `stored` only
@@ -1210,6 +1234,11 @@ Dictionary DPWorld::get_state() const {
 	d["clearing_queued"] = game_.clearing_queued();
 	d["clearing_rate"] = static_cast<double>(game_.clearing_rate());
 	d["clearing_working"] = game_.clearing_working();
+	// Trenches: marked cells left to dig, cells dug, walkers trapped alive, crew members digging.
+	d["trench_queued"] = game_.trench_queued();
+	d["trenches_dug"] = game_.trenches_dug();
+	d["trench_trapped"] = game_.trench_trapped();
+	d["trench_working"] = game_.trench_working();
 	d["radar_towers"] = game_.radar_towers();
 	d["roaming_walkers"] = game_.roaming_walkers();
 	const dp::AerostatState &as = game_.aerostat();
@@ -1438,6 +1467,54 @@ PackedInt32Array DPWorld::get_clearing() const {
 }
 
 int DPWorld::get_clearing_version() const { return static_cast<int>(game_.clearing_version()); }
+
+// ---------------------------------------------------------------- trenches
+
+Dictionary DPWorld::can_mark_trench(const Vector2i &a, const Vector2i &b) const {
+	dp::TrenchCheck c;
+	if (started_) {
+		c = game_.can_mark_trench(to_cell(a), to_cell(b));
+	} else {
+		c.reason = "ERR_GAME_OVER";
+	}
+	Dictionary d;
+	d["ok"] = c.ok;
+	d["reason"] = String(c.reason.c_str());
+	d["count"] = c.count;
+	d["cost"] = c.cost;
+	d["eta"] = static_cast<double>(c.eta); // game seconds with the current crew, -1 without one
+	return d;
+}
+
+int DPWorld::mark_trench(const Vector2i &a, const Vector2i &b) { return started_ ? game_.mark_trench(to_cell(a), to_cell(b)) : 0; }
+
+int DPWorld::cancel_trench(const Vector2i &a, const Vector2i &b) { return started_ ? game_.cancel_trench(to_cell(a), to_cell(b)) : 0; }
+
+PackedInt32Array DPWorld::get_trenches() const {
+	PackedInt32Array out;
+	const int nq = game_.trench_queued();
+	const int nd = game_.trenches_dug();
+	if (nq + nd <= 0) {
+		return out;
+	}
+	out.resize(nq + nd);
+	int32_t *w = out.ptrw();
+	int k = 0;
+	game_.for_each_trench_job([&](int cell, float) {
+		if (k < nq) {
+			w[k++] = static_cast<int32_t>(cell) * 16 + (game_.trench_active(cell) ? 2 : 1);
+		}
+	});
+	for (const int cell : game_.trench_cells()) {
+		if (k < nq + nd) {
+			w[k++] = static_cast<int32_t>(cell) * 16 + 3 + game_.trench_fill(cell); // 3..3+TRENCH_FILL
+		}
+	}
+	out.resize(k);
+	return out;
+}
+
+int DPWorld::get_trench_version() const { return static_cast<int>(game_.trench_version()); }
 
 bool DPWorld::move_aerostat(double x, double y) { return started_ && game_.move_aerostat(static_cast<float>(x), static_cast<float>(y)); }
 
