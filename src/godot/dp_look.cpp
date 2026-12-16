@@ -1350,7 +1350,7 @@ void DPLook::build(Node3D *parent, const dp::Game &g) {
 	trample_dirty_ = false;
 	tb_x0_ = tb_z0_ = 1;
 	tb_x1_ = tb_z1_ = 0;
-	sent_trample_box_ = Color(1e9f, 1e9f, -1e9f, -1e9f);
+	sent_trample_box_ = Vector4(1e9f, 1e9f, -1e9f, -1e9f);
 	m_grass_->set_shader_parameter("trample_box", sent_trample_box_);
 	trample_acc_ = trample_up_ = 0.0f;
 	{
@@ -1609,15 +1609,16 @@ bool DPLook::fill_roads(const dp::Game &g) {
 		}
 	}
 	// Box round every road cell plus the two cells the field reaches (and a texel of filtering).
-	Color box(1e9f, 1e9f, -1e9f, -1e9f);
+	// Vector4, not Color: a Color sent to a vec4 uniform came out wrong (no road drawn at all).
+	Vector4 box(1e9f, 1e9f, -1e9f, -1e9f);
 	if (any) {
 		for (int y = 0; y < H; ++y) {
 			for (int x = 0; x < W; ++x) {
 				if (r[static_cast<size_t>(y * W + x)]) {
-					box.r = std::min(box.r, static_cast<float>(x - 3) * dp::CELL);
-					box.g = std::min(box.g, static_cast<float>(y - 3) * dp::CELL);
-					box.b = std::max(box.b, static_cast<float>(x + 4) * dp::CELL);
-					box.a = std::max(box.a, static_cast<float>(y + 4) * dp::CELL);
+					box.x = std::min(box.x, static_cast<float>(x - 3) * dp::CELL);
+					box.y = std::min(box.y, static_cast<float>(y - 3) * dp::CELL);
+					box.z = std::max(box.z, static_cast<float>(x + 4) * dp::CELL);
+					box.w = std::max(box.w, static_cast<float>(y + 4) * dp::CELL);
 				}
 			}
 		}
@@ -1722,8 +1723,8 @@ void DPLook::update_trample(float dt) {
 		trample_img_->set_data(trample_w_, trample_w_, false, Image::FORMAT_R8, b);
 		trample_tex_->update(trample_img_);
 		// Shader box in metres, one texel of filtering margin.
-		const Color box = tb_x0_ > tb_x1_ ? Color(1e9f, 1e9f, -1e9f, -1e9f)
-										  : Color(static_cast<float>(tb_x0_ - 1), static_cast<float>(tb_z0_ - 1), static_cast<float>(tb_x1_ + 2),
+		const Vector4 box = tb_x0_ > tb_x1_ ? Vector4(1e9f, 1e9f, -1e9f, -1e9f)
+										  : Vector4(static_cast<float>(tb_x0_ - 1), static_cast<float>(tb_z0_ - 1), static_cast<float>(tb_x1_ + 2),
 													static_cast<float>(tb_z1_ + 2));
 		if (box != sent_trample_box_) {
 			sent_trample_box_ = box;
