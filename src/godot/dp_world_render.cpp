@@ -321,6 +321,37 @@ void fragment() {
 	} else if (so < 0.0 || so > L) {
 		discard;
 	}
+	// ... the cone where the density is not yet nil (2.2 radii), so the samples are not spread over
+	// the whole cylinder: near the thin lens end they mostly missed the core and the few hits made a
+	// bright dotted streak. Inside the double cone: f(t) >= 0; the slab keeps only the front nappe.
+	{
+		float k = 2.2 * scale_v * (r1 - r0) / max(L, 1e-4); // tan of the cone's half angle
+		float s_apex = -r0 * L / max(r1 - r0, 1e-4);
+		vec3 co = oc - ax * s_apex;
+		float cos2 = 1.0 / (1.0 + k * k);
+		float cs_ = dot(co, ax);
+		float a = sd * sd - cos2, b = sd * cs_ - cos2 * dot(rd, co), c = cs_ * cs_ - cos2 * dot(co, co);
+		float dc = b * b - a * c;
+		if (dc <= 0.0) {
+			if (a < 0.0) {
+				discard;
+			}
+		} else if (abs(a) > 1e-6) {
+			float sc = sqrt(dc);
+			float ta = (-b - sc) / a, tb = (-b + sc) / a;
+			float lo = min(ta, tb), hi = max(ta, tb);
+			if (a < 0.0) {
+				t0 = max(t0, lo);
+				t1 = min(t1, hi);
+			} else if (t1 <= lo || t0 >= hi) {
+				// whole segment already outside [lo, hi]: inside the cone
+			} else if (t0 < lo) {
+				t1 = lo;
+			} else {
+				t0 = max(t0, hi);
+			}
+		}
+	}
 	// ... the eye and whatever the beam hits.
 	t0 = max(t0, 0.0);
 	t1 = min(t1, t_scene);
