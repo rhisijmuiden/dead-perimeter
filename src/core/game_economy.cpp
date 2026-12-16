@@ -409,6 +409,19 @@ void Game::materials_income(float dt) {
 	}
 }
 
+void Game::ammo_income(float dt) {
+	// Balance pass 4: same as materials, whole rounds, lost at a full store.
+	ammo_acc_ += ammo_per_min() * dt / 60.0f;
+	if (ammo_acc_ >= 1.0f) {
+		const int whole = static_cast<int>(ammo_acc_);
+		ammo_acc_ -= static_cast<float>(whole);
+		const int cap = ammo_cap();
+		if (ammo < cap) {
+			ammo = std::min(cap, ammo + whole);
+		}
+	}
+}
+
 // ---------------------------------------------------------------- balance pass 2: survivor flow
 
 int Game::radio_masts() const {

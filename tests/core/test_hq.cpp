@@ -417,6 +417,7 @@ TEST_CASE("barracks: locked behind research, houses 8, blocks, draws 2 kW at nig
 TEST_CASE("supply: 10:00 delivery, inbound signal at 09:30, amounts, noise window, next day") {
 	Game g;
 	g.new_game(42);
+	g.set_supply_line(false); // exact ammo counts (balance pass 4: ammo flows in steadily)
 	g.set_auto_repair(false);
 	g.fuel = 100.0f;
 	CHECK(g.supply_eta_hours() == doctest::Approx(2.0f));
@@ -474,6 +475,7 @@ TEST_CASE("supply: 10:00 delivery, inbound signal at 09:30, amounts, noise windo
 TEST_CASE("supply: storage caps, the flight path and the noise window length") {
 	Game g;
 	g.new_game(7);
+	g.set_supply_line(false); // exact ammo counts (balance pass 4: ammo flows in steadily)
 	g.ammo = g.ammo_cap() - 100;
 	g.fuel = g.fuel_cap();
 	g.food = g.food_cap() - 2.0f;

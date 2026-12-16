@@ -297,7 +297,9 @@ func _economy(w: Node3D) -> void:
 	var ammo0: int = w.get_state()["ammo"]
 	var killed0: int = w.get_state()["zombies_killed"]
 	w.debug_advance(12.0)
-	_check(w.get_state()["ammo"] == ammo0, "unmanned MG did not fire")
+	# Balance pass 4: ammo flows in steadily, so "did not fire" = the stock did not drop.
+	_check(w.get_state()["ammo"] >= ammo0, "unmanned MG did not fire")
+	_check(w.get_state()["zombies_killed"] == killed0, "unmanned MG killed nobody")
 	w.set_job_priority(PackedStringArray(["defence", "water", "food", "repair"]))
 	_check(w.get_cell_info(mg)["jobs_filled"] == 1, "MG tower manned again")
 	for i in 30:

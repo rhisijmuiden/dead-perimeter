@@ -643,6 +643,7 @@ Dictionary DPWorld::get_cell_info(const Vector2i &cell) const {
 			d["on_air"] = s->powered; // balance pass 2
 		} else if (s->kind == dp::Kind::SupplyDepot) {
 			d["materials_per_min"] = static_cast<double>(dp::DEPOT_PER_MIN); // balance pass 1
+			d["ammo_per_min"] = static_cast<double>(dp::AMMO_DEPOT_PER_MIN); // balance pass 4
 		} else if (s->kind == dp::Kind::RadarTower) {
 			d["radar_range_m"] = static_cast<double>(game_.radar_range());
 			d["dish_angle"] = static_cast<double>(s->dish);
@@ -1024,6 +1025,10 @@ Dictionary DPWorld::get_state() const {
 	d["materials_per_min"] = static_cast<double>(game_.materials_per_min());
 	d["supply_line_per_min"] = static_cast<double>(game_.supply_line_per_min());
 	d["depots_per_min"] = static_cast<double>(game_.depots_per_min());
+	d["ammo_per_min"] = static_cast<double>(game_.ammo_per_min()); // balance pass 4
+	d["ammo_line_per_min"] = static_cast<double>(game_.ammo_line_per_min());
+	d["ammo_depots_per_min"] = static_cast<double>(game_.ammo_depots_per_min());
+	d["supply_ammo_today"] = game_.supply_ammo_today();
 	d["supply_depots"] = game_.supply_depots();
 	d["supply_depots_max"] = dp::DEPOT_MAX;
 	d["command_rating"] = game_.command_rating();
