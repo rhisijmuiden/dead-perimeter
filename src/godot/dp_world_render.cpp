@@ -2375,11 +2375,21 @@ void DPWorld::update_light_budget(float real_dt) {
 	const Vector3 focus = camera_focus();
 	light_cands_.clear();
 	auto add = [&](Light3D *l, float weight) {
-		if (l && l->is_visible_in_tree()) {
-			const Vector3 p = l->get_global_position();
-			const float d2 = Vector2(p.x - focus.x, p.z - focus.z).length_squared();
-			light_cands_.push_back({ l, d2 > 90.0f * 90.0f ? 1e30f : d2 * weight });
+		if (!l) {
+			return;
 		}
+		if (!l->is_visible_in_tree()) {
+			if (l->has_shadow()) {
+				l->set_shadow(false); // a hidden light must not come back later with a stale shadow
+			}
+			return;
+		}
+		const Vector3 p = l->get_global_position();
+		const float d2 = Vector2(p.x - focus.x, p.z - focus.z).length_squared();
+		// Hysteresis: a light that already casts a shadow scores 20 % better, so two sweeping or
+		// swinging lights at similar distance don't swap shadows (and re-pack the atlas) every pass.
+		const float keep = l->has_shadow() ? 0.8f : 1.0f;
+		light_cands_.push_back({ l, d2 > 90.0f * 90.0f ? 1e30f : d2 * weight * keep });
 	};
 	for (const StructVisual &v : visuals_) {
 		if (!v.root) {
