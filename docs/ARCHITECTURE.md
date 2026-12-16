@@ -125,7 +125,7 @@ game_over: bool
   written in one buffer per frame (`multimesh.buffer`), not per-instance calls.
 - MG nest: sandbag ring + rotating turret with a visible barrel; muzzle flash `OmniLight3D`
   `#FFE7A3`; tracers as short stretched quads along the barrel; searchlight `SpotLight3D`
-  `#FFB45A` at night when powered.
+  cool white `#DCE8FF` at night when powered (phase 5; was sodium `#FFB45A`).
 - Generator: box with exhaust; black smoke particles while running.
 - Walls: crowd-barrier boxes + wire; damaged sections tint towards `#F2664D`, destroyed = rubble.
 
@@ -1952,8 +1952,8 @@ gameplay state; `dp_world_render.cpp` only calls into it (`build_static_world`, 
   blocky darker repair patches, lighter polished wheel paths, a faded centre dash (drawn exactly from
   the cell centre, `texelFetch` of the code), crumbling edges with dirt and a gravel / dirt verge.
   `ground_masks().z` includes it, so grass, bushes and rocks fold away within ~1.5 m of a laid centre
-  line. Trees with their trunk on or within 1.6 m of a laid road cell are not drawn (`rebuild_trees`;
-  the core already kills the trees in the cell itself). The old vertex-coloured decal skin
+  line. Trees whose crown (85 % of the variant's crown radius x scale, at least 1.6 m) reaches a laid
+  road cell are not drawn (`rebuild_trees`, phase 5; the core already kills the trees in the cell itself). The old vertex-coloured decal skin
   (`build_road_chunk`) is gone.
 - **Trampled grass** (phase 4 fix): `trample(x, z, r, amount)` stamps a 512x512 R8 map (1 texel per
   metre) along tyre / track prints off roads; the grass vertex shader lays blades flat (to ~18 %
@@ -2015,12 +2015,15 @@ gameplay state; `dp_world_render.cpp` only calls into it (`build_static_world`, 
   torn into lace by a coarser noise (1.7 m) with wide ramps (no small sharp curls close up); the
   waterline fades in over the first centimetres.
 - **Night fog** (Forward+ only; the Compatibility renderer has no fog shaders): a `FogVolume` box over the
-  map (24 m tall, height falloff 0.12, density up to 0.04); env volumetric fog is enabled only after
+  map and the land beyond its edge (24 m tall, height falloff 0.12, density up to 0.028, phase 5); env volumetric fog is enabled only after
   dusk (`night > 0.35`) and its global density stays 0. The haze must scatter, not absorb: anisotropy
   0.3 (a mild forward lobe: lamps and fires still halo, but the high camera also gets moonlight
   scattered back up; at 0.45 almost none came back) and the moon's `light_volumetric_fog_energy` 0.9
   (`MOON_FOG`, was 0.25), so it adds about as much light as it takes over moonlit ground (polish
   round 2: at 0.045 / 0.45 / 0.25 the open grass came out ~20-30 % darker than without the fog).
+  Phase 5: the blue-grey albedo (0.62, 0.68, 0.78) at density 0.04 with ambient inject 0.8 still took
+  ~15 % off open grass and turned it blue; now a neutral albedo (0.88, 0.9, 0.86), density 0.028 and
+  inject 0.4: open grass with / without the fog 1.01 (mean pixel value, seed 4242, lavapipe).
   Lamps, fires and searchlights (fog energy 1) light it clearly. Night moon 0.62 and ambient energy
   1.3, slightly cold moon.
 - **Grading**: `adjustment_contrast/saturation` per time of day (less saturated, more contrast at night).
@@ -2046,6 +2049,7 @@ setting changes (pause menu and main menu: "Graphics" segmented control). Safe t
 | SSAO / SSIL | off / off | low, half size / off | medium / low, half | high / medium |
 | Sun shadows | 2 splits, 90 m, 2k atlas | 4 splits, 115 m, 4k | 4 splits, 135 m, 4k | 4 splits, 170 m, 8k |
 | Anti-aliasing / scaling | FXAA, FSR 1 at 77 % | FXAA | MSAA 2x | MSAA 4x |
+| Shadowed local lights (phase 5) | 0 | 2 | 4 | 6 |
 
 FSR, SSIL, FXAA and the fog volume apply in Forward+ only. Grass tufts are batched per 16x16 cells
 (32 m boxes, 4 per chunk) so frustum culling drops more off-screen vertex work; bushes, rocks and
@@ -2134,3 +2138,58 @@ after a wall and a few MG towers. Now:
   `get_cell_info` on a depot: `materials_per_min`.
 - The unlimited test option is unchanged (materials topped up, no income added). Tests that count
   materials exactly call `Game::set_supply_line(false)`.
+
+## Light and night (graphics phase 5, DesignPiet, `dp_world_render.cpp`, `dp_fx.cpp`, `dp_look.cpp`)
+
+Presentation only: no gameplay or `get_state()` change. Searchlights keep their gameplay meaning
+(same range, aim and on/off rules: lit when manned or automatic, powered, at night).
+
+- **Light shafts** (`BEAM_SHADER`, searchlights and vehicle headlights): a ray-marched volume, not an
+  additive cone skin. The mesh is a capped bounding cone `BEAM_BOUND` (1.45) x wider than the shaft,
+  drawn back faces only with the depth test off, so each pixel is shaded once from outside or inside
+  the beam. Per pixel the view ray is clipped to the bounding cylinder, the beam's length and the
+  scene depth (depth texture), then `steps` jittered samples (10 searchlight, 6 headlight) integrate a
+  gaussian density across the beam (`r0` / `r1` radius at the lens / far end) that thins along it,
+  modulated by slow drifting dust from the shared noise texture. Output saturates (`1 - exp`), fog
+  disabled. Soft edges from every angle, a soft end where the shaft meets the ground, no hard planes.
+  With the eye inside the beam the haze is thinned by how deep inside it is (the old cone filled the
+  screen with orange haze). Searchlight: cool white `C_SEARCH` `#DCE8FF`, shaft energy 0.32, SpotLight
+  energy 22, cone 14 deg, spot attenuation 1.25 (soft pool edge), fog energy 0.35 (the shaft mesh draws
+  the beam; the froxel fog only adds a little). The SpotLight sits 0.4 m in front of the lens so the
+  lamp housing does not shadow its own pool once the light gets shadows. Headlights: one faint shaft per vehicle between its
+  lamps (two overlapping cones stacked into hard wedges from above), energy 0.16.
+- **Light budget** (`update_light_budget`, 4x a second): the lit searchlights, flares, pole lamps and
+  building lights (barracks, HQ, research tent) nearest the camera focus get real shadows, flares
+  first (weight 0.3), then searchlights (0.6), then lamps (1.0) on squared distance, none past 90 m,
+  `SHADOW_LIGHTS_Q` = 0 / 2 / 4 / 6 by preset. Shadows are switched only when the choice changes.
+  `debug_render_stats()`: `shadow_lights`, `light_candidates`. Omni lights use dual-paraboloid shadows.
+- **Practical lights**: pole lamps are warm sodium pools (range 12 m, energy 1.8) under a glowing
+  lamp; while the grid is short (`power_demand > power_produced`) or the fuel is nearly gone (< 8 L)
+  they flicker: a slow dim wander plus short dropouts, per lamp out of phase, the bulb goes dark in a
+  dropout. Barracks: a warm window-spill light in front of the long side lays a pool on the ground.
+- **Flares** (`DPFx::flare(pos, burn)`, dev `debug_fx("flare", pos)`, burst 30 m over the point): up
+  to 4; a white-hot camera-facing star with a soft halo (`FLARE_SHADER`) swinging under its canopy
+  (two out-of-phase pendulums) as it drifts down with the wind at 2 m/s, a pale smoke trail lit by the
+  flare itself, a warm-white OmniLight (energy 14, range 60 m, attenuation 0.8, flicker) whose shadows
+  swing. Look only: there is no flare item in the core yet; a gameplay flare should call `fx_.flare`
+  and light the visibility grid like a mine blast does.
+- **Moon and sky**: the key light's angular size grows from 0.6 deg by day to 1.5 deg at night (softer
+  moon shadows). Background is a `Sky` with `SKY_SHADER` (radiance 64, no `TIME`, re-rendered only when
+  its colours change): horizon haze in the depth-fog colour, darker zenith, the moon disc and a cold
+  glow round the key light (warm sun glow by day), stars at night (not in the reflection cubemap).
+  Depth fog at night is moonlit haze `(0.085, 0.105, 0.15)` instead of the near-black sky colour.
+- **Beyond the map edge**: the old flat dark plane under the terrain (a black band with the edge
+  trees cut out against it) is replaced by the boundary extruded outwards in rings (4 .. 700 m), flat
+  at the edge height, kept above the water, drawn with the terrain material (its biome map clamps at
+  the border, so the edge biome carries on); the night fog box covers it, and `volumetric_fog_sky_affect` 1.0 lets
+  that haze veil the low sky too (at 0 the horizon stayed a black band behind the tree line).
+- **Leftovers from phase 1**: tree `light()` narrows the sun-shadow range with distance and on the far
+  LOD (floor 0.3 near, 0.68 far; the moon sheen uses the same smoothed value): the filter grain read
+  as dotted shadows on distant pines. Water depth uses a cubic B-spline of the height texture (four
+  bilinear taps): bilinear heights kinked the shoreline and the foam along it at every grid corner.
+- **Terrain / grass cost**: `road_box` (metres, round every laid road cell + 3 cells) and
+  `trample_box` (pressed texels + 1) uniforms: outside them the terrain fragment and every grass /
+  clutter vertex skip the road distance-field and trample reads. The trample decay loop runs over the
+  pressed box only and the box empties when everything has sprung back. Both boxes go to the shaders as
+  `Vector4`: sent as a `Color` the box came out wrong and clipped every road away.
+
