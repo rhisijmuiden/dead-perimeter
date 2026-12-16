@@ -691,6 +691,7 @@ TEST_CASE("APC: load a squad, drive, unload; squad orders work again; reasons") 
 TEST_CASE("weapons: .50 cal kills seen walkers and uses ammo; no fire at unseen walkers; LOS") {
 	Game g;
 	const CellPos cp = setup(g);
+	g.set_supply_line(false); // exact ammo counts (balance pass 4: ammo flows in steadily)
 	const Vec2 p = centre(cp.x + 40, cp.y + 40);
 	const int id = g.debug_spawn_vehicle(VehicleKind::Patrol4x4, p.x, p.y);
 	CHECK(g.vehicle(id)->state == VehState::Parked);
@@ -737,6 +738,7 @@ TEST_CASE("weapons: .50 cal kills seen walkers and uses ammo; no fire at unseen 
 TEST_CASE("weapons: tank HE splash kills a group, minimum range 15 m (coax inside it), APC 30 mm splash") {
 	Game g;
 	const CellPos cp = setup(g);
+	g.set_supply_line(false); // exact ammo counts (balance pass 4: ammo flows in steadily)
 	const Vec2 p = centre(cp.x + 40, cp.y + 40);
 	const int id = g.debug_spawn_vehicle(VehicleKind::Mbt, p.x, p.y);
 	REQUIRE(id > 0);
@@ -862,6 +864,7 @@ TEST_CASE("headlights: night speed, light attractor and lure, vision") {
 TEST_CASE("the dead: bite vehicles (armour), destroy them, crew lost, wreck stays 60 s") {
 	Game g;
 	const CellPos cp = setup(g);
+	g.set_supply_line(false); // exact ammo counts (balance pass 4: ammo flows in steadily)
 	const Vec2 p = centre(cp.x + 40, cp.y + 40);
 	const int id = g.debug_spawn_vehicle(VehicleKind::Patrol4x4, p.x, p.y);
 	g.ammo = 0; // it cannot shoot back

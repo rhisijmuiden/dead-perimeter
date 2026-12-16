@@ -738,7 +738,11 @@ func get_state() -> Dictionary:
 		"supply_line_per_min": 60.0, "depots_per_min": 20.0 * mini(3, _cells_of("supply_depot").size()),
 		"supply_depots": _cells_of("supply_depot").size(), "supply_depots_max": 3,
 		"command_rating": 0, "command_rating_max": 20, "rating_kills": 0, "rating_kills_per_level": 250,
-		"ammo_cap": 4000 + 3000 * _cells_of("warehouse").size(),
+		"ammo_cap": 6000 + 3000 * _cells_of("warehouse").size(),
+		# Balance pass 4: steady ammo (figures only, like materials).
+		"ammo_per_min": 40.0 + 15.0 * mini(3, _cells_of("supply_depot").size()),
+		"ammo_line_per_min": 40.0, "ammo_depots_per_min": 15.0 * mini(3, _cells_of("supply_depot").size()),
+		"supply_ammo_today": 600,
 		"fuel_cap": 400.0 + 300.0 * _cells_of("warehouse").size(),
 		"food_rate": _food_rate(),
 		"water_rate": _water_rate(),
@@ -1964,7 +1968,7 @@ func debug_supply_now() -> void:
 func _deliver_supply() -> void:
 	var fcap := 100.0 + 200.0 * _cells_of("warehouse").size()
 	var food := minf(_survivors.size() * 1.5, maxf(0.0, fcap - _food))
-	var ammo_cap := 4000 + 3000 * _cells_of("warehouse").size()
+	var ammo_cap := 6000 + 3000 * _cells_of("warehouse").size()
 	var ammo := mini(600, maxi(0, ammo_cap - _ammo))
 	var fuel_cap := 400.0 + 300.0 * _cells_of("warehouse").size()
 	var fuel := minf(40.0, maxf(0.0, fuel_cap - _fuel))

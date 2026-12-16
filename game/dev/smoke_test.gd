@@ -294,10 +294,13 @@ func _economy(w: Node3D) -> void:
 	w.set_job_priority(PackedStringArray(["water", "food", "repair", "defence"]))
 	_check(w.get_cell_info(mg)["jobs_filled"] == 0, "MG tower unmanned with defence last")
 	var spawned: int = w.debug_spawn_zombies(25, 22.0, 34.0)
+	w.debug_set_supply_line(false) # balance pass 4: no steady ammo while counting rounds
 	var ammo0: int = w.get_state()["ammo"]
 	var killed0: int = w.get_state()["zombies_killed"]
 	w.debug_advance(12.0)
 	_check(w.get_state()["ammo"] == ammo0, "unmanned MG did not fire")
+	w.debug_set_supply_line(true)
+	_check(w.get_state()["zombies_killed"] == killed0, "unmanned MG killed nobody")
 	w.set_job_priority(PackedStringArray(["defence", "water", "food", "repair"]))
 	_check(w.get_cell_info(mg)["jobs_filled"] == 1, "MG tower manned again")
 	for i in 30:

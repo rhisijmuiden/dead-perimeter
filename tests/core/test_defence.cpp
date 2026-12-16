@@ -372,6 +372,7 @@ TEST_CASE("line of sight: solid tiers (4, 6, 7) and gates block ground fire, tie
 TEST_CASE("rifles: hits use ammo and make noise; no fire through a solid wall from the ground") {
 	Game g;
 	const CellPos cp = setup(g);
+	g.set_supply_line(false); // exact ammo counts (balance pass 4: ammo flows in steadily)
 	g.complete_research_now("wall_t4");
 	const int id = g.debug_spawn_squad(SquadKind::Rifle, (cp.x + 0.5f) * CELL, (cp.y + 10.5f) * CELL);
 	REQUIRE(g.order_squad(id, "guard", { cp.x, cp.y + 10 }, { 0, 0 }));
@@ -565,6 +566,7 @@ TEST_CASE("losses: soldiers on a wall are safe from bites, but fall with a destr
 TEST_CASE("automatic turret: research, cost, no gunner, 1 kW, alert + 2 s delay, one alert per 30 s") {
 	Game g;
 	const CellPos cp = setup(g);
+	g.set_supply_line(false); // exact ammo counts (balance pass 4: ammo flows in steadily)
 	const CellPos t{ cp.x + 6, cp.y };
 	REQUIRE(g.place("mg_nest", t, 2)); // arc centred east
 	run(g, 0.5f);

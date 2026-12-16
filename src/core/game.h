@@ -71,7 +71,7 @@ constexpr float WATER_PER_SURVIVOR_DAY = 1.5f;
 constexpr float BASE_FOOD_CAP = 100.0f;
 constexpr float BASE_WATER_CAP = 100.0f;
 constexpr int BASE_MATERIALS_CAP = 1500; // balance pass 1: was 600
-constexpr int BASE_AMMO_CAP = 4000;
+constexpr int BASE_AMMO_CAP = 6000; // balance pass 4: was 4000
 constexpr float BASE_FUEL_CAP = 400.0f;
 constexpr int WAREHOUSE_MATERIALS = 400;
 constexpr float WAREHOUSE_FOOD = 200.0f;
@@ -169,7 +169,9 @@ constexpr float SUPPLY_TOUCHDOWN_MIN = 10.0f * 60.0f; // clock minutes
 constexpr float SUPPLY_SIGNAL_MIN = 9.5f * 60.0f; // supply_inbound at 09:30
 constexpr float SUPPLY_LEG_S = 20.0f; // inbound, on the ground, outbound: game seconds each (x1 = real)
 constexpr float SUPPLY_FOOD_PER_SURVIVOR = 1.5f;
-constexpr int SUPPLY_AMMO = 600;
+constexpr int SUPPLY_AMMO = 600; // day 1; balance pass 4: + SUPPLY_AMMO_PER_DAY each day after
+constexpr int SUPPLY_AMMO_PER_DAY = 150; // the horde grows each night, so does the 10:00 drop
+constexpr int SUPPLY_AMMO_MAX = 2400;
 constexpr float SUPPLY_FUEL = 40.0f;
 constexpr float NOISE_HELICOPTER = 40.0f;
 constexpr int SUPPLY_ZONE_RANGE = 20; // landing zone: nearest free 3x3 within this many cells of the post
@@ -188,6 +190,11 @@ constexpr int RATING_KILLS_PER_LEVEL = 250; // every this many kills: rating +1 
 constexpr float DEPOT_PER_MIN = 20.0f; // per supply depot
 constexpr int DEPOT_MAX = 3;
 constexpr int DEPOT_COST = 100;
+// Balance pass 4 (playtest 2026-12-16: "ammo is gone by night 5"): ammo also comes in steadily along the
+// supply line, faster with the command rating, plus a share per supply depot.
+constexpr float AMMO_LINE_PER_MIN = 40.0f;
+constexpr float AMMO_PER_RATING_PER_MIN = 8.0f;
+constexpr float AMMO_DEPOT_PER_MIN = 15.0f;
 // Balance pass 2 (playtest 2026-12-15): steady survivor flow. Each dawn (and at the start) the day's
 // arrivals are scheduled between ARRIVAL_FROM_MIN and ARRIVAL_TO_MIN: SURVIVORS_PER_DAY + rating x
 // SURVIVORS_PER_RATING + radio masts x SURVIVORS_PER_RADIO, then -1 per death in the last 3 days and
@@ -1136,6 +1143,11 @@ public:
 	float supply_line_per_min() const { return SUPPLY_LINE_PER_MIN + RATING_PER_LEVEL_PER_MIN * static_cast<float>(command_rating_); }
 	float depots_per_min() const { return DEPOT_PER_MIN * static_cast<float>(std::min(DEPOT_MAX, supply_depots())); }
 	float materials_per_min() const { return supply_line_per_min() + depots_per_min(); }
+	// Balance pass 4: steady ammo income + a 10:00 drop that grows by day.
+	float ammo_line_per_min() const { return AMMO_LINE_PER_MIN + AMMO_PER_RATING_PER_MIN * static_cast<float>(command_rating_); }
+	float ammo_depots_per_min() const { return AMMO_DEPOT_PER_MIN * static_cast<float>(std::min(DEPOT_MAX, supply_depots())); }
+	float ammo_per_min() const { return ammo_line_per_min() + ammo_depots_per_min(); }
+	int supply_ammo_today() const { return std::min(SUPPLY_AMMO_MAX, SUPPLY_AMMO + SUPPLY_AMMO_PER_DAY * std::max(0, clock.day - 1)); }
 	// Balance pass 2: survivor flow (see SURVIVORS_PER_DAY).
 	int radio_masts() const; // powered ones count for arrivals and noise
 	int radio_masts_on() const;
@@ -1590,6 +1602,7 @@ private:
 	int command_rating_ = 0;
 	int rating_kills_ = 0;
 	float materials_acc_ = 0.0f;
+	float ammo_acc_ = 0.0f;
 	bool supply_line_on_ = true;
 	// Balance pass 2: today's survivor arrivals (clock minutes, unsorted) and what was planned.
 	std::vector<float> arrival_times_;
@@ -1602,6 +1615,7 @@ private:
 	float noise_radio() const;
 	void rating_up(const char *reason);
 	void materials_income(float dt);
+	void ammo_income(float dt);
 	bool supply_signalled_ = false; // between 09:30 and the flight start
 	Vec2 supply_entry_;
 	mutable uint32_t landing_version_ = ~0u; // structures_version the cached landing was found for

@@ -2178,3 +2178,22 @@ Playtest: the 512 m map was too tight for artillery ranges and roaming hordes. N
   takes a free step along its route instead of re-planning forever; `pose_clear` only allows the
   rounding margin for hulls that already overlap; "spot taken, close enough" only counts a vehicle
   that is really parked, not one waiting for the gate lane.
+
+## Balance pass 4: steady ammo (playtest 2026-12-16)
+
+Playtest: "you almost always fail on night 5, the ammo is gone". The only income was the fixed 600-round
+10:00 drop, while the horde grows 35 % a night and walkers left at dawn keep drawing fire by day
+(core sim, 4 MG towers: dry by night 7-8; bigger bases sooner). Now, mirroring materials (pass 1):
+
+- **Ammo along the supply line**: `AMMO_LINE_PER_MIN` (40) + `AMMO_PER_RATING_PER_MIN` (8) × command
+  rating, day and night (`ammo_income`, whole rounds, lost at a full store). Off with
+  `set_supply_line(false)`; the unlimited test option does not cover ammo, so the flow keeps running.
+- **Supply depots** also add `AMMO_DEPOT_PER_MIN` (15) each (max 3).
+- **10:00 drop grows by day**: `supply_ammo_today()` = 600 + 150 × (day − 1), max 2400.
+- **Ammo cap** 4000 → 6000 (`BASE_AMMO_CAP`), warehouses +3000 as before.
+- `get_state()`: `ammo_per_min`, `ammo_line_per_min`, `ammo_depots_per_min`, `supply_ammo_today`;
+  depot cell info `ammo_per_min`. HUD: "+X/min" next to ammo, tooltip `TIP_AMMO_INCOME`; the rating-up
+  alert names both rates.
+- Same sim after the change: the stock stays at 4,000+ through night 10 on 3 seeds (lowest 2,530 on a
+  noise-74 night).
+- Tests that count ammo exactly call `set_supply_line(false)`.
