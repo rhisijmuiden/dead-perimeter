@@ -801,6 +801,7 @@ void DPWorld::build_static_world() {
 	build_supply_heli();
 	build_soldiers(); // step 3d models (end of file)
 	build_troop_heli();
+	build_air_support(); // air support (end of file)
 	build_detect(); // step 3e models (end of file)
 	build_vehicles(); // step 3f models (end of file)
 	init_fx(); // FX: pooled effects (dp_fx.cpp)
@@ -2149,6 +2150,7 @@ void DPWorld::sync_visuals(float real_dt) {
 	update_tracers(real_dt);
 	update_supply_heli(real_dt);
 	update_troop_heli(real_dt);
+	update_air_support(real_dt); // air support: scout helicopter, decoy beacons
 	update_detect_visuals(real_dt); // step 3e
 	update_bodies();
 	const uint64_t tfx = Time::get_singleton()->get_ticks_usec();
@@ -7754,6 +7756,70 @@ void DPWorld::update_troop_heli(float real_dt) {
 			h.slider[i]->set_visible(slide);
 		}
 	}
+}
+
+// ---- Air support: the scout helicopter (same airframe as the supply / troop helicopter) and the decoy
+// beacons it drops: a ~2.6 m tripod mast with a siren horn and an orange lamp that flashes while it wails.
+
+namespace {
+
+const Color K_DECOY_LAMP = hex(0xFF8A1E);
+
+void build_decoy_mast(MeshBuilder &mb) {
+	const Color steel = hex(0x4A4F52), dark = hex(0x2A2D2F), drab = hex(0x5C5A3E);
+	const Vector2 u(0.5f, 0.5f);
+	// Drop canister it came down in (squat drum), tripod legs, mast, siren horn, lamp housing.
+	mb.block(Vector3(0, 0, 0), Vector2(0.32f, 0.32f), Vector2(0.28f, 0.28f), 0.45f, Vector3(), drab, u);
+	for (int i = 0; i < 3; ++i) {
+		const float a = static_cast<float>(i) * 2.0944f;
+		mb.limb(Vector3(std::cos(a) * 0.9f, 0.0f, std::sin(a) * 0.9f), Vector3(0, 1.1f, 0), 0.03f, 0.03f, dark, u);
+	}
+	mb.limb(Vector3(0, 0.4f, 0), Vector3(0, 2.45f, 0), 0.045f, 0.035f, steel, u);
+	mb.block(Vector3(0, 2.1f, 0.05f), Vector2(0.12f, 0.12f), Vector2(0.2f, 0.06f), 0.22f, Vector3(0, 0, 0.18f), dark, u); // horn
+	mb.block(Vector3(0, 2.45f, 0), Vector2(0.11f, 0.11f), Vector2(0.11f, 0.11f), 0.06f, Vector3(), dark, u); // lamp base
+}
+
+} // namespace
+
+void DPWorld::build_air_support() {
+	make_heli(scout_vis_, "ScoutHelicopter");
+	MeshBuilder mast;
+	build_decoy_mast(mast);
+	decoy_mast_mm_.init(content_, mast.build(m_model_), false, true, 4, true, false);
+	Ref<StandardMaterial3D> lamp = make_mat(K_DECOY_LAMP, 1.0f);
+	lamp->set_shading_mode(BaseMaterial3D::SHADING_MODE_UNSHADED);
+	decoy_lamp_mm_.init(content_, box(Vector3(0.2f, 0.2f, 0.2f), lamp), false, false, 4, true, false);
+}
+
+void DPWorld::update_air_support(float real_dt) {
+	if (!scout_vis_.root) {
+		return;
+	}
+	update_heli(scout_vis_, game_.scout_flight(), -1, real_dt, 0.3f); // no wash slot: it never comes low
+	// Decoys: mast always (until it goes quiet), lamp on for 0.25 s of every 0.7 s, out of step per decoy.
+	int n = 0, lit = 0;
+	for (const dp::Lure &l : game_.lures()) {
+		if (l.decoy) {
+			++n;
+			lit += std::fmod(anim_time_ + static_cast<float>(l.id) * 0.37f, 0.7f) < 0.25f ? 1 : 0;
+		}
+	}
+	float *pm = decoy_mast_mm_.begin(n);
+	float *pl = decoy_lamp_mm_.begin(lit);
+	int km = 0, kl = 0;
+	for (const dp::Lure &l : game_.lures()) {
+		if (!l.decoy) {
+			continue;
+		}
+		const float yaw = static_cast<float>(l.id) * 1.7f;
+		const Vector3 g = world_pos(l.x, l.y);
+		put_yaw(pm + km++ * decoy_mast_mm_.stride(), yaw, Vector3(1, 1, 1), g);
+		if (std::fmod(anim_time_ + static_cast<float>(l.id) * 0.37f, 0.7f) < 0.25f) {
+			put_yaw(pl + kl++ * decoy_lamp_mm_.stride(), yaw, Vector3(1, 1, 1), g + Vector3(0, 2.61f, 0));
+		}
+	}
+	decoy_mast_mm_.end();
+	decoy_lamp_mm_.end();
 }
 
 } // namespace godot

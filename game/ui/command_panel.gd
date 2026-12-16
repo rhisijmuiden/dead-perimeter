@@ -33,6 +33,7 @@ var _empty: Label
 var _later: Label
 var _orders := {}          # order footer widgets
 var _aero := {}            # step 3e aerostat row widgets
+var _air := {}             # air support section widgets
 var _state := {}
 ## Step 3f: Troops / Vehicles tabs (the vehicle cards and list do not fit under the squads).
 var tab := "troops"
@@ -136,6 +137,7 @@ func _ready() -> void:
 		_req_box.add_child(_req_card(id))
 	v.add_child(_build_flight())
 	v.add_child(_build_aerostat())
+	v.add_child(_build_air())
 
 	v.add_child(HSeparator.new())
 
@@ -416,6 +418,7 @@ func refresh(s: Dictionary) -> void:
 	_refresh_requisitions(s, cp, free)
 	_refresh_flight(s)
 	_refresh_aerostat(s)
+	_refresh_air(s, cp)
 	_refresh_squads()
 	_refresh_orders()
 
@@ -857,3 +860,140 @@ func _refresh_aerostat(s: Dictionary) -> void:
 	else:
 		hint.text = tr("CMD_AEROSTAT_VIEW").format({"m": roundi(Catalog.AEROSTAT_VISION_NIGHT_M if night else Catalog.AEROSTAT_VISION_DAY_M)})
 		hint.add_theme_color_override(&"font_color", T.TEXT_MUTED)
+
+
+# --- Air support: decoy drop and bomb run ------------------------------------------------
+
+## Two buttons that start the drop-point click tools (build controller "air_lure" / "air_bomb"),
+## the scout's state (inbound, returning, cooldown) and the wailing decoy, or why it is locked.
+func _build_air() -> Control:
+	var p := PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(T.BG, 0.55)
+	sb.border_color = T.LINE
+	sb.border_width_left = 1
+	sb.set_content_margin_all(8)
+	sb.content_margin_left = 10
+	p.add_theme_stylebox_override(&"panel", sb)
+	p.mouse_filter = Control.MOUSE_FILTER_PASS
+	var v := UIKit.vbox(6)
+	var h := UIKit.hbox(8)
+	var art := UIKit.icon("helicopter", 20, T.TEXT)
+	h.add_child(art)
+	var title := UIKit.label("CMD_AIR_SUPPORT", "HudTitle")
+	h.add_child(title)
+	h.add_child(UIKit.spacer())
+	var status := UIKit.value_label("HudCaption")
+	status.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	h.add_child(status)
+	v.add_child(h)
+	var row := UIKit.hbox(8)
+	var buttons := {}
+	for kind in Catalog.AIR_SUPPORT:
+		var meta: Array = Catalog.AIR_SUPPORT[kind]
+		var b := UIKit.button("", "ButtonPrimary", meta[2])
+		b.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+		b.toggle_mode = true
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.custom_minimum_size = Vector2(0, 36)
+		b.pressed.connect(func() -> void:
+			if build:
+				build.start_air_tool(kind))
+		row.add_child(b)
+		buttons[kind] = b
+	v.add_child(row)
+	var why_row := UIKit.hbox(6)
+	var why_icon := UIKit.icon("lock", 13, T.TEXT_MUTED)
+	why_row.add_child(why_icon)
+	var why := UIKit.value_label("HudLabel", T.TEXT_MUTED)
+	why.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	why.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	why_row.add_child(why)
+	var link := UIKit.button("", "ButtonSeg", "research")
+	link.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+	link.focus_mode = Control.FOCUS_NONE
+	link.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	link.pressed.connect(func() -> void: open_research.emit(Catalog.AIR_RESEARCH))
+	why_row.add_child(link)
+	v.add_child(why_row)
+	var decoy := UIKit.value_label("HudCaption", T.ACCENT)
+	decoy.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	decoy.custom_minimum_size = Vector2(300, 0)
+	v.add_child(decoy)
+	p.add_child(v)
+	p.visible = false
+	_air = {"panel": p, "sb": sb, "art": art, "title": title, "status": status, "buttons": buttons,
+			"why_row": why_row, "why_icon": why_icon, "why": why, "link": link, "decoy": decoy}
+	return p
+
+
+func _refresh_air(s: Dictionary, cp: int) -> void:
+	var p: Control = _air.panel
+	p.visible = world.has_method("can_air_support")
+	if not p.visible:
+		return
+	# Probing off the map: the core checks research before the point, so ERR_OFF_MAP = researched.
+	var probe: Dictionary = world.call("can_air_support", "lure_drop", -1.0, -1.0)
+	var locked := str(probe.get("reason", "")) == "ERR_NOT_RESEARCHED"
+	var over := str(probe.get("reason", "")) == "ERR_GAME_OVER"
+	var sf: Dictionary = s.get("scout_flight", {}) if s.get("scout_flight", {}) is Dictionary else {}
+	var phase := str(sf.get("phase", "idle"))
+	var cool := float(s.get("air_support_cooldown", 0.0))
+	var busy := phase != "idle" or cool > 0.0
+	var status: Label = _air.status
+	if locked or over:
+		status.text = ""
+	elif phase == "inbound":
+		status.text = tr("CMD_AIR_INBOUND").format({"s": maxi(1, ceili(float(sf.get("eta_s", 0.0))))})
+		status.add_theme_color_override(&"font_color", T.ACCENT)
+	elif phase != "idle":
+		status.text = tr("CMD_AIR_OUTBOUND")
+		status.add_theme_color_override(&"font_color", T.TEXT_MUTED)
+	elif cool > 0.0:
+		status.text = tr("CMD_AIR_COOLDOWN").format({"s": maxi(1, ceili(cool))})
+		status.add_theme_color_override(&"font_color", T.TEXT_MUTED)
+	else:
+		status.text = tr("CMD_AIR_READY")
+		status.add_theme_color_override(&"font_color", T.OK)
+	var min_short := 0
+	for kind in _air.buttons:
+		var b: Button = _air.buttons[kind]
+		var cost := int(Catalog.AIR_SUPPORT[kind][3])
+		var t: String = Catalog.AIR_SUPPORT[kind][0]
+		b.text = tr(Catalog.AIR_SUPPORT[kind][1]).format({"cost": cost})
+		b.tooltip_text = tr("CMD_AIR_LURE_TIP" if kind == "lure_drop" else "CMD_AIR_BOMB_TIP").format(
+				{"r": roundi(Catalog.DECOY_PULL_M), "min": roundi(Catalog.DECOY_S / 60.0),
+				"k": roundi(Catalog.BOMB_KILL_M), "base": roundi(Catalog.BOMB_MIN_BASE_M)})
+		b.disabled = locked or over or busy or cost > cp
+		b.set_pressed_no_signal(build != null and build.tool == t)
+		if cost > cp:
+			min_short = cost - cp if min_short == 0 else mini(min_short, cost - cp)
+	(_air.art as CanvasItem).modulate = Color(1, 1, 1, 0.45) if locked else Color.WHITE
+	_air.title.add_theme_color_override(&"font_color", T.TEXT_MUTED if locked else T.TEXT)
+	var ready := not (locked or over or busy) and min_short == 0
+	(_air.sb as StyleBoxFlat).border_color = T.ACCENT if ready else T.LINE
+	(_air.sb as StyleBoxFlat).border_width_left = 2 if ready else 1
+	var why := ""
+	var col := T.TEXT_MUTED
+	if locked:
+		why = tr("CMD_WHY_RESEARCH").format({"name": tr(Catalog.research_name_key(Catalog.AIR_RESEARCH))})
+	elif not busy and not over and min_short > 0:
+		why = tr("CMD_WHY_CP").format({"n": Settings.fmt_int(min_short)})
+		col = T.DANGER
+	_air.why_row.visible = why != ""
+	_air.why.text = why
+	_air.why.add_theme_color_override(&"font_color", col)
+	_air.why_icon.visible = locked
+	_air.link.visible = locked
+	_air.link.text = tr("CMD_OPEN_RESEARCH")
+	# The decoy wailing longest (most walkers) stands for all of them.
+	var decoys: Array = s.get("decoys", []) if s.get("decoys", []) is Array else []
+	var dl: Label = _air.decoy
+	dl.visible = not decoys.is_empty()
+	if dl.visible:
+		var best: Dictionary = decoys[0]
+		for d in decoys:
+			if float(d.get("t_left", 0.0)) > float(best.get("t_left", 0.0)):
+				best = d
+		dl.text = tr("CMD_AIR_DECOY").format({"s": maxi(1, ceili(float(best.get("t_left", 0.0)))),
+				"n": Settings.fmt_int(int(best.get("members", 0)))})

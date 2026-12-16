@@ -156,6 +156,7 @@ public:
 	Vector3 cell_to_world(const Vector2i &cell) const;
 	Vector2i get_map_size() const;
 	Vector2i get_command_post_cell() const; // top-left cell of the 2x2 command post
+	Vector2 get_base_center() const; // centre of the post / bunker footprint in metres (x, y = world x, z); (-1, -1) before start
 	Dictionary get_cell_info(const Vector2i &cell) const;
 	Dictionary preview_wall_line(const Vector2i &from, const Vector2i &to, int tier = -1) const;
 	int build_wall_line(const Vector2i &from, const Vector2i &to, int tier = -1);
@@ -220,6 +221,9 @@ public:
 	PackedInt32Array get_mines() const; // cell_index * 4 + state (1 armed, 2 spent)
 	int get_mines_version() const;
 	bool move_aerostat(double x, double y);
+	// Air support (scout heli payloads): kind "lure_drop" / "bomb_run", target in metres.
+	bool air_support(const String &kind, double x, double y);
+	Dictionary can_air_support(const String &kind, double x, double y) const; // {ok, reason, cost, eta}
 	PackedByteArray get_visibility() const; // vis_w x vis_h bytes, 1 = lit (4 m cells)
 	Vector2i get_visibility_size() const;
 	// Step 3f vehicles and roads
@@ -420,7 +424,7 @@ private:
 		bool has_prev = false, blades_shown = true, disc_shown = true, cabin_shown = false;
 		float sent_strength = -1.0f;
 	};
-	HeliVis supply_vis_, troop_vis_;
+	HeliVis supply_vis_, troop_vis_, scout_vis_; // scout: air support flight (no rotor wash: it stays at cruise height)
 	MeshInstance3D *heli_crate_ = nullptr;
 	Ref<ArrayMesh> heli_body_mesh_, heli_lights_mesh_, heli_blades_mesh_, heli_tail_mesh_, heli_cabin_mesh_, heli_slider_mesh_;
 	Ref<Shader> rotor_shader_;
@@ -561,6 +565,11 @@ private:
 	void update_auto_marker(StructVisual &v, const dp::Structure &s);
 	void build_troop_heli();
 	void update_troop_heli(float real_dt);
+	// Air support (end of dp_world_render.cpp): the scout helicopter and the decoy beacons (mast + siren
+	// with a flashing orange lamp; batched, one draw each).
+	MMBatch decoy_mast_mm_, decoy_lamp_mm_;
+	void build_air_support();
+	void update_air_support(float real_dt);
 	void snap_new_tracers();
 	// Step 3e models (dp_world_render.cpp, section "step 3e models" at the end). Sensors, drone
 	// stations and radar towers are structure visuals; drones, mines, contacts, blasts and the

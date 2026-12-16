@@ -1767,6 +1767,10 @@ void DPWorld::fx_event(const dp::GameEvent &e) {
 		fx_.explosion(Vector3(c.x, ground(c.x, c.y), c.y), 1.0f + 0.03f * static_cast<float>(std::min(e.a, 10)));
 		return;
 	}
+	if (e.type == dp::GameEvent::BombBlast) { // air support: a bomb is a big mine blast
+		fx_.explosion(Vector3(e.f, ground(e.f, e.g), e.g), 2.0f + 0.05f * static_cast<float>(std::min(e.a, 10)));
+		return;
+	}
 	if (e.type == dp::GameEvent::VehicleLost) { // step 3f: the wreck blows up and burns ~60 s
 		if (const dp::Vehicle *v = game_.vehicle(e.a)) {
 			const bool heavy = v->kind == dp::VehicleKind::Mbt || v->kind == dp::VehicleKind::Apc;

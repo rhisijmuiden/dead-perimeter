@@ -61,6 +61,9 @@ const KINDS := {
 	# Not build-bar kinds: click tools started from a selection or the command panel.
 	"drone_target": ["TOOL_DRONE_TARGET", "drone", 0],
 	"aerostat_move": ["TOOL_AEROSTAT_MOVE", "aerostat", 0],
+	# Air support: pick the drop point for the scout helicopter (started from the command panel).
+	"air_lure": ["TOOL_AIR_LURE", "noise", 0],
+	"air_bomb": ["TOOL_AIR_BOMB", "mines", 0],
 	# Step 3f: roads (drag a line; cost per cell) and the vehicle buildings.
 	"path": ["TOOL_PATH", "path", 1],
 	"road": ["TOOL_ROAD", "road", 3],
@@ -122,7 +125,9 @@ const SQUAD_TOOLS := ["man_wall", "guard"]
 ## Step 3e minefield tools: drag a rectangle (max MINE_MAX × MINE_MAX cells), in sub-tool order.
 const MINE_TOOLS := ["mines", "mines_rearm", "mines_clear"]
 ## Step 3e click tools that pick a point on the map (not build tools; keep the selection).
-const POINT_TOOLS := ["drone_target", "aerostat_move"]
+const POINT_TOOLS := ["drone_target", "aerostat_move", "air_lure", "air_bomb"]
+## Air support click tools -> the DPWorld.air_support() kind they order.
+const AIR_TOOLS := {"air_lure": "lure_drop", "air_bomb": "bomb_run"}
 ## Step 3f road tools: drag a snapped line like walls (no tiers, no rotation).
 const ROAD_TOOLS := ["path", "road", "road_remove"]
 ## Step 3f vehicle order tools: click points on the map for the selected vehicle.
@@ -165,7 +170,7 @@ const RESEARCH_ICONS := {
 	"hq_bunker": "bunker", "barracks": "barracks", "self_sufficiency": "farmhouse",
 	"sniper_training": "sniper", "auto_turret": "auto_turret", "ciws": "ciws",
 	"motion_sensors": "motion_sensor", "minefields": "mines", "drones": "drone", "radar": "radar",
-	"radar_range": "radar", "aerostat": "aerostat",
+	"radar_range": "radar", "aerostat": "aerostat", "heli_payload": "helicopter",
 	"motor_pool": "garage", "paved_roads": "road", "heavy_armour": "mbt",
 }
 ## Step 3f: the contract lets the core file the vehicle nodes under a "vehicles" branch; the UI
@@ -230,7 +235,25 @@ const CONTACT_SOURCES := {
 	"mine": ["CONTACT_SRC_MINE", "mines"],
 	"drone": ["CONTACT_SRC_DRONE", "drone"],
 	"last_seen": ["CONTACT_SRC_LAST_SEEN", "clock"],
+	"decoy": ["CONTACT_SRC_DECOY", "noise"],
 }
+
+## Air support (scout helicopter payloads, research heli_payload; contract values, the live answers
+## come from DPWorld.can_air_support()): kind -> [click tool, button key, icon, CP cost].
+const AIR_SUPPORT := {
+	"lure_drop": ["air_lure", "CMD_AIR_LURE", "noise", 30],
+	"bomb_run": ["air_bomb", "CMD_AIR_BOMB", "mines", 50],
+}
+const AIR_RESEARCH := "heli_payload"
+const DECOY_PULL_M := 160.0
+const DECOY_S := 180.0
+const BOMB_KILL_M := 10.0
+const BOMB_HURT_M := 18.0
+const BOMB_SPACING_M := 6.0
+const BOMB_MIN_BASE_M := 60.0
+const DECOY_MIN_BASE_M := 80.0
+const AIR_COOLDOWN_S := 60.0
+const SCOUT_SPEED_MS := 45.0
 ## Drone states (get_drones().state) -> label key.
 const DRONE_STATES := {"docked": "DRONE_DOCKED", "charging": "DRONE_CHARGING", "outbound": "DRONE_OUTBOUND",
 	"on_station": "DRONE_ON_STATION", "returning": "DRONE_RETURNING"}

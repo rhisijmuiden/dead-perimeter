@@ -62,6 +62,7 @@ func _run() -> void:
 	_hq(w)
 	_defence(w)
 	_detection(w)
+	_air_support(w)
 	_vehicles(w)
 	_settings_file()
 	_signals.clear()
@@ -364,7 +365,8 @@ func _research(w: Node3D) -> void:
 	_check(st["rp"] == 20.0 and st["cp"] == 20.0 and st["best_wall_tier"] == 1, "3b start state %s" % st)
 	_check(st["job_priority"] == PackedStringArray(["defence", "water", "food", "research", "repair"]), "default priority %s" % st["job_priority"])
 	var tree: Array = w.get_research_tree()
-	_check(tree.size() == 29 and tree[0]["id"] == "wall_t2" and tree[1]["requires"] == PackedStringArray(["wall_t2"]), "research tree %s" % [tree.slice(0, 2)])
+	# 29 nodes after step 3f + heli_payload (air support, appended to the intel branch).
+	_check(tree.size() == 30 and tree[0]["id"] == "wall_t2" and tree[1]["requires"] == PackedStringArray(["wall_t2"]), "research tree %s" % [tree.slice(0, 2)])
 	_check(w.get_wall_tiers().size() == 7, "wall tiers")
 	var t2: Dictionary = w.preview_wall_line(cp + Vector2i(-6, 8), cp + Vector2i(6, 8), 2)
 	_check(not t2["valid"] and t2["reason"] == "ERR_NOT_RESEARCHED", "tier 2 locked %s" % t2)
@@ -625,7 +627,8 @@ func _detection(w: Node3D) -> void:
 	for id in ["aerostat", "drones", "minefields", "radar_range"]:
 		w.debug_complete_research(id)
 	var tree: Array = w.get_research_tree()
-	_check(tree.filter(func(n): return n["branch"] == "intel").size() == 6, "intel branch has 6 nodes")
+	# 6 step 3e nodes + heli_payload (air support).
+	_check(tree.filter(func(n): return n["branch"] == "intel").size() == 7, "intel branch has 7 nodes")
 	# Sensor, drone station, radar tower, a generator and poles.
 	var gen := _find_free(w, "generator", 0, cp, 4)
 	_check(gen.x >= 0 and w.place("generator", gen, 0), "generator placed")
@@ -690,6 +693,49 @@ func _detection(w: Node3D) -> void:
 	w.debug_advance(1.0)
 	st = w.get_state()
 	print("detection: seen %d of %d, contacts %d, drones %d, aerostat %s, signals %s" % [st["seen_walkers"], st["zombies_alive"], st["contacts"], st["drones"], st["aerostat"]["state"], de])
+
+
+# ---------------------------------------------------------------- part 5b: air support (scout heli payloads)
+
+const STATE_KEYS_AIR := ["scout_flight", "decoys", "air_support_cooldown"]
+
+
+func _air_support(w: Node3D) -> void:
+	var ae := {}
+	w.connect("air_support_inbound", func(kind, eta): ae["inbound"] = [kind, eta])
+	w.connect("decoy_dropped", func(x, y): ae["decoy"] = [x, y])
+	w.connect("bomb_dropped", func(kills, x, y): ae["bomb"] = kills)
+	w.new_game(5151)
+	var st: Dictionary = w.get_state()
+	for k in STATE_KEYS_AIR:
+		_check(st.has(k), "get_state() has %s" % k)
+	var cp: Vector3 = w.cell_to_world(w.get_command_post_cell())
+	var x := cp.x + 150.0
+	var y := cp.z
+	var chk: Dictionary = w.can_air_support("lure_drop", x, y)
+	_check(not chk["ok"] and chk["reason"] == "ERR_NOT_RESEARCHED", "air support locked before research %s" % chk)
+	w.debug_complete_research("heli_payload")
+	w.debug_add_cp(200.0)
+	chk = w.can_air_support("lure_drop", x, y)
+	_check(chk["ok"] and chk["cost"] == 30 and chk["eta"] > 0.0, "decoy drop possible %s" % chk)
+	_check(w.can_air_support("bomb_run", cp.x + 20.0, cp.z)["reason"] == "ERR_TOO_CLOSE_TO_BASE", "no bombs on the base")
+	_check(w.can_air_support("nuke", x, y)["reason"] == "ERR_UNKNOWN_ORDER", "unknown air support kind")
+	_check(not w.air_support("lure_drop", NAN, y), "NaN refused")
+	var cp0: float = w.get_state()["cp"]
+	_check(w.air_support("lure_drop", x, y), "air_support lure_drop")
+	_check(absf(w.get_state()["cp"] - (cp0 - 30.0)) < 0.01, "decoy cost 30 CP")
+	_check(w.get_state()["scout_flight"]["phase"] == "inbound", "scout inbound %s" % w.get_state()["scout_flight"])
+	_check(w.can_air_support("bomb_run", x, y)["reason"] == "ERR_FLIGHT_BUSY", "one flight at a time")
+	w.debug_spawn_zombies(20, 100.0, 140.0)
+	w.debug_advance(float(chk["eta"]) + 3.0)
+	st = w.get_state()
+	var decoys: Array = st["decoys"]
+	_check(decoys.size() == 1 and absf(float(decoys[0]["x"]) - x) < 0.5 and float(decoys[0]["t_left"]) > 100.0, "decoy on the map %s" % [decoys])
+	_check(ae.has("inbound") and ae.has("decoy"), "air support signals %s" % ae)
+	w.debug_advance(20.0)
+	st = w.get_state()
+	_check(st["scout_flight"]["phase"] == "idle" and float(st["air_support_cooldown"]) > 0.0, "scout back, cooldown %s" % st["air_support_cooldown"])
+	print("air support: decoy %s, cooldown %.0f s, signals %s" % [st["decoys"], st["air_support_cooldown"], ae])
 
 
 # `n` free cells in a row (x direction), near the command post.

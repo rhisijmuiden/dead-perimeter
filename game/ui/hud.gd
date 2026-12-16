@@ -137,7 +137,8 @@ func setup(p_world: Node, p_build: Node, p_rig: Node3D) -> void:
 			"hq_completed", "supply_inbound", "supply_delivered", "supply_rating_up",
 			"requisition_inbound", "squad_arrived", "soldier_lost", "turret_alert", "squad_promoted",
 			"sensor_alert", "mine_blast", "drone_report", "roaming_horde_spawned", "aerostat_arrived",
-			"vehicle_arrived", "vehicle_lost", "vehicle_order_done"]:
+			"vehicle_arrived", "vehicle_lost", "vehicle_order_done",
+			"air_support_inbound", "decoy_dropped", "bomb_dropped"]:
 		if world.has_signal(sig):
 			world.connect(sig, Callable(self, "_on_" + sig))
 	build.tool_changed.connect(_on_tool_changed)
@@ -1454,7 +1455,7 @@ func open_command_panel(keyboard := false) -> void:
 	close_research_panel()
 	close_base_panel()
 	if build.tool != "" and not (build.tool in Catalog.SQUAD_TOOLS) and build.tool != "aerostat_move" \
-			and not (build.tool in Catalog.VEHICLE_TOOLS):
+			and not (build.tool in Catalog.VEHICLE_TOOLS) and not Catalog.AIR_TOOLS.has(build.tool):
 		build.set_tool("")
 	# The selection panel would hide under this one with its range ring still drawn: drop it.
 	if build.selected.x >= 0:
@@ -2144,7 +2145,7 @@ func _on_action_result(r: Dictionary) -> void:
 		elif key in ["TOAST_MINES_LAID", "TOAST_MINES_REARMED", "TOAST_MINES_CLEARED"]:
 			show_toast(tr(key).format({"n": Settings.fmt_int(int(r.get("n", 0))),
 					"cost": Settings.fmt_int(int(r.get("cost", 0)))}), T.OK)
-		elif key in ["TOAST_DRONE_SENT", "TOAST_AEROSTAT_MOVING", "TOAST_AEROSTAT_LATER"]:
+		elif key in ["TOAST_DRONE_SENT", "TOAST_AEROSTAT_MOVING", "TOAST_AEROSTAT_LATER", "TOAST_AIR_ORDERED"]:
 			show_toast(tr(key).format({"s": Settings.fmt_int(maxi(1, roundi(float(r.get("eta", 0.0)))))}), T.OK)
 		elif key in ["TOAST_ROAD_LAID", "TOAST_PATH_LAID", "TOAST_ROAD_REMOVED"]:
 			show_toast(tr(key).format({"n": Settings.fmt_int(int(r.get("n", 0))),
@@ -3226,6 +3227,30 @@ func _on_roaming_horde_spawned() -> void:
 	_alerts.push("intel", "horde", ["ALERT_ROAMING_TITLE"], ["ALERT_ROAMING_BODY"], [], [], 12.0)
 
 
+# Air support: scout helicopter inbound, decoy down, bomb run result -----------------------
+
+func _on_air_support_inbound(kind: String, eta_s: float) -> void:
+	var s := maxi(1, roundi(eta_s))
+	_alerts.push("info", "helicopter", ["ALERT_AIR_INBOUND_TITLE"],
+			["ALERT_AIR_INBOUND_BODY_BOMB" if kind == "bomb_run" else "ALERT_AIR_INBOUND_BODY_LURE", {"s": s}], [], [], 8.0)
+	if _command.visible:
+		_command.refresh(world.call("get_state"))
+
+
+func _on_decoy_dropped(x: float, y: float) -> void:
+	var p: Vector3 = build.ground_point(x, y) if build else Catalog.point_to_world(x, y)
+	_alerts.push("intel", "noise", ["ALERT_DECOY_TITLE"], ["ALERT_DECOY_BODY", _where_args(p).merged(
+			{"r": roundi(Catalog.DECOY_PULL_M), "min": roundi(Catalog.DECOY_S / 60.0)})], [],
+			[["ALERT_SHOW"], func() -> void: _focus_point(p)], 10.0)
+
+
+func _on_bomb_dropped(kills: int, x: float, y: float) -> void:
+	var p: Vector3 = build.ground_point(x, y) if build else Catalog.point_to_world(x, y)
+	_alerts.push("intel", "mines", ["ALERT_BOMB_TITLE", {"n": kills}] if kills > 0 else ["ALERT_BOMB_TITLE_NONE"],
+			["ALERT_BOMB_BODY", _where_args(p)], [["ALERT_KILLED"], ["{n}", {"n": kills}]],
+			[["ALERT_SHOW"], func() -> void: _focus_point(p)], 10.0)
+
+
 func _on_aerostat_arrived() -> void:
 	_alerts.push("info", "aerostat", ["ALERT_AEROSTAT_TITLE"], ["ALERT_AEROSTAT_BODY"], [],
 			[["ALERT_MOVE"], func() -> void:
@@ -3325,15 +3350,19 @@ func _point_tip(tool: String, info: Dictionary) -> void:
 	_tip_labels.keys.visible = false
 	_tip_labels.name.text = tr(Catalog.name_key(tool))
 	var valid: bool = info.get("valid", false)
-	_tip_labels.count.text = tr("TIP_FLIGHT").format({"m": Settings.fmt_int(roundi(float(info.get("distance", 0.0)))),
-			"s": Settings.fmt_int(maxi(1, roundi(float(info.get("eta", 0.0)))))})
+	if Catalog.AIR_TOOLS.has(tool):  # air support: flight time from the map edge and the CP price
+		_tip_labels.count.text = tr("TIP_AIR").format({"s": Settings.fmt_int(maxi(1, roundi(float(info.get("eta", 0.0))))),
+				"cost": Settings.fmt_int(int(info.get("cost", 0)))})
+	else:
+		_tip_labels.count.text = tr("TIP_FLIGHT").format({"m": Settings.fmt_int(roundi(float(info.get("distance", 0.0)))),
+				"s": Settings.fmt_int(maxi(1, roundi(float(info.get("eta", 0.0)))))})
 	_tip_labels.count.add_theme_color_override(&"font_color", T.ACCENT if valid else T.TEXT_MUTED)
 	var reason := str(info.get("reason", ""))
 	_tip_labels.reason.visible = not valid and reason != ""
 	if reason == "ERR_NOT_CHARGED":
 		_tip_labels.reason.text = tr("ERR_NOT_CHARGED_P").format({"p": roundi(float(info.get("battery", 0.0)) * 100.0)})
 	else:
-		_tip_labels.reason.text = tr(reason)
+		_tip_labels.reason.text = _reason_text(reason, str(info.get("requires", "")), 0)
 	_tip.visible = true
 	_tip.reset_size()
 	_place_tip()

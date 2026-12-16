@@ -343,7 +343,40 @@ constexpr float ROAM_JOIN_RADIUS = 160.0f; // joins the siege at dusk when this 
 constexpr int ROAM_WAYPOINTS = 5;
 constexpr float ROAM_ARRIVE_M = 15.0f; // group centre this close to its waypoint: next one
 constexpr float ROAM_SPREAD_M = 8.0f; // each walker aims at its own point this far around the waypoint
-constexpr int ROAM_SLOTS = 8; // roaming groups alive at once
+// Roaming groups alive at once (ordinary roaming hordes and air support lure groups; Horde::roam holds
+// slot + 1 in a uint8_t). A lure never releases a roaming group: with no free slot it pulls nobody.
+constexpr int ROAM_SLOTS = 16;
+static_assert(ROAM_SLOTS < 255, "Horde::roam is slot + 1 in a uint8_t");
+
+// ---------------------------------------------------------------- air support (scout heli payloads)
+// docs/ARCHITECTURE.md "Air support: decoy drop and bomb run". Called in from High Command for CP once
+// `heli_payload` is researched; the scout helicopter flies in from the nearest map edge, drops, flies out.
+constexpr int AIR_LURE_CP = 30; // lure_drop: one siren decoy
+constexpr int AIR_BOMB_CP = 50; // bomb_run: two bombs
+constexpr float AIR_COOLDOWN_S = 60.0f; // after the scout lands back (one flight at a time)
+constexpr float SCOUT_SPEED = 45.0f; // m/s average along each leg
+constexpr float SCOUT_OVER_S = 2.0f; // over the target: drops and turns for home
+// Decoy (siren beacon): pulls every walker within DECOY_PULL_M into a lure group that jogs to it and
+// stands around it until it goes quiet; then the group roams on (fresh waypoints away from the base).
+constexpr float DECOY_S = 180.0f;
+constexpr float DECOY_PULL_M = 160.0f;
+constexpr float DECOY_SPREAD_M = 12.0f; // each lured walker stands at its own point this far around it
+constexpr float LURE_SCAN_S = 2.0f; // walkers that come within the pull radius later join this often
+// Bombs: two blasts BOMB_SPACING_M apart along the flight line, BOMB_GAP_S apart. Killed within
+// BOMB_KILL_R, BOMB_HURT_DMG falling off linearly to 0 at BOMB_HURT_R; structures within BOMB_STRUCT_R
+// take BOMB_STRUCT_DMG. The blast site then holds the survivors around it for BOMB_LURE_S (a short
+// lure group, BOMB_PULL_M), so they stay out there instead of jogging on to the base.
+constexpr float BOMB_SPACING_M = 6.0f, BOMB_GAP_S = 1.0f;
+constexpr float BOMB_KILL_R = 10.0f, BOMB_HURT_R = 18.0f, BOMB_HURT_DMG = 90.0f;
+constexpr float BOMB_STRUCT_R = 8.0f, BOMB_STRUCT_DMG = 150.0f;
+constexpr float BOMB_LURE_S = 60.0f, BOMB_PULL_M = 40.0f;
+constexpr float BOMB_MIN_BASE_M = 60.0f; // bomb_run refused this close to the command post (ERR_TOO_CLOSE_TO_BASE)
+// lure_drop refused this close (ERR_DECOY_TOO_CLOSE): a decoy at the wall would park the dead there unharmed.
+constexpr float DECOY_MIN_BASE_M = 80.0f;
+// The siege is never pulled off: walkers attacking a structure or within LURE_SIEGE_M of the base
+// (cp_center) never join a lure group (decoy or bomb site). A lure that goes quiet at night hands its
+// group back to the flow field (they besiege the base again).
+constexpr float LURE_SIEGE_M = 60.0f;
 
 // ---------------------------------------------------------------- step 3f vehicles and roads
 // Numbers from docs/ARCHITECTURE.md "Step 3f contract: vehicles outside the fort and roads" (first pass).
@@ -462,6 +495,7 @@ enum class Research : uint8_t {
 	MotorPool, // step 3f
 	PavedRoads,
 	HeavyArmour,
+	HeliPayload, // air support: decoy drop + bomb run (intel, after drones)
 	Count
 };
 constexpr int RESEARCH_COUNT = static_cast<int>(Research::Count);
@@ -664,8 +698,8 @@ struct DroneState {
 	bool flying() const { return state == DroneMode::Outbound || state == DroneMode::OnStation || state == DroneMode::Returning; }
 };
 // Step 3e contacts (blips): radar sweeps, sensor alerts, mine blasts, drone reports, stale sightings.
-enum class ContactSource : uint8_t { Radar, Sensor, Mine, Drone, LastSeen };
-const char *contact_source_name(ContactSource s); // "radar" / "sensor" / "mine" / "drone" / "last_seen"
+enum class ContactSource : uint8_t { Radar, Sensor, Mine, Drone, LastSeen, Decoy };
+const char *contact_source_name(ContactSource s); // "radar" / "sensor" / "mine" / "drone" / "last_seen" / "decoy"
 struct Contact {
 	int id = 0;
 	float x = 0.0f, y = 0.0f;
@@ -702,6 +736,37 @@ struct MineCheck {
 struct MineBlast {
 	float x = 0.0f, y = 0.0f;
 	float t = 0.0f; // seconds since the blast
+	bool bomb = false; // air support bomb: no MINE_LURE_S attractor (its own lure holds the walkers)
+};
+
+// Air support (game_air.cpp). The scout flight reuses the supply flight model fields for the renderer:
+// phase 0 none, 1 inbound, 2 over the target (drops, turns), 3 outbound; `landing` = the target,
+// `crate` = true (never idles its rotor), alt = SUPPLY_CRUISE_ALT throughout.
+enum class AirKind : uint8_t { None, Lure, Bomb };
+const char *air_kind_id(AirKind k); // "" / "lure_drop" / "bomb_run"
+AirKind air_kind_from_id(const std::string &id); // None when unknown
+struct ScoutFlight : SupplyFlight {
+	AirKind kind = AirKind::None;
+	int bombs = 0; // bombs dropped so far on this run
+	int kills = 0; // walkers killed by this run's bombs
+};
+// A lure point: a decoy (siren, DECOY_S) or a bomb site (BOMB_LURE_S). Walkers within `pull` join the
+// lure's roam group (roam slot `slot`, -1 none yet), re-checked every LURE_SCAN_S.
+struct Lure {
+	int id = 0;
+	float x = 0.0f, y = 0.0f;
+	float t_left = 0.0f; // seconds until it goes quiet
+	float pull = 0.0f; // metres
+	float scan = 0.0f; // seconds to the next join check
+	int slot = -1;
+	int members = 0; // walkers in its group at the last check
+	bool decoy = false;
+};
+struct AirCheck {
+	bool ok = false;
+	std::string reason;
+	int cost = 0; // CP
+	float eta = 0.0f; // game seconds to the drop
 };
 
 // Step 3f vehicles (game_vehicles.cpp).
@@ -959,7 +1024,11 @@ struct GameEvent {
 		VehicleLost, // a = vehicle id, name
 		VehicleOrderDone, // a = vehicle id, key = order
 		SupplyRatingUp, // balance pass 1: a = new command rating, key = reason
-		SurvivorTurnedAway // balance pass 2: no free bed for an arrival
+		SurvivorTurnedAway, // balance pass 2: no free bed for an arrival
+		AirSupportInbound, // air support: key = kind ("lure_drop" / "bomb_run"), f = eta (game seconds)
+		DecoyDropped, // f = x, g = y (metres)
+		BombBlast, // one bomb (FX only): f = x, g = y, a = kills
+		BombRunDone // both bombs down: a = kills, f = x, g = y (the target)
 	};
 	Type type = DayStarted;
 	int a = 0, b = 0;
@@ -1168,6 +1237,18 @@ public:
 	int mines_armed() const { return mines_armed_; }
 	int mines_spent() const { return mines_spent_; }
 	const std::vector<MineBlast> &mine_blasts() const { return blasts_; }
+	// Air support (game_air.cpp): kind "lure_drop" / "bomb_run", target (x, y) in metres.
+	AirCheck can_air_support(const std::string &kind, float x, float y) const;
+	bool air_support(const std::string &kind, float x, float y);
+	const ScoutFlight &scout_flight() const { return scout_; }
+	float air_support_cooldown() const { return air_cooldown_; } // seconds left after the last landing
+	float scout_eta() const; // inbound: game seconds to the drop, else 0
+	const std::vector<Lure> &lures() const { return lures_; } // decoys (decoy == true) and bomb sites
+	Vec2 air_entry(float x, float y) const; // nearest map-edge point to (x, y): where the scout comes in
+	// Tests: the roam slot's lure id (0 = an ordinary roaming group or free) and current target point.
+	int roam_lure(int slot) const { return slot >= 0 && slot < ROAM_SLOTS && roam_[slot].active ? roam_[slot].lure_id : 0; }
+	Vec2 roam_target(int slot) const;
+	Vec2 base_center() const { return cp_center(); } // centre of the post / bunker footprint (metres)
 	// Aerostat.
 	const AerostatState &aerostat() const { return aerostat_; }
 	bool move_aerostat(float x, float y);
@@ -1438,7 +1519,7 @@ private:
 	void drain_kills(); // horde.killed -> bodies
 	void add_body(float x, float y, float yaw, uint32_t look);
 	void find_supply_entry();
-	Vec2 cp_center() const; // centre of the post / bunker footprint (metres)
+	Vec2 cp_center() const; // centre of the post / bunker footprint (metres); public: base_center()
 	// Supply / troop flight pose from phase and t (shared flight model).
 	static void flight_pose(SupplyFlight &f);
 	// Step 3d (game_defence.cpp)
@@ -1523,8 +1604,22 @@ private:
 	void update_aerostat(float dt);
 	void update_mines(float dt);
 	void update_roaming(float dt);
+	// Air support (game_air.cpp).
+	void reset_air();
+	void update_air(float dt);
+	void scout_pose();
+	void scout_drop();
+	void drop_bomb(float x, float y);
+	void add_lure(float x, float y, float life, float pull, bool decoy);
+	void lure_scan(Lure &l);
+	void end_lure(const Lure &l);
+	int take_roam_slot(int lure_id, float x, float y);
+	bool bomb_hits_own(float x, float y) const; // ERR_BOMB_HITS_OWN: own structures / people / vehicles in the blast
+	bool loud_near(float px, float py) const; // attractor_near without the lure points (they never release a roamer)
 	void update_contacts(float dt);
 	void detonate(int cell);
+	int blast_damage(float px, float py, float kill_r, float hurt_r, float hurt_dmg, bool falloff, float struct_r, float struct_dmg,
+			const char *death_key);
 	void add_contact(ContactSource src, float x, float y, int count, bool roaming = false);
 	void add_drone_alert(float x, float y, int kind);
 	void drone_takes_alerts(Structure &s);
@@ -1535,7 +1630,7 @@ private:
 	void merge_groups();
 	bool contact_in_sight(const Contact &c) const;
 	bool walkers_near(float x, float y, float r) const;
-	void spawn_roaming(int n);
+	bool spawn_roaming(int n); // false: no free roam slot (nothing spawned, no RNG used)
 	void detect_dusk();
 	void detect_dawn();
 	void deliver_aerostat();
@@ -1649,8 +1744,9 @@ private:
 	std::vector<float> wanderer_times_; // clock minutes at which a day wanderer appears
 	std::vector<Vec2> attractors_; // rebuilt each substep
 	// Step 3e: with many attractors (mine blasts) a coverage grid (ATTRACT_CELL m cells: 0 no disc
-	// touches the cell, 1 partly covered, 2 wholly inside a disc) answers attractor_near without the
-	// loop except on the thin partly covered rim. Same answers as the plain loop.
+	// touches the cell, 1 partly covered, 2 wholly inside a disc) answers loud_near without the loop
+	// except on the thin partly covered rim. Same answers as the plain loop. Built over the non-lure
+	// attractors only; attractor_near adds the few lure points one by one.
 	std::vector<uint8_t> att_cover_;
 	int att_w_ = 0, att_h_ = 0;
 	bool att_grid_ = false;
@@ -1817,6 +1913,8 @@ private:
 	float roam_time_ = -1.0f; // clock minutes of today's roaming horde, -1 none
 	struct RoamGroup {
 		bool active = false;
+		int lure_id = 0; // air support: held at a lure (Lure::id) until it goes quiet, 0 = roaming
+		uint32_t serial = 0; // creation order
 		std::vector<Vec2> waypoints;
 		size_t wp = 0;
 		float wp_t = 0.0f; // seconds on the current leg (a stuck group skips the waypoint)
@@ -1826,6 +1924,14 @@ private:
 	};
 	RoamGroup roam_[ROAM_SLOTS];
 	bool any_roam_ = false;
+	void roam_route(RoamGroup &g, float cx, float cy); // fresh random waypoints away from the base
+	uint32_t roam_serial_ = 0;
+	// Air support
+	ScoutFlight scout_;
+	float air_cooldown_ = 0.0f;
+	std::vector<Lure> lures_;
+	int next_lure_id_ = 1;
+	size_t lure_attr_from_ = 0; // attractors_[lure_attr_from_..] are lure points (update_horde)
 	// Step 3f roads and vehicles
 	Rng vehicle_rng_; // own stream: vehicle hit rolls and crew names do not shift the others
 	std::vector<uint8_t> roads_; // player-laid: 0 none, 1 path, 2 road

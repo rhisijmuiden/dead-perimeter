@@ -24,6 +24,7 @@
 //   - vehicles (step 3f): the detection base plus a garage on a path, 8 vehicles (2 of each kind)
 //     sortieing round the ring again and again, vs 5,000 walkers (`core_bench 60 vehicles`); then the
 //     routing worst cases: a long route, a walled pocket, and a wall cutting all 8 routes at once.
+//   - air support: the minefield siege plus 7 roaming hordes and a decoy (`core_bench 60 air`).
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -888,6 +889,61 @@ void bench_vehicles(float seconds, int n = 5000) {
 }
 // BENCH_VEHICLES_END
 
+// BENCH_AIR_BEGIN (air support): the minefield siege of the detect scenario (mine blasts are many
+// attractors) plus 7 roaming hordes of 200 crossing the map and a decoy 150 m out. Measures the roam
+// release check (loud_near) with lure points among the attractors.
+void bench_air(float seconds, int n = 3000) {
+	Game g;
+	g.new_game(42);
+	const CellPos cp = g.command_post_cell();
+	grass(g, cp.x - 40, cp.y - 40, cp.x + 80, cp.y + 40);
+	g.rebuild_flow();
+	build_base(g);
+	g.complete_research_now("minefields");
+	g.complete_research_now("heli_payload");
+	g.set_auto_repair(false);
+	const int r = 12;
+	const int x0 = cp.x - r, x1 = cp.x + r + 1, y0 = cp.y - r, y1 = cp.y + r + 1;
+	int mines = 0;
+	mines += g.place_mines({ x0 - 12, y0 - 2 }, { x0 - 3, y0 + 9 });
+	mines += g.place_mines({ x1 + 3, y1 - 9 }, { x1 + 12, y1 + 2 });
+	mines += g.place_mines({ x0, y1 + 3 }, { x0 + 9, y1 + 10 });
+	for (int k = 0; k < 7; ++k) {
+		g.debug_spawn_roaming(200);
+	}
+	g.cp = 1000.0f;
+	const Vec2 c = cell_center(cp.x, cp.y);
+	const bool ordered = g.air_support("lure_drop", c.x + 150.0f, c.y);
+	Rng rng(7007u);
+	spawn_ring(g, rng, std::max(0, n - g.horde.alive_count + g.roaming_walkers()));
+	const int steps = static_cast<int>(seconds * 30.0f);
+	std::vector<double> times;
+	times.reserve(static_cast<size_t>(steps));
+	int max_attr = 0, max_members = 0;
+	for (int s = 0; s < steps && !g.game_over; ++s) {
+		const Clock::time_point t0 = Clock::now();
+		g.step(1.0f / 30.0f);
+		times.push_back(ms_since(t0));
+		max_attr = std::max(max_attr, g.attractor_count());
+		for (const Lure &l : g.lures()) {
+			max_members = std::max(max_members, l.members);
+		}
+		g.events.clear();
+		g.shots.clear();
+		spawn_ring(g, rng, n - (g.horde.alive_count - g.roaming_walkers()));
+		repair(g);
+	}
+	double sum = 0.0;
+	for (double t : times) {
+		sum += t;
+	}
+	std::printf("air 7 roam hordes+decoy+%d mines %d : mean %7.3f  p95 %7.3f  max %7.3f ms | roaming %d, attractors max %d, "
+				"decoy %s, lure members max %d\n",
+			mines, n, sum / static_cast<double>(std::max<size_t>(1, times.size())), percentile(times, 0.95), percentile(times, 1.0),
+			g.roaming_walkers(), max_attr, ordered ? "ordered" : "REFUSED", max_members);
+}
+// BENCH_AIR_END
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -900,6 +956,10 @@ int main(int argc, char **argv) {
 	}
 	if (argc > 2 && std::string(argv[2]) == "detect") { // only the step 3e scenario
 		bench_detect(seconds);
+		return 0;
+	}
+	if (argc > 2 && std::string(argv[2]) == "air") { // only the air support scenario
+		bench_air(seconds);
 		return 0;
 	}
 	if (argc > 2 && std::string(argv[2]) == "vehicles") { // only the step 3f scenario
@@ -923,5 +983,6 @@ int main(int argc, char **argv) {
 	bench_defence(seconds, 5000, 8, 6);
 	bench_detect(seconds);
 	bench_vehicles(seconds);
+	bench_air(seconds);
 	return 0;
 }

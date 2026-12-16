@@ -43,6 +43,7 @@ void DPWorld::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("cell_to_world", "cell"), &DPWorld::cell_to_world);
 	ClassDB::bind_method(D_METHOD("get_map_size"), &DPWorld::get_map_size);
 	ClassDB::bind_method(D_METHOD("get_command_post_cell"), &DPWorld::get_command_post_cell);
+	ClassDB::bind_method(D_METHOD("get_base_center"), &DPWorld::get_base_center);
 	ClassDB::bind_method(D_METHOD("get_cell_info", "cell"), &DPWorld::get_cell_info);
 	ClassDB::bind_method(D_METHOD("preview_wall_line", "from", "to", "tier"), &DPWorld::preview_wall_line, DEFVAL(-1));
 	ClassDB::bind_method(D_METHOD("build_wall_line", "from", "to", "tier"), &DPWorld::build_wall_line, DEFVAL(-1));
@@ -96,6 +97,8 @@ void DPWorld::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("drone_recall", "station_cell"), &DPWorld::drone_recall);
 	ClassDB::bind_method(D_METHOD("set_drone_auto", "station_cell", "enabled"), &DPWorld::set_drone_auto);
 	ClassDB::bind_method(D_METHOD("set_drone_auto_radar", "station_cell", "enabled"), &DPWorld::set_drone_auto_radar);
+	ClassDB::bind_method(D_METHOD("air_support", "kind", "x", "y"), &DPWorld::air_support);
+	ClassDB::bind_method(D_METHOD("can_air_support", "kind", "x", "y"), &DPWorld::can_air_support);
 	ClassDB::bind_method(D_METHOD("can_place_mines", "from", "to"), &DPWorld::can_place_mines);
 	ClassDB::bind_method(D_METHOD("place_mines", "from", "to"), &DPWorld::place_mines);
 	ClassDB::bind_method(D_METHOD("can_rearm_mines", "from", "to"), &DPWorld::can_rearm_mines);
@@ -172,6 +175,10 @@ void DPWorld::_bind_methods() {
 			PropertyInfo(Variant::INT, "count")));
 	ADD_SIGNAL(MethodInfo("roaming_horde_spawned"));
 	ADD_SIGNAL(MethodInfo("aerostat_arrived"));
+	// Air support (x, y in metres, like drone_report)
+	ADD_SIGNAL(MethodInfo("air_support_inbound", PropertyInfo(Variant::STRING, "kind"), PropertyInfo(Variant::FLOAT, "eta_s")));
+	ADD_SIGNAL(MethodInfo("decoy_dropped", PropertyInfo(Variant::FLOAT, "x"), PropertyInfo(Variant::FLOAT, "y")));
+	ADD_SIGNAL(MethodInfo("bomb_dropped", PropertyInfo(Variant::INT, "kills"), PropertyInfo(Variant::FLOAT, "x"), PropertyInfo(Variant::FLOAT, "y")));
 	// Step 3f
 	ADD_SIGNAL(MethodInfo("vehicle_arrived", PropertyInfo(Variant::INT, "vehicle_id")));
 	ADD_SIGNAL(MethodInfo("vehicle_lost", PropertyInfo(Variant::INT, "vehicle_id"), PropertyInfo(Variant::STRING, "name")));
@@ -464,6 +471,17 @@ void DPWorld::drain_events() {
 			case dp::GameEvent::AerostatArrived:
 				emit_signal("aerostat_arrived");
 				break;
+			case dp::GameEvent::AirSupportInbound:
+				emit_signal("air_support_inbound", String(e.key.c_str()), static_cast<double>(e.f));
+				break;
+			case dp::GameEvent::DecoyDropped:
+				emit_signal("decoy_dropped", static_cast<double>(e.f), static_cast<double>(e.g));
+				break;
+			case dp::GameEvent::BombRunDone:
+				emit_signal("bomb_dropped", e.a, static_cast<double>(e.f), static_cast<double>(e.g));
+				break;
+			case dp::GameEvent::BombBlast: // FX only (fx_event)
+				break;
 			case dp::GameEvent::VehicleArrived:
 				emit_signal("vehicle_arrived", e.a);
 				break;
@@ -520,6 +538,14 @@ Vector2i DPWorld::get_command_post_cell() const {
 		return Vector2i(-1, -1);
 	}
 	return to_v2i(game_.command_post_cell());
+}
+
+Vector2 DPWorld::get_base_center() const {
+	if (!started_) {
+		return Vector2(-1.0f, -1.0f);
+	}
+	const dp::Vec2 c = game_.base_center();
+	return Vector2(c.x, c.y);
 }
 
 Dictionary DPWorld::get_cell_info(const Vector2i &cell) const {
@@ -1168,6 +1194,35 @@ Dictionary DPWorld::get_state() const {
 	ad["pos"] = as.present && started_ ? world_pos(as.x, as.y, as.z) : Vector3();
 	ad["vision_m"] = static_cast<double>(game_.clock.is_night() ? dp::AEROSTAT_VIS_NIGHT : dp::AEROSTAT_VIS_DAY);
 	d["aerostat"] = ad;
+	// Air support: the scout flight (phase "idle" / "inbound" / "over_target" / "outbound"), decoys, cooldown.
+	const dp::ScoutFlight &sf = game_.scout_flight();
+	static const char *const SCOUT_PHASES[4] = { "idle", "inbound", "over_target", "outbound" };
+	Dictionary sd;
+	sd["phase"] = String(SCOUT_PHASES[std::clamp(sf.phase, 0, 3)]);
+	sd["kind"] = String(dp::air_kind_id(sf.kind));
+	sd["x"] = static_cast<double>(sf.x);
+	sd["y"] = static_cast<double>(sf.y);
+	sd["alt"] = static_cast<double>(sf.alt);
+	sd["yaw"] = static_cast<double>(sf.yaw);
+	sd["target"] = Vector2(sf.landing.x, sf.landing.y);
+	sd["eta_s"] = static_cast<double>(game_.scout_eta());
+	sd["pos"] = sf.phase > 0 && started_ ? Vector3(sf.x, ground(sf.landing.x, sf.landing.y) + sf.alt, sf.y) : Vector3(); // as drawn
+	d["scout_flight"] = sd;
+	Array decoys;
+	for (const dp::Lure &l : game_.lures()) {
+		if (!l.decoy) {
+			continue;
+		}
+		Dictionary dd;
+		dd["x"] = static_cast<double>(l.x);
+		dd["y"] = static_cast<double>(l.y);
+		dd["t_left"] = static_cast<double>(l.t_left);
+		dd["members"] = l.members;
+		dd["pos"] = started_ ? world_pos(l.x, l.y) : Vector3();
+		decoys.push_back(dd);
+	}
+	d["decoys"] = decoys;
+	d["air_support_cooldown"] = static_cast<double>(game_.air_support_cooldown());
 	// Step 3f vehicles and roads
 	d["vehicles"] = game_.vehicle_count();
 	d["vehicles_out"] = started_ ? game_.vehicles_out() : 0;
@@ -1313,6 +1368,28 @@ PackedInt32Array DPWorld::get_mines() const {
 int DPWorld::get_mines_version() const { return static_cast<int>(game_.mines_version()); }
 
 bool DPWorld::move_aerostat(double x, double y) { return started_ && game_.move_aerostat(static_cast<float>(x), static_cast<float>(y)); }
+
+bool DPWorld::air_support(const String &kind, double x, double y) {
+	return started_ && game_.air_support(short_id(kind), static_cast<float>(x), static_cast<float>(y));
+}
+
+Dictionary DPWorld::can_air_support(const String &kind, double x, double y) const {
+	dp::AirCheck c;
+	if (started_) {
+		c = game_.can_air_support(short_id(kind), static_cast<float>(x), static_cast<float>(y));
+	} else {
+		c.reason = "ERR_GAME_OVER";
+	}
+	Dictionary d;
+	d["ok"] = c.ok;
+	d["reason"] = String(c.reason.c_str());
+	d["cost"] = c.cost;
+	d["eta"] = static_cast<double>(c.eta);
+	if (c.reason == "ERR_NOT_RESEARCHED") {
+		d["requires"] = "heli_payload";
+	}
+	return d;
+}
 
 PackedByteArray DPWorld::get_visibility() const {
 	PackedByteArray out;

@@ -38,6 +38,10 @@ signal mine_blast(cell: Vector2i, kills: int)
 signal drone_report(station_cell: Vector2i, x: float, y: float, count: int)
 signal roaming_horde_spawned()
 signal aerostat_arrived()
+# Air support (scout heli payloads)
+signal air_support_inbound(kind: String, eta_s: float)
+signal decoy_dropped(x: float, y: float)
+signal bomb_dropped(kills: int, x: float, y: float)
 # Step 3f (vehicles outside the fort and roads).
 signal vehicle_arrived(id: int)
 signal vehicle_lost(id: int, name: String)
@@ -97,6 +101,7 @@ const TREE := [
 	["radar", "intel", 50, 4, ["motion_sensors"], ["radar_tower"]],
 	["radar_range", "intel", 40, 3, ["radar"], []],
 	["aerostat", "intel", 60, 5, ["radar"], ["aerostat"]],
+	["heli_payload", "intel", 45, 4, ["drones"], ["lure_drop", "bomb_run"]],
 	# Step 3f: the stub files them under "vehicles" (the contract allows it; the UI picks the column).
 	["motor_pool", "vehicles", 30, 3, [], ["garage", "vehicle_gate", "patrol_4x4", "mrap", "apc"]],
 	["paved_roads", "vehicles", 20, 2, ["motor_pool"], ["road"]],
@@ -285,6 +290,13 @@ func cell_to_world(cell: Vector2i) -> Vector3:
 ## Contract changes 3c: once the bunker stands, the top-left of the 4x4.
 func get_command_post_cell() -> Vector2i:
 	return _hq_anchor if _hq_stage == 2 else _cp
+
+
+## Centre of the post (2x2) or the bunker (4x4) in metres, like the core's cp_center.
+func get_base_center() -> Vector2:
+	if _hq_stage == 2:
+		return Vector2((_hq_anchor.x + 2) * CELL, (_hq_anchor.y + 2) * CELL)
+	return Vector2((_cp.x + 1) * CELL, (_cp.y + 1) * CELL)
 
 
 func get_map_size() -> Vector2i:
@@ -784,6 +796,10 @@ func get_state() -> Dictionary:
 		"mines_armed": _mine_count(true),
 		"mines_spent": _mine_count(false),
 		"radar_towers": _cells_of("radar_tower").size(),
+		# Air support.
+		"scout_flight": _scout_state(),
+		"decoys": _decoy_state(),
+		"air_support_cooldown": _air_cool,
 		# Step 3f.
 		"vehicles": _vehicles_alive(),
 		"vehicles_out": _vehicles_out(),
@@ -870,7 +886,13 @@ func _update_zombies(dt: float) -> void:
 		var to := centre - z
 		to.y = 0.0
 		var d := to.length()
-		if d > 26.0:
+		var lure := _decoy_near(z)
+		if lure != Vector3.INF:  # air support: a decoy pulls everything within 160 m, except the siege
+			var tl := lure - z
+			tl.y = 0.0
+			if tl.length() > 8.0:
+				z += tl.normalized() * 2.4 * dt
+		elif d > 26.0:
 			z += to / d * 1.1 * dt
 		elif d < 70.0:
 			firing = true
@@ -2478,6 +2500,7 @@ func _reset_3e() -> void:
 	if is_instance_valid(_aerostat.get("node")):
 		(_aerostat.node as Node).queue_free()
 	_aerostat = {}
+	_reset_air()
 	if _intel_root == null:
 		_intel_root = Node3D.new()
 		_intel_root.name = "Intel"
@@ -2961,6 +2984,7 @@ func _tick_3e(dt: float) -> void:
 	_tick_radar(dt)
 	_tick_drones(dt)
 	_tick_aerostat(dt)
+	_tick_air(dt)
 	_tick_mines()
 	for i in range(_contacts.size() - 1, -1, -1):
 		var c: Dictionary = _contacts[i]
@@ -3592,3 +3616,174 @@ func debug_destroy_vehicle(id: int) -> void:
 	v.hp = 0.0
 	v.t = 0.0
 	vehicle_lost.emit(int(v.id), str(v.name))
+
+
+
+# Air support (scout heli payloads): simple stand-ins for DPWorld.air_support / can_air_support ----
+
+const AIR_COST := {"lure_drop": 30, "bomb_run": 50}
+const SCOUT_SPEED := 45.0
+const BOMB_HURT_R := 18.0
+const DECOY_PULL_R := 160.0
+const LURE_SIEGE_R := 60.0  # walkers this close to the base never join a decoy (the siege stays on)
+var _scout := {}          # {phase: inbound/over_target/outbound, kind, t, from, to, eta, node}
+var _air_cool := 0.0
+var _decoys: Array = []   # {x, y, t_left, members, node}
+
+
+func _reset_air() -> void:
+	if is_instance_valid(_scout.get("node")):
+		(_scout.node as Node).queue_free()
+	_scout = {}
+	_air_cool = 0.0
+	for d in _decoys:
+		if is_instance_valid(d.get("node")):
+			(d.node as Node).queue_free()
+	_decoys.clear()
+
+
+func _air_entry(x: float, y: float) -> Vector3:
+	var mw := MAP.x * CELL
+	var mh := MAP.y * CELL
+	var d := [x, mw - x, y, mh - y]
+	var m: float = d.min()
+	if m == d[0]:
+		return Vector3(0, 0, y)
+	if m == d[1]:
+		return Vector3(mw, 0, y)
+	if m == d[2]:
+		return Vector3(x, 0, 0)
+	return Vector3(x, 0, mh)
+
+
+func can_air_support(kind: String, x: float, y: float) -> Dictionary:
+	var cost: int = AIR_COST.get(kind, 0)
+	var on_map := is_finite(x) and is_finite(y) and x >= 0.0 and y >= 0.0 and x <= MAP.x * CELL and y <= MAP.y * CELL
+	var eta := 0.0
+	if on_map:
+		var e := _air_entry(x, y)
+		eta = maxf(0.5, Vector2(x - e.x, y - e.z).length() / SCOUT_SPEED)
+	var bc := get_base_center()
+	var cp := Vector3(bc.x, 0.0, bc.y)
+	var why := ""
+	if _game_over:
+		why = "ERR_GAME_OVER"
+	elif not AIR_COST.has(kind):
+		why = "ERR_UNKNOWN_ORDER"
+	elif not _done.has("heli_payload"):
+		why = "ERR_NOT_RESEARCHED"
+	elif not on_map:
+		why = "ERR_OFF_MAP"
+	elif kind == "bomb_run" and Vector2(x - cp.x, y - cp.z).length() < 60.0:
+		why = "ERR_TOO_CLOSE_TO_BASE"
+	elif kind == "lure_drop" and Vector2(x - cp.x, y - cp.z).length() < 80.0:
+		why = "ERR_DECOY_TOO_CLOSE"
+	elif not _scout.is_empty() or _air_cool > 0.0:
+		why = "ERR_FLIGHT_BUSY"
+	elif _cpts < cost:
+		why = "ERR_NO_CP"
+	var out := {"ok": why == "", "reason": why, "cost": cost, "eta": eta}
+	if why == "ERR_NOT_RESEARCHED":
+		out["requires"] = "heli_payload"
+	return out
+
+
+func air_support(kind: String, x: float, y: float) -> bool:
+	var c := can_air_support(kind, x, y)
+	if not c.ok:
+		return false
+	_cpts -= float(c.cost)
+	var node := _box_node(Vector3(2.5, 1.6, 9.0), Color("#4b5320"))
+	_intel_root.add_child(node)
+	_scout = {"phase": "inbound", "kind": kind, "t": 0.0, "from": _air_entry(x, y), "to": Vector3(x, 0, y),
+		"eta": float(c.eta), "node": node}
+	air_support_inbound.emit(kind, float(c.eta))
+	return true
+
+
+func _scout_pos() -> Vector3:
+	if _scout.is_empty():
+		return Vector3.ZERO
+	var u := clampf(float(_scout.t) / float(_scout.eta), 0.0, 1.0)
+	match str(_scout.phase):
+		"inbound":
+			return (_scout.from as Vector3).lerp(_scout.to, u)
+		"outbound":
+			return (_scout.to as Vector3).lerp(_scout.from, u)
+	return _scout.to
+
+
+func _scout_state() -> Dictionary:
+	if _scout.is_empty():
+		return {"phase": "idle", "kind": "", "x": 0.0, "y": 0.0, "alt": 0.0, "yaw": 0.0, "eta_s": 0.0,
+			"target": Vector2.ZERO, "pos": Vector3.ZERO}
+	var p := _scout_pos()
+	var t: Vector3 = _scout.to
+	var f: Vector3 = _scout.from
+	return {"phase": _scout.phase, "kind": _scout.kind, "x": p.x, "y": p.z, "alt": 45.0,
+		"yaw": atan2(-(t.x - f.x), -(t.z - f.z)), "target": Vector2(t.x, t.z), "pos": p + Vector3(0, 45, 0),
+		"eta_s": maxf(0.0, float(_scout.eta) - float(_scout.t)) if _scout.phase == "inbound" else 0.0}
+
+
+func _decoy_state() -> Array:
+	var out: Array = []
+	for d in _decoys:
+		out.append({"x": d.x, "y": d.y, "t_left": d.t_left, "members": d.members, "pos": Vector3(d.x, 0, d.y)})
+	return out
+
+
+## The decoy walker `z` joins (within its pull radius, not part of the siege), else Vector3.INF.
+func _decoy_near(z: Vector3) -> Vector3:
+	var bc := get_base_center()
+	if Vector2(z.x - bc.x, z.z - bc.y).length() < LURE_SIEGE_R:
+		return Vector3.INF
+	for d in _decoys:
+		if Vector2(z.x - float(d.x), z.z - float(d.y)).length() <= DECOY_PULL_R:
+			return Vector3(d.x, 0, d.y)
+	return Vector3.INF
+
+
+func _tick_air(dt: float) -> void:
+	_air_cool = maxf(0.0, _air_cool - dt)
+	for i in range(_decoys.size() - 1, -1, -1):
+		var d: Dictionary = _decoys[i]
+		d.t_left = float(d.t_left) - dt
+		var n := 0
+		for z in _zombies:
+			var j := _decoy_near(z)
+			n += 1 if j != Vector3.INF and is_equal_approx(j.x, float(d.x)) and is_equal_approx(j.z, float(d.y)) else 0
+		d.members = n
+		if float(d.t_left) <= 0.0:
+			if is_instance_valid(d.get("node")):
+				(d.node as Node).queue_free()
+			_decoys.remove_at(i)
+	if _scout.is_empty():
+		return
+	_scout.t = float(_scout.t) + dt
+	if _scout.phase == "inbound" and float(_scout.t) >= float(_scout.eta):
+		_scout.phase = "over_target"
+		_scout.t = 0.0
+		var t: Vector3 = _scout.to
+		if _scout.kind == "lure_drop":
+			var node := _box_node(Vector3(0.6, 2.6, 0.6), Color("#ff8a1e"))
+			node.position = t + Vector3(0, 1.3, 0)
+			_intel_root.add_child(node)
+			_decoys.append({"x": t.x, "y": t.z, "t_left": 180.0, "members": 0, "node": node})
+			decoy_dropped.emit(t.x, t.z)
+		else:
+			var kills := 0
+			for i in range(_zombies.size() - 1, -1, -1):
+				if Vector2(_zombies[i].x - t.x, _zombies[i].z - t.z).length() <= BOMB_HURT_R:
+					_zombies.remove_at(i)
+					kills += 1
+			_killed += kills
+			bomb_dropped.emit(kills, t.x, t.z)
+	elif _scout.phase == "over_target" and float(_scout.t) >= 2.0:
+		_scout.phase = "outbound"
+		_scout.t = 0.0
+	elif _scout.phase == "outbound" and float(_scout.t) >= float(_scout.eta):
+		(_scout.node as Node).queue_free()
+		_scout = {}
+		_air_cool = 60.0
+		return
+	(_scout.node as Node3D).position = _scout_pos() + Vector3(0, 45, 0)
