@@ -1125,3 +1125,26 @@ ALERT_BOMB_TITLE,Bomb run: {n} killed,Bombardement: {n} gedood
 ALERT_BOMB_TITLE_NONE,Bomb run: nothing hit,Bombardement: niets geraakt
 ALERT_BOMB_BODY,{m} m {from} of the base. The blast holds the rest out there for a minute.,{m} m {from} van de basis. De klap houdt de rest daar een minuut vast.
 CONTACT_SRC_DECOY,Decoy,Lokaas
+TOOL_CLEAR_FOREST,Clear forest,Bos kappen
+TOOL_CLEAR_FOREST_CANCEL,Cancel,Annuleren
+HINT_CLEAR_FOREST,"Drag over forest (max 12×12) to mark it for felling. 2 materials a forest cell, 1 back as wood. Builders fell it by day; right-drag cancels.","Sleep over bos (max. 12×12) om het te markeren voor kap. 2 materialen per bosvak, 1 terug als hout. Bouwers kappen het overdag; rechts slepen annuleert."
+HINT_CLEAR_FOREST_CANCEL,Drag over marked forest to take it off the list. Its materials come back.,Sleep over gemarkeerd bos om het van de lijst te halen. De materialen komen terug.
+HUD_CLEAR_LINE_CLEAR_FOREST,{n} materials a forest cell · {wood} back as wood · max {max}×{max} · {queued} marked,{n} materialen per bosvak · {wood} terug als hout · max. {max}×{max} · {queued} gemarkeerd
+HUD_CLEAR_LINE_CLEAR_FOREST_CANCEL,Takes marked forest off the list · {n} back each · {queued} marked,Haalt gemarkeerd bos van de lijst · {n} terug per vak · {queued} gemarkeerd
+TIP_CLEAR_COUNT,{n} forest cells · {w}×{h},{n} bosvakken · {w}×{h}
+TIP_CLEAR_COUNT_ONE,1 forest cell · {w}×{h},1 bosvak · {w}×{h}
+TIP_CLEAR_CANCEL_COUNT,{n} marked · {w}×{h},{n} gemarkeerd · {w}×{h}
+TIP_CLEAR_ETA,About {t} for the builders (by day),Ongeveer {t} voor de bouwers (overdag)
+TIP_CLEAR_NO_CREW,Waits for builders (repair crew),Wacht op bouwers (reparatieploeg)
+TOAST_CLEARING_ORDERED,{n} forest cells marked. {cost} materials,{n} bosvakken gemarkeerd. {cost} materialen
+TOAST_CLEARING_CANCELLED,{n} marked cells cancelled. +{cost} materials back,{n} gemarkeerde vakken geannuleerd. +{cost} materialen terug
+ERR_NO_FOREST,No forest to clear here,Geen bos om te kappen hier
+ERR_CLEAR_QUEUE_FULL,Too much forest marked already. Let the builders catch up.,Er is al te veel bos gemarkeerd. Laat de bouwers eerst bijkomen.
+ERR_NOTHING_MARKED,Nothing marked here,Hier is niets gemarkeerd
+ERR_CLEAR_TOO_LARGE,Too large. Mark at most 12 by 12 cells at a time.,Te groot. Markeer hoogstens 12 bij 12 vakken tegelijk.
+HUD_CLEARING,Felling forest: {n},Bos kappen: {n}
+HUD_CLEARING_TOOLTIP,"Marked forest cells left. The repair crew fells them by day, after repairs and upgrades.","Gemarkeerde bosvakken die nog over zijn. De reparatieploeg kapt ze overdag, na reparaties en verbeteringen."
+ALERT_CLEARING_DONE_TITLE,Forest cleared: {n} cells,Bos gekapt: {n} vakken
+ALERT_CLEARING_DONE_BODY,+{m} materials from the wood. The ground is open for building.,+{m} materialen uit het hout. De grond ligt open om te bouwen.
+NOISE_SRC_CLEARING,Chainsaws,Kettingzagen
+BASE_WORKERS_FELLING,{n} at work · {left} cells to fell,{n} aan het werk · {left} vakken te kappen

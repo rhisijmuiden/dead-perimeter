@@ -157,11 +157,12 @@ float TerrainMap::height_at(float px, float py) const {
 bool TerrainMap::clear_trees(int x, int y) {
 	const int c = idx(x, y);
 	bool any = false;
-	for (Tree &t : trees) {
-		if (t.cell == c && t.alive) {
-			t.alive = false;
-			any = true;
-		}
+	// generate_terrain pushes trees in cell order: the cell's trees are one run (binary search
+	// instead of a pass over every tree; forest clearing calls this per felled cell).
+	auto it = std::lower_bound(trees.begin(), trees.end(), c, [](const Tree &t, int cell) { return t.cell < cell; });
+	for (; it != trees.end() && it->cell == c; ++it) {
+		any = any || it->alive;
+		it->alive = false;
 	}
 	if (cells[static_cast<size_t>(c)] == Terrain::Forest) {
 		cells[static_cast<size_t>(c)] = Terrain::Grass;

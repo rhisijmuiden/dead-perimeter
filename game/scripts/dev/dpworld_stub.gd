@@ -42,6 +42,8 @@ signal aerostat_arrived()
 signal air_support_inbound(kind: String, eta_s: float)
 signal decoy_dropped(x: float, y: float)
 signal bomb_dropped(kills: int, x: float, y: float)
+# Forest clearing.
+signal clearing_done(cells: int, materials: int)
 # Step 3f (vehicles outside the fort and roads).
 signal vehicle_arrived(id: int)
 signal vehicle_lost(id: int, name: String)
@@ -262,6 +264,7 @@ func new_game(seed: int) -> void:
 	_reset_3d()
 	_reset_3e()
 	_reset_3f()
+	_reset_clearing()
 	_food = 40.0
 	_water = 40.0
 	_morale = 70.0
@@ -386,6 +389,10 @@ func get_cell_info(cell: Vector2i) -> Dictionary:
 	if kind == "" and _mines.has(cell):
 		out.kind = "mine"
 		out.armed = bool(_mines[cell])
+	out.clearing = _clear_queue.has(cell)
+	if out.clearing:
+		out.clearing_progress = _clear_work / CLEAR_S_PER_CELL if _clear_queue[0] == cell else 0.0
+	out.cleared = _cleared.has(cell)
 	return out
 
 
@@ -707,6 +714,8 @@ func get_state() -> Dictionary:
 		sources.append({"kind": "rifles", "amount": 4.0 * _squads_on_duty()})
 	if _ciws_fire > 0.2:
 		sources.append({"kind": "ciws", "amount": 45.0})
+	if _clear_working() > 0:
+		sources.append({"kind": "clearing", "amount": 4.0 * _clear_working()})
 	var demand := _demand()
 	var night := _day
 	var horde := maxi(8, roundi((10.0 + 1.2 * _noise) * (1.0 + 0.35 * (night - 1))))
@@ -795,6 +804,10 @@ func get_state() -> Dictionary:
 		"aerostat": _aerostat_state(),
 		"mines_armed": _mine_count(true),
 		"mines_spent": _mine_count(false),
+		# Forest clearing: marked cells left, cells per in-game hour, builders felling.
+		"clearing_queued": _clear_queue.size(),
+		"clearing_rate": _clear_working() / CLEAR_S_PER_CELL * 60.0 / MINUTES_PER_SECOND if _clear_working() > 0 else 0.0,
+		"clearing_working": _clear_working(),
 		"radar_towers": _cells_of("radar_tower").size(),
 		# Air support.
 		"scout_flight": _scout_state(),
@@ -863,6 +876,7 @@ func _process(delta: float) -> void:
 	_tick_3d(dt)
 	_tick_3e(dt)
 	_tick_3f(dt)
+	_tick_clearing(dt)
 	if not _cells_of("generator").is_empty() and _fuel > 0.0:
 		_fuel = maxf(0.0, _fuel - 4.0 * hours)
 		if _fuel == 0.0 and not _fuel_warned:
@@ -947,6 +961,8 @@ func _phase_progress() -> float:
 func _terrain(cell: Vector2i) -> String:
 	if cell.x < 0 or cell.y < 0 or cell.x >= MAP.x or cell.y >= MAP.y:
 		return "water"
+	if _cleared.has(cell):
+		return "grass"  # forest clearing
 	var river_x := 92.0 + 9.0 * sin(cell.y / 17.0)
 	if absf(cell.x - river_x) < 3.0:
 		return "water"
@@ -3787,3 +3803,132 @@ func _tick_air(dt: float) -> void:
 		_air_cool = 60.0
 		return
 	(_scout.node as Node3D).position = _scout_pos() + Vector3(0, 45, 0)
+
+
+# ---------------------------------------------------------------- forest clearing
+# Like DPWorld: forest cells marked in rectangles (max 12 x 12) cost CLEAR_COST each at order and
+# come back when cancelled; four builders fell them by day, CLEAR_S_PER_CELL game seconds a cell
+# each, +CLEAR_WOOD per felled cell. The stub's trees are scenery: they stay.
+
+const CLEAR_COST := 2
+const CLEAR_WOOD := 1
+const CLEAR_S_PER_CELL := 4.0
+const CLEAR_QUEUE_MAX := 2048
+const CLEAR_CREW := 4
+var _clear_queue: Array[Vector2i] = []
+var _cleared := {}        # cell -> true (now grass)
+var _clear_work := 0.0    # game seconds of felling banked (shared by the crew)
+var _clear_ver := 0
+var _clear_done := [0, 0] # cells, wood since the queue last ran empty
+
+
+func _reset_clearing() -> void:
+	_clear_queue.clear()
+	_cleared.clear()
+	_clear_work = 0.0
+	_clear_done = [0, 0]
+	_clear_ver += 1
+
+
+func _clear_working() -> int:
+	return mini(CLEAR_CREW, _clear_queue.size()) if not _is_night and not _game_over else 0
+
+
+func _clear_rect_reason(a: Vector2i, b: Vector2i) -> String:
+	if absi(b.x - a.x) + 1 > MINE_MAX or absi(b.y - a.y) + 1 > MINE_MAX:
+		return "ERR_CLEAR_TOO_LARGE"
+	if maxi(a.x, b.x) < 0 or maxi(a.y, b.y) < 0 or mini(a.x, b.x) >= MAP.x or mini(a.y, b.y) >= MAP.y:
+		return "ERR_OFF_MAP"
+	return ""
+
+
+func _clear_cells(a: Vector2i, b: Vector2i) -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	for y in range(maxi(0, mini(a.y, b.y)), mini(MAP.y - 1, maxi(a.y, b.y)) + 1):
+		for x in range(maxi(0, mini(a.x, b.x)), mini(MAP.x - 1, maxi(a.x, b.x)) + 1):
+			out.append(Vector2i(x, y))
+	return out
+
+
+func can_mark_clearing(a: Vector2i, b: Vector2i) -> Dictionary:
+	var reason := "ERR_GAME_OVER" if _game_over else _clear_rect_reason(a, b)
+	var n := 0
+	if reason == "":
+		for c in _clear_cells(a, b):
+			if _terrain(c) == "forest" and not _clear_queue.has(c) and not _mines.has(c):
+				n += 1
+		if n == 0:
+			reason = "ERR_NO_FOREST"
+		elif _clear_queue.size() + n > CLEAR_QUEUE_MAX:
+			reason = "ERR_CLEAR_QUEUE_FULL"
+		elif n * CLEAR_COST > _materials:
+			reason = "ERR_NO_MATERIALS"
+	var eta := ceili(float(_clear_queue.size() + n) / CLEAR_CREW) * CLEAR_S_PER_CELL
+	return {"ok": reason == "", "reason": reason, "count": n, "cost": n * CLEAR_COST, "eta": eta}
+
+
+func mark_clearing(a: Vector2i, b: Vector2i) -> int:
+	if not bool(can_mark_clearing(a, b).ok):
+		return 0
+	var n := 0
+	for c in _clear_cells(a, b):
+		if _terrain(c) == "forest" and not _clear_queue.has(c) and not _mines.has(c):
+			_clear_queue.append(c)
+			n += 1
+	_materials -= n * CLEAR_COST
+	_clear_ver += 1
+	return n
+
+
+func cancel_clearing(a: Vector2i, b: Vector2i) -> int:
+	if _game_over or _clear_rect_reason(a, b) != "":
+		return 0
+	var n := 0
+	for c in _clear_cells(a, b):
+		if _clear_queue.has(c):
+			_clear_queue.erase(c)
+			n += 1
+	if n > 0:
+		_materials += n * CLEAR_COST
+		_clear_ver += 1
+		if _clear_queue.is_empty():
+			_clearing_emptied()
+	return n
+
+
+## Marked cells in queue order: cell_index * 4 + (1 queued, 2 being felled).
+func get_clearing() -> PackedInt32Array:
+	var out := PackedInt32Array()
+	var working := _clear_working()
+	for i in _clear_queue.size():
+		var c: Vector2i = _clear_queue[i]
+		out.append((c.y * MAP.x + c.x) * 4 + (2 if i < working else 1))
+	return out
+
+
+func get_clearing_version() -> int:
+	return _clear_ver
+
+
+func _tick_clearing(dt: float) -> void:
+	var crew := _clear_working()
+	if crew <= 0:
+		return
+	_clear_work += dt * crew
+	while _clear_work >= CLEAR_S_PER_CELL and not _clear_queue.is_empty():
+		_clear_work -= CLEAR_S_PER_CELL
+		var c: Vector2i = _clear_queue.pop_front()
+		_cleared[c] = true
+		_materials += CLEAR_WOOD
+		_clear_done[0] += 1
+		_clear_done[1] += CLEAR_WOOD
+		_clear_ver += 1
+		if _clear_queue.is_empty():
+			_clearing_emptied()
+
+
+func _clearing_emptied() -> void:
+	_clear_work = 0.0
+	if int(_clear_done[0]) > 0:
+		clearing_done.emit(int(_clear_done[0]), int(_clear_done[1]))
+	_clear_done = [0, 0]

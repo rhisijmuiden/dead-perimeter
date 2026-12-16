@@ -46,6 +46,9 @@ public:
 	}
 	// Trees changed (cleared for building, later destroyed): rebuild the tree batches.
 	void rebuild_trees(const dp::Game &g);
+	// Forest clearing felled `cells` (now grass, trees dead): rebuilds the forest channel of the biome
+	// map around them and only the chunks they lie in (grass, clutter, trees), not the whole map.
+	void forest_cleared(const dp::Game &g, const int *cells, size_t n);
 	// Structures added/removed: refresh the worn-ground channel (dirt around buildings and walls;
 	// grass and clutter under and next to structures fold away in the shader, no mesh rebuild).
 	void structures_changed(const dp::Game &g);
@@ -72,6 +75,7 @@ public:
 	int grass_instances() const { return grass_instances_; }
 	int tree_instances() const { return tree_instances_; }
 	int worn_rect_cells() const { return worn_rect_cells_; }
+	int forest_chunks() const { return forest_chunks_; } // chunks rebuilt by the last forest_cleared
 
 private:
 	static constexpr int CHUNK = 32; // cells per chunk side (64 m)
@@ -85,9 +89,13 @@ private:
 		MultiMeshInstance3D *tree[TREE_VARIANTS] = {};
 		MultiMeshInstance3D *tree_shadow[2] = {}; // pine, broadleaf proxies (shadow only)
 		MultiMeshInstance3D *tree_lod[2] = {}; // pine, broadleaf far LODs
+		int grass_n = 0, tree_n = 0; // instances (stats)
 	};
 
 	void build_grass(const dp::Game &g);
+	void build_grass_chunk(const dp::Game &g, int cx, int cy);
+	// dirty: per chunk, 1 = rebuild; null = every chunk (and every tree).
+	void rebuild_tree_chunks(const dp::Game &g, const std::vector<uint8_t> *dirty);
 	void fill_splat(const dp::Game &g, bool worn_only);
 	bool fill_roads(const dp::Game &g); // true if any player road is laid
 	// Box: chunk (cx, cy), or with sub >= 0 its grass quarter `sub` (GRASS_SUB x GRASS_SUB grid).
@@ -135,6 +143,7 @@ private:
 	StringName sn_wash_[2]; // "wash0" / "wash1" (set_wash runs every frame while a helicopter is up)
 	std::vector<uint8_t> worn_src_; // worn-ground source per cell at the last refresh (0 / 230 house / 255 structure)
 	int worn_rect_cells_ = 0; // cells rewritten by the last refresh (stats)
+	int forest_chunks_ = 0;
 	int vol_fog_on_ = -1;
 	int grass_instances_ = 0, tree_instances_ = 0;
 	uint64_t seed_ = 0;

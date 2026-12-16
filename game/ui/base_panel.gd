@@ -15,6 +15,8 @@ const Portrait := preload("res://ui/portrait.gd")
 const RateArrow := preload("res://ui/rate_arrow.gd")
 
 const DEFAULT_PRIORITY := ["defence", "water", "food", "research", "repair"]
+## Forest cells still marked for felling (get_state().clearing_queued), shown on the repair row.
+var _clearing_left := 0
 
 var world: Node
 
@@ -355,6 +357,9 @@ func _refresh_workers() -> void:
 		var l: Label = row.get_meta("workers")
 		var n: int = _workers.get(row.cat, 0)
 		l.text = tr("BASE_WORKERS").format({"n": Settings.fmt_int(n)})
+		# Forest clearing: the repair crew also fells marked forest (after repairs and upgrades).
+		if row.cat == "repair" and _clearing_left > 0:
+			l.text = tr("BASE_WORKERS_FELLING").format({"n": Settings.fmt_int(n), "left": Settings.fmt_int(_clearing_left)})
 		l.add_theme_color_override(&"font_color", T.TEXT if n > 0 else T.TEXT_MUTED)
 
 
@@ -375,6 +380,10 @@ static func morale_color(m: float) -> Color:
 
 
 func refresh(s: Dictionary) -> void:
+	var left := int(s.get("clearing_queued", 0))
+	if left != _clearing_left:
+		_clearing_left = left
+		_refresh_workers()
 	_stats.survivors.text = Settings.fmt_int(int(s.get("survivors", 0)))
 	_stats.beds.text = Settings.fmt_int(int(s.get("survivors_max_housing", 0)))
 	var idle: int = s.get("idle", 0)

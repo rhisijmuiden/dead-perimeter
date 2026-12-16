@@ -63,6 +63,7 @@ func _run() -> void:
 	_defence(w)
 	_detection(w)
 	_air_support(w)
+	_clearing(w)
 	_vehicles(w)
 	_settings_file()
 	_signals.clear()
@@ -736,6 +737,80 @@ func _air_support(w: Node3D) -> void:
 	st = w.get_state()
 	_check(st["scout_flight"]["phase"] == "idle" and float(st["air_support_cooldown"]) > 0.0, "scout back, cooldown %s" % st["air_support_cooldown"])
 	print("air support: decoy %s, cooldown %.0f s, signals %s" % [st["decoys"], st["air_support_cooldown"], ae])
+
+
+# ---------------------------------------------------------------- forest clearing
+
+const STATE_KEYS_CLEARING := ["clearing_queued", "clearing_rate", "clearing_working"]
+
+
+# Top-left of the nearest s x s block of forest (all forest when `full`, else mixed) near the post.
+func _find_forest(w: Node3D, s: int, full: bool) -> Vector2i:
+	var cp: Vector2i = w.get_command_post_cell()
+	for r in range(10, 140, 3):
+		for dy in range(-r, r + 1, 3):
+			for dx in [-r, r]:
+				for p in [Vector2i(cp.x + dx, cp.y + dy), Vector2i(cp.x + dy, cp.y + dx)]:
+					var n := 0
+					for y in s:
+						for x in s:
+							n += 1 if str(w.get_cell_info(p + Vector2i(x, y)).get("terrain", "")) == "forest" else 0
+					if (full and n == s * s) or (not full and n > 0 and n < s * s):
+						return p
+	return Vector2i(-1, -1)
+
+
+func _clearing(w: Node3D) -> void:
+	var done := []
+	w.connect("clearing_done", func(cells, mats): done.append([cells, mats]))
+	w.new_game(6161)
+	w.debug_set_supply_line(false)
+	var st: Dictionary = w.get_state()
+	for k in STATE_KEYS_CLEARING:
+		_check(st.has(k), "get_state() has %s" % k)
+	_check(w.can_mark_clearing(Vector2i(0, 0), Vector2i(12, 0))["reason"] == "ERR_CLEAR_TOO_LARGE", "clearing: 13 wide refused")
+	_check(w.can_mark_clearing(Vector2i(-50, -50), Vector2i(-40, -40))["reason"] == "ERR_OFF_MAP", "clearing: off the map refused")
+	_check(w.mark_clearing(Vector2i(-2147483648, 0), Vector2i(2147483647, 0)) == 0, "clearing: hostile rectangle refused")
+	var a := _find_forest(w, 12, true)
+	_check(a.x >= 0, "clearing: a 12x12 forest block near the post")
+	if a.x < 0:
+		return
+	var b := a + Vector2i(11, 11)
+	var chk: Dictionary = w.can_mark_clearing(a, b)
+	_check(chk["ok"] and int(chk["count"]) == 144 and int(chk["cost"]) == 288 and float(chk["eta"]) > 0.0, "clearing: preview %s" % chk)
+	var m0: int = w.get_state()["materials"]
+	_check(w.mark_clearing(a, b) == 144, "clearing: 144 cells marked")
+	_check(int(w.get_state()["materials"]) == m0 - 288, "clearing: paid at order")
+	_check(w.get_clearing().size() == 144 and int(w.get_state()["clearing_queued"]) == 144, "clearing: queue of 144")
+	_check(bool(w.get_cell_info(a)["clearing"]), "clearing: cell info shows the mark")
+	# Cancel the bottom row: 12 cells back.
+	_check(w.cancel_clearing(Vector2i(a.x, b.y), b) == 12, "clearing: cancel 12")
+	_check(int(w.get_state()["materials"]) == m0 - 264, "clearing: cancel refunds")
+	w.debug_advance(2.0)
+	st = w.get_state()
+	var noisy := false
+	for src in st["noise_sources"]:
+		noisy = noisy or str(src["kind"]) == "clearing"
+	_check(noisy and int(st["clearing_working"]) > 0 and float(st["clearing_rate"]) > 0.0, "clearing: crew felling, noise source %s" % [st["noise_sources"]])
+	# The rest in one go: the renderer sees the whole block finish in one sync (worst case).
+	w.debug_advance(150.0)
+	st = w.get_state()
+	var rs: Dictionary = w.debug_render_stats()
+	_check(int(st["clearing_queued"]) == 0, "clearing: queue done (%d left)" % st["clearing_queued"])
+	_check(done.size() == 1 and int(done[0][0]) == 132 and int(done[0][1]) == 132, "clearing_done signal %s" % [done])
+	var ci: Dictionary = w.get_cell_info(a)
+	_check(str(ci["terrain"]) == "grass" and bool(ci["buildable"]) and bool(ci["cleared"]), "clearing: felled cell is buildable grass %s" % ci)
+	_check(int(rs.get("forest_updates", 0)) > 0, "clearing: per-chunk forest rebuild ran")
+	for src in st["noise_sources"]:
+		_check(str(src["kind"]) != "clearing", "clearing: silent when the queue is empty")
+	# For comparison: a pole in the forest clears its cell the old way (full tree rebuild).
+	var f := _find_forest(w, 1, true)
+	if f.x >= 0 and w.place("pole", f, 0):
+		w.debug_advance(0.1)
+	var rs2: Dictionary = w.debug_render_stats()
+	print("clearing: 132 cells felled, +%d materials, forest rebuild %d us (%d cells, %d chunks, %d rebuilds); full tree rebuild %d us" % [
+		done[0][1] if done.size() > 0 else 0, rs.get("forest_usec", -1), rs.get("forest_cells", -1),
+		rs.get("forest_chunks", -1), rs.get("forest_updates", -1), rs2.get("trees_usec", -1)])
 
 
 # `n` free cells in a row (x direction), near the command post.

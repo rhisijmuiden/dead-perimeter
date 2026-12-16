@@ -58,6 +58,8 @@ var _patrol_a := Vector3.ZERO
 var gate_open := {}
 var _hover := Vector2i(-1, -1)
 var _drag_from := Vector2i(-1, -1)
+## Forest clearing: right-drag start with a clearing tool (cancels marked cells), -1 = none.
+var _cancel_from := Vector2i(-1, -1)
 var _mesh := ImmediateMesh.new()
 var _mi := MeshInstance3D.new()
 var _mat := StandardMaterial3D.new()
@@ -87,6 +89,7 @@ func set_tool(t: String) -> void:
 		t = ""
 	tool = t
 	_drag_from = Vector2i(-1, -1)
+	_cancel_from = Vector2i(-1, -1)
 	_patrol_set = false
 	if tool != "" and not (tool in Catalog.SQUAD_TOOLS):
 		select_squad(-1)
@@ -124,6 +127,9 @@ func pick_slot(slot: int) -> void:
 		# The minefield slot stands for all three mine tools: pressing it again drops whichever is on.
 		if tools[slot - 1] == "mines" and tool in Catalog.MINE_TOOLS:
 			set_tool("")
+			return
+		if tools[slot - 1] == "clear_forest" and tool in Catalog.CLEAR_TOOLS:
+			set_tool("")  # same for the clearing tile: mark or cancel, pressing it again drops it
 			return
 		set_tool(tools[slot - 1])
 
@@ -183,7 +189,7 @@ func rotate_placement(dir := 1) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if world == null or hud_blocking:
 		return
-	for i in range(1, 7):
+	for i in range(1, 8):
 		if InputMap.has_action("build_slot_%d" % i) and event.is_action_pressed("build_slot_%d" % i):
 			pick_slot(i)
 			get_viewport().set_input_as_handled()
@@ -203,6 +209,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			pass  # orders, click tools, roads, the CIWS and the sensor have no rotation
 		elif tool in Catalog.MINE_TOOLS:
 			cycle_mine_tool(dir)  # R: lay → re-arm → clear
+		elif tool in Catalog.CLEAR_TOOLS:
+			set_tool(Catalog.CLEAR_TOOLS[posmod(Catalog.CLEAR_TOOLS.find(tool) + dir, Catalog.CLEAR_TOOLS.size())])
 		elif tool in Catalog.LINE_TOOLS:
 			cycle_tier(dir)  # walls have no rotation: R picks the tier instead
 		elif tool == "" and selected.x >= 0:
@@ -219,6 +227,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			if c == selected:
 				select(selected)
 	elif event.is_action_pressed("build_secondary"):
+		# Forest clearing: right-drag takes marked cells off the queue (a plain right-click on
+		# unmarked ground still drops the tool, see _on_cancel_released).
+		if tool in Catalog.CLEAR_TOOLS and _hover.x >= 0:
+			_cancel_from = _hover
+			get_viewport().set_input_as_handled()
+			return
 		# Step 3f: right-click on the ground with a vehicle selected = Move there.
 		if tool == "" and selected_vehicle >= 0 and _hover.x >= 0:
 			order_vehicle_to("move", _hover_point(), _hover_point())
@@ -234,6 +248,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		_on_primary_pressed()
 	elif event.is_action_released("build_primary"):
 		_on_primary_released()
+	elif event.is_action_released("build_secondary") and _cancel_from.x >= 0:
+		_on_cancel_released()
 
 
 ## Turns the selected MG nest one 45° step (free; DPWorld.rotate_structure). Returns success.
@@ -334,7 +350,8 @@ func _on_primary_pressed() -> void:
 	match tool:
 		"":
 			select(_hover)
-		"wall", "upgrade", "man_wall", "mines", "mines_rearm", "mines_clear", "path", "road", "road_remove":
+		"wall", "upgrade", "man_wall", "mines", "mines_rearm", "mines_clear", "path", "road", "road_remove", \
+				"clear_forest", "clear_forest_cancel":
 			_drag_from = _hover
 		"veh_move", "veh_patrol", "veh_sortie", "veh_guard":
 			_vehicle_click()
@@ -376,6 +393,10 @@ func _on_primary_released() -> void:
 		return
 	if tool in Catalog.MINE_TOOLS and _drag_from.x >= 0:
 		_apply_mines(_drag_from, _hover if _hover.x >= 0 else _drag_from)
+		_drag_from = Vector2i(-1, -1)
+		return
+	if tool in Catalog.CLEAR_TOOLS and _drag_from.x >= 0:
+		_apply_clearing(_drag_from, _hover if _hover.x >= 0 else _drag_from, tool == "clear_forest_cancel")
 		_drag_from = Vector2i(-1, -1)
 		return
 	if tool == "man_wall" and _drag_from.x >= 0:
@@ -713,6 +734,17 @@ func _draw_preview() -> void:
 			info.merge({"valid": p.valid, "cost": p.cost, "refund": p.refund, "count": p.count,
 					"bad": (p.bad as Array).size(), "reason": p.reason, "requires": p.requires, "size": p.size,
 					"dragging": _drag_from.x >= 0})
+		"clear_forest", "clear_forest_cancel":
+			# A right-drag cancels with either tool; a left-drag does what the tool says.
+			var cancel := tool == "clear_forest_cancel" or _cancel_from.x >= 0
+			var start := _cancel_from if _cancel_from.x >= 0 else _drag_from
+			var from := start if start.x >= 0 else _hover
+			var to := _hover if _hover.x >= 0 else from
+			var cp := clear_preview(cancel, from, to)
+			_draw_clear_marks()
+			_draw_clear_preview(cancel, cp)
+			info.merge({"valid": cp.valid, "cost": cp.cost, "refund": cp.refund, "count": cp.count, "eta": cp.eta,
+					"reason": cp.reason, "size": cp.size, "cancel": cancel, "dragging": start.x >= 0})
 		"path", "road", "road_remove":
 			var from := _drag_from if _drag_from.x >= 0 else _hover
 			var to := _hover if _hover.x >= 0 else from
@@ -1405,6 +1437,130 @@ func _apply_mines(from: Vector2i, to: Vector2i) -> void:
 			var r: Variant = world.call("clear_mines", a, b) if world.has_method("clear_mines") else null
 			var cleared: int = int(r) if r is int else (p.ok as Array).size()
 			action_result.emit({"ok": true, "key": "TOAST_MINES_CLEARED", "n": cleared, "cost": int(p.refund)})
+
+
+# Forest clearing --------------------------------------------------------------------------
+
+## What a clearing tool would do on the rectangle from→to (clamped to CLEAR_MAX like the mine
+## tools). Mark: forest cells not yet marked are `ok` (they get felled), marked ones `marked`, the rest
+## is skipped for free. Cancel: marked cells are `ok` (refunded). DPWorld.can_mark_clearing() has
+## the final count, cost, estimate and reason.
+func clear_preview(cancel: bool, from: Vector2i, to: Vector2i) -> Dictionary:
+	var rect := mine_rect(from, to)
+	var ok: Array = []
+	var marked: Array = []
+	for y in range(rect.position.y, rect.end.y):
+		for x in range(rect.position.x, rect.end.x):
+			var c := Vector2i(x, y)
+			var info: Dictionary = world.call("get_cell_info", c)
+			if bool(info.get("clearing", false)):
+				marked.append(c)
+			elif not cancel and str(info.get("terrain", "")) == "forest" and str(info.get("kind", "")) != "mine":
+				ok.append(c)
+	var out := {"ok": ok, "marked": marked, "count": ok.size(), "cost": 0, "refund": 0, "eta": 0.0,
+		"reason": "", "valid": false, "size": rect.size, "from": rect.position, "to": rect.end - Vector2i.ONE}
+	if cancel:
+		out.ok = marked
+		out.marked = []
+		out.count = marked.size()
+		out.refund = marked.size() * Catalog.CLEAR_COST
+		out.valid = not marked.is_empty()
+		out.reason = "" if out.valid else "ERR_NOTHING_MARKED"
+		return out
+	out.cost = ok.size() * Catalog.CLEAR_COST
+	if world.has_method("can_mark_clearing"):
+		var r: Dictionary = world.call("can_mark_clearing", out.from, out.to)
+		out.valid = bool(r.get("ok", false))
+		out.count = int(r.get("count", ok.size()))
+		out.cost = int(r.get("cost", out.cost))
+		out.eta = float(r.get("eta", 0.0))
+		out.reason = str(r.get("reason", ""))
+	else:
+		out.valid = not ok.is_empty()
+		out.reason = "" if out.valid else "ERR_NO_FOREST"
+	return out
+
+
+# Marked cells while a clearing tool is on (the stakes in the world fade at long range): a small
+# Flare square per cell, brighter where a builder is felling. Cached per get_clearing_version().
+var _clear_seen := -1
+var _clear_queued: Array = []
+var _clear_active: Array = []
+
+
+func _draw_clear_marks() -> void:
+	if world == null or not world.has_method("get_clearing"):
+		return
+	var ver: int = world.call("get_clearing_version")
+	if ver != _clear_seen:
+		_clear_seen = ver
+		_clear_queued.clear()
+		_clear_active.clear()
+		var w: int = (world.call("get_map_size") as Vector2i).x
+		for v in world.call("get_clearing"):
+			var idx: int = v >> 2
+			var c := Vector2i(idx % w, idx / w)
+			if (v & 3) == 2:
+				_clear_active.append(c)
+			else:
+				_clear_queued.append(c)
+	_square_dots(_clear_queued, Color(T.DANGER, 0.7), 0.22)
+	_square_dots(_clear_active, Color(T.ACCENT, 0.95), 0.32)
+
+
+func _draw_clear_preview(cancel: bool, p: Dictionary) -> void:
+	if cancel:
+		_cells_fill(p.ok, Color(T.DANGER, 0.42))
+		_cross_marks(p.ok, Color(T.ON_ACCENT, 0.85))
+	else:
+		var blocked := str(p.reason) in ["ERR_NO_MATERIALS", "ERR_CLEAR_QUEUE_FULL"]
+		_cells_fill(p.ok, Color(T.DANGER, 0.45) if blocked else Color(MINE_OK, 0.55))
+		_cells_outline(p.marked, Color(T.DANGER, 0.7))
+	_rect_outline(p.from, p.to, Color(T.TEXT, 0.8))
+
+
+## A small square per cell (a survey stake seen from above).
+func _square_dots(cells: Array, col: Color, r: float) -> void:
+	if cells.is_empty():
+		return
+	_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+	_mesh.surface_set_color(col)
+	for c in cells:
+		var w: Vector3 = world.call("cell_to_world", c)
+		w.y += 0.2
+		for v in [w + Vector3(-r, 0, -r), w + Vector3(r, 0, -r), w + Vector3(r, 0, r),
+				w + Vector3(-r, 0, -r), w + Vector3(r, 0, r), w + Vector3(-r, 0, r)]:
+			_mesh.surface_add_vertex(v)
+	_mesh.surface_end()
+
+
+func _apply_clearing(from: Vector2i, to: Vector2i, cancel: bool) -> void:
+	var p := clear_preview(cancel, from, to)
+	if not bool(p.valid):
+		action_result.emit({"ok": false, "key": str(p.reason) if str(p.reason) != "" else "ERR_NO_FOREST", "cost": int(p.cost)})
+		return
+	if cancel:
+		var n: int = world.call("cancel_clearing", p.from, p.to) if world.has_method("cancel_clearing") else 0
+		action_result.emit({"ok": true, "key": "TOAST_CLEARING_CANCELLED", "n": n, "cost": n * Catalog.CLEAR_COST})
+		return
+	var m: int = world.call("mark_clearing", p.from, p.to) if world.has_method("mark_clearing") else 0
+	if m > 0:
+		action_result.emit({"ok": true, "key": "TOAST_CLEARING_ORDERED", "n": m, "cost": m * Catalog.CLEAR_COST})
+	else:
+		action_result.emit({"ok": false, "key": "ERR_NO_FOREST"})
+
+
+## Right button up after a right-drag with a clearing tool: cancels the marked cells under it. A
+## plain right-click (one cell, nothing marked there) keeps its usual meaning: drop the tool.
+func _on_cancel_released() -> void:
+	var from := _cancel_from
+	_cancel_from = Vector2i(-1, -1)
+	var to := _hover if _hover.x >= 0 else from
+	var p := clear_preview(true, from, to)
+	if from == to and not bool(p.valid):
+		set_tool("")
+		return
+	_apply_clearing(from, to, true)
 
 
 # Drones and the aerostat ----------------------------------------------------------------

@@ -27,7 +27,7 @@ const POWER_USE := {"water_pump": 3, "barracks": 2, "ciws": 8, "motion_sensor": 
 const LOW_FUEL := 60.0
 const LOW_AMMO := 400
 const TILE_W := 124
-const TILE_SLOTS := 6  # Roads has six tools since the vehicle gate (playtest 3f)
+const TILE_SLOTS := 7  # Base has seven tools since forest clearing (Roads six since the vehicle gate)
 
 var world: Node
 var build: Node     # build_controller.gd
@@ -92,6 +92,10 @@ var _contacts: PanelContainer     # contacts_list.gd under the alerts
 var _mine_row: VBoxContainer      # lay / re-arm / clear switch over the build tiles
 var _mine_btns := {}
 var _mine_detail: Label
+var _clear_row: VBoxContainer     # forest clearing: mark / cancel switch over the build tiles
+var _clear_btns := {}
+var _clear_detail: Label
+var _clear_label: Label           # "Felling forest: N cells" caption in the build bar head
 var _roaming_watch := false       # a roaming horde spawned and has not been spotted yet
 # Mine blasts within 10 s / 15 m share one alert (chain reactions send one signal per blast).
 var _blast_alert: Variant = null
@@ -138,7 +142,7 @@ func setup(p_world: Node, p_build: Node, p_rig: Node3D) -> void:
 			"requisition_inbound", "squad_arrived", "soldier_lost", "turret_alert", "squad_promoted",
 			"sensor_alert", "mine_blast", "drone_report", "roaming_horde_spawned", "aerostat_arrived",
 			"vehicle_arrived", "vehicle_lost", "vehicle_order_done",
-			"air_support_inbound", "decoy_dropped", "bomb_dropped"]:
+			"air_support_inbound", "decoy_dropped", "bomb_dropped", "clearing_done"]:
 		if world.has_signal(sig):
 			world.connect(sig, Callable(self, "_on_" + sig))
 	build.tool_changed.connect(_on_tool_changed)
@@ -1005,6 +1009,9 @@ func _build_build_bar() -> void:
 	_upgrade_label = UIKit.value_label("HudCaption", T.ACCENT)
 	_upgrade_label.visible = false
 	head.add_child(_upgrade_label)
+	_clear_label = UIKit.value_label("HudCaption", T.ACCENT)
+	_clear_label.visible = false
+	head.add_child(_clear_label)
 	_repair_btn = UIKit.button("HUD_AUTO_REPAIR", "ButtonSeg", "walls")
 	_repair_btn.toggle_mode = true
 	_repair_btn.button_pressed = true # core default: on
@@ -1023,6 +1030,7 @@ func _build_build_bar() -> void:
 	v.add_child(_hint_label)
 	_build_tier_row(v)
 	_build_mine_row(v)
+	_build_clear_row(v)
 
 	# Category tabs (Tab / Shift+Tab cycle), mockup style: flat with a Sodium underline.
 	var tabs := UIKit.hbox(2)
@@ -1209,6 +1217,8 @@ func _make_tile(tool: String, hotkey: String) -> Button:
 	b.pressed.connect(func() -> void:
 		# The minefield tile stands for all three mine tools: pressing it again drops whichever is on.
 		if tool == "mines" and build.tool in Catalog.MINE_TOOLS:
+			build.set_tool("")
+		elif tool == "clear_forest" and build.tool in Catalog.CLEAR_TOOLS:
 			build.set_tool("")
 		else:
 			build.set_tool(tool))
@@ -1746,6 +1756,13 @@ func _refresh_top_bar() -> void:
 	var upgrading: int = s.get("upgrading", 0)
 	_upgrade_label.visible = upgrading > 0
 	_upgrade_label.text = tr("HUD_UPGRADING").format({"n": upgrading})
+	var felling: int = s.get("clearing_queued", 0)
+	_clear_label.visible = felling > 0
+	_clear_label.text = tr("HUD_CLEARING").format({"n": Settings.fmt_int(felling)})
+	_clear_label.add_theme_color_override(&"font_color", T.ACCENT if int(s.get("clearing_working", 0)) > 0 else T.TEXT_MUTED)
+	_clear_label.tooltip_text = tr("HUD_CLEARING_TOOLTIP")
+	if _clear_row and _clear_row.visible:
+		_refresh_clear_row()  # the marked-cell count in its line
 
 	var night: bool = s.get("is_night", false)
 	var day: int = s.get("day", 1)
@@ -1911,6 +1928,7 @@ func _noise_icon(kind: String) -> String:
 		"vehicles": return "apc"
 		"tank_gun": return "mbt"
 		"radio_mast": return "radio_mast"
+		"clearing": return "clear_forest"
 	return "noise"
 
 
@@ -1973,7 +1991,7 @@ func _refresh_affordability() -> void:
 		var cost: int = Catalog.tier_cost(tier) if tool == "wall" else Catalog.cost(tool)
 		lbl.text = Settings.fmt_int(cost) if tool != "wall" else tr("HUD_PER_CELL_TIER").format(
 				{"n": Settings.fmt_int(cost), "tier": tier})
-		if tool == "mines":
+		if tool == "mines" or tool == "clear_forest":
 			lbl.text = tr("HUD_PER_CELL").format({"n": Settings.fmt_int(cost)})
 		lbl.add_theme_color_override(&"font_color", T.DANGER if cost > mats else T.TEXT_MUTED)
 
@@ -1985,7 +2003,8 @@ func _refresh_affordability() -> void:
 func _on_tool_changed(tool: String) -> void:
 	for t in _tiles:
 		var b: Button = _tiles[t].button
-		var on: bool = t == tool or (t == "mines" and tool in Catalog.MINE_TOOLS)
+		var on: bool = t == tool or (t == "mines" and tool in Catalog.MINE_TOOLS) \
+				or (t == "clear_forest" and tool in Catalog.CLEAR_TOOLS)
 		b.set_pressed_no_signal(on)
 		_tiles[t].art.modulate = T.ACCENT if on else T.TEXT
 	var n_tools: int = Catalog.CATEGORIES[build.category][3].size() if build else 5
@@ -1994,6 +2013,7 @@ func _on_tool_changed(tool: String) -> void:
 	_tip.visible = false
 	_refresh_tier_row()
 	_refresh_mine_row()
+	_refresh_clear_row()
 	_refresh_affordability()
 	if _command and _command.visible:
 		_command.refresh(state)
@@ -2011,6 +2031,9 @@ func _on_preview_changed(info: Dictionary) -> void:
 		return
 	if tool in Catalog.MINE_TOOLS:
 		_mine_tip(tool, info)
+		return
+	if tool in Catalog.CLEAR_TOOLS:
+		_clear_tip(tool, info)
 		return
 	if tool in Catalog.POINT_TOOLS:
 		_point_tip(tool, info)
@@ -2142,7 +2165,8 @@ func _on_action_result(r: Dictionary) -> void:
 	if r.get("ok", false):
 		if key == "TOAST_BUILT" or key == "TOAST_HQ_ORDERED":
 			show_toast(tr(key).format({"n": Settings.fmt_int(int(r.get("cost", 0)))}), T.OK)
-		elif key in ["TOAST_MINES_LAID", "TOAST_MINES_REARMED", "TOAST_MINES_CLEARED"]:
+		elif key in ["TOAST_MINES_LAID", "TOAST_MINES_REARMED", "TOAST_MINES_CLEARED", "TOAST_CLEARING_ORDERED",
+				"TOAST_CLEARING_CANCELLED"]:
 			show_toast(tr(key).format({"n": Settings.fmt_int(int(r.get("n", 0))),
 					"cost": Settings.fmt_int(int(r.get("cost", 0)))}), T.OK)
 		elif key in ["TOAST_DRONE_SENT", "TOAST_AEROSTAT_MOVING", "TOAST_AEROSTAT_LATER", "TOAST_AIR_ORDERED"]:
@@ -3088,6 +3112,7 @@ func _on_locale_changed() -> void:
 	if _ptoast.visible:
 		_ptoast.visible = false  # its lines were built in the old language
 	_refresh_mine_row()
+	_refresh_clear_row()
 
 
 # =============================================================================
@@ -3341,6 +3366,109 @@ func _mine_tip(tool: String, info: Dictionary) -> void:
 	_tip.visible = true
 	_tip.reset_size()
 	_place_tip()
+
+
+# Forest clearing sub-tools -------------------------------------------------------------------
+
+## Mark / Cancel switch, shown over the tiles while a clearing tool is on (like the mine modes).
+## The line under it says what the mode does and costs; R switches, right-drag always cancels.
+func _build_clear_row(v: VBoxContainer) -> void:
+	_clear_row = UIKit.vbox(6)
+	_clear_row.visible = false
+	var row := UIKit.hbox(6)
+	var group := ButtonGroup.new()
+	group.allow_unpress = false
+	for t in Catalog.CLEAR_TOOLS:
+		var b := UIKit.button("", "ButtonSeg", {"clear_forest": "clear_forest", "clear_forest_cancel": "close"}[t])
+		b.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+		b.toggle_mode = true
+		b.button_group = group
+		b.focus_mode = Control.FOCUS_NONE
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.custom_minimum_size = Vector2(0, 38)
+		b.alignment = HORIZONTAL_ALIGNMENT_CENTER
+		b.pressed.connect(func() -> void: build.set_tool(t))
+		row.add_child(b)
+		_clear_btns[t] = b
+	_clear_row.add_child(row)
+	var foot := UIKit.hbox(8)
+	_clear_detail = UIKit.value_label("HudLabel")
+	_clear_detail.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_clear_detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	foot.add_child(_clear_detail)
+	foot.add_child(UIKit.key_chip("R"))
+	foot.add_child(UIKit.label("HUD_MINE_CYCLE", "HudCaption"))
+	_clear_row.add_child(foot)
+	v.add_child(_clear_row)
+
+
+func _refresh_clear_row() -> void:
+	if _clear_row == null or build == null:
+		return
+	var show: bool = build.tool in Catalog.CLEAR_TOOLS
+	_clear_row.visible = show
+	if not show:
+		return
+	for t in _clear_btns:
+		var b: Button = _clear_btns[t]
+		b.text = tr(Catalog.name_key(t))
+		b.tooltip_text = tr("HINT_" + t.to_upper())
+		b.set_pressed_no_signal(t == build.tool)
+	_clear_detail.text = tr("HUD_CLEAR_LINE_" + str(build.tool).to_upper()).format({
+			"n": Catalog.CLEAR_COST, "wood": Catalog.CLEAR_WOOD, "max": Catalog.CLEAR_MAX,
+			"queued": Settings.fmt_int(int(state.get("clearing_queued", 0)))})
+
+
+## In-game duration of `game_s` game seconds (one game second is 1.75 in-game minutes by day), as
+## "45 min" or "2h 10m".
+func _game_duration(game_s: float) -> String:
+	var mins := maxi(1, roundi(game_s * 840.0 / 480.0))
+	if mins < 60:
+		return tr("DURATION_M").format({"m": mins})
+	return tr("DURATION_HM").format({"h": mins / 60, "m": mins % 60})
+
+
+## Cursor tip for the clearing tools: forest cells and field size, cost and how long the crew
+## needs (or the refund when cancelling), why not.
+func _clear_tip(tool: String, info: Dictionary) -> void:
+	var cancel: bool = info.get("cancel", false)
+	_tip_labels.tier_row.visible = false
+	_tip_labels.name.text = tr(Catalog.name_key("clear_forest_cancel" if cancel else tool))
+	var n: int = info.get("count", 0)
+	var sz: Vector2i = info.get("size", Vector2i.ONE)
+	var eta := float(info.get("eta", 0.0))
+	var line := tr("TIP_CLEAR_COUNT_ONE" if n == 1 else "TIP_CLEAR_COUNT").format({"n": Settings.fmt_int(n), "w": sz.x, "h": sz.y})
+	if cancel:
+		line = tr("TIP_CLEAR_CANCEL_COUNT").format({"n": Settings.fmt_int(n), "w": sz.x, "h": sz.y})
+	elif n > 0:
+		line += "\n" + (tr("TIP_CLEAR_ETA").format({"t": _game_duration(eta)}) if eta > 0.0 else tr("TIP_CLEAR_NO_CREW"))
+	_tip_labels.count.text = line
+	_tip_labels.count.add_theme_color_override(&"font_color", T.TEXT_MUTED)
+	var mats: int = state.get("materials", 0)
+	var cost: int = info.get("cost", 0)
+	var refund: int = info.get("refund", 0)
+	_tip_labels.cost_row.visible = n > 0
+	if cancel:
+		_tip_labels.cost.text = tr("TIP_REFUND").format({"n": Settings.fmt_int(refund)})
+		_tip_labels.cost.add_theme_color_override(&"font_color", T.OK)
+	else:
+		_tip_labels.cost.text = Settings.fmt_int(cost)
+		_tip_labels.cost.add_theme_color_override(&"font_color", T.DANGER if cost > mats else T.TEXT)
+	var reason := str(info.get("reason", ""))
+	_tip_labels.reason.visible = not info.get("valid", false) and reason != ""
+	if _tip_labels.reason.visible:
+		_tip_labels.reason.text = _reason_text(reason, "", cost - mats)
+	_tip_labels.keys.visible = true
+	_tip_labels.key_lbl.text = tr("HUD_MINE_CYCLE")
+	_tip.visible = true
+	_tip.reset_size()
+	_place_tip()
+
+
+## Forest clearing: the queue ran empty (alert with what it brought back).
+func _on_clearing_done(cells: int, materials: int) -> void:
+	_alerts.push("info", "clear_forest", ["ALERT_CLEARING_DONE_TITLE", {"n": cells}],
+			["ALERT_CLEARING_DONE_BODY", {"n": cells, "m": materials}], [], [], 8.0)
 
 
 ## Cursor tip for "Send drone" and "Move aerostat": distance and flight time, or why not.
