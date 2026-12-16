@@ -1598,6 +1598,26 @@ func _on_cancel_released() -> void:
 ## DPWorld.can_mark_trench() has the final count, cost, estimate and reason.
 func trench_preview(cancel: bool, from: Vector2i, to: Vector2i) -> Dictionary:
 	var rect := mine_rect(from, to)
+	# Cached per (mode, rect, trench version); refreshed twice a second anyway (materials, buildings and
+	# the crew change the answer too), so get_cell_info / can_mark_trench are not called per cell per frame.
+	var ver: int = world.call("get_trench_version") if world.has_method("get_trench_version") else -1
+	var key := [cancel, rect, ver]
+	var now := Time.get_ticks_msec()
+	if key == _trench_preview_key and now - _trench_preview_at < 500:
+		return _trench_preview_cache
+	var out := _trench_preview_uncached(cancel, rect)
+	_trench_preview_key = key
+	_trench_preview_at = now
+	_trench_preview_cache = out
+	return out
+
+
+var _trench_preview_key: Array = []
+var _trench_preview_at := 0
+var _trench_preview_cache := {}
+
+
+func _trench_preview_uncached(cancel: bool, rect: Rect2i) -> Dictionary:
 	var ok: Array = []
 	var marked: Array = []
 	var dug := 0
@@ -1610,8 +1630,9 @@ func trench_preview(cancel: bool, from: Vector2i, to: Vector2i) -> Dictionary:
 			elif bool(info.get("trench_dug", false)):
 				marked.append(c)
 				dug += 1
-			elif not cancel and str(info.get("terrain", "")) in ["grass", "sand"] and bool(info.get("buildable", false)):
-				ok.append(c)
+			elif not cancel and (bool(info.trench_ok) if info.has("trench_ok") else \
+					str(info.get("terrain", "")) in ["grass", "sand"] and bool(info.get("buildable", false))):
+				ok.append(c)  # trench_ok: the core's own site rule (gate lanes, bay doors, bridges)
 	var out := {"ok": ok, "marked": marked, "count": ok.size(), "cost": 0, "refund": 0, "eta": 0.0, "filled": 0,
 		"reason": "", "valid": false, "size": rect.size, "from": rect.position, "to": rect.end - Vector2i.ONE}
 	if cancel:
@@ -1670,7 +1691,7 @@ func _draw_trench_marks() -> void:
 
 
 func _apply_trench(from: Vector2i, to: Vector2i, cancel: bool) -> void:
-	var p := trench_preview(cancel, from, to)
+	var p := _trench_preview_uncached(cancel, mine_rect(from, to))  # fresh: materials may have changed
 	if not bool(p.valid):
 		action_result.emit({"ok": false, "key": str(p.reason) if str(p.reason) != "" else "ERR_NO_OPEN_GROUND", "cost": int(p.cost)})
 		return

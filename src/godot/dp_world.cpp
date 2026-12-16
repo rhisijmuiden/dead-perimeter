@@ -638,6 +638,7 @@ Dictionary DPWorld::get_cell_info(const Vector2i &cell) const {
 			d["trench_progress"] = static_cast<double>(game_.trench_progress(ci));
 		}
 		d["trench_dug"] = tr == 2;
+		d["trench_ok"] = tr == 0 && game_.trench_site_ok(ci); // a trench mark would take this cell
 		if (tr == 2) {
 			d["trench_fill"] = game_.trench_fill(ci);
 			d["trench_capacity"] = dp::TRENCH_FILL;

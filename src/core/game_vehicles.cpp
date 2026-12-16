@@ -2630,7 +2630,7 @@ void Game::vehicle_contacts(Vehicle &v, float dt) {
 		}
 		horde.attacking[i] = 1;
 		horde.heading[i] = yaw_of(-nx, -ny); // facing the hull
-		if (d < 0.0f) { // pushed out of the hull (not into a blocked cell)
+		if (d < 0.0f && horde.trench[i] < 0) { // pushed out of the hull (not into a blocked cell, not out of a trench)
 			const float px = clampf(horde.x[i] + nx * (0.05f - d), 0.01f, mw), py = clampf(horde.y[i] + ny * (0.05f - d), 0.01f, mh);
 			const int c = static_cast<int>(py / CELL) * terrain.w + static_cast<int>(px / CELL);
 			if (!is_blocked(c)) {
@@ -2655,8 +2655,8 @@ void Game::vehicle_contacts(Vehicle &v, float dt) {
 		const float lr = VEH_LIGHT_LURE_R, st = VEH_LIGHT_LURE_SPEED * dt;
 		auto lure = [&](int j) {
 			const size_t i = static_cast<size_t>(j);
-			if (!horde.alive[i] || horde.attacking[i]) {
-				return;
+			if (!horde.alive[i] || horde.attacking[i] || horde.trench[i] >= 0) {
+				return; // trapped in a trench: the lights cannot pull it out
 			}
 			const float dx = v.x - horde.x[i], dy = v.y - horde.y[i];
 			const float d2 = dx * dx + dy * dy;

@@ -594,11 +594,12 @@ private:
 	bool seen_trees_valid_ = false;
 	uint64_t stat_forest_usec_ = 0, stat_forest_updates_ = 0; // last / count of per-chunk forest rebuilds
 	// Trenches (dp_world_render.cpp, end of file): string outline per marked cell, a dark pit (instance
-	// colour = fill) plus a spoil rim per dug cell; rebuilt when trench_version changes.
+	// colour = fill) plus a spoil rim per dug cell; rebuilt when the trench layout changes, pit colours
+	// recoloured in place when only the fill changes.
 	void build_trenches();
 	void update_trench_visuals();
 	MMBatch trench_marks_mm_, trench_pit_mm_, trench_rim_mm_;
-	uint32_t seen_trench_ver_ = 0xFFFFFFFFu, seen_trench_dug_ver_ = 0xFFFFFFFFu;
+	uint32_t seen_trench_ver_ = 0xFFFFFFFFu, seen_trench_fill_ver_ = 0xFFFFFFFFu, seen_trench_dug_ver_ = 0xFFFFFFFFu;
 	int64_t stat_forest_cells_ = 0; // cells in the last one
 	uint64_t stat_trees_usec_ = 0; // last full tree rebuild (every chunk), for comparison
 	void snap_new_tracers();

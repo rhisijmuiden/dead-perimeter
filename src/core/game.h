@@ -1324,6 +1324,8 @@ public:
 	// (free, no refund; walkers trapped there climb out). Returns marks cancelled + cells filled in.
 	int cancel_trench(CellPos from, CellPos to);
 	bool trench_site_ok(int cell) const; // open ground a trench may be marked on (ignores the current mark)
+	// Gate placement: a marked or dug trench cell within TRENCH_GATE_KEEP of the footprint (ERR_TRENCH_AT_GATE).
+	bool trench_near_gate_site(int x0, int y0, int fw, int fh) const;
 	// 0 none, 1 marked (queued or being dug), 2 dug; per map cell.
 	uint8_t trench_at(int cell) const {
 		return cell >= 0 && static_cast<size_t>(cell) < trench_.size() ? trench_[static_cast<size_t>(cell)] : 0;
@@ -1349,7 +1351,9 @@ public:
 		}
 	}
 	const std::vector<int> &trench_cells() const { return trench_cells_; } // dug cells (any order)
-	uint32_t trench_version() const { return trench_version_; } // marks, digs, fill changes
+	uint32_t trench_version() const { return trench_version_ + trench_fill_ver_; } // marks, digs, fill changes
+	uint32_t trench_layout_version() const { return trench_version_; } // marks, digs, fill-ins (not fill)
+	uint32_t trench_fill_version() const { return trench_fill_ver_; } // the fill of a dug cell changed
 	uint32_t trench_dug_version() const { return trench_route_ver_; } // the set of dug cells changed
 	int debug_dig_trench(CellPos from, CellPos to); // tests / bench: dig open ground in the rectangle now, free
 	Vec2 air_entry(float x, float y) const; // nearest map-edge point to (x, y): where the scout comes in
@@ -1852,7 +1856,8 @@ private:
 	size_t trench_pick_from_ = 0;
 	int trench_working_ = 0, trench_trapped_ = 0, trench_done_cells_ = 0;
 	float trench_decay_acc_ = 0.0f;
-	uint32_t trench_version_ = 0;
+	uint32_t trench_version_ = 0; // layout: marks, digs, cancels / fill-ins
+	uint32_t trench_fill_ver_ = 0; // fill of dug cells (walkers falling in, bodies, clearing by day)
 	uint32_t trench_route_ver_ = 0; // bumped when a cell is dug or filled in (vehicle routes)
 	uint32_t veh_block_ver() const { return mines_version_ + trench_route_ver_; } // vehicle cost changes
 	void reset_trenches();
@@ -1862,6 +1867,11 @@ private:
 	void finish_trench(size_t job);
 	void trench_emptied();
 	void trench_on_kill(size_t slot); // drain_kills: a body in a trench fills it
+	// Horde::trench of a walker that climbed out of `cell` over the pile (and still stands on it).
+	static int32_t trench_escaped(int cell) { return -2 - cell; }
+	bool trench_keeps_routes(const std::vector<int> &extra) const; // can_mark_trench: no vehicle route cut
+	bool trench_vehicle_on(int cell) const; // a vehicle (not in its bay) stands on / next to the cell
+
 	void begin_horde_trench(); // update_horde: recount the live trapped walkers
 	void update_horde_trench(size_t i, int cur, bool &skip); // update_horde: fall in / stay trapped
 	bool trench_gate_lane(int x, int y) const;

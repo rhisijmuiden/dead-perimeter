@@ -8005,12 +8005,20 @@ Ref<ArrayMesh> make_trench_rim_mesh(const Ref<Material> &mat) {
 
 } // namespace
 
+namespace {
+// Darker = emptier; fills towards a dull red-brown heap of bodies, bridged when full.
+Color trench_pit_color(int fill) {
+	const float f = static_cast<float>(fill) / static_cast<float>(dp::TRENCH_FILL);
+	return K_TRENCH_EMPTY.lerp(K_TRENCH_FULL, std::clamp(f, 0.0f, 1.0f));
+}
+} // namespace
+
 void DPWorld::build_trenches() {
 	trench_marks_mm_.init(content_, make_trench_mark_mesh(model_mat()), false, false, 64, false, false);
 	Ref<StandardMaterial3D> pit = model_mat();
 	trench_pit_mm_.init(content_, make_trench_pit_mesh(pit), true, false, 64, false, false);
 	trench_rim_mm_.init(content_, make_trench_rim_mesh(model_mat()), false, true, 64, false, false);
-	seen_trench_ver_ = 0xFFFFFFFFu;
+	seen_trench_ver_ = seen_trench_fill_ver_ = 0xFFFFFFFFu;
 	seen_trench_dug_ver_ = 0xFFFFFFFFu; // a new game builds the splat map itself
 }
 
@@ -8026,10 +8034,25 @@ void DPWorld::update_trench_visuals() {
 			look_.structures_changed(game_);
 		}
 	}
-	if (seen_trench_ver_ == game_.trench_version()) {
+	// Fill only (walkers falling in, bodies, clearing by day: nearly every frame at night): recolour the
+	// pits in place. Marks, digs and fill-ins rebuild the three batches.
+	if (seen_trench_ver_ == game_.trench_layout_version()) {
+		if (seen_trench_fill_ver_ != game_.trench_fill_version()) {
+			seen_trench_fill_ver_ = game_.trench_fill_version();
+			const std::vector<int> &dug = game_.trench_cells();
+			const int nd = std::min(static_cast<int>(dug.size()), trench_pit_mm_.count);
+			for (int i = 0; i < nd; ++i) {
+				const Color col = trench_pit_color(game_.trench_fill(dug[static_cast<size_t>(i)]));
+				const float *q = trench_pit_mm_.bufs[trench_pit_mm_.cur].ptr() + i * trench_pit_mm_.stride() + 12;
+				if (q[0] != col.r || q[1] != col.g || q[2] != col.b) {
+					trench_pit_mm_.set_color(i, col);
+				}
+			}
+		}
 		return;
 	}
-	seen_trench_ver_ = game_.trench_version();
+	seen_trench_ver_ = game_.trench_layout_version();
+	seen_trench_fill_ver_ = game_.trench_fill_version();
 	const int w = game_.terrain.w;
 	// Tilted to the terrain under the cell so slabs and strings follow the slope.
 	auto basis_at = [&](float x, float y) {
@@ -8065,9 +8088,7 @@ void DPWorld::update_trench_visuals() {
 		const Basis b = basis_at(c.x, c.y);
 		const Vector3 o = world_pos(c.x, c.y, 0.0f);
 		put_basis(pp + i * sp, b, o);
-		// Darker = emptier; fills towards a dull red-brown heap of bodies, bridged when full.
-		const float f = static_cast<float>(game_.trench_fill(cell)) / static_cast<float>(dp::TRENCH_FILL);
-		const Color col = K_TRENCH_EMPTY.lerp(K_TRENCH_FULL, std::clamp(f, 0.0f, 1.0f));
+		const Color col = trench_pit_color(game_.trench_fill(cell));
 		float *q = pp + i * sp + 12;
 		q[0] = col.r;
 		q[1] = col.g;

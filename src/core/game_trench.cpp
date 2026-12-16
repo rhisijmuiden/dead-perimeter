@@ -29,6 +29,133 @@ void Game::reset_trenches() {
 	++trench_route_ver_;
 }
 
+// Finding fix (routes): the cells vehicles drive from and to are the convoy entry (source), the
+// command-post parking cell and the apron cell of every garage / hangar bay. Vehicle routes with the cells in `extra` closed too (marked cells are closed already: they will be
+// dug). true: every target the convoy entry reaches now (marks closed) it still reaches with them.
+// Narrow and wide grids (gates differ); BFS over the cell grid, only on a mark check.
+bool Game::trench_keeps_routes(const std::vector<int> &extra) const {
+	if (extra.empty()) {
+		return true;
+	}
+	ensure_vehicle_grid();
+	const int W = terrain.w, H = terrain.h;
+	const size_t n = static_cast<size_t>(W * H);
+	std::vector<int> targets;
+	{
+		const Vec2 park = post_parking_point();
+		const int pc = nearest_veh_cell(park.x, park.y, -1, 3);
+		if (pc >= 0) {
+			targets.push_back(pc);
+		}
+	}
+	for (const Structure &st : structures) {
+		if (!st.alive() || (st.kind != Kind::Garage && st.kind != Kind::HeavyHangar)) {
+			continue;
+		}
+		for (int b = 0; b < VEH_BAYS; ++b) {
+			const int ac = bay_apron_cell(st, b);
+			if (ac >= 0) {
+				targets.push_back(ac);
+			}
+		}
+	}
+	const int ex = std::max(0, std::min(W - 1, static_cast<int>(convoy_entry_.x / CELL)));
+	const int ey = std::max(0, std::min(H - 1, static_cast<int>(convoy_entry_.y / CELL)));
+	std::vector<uint8_t> closed(n, 0);
+	for (size_t i = 0; i < n; ++i) {
+		closed[i] = trench_[i] == 1 ? 1 : 0;
+	}
+	std::vector<uint8_t> seen;
+	std::vector<int32_t> stack;
+	// Cells the convoy entry reaches on grid g (4-neighbour, like veh_comp_); false: no start cell.
+	auto flood = [&](int g) {
+		const std::vector<float> &cost = veh_cost_[g];
+		seen.assign(n, 0);
+		stack.clear();
+		auto open = [&](int c) { return cost[static_cast<size_t>(c)] >= 0.0f && !closed[static_cast<size_t>(c)]; };
+		if (open(ey * W + ex)) {
+			stack.push_back(ey * W + ex);
+		}
+		for (int oy = -1; oy <= 1 && stack.empty(); ++oy) { // else a drivable neighbour (like veh_comp_near)
+			for (int ox = -1; ox <= 1 && stack.empty(); ++ox) {
+				const int gx = ex + ox, gy = ey + oy;
+				if (gx >= 0 && gy >= 0 && gx < W && gy < H && open(gy * W + gx)) {
+					stack.push_back(gy * W + gx);
+				}
+			}
+		}
+		if (stack.empty()) {
+			return false;
+		}
+		seen[static_cast<size_t>(stack.back())] = 1;
+		while (!stack.empty()) {
+			const int32_t c = stack.back();
+			stack.pop_back();
+			const int cx = c % W, cy = c / W;
+			const int32_t nb[4] = { cx > 0 ? c - 1 : -1, cx + 1 < W ? c + 1 : -1, cy > 0 ? c - W : -1, cy + 1 < H ? c + W : -1 };
+			for (const int32_t m : nb) {
+				if (m >= 0 && !seen[static_cast<size_t>(m)] && open(m)) {
+					seen[static_cast<size_t>(m)] = 1;
+					stack.push_back(m);
+				}
+			}
+		}
+		return true;
+	};
+	for (int g = 0; g < 2; ++g) {
+		if (g == 1 && veh_comp_[1] == veh_comp_[0]) {
+			break; // no gates: the wide grid is the narrow one
+		}
+		// Now (marks closed): which targets are reached.
+		std::vector<uint8_t> before(targets.size(), 0);
+		if (flood(g)) {
+			for (size_t t = 0; t < targets.size(); ++t) {
+				before[t] = seen[static_cast<size_t>(targets[t])];
+			}
+		}
+		for (const int c : extra) {
+			closed[static_cast<size_t>(c)] = 1;
+		}
+		const bool start = flood(g);
+		for (const int c : extra) {
+			closed[static_cast<size_t>(c)] = trench_[static_cast<size_t>(c)] == 1 ? 1 : 0;
+		}
+		for (size_t t = 0; t < targets.size(); ++t) {
+			if (before[t] && (!start || !seen[static_cast<size_t>(targets[t])])) {
+				return false;
+			}
+		}
+	}
+	return true;
+}
+
+// Gate rule, the other way round: no gate (or vehicle gate) footprint within TRENCH_GATE_KEEP cells of a
+// marked or dug trench cell (the trench is cancelled / filled in first). Footprint x0, y0, fw x fh.
+bool Game::trench_near_gate_site(int x0, int y0, int fw, int fh) const {
+	if (trench_queue_.empty() && trench_cells_.empty()) {
+		return false;
+	}
+	for (int y = y0 - TRENCH_GATE_KEEP; y < y0 + fh + TRENCH_GATE_KEEP; ++y) {
+		for (int x = x0 - TRENCH_GATE_KEEP; x < x0 + fw + TRENCH_GATE_KEEP; ++x) {
+			if (terrain.in_bounds(x, y) && trench_[static_cast<size_t>(y * terrain.w + x)] != 0) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+// A delivered vehicle (not parked in a bay) stands on or right next to the cell.
+bool Game::trench_vehicle_on(int cell) const {
+	const Vec2 p = cell_center(cell % terrain.w, cell / terrain.w);
+	for (const Vehicle &v : vehicles_) {
+		if (v.alive() && !v.in_bay && std::fabs(v.x - p.x) < CELL * 1.5f && std::fabs(v.y - p.y) < CELL * 1.5f) {
+			return true;
+		}
+	}
+	return false;
+}
+
 // A gate (or vehicle gate) within TRENCH_GATE_KEEP cells: its way in and out stays open.
 bool Game::trench_gate_lane(int x, int y) const {
 	for (int dy = -TRENCH_GATE_KEEP; dy <= TRENCH_GATE_KEEP; ++dy) {
@@ -74,12 +201,16 @@ TrenchCheck Game::can_mark_trench(CellPos from, CellPos to) const {
 		}
 		return r;
 	}
+	std::vector<int> cells;
 	for (int y = y0; y <= y1; ++y) {
 		for (int x = x0; x <= x1; ++x) {
 			const int i = y * terrain.w + x;
-			r.count += trench_[static_cast<size_t>(i)] == 0 && trench_site_ok(i) ? 1 : 0;
+			if (trench_[static_cast<size_t>(i)] == 0 && trench_site_ok(i)) {
+				cells.push_back(i);
+			}
 		}
 	}
+	r.count = static_cast<int>(cells.size());
 	r.cost = r.count * TRENCH_COST;
 	int crew = 0;
 	for (const Survivor &sv : survivors) {
@@ -102,6 +233,10 @@ TrenchCheck Game::can_mark_trench(CellPos from, CellPos to) const {
 	}
 	if (r.cost > materials) {
 		r.reason = "ERR_NO_MATERIALS";
+		return r;
+	}
+	if (!trench_keeps_routes(cells)) {
+		r.reason = "ERR_TRENCH_CUTS_ROUTE"; // a garage / hangar bay or the post cut off from the map edge
 		return r;
 	}
 	r.ok = true;
@@ -207,14 +342,7 @@ void Game::add_trench_targets(size_t slots) {
 			return false;
 		}
 		const Vec2 p = cell_center(c % terrain.w, c / terrain.w);
-		bool vehicle = false;
-		for (const Vehicle &v : vehicles_) {
-			if (v.alive() && !v.in_bay && std::fabs(v.x - p.x) < CELL * 1.5f && std::fabs(v.y - p.y) < CELL * 1.5f) {
-				vehicle = true;
-				break;
-			}
-		}
-		if (!vehicle && !zombie_near(p.x, p.y, REPAIR_SAFE_RADIUS)) {
+		if (!trench_vehicle_on(c) && !zombie_near(p.x, p.y, REPAIR_SAFE_RADIUS)) {
 			trench_targets_.push_back(c);
 		}
 		return true;
@@ -239,7 +367,7 @@ void Game::update_trenches(float dt) {
 	const bool night = clock.is_night();
 	if (!trench_queue_.empty() && !trench_targets_.empty() && !night) {
 		const size_t slots = trench_targets_.size();
-		bool finished = false;
+		bool finished = false, held = false;
 		for (size_t t = 0; t < trench_targets_.size(); ++t) {
 			const int c = trench_targets_[t];
 			size_t q = 0;
@@ -253,13 +381,21 @@ void Game::update_trenches(float dt) {
 			TrenchJob &j = trench_queue_[q];
 			j.work += dt;
 			if (j.work + 1e-4f >= TRENCH_S_PER_CELL) {
+				if (trench_vehicle_on(c)) {
+					// A vehicle drove onto the cell since the pick: it is not dug out from under it. Held
+					// just short of done; the crew member moves on and the cell finishes once it is clear.
+					j.work = TRENCH_S_PER_CELL - 1e-3f;
+					trench_targets_[t] = -1;
+					held = true;
+					continue;
+				}
 				finish_trench(q);
 				finished = true;
 			}
 		}
-		if (finished && !trench_queue_.empty()) {
+		if ((finished || held) && !trench_queue_.empty()) {
 			trench_targets_.erase(std::remove_if(trench_targets_.begin(), trench_targets_.end(),
-										  [&](int c) { return trench_[static_cast<size_t>(c)] != 1; }),
+										  [&](int c) { return c < 0 || trench_[static_cast<size_t>(c)] != 1; }),
 					trench_targets_.end());
 			add_trench_targets(slots);
 		}
@@ -283,7 +419,7 @@ void Game::update_trenches(float dt) {
 			}
 		}
 		if (changed) {
-			++trench_version_;
+			++trench_fill_ver_; // fill only: the renderer recolours the pits
 		}
 	}
 }
@@ -341,7 +477,14 @@ void Game::update_horde_trench(size_t i, int cur, bool &skip) {
 			return;
 		}
 		// Bridged (they climb out over the pile), filled in, or pushed out: free again. The walker
-		// stays counted in the fill (the pile it climbed out over).
+		// stays counted in the fill (the pile it climbed out over), so it never falls back into that
+		// cell (the fill may drop below TRENCH_FILL by day while it is still on it): tc = -2 - cell.
+		tc = tc == cur ? trench_escaped(cur) : -1;
+	}
+	if (tc <= -2) {
+		if (trench_escaped(cur) == tc) {
+			return; // still on the pile it climbed out over: walks on (slowed if bridged)
+		}
 		tc = -1;
 	}
 	if (trench_[c] == 2 && trench_fill_[c] < TRENCH_FILL) {
@@ -349,7 +492,7 @@ void Game::update_horde_trench(size_t i, int cur, bool &skip) {
 		++trench_fill_[c];
 		++trench_live_[c];
 		++trench_trapped_;
-		++trench_version_;
+		++trench_fill_ver_;
 		horde.roam[i] = 0; // a roaming walker that falls in is an ordinary walker when it climbs out
 		skip = true;
 	}
@@ -359,19 +502,24 @@ void Game::update_horde_trench(size_t i, int cur, bool &skip) {
 // fill (the body takes its place); one killed while crossing adds one.
 void Game::trench_on_kill(size_t slot) {
 	int32_t &tc = horde.trench[slot];
-	if (tc >= 0) {
-		tc = -1; // its body stays in the fill; the live count follows at the next update_horde
-		return;
+	const int32_t was = tc;
+	tc = -1;
+	if (was >= 0) {
+		return; // its body stays in the fill; the live count follows at the next update_horde
 	}
 	if (trench_cells_.empty()) {
 		return;
 	}
 	const int gx = std::max(0, std::min(terrain.w - 1, static_cast<int>(horde.x[slot] / CELL)));
 	const int gy = std::max(0, std::min(terrain.h - 1, static_cast<int>(horde.y[slot] / CELL)));
-	const size_t c = static_cast<size_t>(gy * terrain.w + gx);
+	const int cell = gy * terrain.w + gx;
+	if (was == trench_escaped(cell)) {
+		return; // killed on the pile it climbed out of: already counted in that fill
+	}
+	const size_t c = static_cast<size_t>(cell);
 	if (trench_[c] == 2 && trench_fill_[c] < TRENCH_FILL) {
 		++trench_fill_[c];
-		++trench_version_;
+		++trench_fill_ver_;
 	}
 }
 

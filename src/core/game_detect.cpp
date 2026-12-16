@@ -972,8 +972,8 @@ void Game::update_drones(float dt) {
 			const float r2 = DRONE_LURE_RADIUS * DRONE_LURE_RADIUS;
 			auto lure = [&](int j) {
 				const size_t k = static_cast<size_t>(j);
-				if (!horde.alive[k]) {
-					return;
+				if (!horde.alive[k] || horde.trench[k] >= 0) {
+					return; // trapped in a trench: stays down there
 				}
 				const float dx = d.x - horde.x[k], dy = d.y - horde.y[k];
 				const float q = dx * dx + dy * dy;

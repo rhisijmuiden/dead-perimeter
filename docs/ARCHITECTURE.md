@@ -2420,6 +2420,15 @@ in, stay stuck until the cell is full of them (alive or dead), then the rest cli
   or vehicle gate within `TRENCH_GATE_KEEP` 2 cells (Chebyshev; the gate's way in and out). Anything else
   in the rectangle is skipped for free. `TRENCH_COST` 3 materials per counted cell, paid when ordering.
   Queue cap `TRENCH_QUEUE_MAX` 2048 (`ERR_TRENCH_QUEUE_FULL`).
+- **Vehicle routes stay open**: last of all, `can_mark_trench` runs `trench_keeps_routes`: a flood fill on
+  the cached vehicle cost grids (narrow, and wide when there are gates) from the convoy entry cell, with the
+  marked cells and the new ones closed. Every target it reaches now (marked cells closed) — the command-post
+  parking cell and the apron cell of every garage / hangar bay — must still be reached, else
+  `ERR_TRENCH_CUTS_ROUTE` (nothing marked or paid). Targets already cut off by something else do not block a
+  mark. Only on a mark check (two BFS per grid over the cell grid).
+- **Gate lane both ways**: a gate or vehicle gate whose footprint is within `TRENCH_GATE_KEEP` cells of a
+  marked or dug trench cell is **refused** (`ERR_TRENCH_AT_GATE`, `trench_near_gate_site` in `can_place`);
+  cancel / fill the trench in first.
 - **Nothing goes on a trench**: `cell_buildable` is false on marked and dug cells, so walls, multi-cell
   buildings, mines and the bunker upgrade refuse them; single-cell kinds, the vehicle gate and roads/paths
   check `trench_at` too (`ERR_NOT_BUILDABLE`). Cancel / fill in first.
@@ -2428,7 +2437,10 @@ in, stay stuck until the cell is full of them (alive or dead), then the rest cli
   at the 0.5 s repair scan; a finished cell tops up at once). With auto repair off the crew is staffed while
   the trench queue has work (`crew_for_upgrades_`). One crew member digs one cell in `TRENCH_S_PER_CELL`
   6 game seconds. Day only. A cell with a walker within `REPAIR_SAFE_RADIUS` or a vehicle on it is skipped
-  for now (round-robin pick like clearing). Noise source `"trenching"`, `NOISE_TRENCH` 2 per digger, day only.
+  for now (round-robin pick like clearing). A vehicle that drives onto a cell after the pick holds it just
+  short of done (`trench_vehicle_on` before `finish_trench`); the crew member moves on and the cell finishes
+  once it is clear. **A lone trapped walker keeps its cell occupied**: it is a walker within
+  `REPAIR_SAFE_RADIUS` 15 m, so the crew does not dig, repair or clear near it until it is shot. Noise source `"trenching"`, `NOISE_TRENCH` 2 per digger, day only.
 - **Refunds / fill in**: `cancel_trench` returns `TRENCH_COST` for every marked cell still waiting in the
   rectangle (a cell being dug too, its work is lost) and **fills dug cells in** (free, no refund; walkers
   trapped there climb out). The return value counts both.
@@ -2442,7 +2454,12 @@ in, stay stuck until the cell is full of them (alive or dead), then the rest cli
     it (`trench_on_kill` from `drain_kills`; capped at `TRENCH_FILL`). A trapped walker that is shot leaves its
     body in the fill (no change).
   - At `TRENCH_FILL` the cell is **bridged**: the trapped walkers climb out (they stay counted: the pile they
-    climb over) and everyone crosses at `TRENCH_BRIDGE_SPEED` 0.5 of their speed while on the cell.
+    climb over) and everyone crosses at `TRENCH_BRIDGE_SPEED` 0.5 of their speed while on the cell. A walker
+    that climbed out keeps `Horde::trench[i]` = `trench_escaped(cell)` (-2 - cell) while it stays on that cell,
+    so it never falls back in (counted twice) when the fill drops by day; leaving the cell resets it to -1.
+    Its death on that cell adds no body either.
+  - Trapped walkers stay put: drone lures, vehicle light lures and the vehicle hull push skip them. One that is
+    held biting a hull (`zombie_hold_`) is still counted in its cell.
   - Live trapped counts are recounted every horde update (`begin_horde_trench`), so a slot that dies and is
     reused never leaves a stale count.
 - **Bodies cleared by day** (automatic burial detail, no crew): by day every `TRENCH_CLEAR_S / TRENCH_FILL`
@@ -2457,25 +2474,29 @@ in, stay stuck until the cell is full of them (alive or dead), then the rest cli
 ### API (DPWorld)
 
 - `can_mark_trench(a, b) -> {ok, reason, count, cost, eta}`. Check order: `ERR_GAME_OVER`,
-  `ERR_TRENCH_TOO_LARGE`, `ERR_OFF_MAP`, `ERR_NO_OPEN_GROUND`, `ERR_TRENCH_QUEUE_FULL`, `ERR_NO_MATERIALS`.
+  `ERR_TRENCH_TOO_LARGE`, `ERR_OFF_MAP`, `ERR_NO_OPEN_GROUND`, `ERR_TRENCH_QUEUE_FULL`, `ERR_NO_MATERIALS`,
+  `ERR_TRENCH_CUTS_ROUTE`.
   `eta` in game seconds (best case: whole rounds of `crew` cells for the trench queue ahead plus these
   cells; repairs, upgrades, clearing and nights ignored), -1 while nobody is on the crew.
 - `mark_trench(a, b) -> int` cells marked (0 = refused); `cancel_trench(a, b) -> int` marks cancelled +
   dug cells filled in.
 - `get_trenches() -> PackedInt32Array`: `cell * 16 + code`, code 1 marked, 2 being dug, `3 + fill`
   (fill 0..`TRENCH_FILL`) dug. `get_trench_version()` changes with marks, digs, fills and fill-ins (the UI
-  caches on it).
+  caches on it). Core splits it: `trench_layout_version()` (marks, digs, fill-ins) and
+  `trench_fill_version()` (fill only); `trench_version()` is their sum.
 - `get_state()`: `trench_queued`, `trenches_dug`, `trench_trapped` (live walkers stuck in trenches),
   `trench_working` (crew members digging).
-- `get_cell_info()`: `trench` (marked), `trench_progress` (0..1, while marked), `trench_dug`, and on a dug
+- `get_cell_info()`: `trench` (marked), `trench_progress` (0..1, while marked), `trench_dug`, `trench_ok`
+  (not marked or dug and `trench_site_ok`: a mark would take it), and on a dug
   cell `trench_fill`, `trench_capacity`, `trench_trapped`, `trench_bridged`.
 - Signal `trench_dug(cells)` when the dig queue runs empty (`GameEvent::TrenchDug`).
 - Tests / bench: `Game::debug_dig_trench(a, b)` digs open ground at once, free (not bound to GDScript).
 
 ### Render and UI
 
-- `dp_world_render.cpp` (`build_trenches` / `update_trench_visuals`, rebuilt on `trench_version`, no
-  per-frame work): marked cells get a pale string outline with corner pegs (MultiMesh), dug cells a dark pit
+- `dp_world_render.cpp` (`build_trenches` / `update_trench_visuals`: the three batches are rebuilt on
+  `trench_layout_version`; a fill-only change just recolours the pit instances in place (`set_color`), no
+  other per-frame work): marked cells get a pale string outline with corner pegs (MultiMesh), dug cells a dark pit
   slab (instance colour from near-black empty to dull red-brown full) plus low spoil banks, both tilted to the
   terrain. Trapped walkers are drawn 0.75 m lower (chest-deep in the pit) in the attack pose.
 - `dp_look.cpp`: dug cells count as worn ground (like structures) in the splat map, so grass folds away
@@ -2483,11 +2504,13 @@ in, stay stuck until the cell is full of them (alive or dead), then the rest cli
   cells changes (`trench_dug_version`).
 - Build menu, Base tab, 8th tile "Trench" (key 8, `TILE_SLOTS` 8, input `build_slot_8`). Left drag marks,
   right drag cancels / fills in, R switches between Trench and Cancel / fill in (seg buttons). Preview like
-  clearing: green/red cells with count, cost and ETA in the tooltip; cancel shows refund and how many dug
+  clearing: green/red cells (green = the core's `trench_ok`) with count, cost and ETA in the tooltip, cached
+  per (mode, rectangle, `get_trench_version`) and refreshed every 0.5 s (marking itself always re-checks); cancel shows refund and how many dug
   cells get filled in. HUD: "Trench to dig: N" / "Trench: N to dig · M trapped" in the build head, noise
   source "Digging", alert on `trench_dug`, base panel repair row shows the trench cells left.
 - i18n keys: `TOOL_TRENCH[_CANCEL]`, `HINT_TRENCH[_CANCEL]`, `HUD_TRENCH_LINE_*`, `TIP_TRENCH_*`,
   `TOAST_TRENCH_*`, `ERR_NO_OPEN_GROUND`, `ERR_TRENCH_QUEUE_FULL`, `ERR_TRENCH_TOO_LARGE`,
+  `ERR_TRENCH_CUTS_ROUTE`, `ERR_TRENCH_AT_GATE`,
   `HUD_TRENCH[_TRAPPED|_TOOLTIP]`, `ALERT_TRENCH_DUG_*`, `NOISE_SRC_TRENCHING`, `BASE_WORKERS_DIGGING[_ONLY]` (EN + NL).
   Icon `game/ui/icons/trench.svg` (+ `art/`).
 - Dev stub (`dpworld_stub.gd`): marks, digs (crew left after felling), cancels / fills in and reports the
@@ -2498,6 +2521,10 @@ in, stay stuck until the cell is full of them (alive or dead), then the rest cli
 ### Known limits
 
 - Bodies are cleared automatically by day; the crew does not do it and it costs nothing.
+- A lone trapped walker (fill below `TRENCH_FILL`) never gets out by itself: it blocks crew work within 15 m
+  until it is shot. The trench tooltip (`HINT_TRENCH`) says so.
+- The route check covers trenches only; walls and buildings have their own rules (`ERR_BLOCKS_EXIT`,
+  `vehicle_exit_ok`).
 - Vehicles cannot cross a trench even when it is bridged with bodies; fill it in to open a way.
 - A walker killed and its slot reused by a spawn in the same substep before `drain_kills` counts as a body
   crossing (one extra unit of fill at most).

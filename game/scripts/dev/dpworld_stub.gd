@@ -400,6 +400,7 @@ func get_cell_info(cell: Vector2i) -> Dictionary:
 	if out.trench:
 		out.trench_progress = _trench_work / TRENCH_S_PER_CELL if _trench_queue[0] == cell else 0.0
 	out.trench_dug = _trench_dug.has(cell)
+	out.trench_ok = _trench_site(cell)
 	if out.trench_dug:
 		out.trench_fill = int(_trench_dug[cell])
 		out.trench_capacity = TRENCH_FILL

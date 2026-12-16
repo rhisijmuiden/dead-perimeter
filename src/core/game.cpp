@@ -762,6 +762,11 @@ PlaceCheck Game::can_place(const std::string &kind_name, CellPos cell, int rotat
 					return r;
 				}
 			}
+		}		if (is_gate(k) && trench_near_gate_site(x0, y0, fw, fh)) {
+			// Trenches keep TRENCH_GATE_KEEP cells clear around gates; the same lane is kept the other way
+			// round: a gate is refused next to a marked or dug trench (cancel / fill it in first).
+			r.reason = "ERR_TRENCH_AT_GATE";
+			return r;
 		}
 	}
 	if ((k == Kind::Garage || k == Kind::HeavyHangar) && !road_access(k, cell, rotation)) {
@@ -1596,6 +1601,10 @@ void Game::update_horde(float dt) {
 		horde.attacking[i] = 0;
 		if (i < zombie_hold_.size() && zombie_hold_[i]) {
 			horde.attacking[i] = 1; // biting a soldier on the ground (step 3d): stands still
+			if (trenches && horde.trench[i] >= 0) {
+				bool skip = false; // a trapped walker biting from the pit still counts in its cell
+				update_horde_trench(i, cell_of(horde.x[i], horde.y[i]), skip);
+			}
 			continue;
 		}
 		const float px = horde.x[i], py = horde.y[i];

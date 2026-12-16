@@ -450,3 +450,182 @@ TEST_CASE("trench: own vehicles never cross a dug trench, marked cells are still
 	REQUIRE(g.cancel_trench(a, b) == TRENCH_RECT_MAX);
 	CHECK(g.veh_cell_cost(mid, -1) >= 0.0f);
 }
+
+TEST_CASE("trench: a mark that would cut the post or a bay off from the map edge is refused") {
+	Game g;
+	g.new_game(42);
+	g.set_supply_line(false);
+	g.materials = 5000;
+	const Vec2 park = g.post_parking_point();
+	const Vec2 entry = g.convoy_entry();
+	REQUIRE(g.veh_reachable(entry, park));
+	// A ring of water round the post, R cells out, with a three-cell grass gap on its east side.
+	const CellPos cp = g.command_post_cell();
+	constexpr int R = 18;
+	auto ring = [&](int x, int y) { return std::max(std::abs(x - cp.x), std::abs(y - cp.y)) == R; };
+	const int gx = cp.x + R;
+	std::vector<int> gap;
+	for (int y = cp.y - R; y <= cp.y + R; ++y) {
+		for (int x = cp.x - R; x <= cp.x + R; ++x) {
+			if (!ring(x, y) || !g.terrain.in_bounds(x, y)) {
+				continue;
+			}
+			const size_t i = static_cast<size_t>(g.terrain.idx(x, y));
+			const bool is_gap = x == gx && std::abs(y - cp.y) <= 1;
+			g.terrain.cells[i] = is_gap ? Terrain::Grass : Terrain::Water;
+			if (!g.terrain.bridge.empty()) {
+				g.terrain.bridge[i] = 0;
+			}
+			if (is_gap) {
+				gap.push_back(static_cast<int>(i));
+			}
+		}
+	}
+	g.invalidate_vehicle_grid();
+	REQUIRE(gap.size() == 3);
+	for (const int c : gap) {
+		REQUIRE(g.trench_site_ok(c));
+	}
+	REQUIRE(g.veh_reachable(entry, park)); // through the gap only
+	const CellPos top{ gx, cp.y - 1 }, mid{ gx, cp.y }, bot{ gx, cp.y + 1 };
+	// The whole gap: refused, nothing paid.
+	const int m0 = g.materials;
+	const TrenchCheck c = g.can_mark_trench(top, bot);
+	CHECK_FALSE(c.ok);
+	CHECK(c.reason == "ERR_TRENCH_CUTS_ROUTE");
+	CHECK(c.count == 3);
+	CHECK(g.mark_trench(top, bot) == 0);
+	CHECK(g.materials == m0);
+	// Two of the three cells: fine. The last one then cuts it (marked cells count as dug).
+	CHECK(g.mark_trench(top, mid) == 2);
+	CHECK(g.can_mark_trench(bot, bot).reason == "ERR_TRENCH_CUTS_ROUTE");
+	CHECK(g.mark_trench(bot, bot) == 0);
+	// A trench elsewhere (inside the ring, no route through it) is still fine.
+	CHECK(g.can_mark_trench({ cp.x + 8, cp.y + 8 }, { cp.x + 8, cp.y + 8 }).reason != "ERR_TRENCH_CUTS_ROUTE");
+	// Dug, the two cells leave the route open.
+	for (int i = 0; i < 600 && g.trench_queued() > 0; ++i) {
+		run(g, 1.0f);
+	}
+	REQUIRE(g.trench_at(g.terrain.idx(mid.x, mid.y)) == 2);
+	CHECK(g.veh_reachable(entry, park));
+}
+
+TEST_CASE("trench: no gate next to a marked or dug trench") {
+	Game g;
+	g.new_game(42);
+	g.set_supply_line(false);
+	g.materials = 5000;
+	const CellPos w = find_open(g, 9, 9, 20);
+	REQUIRE(g.build_wall_line({ w.x, w.y + 4 }, { w.x + 8, w.y + 4 }) == 9);
+	REQUIRE(g.can_place("gate", { w.x + 4, w.y + 4 }, 0).valid);
+	REQUIRE(g.mark_trench({ w.x + 4, w.y + 4 - TRENCH_GATE_KEEP }, { w.x + 4, w.y + 4 - TRENCH_GATE_KEEP }) == 1);
+	CHECK(g.can_place("gate", { w.x + 4, w.y + 4 }, 0).reason == "ERR_TRENCH_AT_GATE");
+	CHECK_FALSE(g.place("gate", { w.x + 4, w.y + 4 }, 0));
+	CHECK(g.can_place("gate", { w.x + 4 + TRENCH_GATE_KEEP + 1, w.y + 4 }, 0).valid); // further along the wall
+	// Cancelled: the gate goes in.
+	REQUIRE(g.cancel_trench({ w.x + 4, w.y + 4 - TRENCH_GATE_KEEP }, { w.x + 4, w.y + 4 - TRENCH_GATE_KEEP }) == 1);
+	CHECK(g.place("gate", { w.x + 4, w.y + 4 }, 0));
+}
+
+TEST_CASE("trench: a vehicle neither pushes a trapped walker out nor stops it being counted") {
+	Game g;
+	g.new_game(42);
+	g.set_supply_line(false);
+	g.set_auto_repair(false);
+	const CellPos a = find_open(g, 1, 3, 25);
+	const int c = g.terrain.idx(a.x, a.y);
+	dig(g, a, a);
+	const int z = spawn_in(g, c);
+	run(g, 2.0f / 30.0f);
+	REQUIRE(g.horde.trench[static_cast<size_t>(z)] == c);
+	g.horde.hp[static_cast<size_t>(z)] = 1e9f; // the crew shoots at it: it must outlive the test
+	// A vehicle parked against the pit: the walker bites the hull (held) but stays down there, counted.
+	const Vec2 p = cell_center(a.x, a.y + 1);
+	const int v = g.debug_spawn_vehicle(VehicleKind::Patrol4x4, p.x, p.y + 0.6f);
+	REQUIRE(v > 0);
+	const float x0 = g.horde.x[static_cast<size_t>(z)], y0 = g.horde.y[static_cast<size_t>(z)];
+	bool held = false;
+	for (int i = 0; i < 60; ++i) {
+		run(g, 1.0f / 30.0f);
+		held = held || g.horde.attacking[static_cast<size_t>(z)];
+		REQUIRE(g.horde.alive[static_cast<size_t>(z)]);
+		CHECK(g.trench_trapped() == 1);
+		CHECK(g.trench_live(c) == 1);
+	}
+	CHECK(held);
+	CHECK(g.horde.trench[static_cast<size_t>(z)] == c);
+	CHECK(g.horde.x[static_cast<size_t>(z)] == x0);
+	CHECK(g.horde.y[static_cast<size_t>(z)] == y0);
+}
+
+TEST_CASE("trench: a walker that climbed out never falls back into the same cell") {
+	Game g;
+	g.new_game(42);
+	g.set_supply_line(false);
+	g.set_auto_repair(false);
+	const CellPos a = find_open(g, 1, 1, 25);
+	const int c = g.terrain.idx(a.x, a.y);
+	dig(g, a, a);
+	std::vector<int> zs;
+	for (int k = 0; k < TRENCH_FILL; ++k) {
+		zs.push_back(spawn_in(g, c));
+		g.horde.speed_mul[static_cast<size_t>(zs.back())] = 0.0f; // they stay on the pile
+		run(g, 2.0f / 30.0f);
+	}
+	REQUIRE(g.trench_bridged(c));
+	run(g, 2.0f / 30.0f);
+	int on = 0;
+	for (const int z : zs) {
+		CHECK(g.horde.trench[static_cast<size_t>(z)] < 0);
+		on += cell_of(g, z) == c ? 1 : 0;
+	}
+	REQUIRE(on > 0);
+	// By day the pile shrinks under them: they do not fall back in (counted twice).
+	const uint32_t layout = g.trench_layout_version(), fill = g.trench_fill_version();
+	REQUIRE_FALSE(g.clock.is_night());
+	run(g, TRENCH_CLEAR_S / TRENCH_FILL * 2.5f);
+	CHECK(g.trench_fill(c) <= TRENCH_FILL - 2);
+	CHECK(g.trench_trapped() == 0);
+	for (const int z : zs) {
+		CHECK(g.horde.trench[static_cast<size_t>(z)] < 0);
+	}
+	// Fill changes bump the fill version only (the renderer recolours the pits, no rebuild).
+	CHECK(g.trench_layout_version() == layout);
+	CHECK(g.trench_fill_version() != fill);
+	// A newcomer still falls in.
+	const int late = spawn_in(g, c);
+	run(g, 2.0f / 30.0f);
+	CHECK(g.horde.trench[static_cast<size_t>(late)] == c);
+}
+
+TEST_CASE("trench: a cell is not dug out from under a vehicle") {
+	Game g;
+	g.new_game(42);
+	g.set_supply_line(false);
+	g.materials = 5000;
+	const CellPos a = find_open(g, 1, 1, 20);
+	const int c = g.terrain.idx(a.x, a.y);
+	REQUIRE(g.mark_trench(a, a) == 1);
+	for (int i = 0; i < 30 * 30 && g.trench_progress(c) < 0.95f; ++i) {
+		run(g, 1.0f / 30.0f);
+	}
+	REQUIRE(g.trench_at(c) == 1);
+	REQUIRE(g.trench_progress(c) >= 0.95f); // the vehicle comes after the pick, just before done
+	const Vec2 p = cell_center(a.x, a.y);
+	const int v = g.debug_spawn_vehicle(VehicleKind::Patrol4x4, p.x, p.y);
+	REQUIRE(v > 0);
+	run(g, TRENCH_S_PER_CELL * 3.0f);
+	CHECK(g.trench_at(c) == 1); // held just short of done
+	CHECK(g.trench_progress(c) >= 0.95f);
+	// Driven off: it finishes.
+	Vehicle *veh = g.vehicle_mut(v);
+	REQUIRE(veh);
+	const CellPos far = find_open(g, 1, 1, 40);
+	const Vec2 q = cell_center(far.x, far.y);
+	veh->x = q.x;
+	veh->y = q.y;
+	for (int i = 0; i < 30 && g.trench_at(c) != 2; ++i) {
+		run(g, 1.0f);
+	}
+	CHECK(g.trench_at(c) == 2);
+}
