@@ -486,7 +486,7 @@ constexpr float BEAM_BOUND = 1.45f;
 constexpr int POLE_LAMPS_MAX = 16;
 constexpr float POLE_LAMP_ENERGY = 1.8f;
 // Real shadows for the local lights nearest the camera focus, per preset (Low .. Ultra).
-constexpr int SHADOW_LIGHTS_Q[4] = { 0, 2, 4, 6 };
+constexpr int SHADOW_LIGHTS_Q[4] = { 0, 0, 1, 3 }; // ~0.25-0.33 ms per shadowed light on an RTX 3060 (phase 5 GPU check)
 
 const AABB MAP_AABB(Vector3(-10, -20, -10), Vector3(dp::MAP_W *dp::CELL + 20, 80, dp::MAP_H *dp::CELL + 20));
 
@@ -1724,7 +1724,7 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 			// pool on the ground under a glowing lamp; flickers while the grid is short of power.
 			v.lamp = memnew(OmniLight3D);
 			v.lamp->set_color(C_SODIUM);
-			v.lamp->set_param(Light3D::PARAM_RANGE, 12.0f);
+			v.lamp->set_param(Light3D::PARAM_RANGE, 8.0f);
 			v.lamp->set_param(Light3D::PARAM_ENERGY, POLE_LAMP_ENERGY);
 			v.lamp->set_param(Light3D::PARAM_ATTENUATION, 1.3f);
 			v.lamp->set_param(Light3D::PARAM_SIZE, 0.15f);
