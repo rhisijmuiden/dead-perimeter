@@ -34,6 +34,9 @@ uniform sampler2D splat : filter_linear, repeat_disable;
 // a = centre dash code of the cell. Texel i sits at world i * 0.5 m (the cell centre on a texel).
 uniform sampler2D road_tex : hint_default_black, filter_linear, repeat_disable;
 uniform float road_res = 1024.0;
+// Bounds of everything written into road_tex (min x, min z, max x, max z; metres): outside it the
+// read is skipped (the terrain pixels and every grass / clutter vertex away from roads).
+uniform vec4 road_box = vec4(1e9, 1e9, -1e9, -1e9);
 uniform float map_size = 512.0;
 uniform float water_level = -0.25;
 uniform float day = 1.0;
@@ -45,7 +48,12 @@ vec3 lin3(vec3 c) { return c * c * (c * 0.305306 + 0.682171) + c * 0.012523; }
 
 vec2 ground_warp(vec2 xz) { return (textureLod(noise_tex, xz / 14.0, 0.0).rg - 0.5) * 2.4; }
 
-vec4 player_road(vec2 xz) { return textureLod(road_tex, (xz * 2.0 + 0.5) / road_res, 0.0); }
+vec4 player_road(vec2 xz) {
+	if (any(lessThan(xz, road_box.xy)) || any(greaterThan(xz, road_box.zw))) {
+		return vec4(0.0);
+	}
+	return textureLod(road_tex, (xz * 2.0 + 0.5) / road_res, 0.0);
+}
 
 // x: bare dirt patch, y: worn ground (structures), z: road, w: shore.
 vec4 ground_masks(vec2 xz, float h) {
@@ -231,6 +239,7 @@ uniform vec4 wash0 = vec4(0.0);
 uniform vec4 wash1 = vec4(0.0);
 // Grass pressed flat by wheels and tracks (DPLook::trample; 1 texel per metre, grass only).
 uniform sampler2D trample_tex : hint_default_black, filter_linear, repeat_disable;
+uniform vec4 trample_box = vec4(1e9, 1e9, -1e9, -1e9); // pressed texels (metres); no read outside
 #ifdef FOLIAGE
 uniform sampler2D leaf_tex : filter_linear_mipmap, repeat_enable;
 #endif
@@ -290,7 +299,7 @@ void vertex() {
 		}
 	}
 	float flat_k = 0.0;
-	if (ground_tint > 0.5) {
+	if (ground_tint > 0.5 && all(greaterThanEqual(o.xz, trample_box.xy)) && all(lessThanEqual(o.xz, trample_box.zw))) {
 		// Laid over along a vehicle's path: blades bent down and pushed out, darker and crushed.
 		flat_k = textureLod(trample_tex, o.xz / map_size, 0.0).r;
 		if (flat_k > 0.0) {
@@ -1312,6 +1321,10 @@ void DPLook::build(Node3D *parent, const dp::Game &g) {
 	trample_.assign(static_cast<size_t>(trample_w_) * static_cast<size_t>(trample_w_), 0);
 	trample_live_ = 0;
 	trample_dirty_ = false;
+	tb_x0_ = tb_z0_ = 1;
+	tb_x1_ = tb_z1_ = 0;
+	sent_trample_box_ = Color(1e9f, 1e9f, -1e9f, -1e9f);
+	m_grass_->set_shader_parameter("trample_box", sent_trample_box_);
 	trample_acc_ = trample_up_ = 0.0f;
 	{
 		PackedByteArray tb;
@@ -1565,6 +1578,23 @@ bool DPLook::fill_roads(const dp::Game &g) {
 			}
 		}
 	}
+	// Box round every road cell plus the two cells the field reaches (and a texel of filtering).
+	Color box(1e9f, 1e9f, -1e9f, -1e9f);
+	if (any) {
+		for (int y = 0; y < H; ++y) {
+			for (int x = 0; x < W; ++x) {
+				if (r[static_cast<size_t>(y * W + x)]) {
+					box.r = std::min(box.r, static_cast<float>(x - 3) * dp::CELL);
+					box.g = std::min(box.g, static_cast<float>(y - 3) * dp::CELL);
+					box.b = std::max(box.b, static_cast<float>(x + 4) * dp::CELL);
+					box.a = std::max(box.a, static_cast<float>(y + 4) * dp::CELL);
+				}
+			}
+		}
+	}
+	for (const Ref<ShaderMaterial> &m : { m_terrain_, m_grass_, m_bush_, m_rock_ }) {
+		m->set_shader_parameter("road_box", box);
+	}
 	if (road_img_.is_null() || road_img_->get_width() != RW || road_img_->get_height() != RH) {
 		road_img_ = Image::create_from_data(RW, RH, false, Image::FORMAT_RGBA8, road_bytes_);
 		road_tex_ = ImageTexture::create_from_image(road_img_);
@@ -1610,6 +1640,14 @@ void DPLook::trample(float x, float z, float r, float amount) {
 				trample_live_ += c == 0 ? 1 : 0;
 				c = v;
 				trample_dirty_ = true;
+				if (tb_x0_ > tb_x1_) {
+					tb_x0_ = tb_x1_ = xx;
+					tb_z0_ = tb_z1_ = zz;
+				}
+				tb_x0_ = std::min(tb_x0_, xx);
+				tb_x1_ = std::max(tb_x1_, xx);
+				tb_z0_ = std::min(tb_z0_, zz);
+				tb_z1_ = std::max(tb_z1_, zz);
 			}
 		}
 	}
@@ -1624,15 +1662,24 @@ void DPLook::update_trample(float dt) {
 	if (trample_acc_ >= 0.5f) {
 		trample_acc_ = std::fmod(trample_acc_, 0.5f);
 		if (trample_live_ > 0) {
+			// Only the box of pressed texels; it empties once everything has sprung back.
 			int live = 0;
-			for (uint8_t &c : trample_) {
-				if (c) {
-					c = c > 2 ? static_cast<uint8_t>(c - 2) : 0;
-					live += c ? 1 : 0;
+			for (int zz = tb_z0_; zz <= tb_z1_; ++zz) {
+				uint8_t *row = trample_.data() + static_cast<size_t>(zz) * static_cast<size_t>(trample_w_);
+				for (int xx = tb_x0_; xx <= tb_x1_; ++xx) {
+					uint8_t &c = row[xx];
+					if (c) {
+						c = c > 2 ? static_cast<uint8_t>(c - 2) : 0;
+						live += c ? 1 : 0;
+					}
 				}
 			}
 			trample_live_ = live;
 			trample_dirty_ = true;
+			if (live == 0) {
+				tb_x0_ = tb_z0_ = 1;
+				tb_x1_ = tb_z1_ = 0;
+			}
 		}
 	}
 	trample_up_ += dt;
@@ -1644,6 +1691,14 @@ void DPLook::update_trample(float dt) {
 		std::copy(trample_.begin(), trample_.end(), b.ptrw());
 		trample_img_->set_data(trample_w_, trample_w_, false, Image::FORMAT_R8, b);
 		trample_tex_->update(trample_img_);
+		// Shader box in metres, one texel of filtering margin.
+		const Color box = tb_x0_ > tb_x1_ ? Color(1e9f, 1e9f, -1e9f, -1e9f)
+										  : Color(static_cast<float>(tb_x0_ - 1), static_cast<float>(tb_z0_ - 1), static_cast<float>(tb_x1_ + 2),
+													static_cast<float>(tb_z1_ + 2));
+		if (box != sent_trample_box_) {
+			sent_trample_box_ = box;
+			m_grass_->set_shader_parameter("trample_box", box);
+		}
 	}
 }
 

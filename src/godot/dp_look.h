@@ -117,6 +117,10 @@ private:
 	int trample_w_ = 0, trample_live_ = 0;
 	float trample_acc_ = 0.0f, trample_up_ = 0.0f;
 	bool trample_dirty_ = false;
+	// Bounding boxes (phase 5 optimisation): the shaders skip the road / trample texture reads
+	// outside them. Trample box in texels (empty while x0 > x1); road box sent in metres.
+	int tb_x0_ = 1, tb_z0_ = 1, tb_x1_ = 0, tb_z1_ = 0;
+	Color sent_trample_box_ = Color(0, 0, 0, 0);
 	Ref<Image> trample_img_;
 	Ref<ImageTexture> trample_tex_;
 	Ref<ShaderMaterial> m_terrain_, m_water_, m_grass_, m_bush_, m_rock_, m_tree_, m_tree_lod_mat_, m_grime_;
