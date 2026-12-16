@@ -804,6 +804,7 @@ void DPWorld::build_static_world() {
 	build_air_support(); // air support (end of file)
 	build_detect(); // step 3e models (end of file)
 	build_vehicles(); // step 3f models (end of file)
+	build_clearing(); // forest clearing (end of file)
 	init_fx(); // FX: pooled effects (dp_fx.cpp)
 }
 
@@ -1009,6 +1010,37 @@ void DPWorld::build_houses() {
 
 void DPWorld::rebuild_trees() {
 	look_.rebuild_trees(game_); // chunked pine/broadleaf batches with shadow proxies (dp_look.cpp)
+}
+
+// trees_version moved. When every bump since the last look came from forest-clearing batches, only
+// the chunks with newly felled cells are rebuilt (trees, grass, biome map); anything else (a building
+// or road in a forest, a new map) rebuilds every tree batch as before. Felled cells always get their
+// grass and biome map refreshed, also when a full tree rebuild runs alongside.
+void DPWorld::sync_trees() {
+	const uint32_t bumps = game_.trees_version - seen_trees_;
+	const uint32_t flushes = game_.clear_flushes() - seen_clear_flushes_;
+	seen_trees_ = game_.trees_version;
+	seen_clear_flushes_ = game_.clear_flushes();
+	const std::vector<int> &cut = game_.cleared_cells();
+	const size_t done = std::min(game_.cleared_flushed(), cut.size());
+	if (seen_cleared_ > done) {
+		seen_cleared_ = 0; // a new game emptied the list
+	}
+	const bool only_clearing = seen_trees_valid_ && bumps == flushes && bumps > 0;
+	seen_trees_valid_ = true;
+	if (seen_cleared_ < done) {
+		const uint64_t t0 = Time::get_singleton()->get_ticks_usec();
+		look_.forest_cleared(game_, cut.data() + seen_cleared_, done - seen_cleared_);
+		stat_forest_usec_ = Time::get_singleton()->get_ticks_usec() - t0;
+		stat_forest_cells_ = static_cast<int64_t>(done - seen_cleared_);
+		++stat_forest_updates_;
+		seen_cleared_ = done;
+	}
+	if (!only_clearing) {
+		const uint64_t t0 = Time::get_singleton()->get_ticks_usec();
+		rebuild_trees();
+		stat_trees_usec_ = Time::get_singleton()->get_ticks_usec() - t0;
+	}
 }
 
 namespace {
@@ -2097,8 +2129,7 @@ void DPWorld::sync_visuals(float real_dt) {
 	const uint64_t t0 = Time::get_singleton()->get_ticks_usec();
 	anim_time_ += real_dt;
 	if (seen_trees_ != game_.trees_version) {
-		seen_trees_ = game_.trees_version;
-		rebuild_trees();
+		sync_trees();
 	}
 	const bool structs_changed = seen_structures_ != game_.structures_version;
 	if (structs_changed) {
@@ -2152,6 +2183,7 @@ void DPWorld::sync_visuals(float real_dt) {
 	update_troop_heli(real_dt);
 	update_air_support(real_dt); // air support: scout helicopter, decoy beacons
 	update_detect_visuals(real_dt); // step 3e
+	update_clearing_visuals(); // forest clearing: stakes on marked cells, stumps on felled ones
 	update_bodies();
 	const uint64_t tfx = Time::get_singleton()->get_ticks_usec();
 	update_fx(real_dt); // FX: dp_fx.cpp
@@ -7820,6 +7852,112 @@ void DPWorld::update_air_support(float real_dt) {
 	}
 	decoy_mast_mm_.end();
 	decoy_lamp_mm_.end();
+}
+
+// ---------------------------------------------------------------- forest clearing
+
+namespace {
+
+const Color K_STAKE = hex(0x8A6A45); // raw wood
+const Color K_TAPE = hex(0xF2664D); // brand Flare: survey tape
+const Color K_STUMP = hex(0x5A4630);
+const Color K_STUMP_CUT = hex(0xC9A877); // fresh cut face
+
+// Survey stake with a band of tape at the top (one per marked cell, cheap: 2 boxes).
+Ref<ArrayMesh> make_stake_mesh(const Ref<Material> &mat) {
+	MeshBuilder mb;
+	mb.block(Vector3(0, -0.1f, 0), Vector2(0.035f, 0.035f), Vector2(0.025f, 0.025f), 0.85f, Vector3(), K_STAKE, Vector2());
+	mb.block(Vector3(0, 0.55f, 0), Vector2(0.045f, 0.045f), Vector2(0.045f, 0.045f), 0.14f, Vector3(), K_TAPE, Vector2());
+	ybox(mb, Vector3(0.09f, 0.6f, 0.0f), Vector2(0.09f, 0.012f), Vector2(0.07f, 0.008f), 0.05f, -0.5f, K_TAPE); // tail
+	return mb.build(mat);
+}
+
+// Tree stump: a short tapered octagon-ish block with a pale cut face (unit: trunk of a 1.0 scale tree).
+Ref<ArrayMesh> make_stump_mesh(const Ref<Material> &mat) {
+	MeshBuilder mb;
+	mb.block(Vector3(0, -0.08f, 0), Vector2(0.2f, 0.2f), Vector2(0.15f, 0.15f), 0.38f, Vector3(), K_STUMP, Vector2());
+	mb.block(Vector3(0, 0.3f, 0), Vector2(0.14f, 0.14f), Vector2(0.14f, 0.14f), 0.015f, Vector3(), K_STUMP_CUT, Vector2());
+	for (int i = 0; i < 3; ++i) { // root flares
+		const float a = 0.7f + 2.1f * static_cast<float>(i);
+		ybox(mb, Vector3(std::cos(a) * 0.2f, -0.05f, std::sin(a) * 0.2f), Vector2(0.09f, 0.05f), Vector2(0.05f, 0.03f), 0.14f, a, K_STUMP);
+	}
+	return mb.build(mat);
+}
+
+} // namespace
+
+void DPWorld::build_clearing() {
+	// Stakes only at working zoom (gone by ~110 m; the clearing tool draws its own overlay too);
+	// stumps fade a little sooner, they are ground detail.
+	clear_marks_mm_.init(content_, make_stake_mesh(model_mat(110.0f, 80.0f)), false, false, 64, false, false);
+	stumps_mm_.init(content_, make_stump_mesh(model_mat(90.0f, 60.0f)), false, true, 64, false, false);
+	seen_clearing_ver_ = 0xFFFFFFFFu;
+	seen_stumps_ = ~0ull;
+	seen_cleared_ = game_.cleared_flushed();
+	seen_clear_flushes_ = game_.clear_flushes();
+	seen_trees_valid_ = false; // the first sync after a (re)build is a full one
+}
+
+void DPWorld::update_clearing_visuals() {
+	const int w = game_.terrain.w;
+	if (seen_clearing_ver_ != game_.clearing_version()) {
+		seen_clearing_ver_ = game_.clearing_version();
+		const int n = game_.clearing_queued();
+		float *p = clear_marks_mm_.begin(n);
+		int k = 0;
+		game_.for_each_clearing([&](int cell, float) {
+			if (k >= n) {
+				return;
+			}
+			const uint32_t h = mix32(static_cast<uint32_t>(cell) * 2654435761u + 31u);
+			const dp::Vec2 c = dp::cell_center(cell % w, cell / w);
+			// Off-centre, so a marked block reads as a field of stakes rather than a grid.
+			const float ox = (hash01(h) - 0.5f) * 1.1f, oz = (hash01(h + 1u) - 0.5f) * 1.1f;
+			put_yaw(p + k * clear_marks_mm_.stride(), hash01(h + 2u) * 6.283f, Vector3(1, 0.85f + 0.3f * hash01(h + 3u), 1),
+					world_pos(c.x + ox, c.y + oz, 0.0f));
+			++k;
+		});
+		clear_marks_mm_.count = k;
+		clear_marks_mm_.end();
+	}
+	// Stumps on felled cells that are still open ground (a building or road over them hides them).
+	const std::vector<int> &cut = game_.cleared_cells();
+	const size_t done = std::min(game_.cleared_flushed(), cut.size());
+	const uint64_t sig = (static_cast<uint64_t>(done) << 32) ^ game_.structures_version ^ (static_cast<uint64_t>(game_.roads_version()) << 20);
+	if (sig == seen_stumps_) {
+		return;
+	}
+	seen_stumps_ = sig;
+	const std::vector<dp::Tree> &trees = game_.terrain.trees;
+	auto by_cell = [](const dp::Tree &t, int cell) { return t.cell < cell; };
+	int total = 0;
+	for (size_t i = 0; i < done; ++i) {
+		const int c = cut[i];
+		if (game_.struct_at[static_cast<size_t>(c)] >= 0 || game_.road_at(c) != 0 || game_.terrain.cells[static_cast<size_t>(c)] != dp::Terrain::Grass) {
+			continue;
+		}
+		auto it = std::lower_bound(trees.begin(), trees.end(), c, by_cell);
+		for (; it != trees.end() && it->cell == c; ++it) {
+			++total;
+		}
+	}
+	float *p = stumps_mm_.begin(total);
+	int k = 0;
+	for (size_t i = 0; i < done && k < total; ++i) {
+		const int c = cut[i];
+		if (game_.struct_at[static_cast<size_t>(c)] >= 0 || game_.road_at(c) != 0 || game_.terrain.cells[static_cast<size_t>(c)] != dp::Terrain::Grass) {
+			continue;
+		}
+		auto it = std::lower_bound(trees.begin(), trees.end(), c, by_cell);
+		for (; it != trees.end() && it->cell == c && k < total; ++it) {
+			const uint32_t h = mix32(static_cast<uint32_t>(it - trees.begin()) * 2246822519u + 5u);
+			const float sc = 0.8f + 0.5f * it->scale * 0.5f;
+			put_yaw(p + k * stumps_mm_.stride(), hash01(h) * 6.283f, Vector3(sc, 0.7f + 0.6f * hash01(h + 1u), sc), world_pos(it->x, it->y, 0.0f));
+			++k;
+		}
+	}
+	stumps_mm_.count = k;
+	stumps_mm_.end();
 }
 
 } // namespace godot

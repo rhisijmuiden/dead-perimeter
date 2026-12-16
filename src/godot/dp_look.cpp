@@ -1740,6 +1740,63 @@ void DPLook::structures_changed(const dp::Game &g) {
 	fill_splat(g, true);
 }
 
+void DPLook::forest_cleared(const dp::Game &g, const int *cells, size_t n) {
+	if (!parent_ || splat_tex_.is_null() || n == 0) {
+		return;
+	}
+	const dp::TerrainMap &t = g.terrain;
+	const int W = t.w, H = t.h;
+	std::vector<uint8_t> dirty(chunks_.size(), 0);
+	int x0 = W, y0 = H, x1 = -1, y1 = -1;
+	for (size_t k = 0; k < n; ++k) {
+		const int c = cells[k];
+		if (c < 0 || c >= W * H) {
+			continue;
+		}
+		const int x = c % W, y = c / W;
+		x0 = std::min(x0, x), x1 = std::max(x1, x), y0 = std::min(y0, y), y1 = std::max(y1, y);
+		// Grass tufts sit inside their cell; a tree's crown never leaves its chunk's batch box.
+		dirty[static_cast<size_t>((y / CHUNK) * chunks_x_ + x / CHUNK)] = 1;
+	}
+	if (x1 < 0) {
+		return;
+	}
+	// Forest channel of the biome map: the same [1 2 1] x [1 2 1] blur fill_splat applies (clamped at
+	// the edges), recomputed only for the changed cells and their neighbours.
+	uint8_t *p = splat_bytes_.ptrw();
+	auto forest = [&](int x, int y) {
+		x = std::clamp(x, 0, W - 1);
+		y = std::clamp(y, 0, H - 1);
+		return t.cells[static_cast<size_t>(y * W + x)] == dp::Terrain::Forest ? 1.0f : 0.0f;
+	};
+	for (int y = std::max(y0 - 1, 0); y <= std::min(y1 + 1, H - 1); ++y) {
+		for (int x = std::max(x0 - 1, 0); x <= std::min(x1 + 1, W - 1); ++x) {
+			// Horizontal pass, then vertical, with fill_splat's operations in fill_splat's order.
+			auto row = [&](int yy) { return (forest(x - 1, yy) + 2.0f * forest(x, yy) + forest(x + 1, yy)) * 0.25f; };
+			const float v = (row(y - 1) + 2.0f * row(y) + row(y + 1)) * 0.25f;
+			p[static_cast<size_t>(y * W + x) * 4] = static_cast<uint8_t>(std::clamp(v, 0.0f, 1.0f) * 255.0f + 0.5f);
+		}
+	}
+	splat_img_->set_data(W, H, false, Image::FORMAT_RGBA8, splat_bytes_);
+	splat_tex_->update(splat_img_);
+	// Grass and clutter (forest has a third of the grass and more bushes) and the trees, per chunk.
+	int nd = 0;
+	for (int cy = 0; cy < chunks_y_; ++cy) {
+		for (int cx = 0; cx < chunks_x_; ++cx) {
+			if (dirty[static_cast<size_t>(cy * chunks_x_ + cx)]) {
+				build_grass_chunk(g, cx, cy);
+				++nd;
+			}
+		}
+	}
+	grass_instances_ = 0;
+	for (const Chunk &ch : chunks_) {
+		grass_instances_ += ch.grass_n;
+	}
+	rebuild_tree_chunks(g, &dirty); // calls apply_ranges for the new batches
+	forest_chunks_ = nd;
+}
+
 MultiMeshInstance3D *DPLook::make_batch(Node3D *parent, const Ref<Mesh> &mesh, const PackedFloat32Array &buf, int count,
 		bool colors, int cx, int cy, bool shadow_only, bool cast_shadow, MultiMeshInstance3D *reuse, int sub) {
 	if (count <= 0) {
@@ -1779,86 +1836,94 @@ void DPLook::build_grass(const dp::Game &g) {
 	if (!parent_) {
 		return;
 	}
-	const dp::TerrainMap &t = g.terrain;
-	const Preset &q = PRESETS[quality_];
-	grass_instances_ = 0;
-	const float wl = t.water_level;
 	for (int cy = 0; cy < chunks_y_; ++cy) {
 		for (int cx = 0; cx < chunks_x_; ++cx) {
-			Chunk &ch = chunks_[static_cast<size_t>(cy * chunks_x_ + cx)];
-			std::vector<float> grass[GRASS_SUB * GRASS_SUB], bush, rock;
-			constexpr int SUB_CELLS = CHUNK / GRASS_SUB;
-			for (int y = cy * CHUNK; y < std::min(t.h, (cy + 1) * CHUNK); ++y) {
-				for (int x = cx * CHUNK; x < std::min(t.w, (cx + 1) * CHUNK); ++x) {
-					const dp::Terrain tt = t.at(x, y);
-					if (tt == dp::Terrain::Water || tt == dp::Terrain::Road || tt == dp::Terrain::House) {
-						continue;
-					}
-					const float c00 = t.corner(x, y), c10 = t.corner(x + 1, y), c01 = t.corner(x, y + 1), c11 = t.corner(x + 1, y + 1);
-					const float lo = std::min(std::min(c00, c10), std::min(c01, c11));
-					if (lo < wl + 0.05f) {
-						continue;
-					}
-					const float slope = std::max(std::fabs(c10 - c00 + c11 - c01), std::fabs(c01 - c00 + c11 - c10)) * 0.5f / dp::CELL;
-					const uint32_t cell_seed = static_cast<uint32_t>(y * t.w + x) * 2654435761u ^ static_cast<uint32_t>(seed_ * 40503u);
-					float dens = q.grass_per_cell;
-					if (tt == dp::Terrain::Forest) {
-						dens *= 0.35f;
-					} else if (tt == dp::Terrain::Sand) {
-						dens *= 0.15f;
-					}
-					if (slope > 0.3f) {
-						dens *= 0.2f; // rock
-					}
-					const int nt = static_cast<int>(dens) + (hash01(cell_seed) < dens - std::floor(dens) ? 1 : 0);
-					std::vector<float> &gq = grass[((y - cy * CHUNK) / SUB_CELLS) * GRASS_SUB + (x - cx * CHUNK) / SUB_CELLS];
-					for (int i = 0; i < nt; ++i) {
-						const uint32_t h = cell_seed + static_cast<uint32_t>(i) * 0x9E3779B9u;
-						const float px = (static_cast<float>(x) + hash01(h * 3u + 1u)) * dp::CELL;
-						const float pz = (static_cast<float>(y) + hash01(h * 5u + 2u)) * dp::CELL;
-						const float s = 0.75f + 0.6f * hash01(h * 7u + 3u);
-						float xf[12];
-						put_xf(xf, hash01(h * 11u + 4u) * 6.2831853f, s, 0.8f + 0.5f * hash01(h * 13u + 5u), Vector3(px, t.height_at(px, pz) - 0.03f, pz));
-						gq.insert(gq.end(), xf, xf + 12);
-					}
-					// Bushes at forest edges and scattered in meadows; rocks on slopes and in forest.
-					const float pb = tt == dp::Terrain::Forest ? 0.1f : 0.012f;
-					if (hash01(cell_seed * 17u + 9u) < pb) {
-						const float px = (static_cast<float>(x) + 0.2f + 0.6f * hash01(cell_seed * 19u)) * dp::CELL;
-						const float pz = (static_cast<float>(y) + 0.2f + 0.6f * hash01(cell_seed * 23u)) * dp::CELL;
-						float xf[16];
-						put_xf(xf, hash01(cell_seed * 29u) * 6.2831853f, 0.7f + 0.7f * hash01(cell_seed * 31u), 1.0f, Vector3(px, t.height_at(px, pz) - 0.05f, pz));
-						bush.insert(bush.end(), xf, xf + 12);
-					}
-					const float pr = (slope > 0.22f ? 0.25f : 0.0f) + (tt == dp::Terrain::Forest ? 0.04f : 0.006f) + (lo < wl + 0.6f ? 0.08f : 0.0f);
-					if (hash01(cell_seed * 37u + 11u) < pr) {
-						const float px = (static_cast<float>(x) + hash01(cell_seed * 41u)) * dp::CELL;
-						const float pz = (static_cast<float>(y) + hash01(cell_seed * 43u)) * dp::CELL;
-						float xf[12];
-						put_xf(xf, hash01(cell_seed * 47u) * 6.2831853f, 0.4f + 1.1f * hash01(cell_seed * 53u), 0.8f + 0.6f * hash01(cell_seed * 59u),
-								Vector3(px, t.height_at(px, pz) - 0.08f, pz));
-						rock.insert(rock.end(), xf, xf + 12);
-					}
-				}
-			}
-			auto upload = [&](std::vector<float> &v, const Ref<ArrayMesh> &mesh, MultiMeshInstance3D *old, int sub) {
-				PackedFloat32Array buf;
-				buf.resize(static_cast<int64_t>(v.size()));
-				if (!v.empty()) {
-					std::copy(v.begin(), v.end(), buf.ptrw());
-				}
-				return make_batch(parent_, mesh, buf, static_cast<int>(v.size() / 12), false, cx, cy, false, false, old, sub);
-			};
-			for (int k = 0; k < GRASS_SUB * GRASS_SUB; ++k) {
-				ch.grass[k] = upload(grass[k], grass_mesh_, ch.grass[k], k);
-				grass_instances_ += static_cast<int>(grass[k].size() / 12);
-			}
-			ch.bush = upload(bush, bush_mesh_, ch.bush, -1);
-			ch.rock = upload(rock, rock_mesh_, ch.rock, -1);
+			build_grass_chunk(g, cx, cy);
 		}
+	}
+	grass_instances_ = 0;
+	for (const Chunk &ch : chunks_) {
+		grass_instances_ += ch.grass_n;
 	}
 	apply_ranges();
 	apply_grass_uniforms();
+}
+
+void DPLook::build_grass_chunk(const dp::Game &g, int cx, int cy) {
+	const dp::TerrainMap &t = g.terrain;
+	const Preset &q = PRESETS[quality_];
+	const float wl = t.water_level;
+	Chunk &ch = chunks_[static_cast<size_t>(cy * chunks_x_ + cx)];
+	std::vector<float> grass[GRASS_SUB * GRASS_SUB], bush, rock;
+	constexpr int SUB_CELLS = CHUNK / GRASS_SUB;
+	for (int y = cy * CHUNK; y < std::min(t.h, (cy + 1) * CHUNK); ++y) {
+		for (int x = cx * CHUNK; x < std::min(t.w, (cx + 1) * CHUNK); ++x) {
+			const dp::Terrain tt = t.at(x, y);
+			if (tt == dp::Terrain::Water || tt == dp::Terrain::Road || tt == dp::Terrain::House) {
+				continue;
+			}
+			const float c00 = t.corner(x, y), c10 = t.corner(x + 1, y), c01 = t.corner(x, y + 1), c11 = t.corner(x + 1, y + 1);
+			const float lo = std::min(std::min(c00, c10), std::min(c01, c11));
+			if (lo < wl + 0.05f) {
+				continue;
+			}
+			const float slope = std::max(std::fabs(c10 - c00 + c11 - c01), std::fabs(c01 - c00 + c11 - c10)) * 0.5f / dp::CELL;
+			const uint32_t cell_seed = static_cast<uint32_t>(y * t.w + x) * 2654435761u ^ static_cast<uint32_t>(seed_ * 40503u);
+			float dens = q.grass_per_cell;
+			if (tt == dp::Terrain::Forest) {
+				dens *= 0.35f;
+			} else if (tt == dp::Terrain::Sand) {
+				dens *= 0.15f;
+			}
+			if (slope > 0.3f) {
+				dens *= 0.2f; // rock
+			}
+			const int nt = static_cast<int>(dens) + (hash01(cell_seed) < dens - std::floor(dens) ? 1 : 0);
+			std::vector<float> &gq = grass[((y - cy * CHUNK) / SUB_CELLS) * GRASS_SUB + (x - cx * CHUNK) / SUB_CELLS];
+			for (int i = 0; i < nt; ++i) {
+				const uint32_t h = cell_seed + static_cast<uint32_t>(i) * 0x9E3779B9u;
+				const float px = (static_cast<float>(x) + hash01(h * 3u + 1u)) * dp::CELL;
+				const float pz = (static_cast<float>(y) + hash01(h * 5u + 2u)) * dp::CELL;
+				const float s = 0.75f + 0.6f * hash01(h * 7u + 3u);
+				float xf[12];
+				put_xf(xf, hash01(h * 11u + 4u) * 6.2831853f, s, 0.8f + 0.5f * hash01(h * 13u + 5u), Vector3(px, t.height_at(px, pz) - 0.03f, pz));
+				gq.insert(gq.end(), xf, xf + 12);
+			}
+			// Bushes at forest edges and scattered in meadows; rocks on slopes and in forest.
+			const float pb = tt == dp::Terrain::Forest ? 0.1f : 0.012f;
+			if (hash01(cell_seed * 17u + 9u) < pb) {
+				const float px = (static_cast<float>(x) + 0.2f + 0.6f * hash01(cell_seed * 19u)) * dp::CELL;
+				const float pz = (static_cast<float>(y) + 0.2f + 0.6f * hash01(cell_seed * 23u)) * dp::CELL;
+				float xf[16];
+				put_xf(xf, hash01(cell_seed * 29u) * 6.2831853f, 0.7f + 0.7f * hash01(cell_seed * 31u), 1.0f, Vector3(px, t.height_at(px, pz) - 0.05f, pz));
+				bush.insert(bush.end(), xf, xf + 12);
+			}
+			const float pr = (slope > 0.22f ? 0.25f : 0.0f) + (tt == dp::Terrain::Forest ? 0.04f : 0.006f) + (lo < wl + 0.6f ? 0.08f : 0.0f);
+			if (hash01(cell_seed * 37u + 11u) < pr) {
+				const float px = (static_cast<float>(x) + hash01(cell_seed * 41u)) * dp::CELL;
+				const float pz = (static_cast<float>(y) + hash01(cell_seed * 43u)) * dp::CELL;
+				float xf[12];
+				put_xf(xf, hash01(cell_seed * 47u) * 6.2831853f, 0.4f + 1.1f * hash01(cell_seed * 53u), 0.8f + 0.6f * hash01(cell_seed * 59u),
+						Vector3(px, t.height_at(px, pz) - 0.08f, pz));
+				rock.insert(rock.end(), xf, xf + 12);
+			}
+		}
+	}
+	auto upload = [&](std::vector<float> &v, const Ref<ArrayMesh> &mesh, MultiMeshInstance3D *old, int sub) {
+		PackedFloat32Array buf;
+		buf.resize(static_cast<int64_t>(v.size()));
+		if (!v.empty()) {
+			std::copy(v.begin(), v.end(), buf.ptrw());
+		}
+		return make_batch(parent_, mesh, buf, static_cast<int>(v.size() / 12), false, cx, cy, false, false, old, sub);
+	};
+	ch.grass_n = 0;
+	for (int k = 0; k < GRASS_SUB * GRASS_SUB; ++k) {
+		ch.grass[k] = upload(grass[k], grass_mesh_, ch.grass[k], k);
+		ch.grass_n += static_cast<int>(grass[k].size() / 12);
+	}
+	ch.bush = upload(bush, bush_mesh_, ch.bush, -1);
+	ch.rock = upload(rock, rock_mesh_, ch.rock, -1);
 }
 
 void DPLook::apply_grass_uniforms() {
@@ -1871,7 +1936,9 @@ void DPLook::apply_grass_uniforms() {
 	}
 }
 
-void DPLook::rebuild_trees(const dp::Game &g) {
+void DPLook::rebuild_trees(const dp::Game &g) { rebuild_tree_chunks(g, nullptr); }
+
+void DPLook::rebuild_tree_chunks(const dp::Game &g, const std::vector<uint8_t> *dirty) {
 	if (!parent_) {
 		return;
 	}
@@ -1905,11 +1972,11 @@ void DPLook::rebuild_trees(const dp::Game &g) {
 		return false;
 	};
 	std::vector<std::vector<float>> per(nch * TREE_VARIANTS), shadow(nch * 2), lod(nch * 2);
-	tree_instances_ = 0;
-	for (size_t k = 0; k < trees.size(); ++k) {
+	std::vector<int> count(nch, 0);
+	auto add_tree = [&](size_t k) {
 		const dp::Tree &tr = trees[k];
 		if (!tr.alive) {
-			continue;
+			return;
 		}
 		const uint32_t h = static_cast<uint32_t>(k) * 2654435761u + 77u;
 		// Mostly pines; broadleaves cluster where a slow noise says so (stands, not salt and pepper).
@@ -1919,7 +1986,7 @@ void DPLook::rebuild_trees(const dp::Game &g) {
 								  : static_cast<int>(hash01(h * 5u) * PINE_VARIANTS) % PINE_VARIANTS;
 		const float crown = (broad ? broad_r(variant - PINE_VARIANTS) : pine_r(variant)) * tr.scale;
 		if (near_road(tr.x, tr.y, std::max(1.6f, crown * 0.85f))) {
-			continue;
+			return;
 		}
 		const int cx = std::clamp(static_cast<int>(tr.x / dp::CELL) / CHUNK, 0, chunks_x_ - 1);
 		const int cy = std::clamp(static_cast<int>(tr.y / dp::CELL) / CHUNK, 0, chunks_y_ - 1);
@@ -1954,12 +2021,44 @@ void DPLook::rebuild_trees(const dp::Game &g) {
 		}
 		std::vector<float> &ld = lod[ci * 2 + (broad ? 1 : 0)];
 		ld.insert(ld.end(), xf, xf + 16);
-		++tree_instances_;
+		++count[ci];
+	};
+	if (!dirty) {
+		for (size_t k = 0; k < trees.size(); ++k) {
+			add_tree(k);
+		}
+	} else {
+		// Only the dirty chunks' trees: terrain keeps trees sorted by cell, so each chunk row is one
+		// run found by binary search (a 64 m chunk costs ~32 searches instead of a pass over the map).
+		const int tw = g.terrain.w;
+		auto by_cell = [](const dp::Tree &t, int cell) { return t.cell < cell; };
+		for (int cy = 0; cy < chunks_y_; ++cy) {
+			for (int cx = 0; cx < chunks_x_; ++cx) {
+				if (!(*dirty)[static_cast<size_t>(cy * chunks_x_ + cx)]) {
+					continue;
+				}
+				const int x0 = cx * CHUNK, x1 = std::min(g.terrain.w, (cx + 1) * CHUNK);
+				for (int y = cy * CHUNK; y < std::min(g.terrain.h, (cy + 1) * CHUNK); ++y) {
+					const int end = y * tw + x1;
+					auto it = std::lower_bound(trees.begin(), trees.end(), y * tw + x0, by_cell);
+					for (; it != trees.end() && it->cell < end; ++it) {
+						add_tree(static_cast<size_t>(it - trees.begin()));
+					}
+				}
+			}
+		}
 	}
+	tree_instances_ = 0;
 	for (int cy = 0; cy < chunks_y_; ++cy) {
 		for (int cx = 0; cx < chunks_x_; ++cx) {
 			const size_t ci = static_cast<size_t>(cy * chunks_x_ + cx);
 			Chunk &ch = chunks_[ci];
+			if (dirty && !(*dirty)[ci]) {
+				tree_instances_ += ch.tree_n;
+				continue;
+			}
+			ch.tree_n = count[ci];
+			tree_instances_ += ch.tree_n;
 			for (int v = 0; v < TREE_VARIANTS; ++v) {
 				std::vector<float> &src = per[ci * TREE_VARIANTS + static_cast<size_t>(v)];
 				PackedFloat32Array buf;

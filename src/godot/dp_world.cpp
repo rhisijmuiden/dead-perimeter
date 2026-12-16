@@ -107,6 +107,12 @@ void DPWorld::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_mines"), &DPWorld::get_mines);
 	ClassDB::bind_method(D_METHOD("get_mines_version"), &DPWorld::get_mines_version);
 	ClassDB::bind_method(D_METHOD("move_aerostat", "x", "y"), &DPWorld::move_aerostat);
+	// Forest clearing
+	ClassDB::bind_method(D_METHOD("can_mark_clearing", "a", "b"), &DPWorld::can_mark_clearing);
+	ClassDB::bind_method(D_METHOD("mark_clearing", "a", "b"), &DPWorld::mark_clearing);
+	ClassDB::bind_method(D_METHOD("cancel_clearing", "a", "b"), &DPWorld::cancel_clearing);
+	ClassDB::bind_method(D_METHOD("get_clearing"), &DPWorld::get_clearing);
+	ClassDB::bind_method(D_METHOD("get_clearing_version"), &DPWorld::get_clearing_version);
 	ClassDB::bind_method(D_METHOD("get_visibility"), &DPWorld::get_visibility);
 	ClassDB::bind_method(D_METHOD("get_visibility_size"), &DPWorld::get_visibility_size);
 	// Step 3f vehicles and roads
@@ -178,6 +184,8 @@ void DPWorld::_bind_methods() {
 	// Air support (x, y in metres, like drone_report)
 	ADD_SIGNAL(MethodInfo("air_support_inbound", PropertyInfo(Variant::STRING, "kind"), PropertyInfo(Variant::FLOAT, "eta_s")));
 	ADD_SIGNAL(MethodInfo("decoy_dropped", PropertyInfo(Variant::FLOAT, "x"), PropertyInfo(Variant::FLOAT, "y")));
+	// Forest clearing: the queue ran empty after felling `cells` cells (`materials` back as wood).
+	ADD_SIGNAL(MethodInfo("clearing_done", PropertyInfo(Variant::INT, "cells"), PropertyInfo(Variant::INT, "materials")));
 	ADD_SIGNAL(MethodInfo("bomb_dropped", PropertyInfo(Variant::INT, "kills"), PropertyInfo(Variant::FLOAT, "x"), PropertyInfo(Variant::FLOAT, "y")));
 	// Step 3f
 	ADD_SIGNAL(MethodInfo("vehicle_arrived", PropertyInfo(Variant::INT, "vehicle_id")));
@@ -276,6 +284,12 @@ Dictionary DPWorld::debug_render_stats() const {
 	d["worn_usec"] = static_cast<int64_t>(stat_worn_usec_);
 	d["worn_updates"] = static_cast<int64_t>(stat_worn_updates_);
 	d["worn_rect_cells"] = look_.worn_rect_cells();
+	// Forest clearing: last per-chunk rebuild (biome map + grass + trees of the touched chunks).
+	d["forest_usec"] = static_cast<int64_t>(stat_forest_usec_);
+	d["forest_updates"] = static_cast<int64_t>(stat_forest_updates_);
+	d["forest_cells"] = stat_forest_cells_;
+	d["forest_chunks"] = look_.forest_chunks();
+	d["trees_usec"] = static_cast<int64_t>(stat_trees_usec_); // last full tree rebuild
 	d["wall_rebuilds"] = static_cast<int64_t>(stat_wall_rebuilds_);
 	d["wall_color_updates"] = static_cast<int64_t>(stat_wall_color_updates_);
 	d["pole_lamps_lit"] = static_cast<int64_t>(stat_pole_lamps_);
@@ -482,6 +496,9 @@ void DPWorld::drain_events() {
 				break;
 			case dp::GameEvent::BombBlast: // FX only (fx_event)
 				break;
+			case dp::GameEvent::ClearingDone:
+				emit_signal("clearing_done", e.a, e.b);
+				break;
 			case dp::GameEvent::VehicleArrived:
 				emit_signal("vehicle_arrived", e.a);
 				break;
@@ -593,6 +610,16 @@ Dictionary DPWorld::get_cell_info(const Vector2i &cell) const {
 	if (!s && mine != 0) {
 		d["kind"] = "mine";
 		d["armed"] = mine == 1;
+	}
+	// Forest clearing: marked for felling (and how far), or felled by the crew.
+	{
+		const int ci = game_.cell_index(c);
+		const uint8_t cl = game_.clearing_at(ci);
+		d["clearing"] = cl == 1;
+		if (cl == 1) {
+			d["clearing_progress"] = static_cast<double>(game_.clearing_progress(ci));
+		}
+		d["cleared"] = cl == 2;
 	}
 	if (s) {
 		// Step 3a: job slots; `production` (per in-game hour, windmill/generator: kW) and `stored` only
@@ -1179,6 +1206,10 @@ Dictionary DPWorld::get_state() const {
 	d["drones_flying"] = game_.drones_flying();
 	d["mines_armed"] = game_.mines_armed();
 	d["mines_spent"] = game_.mines_spent();
+	// Forest clearing: marked cells left, cells per in-game hour now, crew members felling.
+	d["clearing_queued"] = game_.clearing_queued();
+	d["clearing_rate"] = static_cast<double>(game_.clearing_rate());
+	d["clearing_working"] = game_.clearing_working();
 	d["radar_towers"] = game_.radar_towers();
 	d["roaming_walkers"] = game_.roaming_walkers();
 	const dp::AerostatState &as = game_.aerostat();
@@ -1366,6 +1397,47 @@ PackedInt32Array DPWorld::get_mines() const {
 }
 
 int DPWorld::get_mines_version() const { return static_cast<int>(game_.mines_version()); }
+
+// ---------------------------------------------------------------- forest clearing
+
+Dictionary DPWorld::can_mark_clearing(const Vector2i &a, const Vector2i &b) const {
+	dp::ClearCheck c;
+	if (started_) {
+		c = game_.can_mark_clearing(to_cell(a), to_cell(b));
+	} else {
+		c.reason = "ERR_GAME_OVER";
+	}
+	Dictionary d;
+	d["ok"] = c.ok;
+	d["reason"] = String(c.reason.c_str());
+	d["count"] = c.count;
+	d["cost"] = c.cost;
+	d["eta"] = static_cast<double>(c.eta); // game seconds with the current crew, -1 without one
+	return d;
+}
+
+int DPWorld::mark_clearing(const Vector2i &a, const Vector2i &b) { return started_ ? game_.mark_clearing(to_cell(a), to_cell(b)) : 0; }
+
+int DPWorld::cancel_clearing(const Vector2i &a, const Vector2i &b) { return started_ ? game_.cancel_clearing(to_cell(a), to_cell(b)) : 0; }
+
+PackedInt32Array DPWorld::get_clearing() const {
+	PackedInt32Array out;
+	const int n = game_.clearing_queued();
+	if (n <= 0) {
+		return out;
+	}
+	out.resize(n);
+	int32_t *w = out.ptrw();
+	int k = 0;
+	game_.for_each_clearing([&](int cell, float) {
+		if (k < n) {
+			w[k++] = static_cast<int32_t>(cell) * 4 + (game_.clearing_active(cell) ? 2 : 1);
+		}
+	});
+	return out;
+}
+
+int DPWorld::get_clearing_version() const { return static_cast<int>(game_.clearing_version()); }
 
 bool DPWorld::move_aerostat(double x, double y) { return started_ && game_.move_aerostat(static_cast<float>(x), static_cast<float>(y)); }
 

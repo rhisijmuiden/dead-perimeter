@@ -378,6 +378,17 @@ constexpr float DECOY_MIN_BASE_M = 80.0f;
 // group back to the flow field (they besiege the base again).
 constexpr float LURE_SIEGE_M = 60.0f;
 
+// ---------------------------------------------------------------- forest clearing
+// Forest clearing (docs/ARCHITECTURE.md "Forest clearing"): drag a rectangle over forest, the repair
+// crew left over after repairs and upgrades fells it cell by cell by day.
+constexpr int CLEAR_COST = 2; // materials per forest cell, paid at order (refunded on cancel)
+constexpr int CLEAR_WOOD = 1; // materials back per cleared cell (wood); net 1 per cell, no farm
+constexpr float CLEAR_S_PER_CELL = 4.0f; // game seconds (real seconds at x1) per cell per crew member
+constexpr int CLEAR_RECT_MAX = MINE_RECT_MAX; // cells per side of one mark / cancel rectangle
+constexpr int CLEAR_QUEUE_MAX = 2048; // marked cells at once (ERR_CLEAR_QUEUE_FULL past it)
+constexpr float NOISE_CLEARING = 4.0f; // per crew member felling (chainsaws), day only
+constexpr float CLEAR_FLUSH_S = 1.0f; // finished cells reach the caches (trees, flow, vehicle grid) at most this often
+
 // ---------------------------------------------------------------- step 3f vehicles and roads
 // Numbers from docs/ARCHITECTURE.md "Step 3f contract: vehicles outside the fort and roads" (first pass).
 // Player-laid roads: 0 none, 1 path (gravel), 2 road (asphalt), per map cell (Game::road_at).
@@ -732,6 +743,15 @@ struct MineCheck {
 	std::string reason;
 	std::string required;
 };
+// can_mark_clearing: forest cells (not yet marked, no mine) in the rectangle, their cost and the
+// work time in game seconds with the current crew (-1: nobody on the repair crew).
+struct ClearCheck {
+	bool ok = false;
+	int count = 0;
+	int cost = 0;
+	float eta = 0.0f;
+	std::string reason;
+};
 // A mine blast (render flash, light in the visibility grid, lure).
 struct MineBlast {
 	float x = 0.0f, y = 0.0f;
@@ -1028,7 +1048,8 @@ struct GameEvent {
 		AirSupportInbound, // air support: key = kind ("lure_drop" / "bomb_run"), f = eta (game seconds)
 		DecoyDropped, // f = x, g = y (metres)
 		BombBlast, // one bomb (FX only): f = x, g = y, a = kills
-		BombRunDone // both bombs down: a = kills, f = x, g = y (the target)
+		BombRunDone, // both bombs down: a = kills, f = x, g = y (the target)
+		ClearingDone // forest clearing queue empty: a = cells cleared, b = materials back (wood)
 	};
 	Type type = DayStarted;
 	int a = 0, b = 0;
@@ -1244,6 +1265,33 @@ public:
 	float air_support_cooldown() const { return air_cooldown_; } // seconds left after the last landing
 	float scout_eta() const; // inbound: game seconds to the drop, else 0
 	const std::vector<Lure> &lures() const { return lures_; } // decoys (decoy == true) and bomb sites
+	// Forest clearing (game_clearing.cpp): rectangle from..to, max CLEAR_RECT_MAX cells a side, any
+	// order, clipped to the map. Only forest cells without a mark or a mine count and pay CLEAR_COST.
+	ClearCheck can_mark_clearing(CellPos from, CellPos to) const;
+	int mark_clearing(CellPos from, CellPos to); // cells queued (0: refused, nothing paid)
+	int cancel_clearing(CellPos from, CellPos to); // marked cells taken off the queue, CLEAR_COST back each
+	// 0 none, 1 marked (queued or being felled), 2 cleared by the tool (stumps); per map cell.
+	uint8_t clearing_at(int cell) const {
+		return cell >= 0 && static_cast<size_t>(cell) < clearing_.size() ? clearing_[static_cast<size_t>(cell)] : 0;
+	}
+	int clearing_queued() const { return static_cast<int>(clear_queue_.size()); }
+	int clearing_working() const { return clear_working_; } // crew members felling in the last substep
+	float clearing_rate() const; // cells per in-game hour right now (0 at night or without crew)
+	bool clearing_active(int cell) const; // a crew member is on this marked cell
+	float clearing_progress(int cell) const; // 0..1 for a marked cell, else 0
+	// Queue order (cells); the first clearing_working() reachable ones are being felled.
+	template <typename F>
+	void for_each_clearing(F f) const {
+		for (const ClearJob &j : clear_queue_) {
+			f(j.cell, j.work / CLEAR_S_PER_CELL);
+		}
+	}
+	uint32_t clearing_version() const { return clearing_version_; } // marks added / removed / done
+	// Cells cleared by the tool in the order they were felled, and the number of batches pushed to
+	// trees_version (renderer: per-chunk tree / grass rebuilds and stumps instead of a full rebuild).
+	const std::vector<int> &cleared_cells() const { return cleared_cells_; }
+	size_t cleared_flushed() const { return clear_flushed_; }
+	uint32_t clear_flushes() const { return clear_flushes_; }
 	Vec2 air_entry(float x, float y) const; // nearest map-edge point to (x, y): where the scout comes in
 	// Tests: the roam slot's lure id (0 = an ordinary roaming group or free) and current target point.
 	int roam_lure(int slot) const { return slot >= 0 && slot < ROAM_SLOTS && roam_[slot].active ? roam_[slot].lure_id : 0; }
@@ -1708,6 +1756,29 @@ private:
 	void schedule_arrivals(float from_min);
 	void survivor_arrival();
 	float noise_radio() const;
+	// Forest clearing (game_clearing.cpp).
+	struct ClearJob {
+		int cell = 0;
+		float work = 0.0f; // game seconds of felling done
+	};
+	std::vector<ClearJob> clear_queue_; // order of ordering
+	std::vector<uint8_t> clearing_; // per cell, see clearing_at
+	std::vector<int> clear_targets_; // cells picked with the repair targets (crew left over)
+	size_t clear_pick_from_ = 0; // round-robin start for add_clear_targets (dead near one block must not stall the rest)
+	std::vector<int> cleared_cells_;
+	size_t clear_flushed_ = 0; // cleared_cells_ already pushed to trees_version / the flow field
+	float clear_flush_timer_ = 0.0f;
+	int clear_working_ = 0;
+	int clear_done_cells_ = 0, clear_done_wood_ = 0; // since the queue last ran empty (ClearingDone)
+	uint32_t clearing_version_ = 0, clear_flushes_ = 0;
+	void reset_clearing();
+	void pick_clear_targets(size_t slots);
+	void add_clear_targets(size_t slots);
+	void update_clearing(float dt);
+	void finish_clearing(size_t job);
+	void flush_clearing();
+	void clearing_emptied();
+	float noise_clearing() const;
 	void rating_up(const char *reason);
 	void materials_income(float dt);
 	void ammo_income(float dt);
@@ -1774,7 +1845,7 @@ private:
 	bool research_waiting_rp_ = false;
 	std::vector<int> upgrade_queue_; // wall structure indices, order of ordering
 	std::vector<CellPos> upgrade_targets_; // picked with the repair targets
-	bool crew_for_upgrades_ = false; // crew slots exist for the upgrade queue (auto repair off)
+	bool crew_for_upgrades_ = false; // crew slots exist for the upgrade / clearing queue (auto repair off)
 	bool jobs_dirty_ = true;
 	int next_survivor_id_ = 1;
 	std::vector<MoraleReason> morale_reasons_;

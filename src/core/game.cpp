@@ -284,6 +284,7 @@ void Game::new_game(uint64_t p_seed) {
 	reset_hq();
 	reset_defence();
 	reset_detect(); // step 3e (own RNG stream: nothing above or below shifts)
+	reset_clearing();
 	place_command_post();
 	find_supply_entry();
 	reset_vehicles(); // step 3f (own RNG stream); needs the terrain and the post
@@ -1775,9 +1776,10 @@ void Game::update_repair(float dt, float game_minutes) {
 	if (crew > 0 && work_speed() < 1.0f) {
 		max_cells = std::max(1, static_cast<int>(std::floor(static_cast<float>(crew) * work_speed())));
 	}
-	if (max_cells <= 0 || (!auto_repair_ && upgrade_queue_.empty())) {
+	if (max_cells <= 0 || (!auto_repair_ && upgrade_queue_.empty() && clear_queue_.empty())) {
 		repair_targets_.clear();
 		upgrade_targets_.clear();
+		clear_targets_.clear();
 		return;
 	}
 	if (!auto_repair_) {
@@ -1823,12 +1825,18 @@ void Game::update_repair(float dt, float game_minutes) {
 				upgrade_targets_.push_back(s.cell());
 			}
 		}
+		// Forest clearing with whoever is still free (by day only, game_clearing.cpp).
+		pick_clear_targets(left - upgrade_targets_.size());
 	}
 	if (repair_targets_.size() > static_cast<size_t>(max_cells)) {
 		repair_targets_.resize(static_cast<size_t>(max_cells)); // crew shrank since the scan
 	}
 	if (upgrade_targets_.size() > static_cast<size_t>(max_cells) - repair_targets_.size()) {
 		upgrade_targets_.resize(static_cast<size_t>(max_cells) - repair_targets_.size());
+	}
+	const size_t clear_left = static_cast<size_t>(max_cells) - repair_targets_.size() - upgrade_targets_.size();
+	if (clear_targets_.size() > clear_left) {
+		clear_targets_.resize(clear_left);
 	}
 	for (const CellPos &c : repair_targets_) {
 		const int32_t idx = struct_at[static_cast<size_t>(cell_index(c))];
@@ -1887,7 +1895,7 @@ void Game::update_repair(float dt, float game_minutes) {
 		s.upgrade_min = 0.0f;
 		s.upgrade_paid = 0;
 		upgrade_queue_.erase(std::remove(upgrade_queue_.begin(), upgrade_queue_.end(), idx), upgrade_queue_.end());
-		if (upgrade_queue_.empty() && crew_for_upgrades_) {
+		if (upgrade_queue_.empty() && clear_queue_.empty() && crew_for_upgrades_) {
 			jobs_dirty_ = true; // auto repair off: the crew slots go with the last order
 		}
 		flow_hp_dirty_ = true; // the flow cost follows max HP too (batched rebuild)
@@ -2029,6 +2037,11 @@ void Game::substep(float dt) {
 	}
 	update_gates(dt);
 	update_repair(dt, tick.game_minutes);
+	if (!clear_queue_.empty() || clear_flushed_ < cleared_cells_.size()) {
+		update_clearing(dt);
+	} else {
+		clear_working_ = 0;
+	}
 
 	// Turrets. Research effects are the same for every MG this substep.
 	const bool night = clock.is_night();
@@ -2134,8 +2147,9 @@ void Game::substep(float dt) {
 	noise_parts_3e(drones, mines);
 	noise_parts_3f(vehs, tank_gun);
 	const float radio = noise_radio(); // balance pass 2
+	const float clearing = noise_clearing();
 	float target = 0.0f;
-	for (const float a : { gen, mg, wind, heli, build, rifles, ciws, drones, mines, vehs, tank_gun, radio }) {
+	for (const float a : { gen, mg, wind, heli, build, rifles, ciws, drones, mines, vehs, tank_gun, radio, clearing }) {
 		if (a > 0.0f) {
 			target += a;
 		}
@@ -2204,6 +2218,10 @@ std::vector<NoiseSourceInfo> Game::noise_sources() const {
 	const float radio = noise_radio();
 	if (radio > 0.0f) {
 		out.push_back({ "radio_mast", radio });
+	}
+	const float clearing = noise_clearing();
+	if (clearing > 0.0f) {
+		out.push_back({ "clearing", clearing });
 	}
 	return out;
 }

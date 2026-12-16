@@ -220,6 +220,12 @@ public:
 	int clear_mines(const Vector2i &from, const Vector2i &to);
 	PackedInt32Array get_mines() const; // cell_index * 4 + state (1 armed, 2 spent)
 	int get_mines_version() const;
+	// Forest clearing (rectangles a..b, max CLEAR_RECT_MAX cells a side).
+	Dictionary can_mark_clearing(const Vector2i &a, const Vector2i &b) const; // {ok, reason, count, cost, eta}
+	int mark_clearing(const Vector2i &a, const Vector2i &b);
+	int cancel_clearing(const Vector2i &a, const Vector2i &b);
+	PackedInt32Array get_clearing() const; // marked cells in queue order: cell_index * 4 + (1 queued, 2 being felled)
+	int get_clearing_version() const;
 	bool move_aerostat(double x, double y);
 	// Air support (scout heli payloads): kind "lure_drop" / "bomb_run", target in metres.
 	bool air_support(const String &kind, double x, double y);
@@ -570,6 +576,18 @@ private:
 	MMBatch decoy_mast_mm_, decoy_lamp_mm_;
 	void build_air_support();
 	void update_air_support(float real_dt);
+	// Forest clearing (dp_world_render.cpp, end of file).
+	void build_clearing();
+	void update_clearing_visuals();
+	void sync_trees();
+	MMBatch clear_marks_mm_, stumps_mm_;
+	uint32_t seen_clearing_ver_ = 0xFFFFFFFFu, seen_clear_flushes_ = 0;
+	uint64_t seen_stumps_ = ~0ull;
+	size_t seen_cleared_ = 0;
+	bool seen_trees_valid_ = false;
+	uint64_t stat_forest_usec_ = 0, stat_forest_updates_ = 0; // last / count of per-chunk forest rebuilds
+	int64_t stat_forest_cells_ = 0; // cells in the last one
+	uint64_t stat_trees_usec_ = 0; // last full tree rebuild (every chunk), for comparison
 	void snap_new_tracers();
 	// Step 3e models (dp_world_render.cpp, section "step 3e models" at the end). Sensors, drone
 	// stations and radar towers are structure visuals; drones, mines, contacts, blasts and the

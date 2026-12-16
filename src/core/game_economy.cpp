@@ -190,8 +190,8 @@ void Game::assign_jobs() {
 		const Vec2 c = structures[static_cast<size_t>(i)].center();
 		return (c.x - cp.x) * (c.x - cp.x) + (c.y - cp.y) * (c.y - cp.y);
 	};
-	// With auto repair off the crew slots stay while the upgrade queue has work.
-	crew_for_upgrades_ = !auto_repair_ && !upgrade_queue_.empty();
+	// With auto repair off the crew slots stay while the upgrade or clearing queue has work.
+	crew_for_upgrades_ = !auto_repair_ && (!upgrade_queue_.empty() || !clear_queue_.empty());
 	for (JobCat c : priority_) {
 		if (c == JobCat::Repair) {
 			if (auto_repair_ || crew_for_upgrades_) {

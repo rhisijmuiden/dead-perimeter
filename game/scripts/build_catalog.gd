@@ -9,7 +9,8 @@ const CATEGORIES := [
 	["defence", "CAT_DEFENCE", "shield", ["wall", "gate", "mg_nest", "upgrade", "ciws"]],
 	["power", "CAT_POWER", "power", ["generator", "pole", "windmill", "battery"]],
 	["food", "CAT_FOOD_WATER", "food", ["field", "farmhouse", "hand_pump", "water_pump", "water_tower"]],
-	["base", "CAT_BASE", "house", ["tent", "warehouse", "research_tent", "barracks", "supply_depot", "radio_mast"]],
+	# Forest clearing: the seventh Base slot opens the clearing tools (mark / cancel), like the minefield tile.
+	["base", "CAT_BASE", "house", ["tent", "warehouse", "research_tent", "barracks", "supply_depot", "radio_mast", "clear_forest"]],
 	# Step 3e: detection. The minefield tile opens the mine tools (lay / re-arm / clear).
 	["intel", "CAT_INTEL", "radar", ["motion_sensor", "drone_station", "radar_tower", "mines"]],
 	# Step 3f: roads and the vehicle buildings. The contract puts the garage and the hangar in
@@ -58,6 +59,9 @@ const KINDS := {
 	"mines": ["TOOL_MINES", "mines", 4],
 	"mines_rearm": ["TOOL_MINES_REARM", "mines", 4],
 	"mines_clear": ["TOOL_MINES_CLEAR", "mines", 0],
+	# Not structures: the forest clearing rectangle tools (cost per forest cell; cancel refunds).
+	"clear_forest": ["TOOL_CLEAR_FOREST", "clear_forest", 2],
+	"clear_forest_cancel": ["TOOL_CLEAR_FOREST_CANCEL", "clear_forest", 0],
 	# Not build-bar kinds: click tools started from a selection or the command panel.
 	"drone_target": ["TOOL_DRONE_TARGET", "drone", 0],
 	"aerostat_move": ["TOOL_AEROSTAT_MOVE", "aerostat", 0],
@@ -124,6 +128,9 @@ const LINE_TOOLS := ["wall", "upgrade"]
 const SQUAD_TOOLS := ["man_wall", "guard"]
 ## Step 3e minefield tools: drag a rectangle (max MINE_MAX × MINE_MAX cells), in sub-tool order.
 const MINE_TOOLS := ["mines", "mines_rearm", "mines_clear"]
+## Forest clearing tools: drag a rectangle (max CLEAR_MAX × CLEAR_MAX cells), in sub-tool order.
+## Right-drag with the mark tool cancels too.
+const CLEAR_TOOLS := ["clear_forest", "clear_forest_cancel"]
 ## Step 3e click tools that pick a point on the map (not build tools; keep the selection).
 const POINT_TOOLS := ["drone_target", "aerostat_move", "air_lure", "air_bomb"]
 ## Air support click tools -> the DPWorld.air_support() kind they order.
@@ -226,6 +233,12 @@ const AEROSTAT_VISION_NIGHT_M := 60.0
 const AEROSTAT_SPEED_MS := 3.0
 const MINE_COST := 4
 const MINE_MAX := 12
+## Forest clearing (contract values; DPWorld.can_mark_clearing has the live answer): materials per
+## forest cell at order, wood back per felled cell, game seconds per cell per builder, rectangle side.
+const CLEAR_COST := 2
+const CLEAR_WOOD := 1
+const CLEAR_S_PER_CELL := 4.0
+const CLEAR_MAX := 12
 ## Power draw (kW) of the detection kinds, for tiles and selection.
 const INTEL_POWER := {"motion_sensor": 0.2, "drone_station": 2.0, "radar_tower": 4.0}
 ## Contact source -> [label key, icon].
@@ -376,6 +389,8 @@ static func category_of(kind: String) -> int:
 		return -1
 	if kind in MINE_TOOLS:
 		kind = "mines"
+	if kind in CLEAR_TOOLS:
+		kind = "clear_forest"
 	for i in CATEGORIES.size():
 		if kind in CATEGORIES[i][3]:
 			return i

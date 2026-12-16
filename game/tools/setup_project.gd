@@ -16,6 +16,8 @@ const KEYS := {
 	"build_slot_3": [KEY_3],
 	"build_slot_4": [KEY_4],
 	"build_slot_5": [KEY_5],
+	"build_slot_6": [KEY_6],
+	"build_slot_7": [KEY_7],
 	"build_category_next": [KEY_TAB],
 	"toggle_base_panel": [KEY_B],
 	"toggle_research_panel": [KEY_T],

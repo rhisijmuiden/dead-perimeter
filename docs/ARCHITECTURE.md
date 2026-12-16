@@ -2338,3 +2338,70 @@ enum so saved ids stay put) unlocks two High Command orders flown by the scout h
 
 - Bombs do not hurt vehicles (same as mines).
 - The decoy contact uses the drone glyph in the sensor overlay.
+
+## Forest clearing
+
+The player marks forest for felling; the repair crew cuts it to grass by day. Core:
+`src/core/game_clearing.cpp`; numbers in `game.h` ("forest clearing" block). Forest was already
+buildable (a structure clears its own trees), so clearing is about open ground: vehicles drive at full
+speed instead of `FOREST_SPEED`, the zombie flow cost drops from 1.5 to 1, and the view opens up.
+
+- **Order**: a rectangle of at most `CLEAR_RECT_MAX` (= `MINE_RECT_MAX`, 12) cells a side, with the same
+  rectangle rules as the minefield tool (`mine_rect`: clipped to the map, `ERR_OFF_MAP` when nothing is left).
+  Only `Terrain::Forest` cells that are not marked yet and hold no mine count; anything else in the rectangle
+  is skipped for free. `CLEAR_COST` 2 materials per counted cell, paid when ordering. The queue holds at
+  most `CLEAR_QUEUE_MAX` 2048 cells (`ERR_CLEAR_QUEUE_FULL`).
+- **Work**: survivors on the repair crew (`JobCat::Repair`, up to `REPAIR_CREW_SLOTS` 4). Repairs come
+  first, then upgrades, then clearing with whoever is left (`pick_clear_targets` at the 0.5 s repair scan,
+  topped up at once when a cell is done). With auto repair off the crew is still staffed while the clearing
+  queue has work (`crew_for_upgrades_`). One crew member fells one cell in `CLEAR_S_PER_CELL` 4 game
+  seconds (sim dt). Day only: at night the crew stops and the queue waits. Cells with a walker within
+  `REPAIR_SAFE_RADIUS` are skipped for now (same rule as repairs).
+- **Done cell**: `Terrain::Grass`, its trees removed (`Terrain::clear_trees`, binary search on the sorted
+  tree list), `CLEAR_WOOD` 1 material back (capped by storage). The terrain flips at once; the caches are
+  batched: every `CLEAR_FLUSH_S` 1 s (or when the queue empties) one flush bumps `trees_version` (vehicle
+  grid) and sets `flow_hp_dirty_` (flow field, rebuilt after its own delay). A whole 12x12 block is a
+  handful of flushes, not 144.
+- **Refunds**: `cancel_clearing` returns `CLEAR_COST` for every marked cell still waiting in the rectangle
+  (a cell being felled is cancelled too). A marked cell that stops being forest before the crew gets there
+  (built over, paved) leaves the queue with a refund.
+- **Noise**: source `"clearing"`, `NOISE_CLEARING` 4 per crew member working, by day only.
+- `new_game` resets everything (`reset_clearing`).
+
+### API (DPWorld)
+
+- `can_mark_clearing(a, b) -> {ok, reason, count, cost, eta}`. Check order: `ERR_GAME_OVER`,
+  `ERR_CLEAR_TOO_LARGE`, `ERR_OFF_MAP`, `ERR_NO_FOREST`, `ERR_CLEAR_QUEUE_FULL`, `ERR_NO_MATERIALS`.
+  `eta` in game seconds (best case: whole rounds of `crew` cells for the queue ahead plus these cells,
+  ignoring repairs and nights), -1 while nobody is on the crew.
+- `mark_clearing(a, b) -> int` cells marked (0 = refused); `cancel_clearing(a, b) -> int` cells unmarked.
+- `get_clearing() -> PackedInt32Array` (`cell * 4 + 1` queued, `+ 2` being felled) and
+  `get_clearing_version()` (changes when the queue changes; the UI caches on it).
+- `get_state()`: `clearing_queued`, `clearing_rate` (cells per in-game hour right now), `clearing_working`.
+- `get_cell_info()`: `clearing` (marked), `clearing_progress` (0..1, while marked), `cleared`.
+- Signal `clearing_done(cells, materials)` when the queue runs empty (`GameEvent::ClearingDone`).
+- `debug_render_stats()`: `forest_usec`, `forest_updates`, `forest_cells`, `forest_chunks`, `trees_usec`.
+
+### Render and UI
+
+- `dp_look.cpp`: `forest_cleared(g, cells, n)` marks the touched 32x32 chunks dirty, recomputes the splat
+  forest channel in the rectangle plus 1 cell (same [1 2 1] blur), uploads it, and rebuilds grass and tree
+  MultiMeshes of those chunks only (`rebuild_tree_chunks` with a dirty mask). `sync_trees` in
+  `dp_world_render.cpp` takes this path when every `trees_version` bump since the last frame was a clearing
+  flush; any other change still does the full `rebuild_trees`. Measured: 132 cells / 2 chunks 1.6 ms
+  headless (full tree rebuild 16 ms); llvmpipe at 1080p 2.3-3.1 ms per batch (full rebuild 38 ms).
+- Marks: an orange-taped stake per queued cell (rebuilt on `clearing_version`), stumps at the old tree
+  spots of cleared grass cells without a structure or road.
+- Build menu, Base tab, 7th tile "Clear forest" (key 7, `TILE_SLOTS` 7). Left drag marks, right drag
+  cancels, R switches between Mark and Cancel mode (seg buttons in the tool row). Preview: green/red
+  rectangle with count, cost and ETA in the tooltip. HUD: "Felling forest: N" in the build head, noise
+  source "Chainsaws", alert on `clearing_done`, base panel shows how many workers are felling.
+- i18n keys: `TOOL_CLEAR_FOREST[_CANCEL]`, `HINT_CLEAR_FOREST[_CANCEL]`, `HUD_CLEAR_LINE_*`, `TIP_CLEAR_*`,
+  `TOAST_CLEARING_*`, `ERR_NO_FOREST`, `ERR_CLEAR_QUEUE_FULL`, `ERR_NOTHING_MARKED`, `ERR_CLEAR_TOO_LARGE`,
+  `HUD_CLEARING[_TOOLTIP]`, `ALERT_CLEARING_DONE_*`, `NOISE_SRC_CLEARING`, `BASE_WORKERS_FELLING` (EN + NL).
+
+### Known limits
+
+- Repairs and upgrades still run at night; clearing does not (chainsaws in the dark draw the horde).
+- `clearing_done` fires once when the queue empties, not per flush.
+- The dev stub (`dpworld_stub.gd`) flips cells to grass but leaves its scenery trees standing.
