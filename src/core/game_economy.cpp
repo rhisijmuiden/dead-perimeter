@@ -409,6 +409,81 @@ void Game::materials_income(float dt) {
 	}
 }
 
+// ---------------------------------------------------------------- balance pass 2: survivor flow
+
+int Game::radio_masts() const {
+	int n = 0;
+	for (const Structure &s : structures) {
+		n += s.kind == Kind::RadioMast ? 1 : 0;
+	}
+	return n;
+}
+
+int Game::radio_masts_on() const {
+	int n = 0;
+	for (const Structure &s : structures) {
+		n += s.kind == Kind::RadioMast && s.powered ? 1 : 0;
+	}
+	return n;
+}
+
+float Game::noise_radio() const { return NOISE_RADIO * static_cast<float>(radio_masts_on()); }
+
+float Game::survivors_per_day() const {
+	const float n = SURVIVORS_PER_DAY + SURVIVORS_PER_RATING * static_cast<float>(command_rating_) +
+			SURVIVORS_PER_RADIO * static_cast<float>(std::min(RADIO_MAX, radio_masts_on()));
+	return std::min(SURVIVORS_PER_DAY_MAX, n);
+}
+
+void Game::schedule_arrivals(float from_min) {
+	arrival_times_.clear();
+	const int day = clock.day;
+	death_days_.erase(std::remove_if(death_days_.begin(), death_days_.end(), [&](int d) { return d < day - 3; }), death_days_.end());
+	float n = survivors_per_day() - static_cast<float>(death_days_.size());
+	const float people_n = static_cast<float>(people());
+	if (people_n > 0.0f && food < people_n * FOOD_PER_SURVIVOR_DAY) {
+		n *= 0.5f; // word gets around: the base is going hungry
+	}
+	// Only the part of the day that is left (day 1 starts at 08:00).
+	const float from = std::max(from_min, ARRIVAL_FROM_MIN);
+	const float span = ARRIVAL_TO_MIN - ARRIVAL_FROM_MIN;
+	n *= span > 0.0f ? clampf((ARRIVAL_TO_MIN - from) / span, 0.0f, 1.0f) : 0.0f;
+	n = std::max(0.0f, n);
+	arrivals_expected_ = n;
+	int count = static_cast<int>(n);
+	if (arrival_rng_.chance(n - static_cast<float>(count))) {
+		++count;
+	}
+	for (int i = 0; i < count && from < ARRIVAL_TO_MIN; ++i) {
+		arrival_times_.push_back(arrival_rng_.range(from, ARRIVAL_TO_MIN));
+	}
+}
+
+void Game::survivor_arrival() {
+	// A real free bed only (beds held for ordered soldiers count as taken): arrivals never push the
+	// base into sleeping outside or block requisitions.
+	if (free_beds() <= 0) {
+		if (turned_away_day_ != clock.day) {
+			turned_away_day_ = clock.day;
+			turned_away_ = 0;
+		}
+		++turned_away_;
+		GameEvent e;
+		e.type = GameEvent::SurvivorTurnedAway;
+		events.push_back(e);
+		return;
+	}
+	add_survivor();
+	if (arrival_rng_.chance(SPECIALIST_ARRIVAL_CHANCE)) {
+		survivors.back().skill = 1; // a trained researcher turned up
+	}
+	GameEvent e;
+	e.type = GameEvent::SurvivorArrived;
+	e.name = survivors.back().name;
+	events.push_back(e);
+	ensure_jobs();
+}
+
 void Game::rating_up(const char *reason) {
 	if (command_rating_ >= RATING_MAX) {
 		return;
@@ -604,24 +679,8 @@ void Game::economy_dawn() {
 		}
 		survivor_leaves(pick, "SURVIVOR_LEFT_MORALE");
 	}
-	// A walker survivor may turn up at the gate.
-	const int day = clock.day;
-	death_days_.erase(std::remove_if(death_days_.begin(), death_days_.end(), [&](int d) { return d < day - 3; }), death_days_.end());
-	const float n = static_cast<float>(people());
-	const float food_days = n > 0.0f ? food / (n * FOOD_PER_SURVIVOR_DAY) : food;
-	const float chance = clampf(0.25f + 0.1f * food_days - 0.15f * static_cast<float>(death_days_.size()), 0.0f, 0.9f);
-	const bool room = static_cast<int>(survivors.size()) + soldier_count() < housing() + SLEEP_OUTSIDE_MAX;
-	if (econ_rng_.chance(chance) && room) {
-		add_survivor();
-		if (econ_rng_.chance(SPECIALIST_ARRIVAL_CHANCE)) {
-			survivors.back().skill = 1; // a trained researcher turned up
-		}
-		GameEvent e;
-		e.type = GameEvent::SurvivorArrived;
-		e.name = survivors.back().name;
-		events.push_back(e);
-		ensure_jobs();
-	}
+	// Balance pass 2: today's survivor arrivals, spread over the day.
+	schedule_arrivals(ARRIVAL_FROM_MIN);
 }
 
 void Game::survivor_leaves(size_t idx, const char *reason) {

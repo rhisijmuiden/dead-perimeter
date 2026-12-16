@@ -1714,6 +1714,7 @@ void DPWorld::fx_event(const dp::GameEvent &e) {
 			break;
 		case dp::Kind::Windmill:
 		case dp::Kind::RadarTower:
+		case dp::Kind::RadioMast:
 		case dp::Kind::DroneStation:
 			boom = 0.8f;
 			fire = 0.7f;

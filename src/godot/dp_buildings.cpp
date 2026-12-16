@@ -2,6 +2,8 @@
 // olive, concrete greys, timber, galvanised steel; Sodium #F2A33A only as small markings.
 #include "dp_buildings.h"
 
+#include <cmath>
+
 namespace godot {
 namespace bld {
 
@@ -778,6 +780,51 @@ void supply_depot(MeshBuilder &mb, float W, float H, uint32_t seed) {
 		}
 	}
 	ground_ao(mb, 0.0f, 0.9f, 0.6f);
+}
+
+
+// Balance pass 2: radio mast. Concrete foot, triangular lattice mast (~11 m) with guy wires,
+// whip antennas, a pair of horn loudspeakers, a small equipment hut and a red beacon cap.
+void radio_mast(MeshBuilder &mb) {
+	abox(mb, Vector3(-0.85f, -0.2f, -0.85f), Vector3(0.85f, 0.15f, 0.85f), C_CONC);
+	const float H = 11.0f, r = 0.32f;
+	Vector3 leg[3];
+	for (int i = 0; i < 3; ++i) {
+		const float a = static_cast<float>(i) * 2.0943951f + 0.5f;
+		leg[i] = Vector3(std::cos(a) * r, 0.0f, std::sin(a) * r);
+		cyl(mb, leg[i] + Vector3(0, 0.15f, 0), leg[i] * 0.55f + Vector3(0, H, 0), 0.035f, 0.03f, 5, C_GALV, false);
+	}
+	// Zig-zag bracing between the legs every metre.
+	for (int k = 0; k < 11; ++k) {
+		const float y0 = 0.3f + static_cast<float>(k), y1 = y0 + 1.0f;
+		const float s0 = 1.0f - 0.45f * y0 / H, s1 = 1.0f - 0.45f * y1 / H;
+		for (int i = 0; i < 3; ++i) {
+			const Vector3 a = leg[i] * s0 + Vector3(0, y0, 0), b = leg[(i + 1) % 3] * s1 + Vector3(0, y1, 0);
+			cyl(mb, a, b, 0.015f, 0.015f, 4, C_GALV, false);
+		}
+	}
+	// Guy wires to three anchors.
+	for (int i = 0; i < 3; ++i) {
+		const float a = static_cast<float>(i) * 2.0943951f + 0.5f;
+		const Vector3 anchor(std::cos(a) * 2.6f, 0.05f, std::sin(a) * 2.6f);
+		abox(mb, anchor - Vector3(0.15f, 0.1f, 0.15f), anchor + Vector3(0.15f, 0.12f, 0.15f), C_CONC_LT);
+		cyl(mb, anchor + Vector3(0, 0.1f, 0), Vector3(0, H * 0.72f, 0) + leg[i] * 0.6f, 0.008f, 0.008f, 3, C_CABLE, false);
+	}
+	// Whip antennas, a dish-less panel and the beacon.
+	cyl(mb, Vector3(0, H, 0), Vector3(0, H + 2.2f, 0), 0.03f, 0.01f, 5, C_STEEL, false);
+	cyl(mb, Vector3(0.12f, H - 0.4f, 0), Vector3(0.12f, H + 1.2f, 0.0f), 0.02f, 0.008f, 4, C_STEEL, false);
+	abox(mb, Vector3(-0.08f, H - 2.4f, 0.16f), Vector3(0.08f, H - 1.2f, 0.3f), C_WHITE); // panel antenna
+	cyl(mb, Vector3(0, H + 2.2f, 0), Vector3(0, H + 2.42f, 0), 0.09f, 0.07f, 8, hx(0xC23A26)); // beacon
+	// Horn loudspeakers facing two ways, 6 m up.
+	for (const float d : { -1.0f, 1.0f }) {
+		const Vector3 base(0, 6.2f, 0);
+		cyl(mb, base + Vector3(d * 0.1f, 0, 0), base + Vector3(d * 0.7f, -0.12f, 0), 0.07f, 0.26f, 8, hx(0x8F928A));
+	}
+	// Equipment hut beside the foot, with a cable tray up the mast.
+	abox(mb, Vector3(0.55f, 0.15f, -0.95f), Vector3(1.0f, 1.25f, -0.35f), C_OLIVE);
+	abox(mb, Vector3(0.5f, 1.25f, -1.0f), Vector3(1.05f, 1.33f, -0.3f), C_OLIVE_DK);
+	cyl(mb, Vector3(0.6f, 1.1f, -0.4f), Vector3(0.05f, 3.0f, 0.0f), 0.025f, 0.025f, 4, C_CABLE, false);
+	ground_ao(mb, 0.0f, 0.8f, 0.6f);
 }
 
 } // namespace bld

@@ -336,7 +336,10 @@ TEST_CASE("vehicle requisitions: reasons ERR_NO_BAY_TYPE, ERR_NO_GATE, beds, CP,
 	Game g;
 	const CellPos cp = setup(g);
 	g.complete_research_now("heavy_armour");
-	CHECK(std::string(req(g, "patrol_4x4").reason) == "ERR_NO_BEDS"); // 6 survivors, 4 beds
+	g.set_survivor_arrivals(false);
+	g.add_survivor();
+	g.add_survivor();
+	CHECK(std::string(req(g, "patrol_4x4").reason) == "ERR_NO_BEDS"); // 8 survivors, 8 beds
 	add_beds(g, cp, 4);
 	CHECK(std::string(req(g, "patrol_4x4").reason) == "ERR_NO_CP");
 	CHECK(std::string(req(g, "mbt").reason) == "ERR_NO_BAY_TYPE");

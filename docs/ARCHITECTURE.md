@@ -2134,3 +2134,26 @@ after a wall and a few MG towers. Now:
   `get_cell_info` on a depot: `materials_per_min`.
 - The unlimited test option is unchanged (materials topped up, no income added). Tests that count
   materials exactly call `Game::set_supply_line(false)`.
+
+## Balance pass 2: steady survivor flow (playtest 2026-12-15)
+
+Playtest: arrivals were one dice roll at dawn and the start crew of 6 already filled the post's
+4 beds + 2 outside, so nobody could join until tents were built and research stalled once the MG
+towers took every hand. Now:
+
+- **Arrivals through the day**: at each dawn (and at the start, for the rest of day 1) the day's
+  arrivals are scheduled at random times between 07:00 and 19:00 (`schedule_arrivals`, own RNG
+  stream `arrival_rng_`). Count = `SURVIVORS_PER_DAY` (3) + `SURVIVORS_PER_RATING` (0.25) × command
+  rating + `SURVIVORS_PER_RADIO` (2) × powered radio masts, max 12; −1 per death in the last 3 days;
+  halved when food would not last a day. Whole part certain, fraction a chance. Day 1 gets the share
+  of the day that is left.
+- **No bed, no entry**: an arrival with no free bed (`free_beds()`, so beds held for ordered soldiers
+  count as taken; nobody is let in to sleep outside) is turned away:
+  event `SurvivorTurnedAway` -> signal `survivor_turned_away()`, counted in `turned_away_today()`.
+- **Radio mast** (`radio_mast`, 1×1, 80 materials, 120 HP, 1 kW, max `RADIO_MAX` = 2): while powered
+  +2 arrivals a day and noise source `radio_mast` (+6).
+- Housing: command post 4 -> 8 beds, HQ bunker 8 -> 12.
+- `get_state()`: `survivors_per_day`, `survivors_base_per_day`, `survivors_rating_per_day`,
+  `survivors_radio_per_day`, `arrivals_left_today`, `survivors_expected_today`, `turned_away_today`, `radio_masts`.
+  `get_cell_info` on a mast: `on_air`.
+- Tests that count survivors exactly call `Game::set_survivor_arrivals(false)`.

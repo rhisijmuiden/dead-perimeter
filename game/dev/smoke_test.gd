@@ -245,7 +245,7 @@ func _economy(w: Node3D) -> void:
 	st = w.get_state()
 	print("economy built: materials=%d survivors=%d housing=%d idle=%d prio=%s" % [st["materials"], st["survivors"],
 		st["survivors_max_housing"], st["idle"], st["job_priority"]])
-	_check(st["survivors_max_housing"] == 4 + 8, "housing: command post 4 + 2 tents (%s)" % st["survivors_max_housing"])
+	_check(st["survivors_max_housing"] == 8 + 8, "housing: command post 8 + 2 tents (%s)" % st["survivors_max_housing"])
 	_check(st["food_cap"] == 300.0 and st["materials_cap"] == 1900, "warehouse raises caps")
 	# Balance pass 1: steady materials income, a supply depot adds to it.
 	_check(float(st.get("materials_per_min", 0.0)) == 60.0, "supply line 60/min (%s)" % st.get("materials_per_min"))
@@ -454,16 +454,16 @@ func _hq(w: Node3D) -> void:
 	print("hq: %s supply %s helipads %d housing %s noise %s" % [st["hq"], st["supply"], st["helipads"], st["housing"], st["noise_sources"]])
 	_check(hs.has("inbound"), "supply_inbound at 09:30")
 	_check(st["hq"]["stage"] == 2 and hs.has("hq_completed"), "hq bunker completed %s" % st["hq"])
-	_check(st["helipads"] == 1 and st["survivors_max_housing"] == 8 and st["housing"]["post"] == 8, "bunker houses 8, helipad")
+	_check(st["helipads"] == 1 and st["survivors_max_housing"] == 12 and st["housing"]["post"] == 12, "bunker houses 12, helipad")
 	var bunker: Dictionary = w.get_cell_info(anchor)
-	_check(bunker["max_hp"] == 4000.0 and bunker["jobs"] == 4 and bunker["housing"] == 8, "bunker cell info %s" % bunker)
+	_check(bunker["max_hp"] == 4000.0 and bunker["jobs"] == 4 and bunker["housing"] == 12, "bunker cell info %s" % bunker)
 	_check(w.get_command_post_cell() == anchor, "command post cell = bunker anchor")
 	_check(str(st["supply"]["landing"]) != "", "supply landing")
 	# Barracks.
 	w.debug_complete_research("barracks")
 	var bk := _find_free(w, "barracks", 0, anchor, 5)
 	_check(bk.x >= 0 and w.place("barracks", bk, 0), "place barracks at %s" % bk)
-	_check(w.get_state()["survivors_max_housing"] == 16 and w.get_cell_info(bk)["housing"] == 8, "barracks houses 8")
+	_check(w.get_state()["survivors_max_housing"] == 20 and w.get_cell_info(bk)["housing"] == 8, "barracks houses 8")
 	# Whole-wall upgrade: a ring with a gate, upgraded in one order, 10 % cheaper than per section.
 	w.debug_complete_research("wall_t3")
 	w.debug_add_materials(5000)

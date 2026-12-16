@@ -49,12 +49,12 @@ const COSTS := {"wall": 5, "gate": 20, "mg_nest": 80, "generator": 60, "pole": 4
 	"field": 15, "farmhouse": 60, "hand_pump": 20, "water_pump": 50, "warehouse": 80,
 	"water_tower": 60, "tent": 25, "windmill": 70, "battery": 60, "research_tent": 40, "barracks": 120, "ciws": 250,
 	"motion_sensor": 15, "drone_station": 80, "radar_tower": 120,
-	"garage": 120, "heavy_hangar": 260, "vehicle_gate": 60, "supply_depot": 100}  # step 3f, balance pass 1
+	"garage": 120, "heavy_hangar": 260, "vehicle_gate": 60, "supply_depot": 100, "radio_mast": 80}  # step 3f, balance pass 1
 const MAX_HP := {"wall": 100.0, "gate": 150.0, "mg_nest": 200.0, "generator": 120.0, "pole": 40.0, "command_post": 1500.0,
 	"field": 60.0, "farmhouse": 200.0, "hand_pump": 80.0, "water_pump": 120.0, "warehouse": 300.0,
 	"water_tower": 200.0, "tent": 80.0, "windmill": 120.0, "battery": 100.0, "research_tent": 100.0, "barracks": 400.0, "ciws": 400.0,
 	"motion_sensor": 40.0, "drone_station": 150.0, "radar_tower": 200.0,
-	"garage": 300.0, "heavy_hangar": 600.0, "vehicle_gate": 450.0, "supply_depot": 250.0}  # step 3f, balance pass 1
+	"garage": 300.0, "heavy_hangar": 600.0, "vehicle_gate": 450.0, "supply_depot": 250.0, "radio_mast": 120.0}  # step 3f, balance pass 1
 ## Step 3a footprints (unrotated w x h). Rotation quarter = rotation / 2; odd quarters swap w and h.
 ## The anchor cell passed to place/can_place is the top-left of the rotated footprint.
 const SIZES := {"field": Vector2i(3, 3), "farmhouse": Vector2i(2, 2), "warehouse": Vector2i(3, 2),
@@ -402,7 +402,7 @@ func _cp_info(out: Dictionary) -> Dictionary:
 		var rel := (out.get("cell", Vector2i.ZERO) as Vector2i) - _cp
 		out.construction_site = not (rel.x in [0, 1] and rel.y in [0, 1])
 		out.progress = _hq_progress
-	out.housing = 8 if _hq_stage == 2 else 4
+	out.housing = 12 if _hq_stage == 2 else 8
 	out.max_hp = 4000.0 if _hq_stage == 2 else (1900.0 if _hq_stage == 1 else 1500.0)
 	out.hp = out.max_hp * 0.94
 	out.buildable = false
@@ -763,7 +763,7 @@ func get_state() -> Dictionary:
 		"helipads": 1 if _hq_stage == 2 else 0,
 		"supply": _supply_state(),
 		"bodies": mini(600, _killed),
-		"housing": {"post": 8 if _hq_stage == 2 else 4, "tents": 4 * _cells_of("tent").size(),
+		"housing": {"post": 12 if _hq_stage == 2 else 8, "tents": 4 * _cells_of("tent").size(),
 				"barracks": 8 * _cells_of("barracks").size()},
 		# Step 3d.
 		"soldiers": _soldier_count(),
@@ -1309,9 +1309,9 @@ func get_footprint(kind: String, rotation: int) -> Vector2i:
 	return sz
 
 
-## The command post sleeps 4, each tent 4 more (contract changes 3a).
+## The command post sleeps 8 (bunker 12), each tent 4 more (balance pass 2).
 func _housing() -> int:
-	return (8 if _hq_stage == 2 else 4) + 4 * _cells_of("tent").size() + 8 * _cells_of("barracks").size()
+	return (12 if _hq_stage == 2 else 8) + 4 * _cells_of("tent").size() + 8 * _cells_of("barracks").size()
 
 
 func set_job_priority(order: PackedStringArray) -> void:
