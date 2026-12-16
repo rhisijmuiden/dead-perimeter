@@ -160,7 +160,9 @@ TEST_CASE("balance: the night horde comes in groups from several sides over ~60-
 
 TEST_CASE("balance: two MG nests do not wipe out the night-2 horde in seconds") {
 	Game g;
-	g.new_game(1234);
+	// Balance pass 3: the 384 map moved seed 1234's base next to a river bend where the horde comes
+	// in single file and never reaches the wall; seed 42 is an open approach (as 1234 was on 256).
+	g.new_game(42);
 	smoke_base(g);
 	for (Structure &s : g.structures) {
 		if (s.kind == Kind::CommandPost) {

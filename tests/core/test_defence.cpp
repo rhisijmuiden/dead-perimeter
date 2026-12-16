@@ -822,7 +822,7 @@ TEST_CASE("defence: hostile input") {
 	g.complete_research_now("ciws");
 	g.complete_research_now("sniper_training");
 	const int id = g.debug_spawn_squad(SquadKind::Rifle, (cp.x + 0.5f) * CELL, (cp.y + 5.5f) * CELL);
-	const CellPos bad[] = { { INT_MIN, INT_MIN }, { INT_MAX, INT_MAX }, { -1, 0 }, { 0, -1 }, { 256, 256 }, { INT_MIN, 5 } };
+	const CellPos bad[] = { { INT_MIN, INT_MIN }, { INT_MAX, INT_MAX }, { -1, 0 }, { 0, -1 }, { MAP_W, MAP_H }, { INT_MIN, 5 } };
 	for (const CellPos &a : bad) {
 		for (const CellPos &b : bad) {
 			CHECK_FALSE(g.order_squad(id, "man_wall", a, b));

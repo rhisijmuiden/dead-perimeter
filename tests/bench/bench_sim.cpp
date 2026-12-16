@@ -1,7 +1,7 @@
 // Core simulation benchmark (not a unit test). Build + run:
 //   scons core_bench && ./build/tests/core_bench [seconds]
 // Scenarios:
-//   - flow-field rebuild on the 256x256 map with a walled base;
+//   - flow-field rebuild on the full map with a walled base;
 //   - sim step time with 500 / 2,000 / 5,000 zombies attacking a walled base with 6 MG nests.
 //     The horde is topped up every step so the count stays at N while the MGs kill, and the
 //     base is "repaired" (structure HP back to max once it drops below 30 %) so the siege lasts
@@ -117,7 +117,7 @@ void bench_flow() {
 	for (int i = 0; i < reps; ++i) {
 		g.rebuild_flow();
 	}
-	std::printf("flow rebuild 256x256        : %8.3f ms (avg of %d)\n", ms_since(t0) / reps, reps);
+	std::printf("flow rebuild %dx%d        : %8.3f ms (avg of %d)\n", MAP_W, MAP_H, ms_since(t0) / reps, reps);
 }
 
 void bench_power(int count) {
