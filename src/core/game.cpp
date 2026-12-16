@@ -1541,9 +1541,14 @@ void Game::update_horde(float dt) {
 	}
 	// Step 3e: a mine blast draws walkers for a few seconds.
 	for (const MineBlast &b : blasts_) {
-		if (b.t < MINE_LURE_S) {
+		if (b.t < MINE_LURE_S && !b.bomb) {
 			attractors_.push_back(Vec2{ b.x, b.y });
 		}
+	}
+	// Air support: decoys and bomb sites last (loud_near skips them: they pull, they never release).
+	lure_attr_from_ = attractors_.size();
+	for (const Lure &l : lures_) {
+		attractors_.push_back(Vec2{ l.x, l.y });
 	}
 	build_attractor_grid();
 
@@ -1564,7 +1569,9 @@ void Game::update_horde(float dt) {
 		if (any_roam_ && horde.roam[i]) {
 			const int g = horde.roam[i] - 1;
 			RoamGroup &rg = roam_[g];
-			if (!rg.active || rg.wp >= rg.waypoints.size() || attractor_near(px, py)) {
+			// Air support: a lure group jogs to its decoy / bomb site and stands around it (loud_near
+			// ignores the lure points, so the decoy pulls them in instead of releasing them).
+			if (!rg.active || rg.wp >= rg.waypoints.size() || loud_near(px, py)) {
 				horde.roam[i] = 0;
 			} else {
 				rg.sx += px;
@@ -1573,12 +1580,12 @@ void Game::update_horde(float dt) {
 				// Own point around the waypoint (from the look seed), so the group does not pile up.
 				const uint32_t lk = horde.look[i] * 2654435761u;
 				const float ang = static_cast<float>(lk & 0xFFFFu) / 65536.0f * 2.0f * PI;
-				const float rad = static_cast<float>((lk >> 16) & 0xFFFFu) / 65536.0f * ROAM_SPREAD_M;
+				const float rad = static_cast<float>((lk >> 16) & 0xFFFFu) / 65536.0f * (rg.lure_id ? DECOY_SPREAD_M : ROAM_SPREAD_M);
 				const Vec2 &w0 = rg.waypoints[rg.wp];
 				const float rx = w0.x + std::cos(ang) * rad - px, ry = w0.y + std::sin(ang) * rad - py;
 				const float rd = std::sqrt(rx * rx + ry * ry);
 				if (rd > 0.3f) {
-					const float st = std::min(ROAM_SPEED * horde.speed_mul[i] * dt, rd);
+					const float st = std::min((rg.lure_id ? ZOMBIE_JOG : ROAM_SPEED) * horde.speed_mul[i] * dt, rd);
 					float nx = clampf(px + rx / rd * st, 0.01f, max_x), ny = clampf(py + ry / rd * st, 0.01f, max_y);
 					if (!can_step(cur, cell_of(nx, ny))) {
 						if (can_step(cur, cell_of(nx, py))) {

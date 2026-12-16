@@ -342,6 +342,8 @@ func _on_primary_pressed() -> void:
 			_send_drone()
 		"aerostat_move":
 			_move_aerostat()
+		"air_lure", "air_bomb":
+			_call_air()
 		"guard":
 			_order_guard()
 		"hq_bunker":
@@ -731,6 +733,10 @@ func _draw_preview() -> void:
 			var ap := aerostat_preview(_hover)
 			_draw_aerostat_target(ap)
 			info.merge(ap)
+		"air_lure", "air_bomb":
+			var arp := air_preview(tool, _hover)
+			_draw_air_target(arp)
+			info.merge(arp)
 		"hq_bunker":
 			var at := hq_anchor_for(_hover)
 			var r: Dictionary = world.call("preview_hq", at)
@@ -1533,6 +1539,88 @@ func _move_aerostat() -> void:
 		set_tool("")
 	else:
 		action_result.emit({"ok": false, "key": "ERR_AEROSTAT_REFUSED"})
+
+
+# Air support ------------------------------------------------------------------------------
+
+## Starts (or stops) the click tool for an air support kind ("lure_drop" / "bomb_run").
+func start_air_tool(kind: String) -> void:
+	var t: String = Catalog.AIR_SUPPORT[kind][0]
+	set_tool("" if tool == t else t)
+
+
+## Nearest map-edge point to (x, z): where the scout helicopter comes in (mirrors Game::air_entry).
+func air_entry(p: Vector3) -> Vector3:
+	var size: Vector2i = world.call("get_map_size") if world and world.has_method("get_map_size") else Vector2i(384, 384)
+	var mw := float(size.x) * 2.0
+	var mh := float(size.y) * 2.0
+	var d := [p.x, mw - p.x, p.z, mh - p.z]
+	var m: float = d.min()
+	if m == d[0]:
+		return Vector3(0.0, p.y, p.z)
+	if m == d[1]:
+		return Vector3(mw, p.y, p.z)
+	if m == d[2]:
+		return Vector3(p.x, p.y, 0.0)
+	return Vector3(p.x, p.y, mh)
+
+
+## The order a click at `cell` would give, from DPWorld.can_air_support(): ok / reason / cost / eta,
+## plus what the preview draws (entry point, drop point, command post centre).
+func air_preview(t: String, cell: Vector2i) -> Dictionary:
+	var kind: String = Catalog.AIR_TOOLS.get(t, "lure_drop")
+	var p := _hover_point()
+	var r: Dictionary = {}
+	if cell.x < 0:
+		r = {"ok": false, "reason": "ERR_OFF_MAP"}
+	elif world.has_method("can_air_support"):
+		r = world.call("can_air_support", kind, p.x, p.z)
+	else:
+		r = {"ok": false, "reason": "ERR_AIR_REFUSED"}
+	var cp: Vector3 = (world.call("cell_to_world", world.call("get_command_post_cell")) as Vector3) + Vector3(1, 0, 1)
+	var from := air_entry(p)
+	var dist := Vector2(p.x - from.x, p.z - from.z).length()
+	return {"valid": bool(r.get("ok", false)), "reason": str(r.get("reason", "")), "requires": str(r.get("requires", "")),
+		"cost": int(r.get("cost", Catalog.AIR_SUPPORT[kind][3])), "count": 1, "kind": kind, "distance": dist,
+		"eta": float(r.get("eta", dist / Catalog.SCOUT_SPEED_MS)), "from": from, "point": p, "base": cp}
+
+
+## Dashed flight line from the map edge; decoy: the 160 m pull ring; bomb: both kill rings and the
+## no-bomb ring around the command post (red while the point is inside it).
+func _draw_air_target(ap: Dictionary) -> void:
+	if _hover.x < 0:
+		return
+	var valid: bool = ap.valid
+	var p: Vector3 = ap.point
+	_dashed(ap.from, p, _tint(valid, 0.9), 3.0)
+	if ap.kind == "lure_drop":
+		_disc(p, Catalog.DECOY_PULL_M, _tint(valid, 0.05))
+		_band_ring(p, Catalog.DECOY_PULL_M, _tint(valid, 0.95), 0.8, 128)
+		_ring(p, 1.5, _tint(valid, 1.0), 16)
+		return
+	var too_close := str(ap.reason) == "ERR_TOO_CLOSE_TO_BASE"
+	_band_ring(ap.base, Catalog.BOMB_MIN_BASE_M, Color(T.DANGER, 0.95 if too_close else 0.45), 0.5, 96)
+	if too_close:
+		_disc(ap.base, Catalog.BOMB_MIN_BASE_M, Color(T.DANGER, 0.08))
+	var dir := Vector3(p.x - ap.from.x, 0.0, p.z - ap.from.z).normalized()
+	for k in [-0.5, 0.5]:
+		var b: Vector3 = p + dir * Catalog.BOMB_SPACING_M * k
+		_disc(b, Catalog.BOMB_KILL_M, _tint(valid, 0.1))
+		_band_ring(b, Catalog.BOMB_KILL_M, _tint(valid, 0.95), 0.35)
+	_band_ring(p, Catalog.BOMB_HURT_M + Catalog.BOMB_SPACING_M * 0.5, _tint(valid, 0.4), 0.25)
+
+
+func _call_air() -> void:
+	var ap := air_preview(tool, _hover)
+	if not bool(ap.valid):
+		action_result.emit({"ok": false, "key": str(ap.reason), "requires": str(ap.requires)})
+		return
+	var p: Vector3 = ap.point
+	if world.call("air_support", ap.kind, p.x, p.z):
+		action_result.emit({"ok": true, "key": "TOAST_AIR_ORDERED", "eta": float(ap.eta), "cost": int(ap.cost)})
+		set_tool("")
+	else:
+		action_result.emit({"ok": false, "key": "ERR_AIR_REFUSED"})
 
 
 ## Selected drone station: the drone (ring + its 35 m view while flying) and a dashed line to

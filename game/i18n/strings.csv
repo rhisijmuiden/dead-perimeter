@@ -1092,3 +1092,34 @@ NOISE_SRC_RADIO_MAST,Radio mast,Radiomast
 TIP_SURVIVOR_FLOW,"About {day} arrive a day, by day (base {base}, command rating +{rating}, radio +{radio}). {left} more expected today. Turned away today for lack of beds: {away}.","Er komen er ongeveer {day} per dag, overdag (basis {base}, commandowaardering +{rating}, radio +{radio}). Vandaag nog {left} verwacht. Vandaag weggestuurd wegens geen bed: {away}."
 ALERT_TURNED_AWAY_TITLE,Survivor turned away,Overlevende weggestuurd
 ALERT_TURNED_AWAY_BODY,"No bed left, so they walked on ({n} today). Build a tent or barracks.","Geen bed meer vrij, dus liep diegene door ({n} vandaag). Bouw een tent of barak."
+RESEARCH_HELI_PAYLOAD,Scout heli payloads,Lading voor de verkenningsheli
+RESEARCH_HELI_PAYLOAD_DESC,Air support from High Command: the scout helicopter drops a siren decoy that lures the dead away (30 CP) or two bombs (50 CP).,Luchtsteun van het opperbevel: de verkenningshelikopter dropt een sirene als lokaas die de doden weglokt (30 CP) of twee bommen (50 CP).
+CMD_AIR_SUPPORT,Air support,Luchtsteun
+CMD_AIR_LURE,Decoy drop ({cost} CP),Lokaas droppen ({cost} CP)
+CMD_AIR_BOMB,Bomb run ({cost} CP),Bombardement ({cost} CP)
+CMD_AIR_LURE_TIP,"Pick a spot on the map. The scout helicopter drops a siren there: for {min} minutes every walker within {r} m heads for it, away from the base.","Kies een plek op de kaart. De verkenningsheli dropt daar een sirene: {min} minuten lang gaat elke loper binnen {r} m erheen, weg van de basis."
+CMD_AIR_BOMB_TIP,"Pick a spot at least {base} m from the base. Two bombs, everything within {k} m dies. Your own structures are not spared.","Kies een plek minstens {base} m van de basis. Twee bommen, alles binnen {k} m sterft. Je eigen bouwwerken worden niet gespaard."
+CMD_AIR_READY,Ready,Gereed
+CMD_AIR_INBOUND,Scout inbound: {s} s,Verkenner onderweg: {s} s
+CMD_AIR_OUTBOUND,Scout returning,Verkenner keert terug
+CMD_AIR_COOLDOWN,Ready in {s} s,Gereed over {s} s
+CMD_AIR_DECOY,Decoy wailing: {s} s left · {n} walkers drawn,Lokaas loeit nog {s} s · {n} lopers gelokt
+TOOL_AIR_LURE,Decoy drop,Lokaas droppen
+TOOL_AIR_BOMB,Bomb run,Bombardement
+HINT_AIR_LURE,Click the map: the scout helicopter drops a siren decoy there. Walkers within 160 m gather around it for 3 minutes. Right-click or Esc cancels.,Klik op de kaart: de verkenningsheli dropt daar een sirene als lokaas. Lopers binnen 160 m verzamelen zich er 3 minuten omheen. Rechtsklik of Esc annuleert.
+HINT_AIR_BOMB,"Click the map, at least 60 m from the base: two bombs, everything within 10 m dies. Right-click or Esc cancels.","Klik op de kaart, minstens 60 m van de basis: twee bommen, alles binnen 10 m sterft. Rechtsklik of Esc annuleert."
+TIP_AIR,Drop in {s} s · {cost} CP,Drop over {s} s · {cost} CP
+TOAST_AIR_ORDERED,Scout helicopter on its way: {s} s,Verkenningsheli onderweg: {s} s
+ERR_FLIGHT_BUSY,The scout helicopter is not ready yet,De verkenningsheli is nog niet gereed
+ERR_TOO_CLOSE_TO_BASE,Too close to the base: bombs need 60 m,Te dicht bij de basis: bommen minstens 60 m ervandaan
+ERR_AIR_REFUSED,The scout helicopter cannot go there,De verkenningsheli kan daar niet heen
+DEATH_BOMB,Killed by one of our own bombs.,Omgekomen door een van onze eigen bommen.
+ALERT_AIR_INBOUND_TITLE,Scout helicopter inbound,Verkenningsheli onderweg
+ALERT_AIR_INBOUND_BODY_LURE,Drops the decoy in {s} s.,Dropt het lokaas over {s} s.
+ALERT_AIR_INBOUND_BODY_BOMB,Drops two bombs in {s} s.,Dropt twee bommen over {s} s.
+ALERT_DECOY_TITLE,Decoy wailing,Lokaas loeit
+ALERT_DECOY_BODY,{m} m {from} of the base. The dead within {r} m head for it for {min} minutes.,{m} m {from} van de basis. De doden binnen {r} m gaan er {min} minuten op af.
+ALERT_BOMB_TITLE,Bomb run: {n} killed,Bombardement: {n} gedood
+ALERT_BOMB_TITLE_NONE,Bomb run: nothing hit,Bombardement: niets geraakt
+ALERT_BOMB_BODY,{m} m {from} of the base. The blast holds the rest out there for a minute.,{m} m {from} van de basis. De klap houdt de rest daar een minuut vast.
+CONTACT_SRC_DECOY,Decoy,Lokaas

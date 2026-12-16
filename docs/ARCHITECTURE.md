@@ -2197,3 +2197,61 @@ Playtest: "you almost always fail on night 5, the ammo is gone". The only income
 - Same sim after the change: the stock stays at 4,000+ through night 10 on 3 seeds (lowest 2,530 on a
   noise-74 night).
 - Tests that count ammo exactly call `set_supply_line(false)`.
+
+## Air support: decoy drop and bomb run (scout heli payloads)
+
+Research `heli_payload` (intel, after `drones`, 45 RP / 4 h; `Research::HeliPayload`, appended to the
+enum so saved ids stay put) unlocks two High Command orders flown by the scout helicopter. Core:
+`src/core/game_air.cpp`; numbers in `game.h` (`AIR_*`, `SCOUT_*`, `DECOY_*`, `LURE_SCAN_S`, `BOMB_*`).
+
+- **Flight**: one at a time (`ScoutFlight : SupplyFlight`). Straight in from the nearest map edge
+  (`air_entry`) at `SCOUT_SPEED` 45 m/s and `SUPPLY_CRUISE_ALT`, `SCOUT_OVER_S` 2 s over the target, the
+  same way back. When it has gone: `AIR_COOLDOWN_S` 60 s cooldown. The scout is neither an attractor nor
+  base noise (as an attractor it would release roaming groups under its flight path).
+- **`lure_drop`, 30 CP**: drops a decoy (`Lure`, `DECOY_S` 180 s). Every `LURE_SCAN_S` 2 s the walkers
+  within `DECOY_PULL_M` 160 m that no other lure holds join one roam group for that lure (`RoamGroup::lure_id`;
+  a free slot, else the oldest non-lure group is released). The group jogs (`ZOMBIE_JOG`) to the decoy and
+  mills about within `DECOY_SPREAD_M` 12 m. When the decoy runs out, `end_lure` gives the group a fresh
+  roam lap (`roam_route`, waypoints > 50 m from the base). The decoy point is pushed as an attractor
+  (noise at its own spot, jog speed nearby) but **not** as base noise. The roam release rule uses
+  `loud_near()`, which skips lure attractors, so the decoy pulls walkers instead of turning them into
+  base attackers. Dusk detection skips lure groups. A decoy with members is a contact (`source: "decoy"`).
+- **`bomb_run`, 50 CP**: refused within `BOMB_MIN_BASE_M` 60 m of the base (`cp_center`). Two blasts
+  `BOMB_SPACING_M` 6 m apart along the flight line, `BOMB_GAP_S` 1 s apart. Each one: kill radius
+  `BOMB_KILL_R` 10 m, damage out to `BOMB_HURT_R` 18 m (`BOMB_HURT_DMG` 90, linear falloff), structures
+  within `BOMB_STRUCT_R` 8 m take `BOMB_STRUCT_DMG` 150. Soldiers and survivors are hit too (`DEATH_BOMB`).
+  Kills count towards the rating. Shared code with mines: `blast_damage(...)` (detonate calls it with the
+  mine values). Render: a `MineBlast` with `bomb = true` (dust and light; left out of the 5 s mine
+  attractor) plus a `BombBlast` event for the FX explosion. Afterwards a bomb lure (`BOMB_LURE_S` 60 s,
+  `BOMB_PULL_M` 40 m) holds the survivors of the blast at the spot.
+
+### API (DPWorld)
+
+- `can_air_support(kind, x, y) -> {ok, reason, cost, eta}` and `air_support(kind, x, y)` (same dict).
+  Kinds `lure_drop` / `bomb_run`. Check order: `ERR_GAME_OVER`, `ERR_UNKNOWN_ORDER`, `ERR_NOT_RESEARCHED`
+  (+ `requires: "heli_payload"`), `ERR_OFF_MAP` (outside the map or not finite), `ERR_TOO_CLOSE_TO_BASE`
+  (bomb), `ERR_FLIGHT_BUSY` (flying or cooldown), `ERR_NO_CP`. `eta` (s to the drop) is filled whenever the
+  point is on the map. `can_air_support(kind, -1, -1)` with `ERR_NOT_RESEARCHED` is the UI's lock probe.
+- `get_state()`: `scout_flight {phase: idle|inbound|over_target|outbound, kind, x, y, alt, yaw, target,
+  eta_s, pos}`, `decoys [{x, y, t_left, members, pos}]`, `air_support_cooldown`.
+- Signals: `air_support_inbound(kind, eta_s)`, `decoy_dropped(x, y)`, `bomb_dropped(kills, x, y)`
+  (x, y added to the planned signatures so the alerts can offer "Show").
+
+### Render and UI
+
+- `dp_world_render.cpp`: `scout_vis_` through the shared `make_heli`/`update_heli` (no rotor wash slot);
+  decoy: a mast MultiMesh (drum, tripod, mast, horn) plus an orange unshaded lamp that flashes per decoy.
+- Command panel: section "Air support" with two buttons, a status line (ready / inbound / returning /
+  cooldown), the reason when locked (research link) and a decoy line. Click tool in `build_controller.gd`
+  (`air_lure`, `air_bomb` in `POINT_TOOLS`): dashed line from the map edge, 160 m pull ring for the decoy;
+  for bombs the 60 m no-go ring round the base (red when too close), two kill rings and a faint damage
+  ring; tooltip with ETA and cost; right click / Esc cancels. HUD alerts for inbound, decoy and bomb run.
+- i18n keys: `CMD_AIR_*`, `TOOL_AIR_*`, `HINT_AIR_*`, `TIP_AIR`, `TOAST_AIR_ORDERED`, `ERR_AIR_REFUSED`,
+  `ERR_FLIGHT_BUSY`, `ERR_TOO_CLOSE_TO_BASE`, `DEATH_BOMB`, `ALERT_AIR_*`, `ALERT_DECOY_*`,
+  `ALERT_BOMB_*`, `CONTACT_SRC_DECOY`, `RESEARCH_HELI_PAYLOAD[_DESC]` (EN + NL).
+
+### Known limits
+
+- Decoys have no minimum distance: a decoy at the wall makes walkers gather there without attacking.
+- Bombs do not hurt vehicles (same as mines).
+- The decoy contact uses the drone glyph in the sensor overlay.
