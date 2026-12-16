@@ -2150,7 +2150,7 @@ void DPLook::set_quality(int q, const dp::Game *g, Environment *env, Directional
 		// The fog box veils the sky too: low rays cross it for hundreds of metres, so the horizon gets
 		// the same moonlit haze as the tree line in front of it (sky_affect 0 left a black band with
 		// the trees cut out against it); higher up the box is thin and the stars show.
-		env->set_volumetric_fog_sky_affect(q >= 3 ? 1.0f : 0.6f); // full veil only on Ultra (GPU cost)
+		env->set_volumetric_fog_sky_affect(1.0f); // 0.6 brought back a dark step above the tree line at low angles
 		env->set_volumetric_fog_temporal_reprojection_enabled(true);
 		vol_fog_on_ = -1; // update_lighting re-decides
 		if (rs) {
