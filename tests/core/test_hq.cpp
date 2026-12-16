@@ -466,7 +466,12 @@ TEST_CASE("supply: 10:00 delivery, inbound signal at 09:30, amounts, noise windo
 	for (int i = 0; i < 30 * 720 && !(g.clock.day == 2 && g.clock.minutes > 11.5f * 60.0f); ++i) {
 		g.step(1.0f / 30.0f);
 		g.horde.clear();
-		delivered += count(g.events, GameEvent::SupplyDelivered);
+		for (const GameEvent &e : g.events) {
+			if (e.type == GameEvent::SupplyDelivered) {
+				++delivered;
+				CHECK(e.a == SUPPLY_AMMO + SUPPLY_AMMO_PER_DAY); // balance pass 4: day 2 brings more
+			}
+		}
 		g.events.clear();
 	}
 	CHECK(delivered == 1);

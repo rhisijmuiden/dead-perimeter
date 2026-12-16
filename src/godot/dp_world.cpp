@@ -126,6 +126,7 @@ void DPWorld::_bind_methods() {
 	// Dev helpers: only in debug builds (editor, template_debug, smoke test); a release export has no
 	// way to fast-forward the sim or spawn zombies from script.
 	ClassDB::bind_method(D_METHOD("debug_advance", "seconds"), &DPWorld::debug_advance);
+	ClassDB::bind_method(D_METHOD("debug_set_supply_line", "on"), &DPWorld::debug_set_supply_line);
 	ClassDB::bind_method(D_METHOD("debug_spawn_zombies", "count", "min_radius", "max_radius"), &DPWorld::debug_spawn_zombies);
 	ClassDB::bind_method(D_METHOD("debug_render_stats"), &DPWorld::debug_render_stats);
 	ClassDB::bind_method(D_METHOD("debug_complete_research", "id"), &DPWorld::debug_complete_research);
@@ -197,6 +198,10 @@ void DPWorld::_process(double delta) {
 	drain_events();
 	stat_drain_usec_ = Time::get_singleton()->get_ticks_usec() - td;
 	sync_visuals(time_scale_ > 0.0 ? real_dt : 0.0f);
+}
+
+void DPWorld::debug_set_supply_line(bool on) {
+	game_.set_supply_line(on);
 }
 
 void DPWorld::debug_advance(double seconds) {

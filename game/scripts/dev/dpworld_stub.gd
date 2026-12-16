@@ -1968,7 +1968,7 @@ func debug_supply_now() -> void:
 func _deliver_supply() -> void:
 	var fcap := 100.0 + 200.0 * _cells_of("warehouse").size()
 	var food := minf(_survivors.size() * 1.5, maxf(0.0, fcap - _food))
-	var ammo_cap := 4000 + 3000 * _cells_of("warehouse").size()
+	var ammo_cap := 6000 + 3000 * _cells_of("warehouse").size()
 	var ammo := mini(600, maxi(0, ammo_cap - _ammo))
 	var fuel_cap := 400.0 + 300.0 * _cells_of("warehouse").size()
 	var fuel := minf(40.0, maxf(0.0, fuel_cap - _fuel))
