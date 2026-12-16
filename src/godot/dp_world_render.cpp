@@ -20,6 +20,7 @@
 #include <godot_cpp/classes/quad_mesh.hpp>
 #include <godot_cpp/classes/shader.hpp>
 #include <godot_cpp/classes/shader_material.hpp>
+#include <godot_cpp/classes/sky.hpp>
 #include <godot_cpp/classes/sphere_mesh.hpp>
 #include <godot_cpp/classes/time.hpp>
 #include <godot_cpp/classes/torus_mesh.hpp>
@@ -47,6 +48,9 @@ Color hex(uint32_t rgb, float a = 1.0f) {
 // Palette (grimy military; world light colours from brand/tokens.json color.world).
 const Color C_AMBIENT_NIGHT = hex(0x2A3A63);
 const Color C_SODIUM = hex(0xFFB45A);
+// Searchlights (phase 5): cool white xenon, so the beams read as light, not as fire, against the
+// warm sodium lamps and the blue night.
+const Color C_SEARCH = hex(0xDCE8FF);
 const Color C_MUZZLE = hex(0xFFE7A3);
 const Color C_DAMAGE = hex(0xF2664D);
 const Color C_GRASS = hex(0x4D5A30);
@@ -254,41 +258,37 @@ void vertex() { along = clamp(0.5 - VERTEX.z, 0.0, 1.0); } // 1 at the head (loc
 void fragment() { ALBEDO = col.rgb * energy * (0.08 + 0.92 * along * along); }
 )";
 
-// Cone along local +Y (CylinderMesh: narrow end at the lamp, rotated so +Y points down the beam).
-// r0 / r1 = the cone's radius at the lamp / far end (mesh units).
+// Light shaft (searchlights, headlights; phase 5): a ray-marched volume, not a cone skin. The mesh is
+// a bounding cone along local +Y (CylinderMesh: narrow end at the lamp, rotated so +Y points down the
+// beam), drawn back faces only without the depth test, so every pixel is shaded once whether the
+// camera is outside or inside the beam. Per pixel the view ray is clipped to the bounding cylinder,
+// the beam's length and the scene depth, then `steps` jittered samples integrate a gaussian density
+// across the beam (r0 / r1 = its 1/e^2.2 radius at the lamp / far end, mesh units) that falls off
+// along it and is broken up by slow drifting dust. No polygon edge shows from any angle, the shaft
+// ends softly where it meets the ground, and close to the eye it thins out instead of filling the
+// screen. Additive, saturating (1 - exp), fog disabled (the night fog volume adds its own glow).
 const char *BEAM_SHADER = R"(
 shader_type spatial;
-render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled;
-uniform vec4 col : source_color = vec4(1.0, 0.706, 0.353, 1.0);
-uniform float energy = 0.55;
+render_mode unshaded, blend_add, depth_draw_never, depth_test_disabled, cull_front, shadows_disabled, fog_disabled;
+uniform vec4 col : source_color = vec4(0.84, 0.9, 1.0, 1.0);
+uniform float energy = 0.5;
 uniform float height = 28.0;
 uniform float r0 = 0.16;
 uniform float r1 = 4.94;
+uniform float bound = 1.45; // mesh radius / visual radius
+uniform int steps = 10;
+uniform float dust = 0.5;
+uniform sampler2D noise_tex : filter_linear_mipmap, repeat_enable;
 uniform sampler2D depth_tex : hint_depth_texture, filter_nearest;
-varying float along;
 varying vec3 lamp_v;
 varying vec3 axis_v;
 varying float scale_v;
-varying float cam_out_v;
 void vertex() {
-	along = clamp(VERTEX.y / height + 0.5, 0.0, 1.0); // 0 at the lamp (bottom), 1 at the far end
 	lamp_v = (MODELVIEW_MATRIX * vec4(0.0, -0.5 * height, 0.0, 1.0)).xyz;
 	axis_v = (MODELVIEW_MATRIX * vec4(0.0, 0.5 * height, 0.0, 1.0)).xyz - lamp_v;
 	scale_v = length(MODELVIEW_MATRIX[0].xyz);
-	// Camera inside (or right at the skin of) the cone: every back face then faces the eye and the
-	// whole screen filled with an orange haze. Fade the shaft out there (per draw, not per pixel).
-	float L = length(axis_v);
-	vec3 ax = axis_v / max(L, 1e-4);
-	float tc = dot(-lamp_v, ax);
-	float rc = (r0 + (r1 - r0) * clamp(tc / max(L, 1e-4), 0.0, 1.0)) * scale_v;
-	float dc = length(-lamp_v - ax * tc) / max(rc, 1e-3);
-	cam_out_v = 1.0 - 0.9 * (1.0 - smoothstep(0.9, 1.6, dc)) * step(-1.0, tc) * step(tc, L + 2.0);
 }
 void fragment() {
-	float edge = pow(abs(dot(normalize(NORMAL), normalize(VIEW))), 1.6);
-	// max(): pow() of a negative base is NaN, which bloom smears into a white arc at the cone end.
-	float fall = pow(max(1.0 - along, 0.0), 1.8) * smoothstep(0.0, 0.04, along);
-	// Soft fade where the cone cuts into the ground/walls (no hard polygon edge).
 	float d = texture(depth_tex, SCREEN_UV).r;
 #if CURRENT_RENDERER == RENDERER_COMPATIBILITY
 	vec3 ndc = vec3(SCREEN_UV, d) * 2.0 - 1.0;
@@ -296,20 +296,141 @@ void fragment() {
 	vec3 ndc = vec3(SCREEN_UV * 2.0 - 1.0, d);
 #endif
 	vec4 vpos = INV_PROJECTION_MATRIX * vec4(ndc, 1.0);
-	vec3 scene = vpos.xyz / vpos.w;
-	float soft = clamp((VERTEX.z - scene.z) / 2.0, 0.0, 1.0);
-	// The scene point behind this pixel inside the cone (a walker, the ground in the light pool)
-	// is lit by the searchlight itself: drop the additive haze over it so it keeps its colour and
-	// contrast instead of washing out; the shaft still shows over everything outside the cone.
+	float t_scene = length(vpos.xyz / vpos.w);
+	vec3 rd = normalize(VERTEX);
 	float L = length(axis_v);
 	vec3 ax = axis_v / max(L, 1e-4);
-	vec3 rel = scene - lamp_v;
-	float t = dot(rel, ax);
-	float rad = (r0 + (r1 - r0) * clamp(t / max(L, 1e-4), 0.0, 1.0)) * scale_v;
-	float inside = (1.0 - smoothstep(0.75, 1.05, length(rel - ax * t) / max(rad, 1e-3))) * step(0.0, t);
-	// Close to the eye the shaft is a full-screen sheet: fade it over the first metres.
-	float near = smoothstep(1.5, 9.0, -VERTEX.z);
-	ALBEDO = col.rgb * energy * edge * fall * soft * (1.0 - 0.95 * inside) * near * cam_out_v;
+	vec3 oc = -lamp_v; // camera relative to the lamp
+	float so = dot(oc, ax), sd = dot(rd, ax);
+	// Bounding cylinder (the cone's widest radius) ...
+	float R = r1 * bound * scale_v;
+	vec3 rp = rd - ax * sd;
+	vec3 op = oc - ax * so;
+	float qa = max(dot(rp, rp), 1e-6), qb = dot(rp, op), qc = dot(op, op) - R * R;
+	float disc = qb * qb - qa * qc;
+	if (disc <= 0.0) {
+		discard;
+	}
+	float sq = sqrt(disc);
+	float t0 = (-qb - sq) / qa, t1 = (-qb + sq) / qa;
+	// ... the beam's length ...
+	if (abs(sd) > 1e-5) {
+		float ta = -so / sd, tb = (L - so) / sd;
+		t0 = max(t0, min(ta, tb));
+		t1 = min(t1, max(ta, tb));
+	} else if (so < 0.0 || so > L) {
+		discard;
+	}
+	// ... the cone where the density is not yet nil (2.2 radii), so the samples are not spread over
+	// the whole cylinder: near the thin lens end they mostly missed the core and the few hits made a
+	// bright dotted streak. Inside the double cone: f(t) >= 0; the slab keeps only the front nappe.
+	{
+		float k = 2.2 * scale_v * (r1 - r0) / max(L, 1e-4); // tan of the cone's half angle
+		float s_apex = -r0 * L / max(r1 - r0, 1e-4);
+		vec3 co = oc - ax * s_apex;
+		float cos2 = 1.0 / (1.0 + k * k);
+		float cs_ = dot(co, ax);
+		float a = sd * sd - cos2, b = sd * cs_ - cos2 * dot(rd, co), c = cs_ * cs_ - cos2 * dot(co, co);
+		float dc = b * b - a * c;
+		if (dc <= 0.0) {
+			if (a < 0.0) {
+				discard;
+			}
+		} else if (abs(a) > 1e-6) {
+			float sc = sqrt(dc);
+			float ta = (-b - sc) / a, tb = (-b + sc) / a;
+			float lo = min(ta, tb), hi = max(ta, tb);
+			if (a < 0.0) {
+				t0 = max(t0, lo);
+				t1 = min(t1, hi);
+			} else if (t1 <= lo || t0 >= hi) {
+				// whole segment already outside [lo, hi]: inside the cone
+			} else if (t0 < lo) {
+				t1 = lo;
+			} else {
+				t0 = max(t0, hi);
+			}
+		}
+	}
+	// ... the eye and whatever the beam hits.
+	t0 = max(t0, 0.0);
+	t1 = min(t1, t_scene);
+	if (t1 <= t0) {
+		discard;
+	}
+	int n = max(steps, 2);
+	float dt = (t1 - t0) / float(n);
+	float jit = fract(52.9829189 * fract(dot(FRAGCOORD.xy, vec2(0.06711056, 0.00583715))));
+	vec3 cam_w = INV_VIEW_MATRIX[3].xyz;
+	vec3 rd_w = (INV_VIEW_MATRIX * vec4(rd, 0.0)).xyz;
+	float sum = 0.0;
+	for (int i = 0; i < n; i++) {
+		float t = t0 + (float(i) + jit) * dt;
+		vec3 q = oc + rd * t;
+		float s = dot(q, ax);
+		float u = clamp(s / max(L, 1e-4), 0.0, 1.0);
+		float rad = (r0 + (r1 - r0) * u) * scale_v;
+		vec3 perp = q - ax * s;
+		float x2 = dot(perp, perp) / max(rad * rad, 1e-6);
+		// Brightest at the lens, thinning with the spread, gone by the far end.
+		float along = smoothstep(0.0, 0.04, u) * (1.0 - smoothstep(0.45, 1.0, u)) / (1.0 + 4.0 * u);
+		float g = exp(-2.2 * x2) * along * smoothstep(0.4, 4.0, t);
+		vec3 pw = cam_w + rd_w * t;
+		float m = textureLod(noise_tex, pw.xz * 0.23 + vec2(pw.y * 0.11, TIME * 0.012), 1.0).r;
+		sum += g * (1.0 - dust + dust * 2.0 * m * m);
+	}
+	sum *= dt;
+	// Camera inside the shaft: everything in view lies along the beam and the integral grows long,
+	// so the haze would veil the whole screen. Thin it by how deep inside the beam the eye is.
+	float cs = clamp(so / max(L, 1e-4), 0.0, 1.0);
+	float crad = (r0 + (r1 - r0) * cs) * scale_v;
+	float cin = exp(-2.2 * dot(op, op) / max(crad * crad, 1e-6)) * step(-1.0, so) * step(so, L);
+	ALBEDO = col.rgb * energy * (1.0 - exp(-sum * 0.35)) * (1.0 - 0.8 * cin);
+}
+)";
+
+// Sky (phase 5): seen only from low angles (inside-the-beam views, the map edge), but it must not be
+// a flat black band behind the tree line. Horizon haze in the depth-fog colour (so distant ground
+// and sky meet without a seam), a darker zenith, the moon with a cold glow (or the sun's warm glow
+// by day) in the key light's direction, and stars at night, not in the reflection cubemap. No TIME:
+// the radiance map is only re-rendered when the colours move (dusk and dawn).
+const char *SKY_SHADER = R"(
+shader_type sky;
+uniform vec3 zenith : source_color = vec3(0.02, 0.03, 0.06);
+uniform vec3 horizon : source_color = vec3(0.085, 0.105, 0.15);
+uniform float night = 1.0;
+float hash13(vec3 p) {
+	p = fract(p * 0.1031);
+	p += dot(p, p.zyx + 31.32);
+	return fract((p.x + p.y) * p.z);
+}
+void sky() {
+	vec3 d = normalize(EYEDIR);
+	float h = d.y;
+	vec3 col = mix(horizon, zenith, smoothstep(-0.02, 0.5, h));
+	col = mix(col, horizon * 0.7, smoothstep(0.0, -0.25, h)); // below the horizon: haze over the land
+	if (LIGHT0_ENABLED) {
+		float c = max(dot(d, LIGHT0_DIRECTION), 0.0);
+		vec3 moon = vec3(0.78, 0.86, 1.0);
+		vec3 sun = vec3(1.0, 0.9, 0.75);
+		vec3 lc = mix(sun, moon, night);
+		col += lc * (pow(c, 900.0) * 0.12 + pow(c, 60.0) * 0.05 + pow(c, 8.0) * 0.025) * mix(4.0, 1.0, night);
+		if (!AT_CUBEMAP_PASS) {
+			col += moon * smoothstep(0.99985, 0.99992, c) * 2.2 * night; // the disc
+		}
+	}
+	if (!AT_CUBEMAP_PASS && night > 0.01 && h > 0.0) {
+		vec3 p = d * 260.0;
+		vec3 cell = floor(p);
+		float r = hash13(cell);
+		if (r > 0.965) {
+			vec3 sp = cell + 0.5 + (vec3(hash13(cell + 7.1), hash13(cell + 3.7), hash13(cell + 1.3)) - 0.5) * 0.6;
+			float dd = length(p - sp);
+			float tw = (r - 0.965) / 0.035;
+			col += vec3(0.85, 0.9, 1.0) * exp(-dd * dd * 18.0) * (0.15 + 0.85 * tw * tw) * 0.6 * night * smoothstep(0.0, 0.25, h);
+		}
+	}
+	COLOR = col;
 }
 )";
 
@@ -358,9 +479,14 @@ Ref<ArrayMesh> make_flash_mesh(const Ref<Material> &mat) {
 // Searchlight beam cone: visible length and half angle (matches the SpotLight3D).
 constexpr float BEAM_LENGTH = 28.0f; // BEAM_SHADER `height` must match
 constexpr float BEAM_HALF_ANGLE = 10.0f; // degrees
+// Light shaft bounding meshes are this much wider than the visible shaft (gaussian tails fit inside).
+constexpr float BEAM_BOUND = 1.45f;
 
 // Pole lamps lit at the same time (each is an OmniLight3D; see make_visual).
 constexpr int POLE_LAMPS_MAX = 16;
+constexpr float POLE_LAMP_ENERGY = 1.8f;
+// Real shadows for the local lights nearest the camera focus, per preset (Low .. Ultra).
+constexpr int SHADOW_LIGHTS_Q[4] = { 0, 0, 1, 3 }; // ~0.25-0.33 ms per shadowed light on an RTX 3060 (phase 5 GPU check)
 
 const AABB MAP_AABB(Vector3(-10, -20, -10), Vector3(dp::MAP_W *dp::CELL + 20, 80, dp::MAP_H *dp::CELL + 20));
 
@@ -471,7 +597,20 @@ void DPWorld::setup_environment() {
 	add_child(sun_);
 
 	env_.instantiate();
-	env_->set_background(Environment::BG_COLOR);
+	{
+		Ref<Shader> sh;
+		sh.instantiate();
+		sh->set_code(SKY_SHADER);
+		m_sky_.instantiate();
+		m_sky_->set_shader(sh);
+		Ref<Sky> sky;
+		sky.instantiate();
+		sky->set_material(m_sky_);
+		sky->set_radiance_size(Sky::RADIANCE_SIZE_64);
+		sky->set_process_mode(Sky::PROCESS_MODE_QUALITY);
+		env_->set_sky(sky);
+	}
+	env_->set_background(Environment::BG_SKY);
 	env_->set_ambient_source(Environment::AMBIENT_SOURCE_COLOR);
 	// AgX keeps the warm sodium/fire highlights from clipping and holds contrast by day.
 	env_->set_tonemapper(Environment::TONE_MAPPER_AGX);
@@ -516,13 +655,16 @@ void DPWorld::build_materials() {
 	m_tracer_ = shader_mat(TRACER_SHADER);
 	m_tracer_->set_shader_parameter("col", C_MUZZLE);
 	m_tracer_->set_shader_parameter("energy", 6.0f);
-	// Searchlight: soft additive cone so the beam reads in the night air.
+	// Searchlight: a ray-marched light shaft in the night air (BEAM_SHADER).
 	m_beam_ = shader_mat(BEAM_SHADER);
-	m_beam_->set_shader_parameter("col", C_SODIUM);
-	m_beam_->set_shader_parameter("energy", 0.55f);
+	m_beam_->set_shader_parameter("col", C_SEARCH);
+	m_beam_->set_shader_parameter("energy", 0.32f);
 	m_beam_->set_shader_parameter("height", BEAM_LENGTH);
-	m_beam_->set_shader_parameter("r0", 0.16f);
+	m_beam_->set_shader_parameter("r0", 0.12f);
 	m_beam_->set_shader_parameter("r1", BEAM_LENGTH * std::tan(BEAM_HALF_ANGLE * dp::DEG));
+	m_beam_->set_shader_parameter("bound", BEAM_BOUND);
+	m_beam_->set_shader_parameter("steps", 10);
+	m_beam_->set_shader_parameter("noise_tex", look_.noise_texture());
 	m_smoke_ = make_mat(Color(1, 1, 1, 1), 1.0f);
 	m_smoke_->set_transparency(BaseMaterial3D::TRANSPARENCY_ALPHA);
 	m_smoke_->set_texture(BaseMaterial3D::TEXTURE_ALBEDO, make_puff_texture());
@@ -641,9 +783,9 @@ void DPWorld::build_static_world() {
 		walker_mesh_ = people::make_walker_mesh(m_zombie_);
 		walker_far_mesh_ = people::make_walker_mesh(m_zombie_, 1);
 		flash_mesh_ = make_flash_mesh(m_flash_);
-		beam_mesh_ = cylinder(BEAM_LENGTH * std::tan(BEAM_HALF_ANGLE * dp::DEG), 0.16f, BEAM_LENGTH, m_beam_, 16);
-		beam_mesh_->set_cap_top(false);
-		beam_mesh_->set_cap_bottom(false);
+		beam_mesh_ = cylinder(BEAM_LENGTH * std::tan(BEAM_HALF_ANGLE * dp::DEG) * BEAM_BOUND, 0.4f, BEAM_LENGTH, m_beam_, 16);
+		// Caps on: from inside the bounding cone (or looking into its open end) the far cap is the
+		// back face that carries the shaft; without it the view through the open end had no haze.
 	}
 	// No shadows from walkers: 2,000 of them doubled the primitive count for little visual gain
 	// under a high camera; the night key light is too soft to sell them anyway.
@@ -734,24 +876,68 @@ void DPWorld::build_terrain_mesh() {
 	mi->set_mesh(mesh);
 	content_->add_child(mi);
 
-	// Dark skirt beyond the map edge, a little below the lowest terrain, so the camera never shows
-	// the empty background (grey void by day) at the map border.
-	float lo = 1e9f;
-	for (int y = 0; y <= H; ++y) {
-		for (int x = 0; x <= W; ++x) {
-			lo = std::min(lo, t.corner(x, y));
+	// Land beyond the map edge (phase 5): the boundary extruded outwards in rings (4 m .. 700 m),
+	// flat at the edge height (kept above the water), drawn with the terrain material, whose biome
+	// map clamps at the border, so the edge biome simply carries on into the night haze. The old
+	// flat dark plane below the terrain read as a black band with the edge trees cut out against it.
+	struct Edge {
+		float x, z, nx, nz;
+	};
+	std::vector<Edge> loop;
+	const float MW = static_cast<float>(W) * dp::CELL, MH = static_cast<float>(H) * dp::CELL;
+	auto side = [&](int n, float x0, float z0, float dx, float dz, float nx, float nz) {
+		for (int i = 0; i <= n; ++i) {
+			loop.push_back({ x0 + dx * static_cast<float>(i), z0 + dz * static_cast<float>(i), nx, nz });
+		}
+	};
+	const float C = dp::CELL;
+	side(W, 0.0f, 0.0f, C, 0.0f, 0.0f, -1.0f);
+	loop.push_back({ MW, 0.0f, 1.0f, -1.0f });
+	side(H, MW, 0.0f, 0.0f, C, 1.0f, 0.0f);
+	loop.push_back({ MW, MH, 1.0f, 1.0f });
+	side(W, MW, MH, -C, 0.0f, 0.0f, 1.0f);
+	loop.push_back({ 0.0f, MH, -1.0f, 1.0f });
+	side(H, 0.0f, MH, 0.0f, -C, -1.0f, 0.0f);
+	loop.push_back({ 0.0f, 0.0f, -1.0f, -1.0f });
+	loop.push_back(loop.front());
+	static const float RING[] = { 0.0f, 4.0f, 14.0f, 40.0f, 120.0f, 700.0f };
+	constexpr int NR = static_cast<int>(sizeof(RING) / sizeof(RING[0]));
+	PackedVector3Array sv, sn;
+	PackedInt32Array si;
+	const int NL = static_cast<int>(loop.size());
+	for (int i = 0; i < NL; ++i) {
+		const Edge &e = loop[static_cast<size_t>(i)];
+		const int cx = std::clamp(static_cast<int>(std::lround(e.x / C)), 0, W), cz = std::clamp(static_cast<int>(std::lround(e.z / C)), 0, H);
+		const float h = t.corner(cx, cz);
+		for (int r = 0; r < NR; ++r) {
+			const float y = r == 0 ? h : std::max(h, t.water_level + 0.35f);
+			sv.push_back(Vector3(e.x + e.nx * RING[r], y, e.z + e.nz * RING[r]));
+			sn.push_back(Vector3(0, 1, 0));
 		}
 	}
-	Ref<PlaneMesh> skirt;
+	for (int i = 0; i + 1 < NL; ++i) {
+		for (int r = 0; r + 1 < NR; ++r) {
+			const int a0 = i * NR + r, a1 = a0 + 1, b0 = (i + 1) * NR + r, b1 = b0 + 1;
+			si.append(a0);
+			si.append(b0);
+			si.append(a1);
+			si.append(a1);
+			si.append(b0);
+			si.append(b1);
+		}
+	}
+	Array sa;
+	sa.resize(Mesh::ARRAY_MAX);
+	sa[Mesh::ARRAY_VERTEX] = sv;
+	sa[Mesh::ARRAY_NORMAL] = sn;
+	sa[Mesh::ARRAY_INDEX] = si;
+	Ref<ArrayMesh> skirt;
 	skirt.instantiate();
-	const float ext = 1400.0f;
-	skirt->set_size(Vector2(static_cast<float>(W) * dp::CELL + ext, static_cast<float>(H) * dp::CELL + ext));
-	Ref<StandardMaterial3D> sm = make_mat(Color(C_FOREST_FLOOR.r * 0.55f, C_FOREST_FLOOR.g * 0.55f, C_FOREST_FLOOR.b * 0.55f), 1.0f);
-	skirt->set_material(sm);
+	skirt->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES, sa);
+	skirt->surface_set_material(0, look_.terrain_material());
 	MeshInstance3D *sk = memnew(MeshInstance3D);
 	sk->set_name("Skirt");
 	sk->set_mesh(skirt);
-	sk->set_position(Vector3(static_cast<float>(W) * dp::CELL * 0.5f, lo - 0.35f, static_cast<float>(H) * dp::CELL * 0.5f));
 	sk->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
 	content_->add_child(sk);
 }
@@ -1453,14 +1639,20 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 				bld::mg_lamp(lm);
 				add_built(lamp, lm, m_model_);
 			}
+			// Cool white with a soft-edged pool (spot attenuation > 1 rolls the edge off); the fog
+			// volume only gets a little of it, the shaft mesh draws the beam.
 			v.searchlight = memnew(SpotLight3D);
-			v.searchlight->set_color(C_SODIUM);
+			v.searchlight->set_color(C_SEARCH);
 			v.searchlight->set_param(Light3D::PARAM_RANGE, 62.0f);
-			v.searchlight->set_param(Light3D::PARAM_SPOT_ANGLE, BEAM_HALF_ANGLE + 1.5f);
-			v.searchlight->set_param(Light3D::PARAM_SPOT_ATTENUATION, 0.6f);
+			v.searchlight->set_param(Light3D::PARAM_SPOT_ANGLE, BEAM_HALF_ANGLE + 4.0f);
+			v.searchlight->set_param(Light3D::PARAM_SPOT_ATTENUATION, 1.25f);
 			v.searchlight->set_param(Light3D::PARAM_ATTENUATION, 0.6f);
-			v.searchlight->set_param(Light3D::PARAM_ENERGY, 16.0f);
-			v.searchlight->set_position(Vector3(0, 0, -0.12f));
+			v.searchlight->set_param(Light3D::PARAM_ENERGY, 22.0f);
+			v.searchlight->set_param(Light3D::PARAM_VOLUMETRIC_FOG_ENERGY, 0.35f);
+			v.searchlight->set_param(Light3D::PARAM_SHADOW_BIAS, 0.04f);
+			// A little ahead of the lens: with shadows on (light budget) the lamp's own housing
+			// must not shadow the beam.
+			v.searchlight->set_position(Vector3(0, 0, -0.4f));
 			v.searchlight->set_visible(false);
 			lamp->add_child(v.searchlight);
 			// Visible beam: cone along the lamp's -Z, narrow end at the lens.
@@ -1527,13 +1719,23 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 				bld::pole(mb);
 				add_built(root, mb, m_model_);
 			}
-			// Many poles: cheap lights. No shadows, short range, faded out with distance, and at most
-			// POLE_LAMPS_MAX lit at once (update_structures).
+			// Many poles: cheap lights. Short range, faded out with distance, at most POLE_LAMPS_MAX
+			// lit at once (update_structures); shadows only for the nearest few (light budget). A warm
+			// pool on the ground under a glowing lamp; flickers while the grid is short of power.
 			v.lamp = memnew(OmniLight3D);
 			v.lamp->set_color(C_SODIUM);
-			v.lamp->set_param(Light3D::PARAM_RANGE, 10.5f);
-			v.lamp->set_param(Light3D::PARAM_ENERGY, 1.4f);
+			v.lamp->set_param(Light3D::PARAM_RANGE, 8.0f);
+			v.lamp->set_param(Light3D::PARAM_ENERGY, POLE_LAMP_ENERGY);
+			v.lamp->set_param(Light3D::PARAM_ATTENUATION, 1.3f);
+			v.lamp->set_param(Light3D::PARAM_SIZE, 0.15f);
+			v.lamp->set_param(Light3D::PARAM_SHADOW_BIAS, 0.06f);
+			v.lamp->set_shadow_mode(OmniLight3D::SHADOW_DUAL_PARABOLOID);
 			v.lamp->set_shadow(false);
+			v.glow = memnew(Node3D);
+			v.glow->set_visible(false);
+			root->add_child(v.glow);
+			add_mesh(v.glow, box(Vector3(0.12f, 0.025f, 0.26f), m_lamp_glow_), Vector3(0, 6.435f, -0.2f));
+			v.flicker_seed = hash01(static_cast<uint32_t>(s.x * 7919 + s.y * 104729)) * 100.0f;
 			v.lamp->set_enable_distance_fade(true);
 			v.lamp->set_distance_fade_begin(90.0f);
 			v.lamp->set_distance_fade_length(30.0f);
@@ -1963,6 +2165,13 @@ void DPWorld::update_structures(float real_dt) {
 		any_running = any_running || (s.kind == dp::Kind::Generator && s.running);
 	}
 	int pole_lamps = 0;
+	// Brown-out: lamps flicker while the generators and wind cannot carry the demand, or the fuel
+	// is nearly gone (0 = steady .. 1 = struggling).
+	const float demand = game_.power_demand(), produced = game_.power_produced();
+	float strain = demand > 0.1f ? std::clamp((demand - produced) / demand * 2.0f, 0.0f, 1.0f) : 0.0f;
+	if (any_running) {
+		strain = std::max(strain, std::clamp(1.0f - game_.fuel / 8.0f, 0.0f, 1.0f));
+	}
 	for (size_t i = 0; i < visuals_.size() && i < game_.structures.size(); ++i) {
 		StructVisual &v = visuals_[i];
 		const dp::Structure &s = game_.structures[i];
@@ -2075,6 +2284,21 @@ void DPWorld::update_structures(float real_dt) {
 				if (v.lamp->is_visible() != lit) {
 					v.lamp->set_visible(lit);
 				}
+				float k = 1.0f;
+				if (lit && strain > 0.0f) {
+					// Sagging voltage: a slow dim wander plus short dropouts, per lamp out of phase.
+					const float t = anim_time_ + v.flicker_seed;
+					const float wander = 0.5f + 0.5f * std::sin(t * 2.3f) * std::sin(t * 0.71f + 1.3f);
+					const float drop = std::sin(t * 13.0f) * std::sin(t * 7.7f + 0.4f) > 0.55f ? 1.0f : 0.0f;
+					k = 1.0f - strain * (0.4f * wander + 0.55f * drop);
+				}
+				if (lit && std::fabs(v.lamp->get_param(Light3D::PARAM_ENERGY) - POLE_LAMP_ENERGY * k) > 0.01f) {
+					v.lamp->set_param(Light3D::PARAM_ENERGY, POLE_LAMP_ENERGY * k);
+				}
+				const bool bulb = lit && k > 0.5f;
+				if (v.glow->is_visible() != bulb) {
+					v.glow->set_visible(bulb);
+				}
 				break;
 			}
 			case dp::Kind::ResearchTent: {
@@ -2108,6 +2332,9 @@ void DPWorld::update_structures(float real_dt) {
 				if (v.glow && v.glow->is_visible() != lit) {
 					v.glow->set_visible(lit);
 				}
+				if (v.lamp && v.lamp->is_visible() != lit) {
+					v.lamp->set_visible(lit);
+				}
 				update_damage(v, s);
 				break;
 			}
@@ -2120,6 +2347,74 @@ void DPWorld::update_structures(float real_dt) {
 		}
 	}
 	stat_pole_lamps_ = static_cast<uint32_t>(pole_lamps);
+	update_light_budget(real_dt);
+}
+
+Vector3 DPWorld::camera_focus() const {
+	Vector3 focus(256, 0, 256);
+	if (Viewport *vp = get_viewport()) {
+		if (Camera3D *cam = vp->get_camera_3d()) {
+			const Transform3D xf = cam->get_global_transform();
+			const Vector3 fwd = -xf.basis.get_column(2);
+			focus = fwd.y < -0.05f ? xf.origin + fwd * ((ground(xf.origin.x, xf.origin.z) - xf.origin.y) / fwd.y) : xf.origin;
+		}
+	}
+	return focus;
+}
+
+// Phase 5: which local lights get real shadows. Candidates are the lit searchlights, flares, pole
+// lamps and building lights; the nearest to the camera focus win (flares first, then searchlights,
+// whose beams sweep the field), up to SHADOW_LIGHTS_Q by preset, none further than 90 m. Shadows are
+// switched only when the choice changes (each switch re-packs the shadow atlas).
+void DPWorld::update_light_budget(float real_dt) {
+	light_budget_t_ -= real_dt;
+	if (light_budget_t_ > 0.0f) {
+		return;
+	}
+	light_budget_t_ = 0.25f;
+	const Vector3 focus = camera_focus();
+	light_cands_.clear();
+	auto add = [&](Light3D *l, float weight) {
+		if (!l) {
+			return;
+		}
+		if (!l->is_visible_in_tree()) {
+			if (l->has_shadow()) {
+				l->set_shadow(false); // a hidden light must not come back later with a stale shadow
+			}
+			return;
+		}
+		const Vector3 p = l->get_global_position();
+		const float d2 = Vector2(p.x - focus.x, p.z - focus.z).length_squared();
+		// Hysteresis: a light that already casts a shadow scores 20 % better, so two sweeping or
+		// swinging lights at similar distance don't swap shadows (and re-pack the atlas) every pass.
+		const float keep = l->has_shadow() ? 0.8f : 1.0f;
+		light_cands_.push_back({ l, d2 > 90.0f * 90.0f ? 1e30f : d2 * weight * keep });
+	};
+	for (const StructVisual &v : visuals_) {
+		if (!v.root) {
+			continue;
+		}
+		add(v.searchlight, 0.6f);
+		if (v.kind == dp::Kind::Pole || v.kind == dp::Kind::Barracks || v.kind == dp::Kind::CommandPost || v.kind == dp::Kind::ResearchTent) {
+			add(v.lamp, 1.0f);
+		}
+	}
+	for (int i = 0; i < DPFx::MAX_FLARES; ++i) {
+		add(fx_.flare_light(i), 0.3f);
+	}
+	std::sort(light_cands_.begin(), light_cands_.end(), [](const LightCand &a, const LightCand &b) { return a.score < b.score; });
+	const int k = SHADOW_LIGHTS_Q[std::clamp(look_.quality(), 0, 3)];
+	int on = 0;
+	for (size_t i = 0; i < light_cands_.size(); ++i) {
+		const bool want = static_cast<int>(i) < k && light_cands_[i].score < 1e29f;
+		on += want ? 1 : 0;
+		if (light_cands_[i].light->has_shadow() != want) {
+			light_cands_[i].light->set_shadow(want);
+		}
+	}
+	stat_shadow_lights_ = static_cast<uint32_t>(on);
+	stat_light_cands_ = static_cast<uint32_t>(light_cands_.size());
 }
 
 void DPWorld::update_zombies(float real_dt) {
@@ -2326,7 +2621,22 @@ void DPWorld::update_lighting() {
 	if (m_soldier_.is_valid()) {
 		m_soldier_->set_shader_parameter("night", 1.0f - f);
 	}
-	env_->set_fog_light_color(sky);
+	// Night haze is moonlit, not black: a dark sky-coloured depth fog pulled far terrain and the
+	// skirt down to a near-black band at the map edge.
+	const Color haze = sky.lerp(Color(0.085f, 0.105f, 0.15f), 1.0f - f);
+	env_->set_fog_light_color(haze);
+	if (m_sky_.is_valid() && std::fabs(f - sky_sent_day_) > 0.01f) {
+		sky_sent_day_ = f;
+		m_sky_->set_shader_parameter("horizon", haze);
+		m_sky_->set_shader_parameter("zenith", Color(0.012f, 0.02f, 0.045f).lerp(Color(0.42f, 0.52f, 0.62f), f));
+		m_sky_->set_shader_parameter("night", 1.0f - f);
+	}
+	// Moon: a broader light source than the sun (softer shadow edges in the PCSS filter).
+	const float lsize = 0.6f + 0.9f * (1.0f - f);
+	if (std::fabs(lsize - sun_size_) > 0.02f) {
+		sun_size_ = lsize;
+		sun_->set_param(Light3D::PARAM_SIZE, lsize);
+	}
 	if (m_smoke_.is_valid()) {
 		// Soot scatters more than its day look: x5 albedo at night so the moon and lamps show it.
 		const float gain = 1.0f + 4.0f * (1.0f - f);
@@ -3256,6 +3566,17 @@ void DPWorld::make_barracks_visual(StructVisual &v, Node3D *root, const dp::Stru
 	v.glow->set_visible(false);
 	body->add_child(v.glow);
 	add_built(v.glow, glow, m_lamp_glow_, Vector3(), false);
+	// Warm window spill: a low light in front of the long side lays a pool on the ground (phase 5).
+	v.lamp = memnew(OmniLight3D);
+	v.lamp->set_color(C_SODIUM.lerp(Color(1, 1, 1), 0.2f));
+	v.lamp->set_param(Light3D::PARAM_RANGE, std::max(L * 0.75f, 6.0f));
+	v.lamp->set_param(Light3D::PARAM_ENERGY, 1.2f);
+	v.lamp->set_param(Light3D::PARAM_SHADOW_BIAS, 0.06f);
+	v.lamp->set_shadow_mode(OmniLight3D::SHADOW_DUAL_PARABOLOID);
+	v.lamp->set_shadow(false);
+	v.lamp->set_position(Vector3(0.0f, 1.6f, D * 0.5f + 1.2f));
+	v.lamp->set_visible(false);
+	body->add_child(v.lamp);
 	add_damage_overlays(v, body, L * 0.5f, D * 0.5f, 2.4f, static_cast<uint32_t>(s.x * 97 + s.y * 13), K_OLIVE);
 }
 
@@ -5973,15 +6294,19 @@ void DPWorld::build_vehicles() {
 		m_track_->set_shader_parameter("pitch", TRACK_PITCH);
 		veh_track_mesh_ = make_track_mesh(m_track_);
 		veh_crew_mesh_ = make_crew_mesh(m_model_);
+		// One soft shaft per vehicle between its two lamps (two overlapping cones stacked up into
+		// hard wedges from above), faint: the light pool on the ground does the work.
 		m_headbeam_ = shader_mat(BEAM_SHADER);
 		m_headbeam_->set_shader_parameter("col", K_HEADLIGHT);
-		m_headbeam_->set_shader_parameter("energy", 0.24f);
+		m_headbeam_->set_shader_parameter("energy", 0.16f);
 		m_headbeam_->set_shader_parameter("height", BEAM_LEN);
-		m_headbeam_->set_shader_parameter("r0", 0.1f);
+		m_headbeam_->set_shader_parameter("r0", 0.55f);
 		m_headbeam_->set_shader_parameter("r1", BEAM_LEN * std::tan(BEAM_DEG * dp::DEG));
-		veh_beam_mesh_ = cylinder(BEAM_LEN * std::tan(BEAM_DEG * dp::DEG), 0.1f, BEAM_LEN, m_headbeam_, 12);
-		veh_beam_mesh_->set_cap_top(false);
-		veh_beam_mesh_->set_cap_bottom(false);
+		m_headbeam_->set_shader_parameter("bound", BEAM_BOUND);
+		m_headbeam_->set_shader_parameter("steps", 6);
+		m_headbeam_->set_shader_parameter("dust", 0.3f);
+		m_headbeam_->set_shader_parameter("noise_tex", look_.noise_texture());
+		veh_beam_mesh_ = cylinder(BEAM_LEN * std::tan(BEAM_DEG * dp::DEG) * BEAM_BOUND, 0.55f * BEAM_BOUND, BEAM_LEN, m_headbeam_, 12);
 	}
 	// Hull / turret / gun / wheel batches carry custom data (lights, wreck, height, mud line).
 	for (int k = 0; k < VEH_KINDS; ++k) {
@@ -6506,11 +6831,9 @@ void DPWorld::update_vehicle_visuals(float real_dt) {
 		// for the lit vehicles nearest the camera (assigned below).
 		if (lit) {
 			const Basis bb = bh * Basis(Vector3(1, 0, 0), -dp::PI * 0.5f - 0.1f);
-			for (int sd = -1; sd <= 1; sd += 2) {
-				const Vector3 lp = th.xform(Vector3(VEH_LAMP[k].x * sd, VEH_LAMP[k].y, VEH_LAMP[k].z));
-				p = pbm + nbm++ * veh_beam_mm_.stride();
-				put_basis(p, bb, lp + bb.get_column(1) * (BEAM_LEN * 0.5f));
-			}
+			const Vector3 lp = th.xform(Vector3(0.0f, VEH_LAMP[k].y, VEH_LAMP[k].z));
+			p = pbm + nbm++ * veh_beam_mm_.stride();
+			put_basis(p, bb, lp + bb.get_column(1) * (BEAM_LEN * 0.5f));
 			if (ncand < dp::VEH_MAX + 8) {
 				cands[ncand++] = { (ph - focus).length_squared(),
 					Transform3D(bh * Basis(Vector3(1, 0, 0), -0.14f), th.xform(Vector3(0, VEH_LAMP[k].y + 0.2f, VEH_LAMP[k].z - 0.1f))) };

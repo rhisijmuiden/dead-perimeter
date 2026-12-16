@@ -11,6 +11,7 @@
 #pragma once
 
 #include <godot_cpp/classes/multi_mesh.hpp>
+#include <godot_cpp/classes/mesh_instance3d.hpp>
 #include <godot_cpp/classes/multi_mesh_instance3d.hpp>
 #include <godot_cpp/classes/node3d.hpp>
 #include <godot_cpp/classes/omni_light3d.hpp>
@@ -81,6 +82,15 @@ public:
 	// a flash, a ground shock ring and dust when `ground_y` is within reach).
 	void muzzle_blast(const Vector3 &pos, const Vector3 &dir, int size, float ground_y);
 
+	// Phase 5: illumination flare under a parachute, burst at `pos` (in the air): a white-hot point
+	// swinging under its canopy as it drifts down with the wind, a pale smoke trail and a strong
+	// light (shadows when DPWorld's light budget gives it one), burning `burn` game seconds.
+	// Look only: no flare item exists in the core yet (dev trigger: debug_fx("flare", pos)).
+	static constexpr int MAX_FLARES = 4;
+	void flare(const Vector3 &pos, float burn = 25.0f);
+	// The flare's light (hidden when the slot is free), for the light budget.
+	OmniLight3D *flare_light(int i) const { return i >= 0 && i < MAX_FLARES ? flares_[static_cast<size_t>(i)].light : nullptr; }
+
 	// Per frame. dt = game-time step (0 while paused); cam = camera position and its ground focus;
 	// daylight 0..1; wind = drift velocity of smoke (m/s, world XZ).
 	void update(float dt, const Vector3 &cam, const Vector3 &focus, float daylight, const Vector3 &wind);
@@ -146,6 +156,7 @@ private:
 	void put(Ring &r, int i, const Vector3 &o, const Vector3 &vel, float t0, float life, float size, float type, float seed, float z,
 			const Color &col);
 	void flush_ring(Ring &r);
+	void update_flares(float dt);
 	// Shifts the fx clock and every stored time back by `d` seconds (exact for live particles).
 	void rebase(float d);
 	void write_fire(int slot);
@@ -181,6 +192,15 @@ private:
 	std::vector<FireSlot> fires_;
 	std::vector<LightSrc> light_srcs_;
 	std::vector<OmniLight3D *> lights_;
+	struct Flare {
+		bool used = false;
+		Vector3 pos0;
+		float t0 = 0.0f, burn = 0.0f, seed = 0.0f, trail_acc = 0.0f;
+		OmniLight3D *light = nullptr;
+		MeshInstance3D *glow = nullptr;
+	};
+	std::array<Flare, MAX_FLARES> flares_;
+	Ref<ShaderMaterial> m_flare_;
 
 	// Shared across games (built once).
 	Ref<ShaderMaterial> m_puff_, m_spark_, m_chunk_, m_decal_, m_mark_;
