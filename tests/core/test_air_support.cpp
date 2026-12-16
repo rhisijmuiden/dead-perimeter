@@ -190,15 +190,22 @@ TEST_CASE("air support: a bomb run kills walkers in the radius and counts the ki
 	for (int i = 0; i < 5; ++i) {
 		far.push_back(g.horde.spawn(x - 40.0f, y + static_cast<float>(i) * 3.0f - 6.0f, 0.0f, 99u + static_cast<uint32_t>(i)));
 	}
-	// A wall cell 4 m from the target takes damage (own structures are not spared).
-	const CellPos wc{ static_cast<int>((x + 4.0f) / CELL), static_cast<int>(y / CELL) + 3 };
+	const int killed0 = g.zombies_killed, rating_kills0 = g.rating_kills();
+	REQUIRE(g.air_support("bomb_run", x, y));
+	CHECK(g.cp == doctest::Approx(500.0f - AIR_BOMB_CP));
+	// A wall built while the scout is inbound (the order check would refuse it beforehand: see
+	// ERR_BOMB_HITS_OWN) takes damage: the blast does not spare own structures. The scout comes from
+	// the east edge, so the first bomb falls BOMB_SPACING_M / 2 east of the target; the wall cell holds
+	// that point, its centre well inside BOMB_STRUCT_R.
+	const Vec2 b1{ x + BOMB_SPACING_M * 0.5f, y };
+	REQUIRE(g.air_entry(x, y).x == doctest::Approx(static_cast<float>(g.terrain.w) * CELL));
+	const CellPos wc{ static_cast<int>(b1.x / CELL), static_cast<int>(b1.y / CELL) };
+	const Vec2 wcc = cell_center(wc.x, wc.y);
+	REQUIRE(std::hypot(wcc.x - b1.x, wcc.y - b1.y) < CELL); // ~1.4 m at most, far inside the 8 m
 	REQUIRE(g.place("wall", wc, 0));
 	const int32_t wi = g.struct_at[static_cast<size_t>(g.cell_index(wc))];
 	REQUIRE(wi >= 0);
 	const float wall_hp = g.structures[static_cast<size_t>(wi)].hp;
-	const int killed0 = g.zombies_killed, rating_kills0 = g.rating_kills();
-	REQUIRE(g.air_support("bomb_run", x, y));
-	CHECK(g.cp == doctest::Approx(500.0f - AIR_BOMB_CP));
 	std::vector<GameEvent> evs;
 	for (int i = 0; i < 60 * 30 && g.scout_flight().phase > 0; ++i) {
 		g.step(1.0f / 30.0f);
@@ -292,7 +299,7 @@ TEST_CASE("air support: walkers that come within the pull radius later join; dus
 	Game g;
 	const Vec2 base = setup(g);
 	ready(g);
-	const float dx = base.x + 200.0f, dy = base.y;
+	const float dx = base.x + 240.0f, dy = base.y; // the walker below stands 85 m out (LURE_SIEGE_M: 60 m)
 	REQUIRE(g.air_support("lure_drop", dx, dy));
 	run(g, 10.0f);
 	REQUIRE(decoy(g) != nullptr);
@@ -355,4 +362,183 @@ TEST_CASE("air support: new_game clears flight, cooldown and decoys") {
 	CHECK(g.air_support_cooldown() == doctest::Approx(0.0f));
 	CHECK(g.lures().empty());
 	CHECK(g.roaming_walkers() == 0);
+}
+
+TEST_CASE("air support: a decoy never pulls the siege off the base") {
+	Game g;
+	const Vec2 base = setup(g);
+	ready(g);
+	// 40 walkers within LURE_SIEGE_M of the base, on the decoy's side (east), half of them already at
+	// the post (attacking within a few seconds), the rest on their way in.
+	std::vector<int> ids;
+	for (int i = 0; i < 40; ++i) {
+		const float a = -0.9f + static_cast<float>(i % 10) * 0.2f, r = i < 20 ? 3.0f + static_cast<float>(i % 3) : 30.0f + static_cast<float>(i % 20);
+		REQUIRE(r < LURE_SIEGE_M);
+		ids.push_back(g.horde.spawn(base.x + std::cos(a) * r, base.y + std::sin(a) * r, 1.0f, 500u + static_cast<uint32_t>(i)));
+	}
+	run(g, 3.0f);
+	int attacking0 = 0;
+	for (const int i : ids) {
+		attacking0 += g.horde.attacking[static_cast<size_t>(i)] ? 1 : 0;
+	}
+	REQUIRE(attacking0 >= 10);
+	// Decoy 85 m east: all 40 are within its 160 m pull radius.
+	const float dx = base.x + 85.0f, dy = base.y;
+	REQUIRE(g.air_support("lure_drop", dx, dy));
+	const float eta = g.scout_eta();
+	run(g, eta + 4.0f * LURE_SCAN_S);
+	REQUIRE(decoy(g) != nullptr);
+	CHECK(decoy(g)->members == 0);
+	int attacking = 0, alive = 0;
+	for (const int i : ids) {
+		const size_t k = static_cast<size_t>(i);
+		CHECK(g.horde.roam[k] == 0);
+		CHECK(std::hypot(g.horde.x[k] - base.x, g.horde.y[k] - base.y) < LURE_SIEGE_M);
+		alive += g.horde.alive[k] ? 1 : 0;
+		attacking += g.horde.attacking[k] ? 1 : 0;
+	}
+	CHECK(attacking >= attacking0); // still biting (the others closed in)
+	CHECK(alive == 40);
+	CHECK_FALSE(g.game_over);
+}
+
+TEST_CASE("air support: a decoy that goes quiet at night hands its group back to the siege") {
+	Game g;
+	const Vec2 base = setup(g);
+	ready(g);
+	const float dx = base.x + 200.0f, dy = base.y;
+	std::vector<int> ids;
+	for (int i = 0; i < 20; ++i) {
+		const float a = static_cast<float>(i) * 2.4f, r = 1.0f + static_cast<float>(i % 6);
+		ids.push_back(g.horde.spawn(dx - 60.0f + std::cos(a) * r, dy + std::sin(a) * r, 1.0f, 700u + static_cast<uint32_t>(i)));
+	}
+	REQUIRE(g.air_support("lure_drop", dx, dy));
+	run(g, 10.0f);
+	REQUIRE(decoy(g) != nullptr);
+	REQUIRE(decoy(g)->members == 20);
+	const int slot = decoy(g)->slot;
+	g.skip_to_night();
+	run(g, 1.0f);
+	REQUIRE(g.clock.is_night());
+	REQUIRE(decoy(g) != nullptr); // dusk leaves a lured group alone
+	for (const int i : ids) {
+		CHECK(g.horde.roam[static_cast<size_t>(i)] == slot + 1);
+	}
+	run(g, decoy(g)->t_left + 0.5f);
+	REQUIRE(g.clock.is_night());
+	CHECK(decoy(g) == nullptr);
+	CHECK(g.roam_lure(slot) == 0);
+	for (const int i : ids) {
+		if (g.horde.alive[static_cast<size_t>(i)]) {
+			CHECK(g.horde.roam[static_cast<size_t>(i)] == 0);
+		}
+	}
+}
+
+namespace {
+
+// Centre of the walkers in roam slot `slot` (x < 0: nobody).
+Vec2 group_center(const Game &g, int slot) {
+	float sx = 0.0f, sy = 0.0f;
+	int n = 0;
+	for (size_t i = 0; i < g.horde.capacity(); ++i) {
+		if (g.horde.alive[i] && g.horde.roam[i] == slot + 1) {
+			sx += g.horde.x[i];
+			sy += g.horde.y[i];
+			++n;
+		}
+	}
+	return n > 0 ? Vec2{ sx / static_cast<float>(n), sy / static_cast<float>(n) } : Vec2{ -1.0f, -1.0f };
+}
+
+} // namespace
+
+TEST_CASE("air support: a decoy never releases a roaming horde (no eviction)") {
+	Game g;
+	const Vec2 base = setup(g);
+	ready(g);
+	for (int k = 0; k < 8; ++k) {
+		REQUIRE(g.debug_spawn_roaming(50) == 50);
+	}
+	REQUIRE(g.roaming_walkers() == 400);
+	// Decoy on the newest horde (an evicting lure would release the oldest one).
+	const Vec2 c = group_center(g, 7);
+	REQUIRE(c.x >= 0.0f);
+	REQUIRE(std::hypot(c.x - base.x, c.y - base.y) > DECOY_MIN_BASE_M);
+	REQUIRE(g.air_support("lure_drop", c.x, c.y));
+	run(g, g.scout_eta() + 3.0f * LURE_SCAN_S);
+	REQUIRE(decoy(g) != nullptr);
+	CHECK(decoy(g)->members > 0);
+	CHECK(decoy(g)->slot >= 8);
+	CHECK(g.roaming_walkers() == 400);
+	for (int s = 0; s < 8; ++s) {
+		CHECK(g.roam_lure(s) == 0);
+	}
+}
+
+TEST_CASE("air support: with every roam slot in use a decoy pulls nobody") {
+	Game g;
+	const Vec2 base = setup(g);
+	ready(g);
+	for (int k = 0; k < ROAM_SLOTS; ++k) {
+		REQUIRE(g.debug_spawn_roaming(20) == 20);
+	}
+	CHECK(g.debug_spawn_roaming(20) == 0); // no free slot
+	const int roaming = g.roaming_walkers();
+	REQUIRE(roaming == 20 * ROAM_SLOTS);
+	const Vec2 c = group_center(g, ROAM_SLOTS - 1);
+	REQUIRE(std::hypot(c.x - base.x, c.y - base.y) > DECOY_MIN_BASE_M);
+	REQUIRE(g.air_support("lure_drop", c.x, c.y));
+	run(g, g.scout_eta() + 3.0f * LURE_SCAN_S);
+	REQUIRE(decoy(g) != nullptr);
+	CHECK(decoy(g)->members == 0);
+	CHECK(decoy(g)->slot == -1);
+	CHECK(g.roaming_walkers() == roaming);
+	for (int s = 0; s < ROAM_SLOTS; ++s) {
+		CHECK(g.roam_lure(s) == 0);
+	}
+}
+
+TEST_CASE("air support: no bomb run on own buildings or people (ERR_BOMB_HITS_OWN)") {
+	Game g;
+	const Vec2 base = setup(g);
+	ready(g);
+	// Target 70 m east of the post (past BOMB_MIN_BASE_M). The scout comes from the east edge, so the
+	// second bomb falls BOMB_SPACING_M / 2 west of the target, towards the base.
+	const float x = base.x + 70.0f, y = base.y + 1.0f;
+	REQUIRE(g.air_entry(x, y).x == doctest::Approx(static_cast<float>(g.terrain.w) * CELL));
+	REQUIRE(g.can_air_support("bomb_run", x, y).ok);
+	const Vec2 b1{ x + BOMB_SPACING_M * 0.5f, y }, b2{ x - BOMB_SPACING_M * 0.5f, y };
+	const float reach = BOMB_STRUCT_R + CELL * 0.70710678f; // structure radius + half a cell diagonal
+	// The westmost wall cell on the target's row whose centre is still within reach of the second bomb.
+	const int row = static_cast<int>(y / CELL);
+	int cx = static_cast<int>(b2.x / CELL);
+	while (std::hypot(cell_center(cx - 1, row).x - b2.x, cell_center(cx - 1, row).y - b2.y) <= reach) {
+		--cx;
+	}
+	const CellPos wc{ cx, row };
+	const Vec2 wcc = cell_center(wc.x, wc.y);
+	const float d2 = std::hypot(wcc.x - b2.x, wcc.y - b2.y), d1 = std::hypot(wcc.x - b1.x, wcc.y - b1.y);
+	REQUIRE(d2 <= reach);
+	REQUIRE(d2 > reach - CELL); // just inside
+	REQUIRE(d1 > reach); // only the second bomb reaches it
+	REQUIRE(std::hypot(wcc.x - base.x, wcc.y - base.y) > LURE_SIEGE_M - 10.0f);
+	REQUIRE(g.place("wall", wc, 0));
+	AirCheck c = g.can_air_support("bomb_run", x, y);
+	CHECK_FALSE(c.ok);
+	CHECK(c.reason == "ERR_BOMB_HITS_OWN");
+	CHECK_FALSE(g.air_support("bomb_run", x, y));
+	CHECK(g.cp == doctest::Approx(500.0f));
+	CHECK(g.scout_flight().phase == 0);
+	// One cell further east: the wall is out of reach of both bombs.
+	CHECK(g.can_air_support("bomb_run", x + CELL, y).ok);
+	// A survivor out in the field within BOMB_HURT_R of a bomb point: refused too.
+	const float fx = base.x + 150.0f;
+	REQUIRE(g.can_air_support("bomb_run", fx, y).ok);
+	REQUIRE(!g.survivors.empty());
+	g.survivors[0].inside = false;
+	g.survivors[0].x = fx - BOMB_SPACING_M * 0.5f - BOMB_HURT_R + 1.0f;
+	g.survivors[0].y = y;
+	CHECK(g.can_air_support("bomb_run", fx, y).reason == "ERR_BOMB_HITS_OWN");
+	CHECK(g.can_air_support("bomb_run", fx + 2.0f * CELL, y).ok);
 }

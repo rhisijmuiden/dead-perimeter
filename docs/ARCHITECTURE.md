@@ -2209,10 +2209,11 @@ enum so saved ids stay put) unlocks two High Command orders flown by the scout h
   same way back. When it has gone: `AIR_COOLDOWN_S` 60 s cooldown. The scout is neither an attractor nor
   base noise (as an attractor it would release roaming groups under its flight path).
 - **`lure_drop`, 30 CP**: refused within `DECOY_MIN_BASE_M` 80 m of the base (`ERR_DECOY_TOO_CLOSE`: a decoy at the wall would park the dead there unharmed). Drops a decoy (`Lure`, `DECOY_S` 180 s). Every `LURE_SCAN_S` 2 s the walkers
-  within `DECOY_PULL_M` 160 m that no other lure holds join one roam group for that lure (`RoamGroup::lure_id`;
-  a free slot, else the oldest non-lure group is released). The group jogs (`ZOMBIE_JOG`) to the decoy and
-  mills about within `DECOY_SPREAD_M` 12 m. When the decoy runs out, `end_lure` gives the group a fresh
-  roam lap (`roam_route`, waypoints > 50 m from the base). The decoy point is pushed as an attractor
+  within `DECOY_PULL_M` 160 m that no other lure holds join one roam group for that lure (`RoamGroup::lure_id`,
+  in a free roam slot). The group jogs (`ZOMBIE_JOG`) to the decoy and mills about within `DECOY_SPREAD_M`
+  12 m. When the decoy runs out by day, `end_lure` gives the group a fresh roam lap (`roam_route`, waypoints
+  > 50 m from the base; from then on it is an ordinary roaming group); at night its walkers become ordinary
+  flow-field walkers again (`roam = 0`, slot freed) and join the siege. The decoy point is pushed as an attractor
   (noise at its own spot, jog speed nearby) but **not** as base noise. The roam release rule uses
   `loud_near()`, which skips lure attractors, so the decoy pulls walkers instead of turning them into
   base attackers. Dusk detection skips lure groups. A decoy with members is a contact (`source: "decoy"`).
@@ -2223,15 +2224,36 @@ enum so saved ids stay put) unlocks two High Command orders flown by the scout h
   Kills count towards the rating. Shared code with mines: `blast_damage(...)` (detonate calls it with the
   mine values). Render: a `MineBlast` with `bomb = true` (dust and light; left out of the 5 s mine
   attractor) plus a `BombBlast` event for the FX explosion. Afterwards a bomb lure (`BOMB_LURE_S` 60 s,
-  `BOMB_PULL_M` 40 m) holds the survivors of the blast at the spot.
+  `BOMB_PULL_M` 40 m) holds the survivors of the blast at the spot. Refused with `ERR_BOMB_HITS_OWN` when
+  anything of ours is in the blast (`bomb_hits_own`): for each of the two bomb points (`bomb_point`, the
+  same points the drop uses: along the approach from `air_entry`, clamped to the map) an alive own
+  structure with a footprint cell centre within `BOMB_STRUCT_R` + half a cell diagonal (8 + 1.41 m; the
+  blast hits cell centres within 8 m, the margin covers the cell itself), or a soldier on the ground (not
+  on a wall, in reserve or aboard), a survivor outside or a vehicle out of its bay within `BOMB_HURT_R`
+  18 m. A wall built after the order is still hit (the blast spares nothing).
+- **The siege stays on** (`LURE_SIEGE_M` 60 m): a walker that is attacking a structure (`horde.attacking`)
+  or stands within 60 m of `cp_center` never joins a lure group, decoy or bomb site alike. A lure that
+  goes quiet at night hands its group back to the flow field (see above), so a decoy can delay the night's
+  attackers but never switch the siege off.
+- **Roam slots**: `ROAM_SLOTS` 16 (ordinary roaming hordes and lure groups share them; `Horde::roam` is
+  slot + 1 in a `uint8_t`). A lure never evicts a roaming group (`take_roam_slot` only takes a free slot:
+  releasing a horde would send it marching on the base); with every slot in use a lure pulls nobody. The
+  day's roaming horde waits for a free slot that day instead of being skipped (`spawn_roaming` returns
+  false without using RNG).
+- **Attractor checks**: the coverage grid (`build_attractor_grid`) covers the non-lure attractors only;
+  `loud_near` (the roam release rule) reads just the grid / that list, `attractor_near` (jog speed) adds
+  the few lure points one by one. Same answers as before, no linear scan per roaming walker.
 
 ### API (DPWorld)
 
 - `can_air_support(kind, x, y) -> {ok, reason, cost, eta}` and `air_support(kind, x, y)` (same dict).
   Kinds `lure_drop` / `bomb_run`. Check order: `ERR_GAME_OVER`, `ERR_UNKNOWN_ORDER`, `ERR_NOT_RESEARCHED`
   (+ `requires: "heli_payload"`), `ERR_OFF_MAP` (outside the map or not finite), `ERR_TOO_CLOSE_TO_BASE`
-  (bomb), `ERR_FLIGHT_BUSY` (flying or cooldown), `ERR_NO_CP`. `eta` (s to the drop) is filled whenever the
+  (bomb, < 60 m), `ERR_DECOY_TOO_CLOSE` (decoy, < 80 m), `ERR_BOMB_HITS_OWN` (bomb, own structures /
+  people / vehicles in the blast), `ERR_FLIGHT_BUSY` (flying or cooldown), `ERR_NO_CP`. `eta` (s to the drop) is filled whenever the
   point is on the map. `can_air_support(kind, -1, -1)` with `ERR_NOT_RESEARCHED` is the UI's lock probe.
+- `get_base_center() -> Vector2`: centre of the post / bunker footprint in metres (`Game::base_center`,
+  i.e. `cp_center`); the click tool draws its no-go rings round it (correct after the 4x4 bunker upgrade).
 - `get_state()`: `scout_flight {phase: idle|inbound|over_target|outbound, kind, x, y, alt, yaw, target,
   eta_s, pos}`, `decoys [{x, y, t_left, members, pos}]`, `air_support_cooldown`.
 - Signals: `air_support_inbound(kind, eta_s)`, `decoy_dropped(x, y)`, `bomb_dropped(kills, x, y)`
@@ -2245,13 +2267,13 @@ enum so saved ids stay put) unlocks two High Command orders flown by the scout h
   cooldown), the reason when locked (research link) and a decoy line. Click tool in `build_controller.gd`
   (`air_lure`, `air_bomb` in `POINT_TOOLS`): dashed line from the map edge, 160 m pull ring for the decoy;
   for bombs the 60 m no-go ring round the base (red when too close), two kill rings and a faint damage
-  ring; tooltip with ETA and cost; right click / Esc cancels. HUD alerts for inbound, decoy and bomb run.
+  ring; red tint plus the reason in the tooltip when refused (e.g. `ERR_BOMB_HITS_OWN`); tooltip with ETA
+  and cost; right click / Esc cancels. HUD alerts for inbound, decoy and bomb run.
 - i18n keys: `CMD_AIR_*`, `TOOL_AIR_*`, `HINT_AIR_*`, `TIP_AIR`, `TOAST_AIR_ORDERED`, `ERR_AIR_REFUSED`,
-  `ERR_FLIGHT_BUSY`, `ERR_TOO_CLOSE_TO_BASE`, `DEATH_BOMB`, `ALERT_AIR_*`, `ALERT_DECOY_*`,
+  `ERR_FLIGHT_BUSY`, `ERR_TOO_CLOSE_TO_BASE`, `ERR_DECOY_TOO_CLOSE`, `ERR_BOMB_HITS_OWN`, `DEATH_BOMB`, `ALERT_AIR_*`, `ALERT_DECOY_*`,
   `ALERT_BOMB_*`, `CONTACT_SRC_DECOY`, `RESEARCH_HELI_PAYLOAD[_DESC]` (EN + NL).
 
 ### Known limits
 
-- Decoys have no minimum distance: a decoy at the wall makes walkers gather there without attacking.
 - Bombs do not hurt vehicles (same as mines).
 - The decoy contact uses the drone glyph in the sensor overlay.

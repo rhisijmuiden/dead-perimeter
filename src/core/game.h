@@ -343,7 +343,10 @@ constexpr float ROAM_JOIN_RADIUS = 160.0f; // joins the siege at dusk when this 
 constexpr int ROAM_WAYPOINTS = 5;
 constexpr float ROAM_ARRIVE_M = 15.0f; // group centre this close to its waypoint: next one
 constexpr float ROAM_SPREAD_M = 8.0f; // each walker aims at its own point this far around the waypoint
-constexpr int ROAM_SLOTS = 8; // roaming groups alive at once
+// Roaming groups alive at once (ordinary roaming hordes and air support lure groups; Horde::roam holds
+// slot + 1 in a uint8_t). A lure never releases a roaming group: with no free slot it pulls nobody.
+constexpr int ROAM_SLOTS = 16;
+static_assert(ROAM_SLOTS < 255, "Horde::roam is slot + 1 in a uint8_t");
 
 // ---------------------------------------------------------------- air support (scout heli payloads)
 // docs/ARCHITECTURE.md "Air support: decoy drop and bomb run". Called in from High Command for CP once
@@ -370,6 +373,10 @@ constexpr float BOMB_LURE_S = 60.0f, BOMB_PULL_M = 40.0f;
 constexpr float BOMB_MIN_BASE_M = 60.0f; // bomb_run refused this close to the command post (ERR_TOO_CLOSE_TO_BASE)
 // lure_drop refused this close (ERR_DECOY_TOO_CLOSE): a decoy at the wall would park the dead there unharmed.
 constexpr float DECOY_MIN_BASE_M = 80.0f;
+// The siege is never pulled off: walkers attacking a structure or within LURE_SIEGE_M of the base
+// (cp_center) never join a lure group (decoy or bomb site). A lure that goes quiet at night hands its
+// group back to the flow field (they besiege the base again).
+constexpr float LURE_SIEGE_M = 60.0f;
 
 // ---------------------------------------------------------------- step 3f vehicles and roads
 // Numbers from docs/ARCHITECTURE.md "Step 3f contract: vehicles outside the fort and roads" (first pass).
@@ -1241,6 +1248,7 @@ public:
 	// Tests: the roam slot's lure id (0 = an ordinary roaming group or free) and current target point.
 	int roam_lure(int slot) const { return slot >= 0 && slot < ROAM_SLOTS && roam_[slot].active ? roam_[slot].lure_id : 0; }
 	Vec2 roam_target(int slot) const;
+	Vec2 base_center() const { return cp_center(); } // centre of the post / bunker footprint (metres)
 	// Aerostat.
 	const AerostatState &aerostat() const { return aerostat_; }
 	bool move_aerostat(float x, float y);
@@ -1511,7 +1519,7 @@ private:
 	void drain_kills(); // horde.killed -> bodies
 	void add_body(float x, float y, float yaw, uint32_t look);
 	void find_supply_entry();
-	Vec2 cp_center() const; // centre of the post / bunker footprint (metres)
+	Vec2 cp_center() const; // centre of the post / bunker footprint (metres); public: base_center()
 	// Supply / troop flight pose from phase and t (shared flight model).
 	static void flight_pose(SupplyFlight &f);
 	// Step 3d (game_defence.cpp)
@@ -1606,6 +1614,7 @@ private:
 	void lure_scan(Lure &l);
 	void end_lure(const Lure &l);
 	int take_roam_slot(int lure_id, float x, float y);
+	bool bomb_hits_own(float x, float y) const; // ERR_BOMB_HITS_OWN: own structures / people / vehicles in the blast
 	bool loud_near(float px, float py) const; // attractor_near without the lure points (they never release a roamer)
 	void update_contacts(float dt);
 	void detonate(int cell);
@@ -1621,7 +1630,7 @@ private:
 	void merge_groups();
 	bool contact_in_sight(const Contact &c) const;
 	bool walkers_near(float x, float y, float r) const;
-	void spawn_roaming(int n);
+	bool spawn_roaming(int n); // false: no free roam slot (nothing spawned, no RNG used)
 	void detect_dusk();
 	void detect_dawn();
 	void deliver_aerostat();
@@ -1735,8 +1744,9 @@ private:
 	std::vector<float> wanderer_times_; // clock minutes at which a day wanderer appears
 	std::vector<Vec2> attractors_; // rebuilt each substep
 	// Step 3e: with many attractors (mine blasts) a coverage grid (ATTRACT_CELL m cells: 0 no disc
-	// touches the cell, 1 partly covered, 2 wholly inside a disc) answers attractor_near without the
-	// loop except on the thin partly covered rim. Same answers as the plain loop.
+	// touches the cell, 1 partly covered, 2 wholly inside a disc) answers loud_near without the loop
+	// except on the thin partly covered rim. Same answers as the plain loop. Built over the non-lure
+	// attractors only; attractor_near adds the few lure points one by one.
 	std::vector<uint8_t> att_cover_;
 	int att_w_ = 0, att_h_ = 0;
 	bool att_grid_ = false;
@@ -1904,7 +1914,7 @@ private:
 	struct RoamGroup {
 		bool active = false;
 		int lure_id = 0; // air support: held at a lure (Lure::id) until it goes quiet, 0 = roaming
-		uint32_t serial = 0; // creation order (a lure takes the oldest ordinary group when all slots are used)
+		uint32_t serial = 0; // creation order
 		std::vector<Vec2> waypoints;
 		size_t wp = 0;
 		float wp_t = 0.0f; // seconds on the current leg (a stuck group skips the waypoint)

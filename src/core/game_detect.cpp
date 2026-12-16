@@ -1552,7 +1552,7 @@ int Game::debug_spawn_roaming(int n) {
 	return horde.alive_count - before;
 }
 
-void Game::spawn_roaming(int n) {
+bool Game::spawn_roaming(int n) {
 	int slot = -1;
 	for (int g = 0; g < ROAM_SLOTS; ++g) {
 		if (!roam_[g].active) {
@@ -1560,8 +1560,11 @@ void Game::spawn_roaming(int n) {
 			break;
 		}
 	}
-	if (slot < 0 || n <= 0) {
-		return;
+	if (slot < 0) {
+		return false;
+	}
+	if (n <= 0) {
+		return true;
 	}
 	if (flow.empty()) {
 		rebuild_flow();
@@ -1587,7 +1590,7 @@ void Game::spawn_roaming(int n) {
 		found = open_at(start.x, start.y);
 	}
 	if (!found) {
-		return;
+		return true;
 	}
 	RoamGroup &g = roam_[slot];
 	g = RoamGroup();
@@ -1620,13 +1623,16 @@ void Game::spawn_roaming(int n) {
 		horde.roam[static_cast<size_t>(idx)] = static_cast<uint8_t>(slot + 1);
 	}
 	any_roam_ = true;
+	return true;
 }
 
 void Game::update_roaming(float dt) {
-	if (roam_time_ >= 0.0f && !clock.is_night() && clock.minutes >= roam_time_) {
+	// Today's roaming horde. Every slot in use (roaming groups, lure groups): it waits until one frees
+	// up that day instead of being skipped.
+	const int before = horde.alive_count;
+	if (roam_time_ >= 0.0f && !clock.is_night() && clock.minutes >= roam_time_ &&
+			spawn_roaming(std::min(ROAM_MAX, ROAM_BASE + ROAM_PER_DAY * clock.day))) {
 		roam_time_ = -1.0f;
-		const int before = horde.alive_count;
-		spawn_roaming(std::min(ROAM_MAX, ROAM_BASE + ROAM_PER_DAY * clock.day));
 		if (horde.alive_count > before) {
 			GameEvent e;
 			e.type = GameEvent::RoamingHordeSpawned;

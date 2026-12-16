@@ -20,6 +20,15 @@ float smoothstep01(float t) {
 
 float leg_s(const SupplyFlight &f) { return std::max(0.5f, std::hypot(f.landing.x - f.from.x, f.landing.y - f.from.y) / SCOUT_SPEED); }
 
+// Bomb `k` (0 first, 1 second) of a run from `from` to target `t`: BOMB_SPACING_M apart along the
+// flight line, centred on the target, clamped to the map (mw x mh). Shared by the drop and the order
+// check, so the check tests exactly the points that are hit.
+Vec2 bomb_point(Vec2 from, Vec2 t, int k, float mw, float mh) {
+	const float len = std::max(1e-3f, std::hypot(t.x - from.x, t.y - from.y));
+	const float dx = (t.x - from.x) / len, dy = (t.y - from.y) / len, h = BOMB_SPACING_M * (k == 0 ? -0.5f : 0.5f);
+	return Vec2{ clampf(t.x + dx * h, 0.01f, mw - 0.01f), clampf(t.y + dy * h, 0.01f, mh - 0.01f) };
+}
+
 } // namespace
 
 const char *air_kind_id(AirKind k) {
@@ -99,6 +108,8 @@ AirCheck Game::can_air_support(const std::string &kind, float x, float y) const 
 		c.reason = "ERR_TOO_CLOSE_TO_BASE";
 	} else if (k == AirKind::Lure && std::hypot(x - base.x, y - base.y) < DECOY_MIN_BASE_M) {
 		c.reason = "ERR_DECOY_TOO_CLOSE";
+	} else if (k == AirKind::Bomb && bomb_hits_own(x, y)) {
+		c.reason = "ERR_BOMB_HITS_OWN";
 	} else if (scout_.phase > 0 || air_cooldown_ > 0.0f) {
 		c.reason = "ERR_FLIGHT_BUSY";
 	} else if (cp < static_cast<float>(c.cost)) {
@@ -107,6 +118,53 @@ AirCheck Game::can_air_support(const std::string &kind, float x, float y) const 
 		c.ok = true;
 	}
 	return c;
+}
+
+// Would a bomb run on (x, y) hit anything of ours? Both bomb points along the approach from air_entry
+// (bomb_point, as the drop): an own structure with a footprint cell centre within BOMB_STRUCT_R plus
+// half a cell diagonal (blast_damage hits cell centres within BOMB_STRUCT_R; the margin covers the
+// cell itself), a soldier on the ground, a survivor outside or a vehicle out in the field within
+// BOMB_HURT_R.
+bool Game::bomb_hits_own(float x, float y) const {
+	const float mw = static_cast<float>(terrain.w) * CELL, mh = static_cast<float>(terrain.h) * CELL;
+	const Vec2 from = air_entry(x, y), t{ x, y };
+	const float sr = BOMB_STRUCT_R + CELL * 0.70710678f, hr = BOMB_HURT_R;
+	for (int k = 0; k < 2; ++k) {
+		const Vec2 p = bomb_point(from, t, k, mw, mh);
+		const int rc = static_cast<int>(std::ceil(sr / CELL)) + 1;
+		const int cx = static_cast<int>(p.x / CELL), cy = static_cast<int>(p.y / CELL);
+		for (int oy = -rc; oy <= rc; ++oy) {
+			for (int ox = -rc; ox <= rc; ++ox) {
+				const CellPos c{ cx + ox, cy + oy };
+				if (!in_bounds(c)) {
+					continue;
+				}
+				const int32_t si = struct_at[static_cast<size_t>(cell_index(c))];
+				const Vec2 q = cell_center(c.x, c.y);
+				if (si >= 0 && structures[static_cast<size_t>(si)].alive() && std::hypot(q.x - p.x, q.y - p.y) <= sr) {
+					return true;
+				}
+			}
+		}
+		for (const Squad &sq : squads_) {
+			for (const Soldier &so : sq.soldiers) {
+				if (!so.inside && !so.aboard && so.on_cell < 0 && std::hypot(so.x - p.x, so.y - p.y) <= hr) {
+					return true;
+				}
+			}
+		}
+		for (const Survivor &sv : survivors) {
+			if (!sv.inside && std::hypot(sv.x - p.x, sv.y - p.y) <= hr) {
+				return true;
+			}
+		}
+		for (const Vehicle &v : vehicles_) {
+			if (v.alive() && !v.in_bay && std::hypot(v.x - p.x, v.y - p.y) <= hr) {
+				return true;
+			}
+		}
+	}
+	return false;
 }
 
 bool Game::air_support(const std::string &kind, float x, float y) {
@@ -170,15 +228,16 @@ void Game::scout_drop() {
 		}
 		return;
 	}
-	const float len = std::max(1e-3f, std::hypot(t.x - f.from.x, t.y - f.from.y));
-	const float dx = (t.x - f.from.x) / len, dy = (t.y - f.from.y) / len, h = BOMB_SPACING_M * 0.5f;
+	const float mw = static_cast<float>(terrain.w) * CELL, mh = static_cast<float>(terrain.h) * CELL;
 	if (f.bombs == 0) {
 		f.bombs = 1;
-		drop_bomb(t.x - dx * h, t.y - dy * h);
+		const Vec2 b = bomb_point(f.from, t, 0, mw, mh);
+		drop_bomb(b.x, b.y);
 	}
 	if (f.bombs == 1 && f.t >= BOMB_GAP_S && !game_over) {
 		f.bombs = 2;
-		drop_bomb(t.x + dx * h, t.y + dy * h);
+		const Vec2 b = bomb_point(f.from, t, 1, mw, mh);
+		drop_bomb(b.x, b.y);
 		add_lure(t.x, t.y, BOMB_LURE_S, BOMB_PULL_M, false);
 		GameEvent e;
 		e.type = GameEvent::BombRunDone;
@@ -220,27 +279,15 @@ void Game::add_lure(float x, float y, float life, float pull, bool decoy) {
 	lures_.push_back(l);
 }
 
-// A free roam slot for a lure group, else the oldest ordinary roaming group's (its walkers turn into
-// ordinary walkers first; those near the lure join it right away). -1 when every slot holds a lure.
+// A free roam slot for a lure group, -1 when all ROAM_SLOTS are in use. Never releases a roaming group
+// (its walkers would turn into ordinary walkers and march on the base): a lure without a slot pulls nobody.
 int Game::take_roam_slot(int lure_id, float x, float y) {
 	int slot = -1;
 	for (int g = 0; g < ROAM_SLOTS && slot < 0; ++g) {
 		slot = roam_[g].active ? -1 : g;
 	}
 	if (slot < 0) {
-		uint32_t oldest = 0;
-		for (int g = 0; g < ROAM_SLOTS; ++g) {
-			if (!roam_[g].lure_id && (slot < 0 || roam_[g].serial < oldest)) {
-				slot = g;
-				oldest = roam_[g].serial;
-			}
-		}
-		if (slot < 0) {
-			return -1;
-		}
-		for (size_t i = 0; i < horde.capacity(); ++i) {
-			horde.roam[i] = horde.roam[i] == slot + 1 ? 0 : horde.roam[i];
-		}
+		return -1;
 	}
 	RoamGroup &g = roam_[slot];
 	g = RoamGroup();
@@ -254,12 +301,15 @@ int Game::take_roam_slot(int lure_id, float x, float y) {
 }
 
 // Every walker within the pull radius that no other lure holds joins this lure's group (night horde, day
-// wanderers and roaming hordes alike); counts the group. A decoy reports its group as a contact.
+// wanderers and roaming hordes alike); counts the group. The siege is never pulled off: a walker that is
+// attacking a structure or stands within LURE_SIEGE_M of the base does not join. A decoy reports its
+// group as a contact.
 void Game::lure_scan(Lure &l) {
 	if (l.slot >= 0 && !(roam_[l.slot].active && roam_[l.slot].lure_id == l.id)) {
 		l.slot = -1; // the group died out (update_roaming freed the slot)
 	}
-	const float r2 = l.pull * l.pull;
+	const float r2 = l.pull * l.pull, s2 = LURE_SIEGE_M * LURE_SIEGE_M;
+	const Vec2 base = cp_center();
 	int members = 0;
 	for (size_t i = 0; i < horde.capacity(); ++i) {
 		if (!horde.alive[i]) {
@@ -273,6 +323,10 @@ void Game::lure_scan(Lure &l) {
 		const float dx = horde.x[i] - l.x, dy = horde.y[i] - l.y;
 		if (dx * dx + dy * dy > r2 || (r && roam_[r - 1].lure_id)) {
 			continue;
+		}
+		const float bx = horde.x[i] - base.x, by = horde.y[i] - base.y;
+		if (horde.attacking[i] || bx * bx + by * by < s2) {
+			continue; // the siege stays on
 		}
 		if (l.slot < 0) {
 			l.slot = take_roam_slot(l.id, l.x, l.y);
@@ -289,26 +343,22 @@ void Game::lure_scan(Lure &l) {
 	}
 }
 
-// Gone quiet: its group roams on from here (fresh waypoints away from the base).
+// Gone quiet. By day its group roams on from here (fresh waypoints away from the base); at night its
+// walkers are ordinary walkers again (flow field: they join the siege) and the slot is free.
 void Game::end_lure(const Lure &l) {
-	if (l.slot >= 0 && roam_[l.slot].active && roam_[l.slot].lure_id == l.id) {
-		roam_[l.slot].lure_id = 0;
-		roam_route(roam_[l.slot], l.x, l.y);
+	if (l.slot < 0 || !roam_[l.slot].active || roam_[l.slot].lure_id != l.id) {
+		return;
 	}
-}
-
-bool Game::loud_near(float px, float py) const {
-	if (lure_attr_from_ >= attractors_.size()) {
-		return attractor_near(px, py);
-	}
-	const float r2 = ZOMBIE_JOG_RADIUS * ZOMBIE_JOG_RADIUS;
-	for (size_t k = 0; k < lure_attr_from_; ++k) {
-		const float dx = attractors_[k].x - px, dy = attractors_[k].y - py;
-		if (dx * dx + dy * dy < r2) {
-			return true;
+	if (clock.is_night()) {
+		const uint8_t tag = static_cast<uint8_t>(l.slot + 1);
+		for (size_t i = 0; i < horde.capacity(); ++i) {
+			horde.roam[i] = horde.roam[i] == tag ? 0 : horde.roam[i];
 		}
+		roam_[l.slot] = RoamGroup();
+		return;
 	}
-	return false;
+	roam_[l.slot].lure_id = 0;
+	roam_route(roam_[l.slot], l.x, l.y);
 }
 
 void Game::update_air(float dt) {

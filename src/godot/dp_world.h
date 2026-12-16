@@ -156,6 +156,7 @@ public:
 	Vector3 cell_to_world(const Vector2i &cell) const;
 	Vector2i get_map_size() const;
 	Vector2i get_command_post_cell() const; // top-left cell of the 2x2 command post
+	Vector2 get_base_center() const; // centre of the post / bunker footprint in metres (x, y = world x, z); (-1, -1) before start
 	Dictionary get_cell_info(const Vector2i &cell) const;
 	Dictionary preview_wall_line(const Vector2i &from, const Vector2i &to, int tier = -1) const;
 	int build_wall_line(const Vector2i &from, const Vector2i &to, int tier = -1);

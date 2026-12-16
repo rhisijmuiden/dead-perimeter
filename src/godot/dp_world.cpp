@@ -43,6 +43,7 @@ void DPWorld::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("cell_to_world", "cell"), &DPWorld::cell_to_world);
 	ClassDB::bind_method(D_METHOD("get_map_size"), &DPWorld::get_map_size);
 	ClassDB::bind_method(D_METHOD("get_command_post_cell"), &DPWorld::get_command_post_cell);
+	ClassDB::bind_method(D_METHOD("get_base_center"), &DPWorld::get_base_center);
 	ClassDB::bind_method(D_METHOD("get_cell_info", "cell"), &DPWorld::get_cell_info);
 	ClassDB::bind_method(D_METHOD("preview_wall_line", "from", "to", "tier"), &DPWorld::preview_wall_line, DEFVAL(-1));
 	ClassDB::bind_method(D_METHOD("build_wall_line", "from", "to", "tier"), &DPWorld::build_wall_line, DEFVAL(-1));
@@ -535,6 +536,14 @@ Vector2i DPWorld::get_command_post_cell() const {
 		return Vector2i(-1, -1);
 	}
 	return to_v2i(game_.command_post_cell());
+}
+
+Vector2 DPWorld::get_base_center() const {
+	if (!started_) {
+		return Vector2(-1.0f, -1.0f);
+	}
+	const dp::Vec2 c = game_.base_center();
+	return Vector2(c.x, c.y);
 }
 
 Dictionary DPWorld::get_cell_info(const Vector2i &cell) const {

@@ -1577,7 +1577,12 @@ func air_preview(t: String, cell: Vector2i) -> Dictionary:
 		r = world.call("can_air_support", kind, p.x, p.z)
 	else:
 		r = {"ok": false, "reason": "ERR_AIR_REFUSED"}
+	# The real base centre from the core (post or 4x4 bunker), so the no-go rings match the check.
 	var cp: Vector3 = (world.call("cell_to_world", world.call("get_command_post_cell")) as Vector3) + Vector3(1, 0, 1)
+	if world.has_method("get_base_center"):
+		var bc: Vector2 = world.call("get_base_center")
+		if bc.x >= 0.0:
+			cp = Vector3(bc.x, cp.y, bc.y)
 	var from := air_entry(p)
 	var dist := Vector2(p.x - from.x, p.z - from.z).length()
 	return {"valid": bool(r.get("ok", false)), "reason": str(r.get("reason", "")), "requires": str(r.get("requires", "")),

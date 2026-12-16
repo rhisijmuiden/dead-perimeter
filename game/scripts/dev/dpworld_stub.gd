@@ -292,6 +292,13 @@ func get_command_post_cell() -> Vector2i:
 	return _hq_anchor if _hq_stage == 2 else _cp
 
 
+## Centre of the post (2x2) or the bunker (4x4) in metres, like the core's cp_center.
+func get_base_center() -> Vector2:
+	if _hq_stage == 2:
+		return Vector2((_hq_anchor.x + 2) * CELL, (_hq_anchor.y + 2) * CELL)
+	return Vector2((_cp.x + 1) * CELL, (_cp.y + 1) * CELL)
+
+
 func get_map_size() -> Vector2i:
 	return MAP
 
@@ -880,7 +887,7 @@ func _update_zombies(dt: float) -> void:
 		to.y = 0.0
 		var d := to.length()
 		var lure := _decoy_near(z)
-		if lure != Vector3.INF:  # air support: a decoy pulls everything within 160 m
+		if lure != Vector3.INF:  # air support: a decoy pulls everything within 160 m, except the siege
 			var tl := lure - z
 			tl.y = 0.0
 			if tl.length() > 8.0:
@@ -3616,6 +3623,9 @@ func debug_destroy_vehicle(id: int) -> void:
 
 const AIR_COST := {"lure_drop": 30, "bomb_run": 50}
 const SCOUT_SPEED := 45.0
+const BOMB_HURT_R := 18.0
+const DECOY_PULL_R := 160.0
+const LURE_SIEGE_R := 60.0  # walkers this close to the base never join a decoy (the siege stays on)
 var _scout := {}          # {phase: inbound/over_target/outbound, kind, t, from, to, eta, node}
 var _air_cool := 0.0
 var _decoys: Array = []   # {x, y, t_left, members, node}
@@ -3653,7 +3663,8 @@ func can_air_support(kind: String, x: float, y: float) -> Dictionary:
 	if on_map:
 		var e := _air_entry(x, y)
 		eta = maxf(0.5, Vector2(x - e.x, y - e.z).length() / SCOUT_SPEED)
-	var cp := cell_to_world(_cp) + Vector3(CELL, 0, CELL)
+	var bc := get_base_center()
+	var cp := Vector3(bc.x, 0.0, bc.y)
 	var why := ""
 	if _game_over:
 		why = "ERR_GAME_OVER"
@@ -3704,7 +3715,8 @@ func _scout_pos() -> Vector3:
 
 func _scout_state() -> Dictionary:
 	if _scout.is_empty():
-		return {"phase": "idle", "kind": "", "x": 0.0, "y": 0.0, "alt": 0.0, "yaw": 0.0, "eta_s": 0.0}
+		return {"phase": "idle", "kind": "", "x": 0.0, "y": 0.0, "alt": 0.0, "yaw": 0.0, "eta_s": 0.0,
+			"target": Vector2.ZERO, "pos": Vector3.ZERO}
 	var p := _scout_pos()
 	var t: Vector3 = _scout.to
 	var f: Vector3 = _scout.from
@@ -3720,9 +3732,13 @@ func _decoy_state() -> Array:
 	return out
 
 
+## The decoy walker `z` joins (within its pull radius, not part of the siege), else Vector3.INF.
 func _decoy_near(z: Vector3) -> Vector3:
+	var bc := get_base_center()
+	if Vector2(z.x - bc.x, z.z - bc.y).length() < LURE_SIEGE_R:
+		return Vector3.INF
 	for d in _decoys:
-		if Vector2(z.x - float(d.x), z.z - float(d.y)).length() <= 160.0:
+		if Vector2(z.x - float(d.x), z.z - float(d.y)).length() <= DECOY_PULL_R:
 			return Vector3(d.x, 0, d.y)
 	return Vector3.INF
 
@@ -3734,7 +3750,8 @@ func _tick_air(dt: float) -> void:
 		d.t_left = float(d.t_left) - dt
 		var n := 0
 		for z in _zombies:
-			n += 1 if Vector2(z.x - float(d.x), z.z - float(d.y)).length() <= 160.0 else 0
+			var j := _decoy_near(z)
+			n += 1 if j != Vector3.INF and is_equal_approx(j.x, float(d.x)) and is_equal_approx(j.z, float(d.y)) else 0
 		d.members = n
 		if float(d.t_left) <= 0.0:
 			if is_instance_valid(d.get("node")):
@@ -3756,7 +3773,7 @@ func _tick_air(dt: float) -> void:
 		else:
 			var kills := 0
 			for i in range(_zombies.size() - 1, -1, -1):
-				if Vector2(_zombies[i].x - t.x, _zombies[i].z - t.z).length() <= 13.0:
+				if Vector2(_zombies[i].x - t.x, _zombies[i].z - t.z).length() <= BOMB_HURT_R:
 					_zombies.remove_at(i)
 					kills += 1
 			_killed += kills
