@@ -20,6 +20,7 @@
 #include <godot_cpp/classes/quad_mesh.hpp>
 #include <godot_cpp/classes/shader.hpp>
 #include <godot_cpp/classes/shader_material.hpp>
+#include <godot_cpp/classes/sky.hpp>
 #include <godot_cpp/classes/sphere_mesh.hpp>
 #include <godot_cpp/classes/time.hpp>
 #include <godot_cpp/classes/torus_mesh.hpp>
@@ -562,7 +563,20 @@ void DPWorld::setup_environment() {
 	add_child(sun_);
 
 	env_.instantiate();
-	env_->set_background(Environment::BG_COLOR);
+	{
+		Ref<Shader> sh;
+		sh.instantiate();
+		sh->set_code(SKY_SHADER);
+		m_sky_.instantiate();
+		m_sky_->set_shader(sh);
+		Ref<Sky> sky;
+		sky.instantiate();
+		sky->set_material(m_sky_);
+		sky->set_radiance_size(Sky::RADIANCE_SIZE_64);
+		sky->set_process_mode(Sky::PROCESS_MODE_QUALITY);
+		env_->set_sky(sky);
+	}
+	env_->set_background(Environment::BG_SKY);
 	env_->set_ambient_source(Environment::AMBIENT_SOURCE_COLOR);
 	// AgX keeps the warm sodium/fire highlights from clipping and holds contrast by day.
 	env_->set_tonemapper(Environment::TONE_MAPPER_AGX);
@@ -828,24 +842,68 @@ void DPWorld::build_terrain_mesh() {
 	mi->set_mesh(mesh);
 	content_->add_child(mi);
 
-	// Dark skirt beyond the map edge, a little below the lowest terrain, so the camera never shows
-	// the empty background (grey void by day) at the map border.
-	float lo = 1e9f;
-	for (int y = 0; y <= H; ++y) {
-		for (int x = 0; x <= W; ++x) {
-			lo = std::min(lo, t.corner(x, y));
+	// Land beyond the map edge (phase 5): the boundary extruded outwards in rings (4 m .. 700 m),
+	// flat at the edge height (kept above the water), drawn with the terrain material, whose biome
+	// map clamps at the border, so the edge biome simply carries on into the night haze. The old
+	// flat dark plane below the terrain read as a black band with the edge trees cut out against it.
+	struct Edge {
+		float x, z, nx, nz;
+	};
+	std::vector<Edge> loop;
+	const float MW = static_cast<float>(W) * dp::CELL, MH = static_cast<float>(H) * dp::CELL;
+	auto side = [&](int n, float x0, float z0, float dx, float dz, float nx, float nz) {
+		for (int i = 0; i <= n; ++i) {
+			loop.push_back({ x0 + dx * static_cast<float>(i), z0 + dz * static_cast<float>(i), nx, nz });
+		}
+	};
+	const float C = dp::CELL;
+	side(W, 0.0f, 0.0f, C, 0.0f, 0.0f, -1.0f);
+	loop.push_back({ MW, 0.0f, 1.0f, -1.0f });
+	side(H, MW, 0.0f, 0.0f, C, 1.0f, 0.0f);
+	loop.push_back({ MW, MH, 1.0f, 1.0f });
+	side(W, MW, MH, -C, 0.0f, 0.0f, 1.0f);
+	loop.push_back({ 0.0f, MH, -1.0f, 1.0f });
+	side(H, 0.0f, MH, 0.0f, -C, -1.0f, 0.0f);
+	loop.push_back({ 0.0f, 0.0f, -1.0f, -1.0f });
+	loop.push_back(loop.front());
+	static const float RING[] = { 0.0f, 4.0f, 14.0f, 40.0f, 120.0f, 700.0f };
+	constexpr int NR = static_cast<int>(sizeof(RING) / sizeof(RING[0]));
+	PackedVector3Array sv, sn;
+	PackedInt32Array si;
+	const int NL = static_cast<int>(loop.size());
+	for (int i = 0; i < NL; ++i) {
+		const Edge &e = loop[static_cast<size_t>(i)];
+		const int cx = std::clamp(static_cast<int>(std::lround(e.x / C)), 0, W), cz = std::clamp(static_cast<int>(std::lround(e.z / C)), 0, H);
+		const float h = t.corner(cx, cz);
+		for (int r = 0; r < NR; ++r) {
+			const float y = r == 0 ? h : std::max(h, t.water_level + 0.35f);
+			sv.push_back(Vector3(e.x + e.nx * RING[r], y, e.z + e.nz * RING[r]));
+			sn.push_back(Vector3(0, 1, 0));
 		}
 	}
-	Ref<PlaneMesh> skirt;
+	for (int i = 0; i + 1 < NL; ++i) {
+		for (int r = 0; r + 1 < NR; ++r) {
+			const int a0 = i * NR + r, a1 = a0 + 1, b0 = (i + 1) * NR + r, b1 = b0 + 1;
+			si.append(a0);
+			si.append(b0);
+			si.append(a1);
+			si.append(a1);
+			si.append(b0);
+			si.append(b1);
+		}
+	}
+	Array sa;
+	sa.resize(Mesh::ARRAY_MAX);
+	sa[Mesh::ARRAY_VERTEX] = sv;
+	sa[Mesh::ARRAY_NORMAL] = sn;
+	sa[Mesh::ARRAY_INDEX] = si;
+	Ref<ArrayMesh> skirt;
 	skirt.instantiate();
-	const float ext = 1400.0f;
-	skirt->set_size(Vector2(static_cast<float>(W) * dp::CELL + ext, static_cast<float>(H) * dp::CELL + ext));
-	Ref<StandardMaterial3D> sm = make_mat(Color(C_FOREST_FLOOR.r * 0.55f, C_FOREST_FLOOR.g * 0.55f, C_FOREST_FLOOR.b * 0.55f), 1.0f);
-	skirt->set_material(sm);
+	skirt->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES, sa);
+	skirt->surface_set_material(0, look_.terrain_material());
 	MeshInstance3D *sk = memnew(MeshInstance3D);
 	sk->set_name("Skirt");
 	sk->set_mesh(skirt);
-	sk->set_position(Vector3(static_cast<float>(W) * dp::CELL * 0.5f, lo - 0.35f, static_cast<float>(H) * dp::CELL * 0.5f));
 	sk->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
 	content_->add_child(sk);
 }
@@ -2420,7 +2478,22 @@ void DPWorld::update_lighting() {
 	if (m_soldier_.is_valid()) {
 		m_soldier_->set_shader_parameter("night", 1.0f - f);
 	}
-	env_->set_fog_light_color(sky);
+	// Night haze is moonlit, not black: a dark sky-coloured depth fog pulled far terrain and the
+	// skirt down to a near-black band at the map edge.
+	const Color haze = sky.lerp(Color(0.085f, 0.105f, 0.15f), 1.0f - f);
+	env_->set_fog_light_color(haze);
+	if (m_sky_.is_valid() && std::fabs(f - sky_sent_day_) > 0.01f) {
+		sky_sent_day_ = f;
+		m_sky_->set_shader_parameter("horizon", haze);
+		m_sky_->set_shader_parameter("zenith", Color(0.012f, 0.02f, 0.045f).lerp(Color(0.42f, 0.52f, 0.62f), f));
+		m_sky_->set_shader_parameter("night", 1.0f - f);
+	}
+	// Moon: a broader light source than the sun (softer shadow edges in the PCSS filter).
+	const float lsize = 0.6f + 0.9f * (1.0f - f);
+	if (std::fabs(lsize - sun_size_) > 0.02f) {
+		sun_size_ = lsize;
+		sun_->set_param(Light3D::PARAM_SIZE, lsize);
+	}
 	if (m_smoke_.is_valid()) {
 		// Soot scatters more than its day look: x5 albedo at night so the moon and lamps show it.
 		const float gain = 1.0f + 4.0f * (1.0f - f);

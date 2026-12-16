@@ -1238,6 +1238,8 @@ constexpr float TREE_FADE = 6.0f, TREE_SPREAD = 18.0f, TREE_BAND = (TREE_FADE + 
 
 // Moon light share in the night fog volume (lamps and searchlights: 1).
 constexpr float MOON_FOG = 0.9f;
+constexpr float FOG_DENSITY = 0.028f; // night ground fog at full night (was 0.04)
+const Color FOG_ALBEDO(0.88f, 0.9f, 0.86f);
 
 bool forward_plus() {
 	RenderingServer *rs = RenderingServer::get_singleton();
@@ -1369,13 +1371,16 @@ void DPLook::build(Node3D *parent, const dp::Game &g) {
 	if (forward_plus()) { // fog shaders do not exist in the Compatibility renderer
 		fog_mat_.instantiate();
 		fog_mat_->set_density(0.0f);
-		fog_mat_->set_albedo(Color(0.62f, 0.68f, 0.78f));
+		// Phase 5: a bright, neutral albedo (the moon and the blue ambient tint the haze cold anyway),
+		// thinner. With the old blue-grey albedo (0.62, 0.68, 0.78) at 0.04 the fog took ~15 % off the
+		// open grass at night and turned it blue. Measured on open grass (fog / no fog): 0.85 -> 1.01.
+		fog_mat_->set_albedo(FOG_ALBEDO);
 		fog_mat_->set_height_falloff(0.12f);
 		fog_mat_->set_edge_fade(0.05f);
 		fog_ = memnew(FogVolume);
 		fog_->set_name("NightFog");
 		fog_->set_shape(RenderingServer::FOG_VOLUME_SHAPE_BOX);
-		fog_->set_size(Vector3(map_m + 200.0f, 24.0f, map_m + 200.0f));
+		fog_->set_size(Vector3(map_m + 900.0f, 24.0f, map_m + 900.0f)); // over the forest skirt beyond the edge too
 		fog_->set_position(Vector3(map_m * 0.5f, 9.0f, map_m * 0.5f));
 		fog_->set_material(fog_mat_);
 		parent->add_child(fog_);
@@ -2084,7 +2089,7 @@ void DPLook::update_lighting(const dp::Game &g, Environment *env, DirectionalLig
 	// Thin: the haze must scatter (glow in the moonlight, clearly in the beams and round fires), not
 	// absorb. At 0.045 with forward-only scattering it took ~30 % off the moonlit ground seen from
 	// the high camera.
-	const float fog = want ? 0.04f * std::clamp((night - 0.35f) / 0.4f, 0.0f, 1.0f) : 0.0f;
+	const float fog = want ? FOG_DENSITY * std::clamp((night - 0.35f) / 0.4f, 0.0f, 1.0f) : 0.0f;
 	if (std::fabs(fog - sent_fog_) > 0.0005f && fog_mat_.is_valid()) {
 		sent_fog_ = fog;
 		fog_mat_->set_density(fog);
@@ -2132,15 +2137,19 @@ void DPLook::set_quality(int q, const dp::Game *g, Environment *env, Directional
 		env->set_ssil_radius(4.0f);
 		// Global volumetric density stays 0: only the ground fog volume has density.
 		env->set_volumetric_fog_density(0.0f);
-		env->set_volumetric_fog_albedo(Color(0.62f, 0.68f, 0.78f));
+		env->set_volumetric_fog_albedo(FOG_ALBEDO);
 		env->set_volumetric_fog_length(280.0f);
 		env->set_volumetric_fog_detail_spread(1.6f);
 		// A mild forward lobe: lamps and fires still halo, but the high camera also gets the moonlight
 		// scattered back up (at 0.45 almost none came back, so the fog only darkened the ground).
 		env->set_volumetric_fog_anisotropy(0.3f);
-		// Ambient lights the haze (cool blue), so the denser fog adds air instead of darkening the ground.
-		env->set_volumetric_fog_ambient_inject(0.8f);
-		env->set_volumetric_fog_sky_affect(0.0f);
+		// Ambient lights the haze (cool blue), so the fog adds air instead of darkening the ground; less
+		// than before (0.8) so it does not turn the grass blue.
+		env->set_volumetric_fog_ambient_inject(0.4f);
+		// The fog box veils the sky too: low rays cross it for hundreds of metres, so the horizon gets
+		// the same moonlit haze as the tree line in front of it (sky_affect 0 left a black band with
+		// the trees cut out against it); higher up the box is thin and the stars show.
+		env->set_volumetric_fog_sky_affect(1.0f);
 		env->set_volumetric_fog_temporal_reprojection_enabled(true);
 		vol_fog_on_ = -1; // update_lighting re-decides
 		if (rs) {
