@@ -597,6 +597,9 @@ float Game::veh_cell_cost(int cell, int own, bool wide) const {
 	if (!mines_.empty() && mines_[i] == 1) {
 		return -1.0f; // own armed mines are avoided
 	}
+	if (!trench_.empty() && trench_[i] == 2) {
+		return -1.0f; // a dug trench: no vehicle crosses it (filled with the dead or not)
+	}
 	const bool bridge = !terrain.bridge.empty() && terrain.bridge[i];
 	const Terrain t = terrain.cells[i];
 	if (t == Terrain::Water) {
@@ -686,7 +689,7 @@ void Game::ensure_vehicle_grid() const {
 		veh_static_trees_ = trees_version;
 		veh_comp_ok_ = false;
 	}
-	if (veh_comp_ok_ && veh_comp_[0].size() == n && veh_comp_struct_ == structures_version && veh_comp_mines_ == mines_version_) {
+	if (veh_comp_ok_ && veh_comp_[0].size() == n && veh_comp_struct_ == structures_version && veh_comp_mines_ == veh_block_ver()) {
 		return;
 	}
 	// [0] narrow vehicles, [1] wide ones (normal gates closed to them, vehicle gates by the middle cell).
@@ -702,7 +705,8 @@ void Game::ensure_vehicle_grid() const {
 				any_gate = any_gate || gate;
 				cost[i] = gate ? gate_cell_cost(s, static_cast<int>(i), W, g == 1) : -1.0f; // own gates open
 			} else {
-				cost[i] = !mines_.empty() && mines_[i] == 1 ? -1.0f : veh_static_[i]; // own armed mines are avoided
+				// Own armed mines are avoided; dug trenches are closed to vehicles.
+				cost[i] = (!mines_.empty() && mines_[i] == 1) || (!trench_.empty() && trench_[i] == 2) ? -1.0f : veh_static_[i];
 			}
 		}
 		if (g == 1 && !any_gate) {
@@ -736,7 +740,7 @@ void Game::ensure_vehicle_grid() const {
 	}
 	veh_comp_ok_ = true;
 	veh_comp_struct_ = structures_version;
-	veh_comp_mines_ = mines_version_;
+	veh_comp_mines_ = veh_block_ver();
 }
 
 int Game::nearest_veh_cell(float x, float y, int own, int radius, bool wide) const {
@@ -961,7 +965,7 @@ bool Game::vehicle_set_goal(Vehicle &v, float x, float y, bool in_bay, const Veh
 	v.path.clear();
 	v.path_i = 0;
 	v.path_struct_ver = structures_version;
-	v.path_mines_ver = mines_version_;
+	v.path_mines_ver = veh_block_ver();
 	v.stuck_t = 0.0f;
 	v.stuck_ref = -1.0f; // playtest: the first sample of the new route is the reference (tries are kept)
 	v.stuck_tries = 0;
@@ -1620,7 +1624,7 @@ void Game::vehicle_goal(Vehicle &v, float dt) {
 				// Bay fix round: or after VEH_RETURN_RETRY_S when the way home is open and only other vehicles
 				// made it give up (a crowd at a gate: it stood outside for good).
 				retry = v.arrived && !v.in_bay && v.unreachable &&
-						(v.path_struct_ver != structures_version || v.path_mines_ver != mines_version_ ||
+						(v.path_struct_ver != structures_version || v.path_mines_ver != veh_block_ver() ||
 								(v.still_t > VEH_RETURN_RETRY_S && std::fmod(v.still_t, VEH_RETURN_RETRY_S) < dt && veh_return_open(v)));
 				if (!retry) {
 					return;
@@ -1839,14 +1843,14 @@ void Game::vehicle_drive(Vehicle &v, float dt, bool night) {
 	// Structures / mines changed: re-plan only when a cell still ahead became impassable.
 	// Re-plans are capped per substep (VEH_REPLANS_PER_STEP): without budget the versions stay stale and
 	// the check runs again next substep, while the vehicle keeps driving (it never enters a blocked cell).
-	if (v.path_struct_ver != structures_version || v.path_mines_ver != mines_version_) {
+	if (v.path_struct_ver != structures_version || v.path_mines_ver != veh_block_ver()) {
 		bool blocked = false;
 		for (size_t k = v.path_i; k < v.path.size() && !blocked; ++k) {
 			blocked = veh_cell_cost(v.path[k], own, wide) < 0.0f;
 		}
 		if (!blocked) {
 			v.path_struct_ver = structures_version;
-			v.path_mines_ver = mines_version_;
+			v.path_mines_ver = veh_block_ver();
 		} else if (vehicle_replan_ok()) {
 			vehicle_set_goal(v, v.gx, v.gy, v.goal_in_bay);
 		}
@@ -2626,7 +2630,7 @@ void Game::vehicle_contacts(Vehicle &v, float dt) {
 		}
 		horde.attacking[i] = 1;
 		horde.heading[i] = yaw_of(-nx, -ny); // facing the hull
-		if (d < 0.0f) { // pushed out of the hull (not into a blocked cell)
+		if (d < 0.0f && horde.trench[i] < 0) { // pushed out of the hull (not into a blocked cell, not out of a trench)
 			const float px = clampf(horde.x[i] + nx * (0.05f - d), 0.01f, mw), py = clampf(horde.y[i] + ny * (0.05f - d), 0.01f, mh);
 			const int c = static_cast<int>(py / CELL) * terrain.w + static_cast<int>(px / CELL);
 			if (!is_blocked(c)) {
@@ -2651,8 +2655,8 @@ void Game::vehicle_contacts(Vehicle &v, float dt) {
 		const float lr = VEH_LIGHT_LURE_R, st = VEH_LIGHT_LURE_SPEED * dt;
 		auto lure = [&](int j) {
 			const size_t i = static_cast<size_t>(j);
-			if (!horde.alive[i] || horde.attacking[i]) {
-				return;
+			if (!horde.alive[i] || horde.attacking[i] || horde.trench[i] >= 0) {
+				return; // trapped in a trench: the lights cannot pull it out
 			}
 			const float dx = v.x - horde.x[i], dy = v.y - horde.y[i];
 			const float d2 = dx * dx + dy * dy;

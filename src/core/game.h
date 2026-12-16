@@ -389,6 +389,20 @@ constexpr int CLEAR_QUEUE_MAX = 2048; // marked cells at once (ERR_CLEAR_QUEUE_F
 constexpr float NOISE_CLEARING = 4.0f; // per crew member felling (chainsaws), day only
 constexpr float CLEAR_FLUSH_S = 1.0f; // finished cells reach the caches (trees, flow, vehicle grid) at most this often
 
+// ---------------------------------------------------------------- trenches
+// Trenches (docs/ARCHITECTURE.md "Trenches"): drag a rectangle over open ground, the repair crew left
+// over after repairs, upgrades and clearing digs it by day. A dug cell traps the dead that walk into it
+// until TRENCH_FILL of them (alive or dead) fill it; then it is bridged and they walk over, slowed.
+constexpr int TRENCH_COST = 3; // materials per cell, paid at order (refunded on cancel while not dug)
+constexpr float TRENCH_S_PER_CELL = 6.0f; // game seconds per cell per crew member
+constexpr int TRENCH_RECT_MAX = MINE_RECT_MAX; // cells per side of one mark / cancel rectangle
+constexpr int TRENCH_QUEUE_MAX = 2048; // marked cells at once (ERR_TRENCH_QUEUE_FULL past it)
+constexpr int TRENCH_FILL = 4; // walkers (trapped alive or dead) that fill one cell: then it is bridged
+constexpr float TRENCH_BRIDGE_SPEED = 0.5f; // speed factor of the dead crossing a bridged (full) cell
+constexpr float TRENCH_CLEAR_S = 60.0f; // game seconds of daylight to empty a full cell (burial detail)
+constexpr float NOISE_TRENCH = 2.0f; // per crew member digging (shovels), day only
+constexpr int TRENCH_GATE_KEEP = 2; // no trench within this many cells (Chebyshev) of a gate: the exit lanes
+
 // ---------------------------------------------------------------- step 3f vehicles and roads
 // Numbers from docs/ARCHITECTURE.md "Step 3f contract: vehicles outside the fort and roads" (first pass).
 // Player-laid roads: 0 none, 1 path (gravel), 2 road (asphalt), per map cell (Game::road_at).
@@ -752,6 +766,15 @@ struct ClearCheck {
 	float eta = 0.0f;
 	std::string reason;
 };
+// can_mark_trench: open-ground cells (not marked or dug yet) in the rectangle, their cost and the
+// digging time in game seconds with the current crew (-1: nobody on the repair crew).
+struct TrenchCheck {
+	bool ok = false;
+	int count = 0;
+	int cost = 0;
+	float eta = 0.0f;
+	std::string reason;
+};
 // A mine blast (render flash, light in the visibility grid, lure).
 struct MineBlast {
 	float x = 0.0f, y = 0.0f;
@@ -1049,7 +1072,8 @@ struct GameEvent {
 		DecoyDropped, // f = x, g = y (metres)
 		BombBlast, // one bomb (FX only): f = x, g = y, a = kills
 		BombRunDone, // both bombs down: a = kills, f = x, g = y (the target)
-		ClearingDone // forest clearing queue empty: a = cells cleared, b = materials back (wood)
+		ClearingDone, // forest clearing queue empty: a = cells cleared, b = materials back (wood)
+		TrenchDug // trench queue empty: a = cells dug since it last ran empty
 	};
 	Type type = DayStarted;
 	int a = 0, b = 0;
@@ -1292,6 +1316,46 @@ public:
 	const std::vector<int> &cleared_cells() const { return cleared_cells_; }
 	size_t cleared_flushed() const { return clear_flushed_; }
 	uint32_t clear_flushes() const { return clear_flushes_; }
+	// Trenches (game_trench.cpp): rectangle from..to, max TRENCH_RECT_MAX cells a side, any order,
+	// clipped to the map. Only open ground counts (trench_site_ok) and pays TRENCH_COST.
+	TrenchCheck can_mark_trench(CellPos from, CellPos to) const;
+	int mark_trench(CellPos from, CellPos to); // cells queued (0: refused, nothing paid)
+	// Marked cells leave the queue (TRENCH_COST back each); dug cells in the rectangle are filled in
+	// (free, no refund; walkers trapped there climb out). Returns marks cancelled + cells filled in.
+	int cancel_trench(CellPos from, CellPos to);
+	bool trench_site_ok(int cell) const; // open ground a trench may be marked on (ignores the current mark)
+	// Gate placement: a marked or dug trench cell within TRENCH_GATE_KEEP of the footprint (ERR_TRENCH_AT_GATE).
+	bool trench_near_gate_site(int x0, int y0, int fw, int fh) const;
+	// 0 none, 1 marked (queued or being dug), 2 dug; per map cell.
+	uint8_t trench_at(int cell) const {
+		return cell >= 0 && static_cast<size_t>(cell) < trench_.size() ? trench_[static_cast<size_t>(cell)] : 0;
+	}
+	// Fill of a dug cell: trapped walkers (alive) plus bodies, 0..TRENCH_FILL. Bridged at TRENCH_FILL.
+	int trench_fill(int cell) const {
+		return cell >= 0 && static_cast<size_t>(cell) < trench_fill_.size() ? trench_fill_[static_cast<size_t>(cell)] : 0;
+	}
+	int trench_live(int cell) const { // live walkers trapped in the cell
+		return cell >= 0 && static_cast<size_t>(cell) < trench_live_.size() ? trench_live_[static_cast<size_t>(cell)] : 0;
+	}
+	bool trench_bridged(int cell) const { return trench_at(cell) == 2 && trench_fill(cell) >= TRENCH_FILL; }
+	int trench_queued() const { return static_cast<int>(trench_queue_.size()); }
+	int trenches_dug() const { return static_cast<int>(trench_cells_.size()); }
+	int trench_trapped() const { return trench_trapped_; } // live walkers in trenches (last horde update)
+	int trench_working() const { return trench_working_; } // crew members digging in the last substep
+	bool trench_active(int cell) const; // a crew member is on this marked cell
+	float trench_progress(int cell) const; // 0..1 for a marked cell, else 0
+	template <typename F>
+	void for_each_trench_job(F f) const {
+		for (const TrenchJob &j : trench_queue_) {
+			f(j.cell, j.work / TRENCH_S_PER_CELL);
+		}
+	}
+	const std::vector<int> &trench_cells() const { return trench_cells_; } // dug cells (any order)
+	uint32_t trench_version() const { return trench_version_ + trench_fill_ver_; } // marks, digs, fill changes
+	uint32_t trench_layout_version() const { return trench_version_; } // marks, digs, fill-ins (not fill)
+	uint32_t trench_fill_version() const { return trench_fill_ver_; } // the fill of a dug cell changed
+	uint32_t trench_dug_version() const { return trench_route_ver_; } // the set of dug cells changed
+	int debug_dig_trench(CellPos from, CellPos to); // tests / bench: dig open ground in the rectangle now, free
 	Vec2 air_entry(float x, float y) const; // nearest map-edge point to (x, y): where the scout comes in
 	// Tests: the roam slot's lure id (0 = an ordinary roaming group or free) and current target point.
 	int roam_lure(int slot) const { return slot >= 0 && slot < ROAM_SLOTS && roam_[slot].active ? roam_[slot].lure_id : 0; }
@@ -1779,6 +1843,39 @@ private:
 	void flush_clearing();
 	void clearing_emptied();
 	float noise_clearing() const;
+	// Trenches (game_trench.cpp).
+	struct TrenchJob {
+		int cell = 0;
+		float work = 0.0f; // game seconds of digging done
+	};
+	std::vector<TrenchJob> trench_queue_; // order of ordering
+	std::vector<uint8_t> trench_; // per cell, see trench_at
+	std::vector<uint8_t> trench_fill_, trench_live_; // per cell, see trench_fill / trench_live
+	std::vector<int> trench_cells_; // dug cells
+	std::vector<int> trench_targets_; // cells picked with the repair targets (crew left over)
+	size_t trench_pick_from_ = 0;
+	int trench_working_ = 0, trench_trapped_ = 0, trench_done_cells_ = 0;
+	float trench_decay_acc_ = 0.0f;
+	uint32_t trench_version_ = 0; // layout: marks, digs, cancels / fill-ins
+	uint32_t trench_fill_ver_ = 0; // fill of dug cells (walkers falling in, bodies, clearing by day)
+	uint32_t trench_route_ver_ = 0; // bumped when a cell is dug or filled in (vehicle routes)
+	uint32_t veh_block_ver() const { return mines_version_ + trench_route_ver_; } // vehicle cost changes
+	void reset_trenches();
+	void pick_trench_targets(size_t slots);
+	void add_trench_targets(size_t slots);
+	void update_trenches(float dt);
+	void finish_trench(size_t job);
+	void trench_emptied();
+	void trench_on_kill(size_t slot); // drain_kills: a body in a trench fills it
+	// Horde::trench of a walker that climbed out of `cell` over the pile (and still stands on it).
+	static int32_t trench_escaped(int cell) { return -2 - cell; }
+	bool trench_keeps_routes(const std::vector<int> &extra) const; // can_mark_trench: no vehicle route cut
+	bool trench_vehicle_on(int cell) const; // a vehicle (not in its bay) stands on / next to the cell
+
+	void begin_horde_trench(); // update_horde: recount the live trapped walkers
+	void update_horde_trench(size_t i, int cur, bool &skip); // update_horde: fall in / stay trapped
+	bool trench_gate_lane(int x, int y) const;
+	float noise_trench() const;
 	void rating_up(const char *reason);
 	void materials_income(float dt);
 	void ammo_income(float dt);

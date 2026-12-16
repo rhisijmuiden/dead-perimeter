@@ -805,6 +805,7 @@ void DPWorld::build_static_world() {
 	build_detect(); // step 3e models (end of file)
 	build_vehicles(); // step 3f models (end of file)
 	build_clearing(); // forest clearing (end of file)
+	build_trenches(); // trenches (end of file)
 	init_fx(); // FX: pooled effects (dp_fx.cpp)
 }
 
@@ -2184,6 +2185,7 @@ void DPWorld::sync_visuals(float real_dt) {
 	update_air_support(real_dt); // air support: scout helicopter, decoy beacons
 	update_detect_visuals(real_dt); // step 3e
 	update_clearing_visuals(); // forest clearing: stakes on marked cells, stumps on felled ones
+	update_trench_visuals(); // trenches: string outlines on marked cells, pits on dug ones
 	update_bodies();
 	const uint64_t tfx = Time::get_singleton()->get_ticks_usec();
 	update_fx(real_dt); // FX: dp_fx.cpp
@@ -2491,14 +2493,16 @@ void DPWorld::update_zombies(float real_dt) {
 			walk_rate_[i] += (dph / sim_dt - walk_rate_[i]) * std::min(1.0f, sim_dt * 4.0f);
 		}
 		const float jog = std::clamp((walk_rate_[i] - 3.0f) / 2.3f, 0.0f, 1.0f);
-		const Vector3 o(h.x[i], ground(h.x[i], h.y[i]), h.y[i]);
+		// Trenches: a walker trapped in a dug cell stands chest-deep in the pit, clawing (attack pose).
+		const bool trapped = i < h.trench.size() && h.trench[i] >= 0;
+		const Vector3 o(h.x[i], ground(h.x[i], h.y[i]) - (trapped ? 0.75f : 0.0f), h.y[i]);
 		const bool full = !have_eye || (o - eye).length_squared() < WALKER_LOD_DIST * WALKER_LOD_DIST;
 		float *q = full ? pn + (kn++) * st : pf + (kf++) * st;
 		put_yaw(q, h.heading[i], Vector3(1, 1, 1), o);
 		const uint32_t look = h.look[i];
 		put_color(q, people::walker_outfit(look)); // top colour + trousers code (dp_people.h)
 		q[16] = h.anim[i];
-		q[17] = h.attacking[i] ? 1.0f : 0.0f;
+		q[17] = h.attacking[i] || trapped ? 1.0f : 0.0f;
 		q[18] = hash01(look * 2246822519u + 7u);
 		q[19] = jog;
 		++k;
@@ -7958,6 +7962,145 @@ void DPWorld::update_clearing_visuals() {
 	}
 	stumps_mm_.count = k;
 	stumps_mm_.end();
+}
+
+// ---------------------------------------------------------------- trenches
+
+namespace {
+
+const Color K_TRENCH_STRING = hex(0xE8DCC0); // pale survey string
+const Color K_TRENCH_PEG = hex(0x8A6A45);
+const Color K_TRENCH_SPOIL = hex(0x5C4A33); // thrown-up earth
+const Color K_TRENCH_EMPTY = hex(0x17120D); // an empty pit reads as a hole
+const Color K_TRENCH_FULL = hex(0x5A3A30); // full of the dead: bridged
+
+// Outline of one marked cell (2 m): four thin strips of string just above the ground, pegs at the corners.
+Ref<ArrayMesh> make_trench_mark_mesh(const Ref<Material> &mat) {
+	MeshBuilder mb;
+	const float r = 0.85f, y = 0.05f, w = 0.05f;
+	const Vector3 c[4] = { Vector3(-r, y, -r), Vector3(r, y, -r), Vector3(r, y, r), Vector3(-r, y, r) };
+	for (int i = 0; i < 4; ++i) {
+		strip(mb, c[i], c[(i + 1) % 4], w, K_TRENCH_STRING);
+		mb.block(Vector3(c[i].x, -0.1f, c[i].z), Vector2(0.03f, 0.03f), Vector2(0.02f, 0.02f), 0.35f, Vector3(), K_TRENCH_PEG, Vector2());
+	}
+	return mb.build(mat);
+}
+
+// The pit of a dug cell: a flat slab slightly above the ground (white: the instance colour paints it).
+Ref<ArrayMesh> make_trench_pit_mesh(const Ref<Material> &mat) {
+	MeshBuilder mb;
+	mb.block(Vector3(0, -0.2f, 0), Vector2(0.92f, 0.92f), Vector2(0.92f, 0.92f), 0.26f, Vector3(), Color(1, 1, 1), Vector2());
+	return mb.build(mat);
+}
+
+// Spoil around the pit: four low earth banks on the cell edge (neighbouring trench cells overlap them).
+Ref<ArrayMesh> make_trench_rim_mesh(const Ref<Material> &mat) {
+	MeshBuilder mb;
+	for (int i = 0; i < 4; ++i) {
+		const float a = static_cast<float>(i) * dp::PI * 0.5f;
+		ybox(mb, Vector3(std::cos(a) * 0.95f, -0.1f, std::sin(a) * 0.95f), Vector2(0.14f, 1.0f), Vector2(0.06f, 0.95f), 0.26f, a, K_TRENCH_SPOIL);
+	}
+	return mb.build(mat);
+}
+
+} // namespace
+
+namespace {
+// Darker = emptier; fills towards a dull red-brown heap of bodies, bridged when full.
+Color trench_pit_color(int fill) {
+	const float f = static_cast<float>(fill) / static_cast<float>(dp::TRENCH_FILL);
+	return K_TRENCH_EMPTY.lerp(K_TRENCH_FULL, std::clamp(f, 0.0f, 1.0f));
+}
+} // namespace
+
+void DPWorld::build_trenches() {
+	trench_marks_mm_.init(content_, make_trench_mark_mesh(model_mat()), false, false, 64, false, false);
+	Ref<StandardMaterial3D> pit = model_mat();
+	trench_pit_mm_.init(content_, make_trench_pit_mesh(pit), true, false, 64, false, false);
+	trench_rim_mm_.init(content_, make_trench_rim_mesh(model_mat()), false, true, 64, false, false);
+	seen_trench_ver_ = seen_trench_fill_ver_ = 0xFFFFFFFFu;
+	seen_trench_dug_ver_ = 0xFFFFFFFFu; // a new game builds the splat map itself
+}
+
+void DPWorld::update_trench_visuals() {
+	if (!trench_pit_mm_.inst) {
+		return;
+	}
+	if (seen_trench_dug_ver_ != game_.trench_dug_version()) {
+		// Cells dug or filled in: bare earth under them (worn-ground channel, grass folds away).
+		const bool first = seen_trench_dug_ver_ == 0xFFFFFFFFu;
+		seen_trench_dug_ver_ = game_.trench_dug_version();
+		if (!first) {
+			look_.structures_changed(game_);
+		}
+	}
+	// Fill only (walkers falling in, bodies, clearing by day: nearly every frame at night): recolour the
+	// pits in place. Marks, digs and fill-ins rebuild the three batches.
+	if (seen_trench_ver_ == game_.trench_layout_version()) {
+		if (seen_trench_fill_ver_ != game_.trench_fill_version()) {
+			seen_trench_fill_ver_ = game_.trench_fill_version();
+			const std::vector<int> &dug = game_.trench_cells();
+			const int nd = std::min(static_cast<int>(dug.size()), trench_pit_mm_.count);
+			for (int i = 0; i < nd; ++i) {
+				const Color col = trench_pit_color(game_.trench_fill(dug[static_cast<size_t>(i)]));
+				const float *q = trench_pit_mm_.bufs[trench_pit_mm_.cur].ptr() + i * trench_pit_mm_.stride() + 12;
+				if (q[0] != col.r || q[1] != col.g || q[2] != col.b) {
+					trench_pit_mm_.set_color(i, col);
+				}
+			}
+		}
+		return;
+	}
+	seen_trench_ver_ = game_.trench_layout_version();
+	seen_trench_fill_ver_ = game_.trench_fill_version();
+	const int w = game_.terrain.w;
+	// Tilted to the terrain under the cell so slabs and strings follow the slope.
+	auto basis_at = [&](float x, float y) {
+		const float d = 0.9f;
+		const float hx = ground(x + d, y) - ground(x - d, y), hz = ground(x, y + d) - ground(x, y - d);
+		const Vector3 n = Vector3(-hx, 2.0f * d, -hz).normalized();
+		if (n.y > 0.9999f) {
+			return Basis();
+		}
+		return Basis(Vector3(0, 1, 0).cross(n).normalized(), std::acos(std::clamp(n.y, -1.0f, 1.0f)));
+	};
+	const int nq = game_.trench_queued();
+	float *pm = trench_marks_mm_.begin(nq);
+	int k = 0;
+	game_.for_each_trench_job([&](int cell, float) {
+		if (k >= nq) {
+			return;
+		}
+		const dp::Vec2 c = dp::cell_center(cell % w, cell / w);
+		put_basis(pm + k * trench_marks_mm_.stride(), basis_at(c.x, c.y), world_pos(c.x, c.y, 0.0f));
+		++k;
+	});
+	trench_marks_mm_.count = k;
+	trench_marks_mm_.end();
+	const std::vector<int> &dug = game_.trench_cells();
+	const int nd = static_cast<int>(dug.size());
+	float *pp = trench_pit_mm_.begin(nd);
+	float *pr = trench_rim_mm_.begin(nd);
+	const int sp = trench_pit_mm_.stride(), sr = trench_rim_mm_.stride();
+	for (int i = 0; i < nd; ++i) {
+		const int cell = dug[static_cast<size_t>(i)];
+		const dp::Vec2 c = dp::cell_center(cell % w, cell / w);
+		const Basis b = basis_at(c.x, c.y);
+		const Vector3 o = world_pos(c.x, c.y, 0.0f);
+		put_basis(pp + i * sp, b, o);
+		const Color col = trench_pit_color(game_.trench_fill(cell));
+		float *q = pp + i * sp + 12;
+		q[0] = col.r;
+		q[1] = col.g;
+		q[2] = col.b;
+		q[3] = 1.0f;
+		const uint32_t h = mix32(static_cast<uint32_t>(cell) * 2654435761u + 13u);
+		put_basis(pr + i * sr, b * Basis::from_scale(Vector3(1.0f, 0.8f + 0.4f * hash01(h), 1.0f)), o);
+	}
+	trench_pit_mm_.count = nd;
+	trench_rim_mm_.count = nd;
+	trench_pit_mm_.end();
+	trench_rim_mm_.end();
 }
 
 } // namespace godot

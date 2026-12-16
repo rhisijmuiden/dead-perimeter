@@ -44,6 +44,8 @@ signal decoy_dropped(x: float, y: float)
 signal bomb_dropped(kills: int, x: float, y: float)
 # Forest clearing.
 signal clearing_done(cells: int, materials: int)
+# Trenches.
+signal trench_dug(cells: int)
 # Step 3f (vehicles outside the fort and roads).
 signal vehicle_arrived(id: int)
 signal vehicle_lost(id: int, name: String)
@@ -265,6 +267,7 @@ func new_game(seed: int) -> void:
 	_reset_3e()
 	_reset_3f()
 	_reset_clearing()
+	_reset_trenches()
 	_food = 40.0
 	_water = 40.0
 	_morale = 70.0
@@ -393,6 +396,18 @@ func get_cell_info(cell: Vector2i) -> Dictionary:
 	if out.clearing:
 		out.clearing_progress = _clear_work / CLEAR_S_PER_CELL if _clear_queue[0] == cell else 0.0
 	out.cleared = _cleared.has(cell)
+	out.trench = _trench_queue.has(cell)
+	if out.trench:
+		out.trench_progress = _trench_work / TRENCH_S_PER_CELL if _trench_queue[0] == cell else 0.0
+	out.trench_dug = _trench_dug.has(cell)
+	out.trench_ok = _trench_site(cell)
+	if out.trench_dug:
+		out.trench_fill = int(_trench_dug[cell])
+		out.trench_capacity = TRENCH_FILL
+		out.trench_trapped = 0
+		out.trench_bridged = int(_trench_dug[cell]) >= TRENCH_FILL
+	if out.trench or out.trench_dug:
+		out.buildable = false
 	return out
 
 
@@ -716,6 +731,8 @@ func get_state() -> Dictionary:
 		sources.append({"kind": "ciws", "amount": 45.0})
 	if _clear_working() > 0:
 		sources.append({"kind": "clearing", "amount": 4.0 * _clear_working()})
+	if _trench_working() > 0:
+		sources.append({"kind": "trenching", "amount": 2.0 * _trench_working()})
 	var demand := _demand()
 	var night := _day
 	var horde := maxi(8, roundi((10.0 + 1.2 * _noise) * (1.0 + 0.35 * (night - 1))))
@@ -808,6 +825,11 @@ func get_state() -> Dictionary:
 		"clearing_queued": _clear_queue.size(),
 		"clearing_rate": _clear_working() / CLEAR_S_PER_CELL * 60.0 / MINUTES_PER_SECOND if _clear_working() > 0 else 0.0,
 		"clearing_working": _clear_working(),
+		# Trenches: marked cells left, cells dug, walkers trapped (the stub's dead never fall in), diggers.
+		"trench_queued": _trench_queue.size(),
+		"trenches_dug": _trench_dug.size(),
+		"trench_trapped": 0,
+		"trench_working": _trench_working(),
 		"radar_towers": _cells_of("radar_tower").size(),
 		# Air support.
 		"scout_flight": _scout_state(),
@@ -877,6 +899,7 @@ func _process(delta: float) -> void:
 	_tick_3e(dt)
 	_tick_3f(dt)
 	_tick_clearing(dt)
+	_tick_trenches(dt)
 	if not _cells_of("generator").is_empty() and _fuel > 0.0:
 		_fuel = maxf(0.0, _fuel - 4.0 * hours)
 		if _fuel == 0.0 and not _fuel_warned:
@@ -3932,3 +3955,128 @@ func _clearing_emptied() -> void:
 	if int(_clear_done[0]) > 0:
 		clearing_done.emit(int(_clear_done[0]), int(_clear_done[1]))
 	_clear_done = [0, 0]
+
+
+# ---------------------------------------------------------------- trenches
+# Like DPWorld: open grass / sand marked in rectangles (max 12 x 12) costs TRENCH_COST a cell at order
+# (back on cancel); the builders left after felling dig them by day, TRENCH_S_PER_CELL game seconds a
+# cell each. Cancel also fills dug cells in (free). The stub's dead do not fall in (fill stays 0).
+
+const TRENCH_COST := 3
+const TRENCH_S_PER_CELL := 6.0
+const TRENCH_QUEUE_MAX := 2048
+const TRENCH_FILL := 4
+var _trench_queue: Array[Vector2i] = []
+var _trench_dug := {}      # cell -> fill
+var _trench_work := 0.0
+var _trench_ver := 0
+var _trench_done := 0
+
+
+func _reset_trenches() -> void:
+	_trench_queue.clear()
+	_trench_dug.clear()
+	_trench_work = 0.0
+	_trench_done = 0
+	_trench_ver += 1
+
+
+func _trench_working() -> int:
+	if _is_night or _game_over:
+		return 0
+	return mini(maxi(0, CLEAR_CREW - _clear_working()), _trench_queue.size())
+
+
+func _trench_site(c: Vector2i) -> bool:
+	return _terrain(c) in ["grass", "sand"] and not _occ.has(c) and not _mines.has(c) and not _roads.has(c) \
+			and not _trench_queue.has(c) and not _trench_dug.has(c)
+
+
+func can_mark_trench(a: Vector2i, b: Vector2i) -> Dictionary:
+	var reason := "ERR_GAME_OVER" if _game_over else _clear_rect_reason(a, b)
+	if reason == "ERR_CLEAR_TOO_LARGE":
+		reason = "ERR_TRENCH_TOO_LARGE"
+	var n := 0
+	if reason == "":
+		for c in _clear_cells(a, b):
+			if _trench_site(c):
+				n += 1
+		if n == 0:
+			reason = "ERR_NO_OPEN_GROUND"
+		elif _trench_queue.size() + n > TRENCH_QUEUE_MAX:
+			reason = "ERR_TRENCH_QUEUE_FULL"
+		elif n * TRENCH_COST > _materials:
+			reason = "ERR_NO_MATERIALS"
+	var eta := ceili(float(_trench_queue.size() + n) / CLEAR_CREW) * TRENCH_S_PER_CELL
+	return {"ok": reason == "", "reason": reason, "count": n, "cost": n * TRENCH_COST, "eta": eta}
+
+
+func mark_trench(a: Vector2i, b: Vector2i) -> int:
+	if not bool(can_mark_trench(a, b).ok):
+		return 0
+	var n := 0
+	for c in _clear_cells(a, b):
+		if _trench_site(c):
+			_trench_queue.append(c)
+			n += 1
+	_materials -= n * TRENCH_COST
+	_trench_ver += 1
+	return n
+
+
+func cancel_trench(a: Vector2i, b: Vector2i) -> int:
+	if _game_over or _clear_rect_reason(a, b) != "":
+		return 0
+	var marks := 0
+	var filled := 0
+	for c in _clear_cells(a, b):
+		if _trench_queue.has(c):
+			_trench_queue.erase(c)
+			marks += 1
+		elif _trench_dug.has(c):
+			_trench_dug.erase(c)
+			filled += 1
+	if marks + filled > 0:
+		_materials += marks * TRENCH_COST
+		_trench_ver += 1
+		if marks > 0 and _trench_queue.is_empty():
+			_trench_emptied()
+	return marks + filled
+
+
+## cell_index * 16 + code: 1 marked, 2 being dug, 3 + fill dug.
+func get_trenches() -> PackedInt32Array:
+	var out := PackedInt32Array()
+	var working := _trench_working()
+	for i in _trench_queue.size():
+		var c: Vector2i = _trench_queue[i]
+		out.append((c.y * MAP.x + c.x) * 16 + (2 if i < working else 1))
+	for c in _trench_dug:
+		out.append((c.y * MAP.x + c.x) * 16 + 3 + int(_trench_dug[c]))
+	return out
+
+
+func get_trench_version() -> int:
+	return _trench_ver
+
+
+func _tick_trenches(dt: float) -> void:
+	var crew := _trench_working()
+	if crew <= 0:
+		return
+	_trench_work += dt * crew
+	while _trench_work >= TRENCH_S_PER_CELL and not _trench_queue.is_empty():
+		_trench_work -= TRENCH_S_PER_CELL
+		var c: Vector2i = _trench_queue.pop_front()
+		_trench_dug[c] = 0
+		_trench_done += 1
+		_trench_ver += 1
+		if _trench_queue.is_empty():
+			_trench_emptied()
+
+
+func _trench_emptied() -> void:
+	_trench_work = 0.0
+	if _trench_done > 0:
+		trench_dug.emit(_trench_done)
+	_trench_done = 0

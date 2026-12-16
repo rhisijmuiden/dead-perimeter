@@ -25,6 +25,8 @@
 //     sortieing round the ring again and again, vs 5,000 walkers (`core_bench 60 vehicles`); then the
 //     routing worst cases: a long route, a walled pocket, and a wall cutting all 8 routes at once.
 //   - air support: the minefield siege plus 7 roaming hordes and a decoy (`core_bench 60 air`).
+//   - trenches: the 6-MG base with a trench ring outside the wall vs 5,000 walkers (`core_bench 60 trench`
+//     runs it next to the plain 5,000 step scenario).
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -185,6 +187,56 @@ void bench_steps(int n, float seconds) {
 			game_over_at >= 0 ? " (GAME OVER, stopped early)" : "");
 }
 
+// Trenches: the 6-MG base with a 1-cell trench ring 4 cells outside the wall (gate lane left open), vs
+// n walkers topped up every step. Walkers fall in, fill the cells, climb out over the bridged ones.
+void bench_trench(int n, float seconds) {
+	Game g;
+	g.new_game(42);
+	build_base(g);
+	const CellPos cp = g.command_post_cell();
+	const int r = 16;
+	int dug = 0;
+	for (int k = -r; k <= r + 1; k += TRENCH_RECT_MAX) {
+		const int e = std::min(r + 1, k + TRENCH_RECT_MAX - 1);
+		dug += g.debug_dig_trench({ cp.x + k, cp.y - r }, { cp.x + e, cp.y - r });
+		dug += g.debug_dig_trench({ cp.x + k, cp.y + r + 1 }, { cp.x + e, cp.y + r + 1 });
+		dug += g.debug_dig_trench({ cp.x - r, cp.y + k }, { cp.x - r, cp.y + e });
+		dug += g.debug_dig_trench({ cp.x + r + 1, cp.y + k }, { cp.x + r + 1, cp.y + e });
+	}
+	g.skip_to_night();
+	g.step(1.0f / 30.0f);
+	Rng rng(n * 7919u + 3u);
+	spawn_ring(g, rng, std::max(0, n - g.horde.alive_count));
+	const int steps = static_cast<int>(seconds * 30.0f);
+	std::vector<double> times;
+	times.reserve(static_cast<size_t>(steps));
+	const int kills0 = g.zombies_killed;
+	int max_trapped = 0;
+	for (int s = 0; s < steps; ++s) {
+		const Clock::time_point t0 = Clock::now();
+		g.step(1.0f / 30.0f);
+		times.push_back(ms_since(t0));
+		g.events.clear();
+		g.shots.clear();
+		max_trapped = std::max(max_trapped, g.trench_trapped());
+		if (g.game_over) {
+			break;
+		}
+		spawn_ring(g, rng, n - g.horde.alive_count);
+		repair(g);
+	}
+	int bridged = 0;
+	for (const int c : g.trench_cells()) {
+		bridged += g.trench_bridged(c) ? 1 : 0;
+	}
+	double sum = 0.0;
+	for (double t : times) {
+		sum += t;
+	}
+	std::printf("trench ring %d cells %5d zom : mean %7.3f  p95 %7.3f  max %7.3f ms | kills %d, trapped max %d, bridged %d\n",
+			dug, n, sum / static_cast<double>(std::max<size_t>(1, times.size())), percentile(times, 0.95), percentile(times, 1.0),
+			g.zombies_killed - kills0, max_trapped, bridged);
+}
 
 // 30 economy buildings on a 4-cell lattice inside a 37x37 wall ring (1-cell lanes between them),
 // a gate, a generator and six MG nests; 40 survivors.
@@ -962,6 +1014,11 @@ int main(int argc, char **argv) {
 		bench_air(seconds);
 		return 0;
 	}
+	if (argc > 2 && std::string(argv[2]) == "trench") { // only the trench scenario (and the plain 5,000 one)
+		bench_steps(5000, seconds);
+		bench_trench(5000, seconds);
+		return 0;
+	}
 	if (argc > 2 && std::string(argv[2]) == "vehicles") { // only the step 3f scenario
 		bench_vehicles(seconds);
 		return 0;
@@ -984,5 +1041,6 @@ int main(int argc, char **argv) {
 	bench_detect(seconds);
 	bench_vehicles(seconds);
 	bench_air(seconds);
+	bench_trench(5000, seconds);
 	return 0;
 }

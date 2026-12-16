@@ -76,7 +76,7 @@ RoadCheck Game::can_place_road(CellPos from, CellPos to, const std::string &kind
 			}
 			continue;
 		}
-		if (mine_at(ci) != 0) {
+		if (mine_at(ci) != 0 || trench_at(ci) != 0) {
 			ok = false; // step 3f playtest: clear the minefield first (armed or spent), like buildings
 			if (r.reason.empty()) {
 				r.reason = "ERR_NOT_BUILDABLE";

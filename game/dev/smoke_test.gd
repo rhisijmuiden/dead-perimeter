@@ -64,6 +64,7 @@ func _run() -> void:
 	_detection(w)
 	_air_support(w)
 	_clearing(w)
+	_trenches(w)
 	_vehicles(w)
 	_settings_file()
 	_signals.clear()
@@ -811,6 +812,73 @@ func _clearing(w: Node3D) -> void:
 	print("clearing: 132 cells felled, +%d materials, forest rebuild %d us (%d cells, %d chunks, %d rebuilds); full tree rebuild %d us" % [
 		done[0][1] if done.size() > 0 else 0, rs.get("forest_usec", -1), rs.get("forest_cells", -1),
 		rs.get("forest_chunks", -1), rs.get("forest_updates", -1), rs2.get("trees_usec", -1)])
+
+
+# ---------------------------------------------------------------- trenches
+
+const STATE_KEYS_TRENCH := ["trench_queued", "trenches_dug", "trench_trapped", "trench_working"]
+
+
+# Top-left of the nearest w x h block where every cell may take a trench (can_mark_trench counts all).
+func _find_open(w: Node3D, sw: int, sh: int) -> Vector2i:
+	var cp: Vector2i = w.get_command_post_cell()
+	for r in range(14, 140, 3):
+		for dy in range(-r, r + 1, 3):
+			for dx in [-r, r]:
+				for p in [Vector2i(cp.x + dx, cp.y + dy), Vector2i(cp.x + dy, cp.y + dx)]:
+					if int(w.can_mark_trench(p, p + Vector2i(sw - 1, sh - 1))["count"]) == sw * sh:
+						return p
+	return Vector2i(-1, -1)
+
+
+func _trenches(w: Node3D) -> void:
+	var dug := []
+	w.connect("trench_dug", func(cells): dug.append(cells))
+	w.new_game(7171)
+	w.debug_set_supply_line(false)
+	var st: Dictionary = w.get_state()
+	for k in STATE_KEYS_TRENCH:
+		_check(st.has(k), "get_state() has %s" % k)
+	_check(w.can_mark_trench(Vector2i(0, 0), Vector2i(12, 0))["reason"] == "ERR_TRENCH_TOO_LARGE", "trench: 13 wide refused")
+	_check(w.can_mark_trench(Vector2i(-50, -50), Vector2i(-40, -40))["reason"] == "ERR_OFF_MAP", "trench: off the map refused")
+	_check(w.mark_trench(Vector2i(-2147483648, 0), Vector2i(2147483647, 0)) == 0, "trench: hostile rectangle refused")
+	var a := _find_open(w, 8, 1)
+	_check(a.x >= 0, "trench: an 8x1 open strip near the post")
+	if a.x < 0:
+		return
+	var b := a + Vector2i(7, 0)
+	var chk: Dictionary = w.can_mark_trench(a, b)
+	_check(chk["ok"] and int(chk["count"]) == 8 and int(chk["cost"]) == 24 and float(chk["eta"]) > 0.0, "trench: preview %s" % chk)
+	var m0: int = w.get_state()["materials"]
+	_check(w.mark_trench(a, b) == 8, "trench: 8 cells marked")
+	_check(int(w.get_state()["materials"]) == m0 - 24, "trench: paid at order")
+	_check(w.get_trenches().size() == 8 and int(w.get_state()["trench_queued"]) == 8, "trench: queue of 8")
+	var ci: Dictionary = w.get_cell_info(a)
+	_check(bool(ci["trench"]) and not bool(ci["buildable"]), "trench: cell info shows the mark, not buildable %s" % ci)
+	_check(not bool(w.can_place("pole", a, 0)["valid"]), "trench: no building on a marked cell")
+	w.debug_advance(1.0)
+	st = w.get_state()
+	var noisy := false
+	for src in st["noise_sources"]:
+		noisy = noisy or str(src["kind"]) == "trenching"
+	_check(noisy and int(st["trench_working"]) > 0, "trench: crew digging, noise source %s" % [st["noise_sources"]])
+	w.debug_advance(20.0)
+	st = w.get_state()
+	_check(int(st["trench_queued"]) == 0 and int(st["trenches_dug"]) == 8, "trench: all dug (%d left, %d dug)" % [st["trench_queued"], st["trenches_dug"]])
+	_check(dug.size() == 1 and int(dug[0]) == 8, "trench_dug signal %s" % [dug])
+	ci = w.get_cell_info(a)
+	_check(bool(ci["trench_dug"]) and int(ci["trench_fill"]) == 0 and not bool(ci["trench_bridged"]), "trench: dug cell info %s" % ci)
+	var codes := 0
+	for v in w.get_trenches():
+		codes += 1 if (v & 15) == 3 else 0
+	_check(codes == 8, "trench: get_trenches has 8 empty dug cells")
+	# Fill the strip in again: free, the ground is buildable.
+	var m1: int = w.get_state()["materials"]
+	_check(w.cancel_trench(a, b) == 8, "trench: filled in")
+	_check(int(w.get_state()["materials"]) == m1 and int(w.get_state()["trenches_dug"]) == 0, "trench: fill-in is free")
+	_check(bool(w.get_cell_info(a)["buildable"]), "trench: ground buildable again")
+	w.debug_advance(0.2)  # the renderer syncs on the version change
+	print("trench: 8 cells dug and filled in again")
 
 
 # `n` free cells in a row (x direction), near the command post.
