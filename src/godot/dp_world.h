@@ -288,7 +288,8 @@ private:
 		float last_flash = 0.0f; // mg: to spot a new shot (re-roll the flash shape)
 		Node3D *gate_hinge = nullptr; // gate
 		CPUParticles3D *smoke = nullptr; // generator
-		OmniLight3D *lamp = nullptr; // command post / generator lamp
+		OmniLight3D *lamp = nullptr; // command post / generator lamp / pole lamp / barracks window spill
+		float flicker_seed = 0.0f; // pole: phase of its brown-out flicker
 		float smoke_dir = 1e9f; // generator: wind direction the smoke drift was last set for
 		// Step 3a
 		Node3D *crops = nullptr; // field: crop rows, scaled by growth / trampling
@@ -452,6 +453,7 @@ private:
 	uint64_t stat_fx_usec_ = 0, stat_drain_usec_ = 0; // last frame: update_fx, drain_events (sim events -> FX, tracers)
 	uint64_t stat_worn_usec_ = 0, stat_worn_updates_ = 0; // last / count of worn-ground refreshes
 	uint32_t stat_wall_rebuilds_ = 0, stat_wall_color_updates_ = 0, stat_pole_lamps_ = 0;
+	uint32_t stat_shadow_lights_ = 0, stat_light_cands_ = 0; // light budget: shadowed / candidate local lights
 	int64_t stat_wall_tris_ = 0, stat_wall_shadow_tris_ = 0; // per drawn copy, after the last rebuild
 
 	// Shared materials
@@ -511,6 +513,16 @@ private:
 	void update_survivors(float real_dt);
 	void update_tracers(float real_dt);
 	void update_lighting();
+	// Phase 5 light budget: real shadows only for the few local lights (searchlights, flares, lamps)
+	// nearest the camera focus, per quality preset (re-ranked 4x a second).
+	struct LightCand {
+		Light3D *light;
+		float score;
+	};
+	std::vector<LightCand> light_cands_;
+	float light_budget_t_ = 0.0f;
+	void update_light_budget(float real_dt);
+	Vector3 camera_focus() const;
 	// Step 3c models (dp_world_render.cpp, end of file).
 	void make_command_post_visual(StructVisual &v, Node3D *root, const dp::Structure &s);
 	void make_barracks_visual(StructVisual &v, Node3D *root, const dp::Structure &s);

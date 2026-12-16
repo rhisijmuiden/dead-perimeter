@@ -453,6 +453,9 @@ constexpr float BEAM_BOUND = 1.45f;
 
 // Pole lamps lit at the same time (each is an OmniLight3D; see make_visual).
 constexpr int POLE_LAMPS_MAX = 16;
+constexpr float POLE_LAMP_ENERGY = 1.8f;
+// Real shadows for the local lights nearest the camera focus, per preset (Low .. Ultra).
+constexpr int SHADOW_LIGHTS_Q[4] = { 0, 2, 4, 6 };
 
 const AABB MAP_AABB(Vector3(-10, -20, -10), Vector3(dp::MAP_W *dp::CELL + 20, 80, dp::MAP_H *dp::CELL + 20));
 
@@ -1685,13 +1688,23 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 				bld::pole(mb);
 				add_built(root, mb, m_model_);
 			}
-			// Many poles: cheap lights. No shadows, short range, faded out with distance, and at most
-			// POLE_LAMPS_MAX lit at once (update_structures).
+			// Many poles: cheap lights. Short range, faded out with distance, at most POLE_LAMPS_MAX
+			// lit at once (update_structures); shadows only for the nearest few (light budget). A warm
+			// pool on the ground under a glowing lamp; flickers while the grid is short of power.
 			v.lamp = memnew(OmniLight3D);
 			v.lamp->set_color(C_SODIUM);
-			v.lamp->set_param(Light3D::PARAM_RANGE, 10.5f);
-			v.lamp->set_param(Light3D::PARAM_ENERGY, 1.4f);
+			v.lamp->set_param(Light3D::PARAM_RANGE, 12.0f);
+			v.lamp->set_param(Light3D::PARAM_ENERGY, POLE_LAMP_ENERGY);
+			v.lamp->set_param(Light3D::PARAM_ATTENUATION, 1.3f);
+			v.lamp->set_param(Light3D::PARAM_SIZE, 0.15f);
+			v.lamp->set_param(Light3D::PARAM_SHADOW_BIAS, 0.06f);
+			v.lamp->set_shadow_mode(OmniLight3D::SHADOW_DUAL_PARABOLOID);
 			v.lamp->set_shadow(false);
+			v.glow = memnew(Node3D);
+			v.glow->set_visible(false);
+			root->add_child(v.glow);
+			add_mesh(v.glow, box(Vector3(0.12f, 0.025f, 0.26f), m_lamp_glow_), Vector3(0, 6.435f, -0.2f));
+			v.flicker_seed = hash01(static_cast<uint32_t>(s.x * 7919 + s.y * 104729)) * 100.0f;
 			v.lamp->set_enable_distance_fade(true);
 			v.lamp->set_distance_fade_begin(90.0f);
 			v.lamp->set_distance_fade_length(30.0f);
@@ -2115,6 +2128,13 @@ void DPWorld::update_structures(float real_dt) {
 		any_running = any_running || (s.kind == dp::Kind::Generator && s.running);
 	}
 	int pole_lamps = 0;
+	// Brown-out: lamps flicker while the generators and wind cannot carry the demand, or the fuel
+	// is nearly gone (0 = steady .. 1 = struggling).
+	const float demand = game_.power_demand(), produced = game_.power_produced();
+	float strain = demand > 0.1f ? std::clamp((demand - produced) / demand * 2.0f, 0.0f, 1.0f) : 0.0f;
+	if (any_running) {
+		strain = std::max(strain, std::clamp(1.0f - game_.fuel / 8.0f, 0.0f, 1.0f));
+	}
 	for (size_t i = 0; i < visuals_.size() && i < game_.structures.size(); ++i) {
 		StructVisual &v = visuals_[i];
 		const dp::Structure &s = game_.structures[i];
@@ -2227,6 +2247,21 @@ void DPWorld::update_structures(float real_dt) {
 				if (v.lamp->is_visible() != lit) {
 					v.lamp->set_visible(lit);
 				}
+				float k = 1.0f;
+				if (lit && strain > 0.0f) {
+					// Sagging voltage: a slow dim wander plus short dropouts, per lamp out of phase.
+					const float t = anim_time_ + v.flicker_seed;
+					const float wander = 0.5f + 0.5f * std::sin(t * 2.3f) * std::sin(t * 0.71f + 1.3f);
+					const float drop = std::sin(t * 13.0f) * std::sin(t * 7.7f + 0.4f) > 0.55f ? 1.0f : 0.0f;
+					k = 1.0f - strain * (0.4f * wander + 0.55f * drop);
+				}
+				if (lit && std::fabs(v.lamp->get_param(Light3D::PARAM_ENERGY) - POLE_LAMP_ENERGY * k) > 0.01f) {
+					v.lamp->set_param(Light3D::PARAM_ENERGY, POLE_LAMP_ENERGY * k);
+				}
+				const bool bulb = lit && k > 0.5f;
+				if (v.glow->is_visible() != bulb) {
+					v.glow->set_visible(bulb);
+				}
 				break;
 			}
 			case dp::Kind::ResearchTent: {
@@ -2260,6 +2295,9 @@ void DPWorld::update_structures(float real_dt) {
 				if (v.glow && v.glow->is_visible() != lit) {
 					v.glow->set_visible(lit);
 				}
+				if (v.lamp && v.lamp->is_visible() != lit) {
+					v.lamp->set_visible(lit);
+				}
 				update_damage(v, s);
 				break;
 			}
@@ -2272,6 +2310,64 @@ void DPWorld::update_structures(float real_dt) {
 		}
 	}
 	stat_pole_lamps_ = static_cast<uint32_t>(pole_lamps);
+	update_light_budget(real_dt);
+}
+
+Vector3 DPWorld::camera_focus() const {
+	Vector3 focus(256, 0, 256);
+	if (Viewport *vp = get_viewport()) {
+		if (Camera3D *cam = vp->get_camera_3d()) {
+			const Transform3D xf = cam->get_global_transform();
+			const Vector3 fwd = -xf.basis.get_column(2);
+			focus = fwd.y < -0.05f ? xf.origin + fwd * ((ground(xf.origin.x, xf.origin.z) - xf.origin.y) / fwd.y) : xf.origin;
+		}
+	}
+	return focus;
+}
+
+// Phase 5: which local lights get real shadows. Candidates are the lit searchlights, flares, pole
+// lamps and building lights; the nearest to the camera focus win (flares first, then searchlights,
+// whose beams sweep the field), up to SHADOW_LIGHTS_Q by preset, none further than 90 m. Shadows are
+// switched only when the choice changes (each switch re-packs the shadow atlas).
+void DPWorld::update_light_budget(float real_dt) {
+	light_budget_t_ -= real_dt;
+	if (light_budget_t_ > 0.0f) {
+		return;
+	}
+	light_budget_t_ = 0.25f;
+	const Vector3 focus = camera_focus();
+	light_cands_.clear();
+	auto add = [&](Light3D *l, float weight) {
+		if (l && l->is_visible_in_tree()) {
+			const Vector3 p = l->get_global_position();
+			const float d2 = Vector2(p.x - focus.x, p.z - focus.z).length_squared();
+			light_cands_.push_back({ l, d2 > 90.0f * 90.0f ? 1e30f : d2 * weight });
+		}
+	};
+	for (const StructVisual &v : visuals_) {
+		if (!v.root) {
+			continue;
+		}
+		add(v.searchlight, 0.6f);
+		if (v.kind == dp::Kind::Pole || v.kind == dp::Kind::Barracks || v.kind == dp::Kind::CommandPost || v.kind == dp::Kind::ResearchTent) {
+			add(v.lamp, 1.0f);
+		}
+	}
+	for (int i = 0; i < DPFx::MAX_FLARES; ++i) {
+		add(fx_.flare_light(i), 0.3f);
+	}
+	std::sort(light_cands_.begin(), light_cands_.end(), [](const LightCand &a, const LightCand &b) { return a.score < b.score; });
+	const int k = SHADOW_LIGHTS_Q[std::clamp(look_.quality(), 0, 3)];
+	int on = 0;
+	for (size_t i = 0; i < light_cands_.size(); ++i) {
+		const bool want = static_cast<int>(i) < k && light_cands_[i].score < 1e29f;
+		on += want ? 1 : 0;
+		if (light_cands_[i].light->has_shadow() != want) {
+			light_cands_[i].light->set_shadow(want);
+		}
+	}
+	stat_shadow_lights_ = static_cast<uint32_t>(on);
+	stat_light_cands_ = static_cast<uint32_t>(light_cands_.size());
 }
 
 void DPWorld::update_zombies(float real_dt) {
@@ -3423,6 +3519,17 @@ void DPWorld::make_barracks_visual(StructVisual &v, Node3D *root, const dp::Stru
 	v.glow->set_visible(false);
 	body->add_child(v.glow);
 	add_built(v.glow, glow, m_lamp_glow_, Vector3(), false);
+	// Warm window spill: a low light in front of the long side lays a pool on the ground (phase 5).
+	v.lamp = memnew(OmniLight3D);
+	v.lamp->set_color(C_SODIUM.lerp(Color(1, 1, 1), 0.2f));
+	v.lamp->set_param(Light3D::PARAM_RANGE, std::max(L * 0.75f, 6.0f));
+	v.lamp->set_param(Light3D::PARAM_ENERGY, 1.2f);
+	v.lamp->set_param(Light3D::PARAM_SHADOW_BIAS, 0.06f);
+	v.lamp->set_shadow_mode(OmniLight3D::SHADOW_DUAL_PARABOLOID);
+	v.lamp->set_shadow(false);
+	v.lamp->set_position(Vector3(0.0f, 1.6f, D * 0.5f + 1.2f));
+	v.lamp->set_visible(false);
+	body->add_child(v.lamp);
 	add_damage_overlays(v, body, L * 0.5f, D * 0.5f, 2.4f, static_cast<uint32_t>(s.x * 97 + s.y * 13), K_OLIVE);
 }
 
