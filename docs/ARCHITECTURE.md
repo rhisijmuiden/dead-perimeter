@@ -22,7 +22,7 @@ Gameplay rules live in C++. GDScript only does camera, input, HUD and menus.
 
 ## Units and coordinates
 
-- Grid cell = **2 m**. Prototype map = **256 × 256 cells** (512 m). Cell `(x, y)` maps to world
+- Grid cell = **2 m**. Map = **384 × 384 cells** (768 m; 256 × 256 until balance pass 3). Cell `(x, y)` maps to world
   `Vector3(x*2+1, height, y*2+1)` (cell centre). World Y is up. Grid y = world Z.
 - Time: one in-game day = 720 real seconds at ×1. Day phase 06:00–20:00 (480 s), night 20:00–06:00 (240 s).
   A new game starts on day 1 at 08:00. The UI only reads `clock` from `get_state()`.

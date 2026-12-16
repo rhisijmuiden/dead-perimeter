@@ -281,7 +281,9 @@ void generate_terrain(TerrainMap &map, uint64_t seed, int w, int h) {
 		}
 	}
 
-	// --- Villages: houses next to the roads (4 on a 256 map, more on bigger maps: same density).
+	// --- Villages: houses next to the roads, never inside the start area around the centre.
+	constexpr int START_CLEAR_R = 28;
+	// Houses next to the roads (4 on a 256 map, more on bigger maps: same density).
 	const int villages = std::max(4, static_cast<int>(4.0f * static_cast<float>(w * h) / (256.0f * 256.0f) + 0.5f));
 	for (int v = 0; v < villages; ++v) {
 		const Polyline &road = roads[static_cast<size_t>(v % 2)];
@@ -296,6 +298,12 @@ void generate_terrain(TerrainMap &map, uint64_t seed, int w, int h) {
 			hs.roof_height = rng.range(1.5f, 2.6f);
 			hs.color_seed = static_cast<uint32_t>(rng.next());
 			bool ok = hs.x > 2 && hs.y > 2 && hs.x + hs.w < w - 2 && hs.y + hs.h < h - 2;
+			// Keep the start area clear: the command post goes near the centre and needs room
+			// for a first wall ring (more villages on a bigger map made this collide).
+			const int hcx = hs.x + hs.w / 2 - w / 2, hcy = hs.y + hs.h / 2 - h / 2;
+			if (hcx * hcx + hcy * hcy < START_CLEAR_R * START_CLEAR_R) {
+				ok = false;
+			}
 			// Need a free margin of 1 cell around the house (no road/water/house).
 			for (int y = hs.y - 1; ok && y <= hs.y + hs.h; ++y) {
 				for (int x = hs.x - 1; ok && x <= hs.x + hs.w; ++x) {
