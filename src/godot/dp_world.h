@@ -1,0 +1,631 @@
+// DPWorld: the only node the UI talks to. Wraps dp::Game and renders the world.
+// Contract: docs/ARCHITECTURE.md.
+#pragma once
+
+#include <godot_cpp/classes/cpu_particles3d.hpp>
+#include <godot_cpp/classes/directional_light3d.hpp>
+#include <godot_cpp/classes/environment.hpp>
+#include <godot_cpp/classes/mesh_instance3d.hpp>
+#include <godot_cpp/classes/multi_mesh.hpp>
+#include <godot_cpp/classes/multi_mesh_instance3d.hpp>
+#include <godot_cpp/classes/node3d.hpp>
+#include <godot_cpp/classes/omni_light3d.hpp>
+#include <godot_cpp/classes/shader.hpp>
+#include <godot_cpp/classes/shader_material.hpp>
+#include <godot_cpp/classes/array_mesh.hpp>
+#include <godot_cpp/classes/cylinder_mesh.hpp>
+#include <godot_cpp/classes/spot_light3d.hpp>
+#include <godot_cpp/classes/standard_material3d.hpp>
+#include <godot_cpp/classes/world_environment.hpp>
+#include <godot_cpp/variant/array.hpp>
+#include <godot_cpp/variant/dictionary.hpp>
+#include <godot_cpp/variant/packed_byte_array.hpp>
+#include <godot_cpp/variant/packed_float32_array.hpp>
+#include <godot_cpp/variant/packed_int32_array.hpp>
+#include <godot_cpp/variant/packed_string_array.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <unordered_map>
+#include <vector>
+
+#include "core/game.h"
+#include <type_traits>
+#include "dp_fx.h"
+#include "dp_look.h"
+#include "dp_walls.h"
+
+namespace godot {
+
+// Step 3f vehicle gate (wide gate, 3 cells in a wall line). The render side builds against cores
+// with and without the kind: dp::Kind::VehicleGate once the core has it, else Kind::Count, which no
+// built structure ever has.
+template <typename K, typename = void>
+struct VehicleGateKind {
+	static constexpr K value = K::Count;
+};
+template <typename K>
+struct VehicleGateKind<K, std::void_t<decltype(K::VehicleGate)>> {
+	static constexpr K value = K::VehicleGate;
+};
+inline constexpr dp::Kind KIND_VEHICLE_GATE = VehicleGateKind<dp::Kind>::value;
+inline bool is_vehicle_gate(const dp::Structure *s) { return s && KIND_VEHICLE_GATE != dp::Kind::Count && s->kind == KIND_VEHICLE_GATE; }
+
+// Visual top of a wall of each tier above the ground (dp_walls.cpp builds the meshes to these).
+// 1 crowd barriers, 2 stakes, 3 chain-link + coil, 4 palisade, 5 steel, 6 T-walls, 7 poured wall.
+inline float wall_top_height(int tier) {
+	static constexpr float TOP[8] = { 1.3f, 1.3f, 1.8f, 2.75f, 3.35f, 2.68f, 3.6f, 5.05f };
+	return TOP[tier < 1 ? 1 : (tier > 7 ? 7 : tier)];
+}
+
+// Walkway deck surface above the ground per wall tier (dp_walls.cpp: tier 4 boards at 2.3 m,
+// tier 6 scaffold boards 2.47 m, tier 7 slab 4.42 m); 0 for tiers without a walkway.
+// Shared by the soldier renderer and get_cell_info ("deck_height", for the order previews).
+inline float walkway_height(int tier) {
+	switch (tier) {
+		case 4:
+			return 2.3f;
+		case 6:
+			return 2.47f;
+		case 7:
+			return 4.42f;
+		default:
+			return 0.0f;
+	}
+}
+
+// MG tower geometry (shared by the renderer, tracers, arc preview and cable attach points).
+// A free-standing tower puts its deck at 3.4 m; a wall-mounted MG sits on a steel stand that
+// straddles the wall, 1.9 m on low walls and just above the wall top on taller tiers (tier 7:
+// 5.2 m), so the gun always clears the wall and the gunner stands on the deck. The turret pivots
+// 0.7 m above the deck (spade grips at the gunner's hands, gun clear of the sandbags), the barrel axis is 0.15 m above the pivot and the gun is pitched slightly
+// down so it covers the ground beyond the wall.
+constexpr float MG_TOWER_DECK = 3.4f;
+constexpr float MG_WALL_DECK = 1.9f;
+constexpr float MG_PIVOT_ABOVE_DECK = 0.7f;
+// Gunner figure on the deck: standing this far behind the pivot (inside the sandbag ring), hands
+// on the spade grips MG_GRIP_BEHIND behind the pivot and MG_GRIP_ABOVE above the barrel axis.
+constexpr float MG_GRIP_BEHIND = 0.37f;
+constexpr float MG_GRIP_ABOVE = 0.05f;
+inline float mg_gunner_behind(bool on_wall) { return on_wall ? 0.5f : 0.54f; }
+constexpr float MG_BARREL_ABOVE_PIVOT = 0.15f;
+inline float mg_deck_height(bool on_wall, int tier = 1) {
+	return on_wall ? std::max(MG_WALL_DECK, wall_top_height(tier) + 0.15f) : MG_TOWER_DECK;
+}
+// Wall-mounted stand: leg offset from the cell centre and where the legs start. On the tier 7
+// wall the stand sits on the wall top (legs inside the wall's width); lower tiers stand on the ground.
+inline float mg_leg_offset(bool on_wall, int tier = 1) { return on_wall ? (tier >= 7 ? 0.3f : 0.55f) : 0.78f; }
+inline float mg_leg_base(bool on_wall, int tier = 1) { return on_wall && tier >= 7 ? 4.4f : 0.0f; }
+inline float mg_gun_pitch(bool on_wall) { return on_wall ? 0.06f : 0.12f; } // radians, nose down
+// Step 3f: height of a vehicle's gun axis (turret pivot) above the ground; the vehicle models are
+// built to these (tracers then start at the drawn muzzle, see update_vehicle_visuals).
+inline float vehicle_turret_height(dp::VehicleKind k) {
+	static constexpr float H[4] = { 2.3f, 2.95f, 2.4f, 2.0f }; // 4x4, MRAP, APC, tank
+	const int i = static_cast<int>(k);
+	return H[i < 0 ? 0 : (i > 3 ? 3 : i)];
+}
+// Step 3d CIWS: barrel cluster height above the cell's ground (tower on a short pedestal, or on the
+// wall top for a wall mount).
+inline float ciws_barrel_height(bool on_wall, int tier = 1) { return on_wall ? wall_top_height(tier) + 0.9f : 2.6f; }
+// Barrel axis height at the pivot above the cell's ground.
+inline float mg_barrel_height(bool on_wall, int tier = 1) { return mg_deck_height(on_wall, tier) + MG_PIVOT_ABOVE_DECK + MG_BARREL_ABOVE_PIVOT; }
+// Height of the barrel tip (core MG_MUZZLE_OFFSET ahead of the pivot), where tracers start.
+inline float mg_muzzle_height(bool on_wall, int tier = 1) { return mg_barrel_height(on_wall, tier) - 1.2f * std::sin(mg_gun_pitch(on_wall)); }
+
+// A MultiMesh written through one float buffer per update. The buffer only grows (doubling), so
+// steady-state frames do no allocation; only visible_instance_count changes with the count.
+// Per-frame batches can use two buffers in turn (`double_buffer`), so writing this frame never
+// hits copy-on-write on an array the rendering server may still hold from the previous frame.
+struct MMBatch {
+	MultiMeshInstance3D *inst = nullptr;
+	Ref<MultiMesh> mm;
+	PackedFloat32Array bufs[2];
+	int cur = 0;
+	int capacity = 0;
+	int count = 0;
+	int visible = -1; // last visible_instance_count sent
+	bool colors = false;
+	bool custom = false; // per-instance INSTANCE_CUSTOM (4 floats after the colour)
+	bool double_buffer = false;
+
+	void init(Node3D *parent, const Ref<Mesh> &mesh, bool use_colors, bool cast_shadows = true, int reserve = 0,
+			bool per_frame = false, bool use_custom = false);
+	int stride() const { return 12 + (colors ? 4 : 0) + (custom ? 4 : 0); }
+	// Starts a new frame of `n` instances; returns write pointer.
+	float *begin(int n);
+	void end();
+	// Changes one instance colour in place (no full buffer upload). Keeps the CPU copy in sync.
+	void set_color(int index, const Color &c);
+	// Changes one instance's custom data in place (same idea as set_color).
+	void set_custom(int index, const Color &c);
+};
+
+class DPWorld : public Node3D {
+	GDCLASS(DPWorld, Node3D)
+
+public:
+	DPWorld();
+	~DPWorld() override;
+
+	void _ready() override;
+	void _process(double delta) override;
+
+	// --- Contract API
+	void new_game(int64_t seed);
+	Vector2i world_to_cell(const Vector3 &pos) const;
+	Vector3 cell_to_world(const Vector2i &cell) const;
+	Vector2i get_map_size() const;
+	Vector2i get_command_post_cell() const; // top-left cell of the 2x2 command post
+	Dictionary get_cell_info(const Vector2i &cell) const;
+	Dictionary preview_wall_line(const Vector2i &from, const Vector2i &to, int tier = -1) const;
+	int build_wall_line(const Vector2i &from, const Vector2i &to, int tier = -1);
+	Dictionary can_place(const String &kind, const Vector2i &cell, int rotation) const;
+	bool place(const String &kind, const Vector2i &cell, int rotation);
+	bool demolish(const Vector2i &cell);
+	bool toggle_gate(const Vector2i &cell);
+	bool rotate_structure(const Vector2i &cell, int rotation); // MG nest only, free
+	void set_gate_auto(bool enabled);
+	void set_auto_repair(bool enabled);
+	Array get_power_links() const;
+	Dictionary get_mg_arc(const Vector2i &cell) const;
+	Dictionary get_mg_arc_preview(const Vector2i &cell, int rotation) const;
+	void set_time_scale(double scale);
+	void skip_to_night();
+	Dictionary get_state() const;
+	static String get_version();
+	// Step 3a economy
+	Array get_survivors() const;
+	void set_job_priority(const PackedStringArray &order);
+	void set_power_rule(const String &rule, const Variant &value);
+	Vector2i get_footprint(const String &kind, int rotation) const; // rotated size in cells, (1,1) for unknown
+	// Step 3b research + wall tiers
+	Array get_research_tree() const;
+	bool queue_research(const String &id);
+	bool dequeue_research(const String &id);
+	Array get_wall_tiers() const;
+	Dictionary preview_upgrade(const Vector2i &from, const Vector2i &to, int tier = -1) const;
+	int upgrade_walls(const Vector2i &from, const Vector2i &to, int tier = -1);
+	Dictionary preview_upgrade_section(const Vector2i &cell, int tier = -1) const;
+	int upgrade_section(const Vector2i &cell, int tier = -1);
+	// Step 3c HQ and logistics
+	Dictionary preview_hq(const Vector2i &anchor) const;
+	bool upgrade_hq(const Vector2i &anchor);
+	Dictionary preview_upgrade_loop(const Vector2i &cell, int tier = -1) const;
+	int upgrade_loop(const Vector2i &cell, int tier = -1);
+	// Step 3d defence on the walls
+	Array get_requisitions() const;
+	bool requisition(const String &id);
+	Array get_squads() const;
+	bool order_squad(int squad_id, const String &order, const Vector2i &from, const Vector2i &to);
+	Dictionary preview_squad_order(int squad_id, const String &order, const Vector2i &from, const Vector2i &to) const;
+	Dictionary can_upgrade_turret(const Vector2i &cell) const;
+	bool upgrade_turret(const Vector2i &cell);
+	bool set_turret_mode(const Vector2i &cell, const String &mode);
+	Dictionary get_ciws_arc_preview(const Vector2i &cell) const;
+	// Step 3e detection
+	void set_fog_of_war(bool enabled);
+	void set_unlimited_points(bool enabled);
+	Array get_contacts() const;
+	Array get_drones() const;
+	bool drone_investigate(const Vector2i &station_cell, double x, double y);
+	Dictionary can_drone_investigate(const Vector2i &station_cell, double x, double y) const;
+	bool drone_recall(const Vector2i &station_cell);
+	bool set_drone_auto(const Vector2i &station_cell, bool enabled);
+	bool set_drone_auto_radar(const Vector2i &station_cell, bool enabled);
+	Dictionary can_place_mines(const Vector2i &from, const Vector2i &to) const;
+	int place_mines(const Vector2i &from, const Vector2i &to);
+	Dictionary can_rearm_mines(const Vector2i &from, const Vector2i &to) const;
+	int rearm_mines(const Vector2i &from, const Vector2i &to);
+	int clear_mines(const Vector2i &from, const Vector2i &to);
+	PackedInt32Array get_mines() const; // cell_index * 4 + state (1 armed, 2 spent)
+	int get_mines_version() const;
+	bool move_aerostat(double x, double y);
+	PackedByteArray get_visibility() const; // vis_w x vis_h bytes, 1 = lit (4 m cells)
+	Vector2i get_visibility_size() const;
+	// Step 3f vehicles and roads
+	Dictionary can_place_road(const Vector2i &from, const Vector2i &to, const String &kind) const;
+	int place_road(const Vector2i &from, const Vector2i &to, const String &kind);
+	Dictionary can_remove_road(const Vector2i &from, const Vector2i &to) const;
+	int remove_road(const Vector2i &from, const Vector2i &to);
+	PackedByteArray get_roads() const; // player-laid road kind per cell (0 none, 1 path, 2 road), row-major
+	int get_roads_version() const;
+	Array get_vehicles() const;
+	bool order_vehicle(int id, const String &order, const Vector2 &a, const Vector2 &b);
+	Dictionary check_vehicle_order(int id, const String &order, const Vector2 &a, const Vector2 &b) const;
+	bool set_vehicle_lights(int id, bool on);
+	// Dev helper (debug builds): a delivered vehicle of `kind` at a world point now; returns its id (0 on failure).
+	int debug_spawn_vehicle(const String &kind, const Vector3 &pos);
+	// Dev helpers (debug builds): a roaming horde of `count` now; an aerostat at a world point now.
+	int debug_spawn_roaming(int count);
+	void debug_spawn_aerostat(const Vector3 &pos);
+	// Dev helper (debug builds): add command points.
+	void debug_add_cp(double amount);
+	// Dev helper (debug builds): a supply delivery now (goods at once, plus a flight for show).
+	void debug_supply_now();
+	// Dev helper (debug builds): completes a research node and its prerequisites now, free.
+	void debug_complete_research(const String &id);
+	// Dev helpers (debug builds, visual testing): add materials past the cap; damage a structure
+	// by a fraction of its max HP.
+	void debug_add_materials(int amount);
+	void debug_damage(const Vector2i &cell, double hp_fraction_lost);
+
+	// Dev helper (smoke test): run the simulation for `seconds` game seconds right now.
+	void debug_advance(double seconds);
+	// Dev helpers (game/dev/render_bench.gd): spawn `count` zombies on a ring around the command post,
+	// and render counters {sync_usec, wall_rebuilds, wall_color_updates, pole_lamps_lit}.
+	int debug_spawn_zombies(int count, double min_radius, double max_radius);
+	Dictionary debug_render_stats() const;
+	// FX (dp_fx.cpp): camera shake 0..1 for the camera rig, effect quality 0 Low .. 3 Ultra,
+	// an explosion anywhere (e.g. a tank shell), counters, and dev triggers for the effects
+	// (kind: explosion, explosion_small, explosion_big, fire, fire_big, impact_dirt / _concrete /
+	// _metal / _flesh / _wood, barrage, casing, scorch; pos: world point, y snapped to the ground).
+	double get_camera_shake() const;
+	void set_fx_quality(int q);
+	int get_fx_quality() const;
+	Dictionary get_fx_stats() const;
+	void fx_explosion(const Vector3 &pos, double size);
+	bool debug_fx(const String &kind, const Vector3 &pos);
+	// Graphics preset 0 Low, 1 Medium, 2 High (default), 3 Ultra (dp_look.cpp; docs/ARCHITECTURE.md).
+	void set_graphics_quality(int quality);
+	int get_graphics_quality() const;
+
+protected:
+	static void _bind_methods();
+
+private:
+	struct StructVisual {
+		dp::Kind kind = dp::Kind::None;
+		int x = -1, y = -1;
+		bool on_wall = false;
+		int rot = 0;
+		int tier = 0; // wall-mounted MG: tier of its wall (deck height)
+		Node3D *root = nullptr;
+		Node3D *turret = nullptr; // mg
+		OmniLight3D *flash_light = nullptr; // mg
+		MeshInstance3D *flash_mesh = nullptr; // mg
+		SpotLight3D *searchlight = nullptr; // mg
+		MeshInstance3D *beam = nullptr; // mg: additive searchlight cone
+		float last_flash = 0.0f; // mg: to spot a new shot (re-roll the flash shape)
+		Node3D *gate_hinge = nullptr; // gate
+		CPUParticles3D *smoke = nullptr; // generator
+		OmniLight3D *lamp = nullptr; // command post / generator lamp
+		float smoke_dir = 1e9f; // generator: wind direction the smoke drift was last set for
+		// Step 3a
+		Node3D *crops = nullptr; // field: crop rows, scaled by growth / trampling
+		Ref<StandardMaterial3D> crop_mat; // field (own material: colour follows growth)
+		int crop_state = -1; // field: quantised growth/trample last written
+		Node3D *head = nullptr; // windmill: nacelle, faces the wind
+		Node3D *rotor = nullptr; // windmill: blades, spin with the wind
+		float spin = 0.0f; // windmill: rotor angle
+		float head_yaw = 1e9f; // windmill: nacelle yaw last written
+		OmniLight3D *beacon = nullptr; // windmill: aviation light (night)
+		MeshInstance3D *beacon_mesh = nullptr;
+		Ref<StandardMaterial3D> led_mat; // battery status LED
+		int led_state = -1;
+		Node3D *glow = nullptr; // research tent: lit doorway/windows and lantern (night)
+		// Step 3c
+		int stage = 0; // command post: 0 post, 1 building the bunker, 2 bunker (rebuilt on change)
+		Node3D *site_forms = nullptr; // command post stage 1: rising walls, scaled with progress
+		float site_progress = -1.0f;
+		Node3D *site_band = nullptr; // stage 1: formwork + rebar riding on top of the walls
+		Node3D *site_lifts[3] = { nullptr, nullptr, nullptr }; // stage 1: scaffold lifts, shown as the walls rise
+		Node3D *site_deck = nullptr; // stage 1: roof formwork, near the end
+		Node3D *site_post = nullptr; // stage 1: the old post inside the plot (hidden under the roof formwork)
+		// Damage overlays (bunker, barracks): cumulative at < 75 / 50 / 25 % HP. Crane slew uses
+		// head (slewing unit) and spin (phase); bunker mast light uses beacon_mesh.
+		Node3D *damage[3] = { nullptr, nullptr, nullptr };
+		int damage_state = -1;
+		// Step 3d: automatic MG marker (sensor box + amber alert light), CIWS barrel cluster.
+		Node3D *auto_marker = nullptr;
+		OmniLight3D *alert_light = nullptr;
+		MeshInstance3D *alert_lamp = nullptr;
+		Node3D *ciws_barrels = nullptr;
+		Node3D *ciws_elev = nullptr; // CIWS: elevation (pitch) node carrying cluster + dome
+		Ref<StandardMaterial3D> heat_mat;
+		float barrel_spin = 0.0f;
+		float ciws_pitch = 0.0f;
+		int heat_state = -1;
+		// Step 3e: radar ground sweep wedge (turns with the dish, hidden when unpowered).
+		Node3D *sweep = nullptr;
+		// Step 3f: garage / heavy hangar roller doors (one per bay), 0 shut .. 1 open.
+		Node3D *bay_door[2] = { nullptr, nullptr };
+		float bay_door_t[2] = { 0.0f, 0.0f };
+		SpotLight3D *flood = nullptr; // apron floodlight: on at night while a bay's vehicle moves
+		MeshInstance3D *flood_lamp = nullptr;
+		// Step 3f vehicle gate: two sliding leaves (local +/-X along the wall), amber motor lamp,
+		// tier of the walls it was built between (posts follow it), last open fraction written.
+		Node3D *vg_leaf[2] = { nullptr, nullptr };
+		MeshInstance3D *vg_lamp = nullptr;
+		int vg_tier = -1;
+		float vg_open = -1.0f;
+		float vg_in = 1.0f; // +1: the command post is on local +Z (leaves swing to -Z)
+	};
+
+	struct Tracer {
+		Vector3 origin;
+		Vector3 dir;
+		float length = 0.0f;
+		float travelled = 0.0f;
+		float streak = 7.0f; // step 3d: rifle tracers are shorter
+		// Step 3d (update_tracers): origin moved onto the rifle muzzle / CIWS barrel tip once;
+		// kind 0 MG, 1 CIWS, 2 rifle (thickness).
+		bool snapped = false;
+		uint8_t kind = 0;
+		int veh = 0; // step 3f: vehicle id (snapped onto its drawn muzzle), 0 none
+		bool coax = false; // step 3f: fired by the tank's coax MG
+		// Rifle shots: firing squad, the core's aim yaw and hit flag (matched to the soldier who fired).
+		int squad = -1;
+		float shot_yaw = 0.0f;
+		bool hit = false;
+	};
+
+	// Simulation
+	dp::Game game_;
+	bool started_ = false;
+	double time_scale_ = 1.0;
+	float anim_time_ = 0.0f;
+
+	// Rendering
+	Node3D *content_ = nullptr; // everything per-game lives under here
+	DirectionalLight3D *sun_ = nullptr;
+	WorldEnvironment *world_env_ = nullptr;
+	Ref<Environment> env_;
+	MMBatch zombies_;
+	MMBatch zombies_far_; // same instance data, cheap mesh (people::make_walker_mesh lod 1) beyond WALKER_LOD_DIST
+	DPLook look_; // ground, grass, trees, water, night fog, graphics presets (dp_look.cpp)
+	// Walls: per tier (index 1..7) one batch for orthogonal half-links, one for diagonal half-links
+	// and one for the post/column at each cell centre; plus the upgrade scaffolds (by height).
+	static constexpr int WALL_TIER_COUNT = 7;
+	static constexpr int SCAFFOLD_SIZES = 3;
+	MMBatch wall_seg_[WALL_TIER_COUNT + 1][2], wall_node_[WALL_TIER_COUNT + 1];
+	// Shadow-only proxies with the same instance data (the batches above cast no shadow); an
+	// invalid mm means that piece casts none (tier 3 links).
+	MMBatch wall_seg_sh_[WALL_TIER_COUNT + 1][2], wall_node_sh_[WALL_TIER_COUNT + 1];
+	MMBatch wall_cap_[WALL_TIER_COUNT + 1][walls::CAP_VARIANTS][2]; // walkway end caps (invalid mm: none)
+	MMBatch scaffold_[SCAFFOLD_SIZES], scaffold_sh_[SCAFFOLD_SIZES]; // visible / shadow-only proxy
+	walls::TierMeshes wall_meshes_[WALL_TIER_COUNT + 1];
+	Ref<ArrayMesh> scaffold_meshes_[SCAFFOLD_SIZES], scaffold_shadow_meshes_[SCAFFOLD_SIZES];
+	MMBatch rubble_;
+	MMBatch lines_;
+	MMBatch tracers_mm_;
+	MMBatch survivors_mm_; // humanoid mesh with the upright survivor material
+	// Step 3c: bodies (walker mesh lying down, same look data) and blood decals (flat quads).
+	MMBatch bodies_mm_, decals_mm_;
+	Ref<ShaderMaterial> m_body_, m_blood_;
+	// Per ring-buffer slot: the key (position, yaw, look / size) and the transform built for it, so a
+	// frame only re-writes cached floats (plus sink / fade) instead of re-sampling the terrain.
+	std::vector<float> body_cache_, decal_cache_;
+	// Step 3c models: vertex-coloured, sRGB vertex colours (same palette as the flat materials).
+	Ref<StandardMaterial3D> m_model_;
+	// Window panes of the merged houses (dark, glossy; phase 3).
+	Ref<StandardMaterial3D> m_glass_;
+	// Helicopters (step 3c supply, 3d troop; phase 4 look): one node tree each, shown while a flight
+	// is under way. Body tilts with acceleration; main / tail rotors spin as blades at low rotor speed
+	// and as a soft blur disc at flight speed (never strobing); rotor wash goes to the pooled fx dust
+	// and the grass shader; cabin glow, nav / beacon lights and a pooled landing light at night;
+	// fast-rope ropes and sliding figures for a hover drop (troop helicopter).
+	struct HeliVis {
+		Node3D *root = nullptr;
+		Node3D *rotor = nullptr, *tail_rotor = nullptr;
+		MeshInstance3D *blades = nullptr, *tail_blades = nullptr, *disc = nullptr, *tail_disc = nullptr;
+		MeshInstance3D *beacon = nullptr, *cabin = nullptr;
+		Ref<ShaderMaterial> disc_mat, tail_disc_mat;
+		SpotLight3D *landing = nullptr;
+		MeshInstance3D *rope[2] = {}, *slider[2] = {};
+		float spin = 0.0f, tail_spin = 0.0f, ghost = 0.0f, rpm = 1.0f;
+		float pitch = 0.0f, roll = 0.0f;
+		Vector3 prev, vel;
+		bool has_prev = false, blades_shown = true, disc_shown = true, cabin_shown = false;
+		float sent_strength = -1.0f;
+	};
+	HeliVis supply_vis_, troop_vis_;
+	MeshInstance3D *heli_crate_ = nullptr;
+	Ref<ArrayMesh> heli_body_mesh_, heli_lights_mesh_, heli_blades_mesh_, heli_tail_mesh_, heli_cabin_mesh_, heli_slider_mesh_;
+	Ref<Shader> rotor_shader_;
+	StringName sn_spin_, sn_strength_; // rotor disc uniforms, set every frame
+	Ref<StandardMaterial3D> m_heli_lights_, m_heli_cabin_, m_rope_;
+	void make_heli(HeliVis &h, const char *name);
+	// Shared per-frame pose, rotors, lights and rotor wash; returns false while hidden.
+	bool update_heli(HeliVis &h, const dp::SupplyFlight &f, int wash_slot, float real_dt, float beacon_phase);
+	std::vector<StructVisual> visuals_;
+	std::vector<Tracer> tracers_;
+	std::vector<float> walk_prev_, walk_rate_; // per horde slot: last phase, smoothed phase rate
+	uint32_t seen_structures_ = 0xFFFFFFFFu, seen_walls_hp_ = 0xFFFFFFFFu, seen_trees_ = 0xFFFFFFFFu, seen_power_ = 0xFFFFFFFFu,
+			 seen_wall_tiers_ = 0xFFFFFFFFu;
+	// Wall instances per wall structure (built by rebuild_walls), so damage only rewrites their
+	// custom data (damage level for the wall shader).
+	struct WallPanels {
+		int structure = -1;
+		int first[2] = { 0, 0 }; // first half-link instance in wall_seg_[tier][orthogonal/diagonal]
+		int count[2] = { 0, 0 };
+		int node = 0; // instance in wall_node_[tier]
+		int shade = -1; // quantised damage level last written
+		int tier = 1; // wall tier (1..7) the instances were built for
+		float seed = 0.0f;
+	};
+	std::vector<WallPanels> wall_panel_ranges_;
+	// Upgrade scaffolds: rebuilt when the queue (or a queued cell's target) changes.
+	uint64_t seen_upgrades_ = ~0ull;
+	void rebuild_scaffolds();
+	// Dev counters (debug_render_stats).
+	uint64_t stat_sync_usec_ = 0;
+	uint64_t stat_fx_usec_ = 0, stat_drain_usec_ = 0; // last frame: update_fx, drain_events (sim events -> FX, tracers)
+	uint64_t stat_worn_usec_ = 0, stat_worn_updates_ = 0; // last / count of worn-ground refreshes
+	uint32_t stat_wall_rebuilds_ = 0, stat_wall_color_updates_ = 0, stat_pole_lamps_ = 0;
+	int64_t stat_wall_tris_ = 0, stat_wall_shadow_tris_ = 0; // per drawn copy, after the last rebuild
+
+	// Shared materials
+	float smoke_gain_ = -1.0f; // diesel smoke albedo gain last sent (update_lighting)
+	Ref<StandardMaterial3D> m_vcol_, m_olive_, m_dark_metal_, m_sandbag_, m_concrete_, m_smoke_, m_wire_, m_cable_, m_wood_, m_steel_;
+	Ref<ShaderMaterial> m_zombie_, m_zombie_far_, m_flash_, m_tracer_, m_beam_, m_survivor_;
+	Ref<StandardMaterial3D> m_canvas_, m_soil_, m_tin_, m_white_, m_red_light_, m_lamp_glow_;
+	Ref<ArrayMesh> flash_mesh_, walker_mesh_, walker_far_mesh_;
+	Ref<CylinderMesh> beam_mesh_;
+
+	void drain_events();
+	void sync_visuals(float real_dt);
+	// FX (dp_fx.cpp): pooled explosions, impacts, fires, casings; fed from events and shots.
+	DPFx fx_;
+	static void bind_fx_methods();
+	void init_fx();
+	void update_fx(float real_dt);
+	// Structures that can burn when damaged (not walls/gates/poles), rebuilt on structures_version.
+	std::vector<int> fx_burn_candidates_;
+	uint32_t fx_burn_version_ = 0xFFFFFFFFu;
+	size_t fx_burn_count_ = 0;
+	void fx_shot(const dp::ShotEvent &s);
+	void fx_event(const dp::GameEvent &e);
+	float ground(float x, float y) const;
+	Vector3 world_pos(float x, float y, float lift = 0.0f) const;
+	Vector3 attach_point(int structure_index) const;
+	Dictionary arc_dict(int cx, int cy, int rotation) const;
+	Dictionary wall_preview_dict(const dp::WallPreview &p) const;
+	// Research node strings, built once (get_research_tree / get_state run every frame with the panel
+	// open). The packed arrays are copy-on-write, so handing them to script is safe.
+	struct ResearchStrings {
+		String id, branch;
+		PackedStringArray prereq, unlocks;
+	};
+	mutable std::vector<ResearchStrings> research_strings_;
+	const ResearchStrings &research_strings(int node) const;
+
+	// Render builders (dp_world_render.cpp)
+	void setup_environment();
+	void build_materials();
+	void build_static_world();
+	void build_terrain_mesh();
+	void build_water_mesh();
+	void build_houses();
+	void rebuild_trees();
+	void rebuild_walls();
+	void update_wall_colors();
+	void rebuild_power_lines();
+	float cable_max_sag(const Vector3 &a, const Vector3 &b, int sa, int sb) const;
+	void rebuild_structure_visuals();
+	StructVisual make_visual(int index);
+	void update_structures(float real_dt);
+	void update_zombies(float real_dt);
+	void update_survivors(float real_dt);
+	void update_tracers(float real_dt);
+	void update_lighting();
+	// Step 3c models (dp_world_render.cpp, end of file).
+	void make_command_post_visual(StructVisual &v, Node3D *root, const dp::Structure &s);
+	void make_barracks_visual(StructVisual &v, Node3D *root, const dp::Structure &s);
+	void build_supply_heli();
+	void update_supply_heli(float real_dt);
+	void build_bodies();
+	void update_bodies();
+	void update_hq_visual(StructVisual &v, const dp::Structure &s, float real_dt, bool night);
+	void add_damage_overlays(StructVisual &v, Node3D *root, float hx, float hz, float h, uint32_t seed, const Color &debris);
+	void update_damage(StructVisual &v, const dp::Structure &s);
+	// Step 3d models (dp_world_render.cpp, section "step 3d models" at the end).
+	MMBatch soldiers_mm_, snipers_mm_, soldier_flash_mm_;
+	Ref<ShaderMaterial> m_soldier_;
+	// Rifle muzzles drawn this frame (core position -> world muzzle), so rifle tracers start there.
+	struct SoldierMuzzle {
+		int squad = -1;
+		float cx = 0.0f, cy = 0.0f, yaw = 0.0f; // core position and aim yaw (to match its shots)
+		Vector3 p; // drawn muzzle
+		Vector3 dir; // drawn barrel direction
+	};
+	std::vector<SoldierMuzzle> soldier_muzzles_;
+	// Aim held from the frame a soldier fires until its muzzle flash ends (key: squad id * 64 +
+	// soldier index): a killing shot clears the core target at once, and the rifle must not snap
+	// level while its flash and tracer still leave the muzzle along the shot line.
+	struct AimHold {
+		Vector3 target; // where the shot went
+		float t = 0.0f; // anim_time_ when it was fired
+	};
+	std::unordered_map<uint32_t, AimHold> soldier_aim_;
+	void build_soldiers();
+	void update_soldiers(float real_dt);
+	float soldier_muzzle_height(int tier, bool on_mg) const; // above the cell's ground
+	void make_ciws_visual(StructVisual &v, Node3D *root, const dp::Structure &s);
+	void update_ciws_visual(StructVisual &v, const dp::Structure &s, float real_dt);
+	void update_auto_marker(StructVisual &v, const dp::Structure &s);
+	void build_troop_heli();
+	void update_troop_heli(float real_dt);
+	void snap_new_tracers();
+	// Step 3e models (dp_world_render.cpp, section "step 3e models" at the end). Sensors, drone
+	// stations and radar towers are structure visuals; drones, mines, contacts, blasts and the
+	// aerostat are batched (MultiMesh) or single nodes. Per-instance data is transform + colour
+	// only (no custom data).
+	MMBatch drone_body_mm_, drone_rotor_mm_, drone_shadow_mm_, drone_ir_mm_, drone_blur_mm_;
+	Ref<ShaderMaterial> m_drone_blur_; // phase 4: prop blur discs (rotor shader)
+	MMBatch mines_armed_mm_, mines_spent_mm_;
+	// Contacts: solid ring + expanding ping (live), dashed ring (last seen), dark badge and one
+	// glyph batch per source (radar, sensor, mine, drone).
+	static constexpr int CONTACT_GLYPHS = 4;
+	MMBatch contacts_mm_, contacts_dash_mm_, contact_badge_mm_, contact_glyph_mm_[CONTACT_GLYPHS];
+	MMBatch blast_mm_, dust_mm_;
+	OmniLight3D *blast_light_ = nullptr;
+	Node3D *aerostat_ = nullptr;
+	Node3D *aerostat_body_ = nullptr;
+	MeshInstance3D *aerostat_shadow_ = nullptr;
+	MeshInstance3D *aerostat_strobe_ = nullptr;
+	MeshInstance3D *aerostat_hull_ = nullptr;
+	Ref<ShaderMaterial> aerostat_mat_;
+	float aerostat_tr_ = -1.0f; // last `fade` sent to the hull shader
+	float aerostat_fade_ = 0.0f; // 0 solid .. 1 most see-through (over the base / camera focus / close)
+	float daylight_ = 1.0f; // 0 night .. 1 day (update_lighting), for day-only visuals
+	uint32_t seen_mines_ = 0xFFFFFFFFu;
+	float drone_spin_ = 0.0f;
+	Ref<StandardMaterial3D> m_ring_, m_blast_, m_shadow_, m_glyph_, m_dust_puff_, m_sweep_;
+	void build_detect();
+	void update_detect_visuals(float real_dt);
+	void make_sensor_visual(StructVisual &v, Node3D *root, const dp::Structure &s);
+	void make_drone_station_visual(StructVisual &v, Node3D *root, const dp::Structure &s);
+	void make_radar_visual(StructVisual &v, Node3D *root, const dp::Structure &s);
+	void update_sensor_visual(StructVisual &v, const dp::Structure &s);
+	void update_radar_visual(StructVisual &v, const dp::Structure &s, bool night);
+	void update_drone_station_visual(StructVisual &v, const dp::Structure &s);
+
+	// Step 3f models (end of dp_world_render.cpp): player roads, vehicle bays, vehicles.
+	// Vehicles are batched per kind (hull, turret, gun) plus shared batches for wheels, tank
+	// tracks, crew figures, muzzle flashes, headlight lamps / cones, dust and impact flashes.
+	// VehVisual only keeps per-vehicle animation state (no nodes).
+	struct VehVisual {
+		int id = 0;
+		float dist = 0.0f; // metres driven (wheel spin, track scroll)
+		float pitch = 0.0f, roll = 0.0f; // smoothed hull tilt (ground)
+		float last_flash = 0.0f, last_gun_flash = 0.0f;
+		float flash_rot = 0.0f, flash_scale = 1.0f;
+		Vector3 muzzle, coax; // drawn muzzle positions this frame (vehicle tracers start there)
+		bool has_muzzle = false;
+		bool seen = false;
+		// Phase 4 motion: smoothed speed / acceleration / yaw rate, steering, body pitch and roll on
+		// springs (accelerating, braking, cornering, gun recoil), per-wheel suspension, fx emitters.
+		bool init = false;
+		float prev_speed = 0.0f, prev_yaw = 0.0f, accel = 0.0f, yaw_rate = 0.0f, steer = 0.0f;
+		float dpitch = 0.0f, dpitch_v = 0.0f, droll = 0.0f, droll_v = 0.0f;
+		float recoil = 0.0f; // 0..1 gun run-back (main gun / cannon)
+		float wheel_off[12] = {}; // smoothed suspension offset per wheel (2 sides x up to 6 axles)
+		float exhaust_acc = 0.0f, dust_acc = 0.0f, mark_d = 0.0f;
+	};
+	static constexpr int VEH_KINDS = 4;
+	static constexpr int VEH_SPOTS = 6; // headlight spot lights, nearest the camera (+ 2 flash lights = 8 vehicle lights)
+	std::vector<VehVisual> veh_vis_;
+	MMBatch veh_body_mm_[VEH_KINDS], veh_turret_mm_[VEH_KINDS], veh_gun_mm_[VEH_KINDS];
+	MMBatch veh_wheel_mm_, veh_track_mm_, veh_crew_mm_, veh_flash_mm_, veh_beam_mm_;
+	MMBatch veh_impact_mm_;
+	Ref<ShaderMaterial> m_vehicle_; // phase 4 vehicle paint (grime, wear, lamps)
+	SpotLight3D *veh_spot_[VEH_SPOTS] = {};
+	OmniLight3D *veh_flash_light_ = nullptr, *veh_impact_light_ = nullptr;
+	Ref<ArrayMesh> veh_body_mesh_[VEH_KINDS], veh_turret_mesh_[VEH_KINDS], veh_gun_mesh_[VEH_KINDS];
+	Ref<ArrayMesh> veh_wheel_mesh_, veh_track_mesh_, veh_crew_mesh_;
+	Ref<CylinderMesh> veh_beam_mesh_;
+	Ref<ShaderMaterial> m_track_, m_headbeam_;
+	// Roads: the terrain shader paints them from DPLook's road field (set_roads) when the grid changes.
+	uint32_t seen_roads_ = 0xFFFFFFFFu;
+	void build_vehicles();
+	void rebuild_roads();
+	void update_vehicle_visuals(float real_dt);
+	void make_vehicle_bay_visual(StructVisual &v, Node3D *root, const dp::Structure &s);
+	void update_vehicle_bay_visual(StructVisual &v, const dp::Structure &s, int index, float real_dt);
+	// Step 3f vehicle gate (kind vehicle_gate, 3 cells in a wall line; tolerant of a core without it).
+	void make_vehicle_gate_visual(StructVisual &v, Node3D *root, int index);
+	void update_vehicle_gate_visual(StructVisual &v, const dp::Structure &s, float real_dt);
+	int vehicle_gate_wall_tier(int index) const;
+};
+
+} // namespace godot

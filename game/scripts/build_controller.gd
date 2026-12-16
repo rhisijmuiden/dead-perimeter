@@ -1,0 +1,2019 @@
+extends Node3D
+## Build tools and world overlays: ghost preview, wall drag, placement, demolish,
+## selection, MG firing arcs and the power overlay. Talks to DPWorld only through
+## the contract in docs/ARCHITECTURE.md.
+
+signal tool_changed(tool: String)
+## Emitted when the open build category changes (index into BuildCatalog.CATEGORIES).
+signal category_changed(index: int)
+## Emitted every frame a tool is active: {tool, valid, cost, reason, count, rotation}.
+signal preview_changed(info: Dictionary)
+## Emitted when a structure is selected (cell.x < 0 = nothing selected).
+signal selection_changed(cell: Vector2i, info: Dictionary)
+## Feedback for the HUD after a click: {ok: bool, key: String, cost: int}.
+signal action_result(result: Dictionary)
+## Emitted when the wall tier picked for the wall / upgrade tool changes (-1 = best researched).
+signal tier_changed(tier: int)
+## Step 3d: a squad was selected (-1 = none), from the command panel or by clicking a soldier.
+signal squad_selected(id: int)
+## Step 3f: a vehicle was selected (-1 = none), from the command panel or by clicking it.
+signal vehicle_selected(id: int)
+
+const T := preload("res://ui/tokens.gd")
+const Catalog := preload("res://scripts/build_catalog.gd")
+const POLE_REACH_M := 12.0
+const CELL_M := 2.0
+
+var world: Node
+var rig: Node3D           # camera_rig.gd
+var tool := ""
+var category := 0         # open build category (BuildCatalog.CATEGORIES index)
+var rotation_step := 0    # 0..7, 45° steps; 0 = north (-Z), clockwise
+var power_overlay := false
+var selected := Vector2i(-1, -1)
+var hud_blocking := false # set by the HUD while a modal is open
+## Wall tier for the wall and upgrade tools (step 3b). -1 = best researched tier, so the
+## tool follows new research until the player picks a tier on purpose.
+var wall_tier := -1
+## Cells the HUD wants outlined in the world (e.g. the section an "Upgrade section" button
+## would order), with their colour. Cleared by the HUD.
+var highlight_cells: Array = []
+var highlight_color := Color.WHITE
+## Step 3d: the squad the order tools act on (-1 = none) and the last get_squads() answer.
+var selected_squad := -1
+var squads: Array = []
+const SOLDIER_PICK_PX := 22.0
+## Step 3e: the drone station the "Send drone" click tool sends from (its anchor cell).
+var drone_station := Vector2i(-1, -1)
+## Step 3e: a ground point the HUD wants marked (hovered contact): [Vector3 centre, radius m], or [].
+var highlight_point: Array = []
+## Step 3f: the vehicle the order tools act on (-1 = none) and the last get_vehicles() answer.
+var selected_vehicle := -1
+var vehicles: Array = []
+var _patrol_set := false      # the patrol tool has its first point
+var _patrol_a := Vector3.ZERO
+
+## Last known gate states (cell -> open). get_cell_info has no "open" key yet; a new gate
+## starts closed and toggle_gate() returns the new state.
+var gate_open := {}
+var _hover := Vector2i(-1, -1)
+var _drag_from := Vector2i(-1, -1)
+var _mesh := ImmediateMesh.new()
+var _mi := MeshInstance3D.new()
+var _mat := StandardMaterial3D.new()
+
+
+func _ready() -> void:
+	_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_mat.vertex_color_use_as_albedo = true
+	_mat.no_depth_test = true
+	_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_mat.render_priority = 10
+	_mi.mesh = _mesh
+	_mi.material_override = _mat
+	_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_mi.name = "Overlay"
+	add_child(_mi)
+
+
+func setup(p_world: Node, p_rig: Node3D) -> void:
+	world = p_world
+	rig = p_rig
+
+
+func set_tool(t: String) -> void:
+	if t == tool:
+		t = ""
+	tool = t
+	_drag_from = Vector2i(-1, -1)
+	_patrol_set = false
+	if tool != "" and not (tool in Catalog.SQUAD_TOOLS):
+		select_squad(-1)
+	# Step 3f: vehicle order tools keep the vehicle they order.
+	if tool != "" and not (tool in Catalog.VEHICLE_TOOLS):
+		select_vehicle(-1)
+	# Click tools that pick a point (Send drone, Move aerostat) keep the selection that started them.
+	if tool != "" and not (tool in Catalog.POINT_TOOLS):
+		select(Vector2i(-1, -1))
+	if tool != "":
+		var cat := Catalog.category_of(tool)
+		if cat >= 0 and cat != category:
+			category = cat
+			category_changed.emit(category)
+		# Footprints turn in 90° steps: keep the rotation on a quarter.
+		if Catalog.is_multi(tool) or tool == "vehicle_gate":
+			rotation_step = posmod(rotation_step - rotation_step % 2, 8)
+	tool_changed.emit(tool)
+
+
+## Opens a build category. Keeps the tool if it belongs there, otherwise drops it.
+func set_category(index: int) -> void:
+	index = posmod(index, Catalog.CATEGORIES.size())
+	if index != category:
+		category = index
+		category_changed.emit(category)
+	if tool != "" and tool != "demolish" and Catalog.category_of(tool) != category:
+		set_tool("")
+
+
+## Picks the tool in hotkey slot `slot` (1-based) of the open category.
+func pick_slot(slot: int) -> void:
+	var tools: Array = Catalog.CATEGORIES[category][3]
+	if slot >= 1 and slot <= tools.size():
+		# The minefield slot stands for all three mine tools: pressing it again drops whichever is on.
+		if tools[slot - 1] == "mines" and tool in Catalog.MINE_TOOLS:
+			set_tool("")
+			return
+		set_tool(tools[slot - 1])
+
+
+## Step 3d: selects a squad for orders (-1 = none). A squad and a structure are never selected
+## together.
+func select_squad(id: int) -> void:
+	if id >= 0 and selected.x >= 0:
+		select(Vector2i(-1, -1))
+	if id >= 0 and selected_vehicle >= 0:
+		select_vehicle(-1)
+	if id < 0 and tool in Catalog.SQUAD_TOOLS:
+		tool = ""
+		_drag_from = Vector2i(-1, -1)
+		tool_changed.emit(tool)
+	if id == selected_squad:
+		return
+	selected_squad = id
+	squad_selected.emit(id)
+
+
+## Starts a squad order tool ("man_wall", "guard") for squad `id`.
+func start_squad_tool(t: String, id: int) -> void:
+	select_squad(id)
+	if tool == t:
+		set_tool("")
+		return
+	set_tool(t)
+
+
+func squad(id: int) -> Dictionary:
+	for sq in squads:
+		if int(sq.get("id", -1)) == id:
+			return sq
+	return {}
+
+
+func select(cell: Vector2i) -> void:
+	if cell.x >= 0 and selected_squad >= 0:
+		select_squad(-1)
+	if cell.x >= 0 and selected_vehicle >= 0:
+		select_vehicle(-1)
+	selected = cell
+	var info := {}
+	if cell.x >= 0:
+		info = world.call("get_cell_info", cell)
+		if str(info.get("structure", "")) == "":
+			selected = Vector2i(-1, -1)
+			info = {}
+	selection_changed.emit(selected, info)
+
+
+func rotate_placement(dir := 1) -> void:
+	rotation_step = posmod(rotation_step + dir * (2 if Catalog.is_multi(tool) or tool == "vehicle_gate" else 1), 8)
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if world == null or hud_blocking:
+		return
+	for i in range(1, 7):
+		if InputMap.has_action("build_slot_%d" % i) and event.is_action_pressed("build_slot_%d" % i):
+			pick_slot(i)
+			get_viewport().set_input_as_handled()
+			return
+	if event.is_action_pressed("tool_demolish"):
+		set_tool("demolish")
+		get_viewport().set_input_as_handled()
+		return
+	if event.is_action_pressed("build_category_next"):
+		set_category(category + (-1 if Input.is_key_pressed(KEY_SHIFT) else 1))
+		get_viewport().set_input_as_handled()
+		return
+	if event.is_action_pressed("place_rotate", true):
+		var dir := -1 if Input.is_key_pressed(KEY_SHIFT) else 1
+		if tool in Catalog.SQUAD_TOOLS or tool in Catalog.POINT_TOOLS or tool in ["ciws", "motion_sensor"] \
+				or tool in Catalog.VEHICLE_TOOLS or tool in Catalog.ROAD_TOOLS:
+			pass  # orders, click tools, roads, the CIWS and the sensor have no rotation
+		elif tool in Catalog.MINE_TOOLS:
+			cycle_mine_tool(dir)  # R: lay → re-arm → clear
+		elif tool in Catalog.LINE_TOOLS:
+			cycle_tier(dir)  # walls have no rotation: R picks the tier instead
+		elif tool == "" and selected.x >= 0:
+			rotate_selected(dir)
+		else:
+			rotate_placement(dir)
+	elif event.is_action_pressed("toggle_power_overlay"):
+		power_overlay = not power_overlay
+	elif event.is_action_pressed("toggle_gate"):
+		var c := _hover if _hover.x >= 0 else selected
+		if c.x >= 0 and Catalog.is_gate(str(world.call("get_cell_info", c).get("structure", ""))):
+			var open: bool = toggle_gate(c)
+			action_result.emit({"ok": true, "key": "TOAST_GATE_OPENED" if open else "TOAST_GATE_CLOSED"})
+			if c == selected:
+				select(selected)
+	elif event.is_action_pressed("build_secondary"):
+		# Step 3f: right-click on the ground with a vehicle selected = Move there.
+		if tool == "" and selected_vehicle >= 0 and _hover.x >= 0:
+			order_vehicle_to("move", _hover_point(), _hover_point())
+			get_viewport().set_input_as_handled()
+			return
+		if tool != "":
+			set_tool("")
+		elif selected_squad >= 0:
+			select_squad(-1)
+		else:
+			select(Vector2i(-1, -1))
+	elif event.is_action_pressed("build_primary"):
+		_on_primary_pressed()
+	elif event.is_action_released("build_primary"):
+		_on_primary_released()
+
+
+## Turns the selected MG nest one 45° step (free; DPWorld.rotate_structure). Returns success.
+func rotate_selected(dir := 1) -> bool:
+	if selected.x < 0 or not world.has_method("rotate_structure"):
+		return false
+	var info: Dictionary = world.call("get_cell_info", selected)
+	if str(info.get("structure", "")) != "mg_nest":
+		return false
+	var arc: Dictionary = world.call("get_mg_arc", selected)
+	if arc.is_empty():
+		return false
+	# yaw = -index * 45° (Godot rotation.y convention), so index = -yaw / 45°.
+	var current := posmod(roundi(-float(arc.get("yaw_center", 0.0)) / (PI / 4.0)), 8)
+	var ok: bool = world.call("rotate_structure", selected, posmod(current + dir, 8))
+	if ok:
+		action_result.emit({"ok": true, "key": "TOAST_ROTATED"})
+	return ok
+
+
+## Best researched wall tier (get_state().best_wall_tier; 1 on a core without tiers).
+func best_tier() -> int:
+	if world == null:
+		return 1
+	return clampi(int(world.call("get_state").get("best_wall_tier", 1)), 1, Catalog.MAX_TIER)
+
+
+## The tier the wall / upgrade tool uses right now.
+func effective_tier() -> int:
+	var best := best_tier()
+	return best if wall_tier < 1 else mini(wall_tier, best)
+
+
+## Picks a wall tier (-1 = best). Locked tiers are refused.
+func set_wall_tier(t: int) -> void:
+	var best := best_tier()
+	if t > best:
+		return
+	# Picking the best tier again means "follow research": new tiers get picked up.
+	wall_tier = -1 if (t < 1 or t == best) else t
+	tier_changed.emit(wall_tier)
+
+
+## R / Shift+R with the wall or upgrade tool: next / previous researched tier (wraps).
+func cycle_tier(dir: int) -> void:
+	var best := best_tier()
+	var lo := 2 if tool == "upgrade" and best >= 2 else 1  # upgrading to T1 does nothing
+	var t := effective_tier() + dir
+	if t > best:
+		t = lo
+	elif t < lo:
+		t = best
+	set_wall_tier(t)
+
+
+func toggle_gate(cell: Vector2i) -> bool:
+	var open: bool = world.call("toggle_gate", cell)
+	gate_open[cell] = open
+	return open
+
+
+func is_gate_open(cell: Vector2i, info: Dictionary) -> bool:
+	if info.has("open"):
+		# Gate: commanded bool. Vehicle gate: open fraction 0..1 (animated).
+		return float(info.open) >= 0.5 if info.open is float else bool(info.open)
+	return bool(gate_open.get(cell, false))
+
+
+## Returns true when Esc was consumed (a tool or selection was cancelled).
+func cancel() -> bool:
+	if tool != "":
+		set_tool("")
+		return true
+	if selected_squad >= 0:
+		select_squad(-1)
+		return true
+	if selected_vehicle >= 0:
+		select_vehicle(-1)
+		return true
+	if selected.x >= 0:
+		select(Vector2i(-1, -1))
+		return true
+	return false
+
+
+func _on_primary_pressed() -> void:
+	if tool == "":
+		var vid := vehicle_at(get_viewport().get_mouse_position())
+		if vid >= 0:
+			select_vehicle(vid)
+			return
+		var sid := soldier_at(get_viewport().get_mouse_position())
+		if sid >= 0:
+			select_squad(sid)
+			return
+	if _hover.x < 0:
+		return
+	match tool:
+		"":
+			select(_hover)
+		"wall", "upgrade", "man_wall", "mines", "mines_rearm", "mines_clear", "path", "road", "road_remove":
+			_drag_from = _hover
+		"veh_move", "veh_patrol", "veh_sortie", "veh_guard":
+			_vehicle_click()
+		"drone_target":
+			_send_drone()
+		"aerostat_move":
+			_move_aerostat()
+		"guard":
+			_order_guard()
+		"hq_bunker":
+			_place_hq()
+		"vehicle_gate":
+			_place_vehicle_gate()
+		"demolish":
+			var info: Dictionary = world.call("get_cell_info", _hover)
+			var what := str(info.get("structure", ""))
+			if what == "command_post":
+				action_result.emit({"ok": false, "key": "ERR_CP_NO_DEMOLISH"})
+			elif what == "":
+				action_result.emit({"ok": false, "key": "ERR_NOTHING_TO_DEMOLISH"})
+			elif world.call("demolish", _hover):
+				action_result.emit({"ok": true, "key": "TOAST_DEMOLISHED"})
+		_:
+			var at := Catalog.anchor_for(tool, _hover, rotation_step)
+			var r: Dictionary = world.call("can_place", tool, at, rotation_step)
+			if r.get("valid", false) and world.call("place", tool, at, rotation_step):
+				action_result.emit({"ok": true, "key": "TOAST_BUILT", "cost": int(r.get("cost", 0))})
+			else:
+				action_result.emit({"ok": false, "key": str(r.get("reason", "ERR_NOT_BUILDABLE")),
+						"requires": str(r.get("requires", ""))})
+
+
+func _on_primary_released() -> void:
+	if tool in Catalog.ROAD_TOOLS and _drag_from.x >= 0:
+		_apply_road(_drag_from, _hover if _hover.x >= 0 else _drag_from)
+		_drag_from = Vector2i(-1, -1)
+		return
+	if tool in Catalog.MINE_TOOLS and _drag_from.x >= 0:
+		_apply_mines(_drag_from, _hover if _hover.x >= 0 else _drag_from)
+		_drag_from = Vector2i(-1, -1)
+		return
+	if tool == "man_wall" and _drag_from.x >= 0:
+		_order_man_wall(_drag_from, _hover if _hover.x >= 0 else _drag_from)
+		_drag_from = Vector2i(-1, -1)
+		return
+	if not (tool in Catalog.LINE_TOOLS) or _drag_from.x < 0:
+		return
+	var to := _hover if _hover.x >= 0 else _drag_from
+	var tier := effective_tier()
+	if tool == "upgrade":
+		var up: Dictionary = world.call("preview_upgrade", _drag_from, to, tier)
+		var n: int = world.call("upgrade_walls", _drag_from, to, tier)
+		if n > 0:
+			action_result.emit({"ok": true, "key": "TOAST_UPGRADE_ORDERED", "cost": int(up.get("cost", 0)),
+					"n": n, "tier": int(up.get("tier", tier))})
+		else:
+			action_result.emit({"ok": false, "key": _wall_reason(up, "ERR_NOTHING_TO_UPGRADE"),
+					"requires": "wall_t%d" % tier})
+		_drag_from = Vector2i(-1, -1)
+		return
+	var p: Dictionary = world.call("preview_wall_line", _drag_from, to, tier)
+	var built: int = world.call("build_wall_line", _drag_from, to, tier)
+	if built > 0:
+		action_result.emit({"ok": true, "key": "TOAST_BUILT", "cost": int(p.get("cost", 0))})
+	else:
+		action_result.emit({"ok": false, "key": _wall_reason(p), "requires": "wall_t%d" % tier})
+	_drag_from = Vector2i(-1, -1)
+
+
+# --- Step 3d: squad orders --------------------------------------------------------
+
+## The snapped line from→to split into cells a squad can man (a walkway: tier 4, 6, 7, or a
+## wall-mounted MG tower) and cells it cannot, plus the core's reason when the order would fail.
+## Uses DPWorld.preview_squad_order; without it (older stub) the man_wall rule is mirrored here.
+func man_wall_preview(from: Vector2i, to: Vector2i) -> Dictionary:
+	var ok: Array = []
+	var bad: Array = []
+	if world.has_method("preview_squad_order") and selected_squad >= 0:
+		var p: Dictionary = world.call("preview_squad_order", selected_squad, "man_wall", from, to)
+		var walk := {}
+		for v in p.get("walkway", PackedVector2Array()):
+			walk[Vector2i(v)] = true
+			ok.append(Vector2i(v))
+		for v in p.get("cells", PackedVector2Array()):
+			if not walk.has(Vector2i(v)):
+				bad.append(Vector2i(v))
+		var why := str(p.get("reason", ""))
+		if not bool(p.get("valid", false)) and why == "":
+			why = "ERR_NO_WALKWAY"
+		return {"ok": ok, "bad": bad, "reason": why}
+	for c in _snap_line(from, to):
+		var info: Dictionary = world.call("get_cell_info", c)
+		var k := str(info.get("structure", ""))
+		if (k == "wall" and bool(info.get("walkway", false))) or (k == "mg_nest" and bool(info.get("on_wall", false))):
+			ok.append(c)
+		else:
+			bad.append(c)
+	return {"ok": ok, "bad": bad, "reason": "" if not ok.is_empty() else "ERR_NO_WALKWAY"}
+
+
+func _order_man_wall(from: Vector2i, to: Vector2i) -> void:
+	var p := man_wall_preview(from, to)
+	var sq := squad(selected_squad)
+	if p.reason != "":
+		action_result.emit({"ok": false, "key": p.reason})
+		return
+	if world.call("order_squad", selected_squad, "man_wall", from, to):
+		action_result.emit({"ok": true, "key": "TOAST_ORDER_MAN_WALL", "n": p.ok.size(), "squad": sq})
+		set_tool("")
+	else:
+		action_result.emit({"ok": false, "key": "ERR_NO_WALKWAY"})
+
+
+## Why a guard order at `cell` would fail ("" when it is fine). The core answers through
+## preview_squad_order (ERR_NO_GROUND: no walkable cell within 4); the older stub rule is
+## "open ground only".
+func guard_reason(cell: Vector2i) -> String:
+	if cell.x < 0:
+		return "ERR_OFF_MAP"
+	if world.has_method("preview_squad_order") and selected_squad >= 0:
+		var p: Dictionary = world.call("preview_squad_order", selected_squad, "guard", cell, cell)
+		if bool(p.get("valid", false)):
+			return ""
+		return str(p.get("reason", "ERR_NO_GROUND"))
+	var info: Dictionary = world.call("get_cell_info", cell)
+	var open := bool(info.get("buildable", false)) and str(info.get("structure", "")) == ""
+	return "" if open else "ERR_GUARD_OPEN_GROUND"
+
+
+func _order_guard() -> void:
+	var sq := squad(selected_squad)
+	var why := guard_reason(_hover)
+	if why != "":
+		action_result.emit({"ok": false, "key": why})
+		return
+	if world.call("order_squad", selected_squad, "guard", _hover, _hover):
+		action_result.emit({"ok": true, "key": "TOAST_ORDER_GUARD", "squad": sq})
+		set_tool("")
+	else:
+		action_result.emit({"ok": false, "key": "ERR_NO_GROUND"})
+
+
+## Squad id of the soldier under the screen point (nearest within SOLDIER_PICK_PX), or -1.
+## Needs a `pos` per soldier in get_squads() (see the 3d contract gaps); without it soldiers
+## cannot be clicked and the panel is the only way to pick a squad.
+func soldier_at(screen: Vector2) -> int:
+	var cam := get_viewport().get_camera_3d()
+	if cam == null:
+		return -1
+	var best := -1
+	var best_d := SOLDIER_PICK_PX
+	for sq in squads:
+		for so in sq.get("soldiers", []):
+			if not (so is Dictionary) or not so.has("pos"):
+				continue
+			var p: Vector3 = so.pos
+			if cam.is_position_behind(p):
+				continue
+			var d := cam.unproject_position(p + Vector3(0, 0.9, 0)).distance_to(screen)
+			if d < best_d:
+				best_d = d
+				best = int(sq.get("id", -1))
+	return best
+
+
+## Step 3c: the HQ bunker footprint (4×4) must contain the 2×2 command post, so the ghost
+## snaps to the nearest of the 9 anchors that do: the hovered cell centres the footprint,
+## clamped so the post stays inside.
+# --- Step 3f playtest: wide vehicle gate ------------------------------------------------
+
+## Axis of a vehicle gate centred on `anchor`: the way the wall runs there (wall-ish cells on
+## both sides along x or z), else the placement rotation (R turns it: N/S facing = along x).
+func vehicle_gate_axis(anchor: Vector2i) -> String:
+	var n := {"x": 0, "z": 0}
+	for d in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+		var what := str(world.call("get_cell_info", anchor + d).get("structure", ""))
+		if what == "wall" or Catalog.is_gate(what):
+			n["x" if d.y == 0 else "z"] += 1
+	if n.x != n.z:
+		return "x" if n.x > n.z else "z"
+	return "x" if (posmod(rotation_step, 8) / 2) % 2 == 0 else "z"
+
+
+## Placement preview of the vehicle gate under the cursor (anchor = middle cell): its cells,
+## axis, the rotation that faces out of the base (for the ghost's chevron) and the core's verdict.
+## A core without the kind (DevPiet merges it separately) answers ERR_UNKNOWN_KIND / not valid.
+func vehicle_gate_preview(anchor: Vector2i) -> Dictionary:
+	var axis := vehicle_gate_axis(anchor)
+	var rot := 0 if axis == "x" else 2
+	var r: Dictionary = world.call("can_place", "vehicle_gate", anchor, rot)
+	if str(r.get("axis", "")) in ["x", "z"]:
+		axis = str(r.axis)
+	var cells := _result_cells(r, Catalog.vehicle_gate_cells(anchor, axis))
+	var cp: Vector2i = world.call("get_command_post_cell")
+	var out_rot := 0
+	if axis == "x":
+		out_rot = 0 if cp.y >= anchor.y else 4  # base to the south: the outside is north
+	else:
+		out_rot = 6 if cp.x >= anchor.x else 2
+	var reason := str(r.get("reason", ""))
+	if not bool(r.get("valid", false)) and reason == "":
+		reason = "ERR_NOT_BUILDABLE"
+	return {"cells": cells, "axis": axis, "rot": rot, "out_rot": out_rot, "valid": bool(r.get("valid", false)),
+		"cost": int(r.get("cost", Catalog.cost("vehicle_gate"))), "reason": reason, "requires": str(r.get("requires", ""))}
+
+
+func _place_vehicle_gate() -> void:
+	var gp := vehicle_gate_preview(_hover)
+	if gp.valid and world.call("place", "vehicle_gate", _hover, gp.rot):
+		action_result.emit({"ok": true, "key": "TOAST_BUILT", "cost": gp.cost})
+	else:
+		action_result.emit({"ok": false, "key": gp.reason, "requires": gp.requires})
+
+
+func hq_anchor_for(hover: Vector2i) -> Vector2i:
+	var cp: Vector2i = world.call("get_command_post_cell") if world.has_method("get_command_post_cell") else hover
+	var want := hover - Vector2i((Catalog.HQ_SIZE.x - 1) / 2, (Catalog.HQ_SIZE.y - 1) / 2)
+	var lo := cp + Vector2i(2, 2) - Catalog.HQ_SIZE
+	return Vector2i(clampi(want.x, lo.x, cp.x), clampi(want.y, lo.y, cp.y))
+
+
+func _place_hq() -> void:
+	var at := hq_anchor_for(_hover)
+	var r: Dictionary = world.call("preview_hq", at)
+	if r.get("valid", false) and world.call("upgrade_hq", at):
+		action_result.emit({"ok": true, "key": "TOAST_HQ_ORDERED", "cost": int(r.get("cost", 0))})
+		var cp: Vector2i = world.call("get_command_post_cell")
+		set_tool("")
+		select(cp)
+	else:
+		action_result.emit({"ok": false, "key": str(r.get("reason", "ERR_FOOTPRINT_BLOCKED")),
+				"requires": str(r.get("requires", "hq_bunker"))})
+
+
+## Orders the upgrade of the connected same-tier wall run through `cell` to the tool tier
+## (or the best researched tier). Returns cells ordered.
+func upgrade_section(cell: Vector2i, tier := -1) -> int:
+	if not world.has_method("upgrade_section"):
+		return 0
+	var n: int = world.call("upgrade_section", cell, tier)
+	if n > 0:
+		action_result.emit({"ok": true, "key": "TOAST_UPGRADE_ORDERED", "n": n, "tier": tier})
+	else:
+		action_result.emit({"ok": false, "key": "ERR_NOTHING_TO_UPGRADE"})
+	return n
+
+
+func _wall_reason(p: Dictionary, fallback := "ERR_NOT_BUILDABLE") -> String:
+	if str(p.get("reason", "")) != "":
+		return str(p.reason)
+	var state: Dictionary = world.call("get_state")
+	if int(p.get("cost", 0)) > int(state.get("materials", 0)):
+		return "ERR_NO_MATERIALS"
+	return fallback
+
+
+# --- Per-frame preview and overlay ---------------------------------------------
+
+func _process(_delta: float) -> void:
+	if world == null or rig == null:
+		return
+	_hover = Vector2i(-1, -1)
+	var vp := get_viewport()
+	if not hud_blocking and vp.gui_get_hovered_control() == null:
+		var p = rig.ground_point(vp.get_mouse_position())
+		if p != null:
+			_hover = world.call("world_to_cell", p)
+	squads = world.call("get_squads") if world.has_method("get_squads") else []
+	if selected_squad >= 0 and squad(selected_squad).is_empty():
+		select_squad(-1)  # the squad is gone (all soldiers lost)
+	vehicles = world.call("get_vehicles") if world.has_method("get_vehicles") else []
+	if selected_vehicle >= 0:
+		var sv := vehicle(selected_vehicle)
+		if sv.is_empty() or str(sv.get("state", "")) == "destroyed":
+			select_vehicle(-1)  # destroyed or gone
+	_mesh.clear_surfaces()
+	if selected_squad >= 0:
+		_draw_squad(squad(selected_squad))
+	if selected_vehicle >= 0:
+		_draw_vehicle_selection(vehicle(selected_vehicle))
+	if not highlight_cells.is_empty():
+		_cells_fill(highlight_cells, Color(highlight_color, 0.42))
+	if highlight_point.size() == 2:
+		var hp: Vector3 = highlight_point[0]
+		_disc(hp, float(highlight_point[1]), Color(T.ACCENT, 0.14))
+		_band_ring(hp, float(highlight_point[1]), Color(T.ACCENT, 0.95), 0.35, 48)
+	_draw_preview()
+	if power_overlay or category == 1 or Catalog.category_of(tool) == 1:
+		_draw_power()
+	if selected.x >= 0:
+		_draw_selection()
+
+
+func _draw_preview() -> void:
+	if tool == "":
+		var hv := vehicle_at(get_viewport().get_mouse_position()) if not vehicles.is_empty() and not hud_blocking \
+				and get_viewport().gui_get_hovered_control() == null else -1
+		if hv >= 0:
+			if hv != selected_vehicle:
+				_vehicle_ring(vehicle(hv), Color(T.TEXT, 0.8))
+			return
+		var hs := soldier_at(get_viewport().get_mouse_position()) if not squads.is_empty() and not hud_blocking \
+				and get_viewport().gui_get_hovered_control() == null else -1
+		if hs >= 0:
+			_draw_soldiers(squad(hs), Color(T.TEXT, 0.8))
+			return
+		if _hover.x >= 0:
+			var info: Dictionary = world.call("get_cell_info", _hover)
+			if str(info.get("structure", "")) != "":
+				_cells_outline(_result_cells(info, [_hover]), Color(T.TEXT, 0.55))
+		return
+	if _hover.x < 0 and _drag_from.x < 0:
+		preview_changed.emit({"tool": tool, "valid": false, "cost": 0, "reason": "", "count": 0, "offmap": true})
+		return
+	var info := {"tool": tool, "rotation": rotation_step}
+	match tool:
+		"man_wall":
+			var from := _drag_from if _drag_from.x >= 0 else _hover
+			var to := _hover if _hover.x >= 0 else from
+			var p := man_wall_preview(from, to)
+			# Walkway cells in Sodium (where the squad will stand), the rest of the line in Flare.
+			_cells_fill(p.bad, Color(T.DANGER, 0.45))
+			_cells_fill(p.ok, Color(T.ACCENT, 0.55), true, true)
+			_walkway_ticks(p.ok)
+			var valid: bool = p.reason == ""
+			info.merge({"valid": valid, "cost": 0, "count": p.ok.size(), "bad": p.bad.size(),
+					"reason": p.reason, "squad": squad(selected_squad)})
+		"guard":
+			var why := guard_reason(_hover)
+			var valid := why == ""
+			var w: Vector3 = world.call("cell_to_world", _hover)
+			_cells_fill([_hover], _tint(valid, 0.5))
+			_ring(w, Catalog.GUARD_RADIUS * CELL_M, _tint(valid, 0.9))
+			_disc(w, Catalog.GUARD_RADIUS * CELL_M, _tint(valid, 0.10))
+			info.merge({"valid": valid, "cost": 0, "count": 1, "reason": why,
+					"squad": squad(selected_squad)})
+		"wall":
+			var from := _drag_from if _drag_from.x >= 0 else _hover
+			var to := _hover if _hover.x >= 0 else from
+			var tier := effective_tier()
+			var p: Dictionary = world.call("preview_wall_line", from, to, tier)
+			var cells: Array = []
+			for v in p.get("cells", PackedVector2Array()):
+				cells.append(Vector2i(v))
+			var valid: bool = p.get("valid", false)
+			# Valid lines take the tier's material colour, so T1 and T4 read differently.
+			_cells_fill(cells, Color(Catalog.tier_color(tier), 0.6) if valid else _tint(false))
+			info.merge({"valid": valid, "cost": int(p.get("cost", 0)), "count": cells.size(),
+					"reason": "" if valid else _wall_reason(p), "tier": int(p.get("tier", tier)),
+					"requires": "wall_t%d" % tier})
+		"upgrade":
+			var from := _drag_from if _drag_from.x >= 0 else _hover
+			var to := _hover if _hover.x >= 0 else from
+			var tier := effective_tier()
+			var p: Dictionary = world.call("preview_upgrade", from, to, tier)
+			var cells: Array = []
+			for v in p.get("cells", PackedVector2Array()):
+				cells.append(Vector2i(v))
+			var valid: bool = p.get("valid", false)
+			# The drag line itself (faint), then the cells that will actually be upgraded.
+			var line := _snap_line(from, to)
+			_cells_outline(line, Color(T.TEXT_MUTED, 0.6))
+			_cells_fill(cells, Color(Catalog.tier_color(tier), 0.55) if valid else _tint(false))
+			_upgrade_chevrons(cells, Catalog.tier_color(tier) if valid else T.DANGER)
+			info.merge({"valid": valid, "cost": int(p.get("cost", 0)), "count": cells.size(),
+					"reason": "" if valid else _wall_reason(p, "ERR_NOTHING_TO_UPGRADE"),
+					"tier": int(p.get("tier", tier)), "requires": "wall_t%d" % tier})
+		"mines", "mines_rearm", "mines_clear":
+			var from := _drag_from if _drag_from.x >= 0 else _hover
+			var to := _hover if _hover.x >= 0 else from
+			var p := mine_preview(tool, from, to)
+			_draw_mine_fields()
+			_draw_mine_preview(tool, p)
+			info.merge({"valid": p.valid, "cost": p.cost, "refund": p.refund, "count": p.count,
+					"bad": (p.bad as Array).size(), "reason": p.reason, "requires": p.requires, "size": p.size,
+					"dragging": _drag_from.x >= 0})
+		"path", "road", "road_remove":
+			var from := _drag_from if _drag_from.x >= 0 else _hover
+			var to := _hover if _hover.x >= 0 else from
+			var rp := road_preview(tool, from, to)
+			_draw_road_preview(tool, rp)
+			info.merge({"valid": rp.valid, "cost": rp.cost, "count": rp.count, "bad": (rp.bad as Array).size(),
+					"skip": (rp.skip as Array).size(), "reason": rp.reason, "requires": rp.requires,
+					"dragging": _drag_from.x >= 0})
+		"veh_move", "veh_patrol", "veh_sortie", "veh_guard":
+			var vp := vehicle_tool_preview()
+			_draw_vehicle_tool(vp)
+			info.merge(vp)
+		"drone_target":
+			var dp := drone_target_preview(_hover)
+			_draw_drone_target(dp)
+			info.merge(dp)
+		"aerostat_move":
+			var ap := aerostat_preview(_hover)
+			_draw_aerostat_target(ap)
+			info.merge(ap)
+		"hq_bunker":
+			var at := hq_anchor_for(_hover)
+			var r: Dictionary = world.call("preview_hq", at)
+			var valid: bool = r.get("valid", false)
+			var cells := _result_cells(r, _hq_cells(at))
+			# Entrance on the south side (contract): the ghost's front tick points south.
+			_footprint_ghost(cells, 4, valid)
+			# The post it grows from, outlined, so "must cover the post" is visible.
+			var cp: Vector2i = world.call("get_command_post_cell")
+			_cells_outline([cp, cp + Vector2i(1, 0), cp + Vector2i(0, 1), cp + Vector2i(1, 1)], Color(T.TEXT, 0.9))
+			info.merge({"valid": valid, "cost": int(r.get("cost", Catalog.HQ_COST)), "count": 1,
+					"reason": str(r.get("reason", "")), "size": Catalog.HQ_SIZE, "requires": str(r.get("requires", ""))})
+		"demolish":
+			var ci: Dictionary = world.call("get_cell_info", _hover)
+			var what := str(ci.get("structure", ""))
+			var has := what not in ["", "command_post"]
+			_cells_fill([_hover], Color(T.DANGER, 0.35) if has else Color(T.TEXT_MUTED, 0.2))
+			var why := "" if has else ("ERR_CP_NO_DEMOLISH" if what == "command_post" else "ERR_NOTHING_TO_DEMOLISH")
+			info.merge({"valid": has, "cost": 0, "count": 1, "reason": why,
+					"structure": str(ci.get("structure", ""))})
+		"vehicle_gate":
+			var gp := vehicle_gate_preview(_hover)
+			_footprint_ghost(gp.cells, gp.out_rot, gp.valid)
+			info.merge({"valid": gp.valid, "cost": gp.cost, "count": 1, "reason": gp.reason,
+					"requires": gp.requires, "size": Vector2i(3, 1) if gp.axis == "x" else Vector2i(1, 3)})
+		_ when Catalog.is_multi(tool):
+			var at := Catalog.anchor_for(tool, _hover, rotation_step)
+			var r: Dictionary = world.call("can_place", tool, at, rotation_step)
+			var valid: bool = r.get("valid", false)
+			var cells := _result_cells(r, Catalog.footprint(tool, at, rotation_step))
+			_footprint_ghost(cells, rotation_step, valid)
+			if tool in Catalog.VEHICLE_BUILDINGS:
+				info.access = _draw_road_access(cells, rotation_step)
+			if tool == "radar_tower":
+				# Range ring around the footprint centre: what it will sweep.
+				var c0: Vector3 = world.call("cell_to_world", cells[0])
+				var c1: Vector3 = world.call("cell_to_world", cells[cells.size() - 1])
+				var mid := (c0 + c1) * 0.5
+				_disc(mid, radar_range(), _tint(valid, 0.06))
+				_band_ring(mid, radar_range(), _tint(valid, 0.9), 0.9, 128)
+			info.merge({"valid": valid, "cost": int(r.get("cost", 0)), "count": 1, "reason": str(r.get("reason", "")),
+					"size": Catalog.size_of(tool, rotation_step), "requires": str(r.get("requires", ""))})
+		_:
+			var r: Dictionary = world.call("can_place", tool, _hover, rotation_step)
+			var valid: bool = r.get("valid", false)
+			info.requires = str(r.get("requires", ""))
+			_cells_fill([_hover], _tint(valid))
+			if tool != "ciws" and tool != "motion_sensor":  # 360° / outward on a wall: no rotation to show
+				_direction_tick(_hover, rotation_step, _tint(valid, 0.95))
+			if tool == "mg_nest":
+				_draw_arc(world.call("get_mg_arc_preview", _hover, rotation_step), valid)
+			elif tool == "ciws":
+				_draw_arc(ciws_arc_preview(_hover), valid)
+			elif tool == "motion_sensor":
+				# Its 18 m detection disc.
+				var w: Vector3 = world.call("cell_to_world", _hover)
+				_disc(w, Catalog.SENSOR_RADIUS_M, _tint(valid, 0.16))
+				_band_ring(w, Catalog.SENSOR_RADIUS_M, _tint(valid, 0.95), 0.3)
+			elif tool in ["pole", "generator", "windmill", "battery", "water_pump"]:
+				_ring(world.call("cell_to_world", _hover), POLE_REACH_M, Color(T.ACCENT, 0.7))
+			info.merge({"valid": valid, "cost": int(r.get("cost", 0)), "count": 1, "reason": str(r.get("reason", ""))})
+	preview_changed.emit(info)
+
+
+func _draw_selection() -> void:
+	var info: Dictionary = world.call("get_cell_info", selected)
+	var kind := str(info.get("structure", ""))
+	if kind == "":
+		select(Vector2i(-1, -1))
+		return
+	_cells_outline(_result_cells(info, [selected]), T.ACCENT)
+	if kind == "mg_nest" or kind == "ciws":
+		var arc: Dictionary = world.call("get_mg_arc", selected)
+		if arc.is_empty() and kind == "ciws":
+			arc = ciws_arc_preview(selected, true)
+		_draw_arc(arc, true)
+	elif kind == "motion_sensor":
+		var w: Vector3 = world.call("cell_to_world", selected)
+		var on := bool(info.get("sensor_active", info.get("powered", false)))
+		var col := (T.DANGER if int(info.get("sensor_count", 0)) > 0 else T.ACCENT) if on else T.TEXT_MUTED
+		_disc(w, Catalog.SENSOR_RADIUS_M, Color(col, 0.10))
+		_band_ring(w, Catalog.SENSOR_RADIUS_M, Color(col, 0.95), 0.3)
+	elif kind == "radar_tower":
+		var mid := footprint_centre(info)
+		var r := float(info.get("radar_range_m", radar_range()))
+		var on := bool(info.get("powered", false))
+		_band_ring(mid, r, Color(T.ACCENT if on else T.TEXT_MUTED, 0.9), 0.9, 128)
+		if on and info.has("dish_angle"):
+			# Faint sweep line along the dish heading, so "it is turning" reads in the overlay too.
+			var d := yaw_dir(float(info.dish_angle))
+			_mesh.surface_begin(Mesh.PRIMITIVE_LINES)
+			_mesh.surface_set_color(Color(T.ACCENT, 0.5))
+			_mesh.surface_add_vertex(mid + Vector3(0, 0.2, 0))
+			_mesh.surface_add_vertex(mid + d * r + Vector3(0, 0.2, 0))
+			_mesh.surface_end()
+	elif kind == "drone_station":
+		var dr := drone_for(info.get("origin", selected))
+		if not dr.is_empty():
+			_draw_drone(dr, footprint_centre(info))
+
+
+## CIWS field of fire for the placement preview (step 3d: 360° as a tower, 240° centred
+## outward on a tier 6/7 wall, 60 m). The contract has no arc query for the CIWS yet: use the
+## core's when it offers one, else work it out here (outward = away from the command post).
+func ciws_arc_preview(cell: Vector2i, placed := false) -> Dictionary:
+	if world.has_method("get_ciws_arc_preview"):
+		return world.call("get_ciws_arc_preview", cell)
+	var info: Dictionary = world.call("get_cell_info", cell)
+	var on_wall := bool(info.get("on_wall", false)) if placed else str(info.get("structure", "")) == "wall"
+	var o: Vector3 = world.call("cell_to_world", cell)
+	var cp: Vector2i = world.call("get_command_post_cell") if world.has_method("get_command_post_cell") else cell
+	var out := o - (world.call("cell_to_world", cp) as Vector3)
+	return {"origin": o + Vector3(0, 3.0, 0), "yaw_center": atan2(-out.x, -out.z),
+		"half_arc": deg_to_rad(120.0) if on_wall else PI, "range": Catalog.CIWS_RANGE_M}
+
+
+## Selected squad in the world: its wall section (man_wall) or guard area, and a ring at
+## each soldier, so "where are they and what do they hold" reads without the panel.
+func _draw_squad(sq: Dictionary) -> void:
+	if sq.is_empty():
+		return
+	var order := str(sq.get("order", ""))
+	var cells: Array = []
+	for v in sq.get("order_cells", []):
+		cells.append(Vector2i(v))
+	if order == "man_wall" and not cells.is_empty():
+		_cells_fill(cells, Color(T.ACCENT, 0.30), true, true)
+		_walkway_ticks(cells)
+	elif order == "guard" and not cells.is_empty():
+		var w: Vector3 = world.call("cell_to_world", cells[0])
+		_disc(w, Catalog.GUARD_RADIUS * CELL_M, Color(T.ACCENT, 0.10))
+		_ring(w, Catalog.GUARD_RADIUS * CELL_M, Color(T.ACCENT, 0.85))
+	_draw_soldiers(sq, T.ACCENT)
+
+
+func _draw_soldiers(sq: Dictionary, col: Color) -> void:
+	for so in sq.get("soldiers", []):
+		if so is Dictionary and so.has("pos"):
+			var p: Vector3 = so.pos
+			_ring(p + Vector3(0, 0.05, 0), 0.75, col, 16)
+			# HP tick under the ring: Flare when hurt, so a wounded soldier stands out.
+			if float(so.get("hp", 100.0)) < 50.0:
+				_ring(p + Vector3(0, 0.05, 0), 0.5, T.DANGER, 12)
+
+
+## Small chevrons along a wall section that point at the walkway: "soldiers stand here".
+func _walkway_ticks(cells: Array) -> void:
+	if cells.is_empty():
+		return
+	_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+	_mesh.surface_set_color(Color(T.ON_ACCENT, 0.85))
+	for c in cells:
+		var w: Vector3 = world.call("cell_to_world", c)
+		w.y += _deck_height(c) + 0.2
+		for v in [w + Vector3(0, 0, -0.32), w + Vector3(0.28, 0, 0.16), w + Vector3(-0.28, 0, 0.16)]:
+			_mesh.surface_add_vertex(v)
+	_mesh.surface_end()
+
+
+func _disc(centre: Vector3, radius: float, col: Color) -> void:
+	_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+	_mesh.surface_set_color(col)
+	var c := centre + Vector3(0, 0.13, 0)
+	for i in 48:
+		var a0 := TAU * i / 48.0
+		var a1 := TAU * (i + 1) / 48.0
+		_mesh.surface_add_vertex(c)
+		_mesh.surface_add_vertex(c + Vector3(cos(a0) * radius, 0, sin(a0) * radius))
+		_mesh.surface_add_vertex(c + Vector3(cos(a1) * radius, 0, sin(a1) * radius))
+	_mesh.surface_end()
+
+
+static func _hq_cells(at: Vector2i) -> Array:
+	var out: Array = []
+	for y in Catalog.HQ_SIZE.y:
+		for x in Catalog.HQ_SIZE.x:
+			out.append(at + Vector2i(x, y))
+	return out
+
+
+## Footprint cells from a DPWorld answer (`cells`, if the core sends them) or the fallback.
+func _result_cells(r: Dictionary, fallback: Array) -> Array:
+	if r.has("origin") and r.has("size"):  # get_cell_info of a (multi-cell) structure
+		var o: Vector2i = r.origin
+		var sz: Vector2i = r.size
+		var out_cells: Array = []
+		for y in sz.y:
+			for x in sz.x:
+				out_cells.append(o + Vector2i(x, y))
+		return out_cells
+	var raw = r.get("cells", null)
+	if raw == null or (raw is Array and raw.is_empty()) or (raw is PackedVector2Array and raw.is_empty()):
+		return fallback
+	var out: Array = []
+	for v in raw:
+		out.append(Vector2i(v))
+	return out
+
+
+## Ghost of a multi-cell building: filled cells, a solid outer outline (not per cell) and a
+## tick on the front edge so the rotation reads at a glance.
+func _footprint_ghost(cells: Array, rot: int, valid: bool) -> void:
+	_cells_fill(cells, _tint(valid, 0.45), false)
+	var mn := Vector2i(1000000, 1000000)
+	var mx := Vector2i(-1000000, -1000000)
+	for c in cells:
+		mn = Vector2i(mini(mn.x, c.x), mini(mn.y, c.y))
+		mx = Vector2i(maxi(mx.x, c.x), maxi(mx.y, c.y))
+	var a: Vector3 = world.call("cell_to_world", mn)
+	var b: Vector3 = world.call("cell_to_world", mx)
+	var y := maxf(a.y, b.y) + 0.16
+	var x0 := a.x - CELL_M * 0.5
+	var x1 := b.x + CELL_M * 0.5
+	var z0 := a.z - CELL_M * 0.5
+	var z1 := b.z + CELL_M * 0.5
+	var col := _tint(valid, 1.0)
+	# Outline as a flat 0.22 m band (a 1 px line disappears on sunlit grass).
+	var bw := 0.22
+	_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+	_mesh.surface_set_color(col)
+	for r in [Rect2(x0, z0, x1 - x0, bw), Rect2(x0, z1 - bw, x1 - x0, bw),
+			Rect2(x0, z0, bw, z1 - z0), Rect2(x1 - bw, z0, bw, z1 - z0)]:
+		var p0 := Vector3(r.position.x, y, r.position.y)
+		var p1 := Vector3(r.end.x, y, r.position.y)
+		var p2 := Vector3(r.end.x, y, r.end.y)
+		var p3 := Vector3(r.position.x, y, r.end.y)
+		for v in [p0, p1, p2, p0, p2, p3]:
+			_mesh.surface_add_vertex(v)
+	_mesh.surface_end()
+	# Front tick: a chevron just outside the edge the rotation faces.
+	var centre := Vector3((x0 + x1) * 0.5, y, (z0 + z1) * 0.5)
+	var dir := rotation_dir(rot - rot % 2)
+	var half := Vector3((x1 - x0) * 0.5, 0, (z1 - z0) * 0.5)
+	var edge := centre + Vector3(dir.x * half.x, 0, dir.z * half.z)
+	var side := Vector3(-dir.z, 0, dir.x)
+	_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+	_mesh.surface_set_color(col)
+	_mesh.surface_add_vertex(edge + dir * 1.1)
+	_mesh.surface_add_vertex(edge + dir * 0.25 + side * 0.7)
+	_mesh.surface_add_vertex(edge + dir * 0.25 - side * 0.7)
+	_mesh.surface_end()
+
+
+## Same snapping as DPWorld's wall line (straight or 45°), for drawing the drag line.
+static func _snap_line(a: Vector2i, b: Vector2i) -> Array:
+	var d := b - a
+	if absi(d.x) > 2 * absi(d.y):
+		d.y = 0
+	elif absi(d.y) > 2 * absi(d.x):
+		d.x = 0
+	else:
+		var n := maxi(absi(d.x), absi(d.y))
+		d = Vector2i(signi(d.x) * n, signi(d.y) * n)
+	var steps := maxi(absi(d.x), absi(d.y))
+	var step := Vector2i(signi(d.x), signi(d.y))
+	var out: Array = []
+	for i in steps + 1:
+		out.append(a + step * i)
+	return out
+
+
+## Small up-chevrons on cells that will be upgraded, so the preview reads as "goes up a tier"
+## and not as "build a new wall here".
+func _upgrade_chevrons(cells: Array, col: Color) -> void:
+	if cells.is_empty():
+		return
+	_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+	_mesh.surface_set_color(Color(col.darkened(0.55), 0.95))
+	# "Up" on screen = the camera's forward direction flattened onto the ground.
+	var cam := get_viewport().get_camera_3d()
+	var up := -cam.global_transform.basis.z if cam else Vector3(0, 0, -1)
+	up.y = 0.0
+	up = up.normalized() if up.length_squared() > 1e-4 else Vector3(0, 0, -1)
+	var side := Vector3(-up.z, 0, up.x)
+	for c in cells:
+		var w: Vector3 = world.call("cell_to_world", c)
+		w.y += 0.2
+		var tip := w + up * 0.55
+		for v in [tip, w - up * 0.05 + side * 0.55, w + up * 0.2,
+				tip, w + up * 0.2, w - up * 0.05 - side * 0.55]:
+			_mesh.surface_add_vertex(v)
+	_mesh.surface_end()
+
+
+func _tint(valid: bool, a := 0.38) -> Color:
+	return Color(T.ACCENT, a) if valid else Color(T.DANGER, a)
+
+
+func _y(cell: Vector2i) -> float:
+	return (world.call("cell_to_world", cell) as Vector3).y + 0.12
+
+
+## Height of the walkway (or wall-mounted MG deck) above a wall cell's ground; 0 elsewhere.
+func _deck_height(c: Vector2i) -> float:
+	return float(world.call("get_cell_info", c).get("deck_height", 0.0))
+
+
+## on_deck: draw on the walkway of wall cells (man-wall orders), not on the ground inside the wall.
+func _cells_fill(cells: Array, col: Color, outline := true, on_deck := false) -> void:
+	if cells.is_empty():
+		return
+	_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+	_mesh.surface_set_color(col)
+	for c in cells:
+		var w: Vector3 = world.call("cell_to_world", c)
+		var y := w.y + 0.12 + (_deck_height(c) if on_deck else 0.0)
+		var h := CELL_M * 0.46
+		var a := Vector3(w.x - h, y, w.z - h)
+		var b := Vector3(w.x + h, y, w.z - h)
+		var cc := Vector3(w.x + h, y, w.z + h)
+		var d := Vector3(w.x - h, y, w.z + h)
+		for v in [a, b, cc, a, cc, d]:
+			_mesh.surface_add_vertex(v)
+	_mesh.surface_end()
+	if outline:
+		_cells_outline(cells, Color(col, 0.95), on_deck)
+
+
+func _cells_outline(cells: Array, col: Color, on_deck := false) -> void:
+	if cells.is_empty():
+		return
+	_mesh.surface_begin(Mesh.PRIMITIVE_LINES)
+	_mesh.surface_set_color(col)
+	for c in cells:
+		var w: Vector3 = world.call("cell_to_world", c)
+		var y := w.y + 0.14 + (_deck_height(c) if on_deck else 0.0)
+		var h := CELL_M * 0.5
+		var pts := [Vector3(w.x - h, y, w.z - h), Vector3(w.x + h, y, w.z - h),
+				Vector3(w.x + h, y, w.z + h), Vector3(w.x - h, y, w.z + h)]
+		for i in 4:
+			_mesh.surface_add_vertex(pts[i])
+			_mesh.surface_add_vertex(pts[(i + 1) % 4])
+	_mesh.surface_end()
+
+
+## Direction of a placement rotation index (0..7, 45° steps): 0 = north (-Z), clockwise
+## seen from above, 2 = east (+X). See docs/ARCHITECTURE.md "Contract changes".
+static func rotation_dir(rot: int) -> Vector3:
+	var a := rot * PI / 4.0
+	return Vector3(sin(a), 0.0, -cos(a))
+
+
+## Direction of a DPWorld yaw (Godot rotation.y convention, forward = -Z).
+static func yaw_dir(yaw: float) -> Vector3:
+	return Vector3(-sin(yaw), 0.0, -cos(yaw))
+
+
+func _direction_tick(cell: Vector2i, rot: int, col: Color) -> void:
+	var w: Vector3 = world.call("cell_to_world", cell)
+	var dir := rotation_dir(rot)
+	var side := Vector3(-dir.z, 0, dir.x)
+	var y := w.y + 0.16
+	var tip := w + dir * 1.9
+	tip.y = y
+	var base := w + dir * 1.1
+	base.y = y
+	_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+	_mesh.surface_set_color(col)
+	_mesh.surface_add_vertex(tip)
+	_mesh.surface_add_vertex(base + side * 0.5)
+	_mesh.surface_add_vertex(base - side * 0.5)
+	_mesh.surface_end()
+
+
+func _draw_arc(arc: Dictionary, valid: bool) -> void:
+	if arc.is_empty():
+		return
+	var o: Vector3 = arc.get("origin", Vector3.ZERO)
+	var yaw: float = arc.get("yaw_center", 0.0)
+	var half: float = arc.get("half_arc", deg_to_rad(60.0))
+	var rng: float = arc.get("range", 40.0)
+	var y := o.y - 1.0
+	var col := T.ACCENT if valid else T.DANGER
+	var steps := 32
+	var pts: Array[Vector3] = []
+	for i in steps + 1:
+		var a := yaw - half + (2.0 * half) * float(i) / steps
+		var p := o + yaw_dir(a) * rng
+		p.y = y
+		pts.append(p)
+	var c := Vector3(o.x, y, o.z)
+	_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in steps:
+		_mesh.surface_set_color(Color(col, 0.24))
+		_mesh.surface_add_vertex(c)
+		_mesh.surface_set_color(Color(col, 0.10))
+		_mesh.surface_add_vertex(pts[i])
+		_mesh.surface_add_vertex(pts[i + 1])
+	_mesh.surface_end()
+	_mesh.surface_begin(Mesh.PRIMITIVE_LINE_STRIP)
+	_mesh.surface_set_color(Color(col, 0.8))
+	_mesh.surface_add_vertex(c)
+	for p in pts:
+		_mesh.surface_add_vertex(p)
+	_mesh.surface_add_vertex(c)
+	_mesh.surface_end()
+
+
+func _ring(centre: Vector3, radius: float, col: Color, segments := 48) -> void:
+	_mesh.surface_begin(Mesh.PRIMITIVE_LINE_STRIP)
+	_mesh.surface_set_color(col)
+	for i in segments + 1:
+		var a := TAU * i / float(segments)
+		_mesh.surface_add_vertex(centre + Vector3(cos(a) * radius, 0.15, sin(a) * radius))
+	_mesh.surface_end()
+
+
+func _draw_power() -> void:
+	var links: Array = world.call("get_power_links")
+	# Flat ribbons instead of 1 px lines: a wide faint halo plus a solid core, Sodium when the link
+	# carries power, muted when it does not. Readable at the default zoom.
+	var dist: float = rig.get("_distance") if rig.get("_distance") != null else 75.0
+	var w := 0.09 + 0.0012 * dist
+	var verts: Array = []
+	for pass_i in 2:
+		for l in links:
+			var on: bool = l.get("powered", false)
+			var col: Color = T.ACCENT if on else T.TEXT_MUTED
+			var a: Vector3 = l.get("from", Vector3.ZERO)
+			var b: Vector3 = l.get("to", Vector3.ZERO)
+			var side := (b - a).cross(Vector3.UP)
+			if side.length_squared() < 1e-6:
+				continue
+			side = side.normalized() * (w * 2.2 if pass_i == 0 else w)
+			var c := Color(col, 0.22 if pass_i == 0 else (0.95 if on else 0.75))
+			for p in [a - side, a + side, b + side, a - side, b + side, b - side]:
+				verts.append([c, p])
+	if verts.is_empty():
+		return
+	_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+	for v in verts:
+		_mesh.surface_set_color(v[0])
+		_mesh.surface_add_vertex(v[1])
+	_mesh.surface_end()
+
+
+# --- Step 3e: detection tools --------------------------------------------------------
+
+## Radar range in metres: the contract's 150 m, 225 m once radar_range is researched.
+func radar_range() -> float:
+	if world and world.has_method("get_research_tree"):
+		for n in world.call("get_research_tree"):
+			if str(n.get("id", "")) == "radar_range":
+				return Catalog.RADAR_RANGE_RESEARCHED_M if str(n.get("state", "")) == "done" else Catalog.RADAR_RANGE_M
+	return Catalog.RADAR_RANGE_M
+
+
+func footprint_centre(info: Dictionary) -> Vector3:
+	var o: Vector2i = info.get("origin", selected)
+	var sz: Vector2i = info.get("size", Vector2i.ONE)
+	var a: Vector3 = world.call("cell_to_world", o)
+	var b: Vector3 = world.call("cell_to_world", o + sz - Vector2i.ONE)
+	return (a + b) * 0.5
+
+
+## R with a mine tool: lay → re-arm → clear (wraps).
+func cycle_mine_tool(dir: int) -> void:
+	var i := Catalog.MINE_TOOLS.find(tool)
+	set_tool(Catalog.MINE_TOOLS[posmod(i + dir, Catalog.MINE_TOOLS.size())])
+
+
+## The dragged rectangle, clamped to MINE_MAX × MINE_MAX from the first corner.
+static func mine_rect(from: Vector2i, to: Vector2i) -> Rect2i:
+	var m := Catalog.MINE_MAX - 1
+	var d := (to - from).clamp(Vector2i(-m, -m), Vector2i(m, m))
+	var b := from + d
+	var p := Vector2i(mini(from.x, b.x), mini(from.y, b.y))
+	return Rect2i(p, (from - b).abs() + Vector2i.ONE)
+
+
+## What a mine tool would do on the rectangle from→to. Lay: open buildable ground without a
+## structure or mine is `ok` (green), the rest `bad` (red); the core's can_place_mines() has the
+## final count, cost and reason. Re-arm: spent cells, 4 materials each. Clear: every mine cell;
+## armed ones refund half. The cell rules are mirrored here because the contract has no per-cell
+## preview.
+func mine_preview(t: String, from: Vector2i, to: Vector2i) -> Dictionary:
+	var rect := mine_rect(from, to)
+	var ok: Array = []
+	var bad: Array = []
+	var other: Array = []
+	var armed := 0
+	for y in range(rect.position.y, rect.end.y):
+		for x in range(rect.position.x, rect.end.x):
+			var c := Vector2i(x, y)
+			var info: Dictionary = world.call("get_cell_info", c)
+			var is_mine := str(info.get("kind", "")) == "mine"
+			match t:
+				"mines":
+					# Same cell rule as the core: buildable ground (no structure, no mine), not a bridge.
+					if not is_mine and bool(info.get("buildable", false)) and str(info.get("structure", "")) == "" \
+							and not bool(info.get("bridge", false)):
+						ok.append(c)
+					else:
+						bad.append(c)
+				"mines_rearm":
+					if is_mine and not bool(info.get("armed", true)):
+						ok.append(c)
+					else:
+						other.append(c)
+				"mines_clear":
+					if is_mine:
+						ok.append(c)
+						if bool(info.get("armed", false)):
+							armed += 1
+					else:
+						other.append(c)
+	var out := {"ok": ok, "bad": bad, "other": other, "count": ok.size(), "cost": 0, "refund": 0,
+		"reason": "", "requires": "", "valid": not ok.is_empty(), "size": rect.size,
+		"from": rect.position, "to": rect.end - Vector2i.ONE}
+	var mats := int(world.call("get_state").get("materials", 0))
+	match t:
+		"mines":
+			out.cost = ok.size() * Catalog.MINE_COST
+			if world.has_method("can_place_mines"):
+				var r: Dictionary = world.call("can_place_mines", out.from, out.to)
+				out.valid = bool(r.get("ok", false))
+				out.count = int(r.get("count", ok.size()))
+				out.cost = int(r.get("cost", out.cost))
+				out.reason = str(r.get("reason", ""))
+				out.requires = str(r.get("requires", "minefields" if out.reason == "ERR_NOT_RESEARCHED" else ""))
+			elif ok.is_empty():
+				out.reason = "ERR_NOT_BUILDABLE"
+			if out.reason == "" and int(out.cost) > mats:
+				out.reason = "ERR_NO_MATERIALS"
+		"mines_rearm":
+			out.cost = ok.size() * Catalog.MINE_COST
+			if world.has_method("can_rearm_mines"):
+				# The core has the final word (walkers within 6 m, materials).
+				var r: Dictionary = world.call("can_rearm_mines", out.from, out.to)
+				out.valid = bool(r.get("ok", false))
+				out.count = int(r.get("count", ok.size()))
+				out.cost = int(r.get("cost", out.cost))
+				out.reason = str(r.get("reason", ""))
+			elif ok.is_empty():
+				out.reason = "ERR_NO_SPENT_MINES"
+			if out.reason == "" and int(out.cost) > mats:
+				out.reason = "ERR_NO_MATERIALS"
+		"mines_clear":
+			out.refund = armed * Catalog.MINE_COST / 2
+			if ok.is_empty():
+				out.reason = "ERR_NO_MINES"
+	if out.reason != "":
+		out.valid = false
+	return out
+
+
+# Existing minefields while a mine tool is on (the soil patches in the world are deliberately
+# subtle): armed cells get a small Sodium diamond, spent ones a muted cross. Cell lists are cached
+# per get_mines_version().
+var _mines_seen := -1
+var _mines_armed: Array = []
+var _mines_spent: Array = []
+
+
+func _draw_mine_fields() -> void:
+	if world == null or not world.has_method("get_mines"):
+		return
+	var ver: int = world.call("get_mines_version")
+	if ver != _mines_seen:
+		_mines_seen = ver
+		_mines_armed.clear()
+		_mines_spent.clear()
+		var w: int = (world.call("get_map_size") as Vector2i).x
+		for v in world.call("get_mines"):
+			var idx: int = v >> 2
+			var c := Vector2i(idx % w, idx / w)
+			if (v & 3) == 1:
+				_mines_armed.append(c)
+			else:
+				_mines_spent.append(c)
+	_mine_dots(_mines_armed, Color(T.ACCENT, 0.85))
+	_cross_marks(_mines_spent, Color(T.TEXT_MUTED, 0.8))
+
+
+## Mine-preview green: Drab lifted so it still reads as green over sunlit grass.
+const MINE_OK := Color(0.74, 0.85, 0.47)
+
+
+func _draw_mine_preview(t: String, p: Dictionary) -> void:
+	var dead := str(p.reason) in ["ERR_DEAD_NEARBY", "ERR_NO_MATERIALS", "ERR_NOT_RESEARCHED"]
+	match t:
+		"mines":
+			# Green where a mine goes, red where it cannot (the whole field red when the core refuses it).
+			_cells_fill(p.ok, Color(T.DANGER, 0.5) if dead else Color(MINE_OK, 0.62))
+			_cells_fill(p.bad, Color(T.DANGER, 0.5))
+			if not dead:
+				_mine_dots(p.ok, Color(T.ON_ACCENT, 0.75))
+		"mines_rearm":
+			_cells_outline(p.other, Color(T.TEXT_MUTED, 0.45))
+			_cells_fill(p.ok, Color(T.DANGER, 0.5) if dead else Color(MINE_OK, 0.62))
+			_mine_dots(p.ok, Color(T.ON_ACCENT, 0.75))
+		"mines_clear":
+			_cells_outline(p.other, Color(T.TEXT_MUTED, 0.45))
+			_cells_fill(p.ok, Color(T.ACCENT, 0.45))
+			_cross_marks(p.ok, Color(T.ON_ACCENT, 0.85))
+	# Rectangle outline so the drag area reads even over blocked ground.
+	_rect_outline(p.from, p.to, Color(T.TEXT, 0.8))
+
+
+func _rect_outline(a: Vector2i, b: Vector2i, col: Color) -> void:
+	var wa: Vector3 = world.call("cell_to_world", a)
+	var wb: Vector3 = world.call("cell_to_world", b)
+	var y := maxf(wa.y, wb.y) + 0.17
+	var h := CELL_M * 0.5
+	var pts := [Vector3(wa.x - h, y, wa.z - h), Vector3(wb.x + h, y, wa.z - h), Vector3(wb.x + h, y, wb.z + h),
+			Vector3(wa.x - h, y, wb.z + h)]
+	_mesh.surface_begin(Mesh.PRIMITIVE_LINE_STRIP)
+	_mesh.surface_set_color(col)
+	for i in 5:
+		_mesh.surface_add_vertex(pts[i % 4])
+	_mesh.surface_end()
+
+
+## A small diamond per cell: "a mine goes here".
+func _mine_dots(cells: Array, col: Color) -> void:
+	if cells.is_empty():
+		return
+	_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+	_mesh.surface_set_color(col)
+	for c in cells:
+		var w: Vector3 = world.call("cell_to_world", c)
+		w.y += 0.19
+		var r := 0.28
+		for v in [w + Vector3(0, 0, -r), w + Vector3(r, 0, 0), w + Vector3(0, 0, r),
+				w + Vector3(0, 0, -r), w + Vector3(0, 0, r), w + Vector3(-r, 0, 0)]:
+			_mesh.surface_add_vertex(v)
+	_mesh.surface_end()
+
+
+func _cross_marks(cells: Array, col: Color) -> void:
+	if cells.is_empty():
+		return
+	_mesh.surface_begin(Mesh.PRIMITIVE_LINES)
+	_mesh.surface_set_color(col)
+	for c in cells:
+		var w: Vector3 = world.call("cell_to_world", c)
+		w.y += 0.19
+		var r := 0.4
+		for v in [w + Vector3(-r, 0, -r), w + Vector3(r, 0, r), w + Vector3(r, 0, -r), w + Vector3(-r, 0, r)]:
+			_mesh.surface_add_vertex(v)
+	_mesh.surface_end()
+
+
+func _apply_mines(from: Vector2i, to: Vector2i) -> void:
+	var p := mine_preview(tool, from, to)
+	if not bool(p.valid):
+		action_result.emit({"ok": false, "key": str(p.reason) if str(p.reason) != "" else "ERR_NOT_BUILDABLE",
+				"requires": str(p.requires), "cost": int(p.cost)})
+		return
+	var a: Vector2i = p.from
+	var b: Vector2i = p.to
+	match tool:
+		"mines":
+			var n: int = world.call("place_mines", a, b) if world.has_method("place_mines") else 0
+			if n > 0:
+				action_result.emit({"ok": true, "key": "TOAST_MINES_LAID", "n": n, "cost": n * Catalog.MINE_COST})
+			else:
+				action_result.emit({"ok": false, "key": "ERR_NOT_BUILDABLE"})
+		"mines_rearm":
+			var n: int = world.call("rearm_mines", a, b) if world.has_method("rearm_mines") else 0
+			if n > 0:
+				action_result.emit({"ok": true, "key": "TOAST_MINES_REARMED", "n": n, "cost": n * Catalog.MINE_COST})
+			else:
+				action_result.emit({"ok": false, "key": "ERR_NO_SPENT_MINES"})
+		"mines_clear":
+			var r: Variant = world.call("clear_mines", a, b) if world.has_method("clear_mines") else null
+			var cleared: int = int(r) if r is int else (p.ok as Array).size()
+			action_result.emit({"ok": true, "key": "TOAST_MINES_CLEARED", "n": cleared, "cost": int(p.refund)})
+
+
+# Drones and the aerostat ----------------------------------------------------------------
+
+func drone_for(station: Vector2i) -> Dictionary:
+	if world == null or not world.has_method("get_drones"):
+		return {}
+	for d in world.call("get_drones"):
+		if Vector2i(d.get("station", Vector2i(-1, -1))) == station:
+			return d
+	return {}
+
+
+## Starts the "Send drone" click tool for the station at `station` (its anchor cell).
+func start_drone_tool(station: Vector2i) -> void:
+	drone_station = station
+	if tool == "drone_target":
+		set_tool("")
+		return
+	set_tool("drone_target")
+
+
+func _hover_point() -> Vector3:
+	return world.call("cell_to_world", _hover) if _hover.x >= 0 else Vector3.ZERO
+
+
+## Core metres (x, y) -> a point on the ground (terrain height of that cell), for rings and lines.
+func ground_point(x: float, y: float) -> Vector3:
+	var p := Catalog.point_to_world(x, y)
+	if world and world.has_method("world_to_cell"):
+		var c: Vector2i = world.call("world_to_cell", p)
+		if c.x >= 0:
+			p.y = (world.call("cell_to_world", c) as Vector3).y
+	return p
+
+
+## Why sending the drone to `cell` would fail ("" = fine) and the facts for the tip. The core's
+## can_drone_investigate() decides (ERR_NO_DRONE / ERR_OUT_OF_RANGE / ERR_NOT_CHARGED); the local
+## rules below are only the fallback for an older core. Distance and time are from where the
+## drone is now (an airborne drone can be re-tasked).
+func drone_target_preview(cell: Vector2i) -> Dictionary:
+	var d := drone_for(drone_station)
+	var home: Vector3 = (world.call("cell_to_world", drone_station) as Vector3) + Vector3(1, 0, 1)
+	var p := _hover_point()
+	var from := home
+	var st := str(d.get("state", "docked"))
+	if st in ["outbound", "on_station", "returning"]:
+		from = ground_point(float(d.get("x", home.x)), float(d.get("y", home.z)))
+	var dist := Vector2(p.x - from.x, p.z - from.z).length()
+	var bat := float(d.get("battery", 0.0))
+	var why := ""
+	if cell.x < 0:
+		why = "ERR_OFF_MAP"
+	elif world.has_method("can_drone_investigate"):
+		var r: Dictionary = world.call("can_drone_investigate", drone_station, p.x, p.z)
+		why = "" if bool(r.get("ok", false)) else str(r.get("reason", "ERR_DRONE_REFUSED"))
+	elif d.is_empty():
+		why = "ERR_NO_DRONE"
+	elif bat < Catalog.DRONE_MIN_BATTERY:
+		why = "ERR_NOT_CHARGED"
+	elif dist > bat * Catalog.DRONE_ENDURANCE_S * Catalog.DRONE_SPEED_MS * 0.5:
+		why = "ERR_OUT_OF_RANGE"
+	return {"valid": why == "", "reason": why, "cost": 0, "count": 1, "distance": dist,
+		"eta": dist / Catalog.DRONE_SPEED_MS, "battery": bat, "home": from, "point": p}
+
+
+func _draw_drone_target(dp: Dictionary) -> void:
+	if _hover.x < 0:
+		return
+	var valid: bool = dp.valid
+	var p: Vector3 = dp.point
+	_dashed(dp.home, p, _tint(valid, 0.9))
+	_disc(p, Catalog.DRONE_VISION_M, _tint(valid, 0.08))
+	_band_ring(p, Catalog.DRONE_VISION_M, _tint(valid, 0.95), 0.4)
+	_ring(p, 1.2, _tint(valid, 1.0), 16)
+
+
+func _send_drone() -> void:
+	var dp := drone_target_preview(_hover)
+	if not bool(dp.valid):
+		action_result.emit({"ok": false, "key": str(dp.reason)})
+		return
+	var p: Vector3 = dp.point
+	if world.has_method("drone_investigate") and world.call("drone_investigate", drone_station, p.x, p.z):
+		action_result.emit({"ok": true, "key": "TOAST_DRONE_SENT", "eta": float(dp.eta)})
+		set_tool("")
+	else:
+		action_result.emit({"ok": false, "key": "ERR_DRONE_REFUSED"})
+
+
+func aerostat_state() -> Dictionary:
+	var a: Variant = world.call("get_state").get("aerostat", {}) if world else {}
+	return a if a is Dictionary else {}
+
+
+func aerostat_preview(cell: Vector2i) -> Dictionary:
+	var a := aerostat_state()
+	var from := ground_point(float(a.get("x", 0.0)), float(a.get("y", 0.0)))
+	var p := _hover_point()
+	var dist := Vector2(p.x - from.x, p.z - from.z).length()
+	var why := ""
+	# The core takes an order while it inflates or climbs too: it drifts there once aloft.
+	if not bool(a.get("present", false)):
+		why = "ERR_NO_AEROSTAT"
+	elif cell.x < 0:
+		why = "ERR_OFF_MAP"
+	var night := bool(world.call("get_state").get("is_night", false))
+	return {"valid": why == "", "reason": why, "cost": 0, "count": 1, "distance": dist,
+		"eta": dist / Catalog.AEROSTAT_SPEED_MS, "from": from, "point": p,
+		"radius": Catalog.AEROSTAT_VISION_NIGHT_M if night else Catalog.AEROSTAT_VISION_DAY_M}
+
+
+func _draw_aerostat_target(ap: Dictionary) -> void:
+	if _hover.x < 0:
+		return
+	var valid: bool = ap.valid
+	var p: Vector3 = ap.point
+	_dashed(ap.from, p, _tint(valid, 0.9))
+	_disc(p, float(ap.radius), _tint(valid, 0.06))
+	_band_ring(p, float(ap.radius), _tint(valid, 0.95), 0.6, 96)
+
+
+func _move_aerostat() -> void:
+	var ap := aerostat_preview(_hover)
+	if not bool(ap.valid):
+		action_result.emit({"ok": false, "key": str(ap.reason)})
+		return
+	var p: Vector3 = ap.point
+	if world.has_method("move_aerostat") and world.call("move_aerostat", p.x, p.z):
+		var later := str(aerostat_state().get("state", "")) == "inflating"
+		action_result.emit({"ok": true, "key": "TOAST_AEROSTAT_LATER" if later else "TOAST_AEROSTAT_MOVING", "eta": float(ap.eta)})
+		set_tool("")
+	else:
+		action_result.emit({"ok": false, "key": "ERR_AEROSTAT_REFUSED"})
+
+
+## Selected drone station: the drone (ring + its 35 m view while flying) and a dashed line to
+## its target.
+func _draw_drone(d: Dictionary, home: Vector3) -> void:
+	var p := ground_point(float(d.get("x", home.x)), float(d.get("y", home.z)))
+	var st := str(d.get("state", "docked"))
+	if st in ["outbound", "on_station", "returning"]:
+		_band_ring(p, Catalog.DRONE_VISION_M, Color(T.ACCENT, 0.9), 0.4)
+		_disc(p, Catalog.DRONE_VISION_M, Color(T.ACCENT, 0.07))
+		_ring(p, 1.0, T.ACCENT, 16)
+		var t: Vector2 = d.get("target", Vector2(p.x, p.z))
+		var tp := ground_point(t.x, t.y) if st != "returning" else home
+		_dashed(p, tp, Color(T.ACCENT, 0.9))
+		if st != "returning":
+			_ring(tp, 1.2, Color(T.ACCENT, 0.9), 16)
+
+
+## Ring as a flat band (a 1 px line strip disappears on sunlit grass at the default zoom).
+func _band_ring(centre: Vector3, radius: float, col: Color, width := 0.35, segments := 72) -> void:
+	_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+	_mesh.surface_set_color(col)
+	var y := centre.y + 0.16
+	for i in segments:
+		var a0 := TAU * i / float(segments)
+		var a1 := TAU * (i + 1) / float(segments)
+		var d0 := Vector3(cos(a0), 0, sin(a0))
+		var d1 := Vector3(cos(a1), 0, sin(a1))
+		var c := Vector3(centre.x, y, centre.z)
+		var i0 := c + d0 * (radius - width * 0.5)
+		var o0 := c + d0 * (radius + width * 0.5)
+		var i1 := c + d1 * (radius - width * 0.5)
+		var o1 := c + d1 * (radius + width * 0.5)
+		for v in [i0, o0, o1, i0, o1, i1]:
+			_mesh.surface_add_vertex(v)
+	_mesh.surface_end()
+
+
+func _dashed(a: Vector3, b: Vector3, col: Color, dash := 2.0) -> void:
+	var d := b - a
+	d.y = 0.0
+	var length := d.length()
+	if length < 0.1:
+		return
+	var dir := d / length
+	_mesh.surface_begin(Mesh.PRIMITIVE_LINES)
+	_mesh.surface_set_color(col)
+	var t := 0.0
+	var base := Vector3(a.x, 0.2, a.z)
+	while t < length:
+		var e := minf(t + dash, length)
+		_mesh.surface_add_vertex(base + dir * t)
+		_mesh.surface_add_vertex(base + dir * e)
+		t += dash * 2.0
+	_mesh.surface_end()
+
+
+# --- Step 3f: roads ------------------------------------------------------------------------
+
+## What a road tool would do on the snapped line from→to. Per cell (mirrors the contract, for
+## drawing): `lay` gets the road (grass/sand/forest, no structure; a path cell under "road" is an
+## upgrade), `skip` already has it (or is a gate: gates count as road), `bad` cannot (water,
+## structures). The core's can_place_road() has the final ok / count / cost / reason.
+func road_preview(t: String, from: Vector2i, to: Vector2i) -> Dictionary:
+	var lay: Array = []
+	var skip: Array = []
+	var bad: Array = []
+	var upgrade := 0
+	for c in _snap_line(from, to):
+		var info: Dictionary = world.call("get_cell_info", c)
+		var road := str(info.get("road", ""))
+		var what := str(info.get("structure", ""))
+		var terrain := str(info.get("terrain", ""))
+		if t == "road_remove":
+			if road != "" and not Catalog.is_gate(what):
+				lay.append(c)
+			else:
+				skip.append(c)
+			continue
+		if Catalog.is_gate(what) or road == t or road == "road":
+			skip.append(c)
+		elif what == "" and terrain in ["grass", "sand", "forest", "road"] and not bool(info.get("bridge", false)):
+			lay.append(c)
+			if road == "path":
+				upgrade += 1
+		else:
+			bad.append(c)
+	var unit: int = Catalog.cost(t)
+	var out := {"lay": lay, "skip": skip, "bad": bad, "count": lay.size(), "reason": "", "requires": "",
+		"cost": (lay.size() - upgrade) * unit + upgrade * (unit - Catalog.cost("path")), "valid": false}
+	if t == "road_remove":
+		out.cost = 0
+		out.reason = "" if not lay.is_empty() else "ROAD_ERR_NOTHING"
+	elif world.has_method("can_place_road"):
+		var r: Dictionary = world.call("can_place_road", from, to, t)
+		out.count = int(r.get("count", lay.size()))
+		out.cost = int(r.get("cost", out.cost))
+		out.reason = "" if bool(r.get("ok", false)) else str(r.get("reason", "ERR_NOT_BUILDABLE"))
+		if out.reason == "ERR_NOT_RESEARCHED":
+			out.requires = str(r.get("requires", "paved_roads"))
+		var raw = r.get("cells", null)
+		if raw != null and not raw.is_empty():
+			# The core names the cells it will lay: those are the green ones.
+			var keep := {}
+			for v in raw:
+				keep[Vector2i(v)] = true
+			var all: Array = lay + skip + bad
+			lay = all.filter(func(c: Vector2i) -> bool: return keep.has(c))
+			skip = skip.filter(func(c: Vector2i) -> bool: return not keep.has(c))
+			bad = bad.filter(func(c: Vector2i) -> bool: return not keep.has(c))
+			out.lay = lay
+			out.skip = skip
+			out.bad = bad
+	elif lay.is_empty():
+		out.reason = "ERR_NOT_BUILDABLE"
+	if out.reason == "" and t != "road_remove" and int(out.cost) > int(world.call("get_state").get("materials", 0)):
+		out.reason = "ERR_NO_MATERIALS"
+	out.valid = out.reason == ""
+	return out
+
+
+func _draw_road_preview(t: String, p: Dictionary) -> void:
+	_cells_outline(p.skip, Color(T.TEXT_MUTED, 0.55))
+	if t == "road_remove":
+		_cells_fill(p.lay, Color(T.DANGER, 0.38))
+		_cross_marks(p.lay, Color(T.ON_ACCENT, 0.85))
+		return
+	# Green where it will be laid (red when the core refuses the line), like the minefield tool.
+	_cells_fill(p.lay, Color(MINE_OK, 0.8) if p.valid else _tint(false, 0.5))
+	_cells_fill(p.bad, _tint(false, 0.5))
+	if p.valid and t == "road":
+		_centre_dashes(p.lay)
+
+
+## Faded centre dashes on the road preview (the asphalt look from the contract).
+func _centre_dashes(cells: Array) -> void:
+	if cells.size() < 2:
+		return
+	_mesh.surface_begin(Mesh.PRIMITIVE_LINES)
+	_mesh.surface_set_color(Color(T.TEXT, 0.8))
+	for i in range(0, cells.size() - 1, 2):
+		var a: Vector3 = world.call("cell_to_world", cells[i])
+		var b: Vector3 = world.call("cell_to_world", cells[i + 1])
+		var m := (a + b) * 0.5
+		a.y += 0.2
+		m.y += 0.2
+		_mesh.surface_add_vertex(a)
+		_mesh.surface_add_vertex(m)
+	_mesh.surface_end()
+
+
+func _apply_road(from: Vector2i, to: Vector2i) -> void:
+	var p := road_preview(tool, from, to)
+	if not bool(p.valid):
+		action_result.emit({"ok": false, "key": str(p.reason), "requires": str(p.requires), "cost": int(p.cost)})
+		return
+	if tool == "road_remove":
+		var r: Variant = world.call("remove_road", from, to) if world.has_method("remove_road") else null
+		var n: int = int(r) if r is int else (p.lay as Array).size()
+		action_result.emit({"ok": true, "key": "TOAST_ROAD_REMOVED", "n": n})
+		return
+	var laid: int = world.call("place_road", from, to, tool) if world.has_method("place_road") else 0
+	if laid > 0:
+		action_result.emit({"ok": true, "key": "TOAST_ROAD_LAID" if tool == "road" else "TOAST_PATH_LAID",
+				"n": laid, "cost": int(p.cost)})
+	else:
+		action_result.emit({"ok": false, "key": "ERR_NOT_BUILDABLE"})
+
+
+## Garage / hangar ghost: the band in front of the door where a road, path or gate must be
+## (contract: within 2 cells of the door side). Road cells there turn green. Returns how many.
+func _draw_road_access(cells: Array, rot: int) -> int:
+	if cells.is_empty():
+		return 0
+	var mn := Vector2i(1000000, 1000000)
+	var mx := Vector2i(-1000000, -1000000)
+	for c in cells:
+		mn = Vector2i(mini(mn.x, c.x), mini(mn.y, c.y))
+		mx = Vector2i(maxi(mx.x, c.x), maxi(mx.y, c.y))
+	var band: Array = []
+	var q := posmod(rot, 8) / 2
+	for d in range(1, Catalog.ROAD_ACCESS_CELLS + 1):
+		match q:
+			0:
+				for x in range(mn.x, mx.x + 1): band.append(Vector2i(x, mn.y - d))
+			1:
+				for y in range(mn.y, mx.y + 1): band.append(Vector2i(mx.x + d, y))
+			2:
+				for x in range(mn.x, mx.x + 1): band.append(Vector2i(x, mx.y + d))
+			3:
+				for y in range(mn.y, mx.y + 1): band.append(Vector2i(mn.x - d, y))
+	var good: Array = []
+	var rest: Array = []
+	for c in band:
+		var info: Dictionary = world.call("get_cell_info", c)
+		if str(info.get("road", "")) != "" or Catalog.is_gate(str(info.get("structure", ""))) or str(info.get("terrain", "")) == "road":
+			good.append(c)
+		else:
+			rest.append(c)
+	_cells_outline(rest, Color(T.TEXT, 0.35))
+	_cells_fill(good, Color(MINE_OK, 0.55))
+	return good.size()
+
+
+# --- Step 3f: vehicles ---------------------------------------------------------------------
+
+func vehicle(id: int) -> Dictionary:
+	for v in vehicles:
+		if int(v.get("id", -1)) == id:
+			return v
+	return {}
+
+
+## Selects a vehicle for orders (-1 = none). A vehicle, a squad and a structure are never
+## selected together.
+func select_vehicle(id: int) -> void:
+	if id >= 0:
+		if selected.x >= 0:
+			select(Vector2i(-1, -1))
+		if selected_squad >= 0:
+			select_squad(-1)
+	if id < 0 and tool in Catalog.VEHICLE_TOOLS:
+		tool = ""
+		_patrol_set = false
+		tool_changed.emit(tool)
+	if id == selected_vehicle:
+		return
+	selected_vehicle = id
+	vehicle_selected.emit(id)
+
+
+## Starts a vehicle order tool for vehicle `id` (pressing it again drops it).
+func start_vehicle_tool(t: String, id: int) -> void:
+	select_vehicle(id)
+	if tool == t:
+		set_tool("")
+		return
+	set_tool(t)
+
+
+func vehicle_pos(v: Dictionary) -> Vector3:
+	if v.has("pos"):
+		return v.pos
+	return ground_point(float(v.get("x", 0.0)), float(v.get("y", 0.0)))
+
+
+## Vehicle id under the screen point, or -1. Picks within VEHICLE_PICK_PX or the vehicle's own
+## projected size (about 3 m), whichever is larger, so a tank is easy to hit when zoomed in.
+func vehicle_at(screen: Vector2) -> int:
+	var cam := get_viewport().get_camera_3d()
+	if cam == null:
+		return -1
+	var best := -1
+	var best_d := INF
+	for v in vehicles:
+		if str(v.get("state", "")) == "destroyed":
+			continue
+		# Parked inside its bay: a click there picks the garage / hangar (its panel lists the bays).
+		if bool(v.get("in_bay", false)) and str(v.get("state", "")) == "parked":
+			continue
+		var p := vehicle_pos(v) + Vector3(0, 1.2, 0)
+		if cam.is_position_behind(p):
+			continue
+		var c := cam.unproject_position(p)
+		var reach := maxf(Catalog.VEHICLE_PICK_PX, cam.unproject_position(p + cam.global_transform.basis.x * 3.0).distance_to(c))
+		var d := c.distance_to(screen)
+		if d < reach and d < best_d:
+			best_d = d
+			best = int(v.get("id", -1))
+	return best
+
+
+func _vehicle_ring(v: Dictionary, col: Color) -> void:
+	if v.is_empty():
+		return
+	var p := vehicle_pos(v)
+	var r := 4.5 if str(v.get("kind", "")) == "mbt" else 3.6
+	_band_ring(p, r, col, 0.3, 40)
+
+
+## The [a, b] arguments of order_vehicle for two world points: ground metres (x, z).
+func _order_ab(_order: String, a: Vector3, b: Vector3) -> Array:
+	return [Catalog.ground_xy(a), Catalog.ground_xy(b)]
+
+
+## Hover preview cache for check_vehicle_order (SecPiet 3f: a long detour costs ~5 ms per call and
+## Patrol searches twice, every frame): keyed on vehicle, order and target cells, recomputed at
+## most 4 times a second (CHECK_MIN_S), and once a second for the same key (the vehicle moves).
+const CHECK_MIN_S := 0.25
+const CHECK_STALE_S := 1.0
+var _check_key := ""
+var _check_res := {}
+var _check_at := -100.0
+
+
+## check_vehicle_order for the selected vehicle ({ok, reason}); without it (older core) every
+## point on the map is fine except water. `cached`: the per-frame hover preview (rate-limited).
+func check_vehicle(order: String, a: Vector3, b: Vector3, cached := false) -> Dictionary:
+	var v := vehicle(selected_vehicle)
+	if v.is_empty():
+		return {"ok": false, "reason": "VEH_ERR_NONE"}
+	if str(v.get("state", "")) == "inbound":
+		return {"ok": false, "reason": "VEH_ERR_INBOUND"}
+	if world.has_method("check_vehicle_order"):
+		var ab := _order_ab(order, a, b)
+		if not cached:
+			return world.call("check_vehicle_order", selected_vehicle, order, ab[0], ab[1])
+		var key := "%d|%s|%s|%s" % [selected_vehicle, order, world.call("world_to_cell", a), world.call("world_to_cell", b)]
+		var now := Time.get_ticks_msec() / 1000.0
+		var age := now - _check_at
+		if _check_res.is_empty() or (key != _check_key and age >= CHECK_MIN_S) or age >= CHECK_STALE_S:
+			_check_res = world.call("check_vehicle_order", selected_vehicle, order, ab[0], ab[1])
+			_check_key = key
+			_check_at = now
+		return _check_res
+	return {"ok": true, "reason": ""}
+
+
+## Route preview for the active vehicle tool: the line from the vehicle (or the first patrol
+## point) to the cursor, the core's reason, distance and a rough drive time.
+func vehicle_tool_preview() -> Dictionary:
+	var v := vehicle(selected_vehicle)
+	var from := vehicle_pos(v)
+	var p := _hover_point()
+	var order: String = {"veh_move": "move", "veh_patrol": "patrol", "veh_sortie": "sortie", "veh_guard": "guard"}[tool]
+	var a := p
+	var b := p
+	if order == "patrol" and _patrol_set:
+		a = _patrol_a
+	var why := ""
+	var route: Array = []
+	if _hover.x < 0:
+		why = "ERR_OFF_MAP"
+	else:
+		var r := check_vehicle(order, a, b, true)
+		why = "" if bool(r.get("ok", false)) else str(r.get("reason", "ERR_UNREACHABLE"))
+		for q in r.get("route", []):
+			route.append(ground_point(float(q.x), float(q.y)))
+	if route.is_empty():
+		route = [from, a] if not (order == "patrol" and _patrol_set) else [from, a, b]
+	var dist := 0.0
+	for i in route.size() - 1:
+		dist += Vector2(route[i + 1].x - route[i].x, route[i + 1].z - route[i].z).length()
+	var speed := float(Catalog.VEHICLE_SPEED.get(str(v.get("kind", "")), 5.0))
+	return {"valid": why == "", "reason": why, "cost": 0, "count": 1, "order": order, "route": route,
+		"point": p, "a": a, "distance": dist, "eta": dist / speed, "vehicle": v, "second": _patrol_set,
+		"apc": str(v.get("kind", "")) == "apc"}
+
+
+func _draw_vehicle_tool(vp: Dictionary) -> void:
+	var v: Dictionary = vp.vehicle
+	_vehicle_ring(v, T.ACCENT)
+	if _hover.x < 0:
+		return
+	var col := _tint(vp.valid, 0.95)
+	var route: Array = vp.route
+	for i in route.size() - 1:
+		_route_dash(route[i], route[i + 1], col)
+	var p: Vector3 = vp.point
+	match str(vp.order):
+		"guard":
+			_disc(p, Catalog.VEHICLE_GUARD_RADIUS_M, _tint(vp.valid, 0.08))
+			_band_ring(p, Catalog.VEHICLE_GUARD_RADIUS_M, col, 0.4)
+		"sortie":
+			_disc(p, Catalog.VEHICLE_SORTIE_RADIUS_M, _tint(vp.valid, 0.05))
+			_band_ring(p, Catalog.VEHICLE_SORTIE_RADIUS_M, _tint(vp.valid, 0.6), 0.5, 96)
+		"patrol":
+			if _patrol_set:
+				_band_ring(_patrol_a, 1.6, col, 0.4, 20)
+	_band_ring(p, 1.6, col, 0.4, 20)
+
+
+func _vehicle_click() -> void:
+	var vp := vehicle_tool_preview()
+	if not bool(vp.valid):
+		action_result.emit({"ok": false, "key": str(vp.reason)})
+		return
+	var order: String = vp.order
+	if order == "patrol" and not _patrol_set:
+		_patrol_set = true
+		_patrol_a = vp.point
+		action_result.emit({"ok": true, "key": "TOAST_PATROL_FIRST", "quiet": true})
+		return
+	order_vehicle_to(order, vp.a, vp.point)
+
+
+## Gives the selected vehicle `order` (a, b are world points). Feedback through action_result.
+func order_vehicle_to(order: String, a: Vector3, b: Vector3) -> bool:
+	var v := vehicle(selected_vehicle)
+	if v.is_empty() or not world.has_method("order_vehicle"):
+		return false
+	var r := check_vehicle(order, a, b)
+	if not bool(r.get("ok", false)):
+		action_result.emit({"ok": false, "key": str(r.get("reason", "ERR_UNREACHABLE"))})
+		return false
+	var ab := _order_ab(order, a, b)
+	if world.call("order_vehicle", selected_vehicle, order, ab[0], ab[1]):
+		action_result.emit({"ok": true, "key": "TOAST_VORDER_" + order.to_upper(), "vehicle": v})
+		if tool in Catalog.VEHICLE_TOOLS:
+			set_tool("")
+		return true
+	action_result.emit({"ok": false, "key": "ERR_UNREACHABLE"})
+	return false
+
+
+## APC: load squad `squad_id` (b.x carries the squad id) / unload where it stands.
+func order_apc(order: String, squad_id := -1) -> bool:
+	var v := vehicle(selected_vehicle)
+	if v.is_empty() or not world.has_method("order_vehicle"):
+		return false
+	var here := Catalog.ground_xy(vehicle_pos(v))
+	var b := Vector2(squad_id, 0) if order == "load" else here
+	var r: Dictionary = world.call("check_vehicle_order", selected_vehicle, order, here, b) \
+			if world.has_method("check_vehicle_order") else {"ok": true}
+	if not bool(r.get("ok", false)):
+		action_result.emit({"ok": false, "key": str(r.get("reason", "ERR_UNREACHABLE"))})
+		return false
+	if world.call("order_vehicle", selected_vehicle, order, here, b):
+		action_result.emit({"ok": true, "key": "TOAST_VORDER_" + order.to_upper(), "vehicle": v, "squad": squad(squad_id)})
+		return true
+	return false
+
+
+## Why loading squad `squad_id` would fail ("" = fine), for the picker rows.
+func apc_load_reason(squad_id: int) -> String:
+	var v := vehicle(selected_vehicle)
+	if v.is_empty():
+		return "VEH_ERR_NONE"
+	if not world.has_method("check_vehicle_order"):
+		return ""
+	var here := Catalog.ground_xy(vehicle_pos(v))
+	var r: Dictionary = world.call("check_vehicle_order", selected_vehicle, "load", here, Vector2(squad_id, 0))
+	return "" if bool(r.get("ok", false)) else str(r.get("reason", "ERR_SQUAD_FAR"))
+
+
+## Selected vehicle in the world: a ring at it and what its order covers (patrol endpoints with
+## the leg between them, guard circle, move / sortie target). The C++ renderer draws the route.
+func _draw_vehicle_selection(v: Dictionary) -> void:
+	if v.is_empty():
+		return
+	_vehicle_ring(v, T.ACCENT)
+	var order := str(v.get("order", ""))
+	var pts: Array = []
+	for q in v.get("order_points", []):
+		pts.append(ground_point(float(q.x), float(q.y)))
+	if pts.is_empty():
+		return
+	var here := vehicle_pos(v)
+	match order:
+		"patrol":
+			if pts.size() >= 2:
+				_route_dash(pts[0], pts[1], Color(T.ACCENT, 0.85))
+				_band_ring(pts[1], 1.4, Color(T.ACCENT, 0.9), 0.35, 20)
+			_band_ring(pts[0], 1.4, Color(T.ACCENT, 0.9), 0.35, 20)
+		"guard":
+			_disc(pts[0], Catalog.VEHICLE_GUARD_RADIUS_M, Color(T.ACCENT, 0.07))
+			_band_ring(pts[0], Catalog.VEHICLE_GUARD_RADIUS_M, Color(T.ACCENT, 0.85), 0.35)
+		"move", "sortie":
+			_route_dash(here, pts[0], Color(T.ACCENT, 0.85))
+			_band_ring(pts[0], 1.4, Color(T.ACCENT, 0.9), 0.35, 20)
+
+
+## Dashed route as flat bands (1 px lines vanish on sunlit grass), at terrain height of the ends.
+func _route_dash(a: Vector3, b: Vector3, col: Color, width := 0.45, dash := 2.4) -> void:
+	var d := b - a
+	d.y = 0.0
+	var length := d.length()
+	if length < 0.1:
+		return
+	var dir := d / length
+	var side := Vector3(-dir.z, 0, dir.x) * width * 0.5
+	_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+	_mesh.surface_set_color(col)
+	var t := 0.0
+	while t < length:
+		var e := minf(t + dash, length)
+		var p0 := a.lerp(b, t / length)
+		var p1 := a.lerp(b, e / length)
+		p0.y += 0.22
+		p1.y += 0.22
+		for v in [p0 - side, p0 + side, p1 + side, p0 - side, p1 + side, p1 - side]:
+			_mesh.surface_add_vertex(v)
+		t += dash * 1.8
+	_mesh.surface_end()

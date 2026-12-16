@@ -56,7 +56,7 @@ Reinder cares about details; these are hard rules for art and VFX:
 ## 3. Core loop
 
 ```
-Day:   scavenge  →  build / expand  →  farm, pump, store  →  research  →  requisition from High Command
+Day:   scavenge  →  build / expand  →  pump, store, receive HQ supplies  →  research  →  requisition from High Command
 Dusk:  man the walls, restock ammo, close the gate
 Night: horde attacks, scaled by noise  →  repair  →  count losses
 ```
@@ -72,6 +72,7 @@ A day lasts ~12 real minutes (8 day, 4 night) at normal speed; speed controls ×
 - **Escalation**: hordes keep growing over time. How fast is set by the **rush timer** at the start of a game (§11).
 - **Senses:** the dead react to **sound and bright light only**. They follow a noise source as long as it lasts: a helicopter taking off pulls everything below its flight path along with it. Searchlights help your guns but are visible from far away.
 - Pathing: flow-field towards the nearest noise or light source / weakest wall section. Built for thousands of agents (see §12).
+- **Bodies** (decided 2026-12-13): a killed zombie falls and its body stays for 30–60 s, then sinks into the ground and fades. Visible bodies come from a fixed pool (oldest goes first when it is full), and a cheap blood/scorch decal stays a while longer. Artillery or an explosion throws bodies around and leaves craters (phase 3 effects). Keeps big wipes readable without slowing the game.
 
 ### 4.1 Noise system
 
@@ -112,6 +113,31 @@ Night horde size = base size factor × Noise Level × night number curve. Noise 
 - **Gates** on roads open and close (animated); automatic close at dusk or when the dead approach (toggle). Vehicles need a road and a gate.
 - **Walkways** on wooden fortress walls and concrete walls: guards **patrol along the walls** on a route you draw, and MG nests can be mounted on top.
 - **Repair** is automatic by assigned builders, using materials from storage.
+
+### 5.1 Core mechanics update (Reinder, 2026-12-13 evening)
+
+Core mechanics come first; extra 3D effects and polish come later.
+
+- **The base is a military forward base.** It is in constant contact with High Command, which delivers the big gear.
+  - **Food arrives as ration deliveries** from High Command (truck or heli, on a schedule, more when you have more people).
+  - **Farms are an optional research** (*Self-sufficiency*) for players who want to stop depending on deliveries, for example once the region is restored (§9.2).
+- **Headquarters bunker.** The command post grows into a large reinforced-concrete **HQ complex** inside the main wall.
+  - Researchers work inside it, and you can build add-ons on it.
+  - A **helipad on the roof** is the first landing spot for the scout helicopter.
+  - Outside the HQ but inside the walls you put **barracks and tents** for your troops.
+- **Upgrade a whole wall at once.** Besides a section, you can select a whole wall loop and upgrade it in one order, which is a bit more efficient.
+- **Cheap perimeters with sensors.** Big areas (an airfield) do not need concrete all round.
+  - A light fence with **motion sensors** raises an alert, and a **drone** flies out to look.
+  - A **radar tower** and long-range scanning come from research.
+- **Minefields.** The player can lay a minefield in front of the fences. It also works as an early warning (a blast = alert on the map). This is in addition to the aircraft-dropped minefields.
+- **Automatic turrets** (research). An MG nest can be upgraded to an AI-guided turret that raises an alert on detection and then fires by itself, without a gunner.
+- **On the walls:** MG nests, **miniguns / CIWS** for a wall of bullets when a horde gets close, and **armed soldiers** standing guard.
+- **Tanks and heavy vehicles work outside the fort.** They park near it and drive out to wipe hordes beyond the fences.
+- **Light tactical vehicle with a .50 cal** on the roof (4×4, generic, no brand): a fast patrol and recon vehicle, between the gun truck and the MRAP.
+- **Roads and paths.** The player can lay roads and paths in the base; vehicles prefer them.
+- **Recon aerostat.** A large, slow, almost silent unmanned balloon/airship. It hangs over an area for a long time and scans it in detail; it can be moved slowly to another area. The quiet alternative to drones and helicopters for watching a region.
+- **Long-range artillery** stays central: big guns wipe spotted hordes at a distance (§6.2).
+- **Research takes time.** A node takes about 1–5 real minutes, not an instant click, but never a grind.
 
 ## 6. Defence
 
@@ -235,10 +261,10 @@ Seven physical resources, kept deliberately small. All shown in the top bar.
 
 | Resource | Produced by | Used for |
 |---|---|---|
-| **Food** | Fields + farmhouse, greenhouse (power), livestock pen, scavenging | Survivors eat daily |
+| **Food** | **Ration deliveries from High Command** (default), scavenging; fields + farmhouse, greenhouse, livestock pen only after the *Self-sufficiency* research | Survivors eat daily |
 | **Water** | Groundwater pump (power or hand pump), rain collector, water tower for storage | Survivors drink, fields irrigate |
 | **Power** | Windmill, diesel generator, solar (late), captured coal plant | Pumps, searchlights, workshops, greenhouses |
-| **Materials** | Scavenging, sawmill (wood), scrapyard, later the coal mine supplies steel | Building and repairs |
+| **Materials** | **Supply line from High Command** (steady per minute, faster with command rating), supply depots; later scavenging, sawmill (wood), scrapyard, the coal mine supplies steel | Building and repairs |
 | **Ammo** | Ammo workshop (needs materials + power), High Command supply drops, scavenging | Defences and units |
 | **Fuel** | Petrol stations on the map, High Command deliveries, scavenging, small refinery (late) | Generators, vehicles, helicopters |
 | **Survivors** | Arrivals | Workforce, researchers and units |
@@ -353,7 +379,7 @@ Every setting can be changed on the *New Game* screen; presets (Relaxed, Standar
 
 1. **Design and house style** (this document, `brand/`).
 2. **Playable prototype:** camera, terrain grid, wall drawing + gate, one MG nest, power line + generator, one night horde with flow field, noise meter.
-3. **Expand and atmosphere:** farms/water/storage, windmills + grid, research tree, units, vehicles, fire and explosions, EN + NL.
+3. **Expand (core mechanics first), in slices:** 3a economy (survivors, water, storage, wind + batteries) → 3b research tree + wall tiers → 3c HQ bunker with roof helipad, barracks, HQ ration and supply deliveries, whole-wall upgrade → 3d soldiers on walls, miniguns/CIWS, automatic turrets → 3e sensors, drones, radar, minefields, aerostat → 3f vehicles outside the fort and roads → 3g fire, explosions and extra 3D effects. EN + NL throughout.
 4. **Release and updater:** Windows installer, Info screen, update from GitHub Releases, Production/Test channel.
 
 ## 14. Open questions

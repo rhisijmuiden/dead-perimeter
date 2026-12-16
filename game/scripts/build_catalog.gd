@@ -1,0 +1,443 @@
+class_name BuildCatalog
+## What the build bar offers: categories, their tools in hotkey order (1-5), and per-kind
+## metadata the UI needs before DPWorld answers (fallback cost, footprint, icon, i18n keys).
+## Live costs and validity always come from DPWorld.can_place(); numbers here are the
+## step 3a/3b/3c contract values (docs/ARCHITECTURE.md) and only fill the tiles.
+
+const CATEGORIES := [
+	# [id, name key, icon, tools in slot order]
+	["defence", "CAT_DEFENCE", "shield", ["wall", "gate", "mg_nest", "upgrade", "ciws"]],
+	["power", "CAT_POWER", "power", ["generator", "pole", "windmill", "battery"]],
+	["food", "CAT_FOOD_WATER", "food", ["field", "farmhouse", "hand_pump", "water_pump", "water_tower"]],
+	["base", "CAT_BASE", "house", ["tent", "warehouse", "research_tent", "barracks", "supply_depot", "radio_mast"]],
+	# Step 3e: detection. The minefield tile opens the mine tools (lay / re-arm / clear).
+	["intel", "CAT_INTEL", "radar", ["motion_sensor", "drone_station", "radar_tower", "mines"]],
+	# Step 3f: roads and the vehicle buildings. The contract puts the garage and the hangar in
+	# "Logistics/Defence"; there is no Logistics tab and Defence already has five slots, so they
+	# sit next to the roads they need (ERR_NO_ROAD_ACCESS). The wide vehicle gate (playtest 3f)
+	# is the sixth slot: it belongs with the roads and garages, and tanks / APCs need it.
+	["roads", "CAT_ROADS", "road", ["path", "road", "road_remove", "garage", "heavy_hangar", "vehicle_gate"]],
+]
+
+## kind -> [name key, icon, fallback cost]
+const KINDS := {
+	"wall": ["STRUCT_WALL", "walls", 5],
+	"gate": ["STRUCT_GATE", "gate", 20],
+	"mg_nest": ["STRUCT_MG_NEST", "mg_nest", 80],
+	"generator": ["STRUCT_GENERATOR", "generator", 60],
+	"pole": ["STRUCT_POLE", "pole", 4],
+	"windmill": ["STRUCT_WINDMILL", "windmill", 70],
+	"battery": ["STRUCT_BATTERY", "battery", 60],
+	"field": ["STRUCT_FIELD", "field", 15],
+	"farmhouse": ["STRUCT_FARMHOUSE", "farmhouse", 60],
+	"hand_pump": ["STRUCT_HAND_PUMP", "hand_pump", 20],
+	"water_pump": ["STRUCT_WATER_PUMP", "water_pump", 50],
+	"water_tower": ["STRUCT_WATER_TOWER", "water_tower", 60],
+	"tent": ["STRUCT_TENT", "tent", 25],
+	"warehouse": ["STRUCT_WAREHOUSE", "warehouse", 80],
+	"research_tent": ["STRUCT_RESEARCH_TENT", "research_tent", 40],
+	"barracks": ["STRUCT_BARRACKS", "barracks", 120],
+	# Balance pass 1: supply depot (+20 materials a minute, max 3).
+	"supply_depot": ["STRUCT_SUPPLY_DEPOT", "supply_depot", 100],
+	# Balance pass 2: radio mast (+2 survivors a day while powered, noise 6, max 2).
+	"radio_mast": ["STRUCT_RADIO_MAST", "radio_mast", 80],
+	"ciws": ["STRUCT_CIWS", "ciws", 250],
+	# Not a structure: the wall upgrade tool (drag along a wall, step 3b).
+	"upgrade": ["TOOL_UPGRADE", "upgrade", 0],
+	"command_post": ["STRUCT_COMMAND_POST", "flag", 0],
+	# Not a build-bar kind: the command post upgrade (step 3c), placed from the post's selection.
+	"hq_bunker": ["STRUCT_HQ_BUNKER", "bunker", 300],
+	# Not build-bar kinds: squad order tools (step 3d), started from the command panel.
+	"man_wall": ["TOOL_MAN_WALL", "man_wall", 0],
+	"guard": ["TOOL_GUARD", "guard", 0],
+	# Step 3e: detection.
+	"motion_sensor": ["STRUCT_MOTION_SENSOR", "motion_sensor", 15],
+	"drone_station": ["STRUCT_DRONE_STATION", "drone", 80],
+	"radar_tower": ["STRUCT_RADAR_TOWER", "radar", 120],
+	# Not structures: the minefield rectangle tools (cost per mine cell).
+	"mines": ["TOOL_MINES", "mines", 4],
+	"mines_rearm": ["TOOL_MINES_REARM", "mines", 4],
+	"mines_clear": ["TOOL_MINES_CLEAR", "mines", 0],
+	# Not build-bar kinds: click tools started from a selection or the command panel.
+	"drone_target": ["TOOL_DRONE_TARGET", "drone", 0],
+	"aerostat_move": ["TOOL_AEROSTAT_MOVE", "aerostat", 0],
+	# Step 3f: roads (drag a line; cost per cell) and the vehicle buildings.
+	"path": ["TOOL_PATH", "path", 1],
+	"road": ["TOOL_ROAD", "road", 3],
+	"road_remove": ["TOOL_ROAD_REMOVE", "road_remove", 0],
+	"garage": ["STRUCT_GARAGE", "garage", 120],
+	"heavy_hangar": ["STRUCT_HEAVY_HANGAR", "heavy_hangar", 260],
+	# Step 3f playtest: wide gate, 3 cells in a straight wall line (anchor = middle cell).
+	"vehicle_gate": ["STRUCT_VEHICLE_GATE", "vehicle_gate", 60],
+	# Not build-bar kinds: vehicle order tools (step 3f), started from the command panel.
+	"veh_move": ["TOOL_VEH_MOVE", "veh_move", 0],
+	"veh_patrol": ["TOOL_VEH_PATROL", "patrol", 0],
+	"veh_sortie": ["TOOL_VEH_SORTIE", "sortie", 0],
+	"veh_guard": ["TOOL_VEH_GUARD", "guard", 0],
+}
+
+## Step 3c HQ bunker (command post upgrade): footprint, cost and build time (contract values;
+## preview_hq() has the live answer).
+const HQ_SIZE := Vector2i(4, 4)
+const HQ_COST := 300
+const HQ_HOURS := 6
+## Beds per housing kind (balance pass 2: post 8, bunker 12; tent 4, barracks 8).
+const HOUSING := {"command_post": 8, "hq_bunker": 12, "tent": 4, "barracks": 8}  # balance pass 2: post 8, bunker 12
+## Whole-wall upgrade discount (contract: ceil(0.9 x sum)).
+const LOOP_DISCOUNT := 0.10
+
+## Unrotated footprint (w x h) of multi-cell kinds. Rotation quarter = rotation / 2;
+## odd quarters swap w and h. The anchor cell is the top-left of the rotated footprint.
+const SIZES := {
+	"field": Vector2i(3, 3), "farmhouse": Vector2i(2, 2), "warehouse": Vector2i(3, 2),
+	"water_tower": Vector2i(2, 2), "tent": Vector2i(2, 2), "research_tent": Vector2i(2, 2),
+	"barracks": Vector2i(3, 2), "drone_station": Vector2i(2, 2), "radar_tower": Vector2i(2, 2),
+	"garage": Vector2i(3, 4), "heavy_hangar": Vector2i(4, 5), "supply_depot": Vector2i(3, 3),
+}
+
+## Vehicle gate: cells along the wall line, centred on the anchor (contract: 3).
+const VEHICLE_GATE_CELLS := 3
+## Gate kinds (open / close, G key, auto close at dusk).
+const GATE_KINDS := ["gate", "vehicle_gate"]
+
+
+static func is_gate(kind: String) -> bool:
+	return kind in GATE_KINDS
+
+
+## The vehicle gate's cells for an anchor (middle cell) and axis ("x" along the map x, "z").
+static func vehicle_gate_cells(anchor: Vector2i, axis: String) -> Array:
+	var step := Vector2i(1, 0) if axis == "x" else Vector2i(0, 1)
+	var out: Array = []
+	var half := VEHICLE_GATE_CELLS / 2
+	for i in range(-half, half + 1):
+		out.append(anchor + step * i)
+	return out
+
+
+## Tools that drag a line over the grid instead of placing one structure.
+const LINE_TOOLS := ["wall", "upgrade"]
+## Squad order tools (step 3d): not build tools, they order the selected squad.
+const SQUAD_TOOLS := ["man_wall", "guard"]
+## Step 3e minefield tools: drag a rectangle (max MINE_MAX × MINE_MAX cells), in sub-tool order.
+const MINE_TOOLS := ["mines", "mines_rearm", "mines_clear"]
+## Step 3e click tools that pick a point on the map (not build tools; keep the selection).
+const POINT_TOOLS := ["drone_target", "aerostat_move"]
+## Step 3f road tools: drag a snapped line like walls (no tiers, no rotation).
+const ROAD_TOOLS := ["path", "road", "road_remove"]
+## Step 3f vehicle order tools: click points on the map for the selected vehicle.
+const VEHICLE_TOOLS := ["veh_move", "veh_patrol", "veh_sortie", "veh_guard"]
+
+## Wall tiers (step 3b contract), index = tier: [name key, max HP, cost per cell, preview colour].
+## The colours are the main body tones of the 3D tier meshes (src/godot/dp_walls.cpp: grey
+## barriers, stake wood, galvanised chain-link, palisade logs, blue-grey steel, light T-wall
+## concrete, darker poured concrete), lifted where needed for 4.5:1 on the HUD plates, so the
+## drawn preview tells the tiers apart without competing with the state colours.
+const WALL_TIERS := [
+	["", 0, 0, Color.WHITE],
+	["WALL_T1", 100, 5, Color("#BABDB4")],
+	["WALL_T2", 180, 8, Color("#B98E5C")],
+	["WALL_T3", 260, 12, Color("#B4BAB7")],
+	["WALL_T4", 420, 20, Color("#B2814F")],
+	["WALL_T5", 600, 26, Color("#8496A0")],
+	["WALL_T6", 900, 40, Color("#B3B0A8")],
+	["WALL_T7", 1400, 60, Color("#98938A")],
+]
+const MAX_TIER := 7
+
+## Research branches in column order: [id, name key, icon].
+const BRANCHES := [
+	["construction", "BRANCH_CONSTRUCTION", "walls"],
+	["defence", "BRANCH_DEFENCE", "mg_nest"],
+	["economy", "BRANCH_ECONOMY", "food"],
+	["intel", "BRANCH_INTEL", "radar"],
+]
+## Branches drawn under another branch's column instead of in a column of their own (step 3e:
+## a fourth column of cards does not fit 1920 px; Economy is short, Intel goes below it).
+const BRANCH_STACK := {"intel": "economy"}
+
+## Icon per research node (the tree itself comes from DPWorld.get_research_tree()).
+const RESEARCH_ICONS := {
+	"wall_t2": "walls", "wall_t3": "walls", "wall_t4": "walls", "wall_t5": "walls", "wall_t6": "walls",
+	"wall_t7": "walls", "reinforced_gates": "gate", "mg_drill": "mg_nest", "searchlight_optics": "searchlight",
+	"fast_traverse": "rotate", "groundwater_pumps": "water_pump", "battery_banks": "battery",
+	"irrigation": "field", "large_storage": "warehouse",
+	"hq_bunker": "bunker", "barracks": "barracks", "self_sufficiency": "farmhouse",
+	"sniper_training": "sniper", "auto_turret": "auto_turret", "ciws": "ciws",
+	"motion_sensors": "motion_sensor", "minefields": "mines", "drones": "drone", "radar": "radar",
+	"radar_range": "radar", "aerostat": "aerostat",
+	"motor_pool": "garage", "paved_roads": "road", "heavy_armour": "mbt",
+}
+## Step 3f: the contract lets the core file the vehicle nodes under a "vehicles" branch; the UI
+## shows them under construction (motor pool, paved roads) and defence (heavy armour).
+const RESEARCH_BRANCH := {"motor_pool": "construction", "paved_roads": "construction", "heavy_armour": "defence"}
+## Step 3e: research node that unlocks a build-bar tool, for tools whose node does not list the
+## kind in `unlocks` (the minefield tool is not a structure kind).
+const TOOL_RESEARCH := {"mines": "minefields", "mines_rearm": "minefields", "mines_clear": "minefields",
+	"motion_sensor": "motion_sensors", "drone_station": "drones", "radar_tower": "radar",
+	"road": "paved_roads", "garage": "motor_pool", "heavy_hangar": "heavy_armour", "vehicle_gate": "motor_pool"}
+
+## Step 3d requisitions (High Command, paid in CP): id -> [name key, icon, CP cost, soldiers,
+## research node]. Live cost and availability come from DPWorld.get_requisitions().
+const REQUISITIONS := {
+	"rifle_squad": ["REQ_RIFLE_SQUAD", "squad", 40, 4, ""],
+	"sniper_team": ["REQ_SNIPER_TEAM", "sniper", 60, 2, "sniper_training"],
+	# Step 3e: no soldiers, max 1; delivered by the troop helicopter.
+	"aerostat": ["REQ_AEROSTAT", "aerostat", 120, 0, "aerostat"],
+}
+## Troop helicopter flight time at x1 (contract: ETA 20 s).
+const TROOP_ETA_S := 20
+## Squad experience levels (get_squads().experience 0..3).
+const EXPERIENCE := ["XP_GREEN", "XP_REGULAR", "XP_VETERAN", "XP_ELITE"]
+## Squad orders: order -> [label key, icon].
+const SQUAD_ORDERS := {
+	"man_wall": ["ORDER_MAN_WALL", "man_wall"],
+	"guard": ["ORDER_GUARD", "guard"],
+	"return": ["ORDER_RETURN", "return"],
+}
+## Turret modes for automatic MG towers and the CIWS (set_turret_mode), in button order.
+const TURRET_MODES := ["auto", "horde_alert", "last_line", "hold"]
+## MG tower → automatic turret (upgrade_turret): materials and power (contract values).
+const TURRET_UPGRADE_COST := 60
+const TURRET_POWER_KW := 1
+## Guard radius in cells (order "guard").
+const GUARD_RADIUS := 4
+## CIWS facts for the tile and selection (contract values).
+const CIWS_RANGE_M := 60.0
+const CIWS_POWER_KW := 8
+
+## Step 3e detection facts (contract values; the live answers come from DPWorld).
+const SENSOR_RADIUS_M := 18.0
+const DRONE_VISION_M := 35.0
+const DRONE_SPEED_MS := 18.0
+const DRONE_ENDURANCE_S := 240.0
+const DRONE_MIN_BATTERY := 0.3
+const RADAR_RANGE_M := 150.0
+const RADAR_RANGE_RESEARCHED_M := 225.0
+const RADAR_MAX := 2
+const RADAR_SWEEP_S := 4
+const AEROSTAT_VISION_DAY_M := 90.0
+const AEROSTAT_VISION_NIGHT_M := 60.0
+const AEROSTAT_SPEED_MS := 3.0
+const MINE_COST := 4
+const MINE_MAX := 12
+## Power draw (kW) of the detection kinds, for tiles and selection.
+const INTEL_POWER := {"motion_sensor": 0.2, "drone_station": 2.0, "radar_tower": 4.0}
+## Contact source -> [label key, icon].
+const CONTACT_SOURCES := {
+	"radar": ["CONTACT_SRC_RADAR", "radar"],
+	"sensor": ["CONTACT_SRC_SENSOR", "motion_sensor"],
+	"mine": ["CONTACT_SRC_MINE", "mines"],
+	"drone": ["CONTACT_SRC_DRONE", "drone"],
+	"last_seen": ["CONTACT_SRC_LAST_SEEN", "clock"],
+}
+## Drone states (get_drones().state) -> label key.
+const DRONE_STATES := {"docked": "DRONE_DOCKED", "charging": "DRONE_CHARGING", "outbound": "DRONE_OUTBOUND",
+	"on_station": "DRONE_ON_STATION", "returning": "DRONE_RETURNING"}
+
+## Step 3f vehicles (requisitioned from High Command, delivered by road convoy):
+## id -> [name key, icon, CP cost, crew (beds), bay class, research node, armour, weapon key].
+## Live cost and availability come from DPWorld.get_requisitions().
+const VEHICLES := {
+	"patrol_4x4": ["VEH_PATROL_4X4", "patrol_4x4", 90, 2, "M", "motor_pool", 0.2, "VEH_WEAPON_HMG"],
+	"mrap": ["VEH_MRAP", "mrap", 160, 3, "M", "motor_pool", 0.5, "VEH_WEAPON_RWS"],
+	"apc": ["VEH_APC", "apc", 220, 3, "M", "motor_pool", 0.6, "VEH_WEAPON_30MM"],
+	"mbt": ["VEH_MBT", "mbt", 400, 4, "L", "heavy_armour", 0.9, "VEH_WEAPON_120MM"],
+}
+## Off-road speed in m/s (contract), for the rough drive time in the route tip.
+const VEHICLE_SPEED := {"patrol_4x4": 7.0, "mrap": 5.0, "apc": 5.0, "mbt": 4.0}
+## Vehicle buildings: kind -> [bays, bay class, power kW] (contract values).
+const VEHICLE_BUILDINGS := {"garage": [2, "M", 1.0], "heavy_hangar": [2, "L", 2.0]}
+## Vehicle orders: order -> [label key, icon]. "load"/"unload" are APC only.
+const VEHICLE_ORDERS := {
+	"move": ["VORDER_MOVE", "veh_move"],
+	"patrol": ["VORDER_PATROL", "patrol"],
+	"sortie": ["VORDER_SORTIE", "sortie"],
+	"guard": ["VORDER_GUARD", "guard"],
+	"return": ["VORDER_RETURN", "return"],
+	"load": ["VORDER_LOAD", "load"],
+	"unload": ["VORDER_UNLOAD", "unload"],
+}
+## Vehicle states (get_vehicles().state) -> [label key, colour role].
+const VEHICLE_STATES := {"parked": "VSTATE_PARKED", "driving": "VSTATE_DRIVING", "engaging": "VSTATE_ENGAGING",
+	"loading": "VSTATE_LOADING", "destroyed": "VSTATE_DESTROYED", "inbound": "VSTATE_INBOUND"}
+## Contract numbers the UI shows before the core answers.
+const VEHICLE_GUARD_RADIUS_M := 15.0
+const VEHICLE_SORTIE_RADIUS_M := 60.0
+const VEHICLE_SQUAD_RANGE_M := 60.0
+const ROAD_ACCESS_CELLS := 2
+const VEHICLE_PICK_PX := 30.0
+
+
+static func is_vehicle(id: String) -> bool:
+	return VEHICLES.has(id)
+
+
+static func vehicle_icon(kind: String) -> String:
+	return VEHICLES[kind][1] if VEHICLES.has(kind) else "patrol_4x4"
+
+
+## Core name word per kind (game_vehicles.cpp: "Patrol 1", "MRAP 2", "APC 1", "Tank 1"), to find
+## the kind of a name that comes without one (vehicle_lost before the first poll).
+const VEHICLE_CORE_WORDS := {"Patrol": "patrol_4x4", "MRAP": "mrap", "APC": "apc", "Tank": "mbt"}
+
+
+## Localised vehicle name as a UIKit.trf spec, built from kind + number (never the core's English
+## name), so alerts re-translate with the language like the panels (playtest 3f: alerts said
+## "APC 1" while the panels said "Pantserwagen 1"). Plain String only for an unknown kind.
+static func vehicle_name_spec(v: Dictionary) -> Variant:
+	var kind := str(v.get("kind", ""))
+	var raw := str(v.get("name", v.get("vehicle_name", "")))
+	var parts := raw.split(" ")
+	if kind == "" and parts.size() >= 2:
+		kind = str(VEHICLE_CORE_WORDS.get(parts[0], ""))
+	var num := int(v.get("number", 0))
+	if num <= 0 and not parts.is_empty() and parts[-1].is_valid_int():
+		num = int(parts[-1])
+	if num <= 0:
+		num = int(v.get("id", 0))
+	var key := "VEH_NAME_" + kind.to_upper()
+	if kind == "" or TranslationServer.translate(key) == key:
+		return raw
+	# A string, not an int: UIKit.trf would pick a _ONE plural key and group digits.
+	return [key, {"n": str(num)}]
+
+
+## Localised vehicle name ("Patrouille 1" in Dutch), same rule as vehicle_name_spec.
+static func vehicle_name(v: Dictionary) -> String:
+	var spec: Variant = vehicle_name_spec(v)
+	if spec is String:
+		return spec
+	return String(TranslationServer.translate(spec[0])).format(spec[1])
+
+
+## Ground metres (x, z) for order_vehicle / check_vehicle_order from a world point.
+static func ground_xy(p: Vector3) -> Vector2:
+	return Vector2(p.x, p.z)
+
+
+## Researcher skill levels (get_survivors().skill): name key per level.
+const SKILLS := ["SKILL_NOVICE", "SKILL_SPECIALIST", "SKILL_EXPERT"]
+
+## Job categories in the order the contract lists them, with name key and icon.
+const JOB_CATEGORIES := {
+	"defence": ["JOBCAT_DEFENCE", "mg_nest"],
+	"water": ["JOBCAT_WATER", "water"],
+	"food": ["JOBCAT_FOOD", "food"],
+	"research": ["JOBCAT_RESEARCH", "research"],
+	"repair": ["JOBCAT_REPAIR", "repair"],
+}
+
+## Job title per workplace kind (survivor list).
+const JOB_TITLES := {
+	"mg_nest": "JOB_GUNNER", "field": "JOB_FIELD_HAND", "farmhouse": "JOB_FARMER",
+	"hand_pump": "JOB_WATER_CARRIER", "water_pump": "JOB_PUMP_OPERATOR", "repair": "JOB_BUILDER",
+	"research_tent": "JOB_RESEARCHER", "command_post": "JOB_RESEARCHER",
+}
+
+
+static func name_key(kind: String) -> String:
+	return KINDS[kind][0] if KINDS.has(kind) else "STRUCT_WALL"
+
+
+static func icon(kind: String) -> String:
+	return KINDS[kind][1] if KINDS.has(kind) else "walls"
+
+
+static func cost(kind: String) -> int:
+	return KINDS[kind][2] if KINDS.has(kind) else 0
+
+
+static func category_of(kind: String) -> int:
+	if kind in VEHICLE_TOOLS:
+		return -1
+	if kind in MINE_TOOLS:
+		kind = "mines"
+	for i in CATEGORIES.size():
+		if kind in CATEGORIES[i][3]:
+			return i
+	return -1
+
+
+static func is_multi(kind: String) -> bool:
+	return SIZES.has(kind)
+
+
+## Footprint size after rotation.
+static func size_of(kind: String, rotation: int) -> Vector2i:
+	var sz: Vector2i = SIZES.get(kind, Vector2i.ONE)
+	if (posmod(rotation, 8) / 2) % 2 == 1:
+		sz = Vector2i(sz.y, sz.x)
+	return sz
+
+
+## Anchor (top-left) that puts the footprint's centre under `hover`.
+static func anchor_for(kind: String, hover: Vector2i, rotation: int) -> Vector2i:
+	var sz := size_of(kind, rotation)
+	return hover - Vector2i((sz.x - 1) / 2, (sz.y - 1) / 2)
+
+
+static func footprint(kind: String, anchor: Vector2i, rotation: int) -> Array:
+	var sz := size_of(kind, rotation)
+	var out: Array = []
+	for y in sz.y:
+		for x in sz.x:
+			out.append(anchor + Vector2i(x, y))
+	return out
+
+
+static func tier_name_key(tier: int) -> String:
+	return WALL_TIERS[clampi(tier, 1, MAX_TIER)][0]
+
+
+static func tier_hp(tier: int) -> int:
+	return WALL_TIERS[clampi(tier, 1, MAX_TIER)][1]
+
+
+static func tier_cost(tier: int) -> int:
+	return WALL_TIERS[clampi(tier, 1, MAX_TIER)][2]
+
+
+static func tier_color(tier: int) -> Color:
+	return WALL_TIERS[clampi(tier, 1, MAX_TIER)][3]
+
+
+static func research_icon(id: String) -> String:
+	return RESEARCH_ICONS.get(id, "research")
+
+
+static func research_name_key(id: String) -> String:
+	return "RESEARCH_" + id.to_upper()
+
+
+## Localised squad name: get_squads().name is built by the core in English ("Rifle Squad 1"),
+## so the UI takes the trailing number and its own name for the kind.
+static func squad_name(sq: Dictionary) -> String:
+	var kind := str(sq.get("kind", ""))
+	var raw := str(sq.get("name", ""))
+	var num := str(sq.get("number", ""))
+	var parts := raw.split(" ")
+	if num == "" and not parts.is_empty() and parts[-1].is_valid_int():
+		num = parts[-1]
+	var key := "SQUAD_NAME_" + kind.to_upper()
+	if TranslationServer.translate(key) == key:
+		return raw
+	return String(TranslationServer.translate(key)).format({"n": num if num != "" else str(sq.get("id", ""))})
+
+
+## Compass sector (0 = north, clockwise, 8 sectors) of a world point seen from `origin`.
+## North is -Z (placement rotation 0, docs/ARCHITECTURE.md "Contract changes").
+static func compass(origin: Vector3, p: Vector3) -> int:
+	var d := p - origin
+	if Vector2(d.x, d.z).length() < 0.5:
+		return 0
+	var a := atan2(d.x, -d.z)  # 0 = north, +90° = east
+	return posmod(roundi(a / (PI / 4.0)), 8)
+
+
+const COMPASS := ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
+
+
+## Contact / drone points are metres on the ground plane: x = world x, y = world z.
+static func point_to_world(x: float, y: float) -> Vector3:
+	return Vector3(x, 0.0, y)

@@ -1,0 +1,2159 @@
+# Dead Perimeter: prototype architecture and C++ ↔ UI contract
+
+Scope: roadmap step 2 (GDD §13). Camera, generated terrain grid, wall drawing + gate,
+one MG nest type, power line + diesel generator, a night horde on a flow field, noise meter.
+
+## Layout
+
+| Path | Owner | What |
+|---|---|---|
+| `src/core/` | C++ | Pure C++17 simulation. **No Godot headers.** Unit-tested in `tests/core/`. |
+| `src/godot/` | C++ | GDExtension bindings: `DPWorld` node, rendering of the world, `register_types.cpp`. |
+| `tests/core/` | C++ | doctest unit tests (`scons core_tests`). |
+| `game/` | Godot | The Godot project (`game/project.godot`). |
+| `game/bin/` | build | Compiled library + `deadperimeter.gdextension`. |
+| `game/scenes/` | UI | `main_menu.tscn`, `game.tscn` (root of a match). |
+| `game/scripts/` | UI | GDScript glue: camera rig, input/build tools, HUD logic. |
+| `game/ui/` | UI | Theme (`theme.tres`, built from `brand/tokens.json`), HUD scenes, Info screen. |
+| `game/i18n/` | UI | `strings.csv` (keys, `en`, `nl`). No hardcoded UI strings. |
+| `game/fonts/` | UI | Barlow, Barlow Condensed, Big Shoulders Stencil (OFL, woff2). |
+
+Gameplay rules live in C++. GDScript only does camera, input, HUD and menus.
+
+## Units and coordinates
+
+- Grid cell = **2 m**. Prototype map = **256 × 256 cells** (512 m). Cell `(x, y)` maps to world
+  `Vector3(x*2+1, height, y*2+1)` (cell centre). World Y is up. Grid y = world Z.
+- Time: one in-game day = 720 real seconds at ×1. Day phase 06:00–20:00 (480 s), night 20:00–06:00 (240 s).
+  A new game starts on day 1 at 08:00. The UI only reads `clock` from `get_state()`.
+
+## `DPWorld` (Node3D, C++) — the only object the UI talks to
+
+`game.tscn` contains one `DPWorld` named `World`. It creates its own children
+(terrain mesh, walls, structures, zombie MultiMesh, tracers, lights, sun/environment).
+
+### Methods
+
+| Method | Returns | Notes |
+|---|---|---|
+| `new_game(seed: int)` | void | Generates terrain, resets everything. Gives starting stock. |
+| `world_to_cell(pos: Vector3)` | `Vector2i` | `(-1,-1)` if off-map. |
+| `cell_to_world(cell: Vector2i)` | `Vector3` | Cell centre on the terrain surface. |
+| `get_map_size()` | `Vector2i` | In cells. |
+| `get_cell_info(cell: Vector2i)` | `Dictionary` | `{terrain: "grass"/"forest"/"water"/"road"/"house", buildable: bool, structure: String ("" / "wall" / "gate" / "mg_nest" / "generator" / "pole"), hp: float, max_hp: float, powered: bool}` |
+| `preview_wall_line(from: Vector2i, to: Vector2i)` | `Dictionary` | `{cells: PackedVector2Array, cost: int, valid: bool}`. Line snaps to straight or 45°. |
+| `build_wall_line(from: Vector2i, to: Vector2i)` | `int` | Cells actually built (0 if not affordable / invalid). |
+| `can_place(kind: String, cell: Vector2i, rotation: int)` | `Dictionary` | `{valid: bool, cost: int, reason: String}`; `reason` is an i18n key (e.g. `ERR_NOT_BUILDABLE`, `ERR_NO_MATERIALS`, `ERR_GATE_NEEDS_WALL`). |
+| `place(kind: String, cell: Vector2i, rotation: int)` | `bool` | kinds: `"gate"` (replaces a wall cell, opens along the wall), `"mg_nest"`, `"generator"`, `"pole"`. Rotation 0..7 in 45° steps; for `mg_nest` it is the centre of the 120° firing arc. |
+| `demolish(cell: Vector2i)` | `bool` | Refunds 50 %. |
+| `toggle_gate(cell: Vector2i)` | `bool` | Returns new state (true = open). |
+| `set_gate_auto(enabled: bool)` | void | Auto-close at dusk / when the dead are within 30 m. Default on. |
+| `set_auto_repair(enabled: bool)` | void | Automatic repair of damaged structures. Default on. See "Contract changes (auto repair)". |
+| `get_power_links()` | `Array` | `[{from: Vector3, to: Vector3, powered: bool}]` for the power overlay. |
+| `get_mg_arc(cell: Vector2i)` | `Dictionary` | `{origin: Vector3, yaw_center: float, half_arc: float, range: float}` for drawing the arc preview. Also valid for a hypothetical placement: `get_mg_arc_preview(cell, rotation)`. |
+| `set_time_scale(scale: float)` | void | 0 = pause, 1, 2, 3. Build actions work while paused. |
+| `skip_to_night()` | void | Debug/dev helper, also on F9. |
+| `get_state()` | `Dictionary` | Polled by the HUD ~10×/s, see below. |
+
+### `get_state()` keys
+
+```
+day: int                 # 1-based
+clock: String            # "21:40"
+is_night: bool
+phase_progress: float    # 0..1 through current day or night
+time_scale: float
+noise: float             # Noise Level 0..100
+noise_sources: Array     # [{kind: "generator"/"mg_nest"/..., amount: float}]
+next_horde_estimate: int # predicted size of the coming night horde
+zombies_alive: int
+zombies_killed: int      # this game
+materials: int
+fuel: float              # litres
+ammo: int                # rounds
+power_produced: float    # kW
+power_demand: float      # kW
+battery: float           # 0 in prototype
+walls_breached: int      # wall cells destroyed this night
+repairing: int           # cells being auto-repaired (see "Contract changes (auto repair)")
+game_over: bool
+```
+
+### Signals
+
+| Signal | When |
+|---|---|
+| `day_started(day: int)` | Dawn. |
+| `night_started(night: int, horde_size: int)` | Dusk; horde spawns from map edges. |
+| `wall_breached(cell: Vector2i)` | A wall/gate cell is destroyed. |
+| `structure_destroyed(kind: String, cell: Vector2i)` | Any structure lost. |
+| `out_of_ammo()` / `out_of_fuel()` | Once when stock hits 0. |
+| `game_over(reason_key: String)` | The dead reach the generator/command post. `reason_key` is an i18n key. |
+
+## Gameplay rules (prototype numbers, tune later)
+
+- **Start stock:** 600 materials, 400 L fuel, 3000 rounds. Command post (2×2 cells, cannot be built over)
+  placed at the most open buildable spot near the map centre; camera starts there. Losing it = game over.
+- **Costs:** wall 5/cell (tier 1 crowd barrier + barbed wire, 100 HP), gate 20 (150 HP), MG nest 80,
+  generator 60, pole 4.
+- **MG nest:** range 40 m, 120° arc around its rotation, turret yaws at 90°/s and only fires when
+  the barrel is within 3° of the target. 10 rounds/s, tracer every 3rd round **along the barrel
+  direction**. Hit chance 35 % (×2 at night if powered: searchlight). Each hit 34 damage
+  (zombie 100 HP). Needs ammo; works without power but without the searchlight. Noise while firing.
+- **Power:** generator produces 20 kW, burns 4 L/in-game-hour while there is demand, emits high
+  constant noise when running. Pole reach 12 m (6 cells); a consumer/pole is connected if within
+  reach of a connected pole or the generator. Consumers: MG nest searchlight 2 kW (night only),
+  gate motor 1 kW (gate only opens/closes automatically when powered; manual toggle always works).
+- **Noise Level (0–100):** sum of active sources, smoothed (rises fast, decays ~5/in-game-hour).
+  Generator running 30, MG firing 25 each (decays fast), construction 10 (day only, brief).
+  `horde_size = round((10 + 1.2*noise) * (1 + 0.35*(night-1)))`, minimum 8.
+  By day: a few wanderers (2–6) drift in.
+- **The dead:** 100 HP, shamble 1.1 m/s, jog 2.4 m/s within 25 m of a noise source or lit target.
+  Cannot enter water. Follow a **flow field** (Dijkstra over the grid) towards the loudest source
+  (generator/command post/firing MG); walls are passable at high cost (cost ~ wall HP), so the
+  horde chooses the weakest section. A zombie whose next cell is a wall/gate attacks it
+  (5 HP/s each). Separation via spatial hash so they pile up instead of overlapping.
+- **Flow field** recomputed only when walls/targets change (dirty flag), not per frame.
+
+## Rendering (C++ side)
+
+- Terrain: one `ArrayMesh` with vertex colours (grass/forest/road/water/sand), gentle hills
+  from seeded value noise; rivers carved as water cells; trees as a `MultiMeshInstance3D`;
+  a few houses as boxes. Day/night: `DirectionalLight3D` + `WorldEnvironment` animated by the clock
+  (night ambient `#2A3A63`, see `brand/tokens.json` → `color.world`).
+- Zombies: one `MultiMeshInstance3D` (capsule mesh, per-instance colour variation), transforms
+  written in one buffer per frame (`multimesh.buffer`), not per-instance calls.
+- MG nest: sandbag ring + rotating turret with a visible barrel; muzzle flash `OmniLight3D`
+  `#FFE7A3`; tracers as short stretched quads along the barrel; searchlight `SpotLight3D`
+  `#FFB45A` at night when powered.
+- Generator: box with exhaust; black smoke particles while running.
+- Walls: crowd-barrier boxes + wire; damaged sections tint towards `#F2664D`, destroyed = rubble.
+
+## Versioning
+
+`VERSION` at repo root (`0.2.0-proto`). `DPWorld` exposes static `get_version()`
+(compiled in from `VERSION`); the Info screen shows it. Update check / channel switch is step 4;
+the Info screen shows the buttons disabled with a "coming in a later build" note.
+
+## Contract changes (C++ side, prototype step 2)
+
+Small deviations/clarifications made while implementing `DPWorld`. UI code can rely on these.
+
+- **Yaw convention:** all yaws (`get_mg_arc*().yaw_center`) use Godot's `rotation.y` convention, forward = -Z:
+  direction = `Vector3(-sin(yaw), 0, -cos(yaw))`. `rotation` index 0..7 = 45° steps, 0 = north (-Z),
+  clockwise seen from above (2 = east/+X, 4 = south/+Z, 6 = west/-X). `half_arc` is in radians.
+- **Night horde spawn:** on a ring 90–140 m from the command post (2–3 groups), not at the map edge:
+  at 1.1 m/s a horde from the edge of a 512 m map would arrive after dawn. Day wanderers still come from map edges.
+- **`get_cell_info`:** `structure` can also be `"command_post"`. River banks (internal "sand") report `terrain: "grass"`.
+  `powered` is true for a running generator.
+- **Reason keys** (`can_place`): besides `ERR_NOT_BUILDABLE`, `ERR_NO_MATERIALS`, `ERR_GATE_NEEDS_WALL` also
+  `ERR_OCCUPIED`, `ERR_OFF_MAP`, `ERR_UNKNOWN_KIND`, `ERR_GAME_OVER`.
+  **`game_over` reason keys:** `GAME_OVER_OVERRUN` (the dead reach the generator/command post),
+  `GAME_OVER_COMMAND_POST_LOST`.
+- **`preview_wall_line`:** existing wall/gate cells on the line are skipped (free); `valid` is false when not affordable.
+- **`get_mg_arc(cell)`** returns `{}` when the cell holds no MG nest.
+- **Numbers not in the table:** MG nest 200 HP, generator 150 HP, pole 40 HP, command post 500 HP. A new gate starts
+  closed. A generator only runs (noise, fuel) when it has fuel **and** connected demand; without demand it is silent.
+  Power links: generator/pole pairs within 12 m plus each consumer to its nearest pole/generator.
+- **Dev helper:** `debug_advance(seconds: float)` runs the simulation immediately (used by `game/dev/smoke_test.gd`).
+
+## Contract changes (C++ side, balance + performance pass)
+
+Prototype numbers requested by ProjectPiet; these replace the values in "Gameplay rules" above where they differ.
+
+- **Game over only when the command post is destroyed** (500 HP). The dead attack the generator and the command
+  post like any wall (they no longer end the game on contact). A destroyed generator is a normal
+  `structure_destroyed("generator", cell)`. `game_over` is now only emitted with `GAME_OVER_COMMAND_POST_LOST`;
+  **`GAME_OVER_OVERRUN` is no longer emitted** (the key can stay in `strings.csv`, it is unused).
+- **Zombie damage:** 1.5 HP/s per attacking zombie (was 5) against walls, gates, MG nests, generators and the
+  command post. Wall tier 1 stays 100 HP.
+- **MG hit chance:** 25 % (was 35 %), still ×2 at night with a powered searchlight.
+- **Night horde:** 4–6 groups on an arc of 160° around the command post (random direction), each group
+  90–140 m out. The groups are released one after another over 45 s from dusk, so `zombies_alive` grows during
+  the first minute of the night and the dead arrive over roughly 60–110 s (measured first-to-last arrival within
+  30 m of the command post, seeds 1–10: 59–109 s). `night_started(night, horde_size)` still reports the full size.
+- **Flow field and wall HP:** the path cost of a wall/gate/MG nest uses its HP rounded up to a quarter of max HP
+  (4 bands), so the horde re-plans when a section drops a band, not on every hit (rebuilds still batched ≤ 3 s).
+- **Fuel load sharing:** the grid burns 4 L/in-game-hour per generator *needed* for the demand
+  (`ceil(demand / 20 kW)`), not per connected generator. One generator still burns 4 L/h whenever there is demand.
+- **`get_state().power_produced`** = generator capacity online: 20 kW per connected generator while there is
+  fuel (was: power used). `power_demand` is still the draw.
+- **`get_cell_info`** adds `open: bool` (true for a gate whose commanded state is open; flips to false when
+  auto-close shuts it).
+- **New method `get_command_post_cell() -> Vector2i`**: top-left cell of the 2×2 command post (`(-1,-1)` before
+  `new_game`).
+- **Pole lamps:** at most 16 pole `OmniLight3D`s are lit at once, no shadows, range 9 m, distance fade from 90 m.
+  Idle MG muzzle lights are hidden instead of energy 0.
+- **Dev helpers** (for `game/dev/`, not for UI): `debug_spawn_zombies(count, min_radius, max_radius) -> int`,
+  `debug_render_stats() -> Dictionary`.
+- **Dev helpers are debug-build only** (SecPiet): `debug_advance`, `debug_spawn_zombies` and `debug_render_stats`
+  are bound only when `DEBUG_ENABLED` (editor, `template_debug`); a release export does not have them, so check
+  `has_method()` from any script that might run there. `debug_advance` runs at most 720 game seconds per call,
+  `debug_spawn_zombies` at most 20 000 per call (radii clamped to 0–400 m). `game/tools/` is excluded from the
+  export like `dev/` and `scripts/dev/`.
+- **Hostile input** (SecPiet): every cell, rotation and kind argument is safe for any value. Rotations are taken
+  modulo 8 everywhere; `set_time_scale(NaN)` pauses; `Game::step()` runs at most one day/night cycle per call.
+
+## Contract changes (UI round 2: MG rotation, command post HP, world look)
+
+- **New method `rotate_structure(cell: Vector2i, rotation: int) -> bool`**: MG nest only (false for any other
+  cell), free. Sets the centre of the 120° arc to `rotation` (0..7, same convention as `place`); the turret drops
+  its target and, if the barrel is outside the new arc, slews back into it at 90°/s without firing before it
+  re-aims. The UI binds it to a Rotate button and R (Shift+R back) while an MG nest is selected.
+- **Command post HP 1500** (was 500), so a single breach is no longer the end of the game.
+- **World look (dp_world_render.cpp):** AgX tonemapper, warmer sun and cooler, lower day ambient; night uses a
+  blue moon key (energy 0.42) plus the `#2A3A63` ambient at 1.25, so walls and structures read as silhouettes;
+  walkers get a faint cold emission (night only) and rim; command post lamp range 26 m. Generator smoke is soft
+  textured puffs (procedural texture) that grow, thin out and drift. Sun and moon directions blend with the
+  daylight factor, so dusk never goes black. Compatibility renderer ignores SSAO, glow and colour adjustments:
+  Forward+ will look somewhat richer.
+
+## Contract changes (auto repair)
+
+GDD §5: "Repair is automatic by assigned builders, using materials from storage." Prototype version
+(no builder units yet; numbers in `src/core/game.h`, `REPAIR_*`):
+
+- **Who:** any damaged structure (wall, gate, MG nest, generator, pole, command post) whose cell has **no
+  zombie within 15 m**. Destroyed cells (rubble) are **never** auto-rebuilt; the player builds them again.
+- **Rate:** 10 HP/s per cell, at most **4 cells at once**, nearest the command post first. Targets are re-picked
+  every 0.5 s (zombie check included), so a cell may get up to 0.5 s of repair after a zombie comes close.
+- **Cost:** 5 materials per 100 HP restored (same rate for every kind), rounded up per cell: a repair run is
+  charged as the rounded-up total crosses each whole material, so a finished cell has paid
+  `ceil(hp_restored * 0.05)`. When the next material cannot be paid the cell stops (no HP without materials).
+  A run interrupted by zombies keeps its tally and continues later.
+- **Noise:** while repairing by day the existing construction source is kept at 30 % (3 noise); silent at night.
+- **Flow field:** a repair that lifts a wall/gate/MG nest into a higher HP band dirties the field the same way
+  damage does (batched rebuild).
+- **New method `set_auto_repair(enabled: bool)`**, default on; `new_game` turns it back on.
+- **`get_state()` adds `repairing: int`**: cells repaired in the last simulation step (0..4).
+- **Render:** repairs bump `walls_hp_version`, so the existing in-place wall recolour returns repaired walls to
+  their normal tint. No new visuals.
+- **UI:** build bar head has an "Auto repair" toggle (on by default, reset on new game) and a "Repairing N"
+  caption that shows only while `repairing > 0`. Keys: `HUD_AUTO_REPAIR`, `HUD_AUTO_REPAIR_TOOLTIP`,
+  `HUD_REPAIRING`.
+
+## Contract changes (UI round 3: MG tower, walkers, effects, playtest fixes)
+
+- **MG nest becomes the "MG tower"** (UI name only; the kind string stays `"mg_nest"`). A free-standing tower
+  puts its deck at 3.4 m (turret pivot 3.95 m, barrel axis 4.1 m, gun pitched 0.12 rad nose-down), so the muzzle
+  is well above the 1.25 m walls and tracers visibly cross over them.
+- **Wall-mounted MG:** `can_place("mg_nest", cell)` now also accepts a cell that holds a **wall** (any other
+  occupied cell still gives `ERR_OCCUPIED`). `place` absorbs the wall: the MG gets `on_wall = true`,
+  `max_hp = 200 + 100` and `hp = 200 + the wall's current hp`; it keeps blocking the cell (MG cells were already
+  blocking in the flow field) and wall panels stay drawn through it. Lower stand: deck 1.9 m, barrel 2.6 m.
+  Losing it counts as a **breach** (rubble, `walls_breached`, `wall_breached` signal) and also emits
+  `structure_destroyed("mg_nest", cell)`. `demolish` refunds half the MG cost and **leaves the wall** (new, full
+  HP). `preview_wall_line` treats an on-wall MG as walled (free). Gate placement counts it as wall when choosing
+  the gate direction.
+- **`get_cell_info()` adds `on_wall: bool`** (MG towers only). `get_mg_arc*().origin` height follows the mount
+  (barrel 4.1 m or 2.6 m; the preview uses the wall height when the hovered cell is a wall).
+- **`get_state()` adds `horde_remaining: int`**: walkers still to beat tonight, alive plus horde groups not yet
+  released (`zombies_alive` alone under-counted at night start). The HUD "Walkers left tonight" uses it.
+- **Power cable attach point** for MG towers is a junction box on the south-east leg just under the deck.
+- **Render (dp_world_render.cpp):**
+  - Walkers: procedural low-poly humanoid `ArrayMesh` (**120 triangles**; head, hunched torso, hips, two legs
+    with boots, arms reaching forward with hands), animated in a vertex shader from `INSTANCE_CUSTOM` =
+    (walk phase, attacking, seed, jog): leg swing about the hip, arm bob plus attack flail, body roll, lopsided
+    tilt and bob; jog widens the stride. Clothes from the instance colour, skin from the seed. **Walkers no longer
+    cast shadows** (was the biggest primitive cost at 2,000). `MMBatch` gained optional custom data (stride 20).
+  - Tracers start at the barrel tip on their first frame (drawn before they advance), run down to chest height
+    at the hit distance, 7 m streak, 170 m/s visual speed, additive `#FFE7A3` with a hot head fading to the tail.
+  - Muzzle flash: two crossed streak quads plus a front star quad, additive shader; random roll, size and length
+    per round, plus the existing light (energy varies per round).
+  - Searchlight: on a bracket beside the gun, aimed at the ground ~20 m ahead (no longer at our own wall), range
+    62 m, energy 16, plus a soft additive beam cone (28 m, view-angle and length falloff).
+  - Generator smoke: near-black (GDD hard rule), denser and bigger, fog disabled on the smoke material.
+  - Lighting: moon less saturated (`0.70, 0.77, 0.92`) and night ambient lifted towards neutral (fixes black
+    roofs and purple-blue ground blotches). Sun: 4 blended PSSM splits over 130 m, angular size 0.6 (PCSS in
+    Forward+), blur 1.6. Project: directional shadow atlas 8192, soft shadow filter quality "high".
+  - A dark ground skirt beyond the map edge (no grey void at the border); the camera clamp is also inset by part
+    of the visible half-width at the current zoom.
+- **UI:** "MG tower"/"MG-toren"; singular forms (`*_ONE` keys, chosen when `n == 1`); alerts store their keys and
+  arguments and re-translate on a language switch; game over counts **nights survived** (`day - 1`); the command
+  post shows "The command post can't be demolished." (`ERR_CP_NO_DEMOLISH`).
+
+## Step 3a contract: base economy (survivors, food, water, storage, wind + batteries)
+
+Roadmap step 3 is split into slices, each its own PR into `test`:
+**3a economy** (this section) → 3b research tree + wall tiers (upgrade in place) → 3c fire and explosions →
+3d soldiers on walls + vehicles. Everything below is binding for 3a; numbers are first-pass and tunable.
+
+### New structure kinds (`place(kind, cell, rotation)`, footprint in cells, cost in materials, HP)
+
+| kind | size | cost | HP | jobs | power | what |
+|---|---|---|---|---|---|---|
+| `field` | 3×3 | 15 | 60 | 1 | – | +food, needs water supply; only by day; trampled = HP loss |
+| `farmhouse` | 2×2 | 60 | 200 | 2 | – | +food, boosts adjacent fields (within 8 m) +25 % each |
+| `hand_pump` | 1×1 | 20 | 80 | 1 | – | +water, slow |
+| `water_pump` | 1×1 | 50 | 120 | 1 | 3 kW | +water, fast (groundwater, powered) |
+| `warehouse` | 3×2 | 80 | 300 | 0 | – | +storage for materials, food, ammo, fuel |
+| `water_tower` | 2×2 | 60 | 200 | 0 | – | +water storage |
+| `tent` | 2×2 | 25 | 80 | 0 | – | housing for 4 survivors (morale: sleep) |
+| `windmill` | 1×1 | 70 | 120 | 0 | – | 0–8 kW by wind; low noise (2) |
+| `battery` | 1×1 | 60 | 100 | 0 | – | stores 40 kWh |
+
+Rotation is 0..7 like MG; footprints rotate in 90° steps (rotation/2). Footprint cells must all be buildable and free.
+`can_place` reasons: existing keys plus `ERR_FOOTPRINT_BLOCKED`.
+
+### Survivors and jobs
+
+- Start: 6 survivors. Each has `id`, `name`, `portrait` (int seed for a procedural portrait), `job` (structure cell or none).
+  Names come from a built-in EN/NL-neutral first+last name list in C++ (≥60 each).
+- **Job slots** fill automatically by **category priority**: categories `food` (field, farmhouse),
+  `water` (pumps), `defence` (MG towers: 1 gunner each; an unmanned MG tower does not fire), `repair` (auto-repair crew: each survivor here = 1 cell repaired at once, replaces the fixed 4).
+  Default priority: defence > water > food > repair. API `set_job_priority(order: PackedStringArray)`.
+  A building produces at `filled/slots` rate.
+- **Consumption**: each survivor eats 1 food and drinks 1.5 water per in-game day (drawn continuously).
+  Out of food or water → morale drops fast; at 0 for a full day one survivor leaves (signal).
+- **Arrivals**: a walker survivor arrives at the gate/command post at dawn with chance
+  `clamp(0.25 + 0.1*food_surplus_days - 0.15*deaths_last_3_days, 0, 0.9)` if housing has room (or 2 survive outside without tents, morale penalty).
+- **Morale** 0..100 (start 70): + food and water stock > 1 day, + powered base, + tents for everyone;
+  − shortage, − deaths (−10 each, recovers), − night breaches. Morale < 30 → work speed ×0.6; < 10 → someone leaves each dawn.
+- **Death**: a survivor working in a structure dies when that structure is destroyed (gunners too); signal `survivor_died`.
+
+### Production (per in-game hour, at full staffing)
+
+field 2 food (needs ≥1 water in stock; consumes 0.5 water/h), farmhouse 1 food, hand_pump 2 water, water_pump 6 water.
+Fields only produce by day. Storage caps: base (command post) 100 materials-equivalent each of food/water, 600 materials,
+4000 ammo, 400 fuel; warehouse +400 materials, +200 food, +3000 ammo, +300 fuel; water_tower +300 water. Excess is lost.
+
+### Power upgrade
+
+- Wind: one global wind value 0..1, slowly varying (smooth noise, period ~1–3 in-game hours) and a wind direction
+  (radians); `get_state.wind`, `wind_dir`. Windmill output = 8 kW × wind^1.5.
+- Batteries charge from surplus and discharge on deficit (efficiency 0.9), per connected grid.
+- **Switchboard** (automatic, per grid): order wind → batteries → generators. Generators only start when batteries are
+  below `gen_threshold` (default 10 %) and production is short. Option `set_power_rule("quiet_nights", bool)`: generators
+  never run at night (noise), even if consumers lose power. Generator smoke and noise only while running (already so).
+- `get_state` adds: `battery` (kWh stored, existing key now real), `battery_capacity`, `wind`, `wind_dir`, `generators_running`.
+
+### `get_state()` additions
+
+```
+survivors: int, survivors_max_housing: int, idle: int,
+food: float, food_cap: float, water: float, water_cap: float,
+materials_cap: int, ammo_cap: int, fuel_cap: float,
+food_rate: float, water_rate: float      # net per in-game hour (production - consumption)
+morale: float, morale_reasons: Array     # [{key: "MORALE_FOOD_OK", amount: +5}, ...] i18n keys
+job_priority: PackedStringArray
+```
+
+### New methods
+
+| Method | Returns |
+|---|---|
+| `get_survivors()` | `Array` of `{id, name, portrait, job_kind, job_cell}` |
+| `set_job_priority(order: PackedStringArray)` | void |
+| `set_power_rule(rule: String, value)` | void (`quiet_nights`: bool, `gen_threshold`: float 0..1) |
+| `get_cell_info` | adds `jobs: int, jobs_filled: int, production: float, stored: float` when relevant |
+
+### New signals
+
+`survivor_arrived(name: String)`, `survivor_left(name: String, reason_key: String)`,
+`survivor_died(name: String, cause_key: String)`, `shortage(resource: String)` (once when it hits 0).
+
+### Rendering
+
+Fields: tilled soil patch with crop rows that grow over the day (scale/colour), trampled → flattened brown.
+Farmhouse/warehouse/tents: simple readable low-poly with house-style palette. Windmill: lattice mast + 3 blades
+rotating with wind speed and facing `wind_dir`; aviation-red light at night (#FF3B2F). Battery: container with
+status LED. Water tower on legs. Survivors are drawn as small figures walking between the command post and their job
+(MultiMesh, reuse the humanoid mesh with a different colour/no shamble, simple walk); gunners stand on MG towers.
+
+### UI (DesignPiet)
+
+Build bar gets categories (Defence / Power / Food & water / Base) with the same hotkey scheme (1–5 within the open
+category, Tab cycles categories). Top bar adds food, water (with net rate arrows), survivors (count/housing) and morale.
+A **Base panel** (hotkey B, left side): survivor list with portrait + name + job, job priority drag-to-reorder
+(or up/down buttons), morale breakdown. Power panel (in the overlay): production by source, battery bar, switchboard
+toggles. All text EN + NL.
+
+## Contract changes (3a, C++)
+
+Deviations and clarifications from implementing the step 3a contract. UI code can rely on these.
+Numbers live in `src/core/game.h` (economy block).
+
+- **Footprint anchor:** for multi-cell kinds the `cell` passed to `can_place`/`place` is the **top-left (min x,
+  min y) of the rotated footprint**. Footprints turn in 90° steps: `(rotation / 2) % 2 == 1` swaps w and h.
+  New helper `get_footprint(kind, rotation) -> Vector2i` (rotated size; `(1,1)` for 1×1 or unknown kinds).
+  `can_place` adds `cells: PackedVector2Array` (all footprint cells) for multi-cell kinds when the anchor is on the map.
+  `ERR_FOOTPRINT_BLOCKED` is used whenever any cell of a multi-cell footprint is off the map, water/house or
+  occupied; 1×1 kinds keep `ERR_NOT_BUILDABLE` / `ERR_OCCUPIED`. `demolish`/`get_cell_info` accept any footprint cell.
+- **Field "only by day"** means production only; fields can be placed at any time. Crops are drawn growing from
+  06:00 to 20:00 and stay ripe through the night.
+- **Start:** 6 survivors, 40 food, 40 water. **The command post houses 4**: `survivors_max_housing` = 4 + 4 per tent.
+  Arrivals at dawn need `survivors < housing + 2` (the 2 "sleep outside" with a morale penalty), so a new game
+  gets no arrivals until a tent is built. `food_surplus_days` in the arrival chance = `food / survivors` (days of
+  food in stock); deaths count over the last 3 days.
+- **What blocks:** every new building except the field blocks movement and is attacked like a wall (flow-field
+  cost from its HP band, like walls). Fields are walkable; each walker standing in a field tramples it for
+  0.5 HP/s. Auto repair restores fields too.
+- **Repair crew:** the `repair` category has **4 slots** (only while auto repair is on). Each crew member repairs
+  one cell at once; below 30 morale `max(1, floor(crew × 0.6))`. `repairing` is therefore 0..4. With auto repair
+  off, nobody is put on the crew.
+- **Job filling:** slots are filled in priority order, within a category **nearest the command post first**
+  (footprint centre to command post centre; equal distances in structure order); survivors keep their current slot
+  if it is still among the slots that get filled (stable assignments). An MG tower fires as soon as a
+  gunner is **assigned** (the figure walks there, but the gun does not wait for it). An unmanned tower keeps its
+  searchlight (power) but does not track or fire. The water pump only draws its 3 kW while staffed.
+- **Deaths:** a worker dies with a destroyed structure only when present: gunners always, other workers not when at
+  home at night. Cause keys `DEATH_TOWER_LOST` (MG tower) and `DEATH_BUILDING_LOST` (any other). **Tent sleepers:** at night
+  survivors sleep in their tent (tents fill 4 each in structure order, the rest at the command post); a tent
+  **destroyed** while they are in it kills them (`survivor_died`, `DEATH_BUILDING_LOST`). Survivors not yet in bed,
+  a tent lost by day or a demolished tent: they move to the command post. Command post sleepers as before (losing it
+  ends the game).
+- **Leaving:** `shortage(resource)` fires once when food or water hits 0 (re-armed at ≥ 1). After 24 in-game hours
+  at 0 one survivor leaves (the idle first, else the newest): `SURVIVOR_LEFT_HUNGER` / `SURVIVOR_LEFT_THIRST`.
+  Morale < 10 at dawn: `SURVIVOR_LEFT_MORALE`.
+- **Morale:** target = 60 + reasons, clamped 0..100; morale moves towards it at +4/h and −12/h (in-game hours).
+  Reasons (`key`, amount): `MORALE_FOOD_OK` +5 (stock > 1 day), `MORALE_WATER_OK` +5, `MORALE_FOOD_SHORT` −25,
+  `MORALE_WATER_SHORT` −30, `MORALE_POWERED` +5 (some supply and no unmet demand), `MORALE_HOUSED` +5,
+  `MORALE_SLEEPING_OUTSIDE` −8, `MORALE_DEATHS` (−10 per death, max −40), `MORALE_BREACHES` (−2 per breached wall
+  cell, max −15). Deaths and breaches recover 5 per in-game day.
+- **Storage caps** are applied to income (production, demolish refunds). Losing a warehouse/water tower clamps every
+  stock to the new caps. A stock set above its cap by other means is not cut.
+- **Power:** windmills and batteries are grid carriers like a generator (12 m reach). `get_power_links()` has a link
+  for **every carrier pair within reach, sources included** (generator, windmill, battery, pole) plus each consumer's
+  attachment. The drawn cables (`rebuild_power_lines`) are a tidy subset: a minimum spanning forest over the carrier
+  links (wall-hopping spans only when nothing else joins) plus the consumer drops; they sag less where they cross a
+  wall and are not drawn where even a taut cable would pass through a wall or under a walkway's head room
+  (`cable_max_sag`). Poles are 7.3 m tall (attach 6.9 m) so pole-to-pole spans clear the tier 7 walkway. Battery efficiency 0.9 applies on charging. **Rate limit:** each battery
+  charges (grid side) and discharges at most 20 kW (`BATTERY_MAX_KW`), so a grid's batteries give at most 20 kW ×
+  batteries. **Generators** start when the wind is short and either the batteries are below `gen_threshold` (or there
+  are none) or the batteries cannot deliver the rest (rate limit); a running generator keeps running until its
+  batteries are 15 points above `gen_threshold` (`GEN_HYSTERESIS`), so it does not flip on/off. A generator never
+  starts just to charge, but while it runs anyway its spare capacity charges the batteries (after wind surplus); fuel
+  is burnt for the output incl. charging. `power_sources` generator `kw` includes that charging power. `power_produced` = windmill output + generator capacity online (connected, fuelled, not held off by
+  quiet nights). Power links are `powered` when their grid has any supply available. A consumer with no draw right
+  now (searchlight by day) counts as `powered` when its grid has supply.
+- **Survivor paths:** survivors no longer walk through walls or buildings. One shared distance field ("friendly"
+  field, `Game::friendly_field()`) runs from the command post **door** (first walkable cell around it, south side
+  first) over cells survivors can walk on: open ground, fields and **own gates, open or closed** (water, houses and
+  every other structure block). It covers the structures' bounding box + 12 cells and is rebuilt only when
+  structures are added or removed (not on gate toggles or damage). A survivor walks down the field from where it
+  stands until it meets the target's own way to the door, then back up that way (CP → job and back along one tree),
+  cell centre to cell centre, no corner cutting. Targets inside a building (MG tower, tent, command post, a job
+  spot that is built over) end on the reachable cell next to it; survivors at home at night are hidden as before.
+  A survivor with no way to its target (enclosed) stands still until the layout changes. Jobs outside the walls are
+  fine (through a gate).
+- **Wind:** `wind_dir` uses the yaw convention and is the direction the wind **blows towards** (generator smoke drifts
+  that way; the windmill rotor faces `wind_dir + PI`). Wind is two octaves of smooth noise (2 h and 0.7 h knots).
+- **`get_state()` extras:** `quiet_nights: bool`, `gen_threshold: float`, and
+  `power_sources: Array` = `[{kind: "windmill", count, kw}, {kind: "generator", count, running, kw}, {kind: "battery",
+  count, kw}]`. Windmill `kw` is what the connected windmills **generate** (8 kW × wind^1.5 each), not what is
+  drawn; generator `kw` is the output drawn (consumers + charging); battery `kw`: + discharging, − charging. `noise_sources` can contain `"windmill"` (2 per turning windmill).
+- **`get_survivors()`** entries add `category` (`"food"/"water"/"defence"/"repair"/""`). `job_kind` is the structure
+  kind, `"repair"` for the crew, `""` when idle; `job_cell` is the job structure's anchor cell.
+- **`get_cell_info()`**: the `production` key is only present for `field`, `farmhouse`, `hand_pump`, `water_pump`,
+  `windmill` and `generator`, and `stored` (with `capacity`) only for `battery`, `water_tower` and `warehouse`; other
+  cells have neither key (`jobs`/`jobs_filled` stay on every cell). `production` is per in-game hour for food/water
+  buildings and kW for windmills and running generators; `stored` is kWh for a battery, the tower's share of water above the base cap for a water tower and the
+  warehouse's share of materials above the base cap; those three also give `capacity`. Every structure also reports
+  `origin: Vector2i` (anchor) and `size: Vector2i`.
+- **Hostile input:** `set_job_priority` drops unknown names and duplicates and appends missing categories in the
+  default order; it reads at most 64 entries and ignores strings over 16 characters. `set_power_rule` ignores unknown
+  rules; `quiet_nights` takes any value (truthiness); `gen_threshold` accepts only int/float, NaN → 0, clamped 0..1.
+- **New i18n keys emitted by C++:** `ERR_FOOTPRINT_BLOCKED`; `SURVIVOR_LEFT_HUNGER`, `SURVIVOR_LEFT_THIRST`,
+  `SURVIVOR_LEFT_MORALE`; `DEATH_TOWER_LOST`, `DEATH_BUILDING_LOST`; `MORALE_FOOD_OK`, `MORALE_WATER_OK`,
+  `MORALE_FOOD_SHORT`, `MORALE_WATER_SHORT`, `MORALE_POWERED`, `MORALE_HOUSED`, `MORALE_SLEEPING_OUTSIDE`,
+  `MORALE_DEATHS`, `MORALE_BREACHES`. `shortage` sends `"food"` / `"water"` (not keys).
+
+## Step 3b contract: research tree + wall tiers (upgrade in place)
+
+Binding for slice 3b (GDD §5, §10; tier data from the fortifications idea doc, PR #5). Numbers are first-pass and
+tunable; they live in `src/core/game.h` (research block). Reinder hates grinding: one node should take about one to
+three real minutes with one researcher at x1 (1 in-game hour by day ≈ 34 real s).
+
+### Points
+
+- Two progress currencies, earned **from the same actions, both at once** (GDD decision): `rp` (Research Points)
+  and `cp` (Command Points). CP is only counted in 3b (requisitions come in 3d).
+- Start: 20 RP, 20 CP. Each dawn after a night: `+10 + 5 × night_number`; +5 extra when no wall cell was breached
+  that night. Kills: +0.2 each (fractional, `rp`/`cp` are floats; the UI shows floor).
+- Points never cap and are not stored in warehouses.
+
+### Research tent and researchers
+
+| kind | size | cost | HP | jobs | power | what |
+|---|---|---|---|---|---|---|
+| `research_tent` | 2×2 | 40 | 100 | 3 | – | Researchers work here. Blocks like other buildings. |
+
+- New job category `research`. Default priority becomes **defence > water > food > research > repair**
+  (`set_job_priority` accepts `"research"`; old 4-entry orders get it appended in the default place).
+- Researchers have a **skill**: 0 Novice, 1 Specialist, 2 Expert; speed 1.0 / 1.5 / 2.0 research-hours per in-game hour.
+  Skill grows with time actually spent researching (at the tent): Specialist after 24 in-game hours, Expert after 72
+  more. Start survivors are Novice; an arriving survivor is a Specialist with 1 in 6 chance (seeded RNG).
+- Research works day and night (the tent is lit): researchers stay at the tent at night instead of going to bed
+  (the one job that runs 24 h). Morale < 30 slows them like all work. Losing the tent with them inside kills them.
+
+### Research nodes
+
+One global **queue** (max 8). Each research tent works on its own node: the first queued node no other tent works on
+and whose prerequisites are done. A node's RP cost is **paid when it starts**; if RP is short it waits at the head of
+the queue (`research_waiting_rp: true`) and the next affordable node does not jump it. Progress per in-game hour =
+sum of researcher speeds at that tent. Destroying a tent pauses its node (progress kept, back in the queue head).
+
+`queue_research(id)` also queues missing prerequisites first (in tree order). Done nodes stay done. Dequeue refunds
+the RP of a started node in full.
+
+| id | branch | RP | hours | requires | effect |
+|---|---|---|---|---|---|
+| `wall_t2` | construction | 10 | 2 | – | wall tier 2 wooden stake fence |
+| `wall_t3` | construction | 20 | 3 | wall_t2 | tier 3 chain-link + razor wire |
+| `wall_t4` | construction | 35 | 4 | wall_t3 | tier 4 wooden fortress wall (palisade) |
+| `wall_t5` | construction | 55 | 5 | wall_t4 | tier 5 steel fencing |
+| `wall_t6` | construction | 80 | 6 | wall_t5 | tier 6 concrete T-walls |
+| `wall_t7` | construction | 120 | 8 | wall_t6 | tier 7 reinforced concrete wall |
+| `reinforced_gates` | construction | 25 | 3 | wall_t3 | gate max HP ×2 (existing gates too, HP scaled) |
+| `mg_drill` | defence | 15 | 2 | – | MG hit chance +10 points (35 → 45 %) |
+| `searchlight_optics` | defence | 25 | 3 | mg_drill | night searchlight multiplier 2.0 → 2.5 |
+| `fast_traverse` | defence | 30 | 3 | mg_drill | MG yaw speed 90 → 140 °/s |
+| `groundwater_pumps` | economy | 15 | 2 | – | unlocks `water_pump` |
+| `battery_banks` | economy | 20 | 3 | – | unlocks `battery` |
+| `irrigation` | economy | 25 | 3 | groundwater_pumps | fields +25 % food |
+| `large_storage` | economy | 30 | 4 | – | warehouse capacities +50 % |
+
+Unlocked from the start: tier 1 walls, gate, mg_nest, generator, pole and every 3a kind except `water_pump` and
+`battery`. `can_place` for a locked kind: `{valid: false, reason: "ERR_NOT_RESEARCHED", requires: "<node id>"}`.
+Names/descriptions are UI i18n keys `RESEARCH_<ID>` / `RESEARCH_<ID>_DESC` (uppercase id); C++ sends ids only.
+
+### Wall tiers
+
+| tier | name key | HP | cost / cell | solid (blocks ground fire) | walkway |
+|---|---|---|---|---|---|
+| 1 | `WALL_T1` crowd barriers + barbed wire | 100 | 5 | no | no |
+| 2 | `WALL_T2` wooden stake fence | 180 | 8 | no | no |
+| 3 | `WALL_T3` chain-link + razor wire | 260 | 12 | no (see-through) | no |
+| 4 | `WALL_T4` wooden fortress wall | 420 | 20 | yes | yes |
+| 5 | `WALL_T5` steel fencing | 600 | 26 | no (gaps) | no |
+| 6 | `WALL_T6` concrete T-walls | 900 | 40 | yes | yes |
+| 7 | `WALL_T7` reinforced concrete wall | 1400 | 60 | yes | yes, wide |
+
+- Every wall cell has a `tier`. Flow-field cost keeps using HP bands, so the dead still pick the weakest section.
+- `solid`/`walkway` are exposed now but have no gameplay effect in 3b (line of sight and wall guards come in 3d;
+  tier 4 flammability in 3c). MG towers on walls keep working on every tier.
+- Gates stay one type (150 HP, ×2 with `reinforced_gates`).
+- New walls are built at the **selected tier** (`build_wall_line(from, to, tier := -1)`, -1 = best researched).
+  `preview_wall_line(from, to, tier := -1)` adds `tier`; an unresearched tier gives `valid: false`,
+  `reason: "ERR_NOT_RESEARCHED"`.
+- **Upgrade in place:** `preview_upgrade(from, to, tier := -1) -> {cells, cost, valid, tier, reason}` and
+  `upgrade_walls(from, to, tier := -1) -> int` (cells ordered) take the same snapped line as wall drawing and select
+  existing wall cells on it with a lower tier (gates and other cells skipped). Cost = difference of cell costs,
+  **paid at order**. Also `upgrade_section(cell, tier := -1) -> int`: the connected run of same-tier wall cells
+  through `cell` (8-neighbour, max 256 cells).
+- Ordered cells go into an **upgrade queue** worked by the repair crew **after** repairs (repairs first). Each crew
+  member works one cell at once; a cell takes `UPGRADE_MIN[t] = 10 × t`
+  in-game minutes per crew member (tier 7 = 70 min). While upgrading the cell keeps its old tier and HP and stays a
+  wall (partly defended); when done it becomes the new tier with HP raised by the max-HP difference (damage kept).
+  With auto repair off the queue still runs (the crew slots stay for upgrades while the queue is non-empty).
+  A cell destroyed mid-upgrade drops out of the queue and refunds its cost difference.
+- `demolish` refunds 50 % of the cell's current tier cost.
+
+### `get_state()` additions
+
+```
+rp: float, cp: float,
+research: Array            # active nodes: [{id, progress: 0..1, tent: Vector2i, rate: float}] (rate = hours/hour)
+research_queue: PackedStringArray
+research_waiting_rp: bool
+researchers: int
+best_wall_tier: int        # highest researched tier
+upgrading: int             # wall cells in the upgrade queue (incl. in progress)
+```
+
+### New methods
+
+| Method | Returns |
+|---|---|
+| `get_research_tree()` | `Array` of `{id, branch, cost, hours, requires: PackedStringArray, unlocks: PackedStringArray (kinds or "wall_t3"), state: "locked"/"available"/"queued"/"active"/"done", progress: 0..1}` in tree order |
+| `queue_research(id)` | `bool` (false: unknown, done, queue full) |
+| `dequeue_research(id)` | `bool` |
+| `preview_upgrade`, `upgrade_walls`, `upgrade_section` | see above |
+| `get_cell_info` | wall cells add `tier`, `upgrading: bool`, `upgrade_progress: 0..1`, `upgrade_to: int` |
+| `get_survivors()` | entries add `skill: int` (0..2) and `skill_progress: 0..1` towards the next level |
+
+### New signals
+
+`research_started(id)`, `research_completed(id)`, `points_earned(rp: float, cp: float, reason_key: String)` (dawn
+only: `POINTS_NIGHT_SURVIVED`, `POINTS_NO_BREACH`), `researcher_promoted(name, skill)`.
+
+### Rendering (C++)
+
+One wall MultiMesh per tier (still batched), each readable at gameplay zoom: 1 grey barriers + wire, 2 angled
+sharpened stakes, 3 chain-link panels on posts with razor coil on top, 4 tall log palisade with inner walkway,
+5 welded steel panels with I-beam posts and rust, 6 grey T-wall blocks with scaffold walkway behind, 7 tall poured
+wall with parapet and wide walkway. Corners/diagonals like today. Damage states at 75/50/25 % as today. A cell being
+upgraded shows a scaffold + hazard tape overlay and the crew figure working at it. Research tent: army tent (olive
+canvas) with a table, lamp glow at night, antenna.
+
+### UI (DesignPiet)
+
+- **Research panel** (hotkey `T`, top-bar button with RP count): the three branches as columns of node cards
+  (icon, name, RP, hours, state), lines to prerequisites, click = queue (with prerequisites), right-click/×  =
+  dequeue. Queue strip with progress bars, researcher count and speed; a clear "waiting for RP" state.
+- Top bar: RP and CP counters (with the dawn gains as a toast via `points_earned`).
+- **Wall tool:** tier chips (only researched tiers enabled, locked ones show the lock and node name) and the cost
+  per cell; drawn preview uses the tier colour. **Upgrade tool** in the Defence category: drag along a wall,
+  preview shows the cells and total cost; selecting a wall cell shows its tier and an "Upgrade section to Tn" button.
+- Build tiles of locked kinds show a lock and "Research: <node>" instead of the cost.
+- Base panel: researcher skill badge (Novice/Specialist/Expert) next to the job.
+- Alert feed: research completed, researcher promoted.
+- All text EN + NL.
+
+## Contract changes (3b, C++)
+
+Deviations and clarifications from implementing the step 3b contract. UI code can rely on these.
+Numbers live in `src/core/game.h` (step 3b block); the research logic is in `src/core/game_research.cpp`.
+
+- **`mg_drill`** adds +10 points to the *current* hit chance: **25 → 35 %** (the contract's "35 → 45 %" predates
+  the balance pass that set 25 %). The searchlight multiplier applies after it (×2, ×2.5 with `searchlight_optics`).
+- **Job priority:** default `["defence", "water", "food", "research", "repair"]`. When `"research"` is missing from
+  an order passed to `set_job_priority` (old 4-entry orders) it is inserted **directly in front of `"repair"`**;
+  other missing categories are still appended in the default order (so `["repair"]` becomes
+  `["research", "repair", "defence", "water", "food"]`). `job_priority` in `get_state()` always has 5 entries.
+- **Research tent:** blocks and is attacked like other buildings. Researchers walk to the tent and stay there at
+  night (hidden inside it, like sleepers). A tent destroyed with researchers assigned kills them whenever they are
+  present (day or night), `DEATH_BUILDING_LOST`; a researcher's own sleeping tent being lost at night does not kill
+  them (they are at work). A tent only **starts** a node while at least one researcher is assigned; research
+  progress counts assigned researchers (like production in 3a), skill only grows while the researcher is actually
+  **at** the tent. `rate` = sum of skill speeds × morale work speed (0.6 below 30 morale).
+- **Queue rules:** `queue_research(id)` returns `true` when the node is already queued (nothing changes); `false`
+  for unknown ids, done nodes, ids over 32 characters, after game over, or when the node plus its missing
+  prerequisites would not fit in the 8-slot queue (**all or nothing**). The queue contains the active nodes too.
+  `dequeue_research(id)` also removes every **queued node that needs it** (directly or through a chain), refunds
+  the RP of each started one in full and resets its progress to 0. A destroyed or demolished tent pauses its node
+  (payment and progress kept) and moves it to the **head** of the queue; the next tent with researchers resumes it
+  without paying again and without a new `research_started`. `research_started` fires only when RP is paid.
+  A tent that **no longer has researchers assigned** lets go of its node too (DevPiet review fix: it used to hold it
+  as `active` at rate 0, so a newly staffed tent paid for the next node instead): payment and progress are kept and
+  the node **keeps its queue position** (state back to `queued`); a staffed free tent resumes it in the same step,
+  free, without a new `research_started` (researchers moved to a nearer tent simply carry on with it).
+- **Waiting for RP:** a tent that is free (has researchers, no node) and reaches an unpaid node it cannot afford
+  sets `research_waiting_rp: true`; no unpaid node behind it starts, but an already paid (paused) node behind it
+  may be resumed. With no tent or no free tent the flag is `false`.
+- **`get_research_tree()` states:** `done`, `active` (a tent works on it), `queued`, `available` (prerequisite
+  done or none), `locked`. `requires` holds at most one id (every node has a single prerequisite). `unlocks` is
+  `["wall_tN"]` for wall nodes, `["water_pump"]` / `["battery"]` for the two economy unlocks, else empty.
+  `hours` is a float.
+- **Points:** `points_earned(rp, cp, key)` is emitted at dawn once with `POINTS_NIGHT_SURVIVED` (10 + 5 × night)
+  and once more with `POINTS_NO_BREACH` (+5) when no wall cell was breached that night. Kill points are added
+  silently (0.2 per kill, every kill is an MG kill). RP and CP are always equal in 3b.
+- **Locked kinds:** `can_place` checks the lock right after `ERR_GAME_OVER` / `ERR_UNKNOWN_KIND` (before map and
+  materials checks) and still reports `cost`; the `requires` key is only present for `ERR_NOT_RESEARCHED`.
+- **Wall tier argument** (`preview_wall_line`, `build_wall_line`, `preview_upgrade`, `upgrade_walls`,
+  `upgrade_section`): any value `< 1` means best researched, values `> 7` are taken as 7.
+- **`preview_wall_line`** adds `tier` and `reason` (`""` when valid or when nothing on the line needs building;
+  otherwise `ERR_GAME_OVER`, `ERR_NOT_RESEARCHED`, `ERR_OFF_MAP`, `ERR_OCCUPIED`, `ERR_NOT_BUILDABLE` or
+  `ERR_NO_MATERIALS`). `cost` uses the tier's cost per cell.
+- **Upgrades:** `preview_upgrade` / `upgrade_walls` walk the same snapped line but simply stop at the map edge (an
+  off-map end is not an error). Only `wall` cells with a lower tier that are **not already in the upgrade queue**
+  are selected (one order per cell; gates, MG towers on walls and other cells are skipped). Same dictionary as
+  `preview_wall_line` (`cells, cost, valid, tier, reason`; reasons `ERR_GAME_OVER`, `ERR_NOT_RESEARCHED`,
+  `ERR_NO_MATERIALS`, or `""` when there is nothing to upgrade). `upgrade_section` follows wall cells of the same
+  tier as `cell` (8-neighbour; gates and MG towers break the run), at most 256, breadth first from `cell`.
+  **New: `preview_upgrade_section(cell, tier := -1) -> Dictionary`** (same keys) for the "Upgrade section" button.
+  The returned `int`s are the number of cells ordered.
+- **Upgrade work:** the crew re-picks targets every 0.5 s like repairs: repairs first, then the oldest orders, and
+  (like repairs) not on a cell with a walker within 15 m. Progress is in in-game minutes (10 × target tier per
+  cell per crew member), so it runs faster at night like everything else. Upgrading by day keeps the construction
+  noise at the repair level. With auto repair off the 4 crew slots exist only while the queue is non-empty (job
+  assignments change when the first order is placed and when the last one finishes). Removing a queued cell in
+  any way (destroyed, demolished, replaced by a gate or a wall-mounted MG) refunds its paid difference (capped
+  like other income); demolish additionally refunds 50 % of the cell's current tier cost.
+- **Wall-mounted MG:** keeps the wall's tier (`max_hp` = 200 + that tier's HP, `hp` = 200 + the wall's HP);
+  demolishing the MG leaves a full-HP wall of that tier.
+- **Effects:** `reinforced_gates` doubles max HP of existing gates (HP scaled) and of gates built later.
+  `irrigation` adds +25 % to the field's multiplier (additive with the farmhouse boost: `1 + 0.25 × farmhouses +
+  0.25`). `large_storage` ×1.5 on every warehouse capacity (materials, food, ammo, fuel); `get_cell_info` of a
+  warehouse reports the larger `capacity`.
+- **`get_cell_info()`**: wall cells add `tier`, `solid`, `walkway`, `upgrading`, `upgrade_to` (0 when not
+  queued) and `upgrade_progress`; a wall-mounted MG tower adds `tier`, `solid`, `walkway` (of its wall) only.
+- **`get_survivors()`**: `skill_progress` is 1.0 for an Expert. `category` can be `"research"`.
+- **New method `get_wall_tiers() -> Array`** of `{tier, hp, cost, solid, walkway, requires: String ("" for tier
+  1), researched: bool, upgrade_minutes}` for the tier chips.
+- **Render:** `Structure::tier` is the tier the renderer reads; `DPWorld::WallPanels` has a `tier` per wall
+  structure; walls of all tiers still use the tier-1 look in one batched MultiMesh. A completed upgrade bumps
+  `Game::walls_tier_version` (DevPiet review: not `structures_version`, which also rebuilt every structure visual,
+  the power lines, the survivor distance field and every survivor's path for a change that moves nothing); the
+  renderer then runs `rebuild_walls()` alone, so per-tier meshes can be swapped there.
+- **Render, per-tier walls (DesignPiet):** `src/godot/dp_walls.cpp` builds per tier one merged mesh for an
+  orthogonal half-link, one for a diagonal half-link and one for the post/column at the cell centre (21
+  MultiMeshes, one shared wall shader). Half-links face their local +X towards the command post, so walkways
+  and scaffolds land on the inside. Damage: the body tints towards Flare (32 steps, as before) and the shader
+  adds soot/chips at 75/50/25 % HP and a slight outward lean at 50/25 %; `update_wall_colors()` only rewrites
+  instance custom data. Wall instances carry a white colour slot because the Compatibility renderer misreads
+  custom data without one. Upgrading cells (core upgrade queue; no version counter, the renderer hashes the
+  queue each frame) get a batched scaffold + hazard tape overlay sized for the target tier (3 MultiMeshes).
+  `wall_top_height(tier)` (dp_world.h) is the visual top per tier; wall-mounted MG decks use
+  `mg_deck_height(on_wall, tier)` = max(1.9, top + 0.15) (tier 7: 5.2 m, the stand sits on the wall top), and
+  tracers, arc preview, cable attach point and the gunner figure follow it. Research tent: olive army tent
+  with awning, field table, lantern and antenna; doorway/windows/lantern glow and a warm light at night.
+- **Render, graphics phase 3 (DesignPiet):** the wall shader reads a surface material id per vertex
+  (UV2.y: plain, wood across / along, painted steel, concrete, galvanised, fabric; plus a break height for
+  stakes and logs) and draws procedural detail from the shared DPLook noise tile: grain, knots, rust runs,
+  chips, concrete mottle, cell-edge seams, rain streaks, moss, ground grime, vertex AO. Damage from HP adds
+  pixel-wide cracks and spalls (concrete), splinters and char (wood), dents (steel) and broken stakes/logs
+  above 45 % damage. `walls::set_detail(meshes, quality)` turns the detail off on Low (set on preset change).
+  Walkway ends (tiers 4, 6, 7) get cap meshes per [variant][side] (railing, ladder to a higher walkway, step
+  block to a slightly lower one), batched like the links and chosen in `rebuild_walls()`. Scaffolds have a
+  shadow-only proxy batch. Tier 4 tops at 3.28 m (`wall_top_height` 3.35) so a soldier's rifle clears the
+  stake tips; tier 6/7 feet reach 0.6 m below ground (no light gaps on slopes).
+  MG towers, gates, generator, battery, windmill, warehouse, water tower, tent, pumps, farmhouse, poles and
+  the map houses are merged vertex-colour models (`src/godot/dp_buildings.*`, MeshBuilder in `dp_mesh.h`,
+  drawn with the weathered `m_model_`; house panes with `m_glass_`): one draw call per model (per moving part
+  for turret, gun, lamp, gate leaf, windmill head and blades) instead of one per box.
+- **Dev helpers (debug builds only, visual testing):** `debug_add_materials(amount)` (ignores the cap; the total saturates at 1 000 000) and
+  `debug_damage(cell, hp_fraction_lost)`.
+- **Dev helper (debug builds only):** `debug_complete_research(id)` completes a node and its prerequisites now,
+  free (used by `game/dev/smoke_test.gd` to unlock `water_pump` / `battery`). Core: `Game::complete_research_now`,
+  and `Game::damage_structure` is public (tests).
+- **Hostile input:** research ids longer than 32 characters are ignored before conversion; unknown ids return
+  false; NaN `rp` never affords a node; queue capped at 8; sections capped at 256 cells; line ends of any int value
+  are safe (64-bit snapping, walk stops at the map edge).
+- **New i18n keys emitted by C++:** `ERR_NOT_RESEARCHED`, `POINTS_NIGHT_SURVIVED`, `POINTS_NO_BREACH`. Research ids
+  (`RESEARCH_<ID>` keys are built by the UI) and `"research"` as a job category.
+
+## Step 3c contract: HQ and logistics (HQ bunker, barracks, rations, whole-wall upgrade, bodies)
+
+Binding for slice 3c (GDD §5.1, Reinder's core mechanics update). Core mechanics only: models are clean and readable,
+but extra 3D effects come in 3g. Numbers in `src/core/game.h`, first-pass and tunable.
+
+### HQ bunker (command post upgrade)
+
+- New research node `hq_bunker` (construction, 40 RP, 4 h, requires `wall_t2`).
+- `upgrade_hq(anchor: Vector2i) -> bool` / `preview_hq(anchor) -> {valid, cost, cells, reason}`: the command post (2×2)
+  becomes the **HQ bunker, 4×4**. `anchor` is the top-left of the 4×4 footprint; it must contain all 4 command-post
+  cells, the other 12 cells must be buildable and free (`ERR_FOOTPRINT_BLOCKED`), and the node must be done
+  (`ERR_NOT_RESEARCHED`). Cost 300 materials, paid at order.
+- **Construction:** 6 in-game hours (no crew needed; the HQ is built by High Command engineers). While building, the
+  command post keeps working as before; the 12 new cells are a construction site (blocks movement, attackable, 400 HP
+  shared with the post: if the post is lost the game ends as before). `get_state.hq = {stage: 0 command post / 1 building
+  / 2 bunker, progress: 0..1, anchor: Vector2i}`. Signal `hq_completed()`.
+- **Bunker:** kind stays `command_post` in `get_cell_info` with `stage: 2`, footprint 4×4, max HP 4000 (damage kept as a
+  fraction), houses **8** (instead of 4), has **4 research slots** (category `research`, works like a research tent,
+  researchers inside are safe until the bunker falls), and a **roof helipad** (`get_state.helipads: int`, 1 for the
+  bunker). Losing the bunker = game over (as the post). Survivor paths: door on the south side, as now.
+
+### Barracks
+
+| kind | size | cost | HP | jobs | power | unlock |
+|---|---|---|---|---|---|---|
+| `barracks` | 3×2 | 120 | 400 | 0 | 2 kW (lights, at night) | research `barracks` (defence, 25 RP, 3 h) |
+
+Houses 8. Housing = post/bunker + 4 per tent + 8 per barracks. Blocks like other buildings. In 3d soldiers live here.
+
+### Supplies from High Command (rations)
+
+- Food comes by default from **daily supply deliveries**, not from farms. Each day at **10:00** a supply helicopter
+  arrives: it lands on a helipad if there is one (bunker roof), else on the **landing zone** = the nearest free 3×3
+  of open ground within 20 cells of the post (none: it drops a crate on the post). It brings:
+  food `= survivors × 1.5`, ammo `600`, fuel `40 L`, water `0` (water stays local), capped by storage.
+- The helicopter is **loud**: it is a noise source of 40 for 60 real seconds around the landing (inbound 20 s, on the
+  ground 20 s, outbound 20 s at x1 time), so a delivery can pull nearby walkers. Flight path: straight in from the map
+  edge closest to the post's nearest road, then back.
+- `get_state.supply = {next: "10:00", eta_hours: float, inbound: bool, landing: Vector3}`. Signals
+  `supply_inbound(eta_seconds: float)` (at 09:30), `supply_delivered(food: float, ammo: int, fuel: float)`.
+- Option `set_supply_rule("skip_night_noise", bool)` is not needed (deliveries are by day only).
+- New research `self_sufficiency` (economy, 30 RP, 4 h): unlocks `field` and `farmhouse` (now locked at start) and
+  `irrigation` moves behind it (`irrigation` requires `self_sufficiency` + `groundwater_pumps`). Existing fields keep
+  working in a game started before (no save system yet, so this only matters for tests).
+- Start stock unchanged (40 food); morale reasons unchanged. A survivor still eats 1 food a day: deliveries keep a
+  fed base stable with a small surplus, farms make it independent.
+
+### Whole-wall upgrade
+
+- `preview_upgrade_loop(cell, tier := -1) -> {cells, cost, valid, tier, reason}` and
+  `upgrade_loop(cell, tier := -1) -> int`: every wall cell connected (8-neighbour, through wall cells, gates and
+  wall-mounted MG cells count as connections but are not upgraded) to `cell`, with a lower tier than the target,
+  cap 4096 cells. **10 % cheaper** than ordering the same cells as sections (`ceil(0.9 × sum)`).
+- Cells go into the same upgrade queue (ordered along the loop starting at `cell`).
+
+### Bodies
+
+- A killed zombie leaves a **body**: `Game` keeps a ring buffer of bodies `{pos, yaw, look, t}` (max 600, the oldest
+  is reused first). A body lies 30–60 s (seeded per body) of real time at x1 (scaled with time scale, frozen while
+  paused), then sinks into the ground over its last 5 s and is gone. Bodies do not block or slow anything.
+- A **decal** (blood stain) stays where a body was for 120 s and fades (max 400, ring buffer).
+- Rendering: one MultiMesh for bodies (the walker mesh posed lying down, same custom-data look so clothes match),
+  one for decals (flat quad, alpha). No physics. API for tests only: `Game::bodies()`.
+
+### `get_state()` additions
+
+```
+hq: Dictionary            # {stage, progress, anchor}
+helipads: int
+supply: Dictionary        # {next, eta_hours, inbound, landing}
+bodies: int               # visible bodies (debug/perf)
+```
+
+### New methods / keys
+
+| Method | Returns |
+|---|---|
+| `preview_hq(anchor)`, `upgrade_hq(anchor)` | see above |
+| `preview_upgrade_loop(cell, tier)`, `upgrade_loop(cell, tier)` | see above |
+| `get_cell_info` | command post adds `stage`; barracks/tent/post/bunker add `housing: int` |
+| `debug_supply_now()` | debug builds only: triggers a delivery now |
+
+### Rendering (C++)
+
+- HQ bunker: low, wide reinforced-concrete block (4×4 cells, ~4 m high), sandbagged entrance on the south side,
+  slit windows with warm light at night, antenna mast and dish, a **roof helipad** (H in a circle, edge lights at
+  night). Construction stage: concrete forms, scaffolding and a crane arm over the 4×4 plot, progress visible
+  (walls rise with `progress`).
+- Barracks: long olive prefab hut (or large tent) with door, windows lit at night.
+- Supply helicopter: a simple medium transport helicopter (two rotors not needed: one main rotor + tail rotor),
+  rotating blades, landing skids, dust ring on landing, a crate/pallet dropped and then vanishing into stock.
+- Bodies and decals as above.
+
+### UI (DesignPiet)
+
+- Command post selection: "Upgrade to HQ bunker" button (locked → research), then a placement ghost for the 4×4
+  footprint that must cover the post (valid/invalid colours, cost); progress bar while building.
+- Top bar: next supply time with a small helicopter icon; alert feed: supply inbound (with a "noise!" hint), delivered
+  (+food, +ammo, +fuel).
+- Wall selection: "Upgrade whole wall to Tn" next to "Upgrade section" (shows cell count, cost, the 10 % saving).
+- Build bar: `barracks` in Base; `field` and `farmhouse` locked behind `self_sufficiency`; research panel shows the
+  three new nodes.
+- Base panel: housing breakdown (post/bunker, tents, barracks).
+- All text EN + NL.
+
+## Contract changes (3c, C++)
+
+Deviations and clarifications from implementing the step 3c contract. UI code can rely on these.
+Numbers live in `src/core/game.h` (step 3c block); HQ, supplies and bodies are in `src/core/game_hq.cpp`,
+barracks/housing in `game_economy.cpp`, the research nodes and the whole-wall upgrade in `game_research.cpp`.
+
+- **Research tree** now has 17 nodes, in this order: `wall_t2 … wall_t7`, `reinforced_gates`, **`hq_bunker`**,
+  `mg_drill`, `searchlight_optics`, `fast_traverse`, **`barracks`**, `groundwater_pumps`, `battery_banks`,
+  **`self_sufficiency`**, `irrigation`, `large_storage`. `irrigation` has **two** prerequisites:
+  `get_research_tree()` gives `requires: ["groundwater_pumps", "self_sufficiency"]` (the 3b note "at most one id" no
+  longer holds; every other node still has 0 or 1). It is `available` only when both are done. `queue_research`
+  queues every missing prerequisite in tree order (`irrigation` from scratch queues 3 nodes, all or nothing);
+  `dequeue_research` of either prerequisite also drops `irrigation`. `unlocks` of `self_sufficiency` is
+  `["field", "farmhouse"]`, of `barracks` `["barracks"]`. Core: `ResearchInfo::prereq2`, `unlocks` is a
+  comma-separated string.
+- **Locks:** `field` and `farmhouse` give `ERR_NOT_RESEARCHED` / `requires: "self_sufficiency"`; `barracks` gives
+  `requires: "barracks"`. Fields built before (tests) keep producing.
+- **HQ bunker (`preview_hq(anchor)` / `upgrade_hq(anchor)`):** `preview_hq` returns `{valid, cost: 300, cells,
+  reason}` plus `requires: "hq_bunker"` for `ERR_NOT_RESEARCHED`. `cells` = the 16 footprint cells whenever the
+  anchor is within 4 cells of the map (else empty), also when invalid, for the ghost. Reason order: `ERR_GAME_OVER`,
+  **`ERR_HQ_ALREADY`** (new key: already building or built), `ERR_NOT_RESEARCHED`, **`ERR_HQ_MUST_COVER_POST`** (new
+  key: the 4x4 does not contain all four post cells, i.e. anchor not in `post - 2 … post` on both axes),
+  `ERR_FOOTPRINT_BLOCKED` (one of the 12 new cells off the map, water/house or occupied; forest is fine, trees are
+  cleared), `ERR_NO_MATERIALS`. Paid at order.
+- **Construction (stage 1):** the post and the 12 site cells are **one structure with one HP pool**: at order the
+  post's `max_hp` and `hp` grow by 400 (1500 → 1900 undamaged). Every footprint cell reports `structure:
+  "command_post"`, `stage: 1`, `origin` = anchor, `size` = (4, 4), the pool's `hp`/`max_hp`, and
+  **`construction_site: true`** on the 12 site cells (false on the 4 post cells). Site cells block, are attacked like
+  the post and auto-repaired like it; the pool reaching 0 is `GAME_OVER_COMMAND_POST_LOST` as before. Progress is
+  6 in-game hours (`get_state.hq.progress`, also `progress` in `get_cell_info` of the post). The post keeps housing 4
+  and has no research slots until done. Building by day makes construction noise once (like placing).
+- **Completion (stage 2):** `hq_completed()` fires; max HP 4000 with the HP **fraction of the 1900 pool** kept;
+  `get_command_post_cell()` becomes the **bunker anchor** (top-left of the 4x4; before that it stays the 2x2 post,
+  also during construction); `get_cell_info` of the bunker: `structure: "command_post"`, `stage: 2`, `jobs: 4`,
+  `housing: 8`. `get_state.hq.anchor` is `(-1, -1)` before `upgrade_hq`. The command post can't be demolished in any
+  stage (`demolish` returns false on every footprint cell).
+- **Bunker research slots:** category `research`, 4 slots, filled like tent slots (nearest the command post first, so
+  the bunker comes before tents). The bunker works its own node like a tent (`get_state.research[].tent` = bunker
+  anchor). Researchers in it are hidden at night and die only with the bunker (= game over).
+- **Survivor paths, bunker occupants (review fix):** a survivor heading for or leaving a cell of the command post
+  footprint looks for a walkable cell up to 3 cells away (2 elsewhere), so bunker researchers and sleepers are not
+  `stuck` when only the west/north sides of the 4x4 are open (its centre cell is 3 cells from those edges).
+- **Survivor paths:** the friendly field's door is the first walkable cell around the **whole footprint** (post 2x2,
+  site/bunker 4x4): south side west to east, then east and west (bottom up), north, corners. Idle loitering, the
+  repair crew's waiting spot and new arrivals moved south with the bigger footprint.
+- **Housing:** `survivors_max_housing` = post 4 (bunker 8) + 4 per tent + 8 per barracks. Sleepers fill tents and
+  barracks **in structure order** (4 / 8 each), the rest sleep in the post/bunker. A barracks destroyed at night kills
+  the sleepers inside (like a tent). `get_cell_info` adds `housing: int` for the command post (4 or 8), tents (4) and
+  barracks (8). **New `get_state.housing = {post, tents, barracks}`** (beds per part) for the Base panel breakdown (core: `Game::housing_parts()`).
+- **Barracks:** 3x2, 120, 400 HP, blocks and is attacked like other buildings, a power consumer (attaches to
+  poles like a water pump) drawing 2 kW at night only (lights); it is not a job building. Unpowered barracks still house 8.
+- **Supplies, timing:** touchdown at **10:00** every day (day 1 included). The helicopter enters the map **20 s
+  (x1) before touchdown, ≈ 09:25**; `supply_inbound(eta_seconds)` fires at **09:30** with the game seconds left to
+  touchdown (≈ 17 s, = real seconds at x1), so the helicopter is already on its way when the alert shows. Goods are
+  added **at touchdown**; `supply_delivered(food, ammo, fuel)` reports what was actually added after the caps (0 when
+  a stock is full; nothing is ever cut). Then 20 s on the ground and 20 s outbound (gone ≈ 11:10). Times are game
+  seconds, so x3 speed shortens the real window to 20 s.
+- **Supplies, noise:** `noise_sources` contains **`{kind: "helicopter", amount: 40}`** for exactly the 60 s of the
+  flight (inbound, ground, outbound). The helicopter is also an attractor: walkers within 25 m of it jog.
+- **Supplies, landing:** helipad (bunker) → bunker centre (roof). Else the landing zone: the nearest 3x3 of grass,
+  sand or road with no structure (no forest/trees, water, houses), centre within 20 cells (Euclidean) of the post
+  centre. None: a crate is dropped on the post (the helicopter hovers 8 m up). The choice is made when the flight
+  starts. **`get_state.supply`:** `next: "10:00"` (always), `eta_hours` (in-game hours to the next touchdown; while
+  inbound the time left), `inbound` (true from 09:25 until the helicopter has left, i.e. also on the ground and
+  outbound), `landing` (Vector3 on the terrain: of the flight under way, otherwise where the next one would land now;
+  for the helipad it is the ground under the bunker centre, the roof is ~4 m above).
+  **`phase`** (String): `"idle"`, `"inbound"`, `"landed"`, `"outbound"`: the flight under way (debug show flights
+  included; `"landed"` also for a crate hover). **`delivered_today`** (bool): today's 10:00 delivery has been handed
+  in (true from touchdown until midnight; `debug_supply_now()` does not set it). Core: `Game::supply_phase_name()`,
+  `Game::supply_delivered_today()`.
+- **Supplies, timing on the clock (review fix):** the inbound leg of the 10:00 flight is timed on the game clock
+  (`t = (clock - 09:25) / rate`), so touchdown is the first substep at or after 10:00 also after a big step or float
+  drift of the clock; the ground and outbound legs run on game seconds as before (loud window 60 s, ±1 substep).
+  Core: `SupplyFlight::scheduled` (false for a debug show flight).
+- **`debug_supply_now()`** (debug builds only): adds the goods **at once** (`supply_delivered` right away) and, if no
+  flight is under way, starts a show flight (inbound/ground/outbound with the noise) that brings nothing more. The
+  10:00 delivery still comes. Core: `Game::debug_supply_now()`.
+- **Whole-wall upgrade (`preview_upgrade_loop(cell, tier := -1)` / `upgrade_loop(cell, tier := -1)`):** same
+  dictionary as `preview_upgrade`. `cell` must be a wall, gate or wall-mounted MG cell (else empty, `valid: false`,
+  `reason: ""`). Connectivity is 8-neighbour through walls of **any tier**, gates and wall-mounted MGs; only walls
+  with a lower tier than the target that are not already queued are selected. Order: depth first from `cell`,
+  orthogonal neighbours first, so the cells run along the wall from `cell` (jumps only where it passes gates/MGs or
+  branches). Cap 4096 selected cells. `cost = ceil(0.9 × sum of the per-cell differences)`; each queued cell records
+  its share (floor 90 %, the rounding rest on the first cells), so removing a queued cell refunds its discounted
+  share and all shares add up to the price. Reasons as `preview_upgrade`.
+- **Bodies:** every killed walker (MG kill or any other `Horde::kill`) leaves a body and a decal. Ages run on game
+  seconds (`step(dt)` is already scaled), so they freeze while paused and go 3x faster at x3. Lifetime 30–60 s from a
+  hash per body (not the game RNG, so bodies never change horde spawns or hit rolls); it sinks 0.5 m over its last
+  5 s. Decals: 120 s, alpha fades linearly. Ring buffers of 600 / 400: once full the oldest slot is reused even if
+  still visible. `get_state.bodies` = bodies currently visible. Core: `Game::bodies()`, `Game::decals()` (inactive
+  slots have `active == false`), `Body::sink()`, `Decal::alpha()`, `Game::body_count()` / `decal_count()` (kept counts, O(1)); kills reach the game through
+  `Horde::killed` (drained at the start and end of every substep).
+- **Signals:** `hq_completed()`, `supply_inbound(eta_seconds: float)`, `supply_delivered(food: float, ammo: int,
+  fuel: float)`.
+- **New i18n keys emitted by C++:** `ERR_HQ_ALREADY`, `ERR_HQ_MUST_COVER_POST`; `"helicopter"` as a noise source
+  kind; research ids `hq_bunker`, `barracks`, `self_sufficiency` (`RESEARCH_<ID>` keys built by the UI); structure
+  kind `"barracks"`.
+- **Render (placeholders, `dp_world_render.cpp`, section "step 3c placeholders" at the end):**
+  `make_command_post_visual` (stage 0 post, stage 1 post + slab + walls scaled by progress + crane, stage 2 concrete
+  block with door, sandbags, antenna and an H helipad 4 m up), `make_barracks_visual` (olive hut, windows lit at
+  night), `build_supply_heli`/`update_supply_heli` (box helicopter, spinning main and tail rotor, flies
+  `Game::supply_flight()`: `x, y, alt, yaw`, `alt` above the landing point's ground (+4 m on the helipad); a crate box
+  on the ground while it is there unless on the helipad), `build_bodies`/`update_bodies` (bodies: the walker mesh and
+  shader lying face down along its heading, same clothes/skin data, sinking; decals: flat alpha quads with the soft
+  puff texture). `StructVisual::stage` rebuilds the command post visual on each stage change. DesignPiet replaces
+  these functions; nothing else depends on their insides.
+
+- **Landing zone clearance (lead; fixed after the 3c GPU check):** the airframe is not symmetric: rotor disc
+  r 4.9 m, nose 4 m ahead, tail boom + tail rotor ~9 m behind. The landing zone is the nearest cell within 20 cells
+  of the post with no structure within 3 cells (7×7, `SUPPLY_ZONE_CLEAR`: rotor and nose), open ground within
+  2 cells (5×5), and at least one of eight headings whose tail strip (4 m wide, `SUPPLY_ZONE_TAIL` = 5 cells =
+  10 m) holds no structure, tree or house. The helicopter sets down with its tail toward the most open of those
+  sides (ties: toward the side it flies in from) and pedal-turns onto that heading during the descent
+  (`SupplyFlight::landing_yaw`, `get_state.supply.landing_yaw`). Before, only 7 m all round was kept clear and
+  the tail went through a barracks roof next to the zone. On the roof pad the tail points south-east, away from
+  the antenna mast on the ground at the bunker's north-west corner (5.4 m from the pad centre).
+  The 3c placeholder models are replaced by the real ones (bunker, construction site, barracks, helicopter, bodies,
+  blood decals) in the step 3c section of `dp_world_render.cpp`; barracks windows light only at night when powered.
+
+## Step 3d contract: defence on the walls (squads, CIWS, automatic turrets)
+
+Binding for slice 3d (GDD §5.1, §6, §7.2; unit ideas in the infantry and fortifications docs, PRs #3 and #5). Core
+mechanics first; muzzle smoke, brass and other extra effects come in 3g. Numbers in `src/core/game.h`, tunable.
+
+### Requisitions (Command Points)
+
+- `get_requisitions() -> Array` of `{id, cost, available: bool, reason}`; `requisition(id) -> bool` (pays CP).
+  3d items: `rifle_squad` (4 soldiers, 40 CP) and `sniper_team` (2 soldiers, 60 CP, needs research `sniper_training`).
+  Reasons: `ERR_NO_CP`, `ERR_NOT_RESEARCHED`, `ERR_NO_BEDS` (soldiers need free beds: each soldier takes one bed,
+  barracks first, then tents/HQ; survivors and soldiers share housing).
+- Delivery: a **troop helicopter** (same flight model as the supply heli, same landing rules, loud) is dispatched at
+  once: ETA 20 s at x1. Signals `requisition_inbound(id, eta_s)`, `squad_arrived(squad_id)`. Max 1 troop flight at a
+  time (more orders queue, max 4).
+
+### Squads and soldiers
+
+- A **squad** is the unit the player orders (no single-soldier control). `get_squads() -> Array` of
+  `{id, kind, name ("Rifle Squad 1"), soldiers: [{name, hp, state}], order, order_cells, experience 0..3, kills}`.
+  Soldiers have names (same name list as survivors) but no portraits in 3d.
+- Orders: `order_squad(id, order, from: Vector2i, to: Vector2i) -> bool`:
+  - `"man_wall"`: man the wall cells on the snapped line from→to (same snapping as wall drawing). Only cells with a
+    **walkway** (tier 4, 6, 7) or wall-mounted MG towers count; the squad spreads over them and **patrols** back and
+    forth along the section, pausing to fire. `ERR_NO_WALKWAY` when the line has no such cell.
+  - `"guard"`: hold position around `from` (radius 4 cells) on open ground.
+  - `"return"`: back to barracks (reserve, not fighting, sleeping at night).
+  Default after arrival: `return`.
+- **Line of sight** (fortifications §1.1): a soldier on the ground cannot fire through solid wall cells (tier 4, 6, 7
+  and gates); tiers 1, 2, 3, 5 do not block (5 gives −25 % hit chance). On a walkway or tower: always clear, +15 %
+  range, +10 points hit chance. Grid ray (DDA) over wall cells; cached per target where needed.
+- Weapons (per soldier): rifle range 35 m, 1 shot per 1.4 s, hit 40 %, damage 100 (one hit kills a walker),
+  1 round of ammo per shot, noise 4 per firing soldier (smoothed like MGs). Sniper: range 80 m, 1 shot per 3 s, hit
+  75 %, noise 1, prefers the nearest walker that is attacking a wall. Experience: +5 points hit per level
+  (Green → Regular after 25 kills or 2 nights, Veteran 75 / 4, Elite 150 / 7).
+- **Danger:** walkers attack soldiers only on the ground (5 HP/s each, soldier HP 100); a soldier at 0 HP is **lost**
+  (bitten soldiers are left behind, decided 2026-12-13): `soldier_lost(squad_id, name)`. A soldier standing on a wall
+  cell that is destroyed falls and is lost. A squad with 0 soldiers is removed.
+- Soldiers need no food in 3d beyond counting as housed people (they eat like survivors: rations scale with
+  `survivors + soldiers`).
+
+### Automatic turrets (MG nest upgrade)
+
+- Research `auto_turret` (defence, 40 RP, 4 h, requires `fast_traverse`). Then `upgrade_turret(cell) -> bool`
+  (60 materials) on an MG tower: it becomes **automatic**: no gunner job, needs **1 kW** power (unpowered = does not
+  fire), hit chance −5 points, and on first detecting a target it raises an alert and waits **2 s** before firing
+  (`turret_alert(cell)`; one alert per turret per 30 s). `get_cell_info` adds `automatic: bool`.
+
+### CIWS (rotary cannon)
+
+| kind | size | cost | HP | power | unlock |
+|---|---|---|---|---|---|
+| `ciws` | 1×1 | 250 | 400 | 8 kW | research `ciws` (defence, 90 RP, 6 h, requires `auto_turret` + `wall_t6`) |
+
+- Placement: on a **tier 6 or 7 wall cell** (like a wall-mounted MG, `on_wall`) or on open ground as its own tower.
+  On a wall cell below tier 6: `ERR_WALL_TOO_LOW`.
+- Fully automatic, 360° (tower) / 240° (wall, centred outward), range 60 m, spin-up 1 s, then 50 rounds/s, 30 damage
+  per hit, hit 30 %, targets the densest group (cell with most walkers within range). Overheats after 8 s of
+  continuous fire, 5 s cool-down. Noise 45 while firing (very loud). Huge ammo use. Unpowered: does not fire.
+- Modes `set_turret_mode(cell, mode)` for CIWS and automatic turrets: `"auto"` (default), `"horde_alert"` (only fires
+  when ≥ 15 walkers are within range), `"last_line"` (only when a wall cell within range is below 50 % HP),
+  `"hold"` (never). `get_cell_info` adds `mode`, `heat 0..1`, `spin 0..1`.
+
+### `get_state()` additions
+
+```
+soldiers: int, squads: int, requisition_queue: PackedStringArray, troop_flight: Dictionary (like supply)
+```
+`noise_sources` can contain `"rifles"` and `"ciws"`.
+
+### Research nodes added
+
+`sniper_training` (defence, 25 RP, 3 h, requires `mg_drill`), `auto_turret`, `ciws` (above).
+
+### Rendering (C++)
+
+- Soldiers: the humanoid mesh in olive with helmet and rifle (sniper: longer rifle, boonie hat), walking (patrol) /
+  standing aiming; muzzle flash + thin tracer per shot (batched, reuse the MG tracer system). Soldiers on walkways
+  stand at walkway height (tier 4: 2.3 m, tier 6: 2.45 m, tier 7: ~5 m deck), never inside the wall.
+- Automatic turret: the MG tower gets a small sensor box/camera on the gun and a blinking amber light while alerted;
+  no gunner figure.
+- CIWS: white-grey dome (radar) above a rotating 6-barrel cluster on a mount; barrels spin with `spin`, glow orange
+  with `heat`; dense tracer stream (one batched line per burst segment); tower variant on a short concrete pedestal.
+- Troop helicopter: reuse the supply helicopter model (maybe a different tail number / no pallet; soldiers walk off).
+
+### UI (DesignPiet)
+
+- **Command panel** (hotkey `C`, top-bar CP cell opens it): requisition cards (cost, availability reason, beds),
+  queue/ETA, and the **squad list** (name, soldiers with HP, order, experience chevrons, kills).
+- Squad orders: select a squad in the panel (or click a soldier in the world), then tools "Man wall" (drag along a
+  wall, preview highlights walkway cells, red where no walkway), "Guard here" (click), "Return". Selected squad's
+  section/area drawn in the world.
+- Turret selection panel: "Make automatic" button (locked → research), mode buttons (Auto / Horde alert / Last line /
+  Hold) for automatic turrets and CIWS, heat and spin bars for CIWS.
+- CIWS in the Defence build category (locked until research), wall placement preview shows the arc.
+- Alerts: squad arrived, soldier lost (name), turret alert (click to jump), requisition inbound.
+- Base panel: beds shared by survivors and soldiers.
+- All text EN + NL.
+
+## Contract changes (3d, C++)
+
+Deviations and clarifications from implementing the step 3d contract. UI code can rely on these.
+Numbers live in `src/core/game.h` (step 3d block); requisitions, squads, automatic turrets and the CIWS are in
+`src/core/game_defence.cpp`.
+
+- **Research tree** now has 20 nodes: `sniper_training`, `auto_turret`, `ciws` come right after `barracks`
+  (defence branch). `ciws` has two prerequisites (`requires: ["auto_turret", "wall_t6"]`); `unlocks` of
+  `sniper_training` is `["sniper_team"]` (a requisition id, not a kind), of `ciws` `["ciws"]`. Queueing `ciws` from
+  scratch needs 9 nodes and does not fit the 8-slot queue (all or nothing, as before).
+- **Requisitions:** `get_requisitions()` entries are `{id, cost, soldiers, available, reason, beds}` plus `requires`
+  for `ERR_NOT_RESEARCHED`. Reason order: `ERR_GAME_OVER`, `ERR_NOT_RESEARCHED`, **`ERR_QUEUE_FULL`** (new key),
+  `ERR_NO_BEDS`, `ERR_NO_CP`. `requisition(id) -> bool` pays the CP at order (NaN CP never affords). Ids over 32
+  characters or unknown: `false`. The queue (`get_state.requisition_queue`, ids) holds every order not yet
+  delivered, **including the one in the air** (head), max 4.
+- **Beds:** `free_beds = housing - survivors - soldiers - soldiers ordered but not delivered` (new
+  `get_state.free_beds`); ordered soldiers reserve their beds. Soldiers take **barracks beds first, then tents, then
+  the post/bunker**; survivors fill the beds left in tents and barracks (structure order), the rest the post. Soldiers
+  count everywhere people count: rations (`1.5 × (survivors + soldiers)`), food/water use, `MORALE_HOUSED`, the
+  arrival room check. `survivors_max_housing` is unchanged (total beds).
+- **Troop helicopter:** same flight model as the supply helicopter (`Game::flight_pose`, legs of 20 game s:
+  inbound = the ETA, on the ground, outbound) and the same landing choice (helipad / landing zone / hover over the
+  post). It is dispatched at once when nothing is in the air; the next queued order flies only after the previous
+  helicopter has left (so one order every 60 s). `requisition_inbound(id, eta_s)` fires when **its** flight starts
+  (`eta_s` = 20). The squad is put down at touchdown beside the door: `squad_arrived(squad_id)`. Noise: the troop
+  helicopter adds another 40 to the `"helicopter"` noise source (both helicopters: 80) and is an attractor like the
+  supply one. Both helicopters may use the same landing zone at the same time (no deconfliction yet).
+  **Base side only** (playtest fix): the troop landing must be on the **base side** of the perimeter
+  (`Game::base_side`: reachable from the post door without passing a wall or gate). If the supply heli's zone is
+  not, the nearest base-side zone is used (`find_landing_zone(base_only)`); with none the troop heli hovers over
+  the post door cell and the squad fast-ropes straight down (`troop_flight.crate`, no door offset). The supply heli
+  itself is unchanged (survivors use gates).
+  **`get_state.troop_flight`** = `{inbound: bool, phase: "idle"/"inbound"/"landed"/"outbound", id: requisition id
+  in the air or "", eta_s: game s to touchdown (0 unless inbound), landing: Vector3, landing_yaw}`.
+- **Squads:** `get_squads()` entries `{id, kind: "rifle_squad"/"sniper_team", name ("Rifle Squad 1" / "Sniper Team
+  1", English; `number` is also given so the UI can build its own string), number, soldiers: [{name, hp, state, on_wall,
+  pos: Vector3}], order: "man_wall"/"guard"/"return", order_cells: PackedVector2Array, experience 0..3, kills}`.
+  Soldier `state`: `"moving"`, `"patrol"` (on the wall), `"firing"`, `"guard"` (at the guard spot), `"reserve"` (at
+  home). Squad numbers count per kind and are never reused.
+- **Orders:** `order_squad(id, order, from := (0,0), to := (0,0)) -> bool`. New **`preview_squad_order(id, order,
+  from, to) -> {valid, reason, cells, walkway}`** for the "Man wall" tool (`cells` = the snapped line on the map,
+  stopping at the map edge; `walkway` = the cells that count). Reasons: `ERR_GAME_OVER`, **`ERR_UNKNOWN_SQUAD`**,
+  **`ERR_UNKNOWN_ORDER`**, `ERR_OFF_MAP` (`from` off the map), **`ERR_SQUAD_CUT_OFF`** (no soldier of the squad
+  can get to the base side, e.g. outside a closed ring with no gate), `ERR_NO_WALKWAY`, **`ERR_UNREACHABLE`**
+  (walkway cells on the line, but none climbable from the base side; such cells are left out of `walkway`),
+  **`ERR_NO_GROUND`** (guard: no walkable cell within 4 cells), **`ERR_OUTSIDE_PERIMETER`** (guard: walkable cells,
+  but none on the base side). Walkway cells: walls of tier 4/6/7 and wall-mounted MG towers (a CIWS cell does not
+  count). `return` ignores the cells.
+  - `man_wall`: the walkway cells are split into runs of adjacent cells; soldier k of n gets stretch
+    `[k·m/n, (k+1)·m/n − 1]` (clipped to one run; more soldiers than cells share cells). A soldier walks on the
+    **soldier field** to the foot of its first cell (on the base side: a corner cell is mounted from the diagonal
+    inside cell), climbs straight onto it and then patrols its stretch cell by cell at
+    0.6 × walking pace, pausing 2.5 s at each end and standing still while it has a target. On a wall it **only
+    stands on walkway cells** of its stretch. When the section changes (cells destroyed, demolished, rebuilt, or a
+    wall tier upgrade that adds or takes away a walkway, e.g. 3 → 4 or 4 → 5) the squad re-spreads; with no walkway
+    left it gets `return`. Soldiers on a demolished cell step down (not lost). Re-mounting a manned cell in place
+    keeps them on it while it stays a walkway: an MG tower put on the wall cell, or a wall-mounted MG demolished back
+    to a tier 4/6/7 wall (a CIWS on the cell, a gate or a low wall: they step down).
+  - `guard`: spots spread about 2 cells round `from`, each the nearest walkable base-side cell within 4 cells.
+  - **Soldier routing** (playtest fix): soldiers path on the *soldier field*, a second Dijkstra over the friendly
+    window with **gates impassable** (built lazily once per friendly rebuild while squads/requisitions exist), so
+    with a closed ring no soldier route leaves the inside, not even through an own gate. A soldier that is not on
+    the base side follows the friendly field (through a gate) until it is; a target off the base side (a bed
+    outside the walls, `return`) falls back to the friendly field.
+  - `return`: by day soldiers wait in front (south side) of their bed building, at night they sleep in it (hidden,
+    safe from bites). In reserve and while walking to a post soldiers do not fire.
+- **Line of sight / fire:** ground soldiers trace a grid DDA between their cell and the target's (end cells never
+  block) over solid cells: walls of tier 4/6/7, **all gates (open or closed)** and wall mounts on a solid tier; a tier 5
+  cell on the way costs 25 % (`× 0.75`). On a walkway / MG deck: no LOS check, range × 1.15, +10 points. Hit chance
+  = base + 5 points per experience level (+10 on the wall), then × 0.75 through tier 5. Every shot uses 1 round
+  and draws a tracer. Targets are searched every 0.5–0.65 s per soldier (staggered), also while it has none (an empty
+  search is not repeated every substep, so a walker coming into range is picked up within 0.65 s); a target that
+  dies, leaves the range or goes behind a solid wall is replaced in the next substep. The search uses the horde
+  spatial hash when it is valid and its query is cheaper than a scan of all slots, otherwise a linear scan (same
+  answer either way); snipers prefer walkers that are attacking (a structure or a soldier), then the nearest. From
+  the ground candidates are tried best first, so only the walkers ahead of the first one in sight cost a ray; the
+  ray runs over a per-cell line-of-sight grid rebuilt when `structures_version` or `walls_tier_version` moves.
+  Hit chance is clamped to 0..1. Moving soldiers do not fire.
+  `noise_sources` contains **`"rifles"`** (4 per firing rifleman, 1 per sniper, × the decaying firing activity).
+  Kills count for `zombies_killed`, points (0.2) and the squad.
+- **Experience:** levels from `kills` or `nights` (dawns lived through) with the contract thresholds; a promotion
+  emits **new signal `squad_promoted(squad_id, experience)`** (after the kill or at dawn).
+- **Danger:** walkers within 1.1 m of a soldier on the ground (not on a wall, not in bed) bite it (5 HP/s each), set
+  `attacking` and stand still while biting. `soldier_lost(squad_id, name)` at 0 HP; also when the wall cell under
+  a soldier is **destroyed** (falls), and when the bed building is destroyed while soldiers sleep in it (night).
+  A squad with nobody left is removed. Lost soldiers do not change morale in 3d.
+- **Automatic turret:** **`can_upgrade_turret(cell) -> {valid, cost: 60, reason, requires?}`** and
+  `upgrade_turret(cell) -> bool`. Reasons: `ERR_GAME_OVER`, `ERR_OFF_MAP`, **`ERR_NOT_TURRET`**,
+  **`ERR_ALREADY_AUTOMATIC`**, `ERR_NOT_RESEARCHED` (`requires: "auto_turret"`), `ERR_NO_MATERIALS`. The gunner slot
+  goes (`jobs` 0; the gunner is reassigned, not hurt). It draws 1 kW always (plus the 2 kW searchlight at night;
+  nothing in `hold`), fires only while powered, hit chance −5 points. States: idle → target seen: `turret_alert(cell)`
+  (at most once per turret per 30 s) and it tracks without firing for 2 s → engaged → 5 s without a target → idle
+  (the next target means another 2 s delay, with an alert only if 30 s have passed). Its searchlight lights (and
+  attracts) at night when powered, like a manned tower. `get_cell_info` of an MG tower adds `automatic`, and for an
+  automatic one `mode` and `alerted` (in the 2 s delay).
+- **CIWS:** kind `"ciws"`, 1×1, 250, 400 HP, blocks and is attacked like an MG tower (flow cost from its HP band).
+  On a tier 6/7 wall cell it absorbs the wall like a wall-mounted MG (`on_wall`, `tier`, `max_hp` = 400 + the wall's,
+  losing it is a breach, demolishing it leaves a full wall of that tier); a lower wall gives **`ERR_WALL_TOO_LOW`**
+  (new key); other occupied cells `ERR_OCCUPIED`. Arc: tower 360°, wall 240° centred on the direction **from the
+  command post centre to the cell** (rotation ignored). `get_mg_arc(cell)` also answers for a CIWS; **new
+  `get_ciws_arc_preview(cell) -> {origin, yaw_center, half_arc, range}`** for the placement ghost.
+  Power: 8 kW constantly (radar) except in `hold` (0); unpowered it does not fire and spins down. Targeting every
+  0.5 s (also when the last search found nothing; a target that dies or leaves the arc is replaced in the next
+  substep): the grid cell with the most walkers in range and arc (ties: the nearest), target = the nearest walker in
+  it; when the target dies mid-burst it switches to the nearest walker within 3 m of it (also without a valid hash),
+  else it picks a new group in the next substep. Spin rises 1/s while it has a
+  target (falls 0.5/s otherwise); it fires only at spin 1 and within 4° (slews 180°/s). Heat +1/8 per second of
+  fire, at 1 it overheats and does not fire for 5 s (heat back to 0); not firing it cools 1/5 per second. 1 round
+  per shot, tracer every 5th round. `noise_sources` contains **`"ciws"`** (45 × firing activity). `get_cell_info`:
+  `automatic: true`, `mode`, `heat`, `spin`, `overheated`.
+- **Modes:** `set_turret_mode(cell, mode) -> bool` only for a CIWS or an automatic MG (false otherwise, for unknown
+  modes and strings over 16 characters). `horde_alert` counts walkers within the turret's range (MG 40 m, CIWS 60 m)
+  and `last_line` looks for a wall/gate/wall-mount within range below 50 % HP; both are re-checked every 0.5 s.
+- **Signals:** `requisition_inbound(id, eta_s)`, `squad_arrived(squad_id)`, `soldier_lost(squad_id, name)`,
+  `turret_alert(cell)`, `squad_promoted(squad_id, experience)`.
+- **Dev helpers (debug builds only):** `debug_add_cp(amount)` (NaN/negative ignored, total capped at 1 000 000).
+  Core only (tests/bench): `Game::debug_spawn_squad(kind, x, y)`, `Game::squad_mut(id)`.
+- **Hostile input:** squad ids of any int value, order/mode strings capped at 16 characters, requisition ids at 32,
+  cells of any int value (lines stop at the map edge), NaN/inf in `line_of_sight` (no sight) are all safe.
+- **New i18n keys emitted by C++:** `ERR_QUEUE_FULL`, `ERR_NO_BEDS`, `ERR_NO_CP`, `ERR_NO_WALKWAY`, `ERR_NO_GROUND`,
+  `ERR_UNKNOWN_SQUAD`, `ERR_UNKNOWN_ORDER`, `ERR_NOT_TURRET`, `ERR_ALREADY_AUTOMATIC`, `ERR_WALL_TOO_LOW`; noise
+  kinds `"rifles"`, `"ciws"`; research ids `sniper_training`, `auto_turret`, `ciws`; structure kind `"ciws"`; turret
+  modes `auto`, `horde_alert`, `last_line`, `hold`.
+- **Render (`dp_world_render.cpp`, section "step 3d models" at the end; DesignPiet):** soldiers are two MultiMeshes
+  (rifleman: helmet, plate carrier, backpack, carbine; sniper: boonie hat, long scoped rifle) with `SOLDIER_SHADER`:
+  legs swing with the walk phase, arms + rifle are one rigid piece turned about the shoulder line (carried low on
+  patrol, shouldered and pitched at the target while firing), facing `heading`. On a walkway they stand on the boards
+  inside the wall line (deck 2.3 / 2.47 / 4.42 m for tier 4 / 6 / 7, inset along the wall's inward normal), on an MG
+  deck beside the gun; while climbing they rise onto the deck with progress. Muzzle flashes: a third MultiMesh.
+  `snap_new_tracers()` moves each new rifle tracer's origin (core: the soldier's position) onto the drawn muzzle and
+  each CIWS tracer's onto the barrel tip (1.6 m ahead of the elevation pivot) and adds two trailing rounds per CIWS
+  tracer (stream); rifle tracers are thinner. CIWS: fixed support (concrete pedestal / steel stand straddling the
+  T-wall / base plate on the tier 7 wall), white base drum, mount (yaw, clamped to the arc), elevation node (pitched at
+  the target) with housing, ammo drum, radar dome and the 6-barrel cluster (spins with `spin`, glows red-orange with
+  `heat`), flash + light at the tip. A wall CIWS keeps drawing its wall (like a wall MG). Automatic MG: sensor head
+  (camera housing, lens, antenna) with an amber beacon that blinks with an amber light while `alerted`; searchlight
+  dark in `hold`. Troop helicopter: supply airframe, beacon, rotor disc and dust rings, no pallet.
+- **Bench (`core_bench`, 60 s):** 6 rifle squads manning a tier 7 ring + 4 powered wall CIWS vs 3,000 walkers topped
+  up every step: mean 0.56 ms, p95 0.73 ms per 1/30 s step (the plain 2,000 / 5,000 walker sieges: 0.25 / 0.68 ms).
+  After the DevPiet review (`core_bench 60 defence` runs only these): the same scenario 0.58 / 0.75 ms (unchanged;
+  soldiers on the wall always have targets), and the big one, **8 squads (6 on the wall + 2 guarding on the ground
+  inside the ring, line of sight through tier 7) + 6 CIWS vs 5,000 walkers: 1.80 → 1.18 ms mean, p95 2.3 → 1.75 ms**
+  (plain 5,000 siege on the same machine: 1.03 ms). The gain is the idle-search throttle (ground guards behind a wall
+  and CIWS with nothing in arc searched every substep), best-first line-of-sight candidates and the LOS grid.
+- **Hold = quiet and dark (lead):** an automatic MG tower in `hold` draws no power, its searchlight is off and it
+  is no light attractor. CIWS hit rolls use the defence RNG stream, so CIWS fire does not shift horde spawns.
+
+## Step 3e contract: detection (fog of war, motion sensors, drones, radar, minefields, aerostat)
+
+Binding for slice 3e (GDD §5.1 "Cheap perimeters with sensors", "Minefields", "Recon aerostat"; §7.1 recon). Core
+mechanics first: blast debris, smoke and fancy effects come in 3g. Numbers in `src/core/game.h`, tunable.
+
+### Fog of war (what the commander knows)
+
+Detection only matters if the player cannot see everything, so 3e adds fog of war **for the dead only** (terrain,
+houses, trees and own structures stay visible; no darkened terrain).
+
+- A **visibility grid** at 4 m (128×128 for a 256-cell map), rebuilt every 0.25 s: each detection source stamps a
+  disc. A walker is **seen** when its grid cell is lit. `Game::walker_seen(i)` / a packed byte array for the renderer.
+  Rendering and picking only show seen walkers. Shooting is unchanged (MGs/soldiers/CIWS fire at what is in their own
+  range, which is always inside their own vision).
+- Sources and radii (day / night):
+  - every own structure: 20 m / 12 m; MG tower, CIWS, auto turret: 45 m / 30 m (45 m when its searchlight is lit);
+  - soldier: 30 m / 18 m (on a walkway or tower +15 %); survivor at work outside: 10 m / 6 m;
+  - motion sensor 18 m (day and night), drone 35 m (IR, day and night), aerostat 90 m / 60 m (thermal).
+- **Contacts** (blips, not models): radar sweeps and stale sightings give contacts.
+  `get_contacts() -> Array` of `{id, x, y, count_est, source ("radar"|"sensor"|"mine"|"drone"|"last_seen"), age_s}`.
+  A group = walkers clustered within 12 m (cheap clustering on the coarse grid). `count_est` is rounded (≈5/10/25/50/
+  100+). Contacts older than 30 s (60 s for radar) are dropped. A group that leaves vision leaves a `last_seen`
+  contact.
+- Debug / settings: `set_fog_of_war(bool)` (default on; the New-game screen gets a "Fog of war" toggle next to the
+  other settings). Fog off = every walker is seen and contacts are still produced.
+
+### Research branch "intel" (new)
+
+| id | RP | hours | requires | unlocks |
+|---|---|---|---|---|
+| `motion_sensors` | 20 | 2 | — | `motion_sensor` |
+| `minefields` | 30 | 3 | — | minefield tool |
+| `drones` | 35 | 3 | `motion_sensors` | `drone_station` |
+| `radar` | 50 | 4 | `motion_sensors` | `radar_tower` |
+| `radar_range` | 40 | 3 | `radar` | radar range +50 % |
+| `aerostat` | 60 | 5 | `radar` | requisition `aerostat` |
+
+### Motion sensor
+
+| kind | size | cost | HP | power |
+|---|---|---|---|---|
+| `motion_sensor` | 1×1 | 15 | 40 | 0.2 kW |
+
+- On open ground or **mounted on a wall cell of any tier** (`on_wall`, like a wall-mounted MG; does not change the
+  wall's line-of-sight rules). Unpowered = off.
+- Lights its 18 m disc in the visibility grid. When ≥ 1 walker is inside and the sensor was quiet: `sensor_alert(cell,
+  count)` (cooldown 30 s per sensor) and a `"sensor"` contact. Survivors and soldiers do not trigger it.
+- Noise 0. `get_cell_info` adds `sensor_active: bool, sensor_count: int`.
+
+### Drone station and drones
+
+| kind | size | cost | HP | power |
+|---|---|---|---|---|
+| `drone_station` | 2×2 | 80 | 150 | 2 kW (charging) |
+
+- Each station holds **one drone** (quadcopter). States: `docked`, `charging`, `outbound`, `on_station`, `returning`.
+  Flight speed 18 m/s at 35 m height; endurance 240 s of flight, then it returns; recharge 60 s (unpowered station =
+  no recharge).
+- **Auto-investigate** (default on per station, `set_drone_auto(cell, bool)`): an idle drone flies to the nearest
+  unhandled sensor alert or mine blast (or radar contact when `auto_radar` is on — off by default), hovers 20 s over it,
+  lights its 35 m disc, then sends `drone_report(station_cell, x, y, count)` and returns (or takes the next alert).
+- Manual: `drone_investigate(station_cell, x, y) -> bool` (any point on the map within endurance range; reasons
+  `ERR_NO_DRONE`, `ERR_OUT_OF_RANGE`, `ERR_NOT_CHARGED` below 30 %). `drone_recall(station_cell)`.
+- Noise 2 while flying (walkers within 15 m look up and drift toward it slowly; they cannot reach it).
+- `get_drones() -> Array` of `{station: Vector2i, state, x, y, z, yaw, battery 0..1, target: Vector2, auto: bool}`.
+
+### Radar tower
+
+| kind | size | cost | HP | power |
+|---|---|---|---|---|
+| `radar_tower` | 2×2 | 120 | 200 | 4 kW |
+
+- Rotating dish, one sweep per 4 s. Each sweep turns walker groups within **150 m** (225 m with `radar_range`) into
+  `"radar"` contacts (position + `count_est`, no models). It does **not** light the visibility grid (radar does not
+  reveal individuals); the drone or aerostat does. Unpowered = off. Noise 0.
+- Max 2 radar towers in 3e. `get_cell_info` adds `radar_range_m`, `dish_angle`.
+
+### Minefields
+
+- Tool `place_mines(from: Vector2i, to: Vector2i) -> int` (rectangle, max 12×12 cells, returns mines laid). Only on
+  open, buildable ground (no structures, roads later, water); cost **4 materials per mine cell**; refused within 6 m of
+  a walker (`ERR_DEAD_NEARBY`). `can_place_mines(from, to) -> {ok, count, cost, reason}` for the preview.
+- A walker entering an armed mine cell sets it off: walkers within 3 m are killed, 3–6 m take 60 damage; own
+  structures within 3 m take 80 damage; soldiers/survivors in 6 m are lost/injured (they avoid mine cells, see below).
+  Blast noise 35 (one burst), `mine_blast(cell, kills)` (alerts merge within 10 s / 15 m), `"mine"` contact, and the
+  cell lights in the visibility grid for 3 s.
+- The cell becomes **spent** (crater decal). `rearm_mines(from, to) -> int` re-lays spent cells in the rectangle for
+  the same price (same rules). `clear_mines(from, to)` removes armed/spent cells (refund 50 % for armed).
+- Survivors and soldiers route around mine cells (impassable in the friendly and soldier fields). The dead do not
+  know about them (unchanged horde flow field).
+- `get_cell_info` on a mine cell: `{kind: "mine", armed: bool}`. `get_mines() -> PackedInt32Array` of cell indices
+  with a state byte (for the renderer), or a version counter + packed arrays.
+
+### Recon aerostat
+
+- Requisition `aerostat` (120 CP, needs research `aerostat`, max 1). Delivered by the troop helicopter queue (same
+  flight rules); it inflates at the landing point over 10 s, then rises to 120 m.
+- `move_aerostat(x, y) -> bool`: drifts at 3 m/s to the point and holds. Lights a 90 m / 60 m disc. Noise 0. Cannot be
+  attacked by the dead.
+- `get_state().aerostat`: `{present, state ("inflating"|"moving"|"holding"), x, y, z, yaw, target}`.
+
+### Roaming horde (something to find by day)
+
+- From day 2, once per day at a random time between 09:00 and 15:00, a **roaming horde** of 30 + 15 × day walkers
+  (max 200) spawns at the map edge and wanders along a slow random route (0.5 m/s, waypoints across the map). It is
+  pulled toward loud noise like any walker (noise rules unchanged) and joins the night siege if it is within 160 m of
+  the base at dusk. `roaming_horde_spawned()` (no position: the player has to find it).
+
+### `get_state()` additions
+
+```
+fog_of_war: bool, seen_walkers: int, contacts: int, drones: int, aerostat: Dictionary,
+mines_armed: int, mines_spent: int, radar_towers: int
+```
+`noise_sources` can contain `"drones"` and `"mines"`.
+
+### New signals
+
+`sensor_alert(cell, count)`, `mine_blast(cell, kills)`, `drone_report(station_cell, x, y, count)`,
+`roaming_horde_spawned()`, plus `squad_arrived`-style `aerostat_arrived()`.
+
+### Rendering (C++)
+
+- Walkers: draw only seen walkers (pack seen ones into the MultiMesh; no per-instance alpha). Bodies of unseen kills
+  still appear (they are in vision by definition: something saw the kill or a mine went off).
+- Contacts: pulsing amber ground rings (radius from `count_est`) with the source icon; `last_seen` contacts as a
+  dashed grey ring that fades. Batched (one MultiMesh).
+- Motion sensor: short post with a small sensor head and an LED (green idle, blinking red when triggered); wall
+  version clamps on the wall top / walkway rail.
+- Drone station: concrete pad with a charging cabinet and landing marks; drone: small quadcopter (4 spinning rotor
+  discs, blinking IR light), shadow on the ground, dashed flight line to its target when selected.
+- Radar tower: steel lattice tower (~12 m) with a rotating dish (`dish_angle`); faint sweep wedge on the ground near
+  the base only (no full-map overlay).
+- Mines: armed cells show small disturbed-soil dots (subtle, visible when the minefield tool is active or zoomed in);
+  spent cells a dark crater decal. Blast: brief flash + dust puff (pooled), full fire/explosion art in 3g.
+- Aerostat: large white-grey blimp (~25 m long, 4 fins, small sensor gondola), slow yaw toward its heading, ground
+  shadow, gentle bob; inflating = scaled up from the landing point.
+
+### UI (DesignPiet)
+
+- Research panel: new **Intel** branch column with the six nodes (EN + NL).
+- Build bar: new **Intel** category: Motion sensor (ground or on wall, shows its 18 m disc), Drone station, Radar
+  tower (shows range ring), **Minefield** tool (drag a rectangle, preview cells green/red, cost, count; modifier or
+  sub-tool for Re-arm and Clear).
+- Selection panels: drone station (drone state, battery bar, Auto-investigate toggle, "Send drone" click tool,
+  Recall), radar tower (range, contacts in range), sensor (active/count).
+- Command panel: aerostat requisition card; when present an "Aerostat" row with "Move" click tool.
+- Alerts: sensor alert ("Motion at the north fence", click to jump), mine blast (kills), drone report ("Drone: ~25 dead
+  at …"), roaming horde spotted (first time a roaming horde becomes a contact), aerostat arrived.
+- Contacts list (small collapsible list under the alerts or in the command panel): count, source, age; click jumps.
+- New-game settings: "Fog of war" toggle (default on).
+- All text EN + NL.
+
+## Contract changes (3e, C++)
+
+Deviations and clarifications from implementing the step 3e contract. UI code can rely on these.
+Numbers live in `src/core/game.h` (step 3e block); everything else is in `src/core/game_detect.cpp`
+(fog, contacts, sensors, drones, radar, mines, aerostat, roaming horde). Detection uses its own RNG stream
+(`detect_rng_`), so roaming hordes and drone choices do not shift the other streams.
+
+- **Coordinates:** `x, y` in contacts, drones and the aerostat are core metres (world X and Z); every such
+  dictionary also carries **`pos: Vector3`** (world position, ground height added; drones and the aerostat include
+  their altitude). `drone_investigate` / `can_drone_investigate` / `move_aerostat` take metres too.
+- **Fog of war:** `set_fog_of_war(bool)` **persists across `new_game`** (it is a setting, not game state).
+  Survivors stamp vision only while **outside** (working a field, pump, walking); inside a building they do not.
+  Searchlight rule: at night an MG tower keeps the 45 m radius while its light is lit (powered and crewed, or
+  automatic and not on hold); otherwise MG towers and the CIWS use 30 m. Mine blasts light 6 m for 3 s. `get_visibility() -> PackedByteArray` (one
+  byte per 4 m cell, row-major, 0/1) and `get_visibility_size() -> Vector2i` (128×128) for overlays; the version
+  bumps on every rebuild. The walker MultiMesh draws only seen walkers. `get_state.seen_walkers` counts them.
+- **Contacts:** grouping = walkers binned on a 12 m grid; repeatedly take the densest bin plus its 8 neighbours (a
+  group is at most 36 m across), centroid + count. A new contact of the same source within 15 m refreshes the old one
+  (same `id`, age 0). Max 64 contacts (oldest dropped). Groups in vision are re-clustered every 1 s; a seen group
+  that leaves vision becomes `last_seen` at its last centroid, but only while unseen walkers are still within 30 m
+  of it (a group wiped out in plain view leaves no contact); `count_est` is the smaller of the two counts. Extra key **`roaming: bool`** (the group holds walkers
+  of a roaming horde). Sensor contacts sit at the centroid of the walkers in the disc (not the sensor).
+- **Contacts, playtest fixes (GPU playtest after PR #12):**
+  - **`in_sight: bool`** on every contact (`get_contacts()` and `dp::Contact::in_sight` for the renderer): at least
+    half the walkers of a group near the contact (within max(15 m, ring radius)) are lit in the visibility grid.
+    Re-checked every 1 s contact scan and on every refresh; always `false` for `last_seen`. With fog off every
+    live contact is in sight. The renderer draws no ring for in-sight contacts (the walkers show).
+  - **`radius_m: float`** on every contact: the ring radius, `dp::contact_radius(count_est)` =
+    clamp(4 + sqrt(count_est) * 1.6, 5, 22) m, the formula of `contacts_list.gd _ring_radius`.
+  - **Ring merge:** after clustering, groups whose rings overlap (centres closer than r1 + r2) are merged greedily,
+    largest first, counts summed and re-rounded, centroid weighted by count. A merge is refused when any member
+    group's centre would end up more than 22 m (`CONTACT_RING_MAX`) from the merged centroid, so a siege ring
+    does not chain into one blob at the base centre. Radar reports, `last_seen` tracking and `in_sight` use the
+    merged groups. A new report of the same source within 15 m **or whose ring overlaps** an existing contact
+    refreshes the nearest one (same `id`, new position and count) instead of adding a second ring. The 64 cap
+    stays. Bench `detect`: 7 contacts at the end instead of 16, step mean unchanged (~0.91 ms).
+  - **Stale contacts:** a radar contact goes when the dish passes its bearing and no walker group (last 1 s scan)
+    has its centroid within 30 m of it, i.e. at most one scan + one rotation (~5 s) after the group is wiped
+    out, not after 60 s. Any other live contact (radar, sensor, mine, drone; at least 2 s old) goes at the next
+    1 s scan when its centre is lit or inside a powered motion sensor's 18 m disc and no group is within 30 m.
+    `last_seen` keeps its own rules (it marks where a group slipped into the fog, so a lit empty centre is normal).
+- **Intel branch:** the research tree has **26 nodes**; the six intel nodes follow `large_storage` in the order of
+  the contract table. `minefields` unlocks `["minefield"]` (a tool id, not a kind), `aerostat` unlocks `["aerostat"]`
+  (a requisition id), `radar_range` unlocks nothing.
+- **Motion sensor:** on a wall it is a wall mount like the MG tower (`on_wall`, wall tier keys, wall HP added);
+  the walkway and the wall's line-of-sight rules are unchanged (it is a walkway cell when the wall is). Ground
+  sensors do not block movement. Extra cell-info keys: `range_m` (18) and `alerted` (true for 3 s after an alert).
+  The count in `sensor_alert` is the exact number in the disc; the contact uses the rounded estimate.
+- **Drone station:** draws 2 kW only while its drone charges (docked below 100 %). `get_drones()` entries are
+  `{station, state, x, y, z, pos, yaw, battery, target: Vector2 (metres), auto, auto_radar, powered}`.
+  New **`set_drone_auto_radar(cell, bool)`** (default off). New **`can_drone_investigate(station_cell, x, y) ->
+  {ok, reason}`** (same checks, no state change) for the click tool. Reasons: `ERR_GAME_OVER`, `ERR_NO_DRONE`
+  (no station at the cell), `ERR_OUT_OF_RANGE` (off the map, or the round trip does not fit the battery left: climb to
+  35 m at 8 m/s, both legs, the descent onto the pad and a 3 s reserve; an accepted order always reaches its target), `ERR_NOT_CHARGED` (docked / charging below 30 %). An airborne drone can be re-tasked.
+  The drone heads home on its own when the battery left only covers the way back. On arrival at the target the
+  report goes out after the 20 s hover (`count` = rounded walkers in its 35 m disc, like `count_est`; 0 = nothing)
+  and adds a `"drone"` contact; when the battery cuts the hover short it reports before heading home.
+  Auto-investigate never sends two drones to the same spot: an alert within 15 m of a spot a drone is flying to or
+  hovering over, or reported on in the last 30 s, is dropped. Alerts (sensor, blast, radar with `auto_radar`) wait
+  90 s for a drone and alerts within 15 m merge. Auto-investigate trips also budget the 20 s hover. Lure: walkers within 15 m of a flying drone
+  drift toward its ground point at 0.3 m/s. Drone station cell info: `drone_state, battery, auto, auto_radar`.
+- **Drone recall (playtest fix):** `drone_recall` marks the drone **`recalled`** (new `get_drones()` key, bool):
+  it flies home, lands and stays on the pad until it is **fully charged and an alert raised after the recall**
+  arrives; alerts queued before the recall are skipped by this drone (other drones still take them). A new
+  alert = a new sensor / mine / radar alert entry, or a fresh sensor or mine event merging into a queued one; a
+  radar re-sweep of the same group is not new. Taking an alert, a manual `drone_investigate` or switching
+  `set_drone_auto` from off to on clears the flag. Chosen over "hold auto for 60 s" because it follows the
+  player's intent (stop chasing these) without a timer that relaunches the drone at a stale alert. A recall of
+  a drone that is not flying still answers `false` and changes nothing.
+- **Radar:** a third tower answers `ERR_LIMIT_REACHED` (new key). Cell info adds `contacts_in_range` (radar contacts
+  within its range). The sweep is a 4 s rotation; a group is reported when the dish passes its bearing
+  (groups from the last 1 s contact scan), so blips appear around the dish, not all at once.
+- **Minefields:**
+  - `place_mines` lays the **valid cells only** (partial rectangle) and returns the count; `can_place_mines` counts the
+    same cells. Valid = buildable ground without structure (roads allowed; water and bridges not). Off-map parts
+    are clipped; a rectangle wholly off the map: `ERR_OFF_MAP`; over 12 cells a side: **`ERR_TOO_LARGE`** (new key);
+    no valid cell: `ERR_NOT_BUILDABLE`; `ERR_DEAD_NEARBY` for any walker within 6 m of the rectangle; then
+    `ERR_NO_MATERIALS`. A preview with `ERR_NOT_RESEARCHED` carries `requires: "minefields"`.
+  - Mine cells (armed or spent) are **not buildable** (`can_place` → `ERR_NOT_BUILDABLE`); clear them first.
+  - `can_rearm_mines(from, to)` (new) is the rearm preview; `ERR_NO_SPENT_MINES` (new key) when there is nothing to
+    re-arm. `clear_mines(from, to) -> int` returns cells cleared and refunds 2 materials per armed mine.
+  - One `mine_blast` signal per blast (chain reactions are separate blasts); the UI merges alerts within 10 s / 15 m.
+    Soldiers within 6 m take damage (lost when HP runs out: `soldier_lost`); soldiers within 3 m are lost; survivors
+    outside within 3 m die (`survivor_died(name, "DEATH_MINE")`, new key); survivors have no HP, so 3–6 m does
+    nothing to them. People inside buildings or on a wall are safe. Spent cells reopen to survivors and soldiers
+    when the friendly route is next rebuilt (it is rebuilt on place / rearm / clear, not on every blast).
+  - `get_mines() -> PackedInt32Array`: one int per mine cell, `cell_index * 4 + state` (1 armed, 2 spent;
+    `cell_index = y * map_width + x`); `get_mines_version() -> int` bumps on every change (redraw only then).
+  - Noise source `"mines"` (35, decays over 3 s); blasts are attractors for 5 s. With more than 6 attractors the
+    horde uses a 4 m coverage grid for the jog test (same answers as the plain loop, far cheaper when a
+    minefield under siege goes off several times a second).
+- **Aerostat:** `get_requisitions()` gains `aerostat` (`soldiers: 0, beds: 0`), reason **`ERR_LIMIT_REACHED`** when
+  one is present or queued; it never needs beds. It rides the troop-helicopter queue; at touchdown
+  `aerostat_arrived()` fires (no `squad_arrived`) and inflation starts. `get_state.aerostat` adds `inflate` (0..1),
+  `pos`, and `vision_m` (90 day / 60 night); the vision radius grows with altitude while it climbs. `state` is ""
+  when not present. It turns at 10°/s toward its heading.
+- **Roaming horde:** spawned from the detection RNG at a map edge; walkers carry `horde.roam` (group slot + 1).
+  They follow 5 random waypoints at 0.5 m/s (8 m spread), pick a new route when done, and turn into ordinary
+  walkers when a noise attractor pulls them or when they are within 160 m of the base at dusk; groups farther away
+  keep wandering through the night. Up to 8 groups at once. `get_state.roaming_walkers` counts them.
+- **`get_state()` extra keys** (beyond the contract list): `drones_flying: int`, `roaming_walkers: int`.
+  Noise sources `"drones"` (2 per flying drone) and `"mines"`.
+- **Signals** as in the contract; `drone_report(station_cell, x, y, count)` with `x, y` in metres.
+- **New i18n keys** (EN + NL): `ERR_LIMIT_REACHED`, `ERR_TOO_LARGE`, `ERR_DEAD_NEARBY`, `ERR_NO_SPENT_MINES`,
+  `ERR_NO_DRONE`, `ERR_OUT_OF_RANGE`, `ERR_NOT_CHARGED`, `DEATH_MINE`, `NOISE_SRC_DRONES`, `NOISE_SRC_MINES`.
+  Research / structure / alert texts for the UI are DesignPiet's.
+- **Dev helpers** (not for the UI): `debug_spawn_roaming(count) -> int`, `debug_spawn_aerostat(pos: Vector3)`.
+- **Rendering (placeholders):** sensor post with LED, drone pad + quadcopter with spinning rotors and ground
+  shadow, lattice radar with a rotating dish, mine dots / crater decals (rebuilt on `get_mines_version`), amber
+  contact rings (grey for `last_seen`, pulse and fade), additive blast flash, aerostat envelope with fins and gondola
+  plus ground shadow. Not yet: source icons on rings, dashed `last_seen` rings, the drone flight line, blast dust.
+- **Cost:** bench `core_bench 30 detect` (fog, 6 sensors (4 on walls), 2 drone stations, 2 radars, 320 mines,
+  aerostat, 5000 walkers): step mean ~0.91 ms (was 0.97), p95 ~1.13 ms; `rebuild_visibility` 0.018 ms with 121
+  structures; all of `update_detect` ~0.02 ms a step. Step instructions -27 % (callgrind) from the attractor grid.
+  The max (~4 ms) is the pre-existing full horde flow-field rebuild (3.3 ms, 256x256) when wall HP bands change,
+  also seen in the plain 5000-walker scenario (0.79 ms mean, max ~4-5 ms); not detection.
+- `get_cell_info` also returns `bridge: bool` (DesignPiet, 3e): the minefield preview skips bridge cells, matching
+  `place_mines`.
+
+## Step 3f contract: vehicles outside the fort and roads
+
+Binding for slice 3f (GDD §5.1 "Tanks and heavy vehicles work outside the fort", "Light tactical vehicle", "Roads and
+paths"; §7, §7.5; ground-vehicle ideas in PR #6 `docs/units/vehicles.md`, core set only). Core mechanics first: exhaust
+smoke, tracks in the mud, wrecks burning and muzzle blast art come in 3g. Numbers in `src/core/game.h`, tunable.
+
+### Roads and paths (player-laid)
+
+- `place_road(from: Vector2i, to: Vector2i, kind) -> int` along the snapped line (same snapping as walls); returns
+  cells laid. `can_place_road(from, to, kind) -> {ok, count, cost, reason}` for the preview. `remove_road(from, to)`.
+  - `"path"` (gravel): 1 material per cell, vehicle speed ×1.3, no research.
+  - `"road"` (asphalt): 3 materials per cell, vehicle speed ×1.7, research `paved_roads`. Upgrading a path cell to a
+    road costs the difference.
+- Only on grass/sand/forest (forest is cleared, like building); not on water (bridges are terrain), not on structures.
+  Existing map roads count as `"road"`. A **gate cell counts as road** for vehicles. Survivors and soldiers may walk
+  roads (no speed change for people in 3f). The dead ignore roads. Structures cannot be placed on road cells
+  (`ERR_ROAD`), except gates and walls drawn across a road (the road cell under them is kept).
+- `get_cell_info` adds `road: "" | "path" | "road"`. Renderer reads a road-kind byte grid + version counter.
+
+### Vehicle buildings
+
+| kind | size | cost | HP | power | bays | unlock |
+|---|---|---|---|---|---|---|
+| `garage` | 3×4 | 120 | 300 | 1 kW | 2 × M (fits light/medium) | research `motor_pool` |
+| `heavy_hangar` | 4×5 | 260 | 600 | 2 kW | 2 × L (fits all incl. tank) | research `heavy_armour` |
+
+- A vehicle **parks in a free bay** of a fitting building when its order is `return` (or after delivery). In a bay it
+  is repaired (2 % condition per in-game minute, 1 material per 5 %) and does not idle-burn fuel. No free bay: it
+  parks on the apron in front and loses condition slowly (−1 % per in-game hour).
+- Buildings must touch a road/path cell or a gate path (vehicles need a way out): `ERR_NO_ROAD_ACCESS` otherwise
+  (checked loosely: any road/path/gate cell within 2 cells of the door side).
+
+### Vehicles (requisitioned from High Command)
+
+| id | name (generic) | class | CP | crew (beds) | HP | armour | speed off-road / road (m/s) | weapon | noise moving / idle | fuel moving / h | unlock |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| `patrol_4x4` | Light tactical vehicle | light | 90 | 2 | 400 | 0.2 | 7 / 13 | .50 cal HMG (range 70 m, 1 shot / 0.12 s, hit 35 %, dmg 120) | 25 / 8 | 2 | research `motor_pool` |
+| `mrap` | MRAP with weapon station | medium | 160 | 3 | 900 | 0.5 | 5 / 11 | remote .50 cal (as above, hit 45 %) | 30 / 10 | 4 | `motor_pool` |
+| `apc` | Wheeled APC (8×8) | medium | 220 | 3 (+ carries 1 squad) | 1300 | 0.6 | 5 / 12 | 30 mm autocannon (range 90 m, 1 shot / 0.4 s, splash 2.5 m, dmg 200) | 35 / 12 | 4 | `motor_pool` |
+| `mbt` | Main battle tank | heavy | 400 | 4 | 4000 | 0.9 | 4 / 8 | 120 mm gun (range 150 m, reload 6 s, HE splash 7 m, dmg 400 centre → 100 edge, min range 15 m) + coax MG (range 60 m, 1 shot / 0.1 s, hit 35 %, dmg 100) | 55 / 18 | 12 | `heavy_armour` (needs a `heavy_hangar`) |
+
+- `get_requisitions` gets these ids. Reasons: `ERR_NO_CP`, `ERR_NOT_RESEARCHED`, `ERR_NO_BEDS` (crew are soldiers
+  for housing/rations), `ERR_NO_GATE` (no gate in the outer wall and the base is walled: vehicles cannot get in),
+  `ERR_NO_BAY_TYPE` (tank without a heavy hangar).
+- **Delivery by road convoy:** the vehicle appears at the map edge cell nearest the base on an existing road (fallback:
+  nearest edge cell), drives to the base (honouring gates), and parks. ETA shown; `requisition_inbound(id, eta_s)`
+  (estimate) and `vehicle_arrived(vehicle_id)`. Queue shared with the troop helicopter queue (max 4), but convoys
+  run in parallel with flights.
+- **Armour:** damage taken × (1 − armour). The dead hit vehicles they touch: 3 HP/s each. Crowds only cost HP (no crew
+  losses while the vehicle survives). A vehicle at 0 HP is **destroyed**: crew lost (`vehicle_lost(id, name)`),
+  wreck stays 60 s (fire in 3g), noise 40 burst.
+- **Crushing:** `mbt` and `apc` kill walkers they drive over (cell contact while moving > 1 m/s), costing 0.2 % HP per
+  kill (gore). Light/medium wheeled vehicles push through slowly instead (speed ×0.4 in a crowd).
+- **Fuel and ammo** come from the global pools while the vehicle operates (no field tanks in 3f). Out of fuel: vehicles
+  stop where they are (`OutOfFuel` alert already exists) except `return`, which limps at 30 % speed. Out of ammo:
+  they stop firing.
+- **Headlights:** per-vehicle `set_vehicle_lights(id, on)`. Default **off** (blackout drive): at night off-road speed
+  ×0.7, no light. On: full speed, a bright light attractor (the dead react to light, §4.1) and vision +20 m ahead.
+- **Vision (fog of war):** 40 m (day) / 25 m (night, 45 m with lights). Weapons only fire at seen targets — vehicles
+  see what they shoot.
+- **Line of sight:** vehicles on the ground cannot fire through solid wall cells (same DDA rule as ground soldiers).
+
+### Orders and movement
+
+- `order_vehicle(id, order, a: Vector2, b: Vector2) -> bool`, `check_vehicle_order(...) -> {ok, reason}`:
+  - `"move"`: drive to `a` and hold there (engaging in range).
+  - `"patrol"`: loop a ↔ b along the best route.
+  - `"sortie"`: drive to `a`, engage until no walker within 60 m for 20 s (or ammo/fuel below 10 %), then return.
+  - `"guard"`: hold around `a` (radius 15 m), turn to face threats.
+  - `"return"`: back to its bay (default after arrival and after a sortie).
+  - `"load"` / `"unload"` for `apc` with a squad id in `b.x`: the squad walks to the APC, boards (soldiers hidden,
+    protected), and unloads at the current spot. Squad orders still work after unloading.
+  Reasons: `ERR_UNREACHABLE`, `ERR_NO_FUEL`, `ERR_NOT_APC`, `ERR_SQUAD_FAR` (> 60 m), `ERR_FULL`.
+- **Routing:** grid A* on the 2 m cell grid (8-neighbour), cost per cell = 1 / speed factor (road 1.7, path 1.3,
+  grass 1, sand 0.9, forest 0.5 unless cleared, steep slope > 25° impassable, water impassable except bridges,
+  houses/structures impassable except own gates which open as the vehicle passes (`gate_auto`) and the vehicle's own
+  building door). Cached per order; re-planned when structures change. Vehicles avoid armed mine cells (own
+  minefields). Vehicles steer around each other (simple separation) and never enter wall cells.
+- Vehicles drive on the ground (no wall walkways) and are always outside buildings except their bay.
+- `get_vehicles() -> Array` of `{id, kind, name ("Patrol 1"), x, y, pos: Vector3, yaw, hp, hp_max, order, order_points,
+  state ("parked"|"driving"|"engaging"|"loading"|"destroyed"|"inbound"), speed, lights, crew: [names], squad_aboard,
+  turret_yaw, turret_pitch, firing, ammo_ok, fuel_ok}`.
+
+### Research nodes added (branch "vehicles" or under construction/defence; UI decides the column)
+
+| id | branch | RP | hours | requires | unlocks |
+|---|---|---|---|---|---|
+| `motor_pool` | construction | 30 | 3 | — | `garage`, `patrol_4x4`, `mrap`, `apc` |
+| `paved_roads` | construction | 20 | 2 | `motor_pool` | `"road"` kind |
+| `heavy_armour` | defence | 80 | 5 | `motor_pool` + `wall_t4` | `heavy_hangar`, `mbt` |
+
+### `get_state()` additions
+
+```
+vehicles: int, vehicles_out: int (outside the walls), convoy_queue: PackedStringArray, road_cells: int
+```
+`noise_sources` can contain `"vehicles"` and `"tank_gun"`. New signals: `vehicle_arrived(id)`, `vehicle_lost(id, name)`,
+`vehicle_order_done(id, order)` (sortie returned, move reached).
+
+### Rendering (C++)
+
+- Roads: gravel paths (light brown-grey, slight edge softening) and asphalt roads (dark grey, faded centre dashes on
+  straight runs), drawn as a ground decal layer on top of terrain, conforming to slopes; existing map roads keep their
+  look. Batched per chunk, rebuilt on road version change.
+- Garage: concrete/steel shed with 2 roll-up doors (open when a vehicle drives in/out), floodlight off at night unless
+  a vehicle moves. Heavy hangar: bigger arched steel hangar with 2 doors.
+- Vehicles (low-poly, olive drab with subtle wear and mud, no markings): light tactical 4×4 with roof ring .50 cal and
+  gunner; MRAP (tall V-hull, remote weapon station); 8×8 APC (long hull, 8 wheels, small turret with 30 mm); MBT (hull,
+  tracks, turret with long gun, coax). Wheels spin / tracks scroll with speed; turret yaw/pitch follow the target; muzzle
+  flash + tracers (reuse batched tracer system), tank gun flash + brief dust ring + shell impact flash (pooled; full
+  explosion art in 3g); headlights as two cone lights only when `lights` (limit: max 8 vehicle lights). Body tilts on
+  slopes (sample terrain at the four corners). Destroyed: blackened wreck mesh for 60 s.
+- Selected vehicle: order route as a dashed line on the ground, patrol endpoints, guard circle.
+
+### UI (DesignPiet)
+
+- Build bar: Roads category (Path, Road [locked → research], Remove), drag like walls with green/red preview and cost;
+  Garage and Heavy hangar in the Logistics/Defence category.
+- Command panel: vehicle requisition cards (cost, crew/beds, bay requirement, reasons), convoy queue with ETA, and a
+  **vehicle list** (name, kind icon, HP bar, order, state, lights toggle, fuel/ammo warnings). APC row shows the squad
+  aboard.
+- Vehicle orders: select a vehicle (list or click in the world; box select not needed), tools Move (click), Patrol
+  (click two points), Sortie (click), Guard (click), Return, Lights on/off; APC: Load squad (pick from list) / Unload.
+  Route preview from `check_vehicle_order`. Right-click on the ground with a vehicle selected = Move (quality of life).
+- Garage/hangar selection panel: bays with the parked vehicle and its repair progress.
+- Alerts: vehicle arrived, vehicle lost, sortie finished, vehicle out of fuel.
+- All text EN + NL.
+
+## Contract changes (3f, C++)
+
+What the 3f C++ slice does differently from or on top of the contract above. Numbers live in `src/core/game.h`
+(step 3f block); tests in `tests/core/test_vehicles.cpp`, bench `core_bench 60 vehicles`.
+
+**Coordinates and bindings**
+- All vehicle order points (`order_vehicle`, `check_vehicle_order`, `get_vehicles().order_points`, `route`) are
+  **ground metres** `Vector2(world.x, world.z)`, like drones and the aerostat. `order_points`, `route` and
+  `check_vehicle_order().route` are `Array`s of `Vector2`.
+- `"load"`: the squad id goes in `b.x` (contract); `order_vehicle(id, "load", Vector2(squad_id, 0))` (id in `a.x`,
+  `b` left at zero) is accepted too.
+- `get_vehicles()` extra keys: `number`, `class` ("light"|"medium"|"heavy"), `squad_loading`, `inbound`, `in_bay`,
+  `on_apron`, `home` (garage/hangar anchor cell, `(-1,-1)` none), `bay` (-1 none), `unreachable`, `route` (remaining
+  route, metres), `eta_s` (only while inbound: remaining route at 80 % of road speed), `engine` (review: false in a
+  bay, parked at home, or on silent watch). `squad_aboard` /
+  `squad_loading` are squad ids, **-1 = none**. A vehicle holding after `move` / `guard` reports state `"parked"`
+  when it stands still. `ammo_ok` = the store holds at least one shot for its main weapon; `fuel_ok` = fuel > 0.
+- `get_cell_info` on a garage / hangar adds `bays: [{vehicle (id parked inside, -1 none), vehicle_id (id assigned to
+  the bay, also while it is out; 0 free), vehicle_name, vehicle_kind, in_bay, size ("M"|"L"), repair (HP fraction of
+  the vehicle inside, 0..1, 0 when empty)}]` and `bay_size`.
+- `can_place_road` / `can_remove_road` return `{ok, count, cost, reason, cells: PackedVector2Array (cells),
+  requires?}` (`requires: "paved_roads"` when the road kind is locked). Extra methods: `can_remove_road(from, to)`,
+  `get_roads() -> PackedByteArray` (player roads per cell, 0 none / 1 path / 2 road, `y * w + x`),
+  `get_roads_version()`, debug `debug_spawn_vehicle(kind, pos: Vector3) -> id` (debug builds; spawns a crewed vehicle
+  that holds where it stands).
+- `get_requisitions()` vehicle entries carry `crew`, `beds` (= crew, beds needed) and `bay` ("M"|"L"); `soldiers` is
+  the crew count too. Extra vehicle reason `ERR_NO_ROUTE` (review): the base has a gate but no drivable way leads
+  from the convoy entry to a vehicle building's apron or the parking spot by the post (`ERR_NO_GATE` stays for a
+  walled base with no gate at all).
+- Tracers: `ShotEvent::Vehicle` (source 3, `turret` = vehicle id, `tier` = weapon 0 .50 cal, 1 30 mm, 2 120 mm,
+  3 coax). Tank shells draw as a thick tracer (kind 3).
+
+**Roads**
+- `ERR_ROAD` only for **player-laid** road cells; map roads stay buildable (they are the old terrain). Walls, gates and
+  wall-mounted MGs may be built over player roads (road kept under them). Roads through structures are refused
+  (`ERR_OCCUPIED`), not skipped.
+- Placement is all-or-nothing along the line; gate cells and cells that already have an equal or better road are
+  skipped (not charged). Water / houses: `ERR_NOT_BUILDABLE`. Removing gives no refund.
+- Road access for garage/hangar: a strip 1..2 cells outside the door side (door side = rotation quarter), widened by
+  2 cells either side.
+
+**Vehicles**
+- Vehicles open gates as they pass regardless of `gate_auto` (held open while one is within 4 cells of the gate,
+  closed again afterwards if it was closed); they wait at a gate that cannot open.
+- Ammo per shot from the global store: .50 cal 1, 30 mm 3, 120 mm 20, coax 1.
+- Splash (30 mm, 120 mm) hurts only the dead (not own units / structures).
+- Bay repair runs whether or not the building is powered (power only counts in the demand).
+- Crew count as soldiers: included in `get_state().soldiers` and housing; extra reason `ERR_LIMIT_REACHED` at 12
+  vehicles (`VEH_MAX`).
+- The requisition queue entry is removed when the convoy arrives (not at departure), so convoys hold queue places.
+- Extra order reasons: `ERR_DESTROYED`, `ERR_INBOUND`, `ERR_EMPTY` (unload with nobody aboard), `ERR_UNKNOWN_VEHICLE`,
+  `ERR_UNKNOWN_SQUAD`, `ERR_UNKNOWN_ORDER`, `ERR_OFF_MAP`, `ERR_GAME_OVER`; squad orders get `ERR_ABOARD` while the
+  squad is in an APC. **No route is `ERR_NO_ROUTE`** for vehicles (review; was `ERR_UNREACHABLE`, which keeps the
+  soldiers' walkway text). EN + NL strings in the `_BLOCK_STEP_3F_CORE` block.
+- Headlights are a light attractor only at night; they lure walkers within 25 m towards the vehicle. Vision is a disc
+  (40 m day, 25 m night, 45 m with lights), not offset ahead.
+- `vehicle_order_done` keys: `"move"`, `"sortie"` (sent when it is parked back home), `"return"`, `"load"`, `"unload"`.
+- A `return` (and a convoy) with no route drives to the reachable cell nearest its bay / parking spot and parks there
+  with `unreachable` set (engine off); it tries again whenever structures or mines change (e.g. a gate is built) and
+  then drives home without a second `"return"` done. An unreachable `patrol` leg turns into a hold. Convoy entry: the
+  edge cell is picked on ground connected to the post (not across a river without a bridge).
+- **Silent watch** (review): a vehicle standing still with nothing to shoot and nowhere to go switches its engine
+  off after `VEH_ENGINE_OFF_S` = 10 s: no idle noise and no idle fuel. It restarts to drive or fire (the turret
+  still tracks). In a bay and parked at home the engine is always off. Before, four vehicles holding outside the
+  walls added +48 noise all night (8 + 10 + 12 + 18); now only for the first 10 s after they stop.
+- APC (review): a load order whose squad is lost on the way, gets another squad order, or is sent to a second APC
+  stops waiting (the APC holds); soldiers who had already climbed in get out beside it. If the APC is destroyed,
+  soldiers already inside are lost with it (those still walking are not). Unloading in a bay puts the squad out on
+  the apron. Soldiers aboard are not in their bed building: losing that tent / barracks only takes their bed
+  (SecPiet).
+- Stuck handling (review): no progress along the route for 3 s (other vehicles, separation) counts as arrived when
+  within about two hull lengths of the goal; otherwise it re-plans, and after 3 re-plans without progress it holds
+  (`unreachable`). Separation never pushes a vehicle into a gate that is not open.
+- Separate RNG stream for vehicles (seeded from the game seed), so 3f does not shift earlier random sequences.
+
+**Rendering (placeholders)**
+- Roads: one flat tile per player road cell tilted to the terrain (path light brown-grey, road dark grey), one
+  MultiMesh rebuilt on `roads_version`. No edge softening or centre dashes yet. (Superseded: roads are now painted
+  by the terrain shader from a distance field, see "World look and graphics quality", player roads.)
+- Garage (tin) / heavy hangar (concrete): open-front shell with roof, slab + apron with lane marks, one roller door per
+  bay that rolls up while its vehicle is near and not parked inside. No floodlight.
+- Vehicles: one small node tree each (hull, turret yaw node, gun pitch node), placeholder hulls per kind, body
+  pitch/roll from the terrain, muzzle flash + light (tank: big flash and a 20 m flash light), one headlight cone when
+  `lights` at night (max 8), soot wreck with drooped gun while destroyed. No wheel spin / track scroll, dust ring,
+  separate impact flash or crew figures yet. Turret pivot heights: `vehicle_turret_height()` in `dp_world.h`.
+- The selected vehicle's route / patrol / guard markers are drawn by the UI, not the C++ renderer.
+
+**Routing performance** (review)
+- Cached grids: the terrain part of the vehicle cell cost (keyed on `roads_version` + `trees_version`), the full cost
+  and 4-connected components (also keyed on `structures_version` + mines version), rebuilt lazily on the next route
+  request (~0.5-0.9 ms). A goal in another component is refused without a search (a walled pocket used to flood the
+  map: 10 ms, now < 0.01 ms). Tests that edit the terrain directly call `invalidate_vehicle_grid()` (or
+  `rebuild_flow()`, which does it).
+- A* heuristic weight `VEH_ASTAR_W` = 1.2 (routes at most 20 % costlier than the best; roads are still taken):
+  about half the cells searched. `order_vehicle` reuses `check_vehicle_order`'s search (one search per order, not
+  two).
+- Re-plans started by the update (blocked route, stuck, patrol leg, return, guard drift) are capped at
+  `VEH_REPLANS_PER_STEP` = 1 per substep; the rest wait a substep (the vehicle keeps driving and never enters a
+  blocked cell). A wall line cutting 8 routes: was 8 searches in one substep (21 ms), now 1 per substep.
+- `astar_runs()` counts searches (tests / bench).
+
+**Performance** (`core_bench 30 vehicles`, this container, shared CPU): vehicles scenario with 8 vehicles fighting mean
+0.96-0.99 ms, p95 1.15-1.20 ms (0.87 ms with `NOVEH=1`; before the review 0.98-1.04 ms in the same session). The 4-7 ms
+max is periodic (about every 3 s) and also there with `NOVEH=1`: not vehicle work (that scenario does no re-plans).
+A* order ~0.25 ms (was ~0.34 ms, two searches); long route across the map ~2.5 ms (was 5 ms); walled pocket < 0.01 ms
+(was 10 ms); re-plan storm: 1 search per substep (was 8 in one). The bench prints these routing cases after the main
+run (`VEHDBG=1` lists slow substeps and their searches).
+
+**GPU playtest fixes (3f, C++)** (tests `tests/core/test_vehicles_playtest.cpp`; numbers in `game.h`, "Step 3f playtest
+fixes")
+- **Exits (`ERR_NO_EXIT`).** Besides road access, a garage / hangar is refused unless the two cells straight in front of
+  each bay door (the bay's column, 1 and 2 cells out) are drivable and the second one (the bay's **apron cell**,
+  `bay_apron_cell(s, bay)`) lies in the routing component of the post's parking spot or of the convoy entry. A door one
+  cell from a wall (accepted before; convoys stayed "inbound" forever and kept their queue places) is refused.
+  `apron_point()` is clamped onto the map (an APC unloading by the south / east edge gave its squad an off-map cell).
+- **Bays at runtime.** A vehicle only picks bays whose apron cell it can reach (same component, with its gate width);
+  routes to a bay end on that apron cell (before: any drivable cell within 3 of the apron point, which could be on the
+  far side of a wall), then the straight leg in. No reachable fitting bay: the apron of a reachable building, else the
+  parking spot by the post; it parks there and **counts as arrived** (`vehicle_arrived`, queue place freed). A vehicle
+  without a bay parks 6 m beyond the apron (`apron_park_point`) so the bays can still be driven in and out of.
+  Stuck bug: a stuck re-plan reset the try counter on its first sample, so "3 re-plans then hold" never ended; a new
+  route now takes its first sample as the reference and keeps the tries.
+- **Bay preference.** Light / medium: garage (M) bays first; hangar (L) bays only when no M bay is free and there are more
+  free L bays than heavy vehicles still without one. No displacement of vehicles already in an L bay.
+- **Vehicle-vehicle avoidance** (replaces "simple separation"; hulls are capsules since the hull fix below): hard
+  non-overlap (a step may not bring two hulls closer once they touch); a vehicle brakes for the nearest vehicle in its way (ahead, laterally within the hulls
+  + `VEH_GAP` 0.3 m, look-ahead `VEH_LOOK_S` 0.6 s of driving); one driving away along the same way is followed at a
+  distance (convoys, same-direction patrols); otherwise it steers past (on the side away from it, on the right when
+  head-on, the other side if that is not drivable). Priority `class * 100000 - id` (heavier first, then older): the
+  lower-priority vehicle steers / yields at once, the higher one only after waiting 0.6 s, both always for a stationary
+  one. Blocked: after `VEH_BLOCK_REPLAN_S` 2.5 s it re-plans with the cells around the blocker costing
+  `VEH_AVOID_PENALTY` +6 (the higher-priority one after twice as long); after `VEH_BLOCK_BACK_S` 4.5 s it backs off for
+  `VEH_BACK_TIME_S` 2 s (away and a little to the right, else straight back, else sideways) and re-plans; after
+  `VEH_STUCK_TRIES` such rounds it holds (`unreachable`). A stationary vehicle on its goal = arrived when within two
+  hull lengths; a waypoint under a stationary vehicle is skipped. Overlap left over (spawns, the dead pushing) is pushed
+  apart at `VEH_SEPARATION_RATE` 3 m/s (was per substep). `get_vehicles()` adds `wide` and `blocked_by` (vehicle id in
+  its way, -1 none).
+- **Vehicle gate.** Kind `vehicle_gate`: 3 cells in a straight line, one structure (`Kind::VehicleGate`, footprint 3×1 at
+  rotation 0 / 4 = along x, 1×3 at 2 / 6 = along z). `can_place("vehicle_gate", cell, rotation)` / `place(...)`: **`cell`
+  is the middle cell** (anchor; `Game::vehicle_gate_origin` gives the top-left); each of the 3 cells is a wall cell
+  (replaced, any tier) or a free buildable cell (roads may stay under it); reasons `ERR_NOT_RESEARCHED` (requires
+  `motor_pool`), `ERR_OFF_MAP`, `ERR_OCCUPIED`, `ERR_NOT_BUILDABLE`, `ERR_NO_MATERIALS`. Cost 60, HP 600 per cell (1800
+  for the structure; reinforced gates ×2 too), 1 kW gate motor like a gate. Behaves like a gate in every rule
+  (`is_gate()`): `toggle_gate` on any of its cells, `gate_auto` (closes at dusk / when the dead come within the auto
+  radius + 2 m of its centre), blocks the dead while not open, own people walk through, solid for line of sight, counts
+  as wall for wall loops, a counted breach with 3 rubble cells when destroyed. `get_cell_info` on each of its cells:
+  `structure` / `kind` `"vehicle_gate"`, `open` (float 0..1, the animated opening), `gate_open` (commanded), `axis`
+  (`"x"` | `"z"`), `anchor` (`Vector2i`, middle cell), plus the usual `origin` / `size`.
+- **Gate clearance.** Vehicles have a hull width (`VehicleInfo::width`: patrol 1.9 m, MRAP 2.0, APC 2.9, tank 3.7); a gate
+  is 2 m clear, a vehicle gate 6 m. Wider than 2 m (`veh_wide()`: APC, tank) = only through vehicle gates, and only
+  through their middle cell (lined up with the opening); patrol / MRAP use any gate cell. Routing keeps two cost grids
+  and component sets (narrow / wide). Requisitions: `ERR_GATE_TOO_NARROW` when the convoy has a way in only through
+  normal gates (before `ERR_NO_ROUTE`; `ERR_NO_GATE` unchanged for a walled base without any gate); orders: the same
+  reason when the only route needs a normal gate. `get_requisitions()` vehicle entries add `gate`
+  (`"gate"` | `"vehicle_gate"`, the narrowest it can pass).
+- **Roads** are refused on cells steeper than the routing limit (`VEH_MAX_SLOPE_DEG` 25°): `ERR_STEEP`; and on mine cells
+  (armed or spent): `ERR_NOT_BUILDABLE`, like buildings.
+- **Convoys** requisitioned in a row queue along their road: the newest starts at the map edge, those still near it move
+  ahead along their own routes to `CONVOY_SPACING_M` 9 m apart, and they follow one another in.
+- **Fixed time steps.** At dt 0.2 s the last substep was ~1e-8 s (float remainder of 6 × 1/30); the vehicle read its
+  speed back as moved / dt, i.e. 0, and started from standstill every frame (dt 0.067 / 0.1 hit the same on other
+  positions). `Game::step` now folds a remainder under 1 % of a substep into the last one, and the vehicle keeps its speed
+  unless a step was actually blocked. Separation is per second. Test steps at 1/60, 0.067, 0.1 and 0.2 s.
+- **Bay reports.** The core flags agreed (`in_bay` ⇒ not `on_apron`, `bays[].in_bay` = `get_vehicles().in_bay`); the
+  "On the apron: Patrol 1" line came from the panel's position test, which also caught a vehicle in the neighbouring
+  building's bay. `get_cell_info` on a garage / hangar adds `apron: [vehicle ids]` (parked on this building's apron,
+  from the core flags; `Game::apron_vehicles`).
+- New reasons (EN + NL, `_BLOCK_STEP_3F_CORE`): `ERR_NO_EXIT`, `ERR_GATE_TOO_NARROW`, `ERR_STEEP`.
+- Performance (`core_bench 30 vehicles`, the bench now also places a vehicle gate): within the noise of the shared CPU
+  next to the previous build run alternately in the same session (see the commit message); grid rebuild with both
+  component sets ~1.6 ms (was ~1.3).
+
+**Hull fix (3f, C++, GPU recheck)** (tests `tests/core/test_vehicles_playtest.cpp` "hull fix" / "garage doors" / "vehicle
+gate over a normal gate"; numbers in `game.h` after `VEH_LOOK_S`)
+- **Capsule hulls.** A tank (7.4 m) and an APC met nose to nose with up to 3 m overlap for 6 s: the hull was one circle
+  of ~2 m round the centre. `VehicleInfo::radius` is gone; `length` and `beam` match the render models
+  (`dp_world_render.cpp` `VEH_LEN` / `VEH_WID`): patrol 4.6 × 2.0 m, MRAP 5.6 × 2.4, APC 6.6 × 2.8, tank 7.4 × 3.5.
+  The hull is a capsule along the hull yaw: radius `beam / 2` (1.0 / 1.2 / 1.4 / 1.75 m), segment `length - beam`
+  long (half 1.3 / 1.6 / 1.9 / 1.95 m), so it reaches nose and tail exactly; the box corners poke out at most 0.36 m.
+  `width` (gate clearance) is unchanged. Core API: `vehicle_hull(kind, x, y, yaw)` / `vehicle_hull(v)`,
+  `hull_clearance(a, b, &nx, &ny)` (air between two capsules, < 0 = overlap), `hull_point_clearance(c, x, y)`,
+  `vehicle_clearance(a, b)`, `vehicle_bound_r(kind)` (half length: broad phase).
+- **Non-overlap** uses the capsules for every pose: a step **and a turn** (the nose and tail swing) may not make two
+  hulls overlap, or overlap more than they already do. Separation, the waypoint skip under a parked vehicle, the
+  re-plan avoid cells, and the dead (contact within 0.6 m of the hull surface, crushing under it, pushed out along
+  the surface normal, facing the hull) use the capsule too.
+- **Look-ahead.** The own capsule is swept along the way it drives, in the frame moving with the other vehicle
+  (relative velocity), `VEH_STEER_LOOK_S` 2 s ahead, plus the plain sweep over `VEH_LOOK_S` + `VEH_FOLLOW_M` 1.5 m;
+  "in the way" = the sweep comes closer than `VEH_GAP` and driving on brings them closer. "The way" is towards the
+  route point `VEH_WAY_AHEAD_M` 8 m on (the next waypoint swung sideways as soon as a vehicle stepped off its line).
+  Braking stops `VEH_GAP` short within `VEH_LOOK_S` (half each when it comes towards us); one ahead the same way is
+  followed `VEH_FOLLOW_M` further back.
+- **Passing.** Head-on (it comes towards us) both steer right at once (before: only the lower-priority one, the other
+  after 0.6 s). The aim point is beside the other hull's **near end** (not its centre), out by both radii + its sideways
+  extent + gap + 0.4 m, and far enough short of it that our nose clears it; never back towards it when it is already
+  that far aside; closer than `VEH_PASS_SLIDE_M` 1.5 m it slides along the other hull. A vehicle keeps to the side it
+  chose (`Vehicle::pass_id` / `pass_side`) until the other hull is behind its own: without that, two oncoming vehicles
+  each saw the other's swerve as room and swerved back. A waypoint is also skipped once the vehicle is past it along
+  the route (after stepping aside it turned back for it). "Held up" is judged on `Vehicle::progress` (m/s along its
+  way, smoothed over 0.5 s; < 0.3 = held up), not on a single step (sliding to and fro beside a hull counted as moving).
+- Results: tank vs APC head-on on a one-cell path pass in ~21 s without stopping, at least 1.3 m apart (dt 1/30 and
+  0.1); four vehicles patrolling one road for 2 min (tank, APC, MRAP, patrol, overlapping legs) never overlap, ≥ 0.1 m;
+  eight vehicles swapping through one crossing never overlap (they may touch in the scrum in the middle) and all arrive.
+- **Vehicle gate over a normal gate.** `vehicle_gate` may now cover normal gate cells (besides wall and free cells);
+  each gate under it is removed and **refunded like a demolish** (half the gate cost, capped by storage); walls under
+  it are replaced without refund as before. Placement cost / check unchanged (full 60).
+- **Garage / hangar doors stay clear (`ERR_BLOCKS_EXIT`).** The two cells straight in front of each bay door of an
+  existing garage / hangar (`Game::bay_exit_cell`) take only roads: `can_place` of any kind whose footprint (vehicle
+  gate: its 3 cells) covers one is refused with `ERR_BLOCKS_EXIT`, wall lines over one are invalid with that reason,
+  and mine rectangles skip those cells (not counted, not laid). New reason EN + NL in `_BLOCK_STEP_3F_CORE`.
+- Performance (`core_bench 30 vehicles`, alternating 6 runs each with the previous build in the same session): mean
+  1.07 vs 1.05 ms, p95 1.44 vs 1.43 ms (noise).
+
+**SecPiet 3f review fixes (ported onto the capsule avoidance) and gate lanes** (tests "SecPiet 3f: ..." and "gate
+lanes: ..." in `tests/core/test_vehicles_playtest.cpp`)
+- **Queues settle** (SecPiet ab4fdeb): re-plans around / back-offs count per goal (`Vehicle::block_rounds`, not reset
+  by progress); past `VEH_BLOCK_ROUNDS_MAX` 12 the vehicle holds (`unreachable`). The stuck timer only pauses while
+  it really waits behind another vehicle (`block_t` > 0.5 s); a new goal resets `block_replans` / `block_rounds`.
+- **Map edge** (SecPiet 28d9e7e): steering / backing-off targets off the map (or NaN) are refused (`cell_of` clamps).
+- **Gate lanes (turn-taking).** Every gate (normal or vehicle gate) is one lane, crossed one direction at a time.
+  A vehicle whose route (next 12 cells) crosses a gate takes the lane within `VEH_LANE_CLAIM_M` 18 m (+ half its
+  length) of the gate line if the lane is free (and nobody on the other side has waited longer) or held by vehicles
+  coming from its own side while nobody on the other side has waited `VEH_LANE_FAIR_S` 12 s; otherwise it waits with
+  its nose `VEH_LANE_HOLD_M` 12 m short of the gate line (`Vehicle::lane_wait_cell`). It frees the lane once its hull
+  is past the gate (or its route no longer crosses it). Vehicles queued behind a waiting one wait in line (no
+  steering round it, no re-plans or back-offs while waiting); a vehicle waiting at the holding line counts as
+  stationary for the others (they drive round it, a goal behind it counts as reached). Within a gate's holding zone
+  "close enough" (spot taken / stuck near the goal) does not count as arrived, so nobody parks in the lane's mouth.
+  After backing off from a vehicle it was passing, it tries the other side. The lane state is rebuilt every substep
+  (`Game::gate_lanes_`); narrow vehicles also take turns at a vehicle gate (simplest rule).
+- Result: 8 and 12 vehicles (patrol / MRAP / APC / tank, 8 m apart) swapping sides through one vehicle gate all reach
+  their goals in ~40-55 s (dt 1/30 and 0.1), never both directions in the lane, no hull overlap; before, 11 of 12 gave
+  up. Limits: packed tighter than a tank length (6 m apart) the waiting row can wall off the exit and some still give
+  up at large steps.
+- Performance: `core_bench 30 vehicles` mean 0.98-1.04 ms, p95 1.18-1.43 ms (5 runs).
+
+**SecPiet gate-lane review (5edd543, cherry-picked)** (tests in `tests/core/test_gate_lanes.cpp`): the lane holder
+never queues behind a waiter (only a vehicle without the lane does); lane keys (`lane_cell` / `lane_wait_cell`) are
+re-keyed to the gate's anchor cell each substep (a vehicle gate built over a normal gate in use).
+
+**Bay fix (3f, GPU check of 2d84cd7)** (tests "bay fix: ..." in `tests/core/test_vehicles_playtest.cpp`)
+- Symptom: after a few sorties with 8 vehicles, one stood inside its own garage / hangar between the bays (not in a
+  bay), unreachable, wearing on the "apron", holding the bays; a new order failed; the others queued at the gate.
+- **Route start inside a building.** `Game::veh_route_start(v, &first)`: a vehicle in its bay, or standing anywhere
+  inside a garage / hangar footprint (`bay_building_at`), starts its route at that bay's apron cell (its own bay,
+  else the nearest one, `nearest_bay`) and drives straight out first. Used by `vehicle_set_goal`,
+  `check_vehicle_order` (orders from inside work again) and `vehicle_pick_bay` (it no longer loses its bay, home -1,
+  because its cell had no routing component). In `vehicle_drive` a vehicle inside any garage / hangar may drive
+  through that building's cells.
+- **Bay lane.** `Vehicle::bay_lane` (set each substep): inside a garage / hangar footprint, or on the two cells in
+  front of its own bay door while driving in (`goal_in_bay`) or just out (`path_i` 0). On a bay lane the vehicle
+  ignores other hulls (pose check, blocker sweep, passing, waypoint occupancy) and no pair with it is pushed apart in
+  `vehicle_separation`; the others still yield to it. So the neighbour bay's longer hull can no longer block or push
+  it off its straight lane.
+- **Recovery.** `vehicle_bay_unstick`: standing still (< 0.2 m/s) inside a garage / hangar footprint, not in a bay,
+  for `VEH_BAY_STUCK_S` 4 s: a return to that building is put in its bay (reported parked); anything else is put on
+  the apron point in front and its order (move / sortie / guard / patrol target) is planned again from there (a
+  hold stays held on the apron). Not triggered in the regression runs; a safety net.
+- **Return retry.** A return that gave up short of home (`unreachable`, parked) also tries again every
+  `VEH_RETURN_RETRY_S` 10 s while its bay is reachable on the map (`veh_return_open`): only vehicles made it give up.
+- **Gate lane, in line.** The same direction enters a held lane only a hull length behind the last user not yet
+  across the gate line (`dn > last + 2*bound + 2`, `GateLane::last`): side by side, two tanks made for the one middle
+  cell of a vehicle gate together and gave up there. The waiter nearest the gate line claims first
+  (`GateLane::near`); a free lane goes to the side that waited longest as a side (not just the vehicle). A lane
+  holder behind another holder of its own direction further across the gate line, and ahead of it on its way,
+  follows it (no steering, no block escalation). Same-direction waiters behind a held lane stop at half the
+  holding distance.
+- Result: 8 vehicles (patrol, 2 MRAP, 2 APC, 3 MBT) with matching bays in 2 garages + 2 hangars behind a ring with
+  one vehicle gate, sortie out and back: all in their own bays after every round, none ever unreachable, at dt 1/30,
+  1/60 and 0.1 (test: 4 rounds; checked to 8 rounds, ~110-150 s per round incl. the 20 s quiet wait). Without the
+  in-line rule the test fails (unreachable at the gate); without the route-start fix an order from inside a garage
+  is refused.
+- Limits: the lead's exact "pushed between the bays" case was not reproduced in core (a garage / hangar exit-and-
+  return sweep passes with or without the bay lane); the bay lane, route start and recovery cover it defensively.
+  10 vehicles through one gate: the twelve-vehicle swap test still passes (8 m apart); a dense crowd is now served
+  one at a time in line, slower but not jamming in the gateway; not measured on the GPU maps. Not done: claiming
+  the lane by distance to the gate itself rather than the wall line, and caching `bay_exit_cell` (preview only).
+- Performance: `core_bench 30 vehicles` mean 0.97 ms, p95 1.19 ms (baseline 0.98 / 1.19).
+
+**Order retry (3f, GPU recheck of 4cb562b)** (test "order retry: ..." in `tests/core/test_vehicles_playtest.cpp`)
+- Symptom: all 8 vehicles ordered out at once (sortie / move): in 9 of 35 runs one was still inside the walls after
+  4 min, unreachable (it gave up in the crowd at the vehicle gate); a new order fixed it.
+- `Game::vehicle_order_retry`: a move / sortie / patrol that gave up (arrived + `unreachable`, not in a bay) while its
+  target (patrol: the current leg's end) is still reachable on the static grid from where it stands
+  (`veh_reachable` from `veh_route_start`) plans again every `VEH_RETURN_RETRY_S` 10 s (`Vehicle::retry_t`), with
+  fresh block rounds. A real no-route (target not reachable on the map) still holds as before. Meanwhile a sortie
+  does not start its quiet wait (so it does not turn home short of its target) and a patrol is not turned into a
+  hold. Guard already re-plans whenever it is off its post.
+- Result: 8 vehicles (2 garages + 2 hangars, one vehicle gate) ordered out at once on sortie and on move are all
+  beyond the wall within 180 s at dt 1/30, 1/60 and 0.1, with targets 6 m apart just beyond the wall (fails without
+  the retry) and spread further out.
+- Limits: 10 vehicles through one gate fill all targets in about 4 of 10 GPU rounds (lead: minor, left as is).
+- Performance: `core_bench 30 vehicles` mean 1.00 ms, p95 1.21 ms.
+## FX contract (hot effects, `src/godot/dp_fx.*`)
+
+`DPFx` (owned by DPWorld as `fx_`) draws pooled effects as stateless shader particles: each
+particle is one MultiMesh instance written once at spawn and animated in the vertex shader from one
+`fx_time` uniform (no per-frame CPU work per particle, no nodes per event, same in Forward+ and
+Compatibility). Fixed pools: 4096 puffs, 2048 sparks, 768 debris, 512 casings, 256 decals, 24
+looping fire slots, 12 OmniLights (cap by quality, newest/biggest blasts first, then fires near the
+camera focus).
+
+- C++: `fx_.explosion(pos, size)` (1 = mine, 0.45 wall, 2-3 generator / tank shell),
+  `fx_.impact(pos, normal, DPFx::SURF_*, delay)`, `fx_.fire(pos, size, duration)` -> handle,
+  `fx_.extinguish(handle)`, `fx_.keep_fire(key, pos, size)` (per frame), `fx_.casing(pos, side, kind)`,
+  `fx_.muzzle_light(pos, strength)`, `fx_.scorch(pos, radius)`, `fx_.set_quality(0..3)`.
+- Script: `get_camera_shake()` (0..1, read by camera_rig.gd, off with reduce motion),
+  `set_fx_quality(q)` / `get_fx_quality()` (0 Low .. 3 Ultra, default 2), `fx_explosion(pos, size)`,
+  `get_fx_stats()`, dev `debug_fx(kind, pos)` (explosion, explosion_small, explosion_big, fire,
+  fire_big, impact_dirt/_concrete/_metal/_flesh/_wood, barrage, casing, scorch). F8 in debug builds
+  cycles test effects at the mouse.
+- Hooks: MineBlast and StructureDestroyed events (explosion by kind, fire for timber/fuel kinds),
+  every ShotEvent (hit = blood at the walker, miss = dirt at the end of range, delayed by tracer
+  flight; casings; CIWS/rifle light pop), structures below 30 % HP burn (walls, gates, poles excluded).
+- Bench: `godot --headless --path game --script res://dev/fx_bench.gd` (bursts, a 20-blast
+  "minefield" in one frame, a 5,000-walker night, the clock rebase check). For real RenderingServer
+  costs run it under `xvfb-run` with `--rendering-driver opengl3 --rendering-method gl_compatibility`.
+- Upload path (DevPiet): spawns write a CPU mirror of each pool; `flush()` sends the frame's new
+  instances once, at the end of `update_fx` (script entry points `fx_explosion`/`debug_fx` flush
+  themselves). Pools with nothing alive are hidden (no draw, no vertex work for dead instances).
+  The fx clock is rebased by 4096 s when it reaches 8192 s (power-of-two shift: live particle ages
+  stay bit-identical, `get_fx_stats()` `rebases` / `rebase_mismatch`). Soft puffs: High/Ultra use a
+  shader variant with the depth read; Low/Medium a variant compiled without the depth texture.
+  Damaged-structure fires check only the non-wall structures (index list cached per
+  `structures_version`). Dev kinds for `debug_fx`: `minefield`, `time_skip` (pos.x seconds).
+- Lighting (polish round): the puff shader is lit (custom `light()`: wrapped diffuse plus forward
+  scattering, each light capped so a blast's own flash light cannot wash its soot out; no specular,
+  no received shadows), so smoke, dust and the fireball's soot take the
+  moon, lamps, searchlights and the pooled fx lights in both renderers; glowing parts (fireball,
+  flash, flames, blood mist, fire-smoke under-glow) go through `EMISSION`. ALBEDO/EMISSION are
+  written premultiplied (blend_premul_alpha). Uniform `night` (1 - daylight, from `update`) raises
+  the soot albedo up to x4.5 at night: black smoke by day, dark blue-grey under the moon. Smoke puffs
+  have a dense core with a soft ragged rim, thin from 100 % to 50 % peak opacity over their life and get a lumpy
+  sphere normal. Fireball temperature falls with age (`exp(-1.5 age)`): white core only for the
+  first ~0.1 s, yellow-orange to ~0.4 s, deep orange-red to ~1 s, then soot; emission energy falls
+  with temperature (`0.55 + 3 T^3`). Below white heat the ramp is held saturated (less green and blue:
+  AgX bleached the bright orange mid-blast to peach at night), the deep-red phase keeps a small glow
+  floor of its own, and the soot inside the hot ball is barely lit (lit grey soot over the glow read
+  muddy). The fireball is spawned after the ground dust and dirt so it draws on top of them.
+  The generators' diesel smoke (`m_smoke_`, CPUParticles3D) is lit the same way (lambert wrap, albedo
+  gain x5 at night in `DPWorld::update_lighting`).
+## World look and graphics quality (DesignPiet, `src/godot/dp_look.*`)
+
+`DPLook` (owned by `DPWorld` as `look_`) is the presentation layer for the ground and nature. No
+gameplay state; `dp_world_render.cpp` only calls into it (`build_static_world`, `build_terrain_mesh`,
+`build_water_mesh`, `rebuild_trees`, `sync_visuals` on structure changes, end of `update_lighting`).
+
+- **Terrain shader** (`ShaderMaterial` on the terrain mesh, world-space, no UVs): a 256x256 biome map
+  (`splat`: r forest, g road incl. bridges, b sand, a worn ground) plus a 512 px tiling noise texture
+  (r/g fbm, b/a detail normal), both generated at start. Grass lush/dry by macro noise, dark clumps,
+  forest litter, bare dirt patches, rock on slopes (> ~0.2 slope), sand and a dry shore band, wet band
+  and silt at the waterline, asphalt road with cracks and a gravel shoulder, slow cloud shadows by day,
+  detail normals from the noise texture (mipmapped, so no shimmer at full zoom-out). Biome edges are
+  noise-warped; the masks are blurred once on the CPU so cells never show as stairs.
+- **Worn ground**: `structures_changed()` rewrites only the alpha channel (structures and houses at
+  full value, a two-cell soft ring round them) and re-uploads the 256 KB texture. Grass, bushes and
+  rocks read the same mask in their vertex shader and shrink away, so placing or removing a structure
+  never rebuilds grass meshes.
+- **Player roads and paths** (phase 4 fix): `set_roads(game)` (from `DPWorld::rebuild_roads` on
+  `roads_version`) bakes a 1024x1024 RGBA8 distance field (`road_tex`, 4 texels per cell, texel i at
+  world i * 0.5 m so a cell centre lies on a texel): r path / g paved = 1 - distance to the laid centre
+  lines / 2.5 m (half-segments from each road cell's centre to its connected road or map-road
+  neighbours; diagonals only on a clean diagonal), a = centre-dash code of the cell (1 x, 2 y, 3/4
+  diagonals; straight one-cell paved runs, every other cell). Only cells within two of a road are
+  written; the whole texture (4 MB) is uploaded once per road change. The terrain shader paints from
+  it: paths as packed brown sand / fine gravel with two darker wheel ruts (at 0.52 m from the centre
+  line, so they follow bends) and a frayed soft edge; paved roads as worn dark asphalt with cracks,
+  blocky darker repair patches, lighter polished wheel paths, a faded centre dash (drawn exactly from
+  the cell centre, `texelFetch` of the code), crumbling edges with dirt and a gravel / dirt verge.
+  `ground_masks().z` includes it, so grass, bushes and rocks fold away within ~1.5 m of a laid centre
+  line. Trees with their trunk on or within 1.6 m of a laid road cell are not drawn (`rebuild_trees`;
+  the core already kills the trees in the cell itself). The old vertex-coloured decal skin
+  (`build_road_chunk`) is gone.
+- **Trampled grass** (phase 4 fix): `trample(x, z, r, amount)` stamps a 512x512 R8 map (1 texel per
+  metre) along tyre / track prints off roads; the grass vertex shader lays blades flat (to ~18 %
+  height, pushed out) and darkens them by its value. `update_trample(dt)` (game time, from
+  `update_fx`) lowers every pressed texel by 2 per 0.5 s (full -> 0 in ~64 s) and re-uploads the
+  256 KB texture at most 4 times a second while anything changed.
+- **Grass and clutter**: per 32x32-cell chunk (64 m, 8x8 chunks) one `MultiMeshInstance3D` each for grass
+  tufts (8 blades, 24 tris), bushes and rocks, with a chunk `custom_aabb` (frustum culling per chunk)
+  and `visibility_range_end` (whole far chunks skipped). Transform-only instance data, no shadows,
+  generated once per game / quality change; no per-frame CPU work. Tufts take the exact ground colour
+  (`grass_tint()` is shared GLSL), sway with the game's wind (`wind`, `wind_dir`, gusts from noise)
+  and shrink to nothing between `fade_start` and `fade_end` camera distance.
+- **Trees**: three pine variants (6-7 tiers of drooping branches as star-shaped skirts: ridges arching
+  out to drooping tips, dark notches between them, ~330 tris) and three broadleaf variants (a dark core
+  plus ~20 small clumps on an ellipsoid shell, limbs, ~470 tris). One shared foliage palette with
+  baked vertex AO (lower tiers/clumps, notches and undersides darker, tips lighter); clumps differ more
+  in value from each other than within one (per-vertex jitter kept small, it read as facets); the
+  variant's hue rides on the instance colour. Wind sway in the vertex shader (`COLOR.a` = sway weight):
+  slow gusts, a small slow swing and a tiny flutter (fast per-vertex flutter made crown edges crawl).
+  Texturing uses the rest pose, so the leaf pattern rides on the swaying crown instead of swimming.
+  Leaf look (polish round 2): no procedural leaf cells any more (their regular borders read as reptile
+  scales and aliased into flicker). The fragment reads a generated, mipmapped **leaf-cluster texture**
+  (`leaf_tex`, 256 px: overlapping soft domes of two sizes combined by max, so neighbours meet in soft
+  valleys; r height, g per-dome tone blended by height, b/a normal) three ways at 1.7 m per tile, plus
+  the value noise at ~0.6 m for leaf masses. Albedo, AO and bumped normals come from both; the cluster
+  relief fades with the pixel footprint (`fwidth` of the world position), the texture's mips do the rest.
+  Broadleaf lobes carry their unit direction (UV, UV2) so the shader tears their outlines: towards a
+  lobe's projected rim the gaps between leaf clusters are discarded (ragged edges, small holes onto the
+  darker clumps and core behind) and the rim darkens. Everything averages to about 1, so the full
+  model and the far LOD (same shader) match in tone. `light()`: half-Lambert squared wrap (smooth,
+  no terminator), backlit translucency, and at night (`night`
+  uniform) a cold blue-grey moon sheen on canopy tops plus a moonlit lift, so forest edges read as
+  shapes while the inside stays dark.
+  Visible meshes cast no shadow; per-chunk shadow-only proxies (two stacked 7-sided cones, 28 tris; a
+  lumpy 20-tri ball plus stem) do. They are built for a reference tree and stretched per variant
+  (instance transform: crown radius sets the width, tree height the height) and stay at ~75-80 % of
+  the crown radius with the tip below the tree's tip: the old pine proxy reached 7.9 m over 6 m pines,
+  and a proxy surface at or outside the crown gave the dotted self-shadow on pine tops. Sun shadow on
+  foliage is held at >= 30 % (keeps the soft-shadow filter's grain off the crowns). Built from
+  `terrain.trees` (alive only) on `trees_version`.
+  Far LOD (same builders: 3 tiers x 6 branches ~70 tris; core + 10 larger clumps ~220 tris, same
+  palette and instance colour). Near and far meshes share the tree shader (two materials,
+  `lod_side` 0/1). The swap has no screen-door any more (the dither read as a dotted pattern): over
+  `TREE_FADE` (6 m) around the preset's tree LOD distance (75 / 95 / 120 / 170 m), offset per tree by
+  a hash over `TREE_SPREAD` (18 m), both are drawn opaque; the far LOD grows in from 80 % inside the
+  full crown, then the full crown sinks to 86 % into it and drops out. Swapped-out trees collapse in
+  the vertex shader. Chunk visibility ranges overlap by `TREE_BAND` + 46 m so every tree of a chunk is
+  covered during its swap.
+- **Bushes** use the clutter shader compiled with `#define FOLIAGE`: the same leaf-cluster texture and
+  noise (two planar reads), footprint fade and ragged outline; back faces seen through a gap are
+  shaded as inner leaves. Grass and rocks compile without it (no cost there).
+- **Shadow reach follows the zoom**: the sun's shadow max distance is `1.4 x focus distance + 10 m`,
+  clamped to [preset, 1.5 x preset] (135-200 m on High), set in `update_lighting` when it moves by
+  5 m. A fixed 135 m cut every shadow at once when zooming out past ~110 m.
+- **Water**: depth from a 257x257 corner-height texture (both renderers, no depth texture): murky
+  shallows to dark deep, scrolling detail normals (sun/moon glint), fresnel, fake sky reflection
+  (`sky_col` follows the background colour). Shore foam: depth warped by two noise scales (the 2 m
+  height grid no longer shows as straight segments), a soft 0.5 m gradient, ripples lapping in and
+  torn into lace by a coarser noise (1.7 m) with wide ramps (no small sharp curls close up); the
+  waterline fades in over the first centimetres.
+- **Night fog** (Forward+ only; the Compatibility renderer has no fog shaders): a `FogVolume` box over the
+  map (24 m tall, height falloff 0.12, density up to 0.04); env volumetric fog is enabled only after
+  dusk (`night > 0.35`) and its global density stays 0. The haze must scatter, not absorb: anisotropy
+  0.3 (a mild forward lobe: lamps and fires still halo, but the high camera also gets moonlight
+  scattered back up; at 0.45 almost none came back) and the moon's `light_volumetric_fog_energy` 0.9
+  (`MOON_FOG`, was 0.25), so it adds about as much light as it takes over moonlit ground (polish
+  round 2: at 0.045 / 0.45 / 0.25 the open grass came out ~20-30 % darker than without the fog).
+  Lamps, fires and searchlights (fog energy 1) light it clearly. Night moon 0.62 and ambient energy
+  1.3, slightly cold moon.
+- **Grading**: `adjustment_contrast/saturation` per time of day (less saturated, more contrast at night).
+- **Weathering**: `DPLook::weather(material)` sets a shared `blend_mul` overlay as `next_pass` on the
+  house-style building materials (concrete, wood, sandbags, canvas, tin, the vertex-coloured models,
+  village houses): grime splashed up from the ground (height above terrain from the height map), rain
+  streaks on walls, a triplanar mottle. Darkens only, palette unchanged. One extra draw per object
+  using those materials; walls (own shader) are not touched.
+
+### `set_graphics_quality(quality: int)` / `get_graphics_quality() -> int`
+
+0 Low, 1 Medium, 2 **High** (default, 1080p on an RTX 3060), 3 Ultra. Persisted by `Settings.graphics_quality`
+(`user://settings.cfg`, `[graphics] quality`), applied by `game.gd` after `new_game` and when the
+setting changes (pause menu and main menu: "Graphics" segmented control). Safe to call any time.
+
+| | Low | Medium | High | Ultra |
+|---|---|---|---|---|
+| Grass tufts / grass cell | 3 | 5 | 8 | 12 |
+| Grass fade (m from camera) | 50-70 | 80-105 | 110-145 | 160-210 |
+| Bush/rock fade (m) | 80-110 | 120-160 | 170-220 | 230-300 |
+| Tree far LOD from (m) | 75 | 95 | 120 | 170 |
+| Night fog volume (froxels) | off | 64 x 64 | 64 x 96 | 96 x 128 |
+| SSAO / SSIL | off / off | low, half size / off | medium / low, half | high / medium |
+| Sun shadows | 2 splits, 90 m, 2k atlas | 4 splits, 115 m, 4k | 4 splits, 135 m, 4k | 4 splits, 170 m, 8k |
+| Anti-aliasing / scaling | FXAA, FSR 1 at 77 % | FXAA | MSAA 2x | MSAA 4x |
+
+FSR, SSIL, FXAA and the fog volume apply in Forward+ only. Grass tufts are batched per 16x16 cells
+(32 m boxes, 4 per chunk) so frustum culling drops more off-screen vertex work; bushes, rocks and
+trees stay per 64 m chunk. `set_graphics_quality` also carries the hook for the
+FX layer's `set_quality(int)` (comment `// FX quality hook` in `dp_world.cpp`).
+Measured (seed 4242, 1080p, Compatibility renderer counts, start view): before this change 70 draw calls,
+1.67M visible + 6.6M shadow primitives (trees drawn and shadowed over the whole map); High now ~200-270 draw
+calls, 1.7-2.3M visible + 0.63-0.70M shadow primitives over zoom 75-170 m; Low 0.5-0.8M + 0.3M, Ultra
+3.3-4.4M + 0.7-0.8M. Build cost: grass/clutter for a new map ~60 ms (High), noise texture once ~120 ms,
+worn-ground refresh on a structure change ~1 ms (DevPiet: now a dirty rectangle, only cells within
+two steps of a changed footprint are recomputed; same values as the full pass).
+`debug_render_stats()` also has `fx_usec`, `drain_usec` (last frame), `worn_usec`, `worn_updates`,
+`worn_rect_cells` (last worn-ground refresh). It adds `grass_instances`, `tree_instances`, `graphics_quality`, `draw_calls`,
+`primitives`, `objects`, `video_mem` and `fps`.
+
+## Vehicles and helicopters look (graphics phase 4, DesignPiet, `dp_world_render.cpp`)
+
+Presentation only; no gameplay or `get_state()` change.
+
+- **Paint shader** (`VEHICLE_SHADER`, one material `m_vehicle_` for body, turret, gun and wheel
+  batches): vertex colours (sRGB) plus model-space triplanar noise (`look_.noise_texture()`): mud
+  splashed up to a ragged line, dust on up faces, rain streaks, chipped paint, soot on wrecks.
+  Vertex alpha < 0.95 marks lamp glass (0.5 head white, 0.25 tail red, 0.75 amber marker), lit by
+  `INSTANCE_CUSTOM.x`. Per-instance custom data: `x` lights on, `y` wreck, `z` part height offset
+  above the hull origin (turret/gun), `w` mud line height (per kind, `VEH_MUD`). Helicopters use the
+  same source compiled with `#define STATIC_MODEL` (uniform `static_custom` instead of instance data).
+- **Models**: detail kit appended to the existing bodies/turrets (door seams, handles, steps,
+  jerrycans, stowage boxes, tow cables, mud flaps, antenna bases, periscopes, spare wheel, small
+  7-segment stencil numbers in `K_STENCIL`, one small Sodium marker per vehicle). Wheels: 16-segment
+  tyre with alternating lugs, dished rim, hub and nuts. Track shader: plates, grousers, guide horns,
+  mud on the lower run, scrolls with distance travelled.
+- **Motion** (`update_vehicle_visuals`, all visual, smoothed per vehicle in `VehVisual`): wheel spin
+  from travelled distance, front-axle steering from yaw rate (APC 2nd axle at 0.55), spring-damped
+  body pitch/roll from acceleration and turning (w 9, zeta 0.35, fixed 1/60 substeps), gun-shot kick
+  and barrel recoil run-back (`VEH_RECOIL`), per-wheel suspension following the ground (+-0.16 m,
+  wheeled kinds).
+- **FX** (pooled `DPFx`, see FX contract): `fx_.exhaust` (engine on, more under load),
+  `fx_.dust_trail` (speed > 1.2 m/s, none on paved roads and water, 0.45x at night, less on paths,
+  more on sand and for tracks; cap 3 per frame; ground dust like the wash), `fx_.track_mark` (pool `marks_`, 2048 strips, one
+  per side every 2.4 m (`MARK_STEP`, 2.8 m long, overlapping soft ends), life by quality
+  0 / 25 / 50 / 80 s, none on Low, capped at 0.8 * 2048 / (prints laid per game second, smoothed over
+  ~2 s) so a print has always faded before the ring reuses it; multiply-blended down to ~28 % of the
+  ground (darker on sand, dirt and through the trampled grass), fades out),
+  `fx_.muzzle_blast(pos, dir, size)` per weapon (0 HMG/coax, 1 autocannon, 2 tank gun: flash,
+  smoke cone, side jets, ground shock and dust ring when close to the ground),
+  `fx_.rotor_wash(center, radius, strength, dt, hard)` (soft dust ring under a low rotor; grey on
+  pads and paved ground). Wash and wheel dust are `P_GROUND_DUST` puffs (z = ground height): a
+  gaussian blob gone by 0.82 of the quad radius, faded out over the lowest 0.6 m above the ground
+  (analytic, all qualities) plus a 1.6 m soft-particle depth fade on High/Ultra, so looking down on a
+  landing helicopter shows no square planes and no straight cut where a sprite meets the terrain. All spawns scale with the fx quality spawn factor.
+- **Lights**: emissive lamps on all lit vehicles; real SpotLights (pool of 6) only for the lit
+  vehicles nearest the camera focus: 2 / 3 / 4 / 6 by Low..Ultra.
+- **Helicopters** (`HeliVis`, one per flight kind: supply and troop): lofted fuselage with glazed
+  nose, open doors, hoist arms, boom, fin, gear, antennas, nav/anti-collision/landing lamps, cabin
+  glow at night; landing SpotLight at night below 45 m. Rotors: real blades while slow
+  (rpm < 0.55 and < 0.5 rad per frame), otherwise a `ROTOR_SHADER` disc so they never strobe: lit
+  light-grey alpha (blade tops catch the sky, so it reads over the dark airframe and ground from
+  above), blade smears trailing each ghost blade, faint arcs, darker tip ring, a little denser
+  edge-on. Render priority 7 (after the fx puffs 5 and sparks 6: the wash dust under a hover used to
+  paint over the disc, so from above it vanished), custom AABB with 1 m depth. `spin` / `strength`
+  (and the grass `wash0`/`wash1`) are sent with cached StringNames. Body pitches/rolls with its velocity. Rotor wash below
+  ~14 m: `fx_.rotor_wash` plus `look_.set_wash(slot, pos, radius, strength)` which bends and
+  flattens grass and bushes (clutter shader uniforms `wash0`/`wash1`, sent only on change). The old
+  tan dust-ring meshes (hard edge where they cut the terrain) are gone.
+- **Fast-rope** (troop flight): two ropes drop from the hoist arms over the last 3.5 s of the
+  inbound leg, two figures slide down, ropes stay while hovering and are cut early in the ground phase.
+- **Drones**: flying drones swap their props for a small rotor-shader blur disc (one MultiMesh).
+
+## Balance pass 1: steady materials income (playtest 2026-12-15)
+
+Playtest: materials only came from the 600 start stock and demolition refunds, so a base stalled
+after a wall and a few MG towers. Now:
+
+- **Supply line** from High Command: `SUPPLY_LINE_PER_MIN` = 60 materials a minute (game time at x1,
+  so real minutes at normal speed), day and night, added whole each substep (`materials_income`,
+  fraction carried in `materials_acc_`). A full store loses the delivery; no backlog.
+- **Command rating** 0..`RATING_MAX` (20): +1 at each dawn (`RATING_NIGHT_HELD`), +1 more when no wall
+  cell was breached (`RATING_NO_BREACH`), +1 every `RATING_KILLS_PER_LEVEL` (250) kills (`RATING_KILLS`).
+  Each level adds `RATING_PER_LEVEL_PER_MIN` (10/min). Event `SupplyRatingUp` (a = rating, key = reason)
+  -> signal `supply_rating_up(rating, reason_key)`.
+- **Supply depot** (`supply_depot`, 3×3, 100 materials, 250 HP, max `DEPOT_MAX` = 3, `ERR_LIMIT_REACHED`):
+  +`DEPOT_PER_MIN` (20/min) each. Blocks like other buildings, burns like a warehouse.
+- `START_MATERIALS` 600 -> 1000, `BASE_MATERIALS_CAP` 600 -> 1500.
+- `get_state()`: `materials_per_min`, `supply_line_per_min`, `depots_per_min`, `supply_depots`,
+  `supply_depots_max`, `command_rating`, `command_rating_max`, `rating_kills`, `rating_kills_per_level`.
+  `get_cell_info` on a depot: `materials_per_min`.
+- The unlimited test option is unchanged (materials topped up, no income added). Tests that count
+  materials exactly call `Game::set_supply_line(false)`.
+
+## Balance pass 2: steady survivor flow (playtest 2026-12-15)
+
+Playtest: arrivals were one dice roll at dawn and the start crew of 6 already filled the post's
+4 beds + 2 outside, so nobody could join until tents were built and research stalled once the MG
+towers took every hand. Now:
+
+- **Arrivals through the day**: at each dawn (and at the start, for the rest of day 1) the day's
+  arrivals are scheduled at random times between 07:00 and 19:00 (`schedule_arrivals`, own RNG
+  stream `arrival_rng_`). Count = `SURVIVORS_PER_DAY` (3) + `SURVIVORS_PER_RATING` (0.25) × command
+  rating + `SURVIVORS_PER_RADIO` (2) × powered radio masts, max 12; −1 per death in the last 3 days;
+  halved when food would not last a day. Whole part certain, fraction a chance. Day 1 gets the share
+  of the day that is left.
+- **No bed, no entry**: an arrival with no free bed (`free_beds()`, so beds held for ordered soldiers
+  count as taken; nobody is let in to sleep outside) is turned away:
+  event `SurvivorTurnedAway` -> signal `survivor_turned_away()`, counted in `turned_away_today()`.
+- **Radio mast** (`radio_mast`, 1×1, 80 materials, 120 HP, 1 kW, max `RADIO_MAX` = 2): while powered
+  +2 arrivals a day and noise source `radio_mast` (+6).
+- Housing: command post 4 -> 8 beds, HQ bunker 8 -> 12.
+- `get_state()`: `survivors_per_day`, `survivors_base_per_day`, `survivors_rating_per_day`,
+  `survivors_radio_per_day`, `arrivals_left_today`, `survivors_expected_today`, `turned_away_today`, `radio_masts`.
+  `get_cell_info` on a mast: `on_air`.
+- Tests that count survivors exactly call `Game::set_survivor_arrivals(false)`.

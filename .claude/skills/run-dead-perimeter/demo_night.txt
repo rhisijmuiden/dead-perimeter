@@ -1,0 +1,18 @@
+# Menu -> new game -> draw two wall lines and place an MG with the mouse -> night.
+# Coordinates assume 1920x1080 and the camera's start pose after "wheel down 6".
+wait 10
+press new game
+wait 60
+wheel down 6
+wait 20
+key 1
+drag 700 300 1220 300
+drag 1220 300 1220 760
+eval world.get_state().materials
+key 3
+click 960 360
+key Escape
+key F9
+wait 150
+eval world.get_state()
+ss /tmp/dp-driver/night.png

@@ -1,0 +1,1085 @@
+keys,en,nl
+TAGLINE,Every wall buys another night.,Elke muur koopt weer een nacht.
+MENU_NEW_GAME,New game,Nieuw spel
+MENU_SEED,Map seed,Kaartseed
+MENU_SEED_PLACEHOLDER,Random,Willekeurig
+MENU_SEED_HINT,"Leave empty for a random map. Same seed, same map.","Laat leeg voor een willekeurige kaart. Zelfde seed, zelfde kaart."
+MENU_SEED_ROLL,Roll a random seed,Kies een willekeurige seed
+MENU_INFO,Info,Info
+MENU_QUIT,Quit to desktop,Afsluiten
+MENU_LANGUAGE,Language,Taal
+MENU_GRAPHICS,Graphics,Beeldkwaliteit
+GFX_LOW,Low,Laag
+GFX_MEDIUM,Medium,Middel
+GFX_HIGH,High,Hoog
+GFX_ULTRA,Ultra,Ultra
+MENU_CLOSE,Close,Sluiten
+MENU_BUILD,Build {v},Versie {v}
+LANG_EN,English,English
+LANG_NL,Nederlands,Nederlands
+INFO_TITLE,About this build,Over deze versie
+INFO_VERSION,Version,Versie
+INFO_CHANNEL,Update channel,Updatekanaal
+INFO_CHANNEL_PRODUCTION,Production,Productie
+INFO_CHANNEL_TEST,Test,Test
+INFO_CHECK_UPDATES,Check for updates,Zoek naar updates
+INFO_UPDATE_NOW,Update now,Nu bijwerken
+INFO_UPDATER_LATER,"Updates and channels arrive in a later build. Until then, install new builds by hand.",Updates en kanalen komen in een latere versie. Installeer nieuwe versies tot die tijd met de hand.
+INFO_CREDITS,"Fonts: Barlow, Barlow Condensed and Big Shoulders Stencil, under the SIL Open Font License 1.1. Made with Godot Engine.","Lettertypen: Barlow, Barlow Condensed en Big Shoulders Stencil, onder de SIL Open Font License 1.1. Gemaakt met Godot Engine."
+INFO_DEV_STUB,"dev stub, no C++ world","dev-stub, zonder C++-wereld"
+PAUSE_TITLE,Paused,Gepauzeerd
+PAUSE_SUBTITLE,Time is stopped. The dead wait too.,De tijd staat stil. De doden wachten ook.
+PAUSE_RESUME,Resume,Verder spelen
+PAUSE_MAIN_MENU,Main menu,Hoofdmenu
+GAMEOVER_TITLE,The perimeter fell,De linie is gevallen
+GAME_OVER_COMMAND_POST_LOST,"The command post is lost. Without it, the base cannot hold.",De commandopost is verloren. Zonder commandopost houdt de basis geen stand.
+GAME_OVER_OVERRUN,The dead overran the base.,De doden hebben de basis onder de voet gelopen.
+GAMEOVER_DAYS,Days survived,Dagen overleefd
+GAMEOVER_KILLED,Walkers down,Lopers neergehaald
+GAMEOVER_SEED,Map seed,Kaartseed
+GAMEOVER_RESTART,Restart this map,Deze kaart opnieuw
+RES_MATERIALS,Materials,Materiaal
+RES_FUEL,Fuel,Brandstof
+RES_AMMO,Ammo,Munitie
+RES_POWER,Power,Stroom
+RES_WALKERS,Walkers,Lopers
+RES_KILLED,Down,Neergehaald
+UNIT_LITRE,L,L
+UNIT_KW,kW,kW
+HUD_DAY_N,Day {n},Dag {n}
+HUD_NIGHT_N,Night {n},Nacht {n}
+HUD_DUSK_IN,Dusk in {h}h {m}m,Schemer over {h}u {m}m
+HUD_DAWN_IN,Dawn in {h}h {m}m,Zonsopgang over {h}u {m}m
+HUD_NOISE,Noise,Geluid
+HUD_NOISE_TOOLTIP,"Noise level 0–100. The louder the base, the bigger tonight's horde.","Geluidsniveau 0–100. Hoe luider de basis, hoe groter de horde vannacht."
+NOISE_QUIET,Quiet,Stil
+NOISE_AUDIBLE,Audible,Hoorbaar
+NOISE_LOUD,Loud,Luid
+NOISE_DEAFENING,Deafening,Oorverdovend
+HUD_HORDE_THREAT,Horde threat,Hordedreiging
+THREAT_LOW,low,laag
+THREAT_MODERATE,moderate,matig
+THREAT_HIGH,high,hoog
+THREAT_SEVERE,severe,ernstig
+HUD_NEXT_HORDE,Expected horde tonight,Verwachte horde vannacht
+HUD_HORDE_TONIGHT,Walkers left tonight,Lopers over vannacht
+HUD_WALKERS_UNIT,walkers,lopers
+HUD_HORDE_REMAINING,Out of a horde of {n}. Hold until dawn.,Van een horde van {n}. Houd stand tot zonsopgang.
+HUD_HOLD_THE_LINE,Hold until dawn.,Houd stand tot zonsopgang.
+HUD_NOISE_ADVICE,Every point of noise draws more walkers. A quiet day shrinks the horde.,Elk punt geluid trekt meer lopers. Een stille dag maakt de horde kleiner.
+HUD_LOUDEST_SOURCES,Loudest sources,Luidste bronnen
+HUD_NO_NOISE,Nothing is making noise.,Niets maakt geluid.
+NOISE_SRC_GENERATOR,Generator,Generator
+NOISE_SRC_MG_NEST,MG fire,MG-vuur
+NOISE_SRC_CONSTRUCTION,Construction,Bouwwerk
+NOISE_SRC_GATE,Gate motor,Poortmotor
+NOISE_SRC_EXPLOSION,Explosion,Explosie
+HUD_MENU_TOOLTIP,Menu (Esc),Menu (Esc)
+HUD_BUILD,Build,Bouwen
+HUD_BUILD_IDLE,Pick a tool or press 1–5. Click a structure to inspect it.,Kies een onderdeel of druk op 1–5. Klik op een bouwwerk om het te bekijken.
+HUD_POWER_GRID,Power grid,Stroomnet
+HUD_POWER_GRID_TOOLTIP,Show power lines and the power panel (P). Orange: powered. Grey: no power.,Toon stroomkabels en het stroompaneel (P). Oranje: stroom. Grijs: geen stroom.
+HUD_AUTO_REPAIR,Auto repair,Auto-reparatie
+HUD_AUTO_REPAIR_TOOLTIP,Builders repair damaged walls and structures when no dead are within 15 m. Costs materials.,Bouwers repareren beschadigde muren en gebouwen als er geen doden binnen 15 m zijn. Kost materialen.
+HUD_REPAIRING,Repairing {n},Repareren: {n}
+HUD_REFUND_HALF,50% back,50% terug
+HUD_SPEED,Speed,Snelheid
+HUD_SPEED_PAUSE_TOOLTIP,Pause (Space),Pauze (spatie)
+HUD_SPEED_1_TOOLTIP,Normal speed (F1),Normale snelheid (F1)
+HUD_SPEED_2_TOOLTIP,Double speed (F2),Dubbele snelheid (F2)
+HUD_SPEED_3_TOOLTIP,Triple speed (F3),Driedubbele snelheid (F3)
+HUD_DESELECT,Deselect (Esc),Deselecteren (Esc)
+HUD_TIP_ROTATE,Rotate,Draaien
+STRUCT_WALL,Wall,Muur
+STRUCT_GATE,Gate,Poort
+STRUCT_MG_NEST,MG tower,MG-toren
+STRUCT_GENERATOR,Generator,Generator
+STRUCT_POLE,Power pole,Stroompaal
+STRUCT_COMMAND_POST,Command post,Commandopost
+TOOL_DEMOLISH,Demolish,Slopen
+HINT_WALL,Click and drag to draw a wall. Lines snap straight or to 45°. R picks the tier.,Klik en sleep om een muur te trekken. Lijnen lopen recht of onder 45°. Met R kies je de tier.
+HINT_GATE,Click a wall section to turn it into a gate.,Klik op een stuk muur om er een poort van te maken.
+HINT_MG_NEST,Click open ground or a wall. R turns the 120° field of fire.,Klik op open grond of een muur. Met R draai je het vuurveld van 120°.
+HINT_GENERATOR,Powers everything its poles reach. Loud while it runs.,Levert stroom aan alles wat de palen bereiken. Luid zolang hij draait.
+HINT_POLE,Carries power 12 m. Place it within reach of a generator or pole.,Draagt stroom 12 m ver. Zet hem binnen bereik van een generator of paal.
+HINT_DEMOLISH,Click a structure to remove it. Half the materials come back.,Klik op een bouwwerk om het te slopen. De helft van het materiaal krijg je terug.
+TIP_CELLS,{n} cells,{n} vakken
+TIP_DEMOLISH_X,Demolish {name},{name} slopen
+ERR_NOT_BUILDABLE,"Can't build here. Pick open, dry ground.","Hier kun je niet bouwen. Kies open, droge grond."
+ERR_NO_MATERIALS,Not enough materials.,Niet genoeg materiaal.
+ERR_NO_MATERIALS_NEED,Not enough materials. Need {n} more.,Niet genoeg materiaal. Je komt er {n} tekort.
+ERR_GATE_NEEDS_WALL,A gate goes on an existing wall.,Een poort komt op een bestaande muur.
+ERR_OCCUPIED,Something is already built here.,Hier staat al iets.
+ERR_UNKNOWN_KIND,This structure can't be built in this build.,Dit bouwwerk kan in deze versie niet gebouwd worden.
+ERR_GAME_OVER,The game is over. Restart to build again.,Het spel is voorbij. Begin opnieuw om weer te bouwen.
+ERR_OFF_MAP,Outside the map.,Buiten de kaart.
+ERR_NOTHING_TO_DEMOLISH,Nothing to demolish here.,Hier valt niets te slopen.
+ERR_NO_POWER_REACH,Too far from a generator or pole.,Te ver van een generator of paal.
+TOAST_BUILT,Built. {n} materials used.,Gebouwd. {n} materiaal gebruikt.
+TOAST_DEMOLISHED,Demolished. Half the materials are back.,Gesloopt. De helft van het materiaal is terug.
+TOAST_GATE_OPENED,Gate opened.,Poort geopend.
+TOAST_GATE_CLOSED,Gate closed.,Poort gesloten.
+SEL_CONDITION,Condition,Staat
+SEL_GRID,Grid {x}-{y},Vak {x}-{y}
+SEL_OPEN,Open,Open
+SEL_CLOSED,Closed,Dicht
+SEL_POWERED,Powered,Heeft stroom
+SEL_UNPOWERED,No power,Geen stroom
+SEL_GATE_AUTO,Close automatically at dusk,Automatisch sluiten bij schemer
+SEL_OPEN_GATE,Open gate,Poort openen
+SEL_CLOSE_GATE,Close gate,Poort sluiten
+SEL_DEMOLISH,Demolish,Slopen
+SEL_ROTATE,Rotate,Draaien
+SEL_ROTATE_TOOLTIP,"Turn the field of fire 45° (R, Shift+R back). Free.","Draai het vuurveld 45° (R, Shift+R terug). Kost niets."
+TOAST_ROTATED,Field of fire turned.,Vuurveld gedraaid.
+SEL_NOTE_WALL,Crowd barriers with barbed wire. The dead go for the weakest section.,Dranghekken met prikkeldraad. De doden zoeken het zwakste stuk op.
+SEL_NOTE_GATE,Motor opens and closes it when powered. G works it by hand.,Met stroom gaat hij met een motor open en dicht. Met G bedien je hem met de hand.
+SEL_NOTE_MG_NEST,"Fires over your walls within its 120° arc. On a wall it is part of the line. R turns it for free. With power, the searchlight doubles its hit rate at night.",Vuurt over je muren binnen een boog van 120°. Op een muur hoort hij bij de linie. Met R draai je hem gratis. Met stroom verdubbelt het zoeklicht ’s nachts de trefkans.
+SEL_NOTE_GENERATOR,20 kW. Burns 4 L of fuel an hour while there is demand. Loud.,20 kW. Verbruikt 4 L brandstof per uur zolang er vraag is. Luid.
+SEL_NOTE_POLE,Carries power 12 m.,Draagt stroom 12 m ver.
+SEL_NOTE_COMMAND_POST,Lose this and the base falls.,"Valt deze, dan valt de basis."
+ALERT_DAWN_TITLE,Dawn. Day {n},Zonsopgang. Dag {n}
+ALERT_DAWN_BODY,The dead fall back. Repair the walls and expand.,De doden trekken zich terug. Herstel de muren en breid uit.
+ALERT_NIGHT_TITLE,Horde of {n} walkers inbound,Horde van {n} lopers op komst
+ALERT_NIGHT_BODY,"Night {night}. They come out of the dark, group after group.",Nacht {night}. Ze komen groep na groep uit het donker.
+ALERT_WALKERS,Walkers,Lopers
+ALERT_BREACH_TITLE,Wall breached,Muur doorbroken
+ALERT_BREACH_BODY,Grid {x}-{y}. The dead are through the line.,Vak {x}-{y}. De doden zijn door de linie.
+ALERT_SHOW,Show,Toon
+ALERT_LOST_TITLE,{name} destroyed,{name} vernietigd
+ALERT_LOST_BODY,Grid {x}-{y}.,Vak {x}-{y}.
+ALERT_NO_AMMO_TITLE,Out of ammo,Munitie op
+ALERT_NO_AMMO_BODY,MG towers have stopped firing.,De MG-torens vuren niet meer.
+ALERT_NO_FUEL_TITLE,Out of fuel,Brandstof op
+ALERT_NO_FUEL_BODY,Generators are down. No searchlights; gates work by hand only.,De generatoren liggen stil. Geen zoeklichten; poorten alleen met de hand.
+ALERT_NIGHT_TITLE_ONE,Horde of 1 walker inbound,Horde van 1 loper op komst
+HUD_WALKERS_UNIT_ONE,walker,loper
+ERR_CP_NO_DEMOLISH,The command post can't be demolished.,De commandopost kun je niet slopen.
+GAMEOVER_NIGHTS,Nights survived,Nachten overleefd
+CAT_DEFENCE,Defence,Verdediging
+CAT_POWER,Power,Stroom
+CAT_FOOD_WATER,Food & water,Voedsel en water
+CAT_BASE,Base,Basis
+HUD_CATEGORY_TOOLTIP,"Tab opens the next category, Shift+Tab the previous one.","Tab opent de volgende categorie, Shift+Tab de vorige."
+HUD_BUILD_IDLE_CAT,Pick a tool or press 1–{n}. Tab switches category.,Kies een onderdeel of druk op 1–{n}. Tab: andere categorie.
+STRUCT_WINDMILL,Windmill,Windmolen
+STRUCT_BATTERY,Battery bank,Accubank
+STRUCT_FIELD,Field,Akker
+STRUCT_FARMHOUSE,Farmhouse,Boerderij
+STRUCT_HAND_PUMP,Hand pump,Handpomp
+STRUCT_WATER_PUMP,Water pump,Waterpomp
+STRUCT_WATER_TOWER,Water tower,Watertoren
+STRUCT_TENT,Tent,Tent
+STRUCT_WAREHOUSE,Warehouse,Opslagloods
+HINT_WINDMILL,"Quiet power from the wind, up to 8 kW. Connect it with poles.","Stille stroom uit de wind, tot 8 kW. Sluit hem aan met palen."
+HINT_BATTERY,Stores 40 kWh of surplus power for when the wind drops.,Slaat 40 kWh overschot op voor als de wind gaat liggen.
+HINT_FIELD,3×3 plot. One worker grows food by day while there is water.,Perceel van 3×3. Eén werker verbouwt overdag voedsel zolang er water is.
+HINT_FARMHOUSE,Two workers. Fields within 8 m grow 25% more each.,Twee werkers. Akkers binnen 8 m leveren elk 25% meer op.
+HINT_HAND_PUMP,One worker pumps 2 water an hour. No power needed.,Eén werker pompt 2 water per uur. Geen stroom nodig.
+HINT_WATER_PUMP,One worker pumps 6 water an hour. Needs 3 kW.,Eén werker pompt 6 water per uur. Heeft 3 kW nodig.
+HINT_WATER_TOWER,Stores 300 extra water.,Slaat 300 extra water op.
+HINT_TENT,Sleeps 4. People without a bed lose morale.,"Slaapplek voor 4. Wie geen bed heeft, verliest moreel."
+HINT_WAREHOUSE,"More room for materials, food, ammo and fuel. R turns it.","Meer ruimte voor materiaal, voedsel, munitie en brandstof. Met R draai je hem."
+SEL_NOTE_WINDMILL,Up to 8 kW in a strong wind. Low noise.,Tot 8 kW bij harde wind. Weinig geluid.
+SEL_NOTE_BATTERY,Charges from surplus power and covers shortfalls before a generator starts.,Laadt op met overschot en vangt tekorten op voordat een generator start.
+SEL_NOTE_FIELD,Grows food by day while there is water in stock. Walkers trample it.,Levert overdag voedsel zolang er water is. Lopers vertrappen het.
+SEL_NOTE_FARMHOUSE,Produces food and makes nearby fields 25% more productive.,Levert voedsel en maakt akkers in de buurt 25% productiever.
+SEL_NOTE_HAND_PUMP,Slow but needs no power.,"Langzaam, maar werkt zonder stroom."
+SEL_NOTE_WATER_PUMP,Fast groundwater pump. Stops without power.,Snelle grondwaterpomp. Stopt zonder stroom.
+SEL_NOTE_WATER_TOWER,Adds 300 to the water you can store.,Je kunt 300 water meer opslaan.
+SEL_NOTE_TENT,Beds for 4 survivors.,Bedden voor 4 overlevenden.
+SEL_NOTE_WAREHOUSE,"Adds 400 materials, 200 food, 3,000 ammo and 300 L fuel to storage.","Geeft 400 materiaal, 200 voedsel, 3.000 munitie en 300 L brandstof extra opslag."
+RES_FOOD,Food,Voedsel
+RES_WATER,Water,Water
+RES_SURVIVORS,Survivors,Overlevenden
+RES_MORALE,Morale,Moreel
+UNIT_PER_HOUR,/h,/u
+UNIT_KWH,kWh,kWh
+TIP_FOOD,Food: {v} of {cap}. {rate} an hour. Each survivor eats 1 a day.,Voedsel: {v} van {cap}. {rate} per uur. Iedere overlevende eet 1 per dag.
+TIP_WATER,Water: {v} of {cap}. {rate} an hour. Each survivor drinks 1.5 a day; fields use water too.,"Water: {v} van {cap}. {rate} per uur. Iedere overlevende drinkt 1,5 per dag; akkers gebruiken ook water."
+TIP_SURVIVORS,"{n} survivors, beds for {cap}, {idle} without work. Open the base panel with B.","{n} overlevenden, bedden voor {cap}, {idle} zonder werk. Open het basispaneel met B."
+TIP_MORALE,Morale {n} of 100. Below 30 work slows down; below 10 people leave. Open the base panel with B.,Moreel {n} van 100. Onder 30 gaat het werk trager; onder 10 vertrekken mensen. Open het basispaneel met B.
+TIP_STOCK,{name}: {v} of {cap} stored. Anything above that is lost.,"{name}: {v} van {cap} opgeslagen. Wat erboven komt, gaat verloren."
+MORALE_HIGH,High,Hoog
+MORALE_STEADY,Steady,Stabiel
+MORALE_SHAKY,Shaky,Wankel
+MORALE_LOW,Low,Laag
+MORALE_BREAKING,Breaking,Breekt
+BASE_TITLE,Base,Basis
+BASE_SURVIVORS,Survivors,Overlevenden
+BASE_HOUSING,Beds,Bedden
+BASE_IDLE,No work,Zonder werk
+BASE_MORALE,Morale,Moreel
+BASE_MORALE_NONE,Nothing is moving morale right now.,Op dit moment beïnvloedt niets het moreel.
+BASE_MORALE_SLOW,Work runs at 60% while morale is below 30.,Onder 30 moreel gaat het werk op 60%.
+BASE_PRIORITY,Job priority,Werkvolgorde
+BASE_PRIORITY_HINT,Jobs fill from the top down. Drag a row or use the arrows.,Banen worden van boven naar beneden gevuld. Sleep een rij of gebruik de pijlen.
+BASE_MOVE_UP,Move {name} up,{name} omhoog
+BASE_MOVE_DOWN,Move {name} down,{name} omlaag
+BASE_WORKERS,{n} at work,{n} aan het werk
+BASE_PEOPLE,People,Mensen
+BASE_EMPTY,Nobody here yet. Survivors arrive at dawn when there is food and room.,Nog niemand. Overlevenden komen bij zonsopgang als er voedsel en ruimte is.
+BASE_CLOSE_TOOLTIP,Close (B),Sluiten (B)
+BASE_OPEN_TOOLTIP,"Base: survivors, jobs and morale (B)","Basis: overlevenden, werk en moreel (B)"
+BASE_SHOW_JOB,Show {name}'s workplace,Toon de werkplek van {name}
+BASE_UNAVAILABLE,Survivors arrive in a later build.,Overlevenden komen in een latere versie.
+JOBCAT_DEFENCE,Defence,Verdediging
+JOBCAT_WATER,Water,Water
+JOBCAT_FOOD,Food,Voedsel
+JOBCAT_REPAIR,Repair crew,Reparatieploeg
+JOBCAT_DEFENCE_DESC,Gunners on MG towers,Schutters op MG-torens
+JOBCAT_WATER_DESC,Hand and water pumps,Hand- en waterpompen
+JOBCAT_FOOD_DESC,Fields and farmhouses,Akkers en boerderijen
+JOBCAT_REPAIR_DESC,One damaged cell each,Eén vak per persoon
+JOB_GUNNER,Gunner,Schutter
+JOB_FIELD_HAND,Field hand,Landarbeider
+JOB_FARMER,Farmer,Boer
+JOB_WATER_CARRIER,Water hauler,Waterhaler
+JOB_PUMP_OPERATOR,Pump operator,Pompbediener
+JOB_BUILDER,Builder,Bouwer
+JOB_IDLE,No job,Geen werk
+JOB_AT,"{job}, grid {x}-{y}","{job}, vak {x}-{y}"
+PWR_TITLE,Power,Stroom
+PWR_SOURCES,Production,Opwekking
+PWR_DEMAND,Demand,Verbruik
+PWR_SRC_WIND,Windmills,Windmolens
+PWR_SRC_GENERATOR,Generators,Generatoren
+PWR_SRC_BATTERY,Batteries,Accu’s
+PWR_RUNNING,{n} running,{n} draaien
+PWR_RUNNING_ONE,1 running,1 draait
+PWR_STANDBY,Standing by,Stand-by
+PWR_BUILT,{n} built,{n} gebouwd
+PWR_NONE,None built,Niet gebouwd
+PWR_CHARGING,Charging,Laadt op
+PWR_DISCHARGING,Discharging,Ontlaadt
+PWR_HOLDING,Holding,Stabiel
+PWR_BATTERY,Battery,Accu
+PWR_NO_BATTERY,No battery bank yet. Surplus wind power is lost.,Nog geen accubank. Overschot aan windstroom gaat verloren.
+PWR_WIND,Wind,Wind
+PWR_WIND_FROM,From the {dir},Uit het {dir}
+PWR_WIND_TOOLTIP,Wind strength and direction. Windmills give up to 8 kW in a strong wind.,Windkracht en -richting. Windmolens leveren tot 8 kW bij harde wind.
+WIND_CALM,Calm,Windstil
+WIND_LIGHT,Light breeze,Zwakke wind
+WIND_FRESH,Fresh breeze,Matige wind
+WIND_STRONG,Strong wind,Harde wind
+DIR_N,north,noorden
+DIR_NE,north-east,noordoosten
+DIR_E,east,oosten
+DIR_SE,south-east,zuidoosten
+DIR_S,south,zuiden
+DIR_SW,south-west,zuidwesten
+DIR_W,west,westen
+DIR_NW,north-west,noordwesten
+PWR_SWITCHBOARD,Switchboard,Schakelkast
+PWR_ORDER,"Wind first, then batteries, then generators.","Eerst wind, dan accu’s, dan generatoren."
+PWR_QUIET_NIGHTS,Quiet nights,Stille nachten
+PWR_QUIET_NIGHTS_TOOLTIP,"Generators never run at night. Less noise, fewer walkers, but searchlights and pumps may go dark.","Generatoren draaien ’s nachts nooit. Minder geluid en minder lopers, maar zoeklichten en pompen kunnen uitvallen."
+PWR_THRESHOLD,Start generators below,Generatoren starten onder
+PWR_THRESHOLD_TOOLTIP,Generators only start when the batteries drop below this level and there is a shortfall.,Generatoren starten pas als de accu’s onder dit niveau zakken en er een tekort is.
+PWR_PERCENT,{n}%,{n}%
+SEL_WORKERS,Workers,Werkers
+SEL_PRODUCTION,Output,Opbrengst
+SEL_STORED,Stored,Opgeslagen
+SEL_RATE_FOOD,{v} food an hour,{v} voedsel per uur
+SEL_RATE_WATER,{v} water an hour,{v} water per uur
+SEL_RATE_KW,{v} kW,{v} kW
+SEL_STORED_KWH,{v} kWh,{v} kWh
+SEL_STORED_UNITS,{v},{v}
+SEL_NO_GUNNER,No gunner,Geen schutter
+SEL_NO_GUNNER_NOTE,An unmanned tower doesn't fire. Move Defence up in the job priority (B) or take in more survivors.,Een onbemande toren vuurt niet. Zet Verdediging hoger in de werkvolgorde (B) of neem meer overlevenden op.
+SEL_UNSTAFFED,No workers,Geen werkers
+SEL_STAFFED,Staffed,Bemand
+SEL_UNDERSTAFFED,Short-handed,Onderbezet
+ALERT_ARRIVED_TITLE,{name} joined the base,{name} sluit zich aan
+ALERT_ARRIVED_BODY,Survivors: {n}. Beds: {cap}.,Overlevenden: {n}. Bedden: {cap}.
+ALERT_LEFT_TITLE,{name} left the base,{name} heeft de basis verlaten
+ALERT_DIED_TITLE,{name} is dead,{name} is dood
+ALERT_SHORTAGE_TITLE,Out of {name},{name} op
+ALERT_SHORTAGE_FOOD_TITLE,Out of food,Voedsel op
+ALERT_SHORTAGE_FOOD_BODY,Morale drops fast. Build fields or a farmhouse and staff them.,Het moreel zakt snel. Bouw akkers of een boerderij en zet er mensen op.
+ALERT_SHORTAGE_WATER_TITLE,Out of water,Water op
+ALERT_SHORTAGE_WATER_BODY,Morale drops fast and fields stop. Build a pump and staff it.,Het moreel zakt snel en akkers liggen stil. Bouw een pomp en zet er iemand op.
+ALERT_SHORTAGE_BODY,Morale drops while it lasts.,"Zolang dat duurt, zakt het moreel."
+SURVIVOR_LEFT_HUNGER,A full day without food.,Een hele dag zonder voedsel.
+SURVIVOR_LEFT_THIRST,A full day without water.,Een hele dag zonder water.
+SURVIVOR_LEFT_MORALE,Morale broke.,Het moreel was op.
+DEATH_TOWER_LOST,Killed when their MG tower fell.,Omgekomen toen de MG-toren viel.
+DEATH_BUILDING_LOST,Killed when their workplace was destroyed.,Omgekomen toen de werkplek werd vernietigd.
+MORALE_FOOD_OK,Food for more than a day,Voedsel voor meer dan een dag
+MORALE_WATER_OK,Water for more than a day,Water voor meer dan een dag
+MORALE_POWERED,The base has power,De basis heeft stroom
+MORALE_HOUSED,A bed for everyone,Een bed voor iedereen
+MORALE_SLEEPING_OUTSIDE,Sleeping outside,Buiten slapen
+MORALE_FOOD_SHORT,No food,Geen voedsel
+MORALE_WATER_SHORT,No water,Geen water
+MORALE_DEATHS,Recent deaths,Recente doden
+MORALE_BREACHES,Walls breached,Muren doorbroken
+ERR_FOOTPRINT_BLOCKED,"Not enough room. Every cell must be open, dry ground.","Te weinig ruimte. Elk vak moet open, droge grond zijn."
+TIP_SIZE,{w}×{h} cells,{w}×{h} vakken
+TIP_POWER_USE,Uses {n} kW,Verbruikt {n} kW
+HUD_KILLED_N,{n} down,{n} neergehaald
+SEL_STORED_OF,{v} of {cap},{v} van {cap}
+SEL_RATE_KW_GEN,{v} kW,{v} kW
+NOISE_SRC_WINDMILL,Windmills,Windmolens
+RESEARCH_WALL_T2,Stake fence,Palenhek
+RESEARCH_WALL_T2_DESC,"Tier 2 walls: rows of sharpened wooden stakes. 180 HP, 8 materials a cell.","Muren van tier 2: rijen aangepunte houten palen. 180 HP, 8 materiaal per vak."
+RESEARCH_WALL_T3,Chain-link and razor wire,Gaashek met scheermesdraad
+RESEARCH_WALL_T3_DESC,"Tier 3 walls: chain-link panels on posts with razor wire on top. 260 HP, 12 materials a cell.","Muren van tier 3: gaashekken op palen met scheermesdraad erop. 260 HP, 12 materiaal per vak."
+RESEARCH_WALL_T4,Timber palisade,Houten palissade
+RESEARCH_WALL_T4_DESC,"Tier 4 walls: a tall log palisade with a walkway behind it. 420 HP, 20 materials a cell.","Muren van tier 4: een hoge palissade van boomstammen met een looppad erachter. 420 HP, 20 materiaal per vak."
+RESEARCH_WALL_T5,Steel fencing,Stalen hekwerk
+RESEARCH_WALL_T5_DESC,"Tier 5 walls: welded steel panels between I-beam posts. 600 HP, 26 materials a cell.","Muren van tier 5: gelaste stalen panelen tussen I-balken. 600 HP, 26 materiaal per vak."
+RESEARCH_WALL_T6,Concrete T-walls,Betonnen T-muren
+RESEARCH_WALL_T6_DESC,"Tier 6 walls: concrete T-wall blocks with a scaffold walkway. 900 HP, 40 materials a cell.","Muren van tier 6: betonnen T-muurblokken met een steigerpad. 900 HP, 40 materiaal per vak."
+RESEARCH_WALL_T7,Reinforced concrete,Gewapend beton
+RESEARCH_WALL_T7_DESC,"Tier 7 walls: a tall poured wall with a parapet and a wide walkway. 1,400 HP, 60 materials a cell.","Muren van tier 7: een hoge gestorte muur met borstwering en een breed looppad. 1.400 HP, 60 materiaal per vak."
+RESEARCH_REINFORCED_GATES,Reinforced gates,Versterkte poorten
+RESEARCH_REINFORCED_GATES_DESC,"Gates get twice the HP, including the gates you already have.","Poorten krijgen dubbel zoveel HP, ook de poorten die er al staan."
+RESEARCH_MG_DRILL,MG drill,MG-training
+RESEARCH_MG_DRILL_DESC,Gunners train on the towers and hit 10 percentage points more often.,Schutters trainen op de torens en raken 10 procentpunt vaker.
+RESEARCH_SEARCHLIGHT_OPTICS,Searchlight optics,Zoeklichtoptiek
+RESEARCH_SEARCHLIGHT_OPTICS_DESC,Better lenses: a powered searchlight raises the night hit bonus from ×2 to ×2.5.,"Betere lenzen: een zoeklicht met stroom verhoogt de nachtbonus op de trefkans van ×2 naar ×2,5."
+RESEARCH_FAST_TRAVERSE,Fast traverse,Snel zwenken
+RESEARCH_FAST_TRAVERSE_DESC,"MG turrets turn at 140° a second instead of 90°, so they switch targets faster.",MG-koepels draaien 140° per seconde in plaats van 90° en wisselen zo sneller van doel.
+RESEARCH_GROUNDWATER_PUMPS,Groundwater pumps,Grondwaterpompen
+RESEARCH_GROUNDWATER_PUMPS_DESC,Unlocks the water pump: 6 water an hour for one worker. Needs 3 kW.,Ontgrendelt de waterpomp: 6 water per uur met één werker. Heeft 3 kW nodig.
+RESEARCH_BATTERY_BANKS,Battery banks,Accubanken
+RESEARCH_BATTERY_BANKS_DESC,Unlocks the battery bank: stores 40 kWh of surplus power.,Ontgrendelt de accubank: slaat 40 kWh overschot op.
+RESEARCH_IRRIGATION,Irrigation,Irrigatie
+RESEARCH_IRRIGATION_DESC,Ditches and hoses: fields grow 25% more food.,Sloten en slangen: akkers leveren 25% meer voedsel.
+RESEARCH_LARGE_STORAGE,Large storage,Grote opslag
+RESEARCH_LARGE_STORAGE_DESC,Racks and mezzanines: warehouses hold 50% more.,Stellingen en tussenvloeren: opslagloodsen kunnen 50% meer kwijt.
+WALL_T1,Crowd barriers,Dranghekken
+WALL_T2,Stake fence,Palenhek
+WALL_T3,Chain-link and razor wire,Gaashek met scheermesdraad
+WALL_T4,Timber palisade,Houten palissade
+WALL_T5,Steel fencing,Stalen hekwerk
+WALL_T6,Concrete T-walls,Betonnen T-muren
+WALL_T7,Reinforced concrete wall,Muur van gewapend beton
+WALL_TIER_SHORT,T{n},T{n}
+SEL_NOTE_WALL_T1,Crowd barriers with barbed wire. The dead go for the weakest section.,Dranghekken met prikkeldraad. De doden zoeken het zwakste stuk op.
+SEL_NOTE_WALL_T2,Sharpened wooden stakes. The dead go for the weakest section.,Aangepunte houten palen. De doden zoeken het zwakste stuk op.
+SEL_NOTE_WALL_T3,"Chain-link with razor wire. You can see through it, and so can they.","Gaashek met scheermesdraad. Je kijkt erdoorheen, en zij ook."
+SEL_NOTE_WALL_T4,A solid log palisade with a walkway behind it.,Een dichte palissade van boomstammen met een looppad erachter.
+SEL_NOTE_WALL_T5,"Welded steel panels. Strong, with gaps you can see through.","Gelaste stalen panelen. Sterk, met kieren waar je doorheen kijkt."
+SEL_NOTE_WALL_T6,Concrete T-wall blocks with a scaffold walkway.,Betonnen T-muurblokken met een steigerpad.
+SEL_NOTE_WALL_T7,Poured reinforced concrete with a parapet. The strongest wall you can build.,Gestort gewapend beton met borstwering. De sterkste muur die je kunt bouwen.
+BRANCH_CONSTRUCTION,Construction,Bouw
+BRANCH_DEFENCE,Defence,Verdediging
+BRANCH_ECONOMY,Economy,Economie
+BRANCH_OTHER,Other,Overig
+RESEARCH_TITLE,Research,Onderzoek
+RESEARCH_POINTS,Research points,Onderzoekspunten
+COMMAND_POINTS,Command points,Commandopunten
+TIP_RP,Research points pay for research. You earn them at dawn after every night and for every walker down.,Met onderzoekspunten betaal je onderzoek. Je krijgt ze bij zonsopgang na elke nacht en voor elke neergehaalde loper.
+TIP_CP,Command points come with research points. Spend them on requisitions in the command panel (C).,Commandopunten krijg je samen met onderzoekspunten. Besteed ze aan aanvragen in het commandopaneel (C).
+RESEARCH_RESEARCHERS,Researchers,Onderzoekers
+RESEARCH_SPEED,Speed,Tempo
+RESEARCH_SPEED_TOOLTIP,"Research hours per in-game hour, all tents together. A novice gives ×1.0, a specialist ×1.5, an expert ×2.0.","Onderzoeksuren per speluur, alle tenten samen. Een beginner geeft ×1,0, een specialist ×1,5, een expert ×2,0."
+RESEARCH_CLOSE_TOOLTIP,Close (T or Esc),Sluiten (T of Esc)
+RESEARCH_QUEUE,Queue,Wachtrij
+RESEARCH_QUEUE_COUNT,{n} of {max},{n} van {max}
+RESEARCH_UNAVAILABLE,Research arrives in a later build.,Onderzoek komt in een latere versie.
+RESEARCH_HOURS,{n} h,{n} u
+RESEARCH_DEQUEUE_TOOLTIP,Remove from the queue. A started node gives its RP back.,Uit de wachtrij halen. Een gestart onderdeel geeft zijn OP terug.
+RESEARCH_STATE_DONE,Done,Klaar
+RESEARCH_STATE_ACTIVE,Researching {p}%,Bezig {p}%
+RESEARCH_STATE_QUEUED,Queued #{n},In wachtrij #{n}
+RESEARCH_STATE_QUEUED_PLAIN,Queued,In wachtrij
+RESEARCH_STATE_WAITING,Waiting for RP,Wacht op OP
+RESEARCH_STATE_AVAILABLE,Available,Beschikbaar
+RESEARCH_STATE_LOCKED,Locked,Vergrendeld
+RESEARCH_CARD_TIP_QUEUE,"Click to queue, with everything it needs first.","Klik om in de wachtrij te zetten, met alles wat ervoor nodig is."
+RESEARCH_CARD_TIP_DEQUEUE,Right-click or × to remove it from the queue.,Rechtsklik of × om het uit de wachtrij te halen.
+RESEARCH_LEFT,{p}% · {t} left,{p}% · nog {t}
+RESEARCH_STALLED,Nobody at the tent,Niemand in de tent
+RESEARCH_NEED_RP,Needs {n} more RP,Nog {n} OP nodig
+RESEARCH_AFTER_PREREQ,After its prerequisites,Na de vereisten
+RESEARCH_NEXT_UP,Waiting its turn,Wacht op zijn beurt
+RESEARCH_NO_RESEARCHERS,Nobody is researching. Build a research tent (Base) and keep Research in the job priority (B).,Niemand doet onderzoek. Bouw een onderzoekstent (Basis) en houd Onderzoek in de werkvolgorde (B).
+RESEARCH_QUEUE_EMPTY,"Nothing queued. Click a card below to queue it, with everything it needs first.","De wachtrij is leeg. Klik op een kaart hieronder om die in de wachtrij te zetten, met alles wat ervoor nodig is."
+RESEARCH_WAITING_NOTE,The next node waits for research points. Survive the night or bring walkers down to earn more.,Het volgende onderdeel wacht op onderzoekspunten. Overleef de nacht of haal lopers neer om meer te verdienen.
+RESEARCH_FACTS,{rp} RP · {h} research hours,{rp} OP · {h} onderzoeksuren
+RESEARCH_REQUIRES,Requires: {list},Vereist: {list}
+RESEARCH_REQUIRES_NONE,nothing,niets
+RESEARCH_UNLOCKS,Unlocks: {list},Ontgrendelt: {list}
+RESEARCH_ACT_DONE,Researched,Onderzocht
+RESEARCH_ACT_DEQUEUE,Remove from queue,Uit wachtrij halen
+RESEARCH_ACT_QUEUE_ALL,Queue with prerequisites,In wachtrij met vereisten
+RESEARCH_ACT_QUEUE,Queue,In wachtrij
+RESEARCH_QUEUE_FULL,The queue is full (8). Remove something first.,De wachtrij is vol (8). Haal er eerst iets uit.
+RESEARCH_CANT_QUEUE,Can't queue that.,Dat kan niet in de wachtrij.
+RESEARCH_DEQUEUED_REFUND,Removed from the queue. {n} RP back.,Uit de wachtrij gehaald. {n} OP terug.
+RES_RESEARCH,Research,Onderzoek
+UNIT_RP,RP,OP
+UNIT_CP,CP,CP
+TIP_POINTS,"{rp} research points (RP), {cp} command points (CP). Open research with T.","{rp} onderzoekspunten (OP), {cp} commandopunten (CP). Open onderzoek met T."
+TIP_POINTS_ACTIVE,"Researching: {name}, {p}%.","Onderzoek: {name}, {p}%."
+POINTS_TITLE,Points earned,Punten verdiend
+POINTS_NIGHT_SURVIVED,Night survived,Nacht overleefd
+POINTS_NO_BREACH,No wall breached,Geen muur doorbroken
+POINTS_GAIN_RP,+{n} RP,+{n} OP
+POINTS_GAIN_CP,+{n} CP,+{n} CP
+HUD_UPGRADING,Upgrading {n},Verbeteren: {n}
+HUD_TIER_CYCLE,Next tier,Volgende tier
+HUD_TIER_LOCKED,Locked,Vergrendeld
+HUD_PER_CELL,{n}/cell,{n}/vak
+HUD_PER_CELL_TIER,{n}/cell · T{tier},{n}/vak · T{tier}
+HUD_TIER_LOCKED_TIP,Locked. Research {name} first (T).,Vergrendeld. Onderzoek eerst {name} (T).
+HUD_TIER_NEEDS,T{tier} {name}: research {node} first ({rp} RP). Click to open research.,T{tier} {name}: onderzoek eerst {node} ({rp} OP). Klik om onderzoek te openen.
+HUD_TIER_LINE,T{tier} {name} · {hp} HP · {n} materials a cell,T{tier} {name} · {hp} HP · {n} materiaal per vak
+HUD_TILE_LOCKED_TIP,Locked. Research {name} first (T).,Vergrendeld. Onderzoek eerst {name} (T).
+HUD_RESEARCH_X,Research: {name},Onderzoek: {name}
+HUD_UPGRADE_TO,To T{n},Naar T{n}
+TOOL_UPGRADE,Upgrade,Verbeteren
+HINT_UPGRADE,Drag along a wall to raise it to the picked tier. You pay the difference now; the repair crew builds it after repairs.,Sleep langs een muur om hem naar de gekozen tier te brengen. Je betaalt nu het verschil; de reparatieploeg bouwt het na de reparaties.
+TIP_TIER,T{tier} {name},T{tier} {name}
+TIP_UPGRADE_TO,Upgrade to T{tier},Verbeteren naar T{tier}
+ERR_NOT_RESEARCHED,Not researched yet.,Nog niet onderzocht.
+ERR_NOT_RESEARCHED_NODE,Research {name} first.,Onderzoek eerst {name}.
+ERR_NOTHING_TO_UPGRADE,No lower-tier wall here. Drag along an existing wall.,Hier staat geen muur van een lagere tier. Sleep langs een bestaande muur.
+TOAST_UPGRADE_ORDERED,{n} cells to T{tier} ordered. {cost} materials paid.,{n} vakken naar T{tier} besteld. {cost} materiaal betaald.
+SEL_TIER,Tier,Tier
+SEL_TIER_VALUE,T{tier} · {hp} HP max,T{tier} · max. {hp} HP
+SEL_UPGRADING_TO,Upgrading to T{tier}: {p}%,Wordt verbeterd naar T{tier}: {p}%
+SEL_TIER_MAX,This is the strongest wall tier.,Dit is de sterkste muurtier.
+SEL_UPGRADE_SECTION,Upgrade section to T{tier},Sectie verbeteren naar T{tier}
+SEL_UPGRADE_NEEDS,Research {name} to upgrade this wall.,Onderzoek {name} om deze muur te verbeteren.
+SEL_UPGRADE_ALL_QUEUED,The whole section is already being upgraded.,De hele sectie wordt al verbeterd.
+SEL_UPGRADE_COST,"{n} connected cells · {cost} materials, paid now.","{n} aaneengesloten vakken · {cost} materiaal, nu betaald."
+SEL_RESEARCH,Research,Onderzoek
+SEL_RESEARCH_IDLE,Nothing to work on,Niets om aan te werken
+SEL_RESEARCH_ON,{name} {p}% · ×{rate},{name} {p}% · ×{rate}
+STRUCT_RESEARCH_TENT,Research tent,Onderzoekstent
+HINT_RESEARCH_TENT,"2×2. Three researchers work through the research queue, day and night.","2×2. Drie onderzoekers werken de onderzoekswachtrij af, dag en nacht."
+SEL_NOTE_RESEARCH_TENT,"Researchers work here day and night. If it falls with them inside, they die.","Onderzoekers werken hier dag en nacht. Valt de tent terwijl ze erin zitten, dan komen ze om."
+JOBCAT_RESEARCH,Research,Onderzoek
+JOBCAT_RESEARCH_DESC,Research tents,Onderzoekstenten
+JOB_RESEARCHER,Researcher,Onderzoeker
+SKILL_NOVICE,Novice,Beginner
+SKILL_SPECIALIST,Specialist,Specialist
+SKILL_EXPERT,Expert,Expert
+SKILL_TOOLTIP_0,Novice: 1 research hour an hour. Specialist after 24 hours at the tent.,Beginner: 1 onderzoeksuur per uur. Specialist na 24 uur in de tent.
+SKILL_TOOLTIP_1,Specialist: 1.5 research hours an hour. Expert after 72 more hours at the tent.,"Specialist: 1,5 onderzoeksuur per uur. Expert na nog 72 uur in de tent."
+SKILL_TOOLTIP_2,Expert: 2 research hours an hour.,Expert: 2 onderzoeksuren per uur.
+SKILL_PROGRESS,{p}% to the next level.,{p}% naar het volgende niveau.
+ALERT_RESEARCH_DONE_TITLE,{name} researched,{name} onderzocht
+ALERT_RESEARCH_DONE_BODY,Now in effect.,Werkt vanaf nu.
+ALERT_RESEARCH_DONE_TIER,T{tier} walls can be built. Upgrade existing walls with the Upgrade tool.,Muren van T{tier} kun je nu bouwen. Verbeter bestaande muren met Verbeteren.
+ALERT_RESEARCH_DONE_UNLOCK,{name} can now be built.,{name} kun je nu bouwen.
+ALERT_PROMOTED_TITLE,{name} is now {skill},{name} is nu {skill}
+ALERT_PROMOTED_BODY_1,Researches 1.5 times as fast.,"Doet 1,5 keer zo snel onderzoek."
+ALERT_PROMOTED_BODY_2,Researches twice as fast.,Doet twee keer zo snel onderzoek.
+DURATION_HM,{h}h {m}m,{h}u {m}m
+DURATION_M,{m} min,{m} min
+SEL_UPGRADE_COST_SHORT,{n} connected cells · {cost} materials. Need {short} more.,{n} aaneengesloten vakken · {cost} materiaal. Je komt er {short} tekort.
+STRUCT_BARRACKS,Barracks,Barak
+HINT_BARRACKS,"3×2. Sleeps 8, soldiers first. Lit at night (2 kW).","3×2. Slaapplek voor 8, eerst voor soldaten. 's Nachts verlicht (2 kW)."
+SEL_NOTE_BARRACKS,Beds for 8 survivors. The lights draw 2 kW at night.,Bedden voor 8 overlevenden. De verlichting gebruikt 's nachts 2 kW.
+STRUCT_HQ_BUNKER,HQ bunker,HQ-bunker
+HINT_HQ_BUNKER,"Move the 4×4 footprint so it covers the command post, then click. Esc cancels.",Schuif de 4×4 plattegrond over de commandopost en klik. Esc annuleert.
+SEL_NOTE_HQ_BUNKER,"Beds for 12, 4 research desks and a roof helipad. Lose it and the base falls.","Bedden voor 12, 4 onderzoeksplekken en een helikopterplatform op het dak. Valt de bunker, dan valt de basis."
+SEL_BEDS,Beds,Bedden
+SEL_BEDS_VALUE,{n} beds,{n} bedden
+SEL_HQ_UPGRADE,Upgrade to HQ bunker,Uitbouwen tot HQ-bunker
+SEL_HQ_LOCKED_TIP,Open the research panel on HQ bunker,Open het onderzoekspaneel bij HQ-bunker
+SEL_HQ_NEEDS,Research {name} first ({rp} RP). Click to open research.,Onderzoek eerst {name} ({rp} OP). Klik om onderzoek te openen.
+SEL_HQ_FACTS,"4×4 around the post · {cost} materials, paid now · {h} h to build. Beds for 12, 4 research desks, a roof helipad.","4×4 om de post · {cost} materiaal, nu betaald · {h} u bouwtijd. Bedden voor 12, 4 onderzoeksplekken, een helikopterplatform op het dak."
+SEL_HQ_FACTS_SHORT,4×4 around the post · {cost} materials. Need {short} more.,4×4 om de post · {cost} materiaal. Je komt er {short} tekort.
+SEL_HQ_BUILDING,Building the HQ bunker,HQ-bunker in aanbouw
+SEL_HQ_BUILDING_STATUS,Upgrading,Wordt uitgebouwd
+SEL_HQ_ETA,About {h}h {m}m left. High Command engineers build it; the post keeps working.,Nog ongeveer {h}u {m}m. De genie van het opperbevel bouwt; de post blijft werken.
+TOAST_HQ_ORDERED,HQ bunker ordered. {n} materials paid.,HQ-bunker besteld. {n} materiaal betaald.
+HUD_SUPPLY_INBOUND,Inbound,Onderweg
+TIP_SUPPLY,Next supply flight at {time} (in {h}h {m}m).,Volgende bevoorradingsvlucht om {time} (over {h}u {m}m).
+TIP_SUPPLY_LOAD,"About {food} food, 600 ammo and 40 L fuel, as far as storage allows.","Ongeveer {food} voedsel, 600 munitie en 40 L brandstof, voor zover de opslag het toelaat."
+TIP_SUPPLY_WHERE,It lands {where}. Loud: the rotors draw walkers.,Hij landt {where}. Luid: de rotors lokken lopers.
+ALERT_RESEARCH_DONE_UNLOCK_2,{a} and {b} can now be built.,{a} en {b} kun je nu bouwen.
+TIP_SUPPLY_INBOUND,The supply helicopter is inbound and lands {where}. Rotor noise +40: walkers nearby will come.,De bevoorradingshelikopter is onderweg en landt {where}. Rotorlawaai +40: lopers in de buurt komen eropaf.
+TIP_SUPPLY_HELIPAD,on the HQ bunker roof,op het dak van de HQ-bunker
+TIP_SUPPLY_LZ,at the landing zone near the post,op de landingsplek bij de post
+ALERT_SUPPLY_INBOUND_TITLE,Supply helicopter inbound,Bevoorradingshelikopter onderweg
+ALERT_SUPPLY_INBOUND_BODY,Lands in {s} s. Noise! The rotors draw walkers from all around.,Landt over {s} s. Lawaai! De rotors lokken lopers uit de wijde omtrek.
+ALERT_NOISE,Noise,Geluid
+ALERT_SUPPLY_DONE_TITLE,Supplies delivered,Bevoorrading geleverd
+ALERT_SUPPLY_DONE_BODY,{list},{list}
+ALERT_SUPPLY_DONE_BODY_FULL,"{list}. Storage was full, the rest flew back.","{list}. De opslag was vol, de rest ging terug."
+ALERT_HQ_DONE_TITLE,HQ bunker complete,HQ-bunker klaar
+ALERT_HQ_DONE_BODY,"Beds for 12, 4 research desks, and supply flights now land on the roof.","Bedden voor 12, 4 onderzoeksplekken, en bevoorradingsvluchten landen nu op het dak."
+ALERT_RESEARCH_DONE_HQ,Select the command post to upgrade it to an HQ bunker.,Selecteer de commandopost om hem uit te bouwen tot HQ-bunker.
+NOISE_SRC_HELICOPTER,Helicopter,Helikopter
+RESEARCH_HQ_BUNKER,HQ bunker,HQ-bunker
+RESEARCH_HQ_BUNKER_DESC,"Plans for a 4×4 concrete bunker around the command post: beds for 12, research desks and a helipad.","Bouwtekeningen voor een betonnen bunker van 4×4 om de commandopost: bedden voor 12, onderzoeksplekken en een helikopterplatform."
+RESEARCH_BARRACKS,Barracks,Barakken
+RESEARCH_BARRACKS_DESC,Prefab huts that sleep 8 each. Soldiers will live here.,Geprefabriceerde barakken met elk 8 slaapplaatsen. Hier gaan soldaten wonen.
+RESEARCH_SELF_SUFFICIENCY,Self-sufficiency,Zelfvoorziening
+RESEARCH_SELF_SUFFICIENCY_DESC,"Grow your own food: fields and farmhouses, so the base no longer lives on supply flights.","Verbouw je eigen voedsel: akkers en boerderijen, zodat de basis niet meer van bevoorradingsvluchten leeft."
+RESEARCH_UNLOCKS_HQ,HQ bunker (command post upgrade),HQ-bunker (uitbouw van de commandopost)
+SEL_UPGRADE_LOOP,Upgrade whole wall to T{tier},Hele muur verbeteren naar T{tier}
+SEL_LOOP_DISCOUNT,−{p}%,−{p}%
+SEL_LOOP_COST,"{n} cells in the whole wall · {cost} materials, you save {saving}.","{n} vakken in de hele muur · {cost} materiaal, je bespaart {saving}."
+SEL_LOOP_COST_SHORT,{n} cells in the whole wall · {cost} materials. Need {short} more.,{n} vakken in de hele muur · {cost} materiaal. Je komt er {short} tekort.
+SEL_LOOP_NOTHING,"Every connected wall is T{tier} or better, or already queued.","Alle aangesloten muren zijn al T{tier} of beter, of staan in de wachtrij."
+TOAST_UPGRADE_LOOP_ORDERED,Whole wall: {n} cells to T{tier} ordered. {cost} materials paid.,Hele muur: {n} vakken naar T{tier} besteld. {cost} materiaal betaald.
+BASE_BEDS_POST,Command post,Commandopost
+BASE_BEDS_BUNKER,HQ bunker,HQ-bunker
+BASE_BEDS_TENTS,Tents,Tenten
+BASE_BEDS_BARRACKS,Barracks,Barakken
+BASE_BEDS_N,{n} beds,{n} bedden
+ERR_HQ_ALREADY,The HQ bunker is already built or under construction.,De HQ-bunker staat er al of wordt al gebouwd.
+ERR_HQ_MUST_COVER_POST,The bunker must cover the whole command post.,De bunker moet de hele commandopost overdekken.
+HUD_SUPPLY_DELIVERED,Delivered,Geleverd
+TIP_SUPPLY_DELIVERED,Supplies delivered. The helicopter is leaving; until it is gone its rotor noise (+40) draws walkers.,"Bevoorrading geleverd. De helikopter vertrekt; tot hij weg is, trekt het rotorlawaai (+40) lopers aan."
+ALERT_SUPPLY_DONE_NOTHING,Storage was full: nothing could be unloaded. Build a warehouse.,De opslag was vol: er kon niets worden uitgeladen. Bouw een magazijn.
+ALERT_SUPPLY_PART_FOOD,+{n} food,+{n} voedsel
+ALERT_SUPPLY_PART_AMMO,+{n} ammo,+{n} munitie
+ALERT_SUPPLY_PART_FUEL,+{n} L fuel,+{n} L brandstof
+ALERT_SUPPLY_LIST_1,{a},{a}
+ALERT_SUPPLY_LIST_2,{a} · {b},{a} · {b}
+ALERT_SUPPLY_LIST_3,{a} · {b} · {c},{a} · {b} · {c}
+CMD_TITLE,Command,Commando
+CMD_CLOSE_TOOLTIP,Close the command panel (C or Esc),Sluit het commandopaneel (C of Esc)
+CMD_POINTS,Command points,Commandopunten
+CMD_SOLDIERS,Soldiers,Soldaten
+CMD_FREE_BEDS,Free beds,Vrije bedden
+TIP_CP_CMD,"Command points come in at dawn and for kills, together with research points. Spend them here on requisitions.","Commandopunten krijg je bij zonsopgang en voor doden, samen met onderzoekspunten. Hier besteed je ze aan aanvragen."
+TIP_FREE_BEDS,"Every soldier needs a bed. Survivors and soldiers share them: barracks first, then tents and the post.","Elke soldaat heeft een bed nodig. Overlevenden en soldaten delen ze: eerst de barakken, dan tenten en de post."
+CMD_REQUISITIONS,Requisitions,Aanvragen
+CMD_REQUISITIONS_SUB,High Command · paid in CP,Opperbevel · betaald in CP
+REQ_RIFLE_SQUAD,Rifle squad,Geweergroep
+REQ_SNIPER_TEAM,Sniper team,Sluipschuttersteam
+CMD_SOLDIERS_N,{n} soldiers,{n} soldaten
+CMD_ETA_S,{s} s,{s} s
+CMD_REQUEST,Request,Aanvragen
+CMD_REQUEST_TIP,Request a {name}: {n} soldiers for {cost} CP. A troop helicopter brings them (loud).,Vraag een {name} aan: {n} soldaten voor {cost} CP. Een troepenhelikopter brengt ze (luid).
+CMD_WHY_RESEARCH,Research {name} first.,Onderzoek eerst {name}.
+CMD_WHY_CP,Not enough CP. Need {n} more.,Niet genoeg CP. Je komt er {n} tekort.
+CMD_WHY_BEDS,"Needs {n} free beds, {free} free. Build barracks or tents.","Heeft {n} vrije bedden nodig, {free} vrij. Bouw barakken of tenten."
+CMD_OPEN_RESEARCH,Research,Onderzoek
+ERR_NO_CP,Not enough command points.,Niet genoeg commandopunten.
+ERR_NO_BEDS,No free beds for the soldiers.,Geen vrije bedden voor de soldaten.
+ERR_QUEUE_FULL,The helicopter queue is full (4).,De helikopterwachtrij is vol (4).
+ERR_REQUISITION_FAILED,High Command turned the request down.,Het opperbevel wijst de aanvraag af.
+TOAST_REQUISITIONED,{name} requested. {n} CP paid.,{name} aangevraagd. {n} CP betaald.
+CMD_INBOUND,Inbound: {name},Onderweg: {name}
+CMD_LANDS_IN,lands in {s} s,landt over {s} s
+CMD_HELI_BUSY,Helicopter on the ground or returning,Helikopter staat aan de grond of keert terug
+CMD_QUEUE_COUNT,{n}/{max} in the queue,{n}/{max} in de wachtrij
+CMD_QUEUE_NEXT,Then: {list} · {n}/{max} in the queue,Daarna: {list} · {n}/{max} in de wachtrij
+CMD_SQUADS,Squads,Groepen
+CMD_NO_SQUADS,No squads yet. Request a rifle squad: it lands by helicopter about 20 seconds later.,Nog geen groepen. Vraag een geweergroep aan: die landt zo'n 20 seconden later per helikopter.
+CMD_UNAVAILABLE,Squads and requisitions come in a later build.,Groepen en aanvragen komen in een latere versie.
+SQUAD_NAME_RIFLE_SQUAD,Rifle squad {n},Geweergroep {n}
+SQUAD_NAME_SNIPER_TEAM,Sniper team {n},Sluipschuttersteam {n}
+XP_GREEN,Green,Groen
+XP_REGULAR,Regular,Geoefend
+XP_VETERAN,Veteran,Veteraan
+XP_ELITE,Elite,Elite
+CMD_SQUAD_TIP,{xp} · {kills} kills. Click to select and show the squad.,{xp} · {kills} gedood. Klik om de groep te kiezen en te tonen.
+CMD_ORDER_WALL,On the wall · {n} cells,Op de muur · {n} vakken
+CMD_ORDER_GUARD,"Guarding {x}, {y}","Bewaakt {x}, {y}"
+CMD_ORDER_RESERVE,In reserve at the barracks,In reserve bij de barakken
+SOLDIER_STATE_PATROL,Patrolling,Patrouilleert
+SOLDIER_STATE_FIRING,Firing,Vuurt
+SOLDIER_STATE_MOVING,Moving,Onderweg
+SOLDIER_STATE_GUARD,On guard,Op wacht
+SOLDIER_STATE_RESERVE,Resting,Rust
+SOLDIER_STATE_IDLE,Waiting,Wacht
+SOLDIER_STATE_SLEEPING,Asleep,Slaapt
+CMD_ORDERS,Orders,Bevelen
+ORDER_MAN_WALL,Man wall,Muur bemannen
+ORDER_GUARD,Guard here,Hier bewaken
+ORDER_RETURN,Return,Terug
+CMD_HINT_PICK,Man wall: drag along a wall with a walkway. Guard here: click open ground. Return: back to the barracks.,Muur bemannen: sleep langs een muur met een looppad. Hier bewaken: klik op open grond. Terug: naar de barakken.
+CMD_HINT_MAN_WALL,"Drag along a wall. Orange cells have a walkway (tier 4, 6, 7 or an MG tower on the wall); red cells are skipped. Right-click cancels.","Sleep langs een muur. Oranje vakken hebben een looppad (tier 4, 6, 7 of een MG-toren op de muur); rode vakken worden overgeslagen. Rechtsklik annuleert."
+CMD_HINT_GUARD,Click open ground. The squad holds within 8 m of that spot. Right-click cancels.,Klik op open grond. De groep houdt stand binnen 8 m van die plek. Rechtsklik annuleert.
+TOOL_MAN_WALL,Man wall,Muur bemannen
+TOOL_GUARD,Guard here,Hier bewaken
+HINT_MAN_WALL,Drag along a wall with a walkway to man it.,Sleep langs een muur met een looppad om hem te bemannen.
+HINT_GUARD,Click open ground for the squad to hold.,Klik op open grond die de groep moet vasthouden.
+TIP_ORDER_MAN_WALL,{name}: man wall,{name}: muur bemannen
+TIP_ORDER_GUARD,{name}: guard here,{name}: hier bewaken
+TIP_WALKWAY_CELLS,{n} walkway cells,{n} vakken met looppad
+TIP_WALKWAY_CELLS_ONE,1 walkway cell,1 vak met looppad
+TIP_WALKWAY_CELLS_SKIP,{n} walkway cells · {skip} skipped,{n} vakken met looppad · {skip} overgeslagen
+ERR_NO_WALKWAY,"No walkway here. Soldiers need tier 4, 6 or 7 walls or an MG tower on the wall.","Geen looppad hier. Soldaten hebben muren van tier 4, 6 of 7 of een MG-toren op de muur nodig."
+ERR_GUARD_OPEN_GROUND,Pick open ground to guard.,Kies open grond om te bewaken.
+ERR_NO_GROUND,No walkable ground near here to guard.,Hier in de buurt is geen begaanbare grond om te bewaken.
+ERR_UNREACHABLE,Soldiers cannot reach that walkway from inside the walls.,Soldaten kunnen dat looppad niet bereiken vanaf binnen de muren.
+ERR_OUTSIDE_PERIMETER,That spot is outside the walls. Soldiers stay inside the perimeter.,Die plek ligt buiten de muren. Soldaten blijven binnen de verdedigingslinie.
+ERR_SQUAD_CUT_OFF,This squad is cut off outside the walls. Build a gate so they can get in.,Deze eenheid is buiten de muren afgesneden. Bouw een poort zodat ze naar binnen kunnen.
+ERR_UNKNOWN_SQUAD,That squad no longer exists.,Die groep bestaat niet meer.
+ERR_UNKNOWN_ORDER,Unknown order.,Onbekend bevel.
+ERR_NOT_TURRET,Only an MG tower can be made automatic.,Alleen een MG-toren kan automatisch worden.
+ERR_ALREADY_AUTOMATIC,This tower is already automatic.,Deze toren is al automatisch.
+TOAST_ORDER_MAN_WALL,{name} mans {n} wall cells.,{name} bemant {n} muurvakken.
+TOAST_ORDER_GUARD,{name} holds this spot.,{name} houdt deze plek vast.
+TOAST_ORDER_RETURN,{name} returns to the barracks.,{name} keert terug naar de barakken.
+TIP_POINTS_CP,"{cp} command points (CP), {n} squads. Click or press C to open command: requisitions and squad orders.","{cp} commandopunten (CP), {n} groepen. Klik of druk op C om commando te openen: aanvragen en bevelen."
+STRUCT_CIWS,CIWS,CIWS
+STRUCT_AUTO_TURRET,Automatic turret,Automatische toren
+HINT_CIWS,"Rotary cannon. On open ground (360°) or a tier 6/7 wall (240°, facing out). 60 m, needs 8 kW. Very loud, eats ammo.","Snelvuurkanon. Op open grond (360°) of een muur van tier 6/7 (240°, naar buiten). 60 m, heeft 8 kW nodig. Erg luid, vreet munitie."
+SEL_NOTE_CIWS,Fires 50 rounds a second at the densest group within 60 m. Overheats after 8 s of fire and cools for 5 s. Without power it does not fire.,Vuurt 50 kogels per seconde op de dichtste groep binnen 60 m. Raakt na 8 s vuren oververhit en koelt 5 s af. Zonder stroom vuurt hij niet.
+SEL_NOTE_AUTO_TURRET,No gunner needed. Fires on its own with 1 kW of power; raises an alert and waits 2 s before the first burst.,Geen schutter nodig. Vuurt zelf met 1 kW stroom; slaat alarm en wacht 2 s voor het eerste salvo.
+ERR_WALL_TOO_LOW,This wall is too low for a CIWS. It needs tier 6 or 7.,Deze muur is te laag voor een CIWS. Hij moet tier 6 of 7 zijn.
+SEL_MAKE_AUTOMATIC,Make automatic,Automatisch maken
+SEL_AUTO_LOCKED_TIP,Open the research panel on Automatic turrets,Open het onderzoekspaneel bij Automatische torens
+SEL_AUTO_NEEDS,Research {name} first ({rp} RP). Click to open research.,Onderzoek eerst {name} ({rp} OP). Klik om onderzoek te openen.
+SEL_AUTO_FACTS,"{cost} materials · needs {kw} kW · no gunner · −5 points hit chance, 2 s alert before it fires.","{cost} materiaal · heeft {kw} kW nodig · geen schutter · −5 procentpunt trefkans, 2 s alarm voor hij vuurt."
+SEL_AUTO_FACTS_SHORT,{cost} materials. Need {short} more.,{cost} materiaal. Je komt er {short} tekort.
+SEL_FIRE_MODE,Fire mode,Vuurmodus
+MODE_AUTO,Auto,Automatisch
+MODE_HORDE_ALERT,Horde alert,Horde-alarm
+MODE_LAST_LINE,Last line,Laatste linie
+MODE_HOLD,Hold fire,Niet vuren
+MODE_AUTO_DESC,Fires at every walker in range.,Vuurt op elke loper binnen bereik.
+MODE_HORDE_ALERT_DESC,Fires only when 15 or more walkers are in range. Quieter on calm nights.,Vuurt alleen bij 15 of meer lopers binnen bereik. Stiller in rustige nachten.
+MODE_LAST_LINE_DESC,Fires only when a wall cell in range is below 50 % HP.,Vuurt alleen als een muurvak binnen bereik onder 50 % HP zit.
+MODE_HOLD_DESC,"Never fires and draws no power. Silent, saves ammo.","Vuurt nooit en gebruikt geen stroom. Stil, spaart munitie."
+SEL_HEAT,Barrel heat,Loophitte
+SEL_SPIN,Spin,Toerental
+SEL_SPIN_READY,Ready,Gereed
+SEL_OVERHEATED,Overheated: cooling down for 5 s.,Oververhit: koelt 5 s af.
+SEL_UNPOWERED_NO_FIRE,No power: not firing,Geen stroom: vuurt niet
+SEL_HOLDING_FIRE,Holding fire,Vuurt niet
+TOAST_TURRET_AUTO,Turret made automatic. {n} materials used.,Toren automatisch gemaakt. {n} materiaal gebruikt.
+TOAST_TURRET_MODE,Fire mode: {mode},Vuurmodus: {mode}
+RESEARCH_SNIPER_TRAINING,Sniper training,Training sluipschutters
+RESEARCH_SNIPER_TRAINING_DESC,"High Command can send sniper teams: 80 m range, picks off walkers that attack the walls.","Het opperbevel kan sluipschutters sturen: 80 m bereik, schiet lopers neer die de muren aanvallen."
+RESEARCH_AUTO_TURRET,Automatic turrets,Automatische torens
+RESEARCH_AUTO_TURRET_DESC,"MG towers can be made automatic: no gunner, 1 kW of power, slightly less accurate.","MG-torens kunnen automatisch worden: geen schutter, 1 kW stroom, iets minder trefzeker."
+RESEARCH_CIWS,CIWS,CIWS
+RESEARCH_CIWS_DESC,"Rotary cannon for open ground or tier 6/7 walls. Tears groups apart, very loud.","Snelvuurkanon voor open grond of muren van tier 6/7. Scheurt groepen uiteen, erg luid."
+RESEARCH_ALSO_NEEDS,Also needs: {name},Vereist ook: {name}
+ALERT_REQ_INBOUND_TITLE,{name} inbound,{name} onderweg
+ALERT_REQ_INBOUND_BODY,Troop helicopter lands in {s} s. Noise! The rotors draw walkers.,Troepenhelikopter landt over {s} s. Lawaai! De rotors lokken lopers.
+ALERT_SQUAD_ARRIVED_TITLE,{name} has landed,{name} is geland
+ALERT_SQUAD_ARRIVED_BODY,{n} soldiers in reserve. Give them an order.,{n} soldaten in reserve. Geef ze een bevel.
+ALERT_SQUAD_PROMOTED_TITLE,{name} promoted,{name} bevorderd
+ALERT_SQUAD_PROMOTED_BODY,Now {level}: better aim on the walls.,Nu {level}: beter gericht vanaf de muur.
+SEL_ALERTED,Target spotted · fires in 2 s,Doel gezien · vuurt over 2 s
+ALERT_ORDERS,Orders,Bevelen
+ALERT_SOLDIER_LOST_TITLE,Soldier lost: {name},Soldaat verloren: {name}
+ALERT_SOLDIER_LOST_BODY,{squad}: {n} soldiers left.,{squad}: nog {n} soldaten.
+ALERT_SOLDIER_LOST_BODY_ONE,{squad}: 1 soldier left.,{squad}: nog 1 soldaat.
+ALERT_SOLDIER_LOST_GONE,The whole squad is gone.,De hele groep is weg.
+ALERT_TURRET_TITLE,{name}: walkers spotted,{name}: lopers gezien
+ALERT_TURRET_BODY,"At {x}, {y}. Opens fire in 2 s.","Bij {x}, {y}. Opent het vuur over 2 s."
+BASE_SOLDIERS,Soldiers,Soldaten
+BASE_BEDS_SHARED,Beds in use,Bedden in gebruik
+BASE_BEDS_USED,{n} / {cap},{n} / {cap}
+BASE_BEDS_LEG_SURVIVORS,{n} survivors,{n} overlevenden
+BASE_BEDS_LEG_SOLDIERS,{n} soldiers,{n} soldaten
+BASE_BEDS_LEG_FREE,{n} free,{n} vrij
+TIP_SURVIVORS_SOLDIERS,{n} survivors and {s} soldiers share {cap} beds. {idle} without work. Open the base panel with B.,{n} overlevenden en {s} soldaten delen {cap} bedden. {idle} zonder werk. Open het basispaneel met B.
+NOISE_SRC_RIFLES,Rifles,Geweren
+NOISE_SRC_CIWS,CIWS,CIWS
+ERR_LIMIT_REACHED,You already have the most of these allowed.,Je hebt er al het maximale aantal van.
+ERR_TOO_LARGE,Too large. A minefield is at most 12 by 12 cells.,Te groot. Een mijnenveld is hoogstens 12 bij 12 vakken.
+ERR_DEAD_NEARBY,The dead are too close. Mines can't be laid within 6 m of a walker.,De doden zijn te dichtbij. Binnen 6 m van een loper kun je geen mijnen leggen.
+ERR_NO_SPENT_MINES,No spent mines here to re-arm.,Hier liggen geen afgegane mijnen om opnieuw te leggen.
+ERR_NO_DRONE,No drone station here.,Hier staat geen dronestation.
+ERR_OUT_OF_RANGE,Too far. The drone can't get there and back on its battery.,Te ver. De drone haalt het niet heen en terug op zijn accu.
+ERR_NOT_CHARGED,The drone is still charging (needs 30 %).,De drone laadt nog op (heeft 30 % nodig).
+DEATH_MINE,Killed by one of our own mines.,Omgekomen door een van onze eigen mijnen.
+NOISE_SRC_DRONES,Drones,Drones
+NOISE_SRC_MINES,Mine blasts,Mijnexplosies
+_BLOCK_STEP_3E_UI,Step 3e UI strings (DesignPiet) start here,Stap 3e UI-teksten (DesignPiet) beginnen hier
+CAT_INTEL,Intel,Verkenning
+BRANCH_INTEL,Intel,Verkenning
+STRUCT_MOTION_SENSOR,Motion sensor,Bewegingssensor
+STRUCT_DRONE_STATION,Drone station,Dronestation
+STRUCT_RADAR_TOWER,Radar tower,Radartoren
+TOOL_MINES,Minefield,Mijnenveld
+TOOL_MINES_REARM,Re-arm,Herladen
+TOOL_MINES_CLEAR,Clear,Ruimen
+TOOL_DRONE_TARGET,Send drone,Drone sturen
+TOOL_AEROSTAT_MOVE,Move aerostat,Ballon verplaatsen
+REQ_AEROSTAT,Recon aerostat,Verkenningsballon
+HINT_MOTION_SENSOR,"Open ground or on a wall. Spots walkers within 18 m, day and night. Needs 0.2 kW, makes no noise.","Open grond of op een muur. Ziet lopers binnen 18 m, dag en nacht. Heeft 0,2 kW nodig, maakt geen geluid."
+HINT_DRONE_STATION,Pad with one drone. It flies out to sensor alerts and mine blasts on its own. 2 kW while charging.,Platform met één drone. Vliegt zelf uit naar sensormeldingen en mijnontploffingen. 2 kW tijdens het laden.
+HINT_RADAR_TOWER,"Sweeps every 4 s and marks walker groups within 150 m. Shows groups, not walkers. 4 kW, max 2.","Draait elke 4 s rond en markeert groepen lopers binnen 150 m. Toont groepen, geen lopers. 4 kW, max. 2."
+HINT_MINES,Drag a field (max 12×12) on open ground. 4 materials a mine. Not within 6 m of walkers.,Sleep een veld (max. 12×12) op open grond. 4 materialen per mijn. Niet binnen 6 m van lopers.
+HINT_MINES_REARM,Drag over a field: spent mines are laid again for 4 materials each.,Sleep over een veld: ontplofte mijnen worden opnieuw gelegd voor 4 materialen per stuk.
+HINT_MINES_CLEAR,Drag over a field to lift the mines. Armed mines refund half.,Sleep over een veld om de mijnen te ruimen. Scherpe mijnen leveren de helft terug.
+HINT_DRONE_TARGET,"Click the map: the drone flies there, hovers 20 s and reports. Right-click or Esc cancels.","Klik op de kaart: de drone vliegt erheen, hangt 20 s stil en meldt wat hij ziet. Rechtsklik of Esc annuleert."
+HINT_AEROSTAT_MOVE,Click the map: the aerostat drifts there at 3 m/s and holds. Right-click or Esc cancels.,Klik op de kaart: de ballon drijft er met 3 m/s heen en blijft hangen. Rechtsklik of Esc annuleert.
+SEL_NOTE_MOTION_SENSOR,Lights up when walkers come within 18 m and sends an alert (once per 30 s). Survivors and soldiers do not set it off. Off without power.,Slaat aan als lopers binnen 18 m komen en geeft een melding (eens per 30 s). Overlevenden en soldaten laten hem niet afgaan. Uit zonder stroom.
+SEL_NOTE_DRONE_STATION,"The drone flies at 35 m, sees 35 m around it with infrared, and stays up 4 minutes. Its rotors are a little noisy.","De drone vliegt op 35 m, ziet met infrarood 35 m om zich heen en blijft 4 minuten in de lucht. De rotors maken wat lawaai."
+SEL_NOTE_RADAR_TOWER,"Radar sees groups, not walkers. Send a drone or the aerostat to take a look. Off without power.","Radar ziet groepen, geen lopers. Stuur een drone of de ballon om te kijken. Uit zonder stroom."
+SEL_DRONE,Drone,Drone
+SEL_DRONE_BATTERY,Battery,Accu
+SEL_DRONE_AUTO,Auto-investigate,Automatisch verkennen
+SEL_DRONE_AUTO_TIP,The drone flies to sensor alerts and mine blasts by itself when it is charged.,De drone vliegt zelf naar sensormeldingen en mijnontploffingen als hij geladen is.
+SEL_DRONE_NONE,No drone,Geen drone
+SEL_DRONE_SEND,Send drone,Drone sturen
+SEL_DRONE_RECALL,Recall,Terugroepen
+SEL_DRONE_HINT_AIM,Click the map where the drone should look.,Klik op de kaart waar de drone moet kijken.
+SEL_DRONE_NEEDS_CHARGE,Charging: needs 30% to fly (now {p}%).,Laadt op: heeft 30% nodig om te vliegen (nu {p}%).
+SEL_DRONE_FLYING,Target {m} m {dir} · {s} s of flight left.,Doel {m} m {dir} · nog {s} s vliegtijd.
+SEL_DRONE_FACTS,Sees {m} m · {s} s of flight per charge.,Ziet {m} m · {s} s vliegtijd per lading.
+SEL_DRONE_NO_CHARGE,No power: not charging,Geen stroom: laadt niet
+DRONE_DOCKED,"Docked, ready","Geland, klaar"
+DRONE_CHARGING,Charging,Laadt op
+DRONE_OUTBOUND,Flying out,Vliegt uit
+DRONE_ON_STATION,Looking,Kijkt rond
+DRONE_RETURNING,Returning,Keert terug
+SEL_RADAR_RANGE,Range,Bereik
+SEL_RADAR_CONTACTS,In range,Binnen bereik
+SEL_RADAR_SWEEP,Sweep,Rondgang
+SEL_METRES,{n} m,{n} m
+SEL_RADAR_RANGE_UP,{n} m (+50%),{n} m (+50%)
+SEL_RADAR_CONTACTS_VALUE,{n} groups · ~{w},{n} groepen · ~{w}
+SEL_RADAR_CONTACTS_NONE,Nothing,Niets
+SEL_RADAR_SWEEP_VALUE,Every {s} s,Elke {s} s
+SEL_OFF,Off,Uit
+SEL_UNPOWERED_OFF,No power: off,Geen stroom: uit
+SEL_SENSOR_STATUS,Status,Status
+SEL_SENSOR_RANGE,Range,Bereik
+SEL_SENSOR_MOTION,Motion: {n},Beweging: {n}
+SEL_SENSOR_TRIGGERED,Motion!,Beweging!
+SEL_SENSOR_WATCHING,Watching,Waakt
+SEL_SENSOR_ON_WALL,{n} m · on the wall,{n} m · op de muur
+TOAST_DRONE_AUTO_ON,Drone flies to alerts by itself,Drone vliegt zelf naar meldingen
+TOAST_DRONE_AUTO_OFF,Drone only flies when sent,Drone vliegt alleen op bevel
+TOAST_DRONE_RECALLED,Drone recalled,Drone teruggeroepen
+TOAST_DRONE_SENT,Drone on its way: {s} s,Drone onderweg: {s} s
+TOAST_AEROSTAT_MOVING,Aerostat drifting there: {s} s,Ballon drijft erheen: {s} s
+TOAST_MINES_LAID,{n} mines laid. {cost} materials,{n} mijnen gelegd. {cost} materialen
+TOAST_MINES_REARMED,{n} mines re-armed. {cost} materials,{n} mijnen herladen. {cost} materialen
+TOAST_MINES_CLEARED,{n} mine cells cleared. +{cost} materials back,{n} mijnvakken geruimd. +{cost} materialen terug
+HUD_MINE_CYCLE,Next mode,Volgende modus
+HUD_MINE_LINE_MINES,"{n} materials a mine · max {max}×{max} · {armed} armed, {spent} spent","{n} materialen per mijn · max. {max}×{max} · {armed} scherp, {spent} ontploft"
+HUD_MINE_LINE_MINES_REARM,Lays spent mines again: {n} materials each · {spent} spent,Legt ontplofte mijnen opnieuw: {n} materialen per stuk · {spent} ontploft
+HUD_MINE_LINE_MINES_CLEAR,Lifts mines · armed ones refund {half} each · {armed} armed,Ruimt mijnen · scherpe leveren {half} per stuk terug · {armed} scherp
+TIP_MINES_COUNT,{n} mines · {w}×{h},{n} mijnen · {w}×{h}
+TIP_MINES_COUNT_ONE,1 mine · {w}×{h},1 mijn · {w}×{h}
+TIP_REFUND,+{n} back,+{n} terug
+TIP_FLIGHT,{m} m · {s} s,{m} m · {s} s
+ERR_NO_MINES,No mines here,Geen mijnen hier
+ERR_NOT_CHARGED_P,Drone at {p}%: needs 30%,Drone op {p}%: heeft 30% nodig
+ERR_DRONE_REFUSED,The drone cannot fly there,De drone kan daar niet heen
+ERR_NO_AEROSTAT,No aerostat,Geen ballon
+ERR_AEROSTAT_INFLATING,Still inflating,Wordt nog gevuld
+ERR_AEROSTAT_REFUSED,The aerostat cannot go there,De ballon kan daar niet heen
+CONTACTS_TITLE,Contacts,Contacten
+CONTACTS_TOGGLE_TIP,"Walker groups your sensors, mines, drones and radar picked up. Click to fold.","Groepen lopers die je sensoren, mijnen, drones en radar oppikten. Klik om in te klappen."
+CONTACTS_CLICK_HINT,Click a row to look,Klik een regel om te kijken
+CONTACTS_MORE,+{n} more,+{n} meer
+CONTACT_COUNT,~{n},~{n}
+CONTACT_COUNT_100,100+,100+
+CONTACT_WHERE,{m} m {dir},{m} m {dir}
+CONTACT_AGE_S,{s} s ago,{s} s geleden
+CONTACT_AGE_M,{m} min ago,{m} min geleden
+CONTACT_ROW_TIP,Click to move the camera there,Klik om de camera erheen te sturen
+CONTACT_SRC_RADAR,Radar,Radar
+CONTACT_SRC_SENSOR,Sensor,Sensor
+CONTACT_SRC_MINE,Mine,Mijn
+CONTACT_SRC_DRONE,Drone,Drone
+CONTACT_SRC_LAST_SEEN,Last seen,Laatst gezien
+DIRS_N,N,N
+DIRS_NE,NE,NO
+DIRS_E,E,O
+DIRS_SE,SE,ZO
+DIRS_S,S,Z
+DIRS_SW,SW,ZW
+DIRS_W,W,W
+DIRS_NW,NW,NW
+DIRW_N,north,noord
+DIRW_NE,northeast,noordoost
+DIRW_E,east,oost
+DIRW_SE,southeast,zuidoost
+DIRW_S,south,zuid
+DIRW_SW,southwest,zuidwest
+DIRW_W,west,west
+DIRW_NW,northwest,noordwest
+DIRFROM_N,north,ten noorden
+DIRFROM_NE,northeast,ten noordoosten
+DIRFROM_E,east,ten oosten
+DIRFROM_SE,southeast,ten zuidoosten
+DIRFROM_S,south,ten zuiden
+DIRFROM_SW,southwest,ten zuidwesten
+DIRFROM_W,west,ten westen
+DIRFROM_NW,northwest,ten noordwesten
+ALERT_SENSOR_TITLE,Motion at the {dirw} fence,Beweging bij de {dirw}rand
+ALERT_SENSOR_BODY,"{n} walkers at a sensor, {m} m {dir} of the base.","{n} lopers bij een sensor, {m} m {dir} van de basis."
+ALERT_SENSOR_BODY_ONE,"1 walker at a sensor, {m} m {dir} of the base.","1 loper bij een sensor, {m} m {dir} van de basis."
+ALERT_MINE_TITLE,Mine went off: {n} killed,Mijn ontploft: {n} gedood
+ALERT_MINE_TITLE_NONE,Mine went off,Mijn ontploft
+ALERT_MINE_BODY,{m} m {from} of the base. Loud! Re-arm the field when it is quiet.,{m} m {from} van de basis. Luid! Herlaad het veld als het rustig is.
+ALERT_KILLED,Killed,Gedood
+ALERT_DRONE_TITLE,Drone: ~{n} walkers {m} m {from},Drone: ~{n} lopers {m} m {from}
+ALERT_DRONE_BODY,Marked on the map. The drone heads back to recharge.,Gemarkeerd op de kaart. De drone keert terug om te laden.
+ALERT_DRONE_NOTHING_TITLE,Drone: nothing there,Drone: niets te zien
+ALERT_DRONE_NOTHING_BODY,Checked {m} m {from} of the base. All clear.,{m} m {from} van de basis bekeken. Alles rustig.
+ALERT_ROAMING_TITLE,A roaming horde is on the move,Een zwervende horde trekt rond
+ALERT_ROAMING_BODY,"Somewhere out there. Find it with sensors, drones or radar before dusk.","Ergens daarbuiten. Vind hem met sensoren, drones of radar voor de schemering."
+ALERT_ROAMING_SPOTTED_TITLE,Roaming horde spotted,Zwervende horde gezien
+ALERT_ROAMING_SPOTTED_BODY,"~{n} walkers, {m} m {from} of the base. Within 160 m at dusk, it joins the siege.","~{n} lopers, {m} m {from} van de basis. Binnen 160 m bij schemering doet hij mee aan de aanval."
+ALERT_AEROSTAT_TITLE,Recon aerostat delivered,Verkenningsballon afgeleverd
+ALERT_AEROSTAT_BODY,"Inflating at the landing point, then it climbs to 120 m. Sees 90 m by day, 60 m at night.","Wordt gevuld bij de landingsplek en stijgt dan naar 120 m. Ziet 90 m overdag, 60 m 's nachts."
+ALERT_MOVE,Move,Verplaats
+CMD_AEROSTAT,Aerostat,Ballon
+CMD_AEROSTAT_FACTS,Max 1 · sees {day} m / {night} m,Max. 1 · ziet {day} m / {night} m
+CMD_REQUEST_AEROSTAT_TIP,Request the recon aerostat for {cost} CP. The troop helicopter brings it; it inflates and rises to 120 m.,Vraag de verkenningsballon aan voor {cost} CP. De troepenhelikopter brengt hem; hij wordt gevuld en stijgt naar 120 m.
+CMD_WHY_AEROSTAT_LIMIT,You have one already (max 1).,Je hebt er al een (max. 1).
+CMD_AEROSTAT_INFLATING,Inflating at the landing point,Wordt gevuld bij de landingsplek
+CMD_AEROSTAT_MOVING,Drifting · {m} m {dir} · {s} s to go,Drijft · {m} m {dir} · nog {s} s
+CMD_AEROSTAT_HOLDING,Holding · {m} m {dir},Blijft hangen · {m} m {dir}
+CMD_AEROSTAT_MOVE,Move,Verplaats
+CMD_AEROSTAT_HINT_AIM,Click the map: it drifts there at {v} m/s and holds.,Klik op de kaart: hij drijft er met {v} m/s heen en blijft hangen.
+CMD_AEROSTAT_VIEW,Thermal camera sees {m} m around it. The dead cannot reach it.,De warmtecamera ziet {m} m om zich heen. De doden kunnen er niet bij.
+MENU_FOG,Fog of war,Mist van de oorlog
+MENU_FOG_TIP,"On: you only see walkers your base, soldiers, sensors, drones or aerostat can see. Off: every walker is visible.","Aan: je ziet alleen lopers die je basis, soldaten, sensoren, drones of ballon kunnen zien. Uit: elke loper is zichtbaar."
+MENU_FOG_ON,Only what your base can see,Alleen wat je basis ziet
+MENU_FOG_OFF,Every walker visible,Elke loper zichtbaar
+MENU_UNLIMITED_POINTS,Unlimited points + materials (testing),Onbeperkte punten + materialen (testen)
+MENU_UNLIMITED_POINTS_TIP,"On: Research Points, Command Points and materials never run out, so you can try every research, requisition and building. Off: you earn them by playing.","Aan: Onderzoekspunten, Commandopunten en materialen raken nooit op, zodat je elk onderzoek, elke aanvraag en elk gebouw kunt uitproberen. Uit: je verdient ze door te spelen."
+MENU_UNLIMITED_POINTS_ON,"RP, CP and materials never run out","OP, CP en materialen raken nooit op"
+MENU_UNLIMITED_POINTS_OFF,Earned by playing,Verdiend door te spelen
+RESEARCH_MOTION_SENSORS,Motion sensors,Bewegingssensoren
+RESEARCH_MOTION_SENSORS_DESC,Cheap posts that spot walkers within 18 m and raise an alert. On open ground or on a wall.,Goedkope palen die lopers binnen 18 m zien en alarm slaan. Op open grond of op een muur.
+RESEARCH_MINEFIELDS,Minefields,Mijnenvelden
+RESEARCH_MINEFIELDS_DESC,"Lay fields of mines on open ground: 4 materials a mine. Kills within 3 m, very loud.","Leg mijnenvelden op open grond: 4 materialen per mijn. Doodt binnen 3 m, erg luid."
+RESEARCH_DRONES,Drones,Drones
+RESEARCH_DRONES_DESC,"Drone stations: an infrared drone flies to alerts, looks 35 m around and reports.","Dronestations: een infrarooddrone vliegt naar meldingen, kijkt 35 m rond en meldt wat hij ziet."
+RESEARCH_RADAR,Radar,Radar
+RESEARCH_RADAR_DESC,"Radar towers mark walker groups within 150 m every 4 s. Groups only, no models.","Radartorens markeren elke 4 s groepen lopers binnen 150 m. Alleen groepen, geen modellen."
+RESEARCH_RADAR_RANGE,Long-range radar,Langeafstandsradar
+RESEARCH_RADAR_RANGE_DESC,Radar range +50%: 225 m.,Radarbereik +50%: 225 m.
+RESEARCH_AEROSTAT,Recon aerostat,Verkenningsballon
+RESEARCH_AEROSTAT_DESC,"High Command can send a tethered blimp with a thermal camera: sees 90 m by day, 60 m at night.","Het opperbevel kan een ballon met warmtecamera sturen: ziet 90 m overdag, 60 m 's nachts."
+TOAST_AEROSTAT_LATER,The aerostat heads there once it is up,De ballon gaat erheen zodra hij hoog genoeg is
+CONTACT_ROAMING,roaming,zwervend
+CONTACT_ROAMING_TIP,"Part of a roaming horde: it wanders by day and joins the siege if it is near at dusk.","Deel van een zwervende horde: zwerft overdag rond en sluit bij de belegering aan als hij in de schemering dichtbij is."
+SEL_DRONE_AUTO_RADAR,Also chase radar contacts,Ook radarcontacten volgen
+SEL_DRONE_AUTO_RADAR_TIP,"With auto-investigate on, the drone also flies out to radar contacts. Uses more battery.","Met automatisch verkennen aan vliegt de drone ook naar radarcontacten. Kost meer accu."
+CMD_WHY_AEROSTAT_QUEUED,One is already on its way (max 1).,Er is er al een onderweg (max. 1).
+CMD_AEROSTAT_INFLATING_P,Inflating at the landing point: {p}%,Wordt gevuld bij de landingsplek: {p}%
+CMD_AEROSTAT_CLIMBING,Climbing: {m} of 120 m,Stijgt: {m} van 120 m
+ALERT_MINE_TITLE_MULTI,{b} mines went off: {n} killed,{b} mijnen ontploft: {n} gedood
+CONFIRM_QUIT_TITLE,Quit to desktop?,Afsluiten?
+CONFIRM_QUIT_BODY_GAME,This game is not saved. Quit now and the base is lost.,"Dit spel wordt niet bewaard. Sluit je nu af, dan is de basis verloren."
+CONFIRM_QUIT_BODY_MENU,Dead Perimeter closes.,Dead Perimeter wordt afgesloten.
+CONFIRM_QUIT,Quit,Afsluiten
+CONFIRM_MENU_TITLE,Leave this game?,Dit spel verlaten?
+CONFIRM_MENU_BODY,This game is not saved. Back to the main menu and the base is lost.,"Dit spel wordt niet bewaard. Terug naar het hoofdmenu, dan is de basis verloren."
+CONFIRM_MENU,Leave game,Spel verlaten
+CONFIRM_STAY,Keep playing,Verder spelen
+CONFIRM_CANCEL,Cancel,Annuleren
+DRONE_RECALLED,recalled,teruggeroepen
+SEL_DRONE_RECALLED_NOTE,Recalled: waits on the pad for a full charge and a new alert. Send it to fly now.,Teruggeroepen: wacht op het platform tot de accu vol is en er een nieuw alarm komt. Stuur hem uit om nu te vliegen.
+_BLOCK_STEP_3F_CORE,Step 3f core reason codes (JuniorPiet) start here,Stap 3f core-redencodes (JuniorPiet) beginnen hier
+ERR_ROAD,There is a road here. Remove the road first or build somewhere else.,Hier ligt een weg. Haal eerst de weg weg of bouw ergens anders.
+ERR_NO_ROAD_ACCESS,"The doors need a road, path or gate within 2 cells.","De deuren hebben een weg, pad of poort binnen 2 vakken nodig."
+ERR_NO_GATE,Vehicles need a gate in the wall to drive in.,Voertuigen hebben een poort in de muur nodig om binnen te rijden.
+ERR_NO_BAY_TYPE,A tank needs a heavy hangar.,Een tank heeft een zware hangar nodig.
+ERR_NO_FUEL,No fuel left for the vehicles.,Geen brandstof meer voor de voertuigen.
+ERR_NOT_APC,Only an APC can carry a squad.,Alleen een pantserwagen kan een groep meenemen.
+ERR_SQUAD_FAR,That squad is too far from the APC.,Die groep is te ver van de pantserwagen.
+ERR_FULL,The APC already carries a squad.,De pantserwagen heeft al een groep aan boord.
+ERR_EMPTY,There is no squad aboard.,Er is geen groep aan boord.
+ERR_INBOUND,The vehicle is still on its way in.,Het voertuig is nog onderweg.
+ERR_DESTROYED,The vehicle is destroyed.,Het voertuig is vernietigd.
+ERR_UNKNOWN_VEHICLE,That vehicle no longer exists.,Dat voertuig bestaat niet meer.
+ERR_ABOARD,That squad is aboard an APC. Unload it first.,Die groep zit in een pantserwagen. Laat ze eerst uitstappen.
+ERR_NO_ROUTE,"No route for vehicles: walls, water, steep slopes or minefields are in the way.","Geen route voor voertuigen: muren, water, steile hellingen of mijnenvelden zitten in de weg."
+ERR_NO_EXIT,"Vehicles cannot drive out: keep two free cells in front of the doors, with a way to the post or the map edge.","Voertuigen kunnen er niet uit: houd twee vakken vrij voor de deuren, met een weg naar de post of de kaartrand."
+ERR_GATE_TOO_NARROW,The gate is too narrow for this vehicle. Build a vehicle gate (3 cells wide).,De poort is te smal voor dit voertuig. Bouw een voertuigpoort (3 vakken breed).
+ERR_STEEP,Too steep for a road: vehicles cannot drive here.,Te steil voor een weg: voertuigen kunnen hier niet rijden.
+ERR_BLOCKS_EXIT,"This would block a garage or hangar door: keep the two cells in front of the doors clear (roads are fine).","Dit blokkeert de deur van een garage of hangar: houd de twee vakken voor de deuren vrij (wegen mogen wel)."
+_BLOCK_STEP_3F_UI,Step 3f UI strings (DesignPiet) start here,Stap 3f UI-teksten (DesignPiet) beginnen hier
+CAT_ROADS,Roads,Wegen
+TOOL_PATH,Gravel path,Grindpad
+TOOL_ROAD,Road,Weg
+TOOL_ROAD_REMOVE,Remove road,Weg weghalen
+STRUCT_GARAGE,Garage,Garage
+STRUCT_HEAVY_HANGAR,Heavy hangar,Zware hangar
+HINT_PATH,Drag a line. 1 material a cell. Vehicles drive 1.3× faster on it.,Sleep een lijn. 1 materiaal per vak. Voertuigen rijden er 1.3× sneller.
+HINT_ROAD,Drag a line. 3 materials a cell (a path costs the difference). Vehicles drive 1.7× faster.,Sleep een lijn. 3 materialen per vak (een pad kost het verschil). Voertuigen rijden 1.7× sneller.
+HINT_ROAD_REMOVE,Drag over roads and paths to take them up. Gates stay.,Sleep over wegen en paden om ze weg te halen. Poorten blijven.
+HINT_GARAGE,"3×4. Two bays for light and medium vehicles; repairs them. Needs a road, path or gate at the door. 1 kW.","3×4. Twee plekken voor lichte en middelzware voertuigen; repareert ze. Heeft een weg, pad of poort bij de deur nodig. 1 kW."
+HINT_HEAVY_HANGAR,"4×5. Two large bays, fits the tank. Needs a road, path or gate at the door. 2 kW.","4×5. Twee grote plekken, past een tank in. Heeft een weg, pad of poort bij de deur nodig. 2 kW."
+SEL_NOTE_GARAGE,Vehicles in a bay are repaired (2 % a minute) and burn no fuel. 1 material per 5 %.,Voertuigen in een plek worden gerepareerd (2 % per minuut) en verbruiken geen brandstof. 1 materiaal per 5 %.
+SEL_NOTE_HEAVY_HANGAR,Vehicles in a bay are repaired (2 % a minute) and burn no fuel. 1 material per 5 %.,Voertuigen in een plek worden gerepareerd (2 % per minuut) en verbruiken geen brandstof. 1 materiaal per 5 %.
+HUD_ROAD_FREE,Free,Gratis
+TIP_ROAD_CELLS_SKIP,"{n} cells, {skip} skipped","{n} vakken, {skip} overgeslagen"
+TIP_ROAD_ACCESS_OK,road at the door,weg bij de deur
+TIP_ROAD_ACCESS_NONE,no road at the door,geen weg bij de deur
+ROAD_ERR_NOTHING,No road or path here.,Hier ligt geen weg of pad.
+TOAST_ROAD_LAID,Road laid: {n} cells for {cost} materials.,Weg aangelegd: {n} vakken voor {cost} materialen.
+TOAST_PATH_LAID,Path laid: {n} cells for {cost} materials.,Pad aangelegd: {n} vakken voor {cost} materialen.
+TOAST_ROAD_REMOVED,{n} road cells taken up.,{n} wegvakken weggehaald.
+RESEARCH_MOTOR_POOL,Motor pool,Wagenpark
+RESEARCH_MOTOR_POOL_DESC,"Mechanics and a garage. High Command can then send a patrol 4×4, an MRAP and an APC by road.","Monteurs en een garage. Het opperbevel kan dan een patrouille-4×4, een MRAP en een pantserwagen over de weg sturen."
+RESEARCH_PAVED_ROADS,Paved roads,Verharde wegen
+RESEARCH_PAVED_ROADS_DESC,Asphalt instead of gravel: vehicles drive 1.7× faster on it.,Asfalt in plaats van grind: voertuigen rijden er 1.7× sneller.
+RESEARCH_HEAVY_ARMOUR,Heavy armour,Zwaar pantser
+RESEARCH_HEAVY_ARMOUR_DESC,A heavy hangar and a main battle tank. The tank crushes walkers and its gun clears crowds.,Een zware hangar en een gevechtstank. De tank verplettert lopers en zijn kanon ruimt groepen op.
+CMD_TAB_TROOPS,Troops,Troepen
+CMD_TAB_VEHICLES,Vehicles,Voertuigen
+CMD_TAB_TROOPS_N,Troops ({n}),Troepen ({n})
+CMD_TAB_VEHICLES_N,Vehicles ({n}),Voertuigen ({n})
+VEH_PATROL_4X4,Patrol 4×4,Patrouille-4×4
+VEH_MRAP,MRAP,MRAP
+VEH_APC,Wheeled APC,Pantserwagen
+VEH_MBT,Main battle tank,Gevechtstank
+VEH_NAME_PATROL_4X4,Patrol {n},Patrouille {n}
+VEH_NAME_MRAP,MRAP {n},MRAP {n}
+VEH_NAME_APC,APC {n},Pantserwagen {n}
+VEH_NAME_MBT,Tank {n},Tank {n}
+VEH_WEAPON_HMG,.50 cal machine gun,.50-mitrailleur
+VEH_WEAPON_RWS,remote .50 cal,op afstand bediende .50
+VEH_WEAPON_30MM,30 mm autocannon,30mm-snelvuurkanon
+VEH_WEAPON_120MM,120 mm gun and coax MG,120mm-kanon en coax-mitrailleur
+VEH_REQUISITIONS,Vehicles,Voertuigen
+VEH_REQUISITIONS_SUB,By road convoy,Per konvooi over de weg
+VEH_BAY_M,Garage bay,Garageplek
+VEH_BAY_L,Hangar bay,Hangarplek
+VEH_CARD_TIP,"Armour {armour} %, {weapon}. Crew of {crew} sleep in your beds.","Pantser {armour} %, {weapon}. {crew} bemanningsleden slapen in je bedden."
+VEH_REQUEST_TIP,Request a {name} for {cost} CP. Crew of {n}. It drives in from the map edge.,Vraag een {name} aan voor {cost} CP. {n} bemanningsleden. Rijdt binnen vanaf de kaartrand.
+VEH_WHY_BEDS,"Crew of {n} needs beds, {free} free. Build barracks or tents.","{n} bemanningsleden hebben bedden nodig, {free} vrij. Bouw barakken of tenten."
+VEH_BUILD_GATE,Build gate,Bouw poort
+VEH_BUILD_HANGAR,Build hangar,Bouw hangar
+TOAST_VEH_REQUISITIONED,{name} requested. {n} CP paid. The convoy is on its way.,{name} aangevraagd. {n} CP betaald. Het konvooi is onderweg.
+VEH_CONVOY,Convoy on the road,Konvooi onderweg
+VEH_CONVOY_QUEUE,{n}/{max} in the queue,{n}/{max} in de wachtrij
+VEH_ETA,~{s} s,~{s} s
+VEH_ETA_SOON,arriving,komt aan
+VEH_ETA_WAITING,waiting,wacht
+VEH_CONVOY_NOTE,Shares the queue with the helicopter but drives at the same time. Keep a gate open.,Deelt de wachtrij met de helikopter maar rijdt tegelijk. Houd een poort open.
+VEH_SHOW_CONVOY_TIP,Show on the map,Toon op de kaart
+VEH_LIST,Vehicles,Voertuigen
+VEH_RIGHT_CLICK,Right-click ground: move,Rechtsklik grond: rijden
+VEH_NONE,"No vehicles yet. Research the motor pool, then request one above.","Nog geen voertuigen. Onderzoek het wagenpark en vraag er dan hierboven een aan."
+VEH_NO_FUEL,No fuel,Geen brandstof
+VEH_NO_AMMO,No ammo,Geen munitie
+VEH_LIGHTS_ON,Lights on,Lichten aan
+VEH_LIGHTS_OFF,Lights off,Lichten uit
+VEH_LIGHTS_ON_TIP,"Headlights on: full speed and 45 m sight at night, but the dead see the light.","Koplampen aan: volle snelheid en 45 m zicht 's nachts, maar de doden zien het licht."
+VEH_LIGHTS_OFF_TIP,Blackout drive: dark and quiet. Slower off-road at night (×0.7).,Rijden zonder licht: donker en stil. 's Nachts langzamer in het terrein (×0.7).
+VEH_ROW_TIP,Crew: {crew},Bemanning: {crew}
+VEH_ABOARD,Aboard: {name},Aan boord: {name}
+VEH_ABOARD_NONE,No squad aboard (room for 1),Geen groep aan boord (plek voor 1)
+VEH_SQUAD_N,Squad {n},Groep {n}
+VSTATE_PARKED,Parked,Geparkeerd
+VSTATE_DRIVING,Driving,Rijdt
+VSTATE_ENGAGING,Engaging,In gevecht
+VSTATE_LOADING,Loading,Laadt
+VSTATE_DESTROYED,Destroyed,Vernietigd
+VSTATE_INBOUND,On the road,Onderweg
+VORDER_MOVE,Move,Rijden
+VORDER_PATROL,Patrol,Patrouille
+VORDER_SORTIE,Sortie,Uitval
+VORDER_GUARD,Guard,Bewaken
+VORDER_RETURN,Return,Terug
+VORDER_LOAD,Load squad,Inladen
+VORDER_UNLOAD,Unload,Uitladen
+VORDER_TEXT_MOVE,"Driving to {m} m {dir}","Rijdt naar {m} m {dir}"
+VORDER_TEXT_MOVE_DONE,"Holding {m} m {dir}","Houdt stand {m} m {dir}"
+VORDER_TEXT_PATROL,Patrolling between two points,Patrouilleert tussen twee punten
+VORDER_TEXT_SORTIE,"Sortie {m} m {dir}","Uitval {m} m {dir}"
+VORDER_TEXT_GUARD,"Guarding {m} m {dir}","Bewaakt {m} m {dir}"
+VORDER_TEXT_LOAD,Taking a squad aboard,Neemt een groep aan boord
+VORDER_TEXT_UNLOAD,Unloading the squad,Laadt de groep uit
+VORDER_TEXT_INBOUND,Driving in with the convoy,Rijdt binnen met het konvooi
+VORDER_TEXT_PARKED,Parked,Geparkeerd
+VORDER_TEXT_RETURN,Returning to its bay,Rijdt terug naar zijn plek
+TOOL_VEH_MOVE,Move,Rijden
+TOOL_VEH_PATROL,Patrol,Patrouille
+TOOL_VEH_SORTIE,Sortie,Uitval
+TOOL_VEH_GUARD,Guard,Bewaken
+HINT_VEH_MOVE,Click the ground to drive there and hold. Right-click cancels.,Klik op de grond om erheen te rijden en te blijven. Rechtsklik annuleert.
+HINT_VEH_PATROL,Click two points: the vehicle drives between them.,Klik twee punten: het voertuig rijdt ertussen heen en weer.
+HINT_VEH_SORTIE,"Click a spot: it drives there, fights until it is quiet for 20 s, then comes back.","Klik een plek: het rijdt erheen, vecht tot het 20 s stil is en komt dan terug."
+HINT_VEH_GUARD,Click a spot to hold within 15 m and face threats.,Klik een plek om binnen 15 m stand te houden en naar dreiging te draaien.
+VEH_HINT_PICK,Pick an order. Right-click the ground to move there.,Kies een bevel. Rechtsklik op de grond om erheen te rijden.
+VEH_HINT_MOVE,Click the ground to drive there.,Klik op de grond om erheen te rijden.
+VEH_HINT_PATROL_1,Click the first patrol point.,Klik het eerste patrouillepunt.
+VEH_HINT_PATROL_2,Click the second patrol point.,Klik het tweede patrouillepunt.
+VEH_HINT_SORTIE,"Click where to fight. It comes back by itself when it is quiet, or low on fuel or ammo.","Klik waar het moet vechten. Het komt vanzelf terug als het stil is, of bij weinig brandstof of munitie."
+VEH_HINT_GUARD,Click the spot to guard (15 m).,Klik de plek om te bewaken (15 m).
+VEH_HINT_INBOUND,Still with the convoy. Orders once it has arrived.,Nog bij het konvooi. Bevelen zodra het er is.
+VEH_HINT_LOAD,Pick a squad within 60 m. It walks to the APC and boards.,Kies een groep binnen 60 m. Die loopt naar de pantserwagen en stapt in.
+VEH_HINT_NO_FUEL,Out of fuel: it can only limp back to its bay (30 % speed).,Brandstof op: het kan alleen terugsukkelen naar zijn plek (30 % snelheid).
+VEH_HINT_BLACKOUT,"Driving blacked out: quiet, but slower off-road at night.","Rijdt zonder licht: stil, maar 's nachts langzamer in het terrein."
+VEH_PICK_ROW,{name} · {m} m,{name} · {m} m
+VEH_PICK_NO_SQUADS,No squads. Request one on the Troops tab.,Geen groepen. Vraag er een aan op het tabblad Troepen.
+VEH_ERR_NONE,No vehicle selected.,Geen voertuig gekozen.
+VEH_ERR_INBOUND,Still with the convoy.,Nog bij het konvooi.
+VEH_ERR_UNREACHABLE,No way to drive there.,Daar kan het niet heen rijden.
+TOAST_PATROL_FIRST,First point set. Click the second.,Eerste punt gezet. Klik het tweede.
+TOAST_VORDER_MOVE,{name} is on its way.,{name} is onderweg.
+TOAST_VORDER_PATROL,{name} starts its patrol.,{name} begint aan de patrouille.
+TOAST_VORDER_SORTIE,{name} sorties.,{name} doet een uitval.
+TOAST_VORDER_GUARD,{name} guards that spot.,{name} bewaakt die plek.
+TOAST_VORDER_RETURN,{name} returns to its bay.,{name} keert terug naar zijn plek.
+TOAST_VORDER_LOAD,{squad} boards {name}.,{squad} stapt in {name}.
+TOAST_VORDER_UNLOAD,{name} unloads its squad.,{name} laadt de groep uit.
+TOAST_LIGHTS_ON,{name}: lights on.,{name}: lichten aan.
+TOAST_LIGHTS_OFF,{name}: lights off.,{name}: lichten uit.
+TOAST_VEH_IN_POSITION,{name} is in position.,{name} is op positie.
+TIP_VEH_MOVE,Drive {name} here,{name} hierheen rijden
+TIP_VEH_PATROL_1,{name}: first patrol point,{name}: eerste patrouillepunt
+TIP_VEH_PATROL_2,{name}: second patrol point,{name}: tweede patrouillepunt
+TIP_VEH_SORTIE,{name}: sortie here,{name}: uitval hierheen
+TIP_VEH_GUARD,{name}: guard here,{name}: hier bewaken
+TIP_DRIVE,{m} m · ~{s} s,{m} m · ~{s} s
+SEL_BAYS,Bays,Plekken
+SEL_BAY_N,Bay {n} · {size},Plek {n} · {size}
+SEL_BAY_EMPTY,Empty,Leeg
+SEL_BAY_FITS_M,Fits light and medium vehicles.,Past lichte en middelzware voertuigen.
+SEL_BAY_FITS_L,"Fits every vehicle, the tank too.","Past elk voertuig, ook de tank."
+SEL_BAY_READY,Repaired and ready.,Gerepareerd en klaar.
+SEL_BAY_REPAIRING,Repairing · ready in ~{m} min,Wordt gerepareerd · klaar over ~{m} min
+SEL_BAY_NO_POWER,No power: repairs stopped.,Geen stroom: reparatie ligt stil.
+SEL_BAY_SELECT_TIP,Select this vehicle,Kies dit voertuig
+SEL_APRON,"On the apron (no free bay, slowly wears): {list}","Op het platform (geen vrije plek, slijt langzaam): {list}"
+SEL_BAY_NOTE,Vehicles park here when they return.,Voertuigen parkeren hier als ze terugkeren.
+ALERT_CONVOY_TITLE,{name} on the road,{name} onderweg
+ALERT_CONVOY_BODY,The convoy arrives in about {s} s. Keep a gate open.,Het konvooi komt over ongeveer {s} s aan. Houd een poort open.
+ALERT_VEH_ARRIVED_TITLE,{name} has arrived,{name} is aangekomen
+ALERT_VEH_ARRIVED_BODY,Crew of {n} reporting. Give it an order.,{n} bemanningsleden melden zich. Geef een bevel.
+ALERT_VEH_LOST_TITLE,{name} destroyed,{name} vernietigd
+ALERT_VEH_LOST_BODY,The crew of {n} did not make it.,De {n} bemanningsleden hebben het niet overleefd.
+ALERT_VEH_LOST_BODY_NOCREW,The wreck burns for a minute.,Het wrak brandt nog een minuut.
+ALERT_SORTIE_DONE_TITLE,{name}: sortie finished,{name}: uitval klaar
+ALERT_SORTIE_DONE_BODY,All quiet. Back in its bay and ready.,Alles stil. Weer terug op zijn plek en klaar.
+ALERT_VEH_NO_FUEL_TITLE,{name} is out of fuel,{name} heeft geen brandstof
+ALERT_VEH_NO_FUEL_BODY,"Stalled {m} m {dir} of the base. Get fuel, or order it back (30 % speed).","Staat stil {m} m {dir} van de basis. Haal brandstof of stuur het terug (30 % snelheid)."
+NOISE_SRC_VEHICLES,Vehicles,Voertuigen
+NOISE_SRC_TANK_GUN,Tank gun,Tankkanon
+VEH_ENGINE_OFF,engine off,motor uit
+VEH_ENGINE_OFF_TIP,"Silent watch: the engine is off while it holds with no target. No engine noise and no idle fuel; it starts again on the next order or when walkers come in range.","Stille wacht: de motor staat uit zolang het voertuig zonder doel stilstaat. Geen motorgeluid en geen stationair brandstofverbruik; hij start weer bij het volgende bevel of als er lopers binnen bereik komen."
+SEL_BAY_OUT,Out on duty · the bay stays reserved.,Op pad · de plek blijft gereserveerd.
+STRUCT_VEHICLE_GATE,Vehicle gate,Voertuigpoort
+HINT_VEHICLE_GATE,"Click the middle of three cells in a wall line (wall or open ground): they become a 6 m gate. APCs and tanks need it. R turns it.","Klik het middelste van drie vakken in een muurlijn (muur of open grond): ze worden een poort van 6 m. Pantserwagens en tanks hebben hem nodig. R draait hem."
+SEL_NOTE_VEHICLE_GATE,"6 m wide: every vehicle fits, the tank too. The motor opens it for your vehicles when powered. G works it by hand.","6 m breed: elk voertuig past erdoor, ook de tank. Met stroom opent de motor hem voor je voertuigen. Met G bedien je hem met de hand."
+VEH_BUILD_VEHICLE_GATE,Build vehicle gate,Bouw voertuigpoort
+VEH_GATE_ANY_TIP,Fits through any gate.,Past door elke poort.
+VEH_GATE_WIDE_TIP,Too wide for a gate: needs a vehicle gate (6 m).,Te breed voor een poort: heeft een voertuigpoort (6 m) nodig.
+STRUCT_SUPPLY_DEPOT,Supply depot,Bevoorradingsdepot
+HINT_SUPPLY_DEPOT,"3×3. Unloading yard for High Command's convoys: +20 materials a minute. Max 3.","3×3. Losplaats voor de konvooien van het Hoofdkwartier: +20 materiaal per minuut. Max. 3."
+SEL_NOTE_SUPPLY_DEPOT,"Convoys unload building loads here: +20 materials a minute, day and night.","Konvooien laden hier bouwmateriaal uit: +20 materiaal per minuut, dag en nacht."
+UNIT_PER_MIN,/min,/min
+TIP_MATERIALS_INCOME,"Materials: {v} of {cap} stored. +{rate} a minute, day and night.
+Supply line from High Command: +{line}/min (rating {rating} of {rating_max}).
+Supply depots ({depots} of {depots_max}): +{dep}/min.
+Rating +1 for every night held, +1 more without a breach, +1 every {kpl} kills ({k} of {kpl} towards the next).
+A full store loses the delivery: build a warehouse.","Materiaal: {v} van {cap} opgeslagen. +{rate} per minuut, dag en nacht.
+Bevoorradingslijn van het Hoofdkwartier: +{line}/min (waardering {rating} van {rating_max}).
+Bevoorradingsdepots ({depots} van {depots_max}): +{dep}/min.
+Waardering +1 voor elke overleefde nacht, +1 extra zonder doorbraak, +1 per {kpl} doden ({k} van {kpl} naar de volgende).
+Is de opslag vol, dan gaat de levering verloren: bouw een opslagloods."
+ALERT_RATING_UP_TITLE,High Command is impressed,Het Hoofdkwartier is onder de indruk
+ALERT_RATING_UP_BODY,"{why}. Command rating {n}: the supply line now brings {rate} materials a minute.","{why}. Commandowaardering {n}: de bevoorradingslijn brengt nu {rate} materiaal per minuut."
+RATING_NIGHT_HELD,Night held,Nacht standgehouden
+RATING_NO_BREACH,No breach all night,De hele nacht geen doorbraak
+RATING_KILLS,Kill tally reported,Aantal doden gemeld
+STRUCT_RADIO_MAST,Radio mast,Radiomast
+HINT_RADIO_MAST,"Broadcasts where the safe zone is: +2 survivors a day while powered (1 kW). The loudspeakers draw the dead too (noise 6). Max 2.","Zendt uit waar de veilige zone is: +2 overlevenden per dag zolang hij stroom heeft (1 kW). De luidsprekers trekken ook de doden aan (geluid 6). Max. 2."
+SEL_NOTE_RADIO_MAST,"On the air: +2 survivors a day. Off without power, and then quiet.","In de lucht: +2 overlevenden per dag. Zonder stroom uit, en dan ook stil."
+NOISE_SRC_RADIO_MAST,Radio mast,Radiomast
+TIP_SURVIVOR_FLOW,"About {day} arrive a day, by day (base {base}, command rating +{rating}, radio +{radio}). {left} more expected today. Turned away today for lack of beds: {away}.","Er komen er ongeveer {day} per dag, overdag (basis {base}, commandowaardering +{rating}, radio +{radio}). Vandaag nog {left} verwacht. Vandaag weggestuurd wegens geen bed: {away}."
+ALERT_TURNED_AWAY_TITLE,Survivor turned away,Overlevende weggestuurd
+ALERT_TURNED_AWAY_BODY,"No bed left, so they walked on ({n} today). Build a tent or barracks.","Geen bed meer vrij, dus liep diegene door ({n} vandaag). Bouw een tent of barak."
