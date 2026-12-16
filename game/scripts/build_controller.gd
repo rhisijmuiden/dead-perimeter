@@ -1540,8 +1540,11 @@ func _apply_clearing(from: Vector2i, to: Vector2i, cancel: bool) -> void:
 		action_result.emit({"ok": false, "key": str(p.reason) if str(p.reason) != "" else "ERR_NO_FOREST", "cost": int(p.cost)})
 		return
 	if cancel:
+		var before := int(world.call("get_state").get("materials", 0))
 		var n: int = world.call("cancel_clearing", p.from, p.to) if world.has_method("cancel_clearing") else 0
-		action_result.emit({"ok": true, "key": "TOAST_CLEARING_CANCELLED", "n": n, "cost": n * Catalog.CLEAR_COST})
+		# What actually came back (a full store caps the refund).
+		var back := maxi(0, int(world.call("get_state").get("materials", 0)) - before)
+		action_result.emit({"ok": true, "key": "TOAST_CLEARING_CANCELLED", "n": n, "cost": back})
 		return
 	var m: int = world.call("mark_clearing", p.from, p.to) if world.has_method("mark_clearing") else 0
 	if m > 0:

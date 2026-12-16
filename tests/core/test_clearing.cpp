@@ -1,6 +1,7 @@
 #include "doctest.h"
 
 #include <climits>
+#include <cstdlib>
 #include <cstring>
 #include <vector>
 
@@ -305,6 +306,10 @@ TEST_CASE("clearing: a whole 12x12 block reaches the caches in batches, not per 
 	const int S = CLEAR_RECT_MAX;
 	const CellPos a = find_rect(g, S, S, [&](int n) { return n == S * S; });
 	REQUIRE(g.mark_clearing(a, { a.x + S - 1, a.y + S - 1 }) == S * S);
+	// The middle of the block, seen from the base: its way out runs over forest now.
+	const int far_cell = g.terrain.idx(a.x + S / 2, a.y + S / 2);
+	g.rebuild_flow();
+	const float far_d0 = g.flow.dist(far_cell);
 	const uint32_t trees0 = g.trees_version, flows0 = g.flow_rebuilds;
 	std::vector<GameEvent> evs;
 	const float t = S * S * CLEAR_S_PER_CELL / REPAIR_CREW_SLOTS + 4.0f; // 148 s
@@ -329,6 +334,7 @@ TEST_CASE("clearing: a whole 12x12 block reaches the caches in batches, not per 
 	// The flow field follows: grass costs less than forest.
 	g.rebuild_flow();
 	CHECK(g.cleared_cells().size() == static_cast<size_t>(S * S));
+	CHECK(g.flow.dist(far_cell) < far_d0);
 }
 
 TEST_CASE("clearing: marked cells that get built over leave the queue with their cost back") {
@@ -418,4 +424,41 @@ TEST_CASE("clearing: mined forest cells are skipped, a new game forgets the queu
 	CHECK(g.clearing_queued() == 0);
 	CHECK(g.cleared_cells().empty());
 	CHECK(noise_of(g, "clearing") == 0.0f);
+}
+
+TEST_CASE("clearing: walkers by one block do not stall the other blocks (round-robin pick)") {
+	Game g;
+	g.new_game(42);
+	g.set_supply_line(false);
+	g.materials = 5000;
+	const CellPos a = find_rect(g, 6, 6, [&](int n) { return n == 36; });
+	REQUIRE(g.mark_clearing(a, { a.x + 5, a.y + 5 }) == 36);
+	// A second block elsewhere (at least 40 m from the first).
+	CellPos b{ -1, -1 };
+	const CellPos cp = g.command_post_cell();
+	for (int r = 20; r < 150 && b.x < 0; r += 2) {
+		for (int dy = -r; dy <= r && b.x < 0; dy += 2) {
+			for (int dx = -r; dx <= r && b.x < 0; dx += 2) {
+				const CellPos c{ cp.x + dx, cp.y + dy };
+				if (std::abs(c.x - a.x) + std::abs(c.y - a.y) < 40 || !g.terrain.in_bounds(c.x, c.y) || !g.terrain.in_bounds(c.x + 3, c.y + 3)) {
+					continue;
+				}
+				if (forest_in(g, c.x, c.y, c.x + 3, c.y + 3) == 16 && g.can_mark_clearing(c, { c.x + 3, c.y + 3 }).ok) {
+					b = c;
+				}
+			}
+		}
+	}
+	REQUIRE(b.x >= 0);
+	REQUIRE(g.mark_clearing(b, { b.x + 3, b.y + 3 }) == 16);
+	// One walker that never moves stands in the middle of the first block.
+	const Vec2 m = cell_center(a.x + 3, a.y + 3);
+	const int z = g.horde.spawn(m.x, m.y, 0.0f, 1u);
+	REQUIRE(z >= 0);
+	for (int i = 0; i < 30 * 40; ++i) {
+		g.horde.x[static_cast<size_t>(z)] = m.x;
+		g.horde.y[static_cast<size_t>(z)] = m.y;
+		g.step(1.0f / 30.0f);
+	}
+	CHECK(forest_in(g, b.x, b.y, b.x + 3, b.y + 3) < 16); // the far block gets felled
 }

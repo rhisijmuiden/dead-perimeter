@@ -1147,4 +1147,4 @@ HUD_CLEARING_TOOLTIP,"Marked forest cells left. The repair crew fells them by da
 ALERT_CLEARING_DONE_TITLE,Forest cleared: {n} cells,Bos gekapt: {n} vakken
 ALERT_CLEARING_DONE_BODY,+{m} materials from the wood. The ground is open for building.,+{m} materialen uit het hout. De grond ligt open om te bouwen.
 NOISE_SRC_CLEARING,Chainsaws,Kettingzagen
-BASE_WORKERS_FELLING,{n} at work · {left} cells to fell,{n} aan het werk · {left} vakken te kappen
+BASE_WORKERS_FELLING,{n} on the crew (repairs first) · {left} cells to fell,{n} in de ploeg (eerst reparaties) · {left} vakken te kappen

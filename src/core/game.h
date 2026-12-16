@@ -1764,6 +1764,7 @@ private:
 	std::vector<ClearJob> clear_queue_; // order of ordering
 	std::vector<uint8_t> clearing_; // per cell, see clearing_at
 	std::vector<int> clear_targets_; // cells picked with the repair targets (crew left over)
+	size_t clear_pick_from_ = 0; // round-robin start for add_clear_targets (dead near one block must not stall the rest)
 	std::vector<int> cleared_cells_;
 	size_t clear_flushed_ = 0; // cleared_cells_ already pushed to trees_version / the flow field
 	float clear_flush_timer_ = 0.0f;

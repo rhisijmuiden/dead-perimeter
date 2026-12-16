@@ -10,6 +10,7 @@ namespace dp {
 
 void Game::reset_clearing() {
 	clear_queue_.clear();
+	clear_pick_from_ = 0;
 	clearing_.assign(static_cast<size_t>(terrain.w * terrain.h), 0);
 	clear_targets_.clear();
 	cleared_cells_.clear();
@@ -172,17 +173,37 @@ void Game::pick_clear_targets(size_t slots) {
 // number of proximity queries.
 void Game::add_clear_targets(size_t slots) {
 	constexpr size_t CLEAR_PICK_CHECKS = 32;
-	for (size_t q = 0, checks = 0; q < clear_queue_.size() && clear_targets_.size() < slots && checks < CLEAR_PICK_CHECKS; ++q) {
+	const size_t n = clear_queue_.size();
+	if (n == 0) {
+		return;
+	}
+	auto try_cell = [&](size_t q) {
 		const int c = clear_queue_[q].cell;
 		if (std::find(clear_targets_.begin(), clear_targets_.end(), c) != clear_targets_.end()) {
-			continue;
+			return false;
 		}
-		++checks;
 		const Vec2 p = cell_center(c % terrain.w, c / terrain.w);
 		if (!zombie_near(p.x, p.y, REPAIR_SAFE_RADIUS)) {
 			clear_targets_.push_back(c);
 		}
+		return true; // one proximity check spent
+	};
+	// Front of the queue first (cells already started stay with the crew), ...
+	size_t q = 0;
+	for (size_t checks = 0; q < n && clear_targets_.size() < slots && checks < CLEAR_PICK_CHECKS; ++q) {
+		checks += try_cell(q) ? 1 : 0;
 	}
+	if (clear_targets_.size() >= slots || q >= n) {
+		return;
+	}
+	// ... then, when the dead block the front, round-robin through the rest from where the last call
+	// stopped, so one walker by the first block cannot stall every other block.
+	const size_t rest = n - q, start = clear_pick_from_ % rest;
+	size_t k = 0;
+	for (size_t checks = 0; k < rest && clear_targets_.size() < slots && checks < CLEAR_PICK_CHECKS; ++k) {
+		checks += try_cell(q + (start + k) % rest) ? 1 : 0;
+	}
+	clear_pick_from_ = (start + k) % rest;
 }
 
 void Game::update_clearing(float dt) {
