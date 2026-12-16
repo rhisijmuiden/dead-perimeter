@@ -135,7 +135,7 @@ var _walls_breached := 0
 var _game_over := false
 var _ammo_warned := false
 var _fuel_warned := false
-var _cp := Vector2i(127, 127)
+var _cp := MAP / 2 - Vector2i(1, 1)
 # Step 3a state.
 var _occ := {}  # footprint cell -> anchor cell (in _structures)
 var _survivors: Array = []

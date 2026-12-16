@@ -171,13 +171,14 @@ func _demo(kind: String) -> void:
 			var st: Dictionary = world.get_state()
 			if kind != "fight":
 				hud._on_night_started(int(st.day), maxi(int(st.zombies_alive), 1))
-			hud._on_structure_destroyed("pole", Vector2i(118, 131))
-			hud._on_wall_breached(Vector2i(118, 120))
+			var cpc: Vector2i = world.get_command_post_cell()
+			hud._on_structure_destroyed("pole", cpc + Vector2i(-9, 4))
+			hud._on_wall_breached(cpc + Vector2i(-9, -7))
 			game.build.power_overlay = true
 			if _args.has("tool"):
 				game.build.set_tool(_args.tool)
 			else:
-				game.build.select(game.get_meta("demo_mg", Vector2i(127, 123)))
+				game.build.select(game.get_meta("demo_mg", world.get_command_post_cell() + Vector2i(0, -4)))
 		"build":
 			game.build.set_tool(_args.get("tool", "mg_nest"))
 		"economy":
