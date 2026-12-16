@@ -2196,8 +2196,9 @@ void DPLook::set_wash(int slot, const Vector3 &pos, float radius, float strength
 	}
 	sent = w;
 	const StringName &name = sn_wash_[slot];
-	m_grass_->set_shader_parameter(name, w);
-	m_bush_->set_shader_parameter(name, w);
+	const Vector4 v(w.r, w.g, w.b, w.a); // vec4 uniforms take a Vector4: a Color comes out wrong
+	m_grass_->set_shader_parameter(name, v);
+	m_bush_->set_shader_parameter(name, v);
 }
 
 } // namespace godot
