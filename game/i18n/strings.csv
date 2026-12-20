@@ -924,7 +924,7 @@ RESEARCH_MOTOR_POOL_DESC,"Mechanics and a garage. High Command can then send a p
 RESEARCH_PAVED_ROADS,Paved roads,Verharde wegen
 RESEARCH_PAVED_ROADS_DESC,Asphalt instead of gravel: vehicles drive 1.7× faster on it.,Asfalt in plaats van grind: voertuigen rijden er 1.7× sneller.
 RESEARCH_HEAVY_ARMOUR,Heavy armour,Zwaar pantser
-RESEARCH_HEAVY_ARMOUR_DESC,A heavy hangar and a main battle tank. The tank crushes walkers and its gun clears crowds.,Een zware hangar en een gevechtstank. De tank verplettert lopers en zijn kanon ruimt groepen op.
+RESEARCH_HEAVY_ARMOUR_DESC,"A heavy hangar and a main battle tank. The tank crushes walkers, its gun clears crowds and it drives straight through forest, flattening the trees.","Een zware hangar en een gevechtstank. De tank verplettert lopers, zijn kanon ruimt groepen op en hij rijdt dwars door bos, de bomen gaan plat."
 CMD_TAB_TROOPS,Troops,Troepen
 CMD_TAB_VEHICLES,Vehicles,Voertuigen
 CMD_TAB_TROOPS_N,Troops ({n}),Troepen ({n})
