@@ -1130,8 +1130,8 @@ void Game::update_power(float game_hours) {
 				return SENSOR_KW;
 			case Kind::DroneStation: // only while the docked drone charges
 				return (s.drone.state == DroneMode::Charging || (s.drone.state == DroneMode::Docked && s.drone.battery < 1.0f)) ? DRONE_STATION_KW : 0.0f;
-			case Kind::RadarTower:
-				return RADAR_KW;
+			case Kind::RadarTower: // building levels: bigger radars draw more
+				return RADAR_LEVEL_KW[std::clamp(s.level, 0, BUILDING_LEVEL_MAX)];
 			case Kind::Garage: // step 3f
 				return GARAGE_KW;
 			case Kind::HeavyHangar:

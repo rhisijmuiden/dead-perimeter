@@ -749,13 +749,15 @@ Dictionary DPWorld::get_cell_info(const Vector2i &cell) const {
 			d["materials_per_min"] = static_cast<double>(dp::DEPOT_PER_MIN); // balance pass 1
 			d["ammo_per_min"] = static_cast<double>(dp::AMMO_DEPOT_PER_MIN); // balance pass 4
 		} else if (s->kind == dp::Kind::RadarTower) {
-			d["radar_range_m"] = static_cast<double>(game_.radar_range());
+			const float rr = game_.radar_range(*s); // building levels: per tower
+			d["radar_range_m"] = static_cast<double>(rr);
+			d["sweep_s"] = static_cast<double>(dp::RADAR_LEVEL_SWEEP_S[std::clamp(s->level, 0, dp::BUILDING_LEVEL_MAX)]);
 			d["dish_angle"] = static_cast<double>(s->dish);
 			int in_range = 0;
 			const dp::Vec2 rc = s->center();
 			for (const dp::Contact &ct : game_.contacts()) {
 				const float dx = ct.x - rc.x, dy = ct.y - rc.y;
-				in_range += ct.source == dp::ContactSource::Radar && dx * dx + dy * dy <= game_.radar_range() * game_.radar_range() ? 1 : 0;
+				in_range += ct.source == dp::ContactSource::Radar && dx * dx + dy * dy <= rr * rr ? 1 : 0;
 			}
 			d["contacts_in_range"] = in_range;
 		} else if (s->kind == dp::Kind::DroneStation) {

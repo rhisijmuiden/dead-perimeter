@@ -135,6 +135,13 @@ constexpr float POLE_LEVEL_REACH[BUILDING_LEVEL_MAX + 1] = { 12.0f, 24.0f, 48.0f
 constexpr float POLE_LEVEL_FEED[BUILDING_LEVEL_MAX + 1] = { 12.0f, 24.0f, 24.0f };
 constexpr float POLE_LEVEL_HP[BUILDING_LEVEL_MAX + 1] = { 40.0f, 90.0f, 200.0f };
 constexpr int POLE_LEVEL_COST[BUILDING_LEVEL_MAX + 1] = { 0, 20, 50 };
+// Radar tower: 0 radar, 1 heavy radar, 2 phased-array radar. Range x1 / x1.5 / x2.2 (on top of
+// radar_range research: 150/225 m -> up to 495 m), faster sweep (re-reports sooner), more power.
+constexpr float RADAR_LEVEL_RANGE[BUILDING_LEVEL_MAX + 1] = { 1.0f, 1.5f, 2.2f };
+constexpr float RADAR_LEVEL_SWEEP_S[BUILDING_LEVEL_MAX + 1] = { 4.0f, 3.0f, 2.0f };
+constexpr float RADAR_LEVEL_KW[BUILDING_LEVEL_MAX + 1] = { 4.0f, 8.0f, 12.0f };
+constexpr float RADAR_LEVEL_HP[BUILDING_LEVEL_MAX + 1] = { 200.0f, 320.0f, 450.0f };
+constexpr int RADAR_LEVEL_COST[BUILDING_LEVEL_MAX + 1] = { 0, 150, 300 };
 
 // ---------------------------------------------------------------- step 3b research + wall tiers
 // Numbers from docs/ARCHITECTURE.md "Step 3b contract: research tree + wall tiers" (first pass).
@@ -541,6 +548,8 @@ enum class Research : uint8_t {
 	WindTurbines, // windmill level 2
 	PowerPylons, // pole level 1
 	HvLines, // pole level 2
+	HeavyRadar, // radar tower level 1
+	PhasedArray, // radar tower level 2
 	Count
 };
 constexpr int RESEARCH_COUNT = static_cast<int>(Research::Count);
@@ -1290,6 +1299,10 @@ public:
 	bool set_drone_auto_radar(CellPos station, bool on);
 	int drones_flying() const;
 	float radar_range() const { return RADAR_RANGE * (research_done(Research::RadarRange) ? RADAR_RANGE_MULT : 1.0f); }
+	// Building levels: range of one radar tower at its level (radar_range() x level multiplier).
+	float radar_range(const Structure &s) const {
+		return radar_range() * RADAR_LEVEL_RANGE[s.level < 0 ? 0 : (s.level > BUILDING_LEVEL_MAX ? BUILDING_LEVEL_MAX : s.level)];
+	}
 	int radar_towers() const;
 	// Balance pass 1: steady materials income (see SUPPLY_LINE_PER_MIN).
 	int command_rating() const { return command_rating_; }

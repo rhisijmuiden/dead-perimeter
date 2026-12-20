@@ -187,7 +187,7 @@ const RESEARCH_ICONS := {
 	"sniper_training": "sniper", "auto_turret": "auto_turret", "ciws": "ciws",
 	"motion_sensors": "motion_sensor", "minefields": "mines", "drones": "drone", "radar": "radar",
 	"radar_range": "radar", "aerostat": "aerostat", "heli_payload": "helicopter",
-	"large_windmills": "windmill", "wind_turbines": "windmill", "power_pylons": "pole", "hv_lines": "pole",
+	"large_windmills": "windmill", "wind_turbines": "windmill", "power_pylons": "pole", "hv_lines": "pole", "heavy_radar": "radar", "phased_array": "radar",
 	"motor_pool": "garage", "paved_roads": "road", "heavy_armour": "mbt",
 }
 ## Step 3f: the contract lets the core file the vehicle nodes under a "vehicles" branch; the UI
@@ -228,9 +228,13 @@ const LEVELS := {
 			["LEVEL_WINDMILL_2", "wind_turbines", 180, 56.0]],
 	# Pole: stat = span to the next pole / pylon in metres (HV pylon feeds buildings within 24 m).
 	"pole": [["STRUCT_POLE", "", 0, 12.0], ["LEVEL_POLE_1", "power_pylons", 20, 24.0], ["LEVEL_POLE_2", "hv_lines", 50, 48.0]],
+	# Radar tower: stat = range bonus of the level in % (range and sweep show in the radar rows).
+	"radar_tower": [["STRUCT_RADAR_TOWER", "", 0, 0.0], ["LEVEL_RADAR_TOWER_1", "heavy_radar", 150, 50.0],
+			["LEVEL_RADAR_TOWER_2", "phased_array", 300, 120.0]],
 }
 const LEVEL_STAT := {"windmill": ["SEL_LEVEL_STAT_KW", "SEL_LEVEL_STAT_KW_VALUE"],
-	"pole": ["SEL_LEVEL_STAT_SPAN", "SEL_LEVEL_STAT_M_VALUE"]}
+	"pole": ["SEL_LEVEL_STAT_SPAN", "SEL_LEVEL_STAT_M_VALUE"],
+	"radar_tower": ["SEL_LEVEL_STAT_RANGE", "SEL_LEVEL_STAT_PCT_VALUE"]}
 
 ## Name key of a building at its level (level 0 = the plain kind name).
 static func level_name_key(kind: String, level: int) -> String:
