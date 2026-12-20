@@ -1859,6 +1859,44 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 			}
 			break;
 		}
+		case dp::Kind::Stairs: { // Reinder 2026-12-20: timber steps up to the walkway beside it
+			static const int N4[4][2] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
+			int dx = 0, dy = -1;
+			float top = 2.3f;
+			for (const auto &d : N4) {
+				const dp::Structure *n = game_.structure_at({ s.x + d[0], s.y + d[1] });
+				if (n && n->kind == dp::Kind::MgNest && n->on_wall) {
+					dx = d[0];
+					dy = d[1];
+					top = mg_deck_height(true, n->tier);
+					break;
+				}
+				if (n && n->kind == dp::Kind::Wall && walkway_height(n->tier) > 0.0f) {
+					dx = d[0];
+					dy = d[1];
+					top = walkway_height(n->tier);
+					break;
+				}
+			}
+			const int steps = std::max(4, static_cast<int>(std::ceil(top / 0.38f)));
+			const float run = dp::CELL / static_cast<float>(steps), width = 1.3f;
+			for (int i = 0; i < steps; ++i) {
+				const float h = top * static_cast<float>(i + 1) / static_cast<float>(steps);
+				const float along = -dp::CELL * 0.5f + (static_cast<float>(i) + 0.5f) * run;
+				const Vector3 size = dx != 0 ? Vector3(run, h, width) : Vector3(width, h, run);
+				add_mesh(root, box(size, m_wood_), Vector3(static_cast<float>(dx) * along, h * 0.5f, static_cast<float>(dy) * along));
+			}
+			// Hand rails on both sides, from the foot to the walkway.
+			const Vector3 side = dx != 0 ? Vector3(0, 0, width * 0.5f) : Vector3(width * 0.5f, 0, 0);
+			const float len = std::sqrt(dp::CELL * dp::CELL + top * top);
+			const float pitch = std::atan2(top, dp::CELL);
+			for (int k = -1; k <= 1; k += 2) {
+				Vector3 rot = dx != 0 ? Vector3(0, 0, static_cast<float>(dx) * pitch) : Vector3(-static_cast<float>(dy) * pitch, 0, 0);
+				const Vector3 size = dx != 0 ? Vector3(len, 0.08f, 0.08f) : Vector3(0.08f, 0.08f, len);
+				add_mesh(root, box(size, m_wood_), side * static_cast<float>(k) + Vector3(0, top * 0.5f + 0.9f, 0), rot);
+			}
+			break;
+		}
 		case dp::Kind::RadioMast: { // balance pass 2
 			MeshBuilder mb;
 			bld::radio_mast(mb);
@@ -3943,8 +3981,9 @@ void DPWorld::update_soldiers(float real_dt) {
 			// Walkway cell under the soldier, or the one it is climbing onto (lifted with progress).
 			int cell = so.on_cell;
 			float up = 1.0f;
-			if (cell < 0 && so.climbing && !q.walk_cells.empty()) {
-				cell = q.walk_cells[static_cast<size_t>(std::clamp(so.pi, 0, static_cast<int>(q.walk_cells.size()) - 1))];
+			if (cell < 0 && so.climbing && (so.climb_cell >= 0 || !q.walk_cells.empty())) {
+				// Up or down the stairs: lifted by the distance to the walkway cell they lead onto.
+				cell = so.climb_cell >= 0 ? so.climb_cell : q.walk_cells[static_cast<size_t>(std::clamp(so.pi, 0, static_cast<int>(q.walk_cells.size()) - 1))];
 				const dp::Vec2 p = dp::cell_center(cell % mw, cell / mw);
 				const float d = std::sqrt((p.x - so.x) * (p.x - so.x) + (p.y - so.y) * (p.y - so.y));
 				up = std::clamp(1.0f - d / (dp::CELL * 1.05f), 0.0f, 1.0f);

@@ -861,7 +861,7 @@ bool Game::survivor_walkable(int cell) const {
 		return true;
 	}
 	const Kind k = structures[static_cast<size_t>(si)].kind;
-	return k == Kind::Field || is_gate(k); // own gates let survivors through, open or closed
+	return k == Kind::Field || k == Kind::Stairs || is_gate(k); // own gates let survivors through, open or closed; stairs are walked over
 }
 
 int Game::friendly_local(int cell) const {

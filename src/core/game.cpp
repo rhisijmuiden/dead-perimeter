@@ -70,6 +70,8 @@ KindInfo kind_info(Kind k) {
 			return { DEPOT_COST, 250.0f, "supply_depot", 3, 3 };
 		case Kind::RadioMast: // balance pass 2: lattice mast, loudspeakers, beacon
 			return { RADIO_COST, 120.0f, "radio_mast" };
+		case Kind::Stairs: // timber steps up to a walkway, walked over like a field
+			return { STAIRS_COST, 80.0f, "wall_stairs" };
 		default:
 			return { 0, 0.0f, "" };
 	}
@@ -733,6 +735,10 @@ PlaceCheck Game::can_place(const std::string &kind_name, CellPos cell, int rotat
 			// tier 6 or 7 wall only (step 3d); a motion sensor on any wall (step 3e).
 			if (s && !((k == Kind::MgNest || k == Kind::Ciws || k == Kind::MotionSensor || k == Kind::Searchlight) && s->kind == Kind::Wall)) {
 				r.reason = "ERR_OCCUPIED";
+				return r;
+			}
+			if (k == Kind::Stairs && !s && !stairs_site(cell)) {
+				r.reason = "ERR_STAIRS_NEED_WALKWAY"; // against a tier 4, 6 or 7 wall (or an MG deck)
 				return r;
 			}
 			if (s && k == Kind::Ciws && s->tier < CIWS_MIN_WALL_TIER) {
