@@ -198,6 +198,7 @@ public:
 	bool requisition(const String &id);
 	Array get_squads() const;
 	bool order_squad(int squad_id, const String &order, const Vector2i &from, const Vector2i &to);
+	Array wall_run_at(const Vector2i &cell, int max_len) const;
 	Dictionary preview_squad_order(int squad_id, const String &order, const Vector2i &from, const Vector2i &to) const;
 	Dictionary can_upgrade_turret(const Vector2i &cell) const;
 	bool upgrade_turret(const Vector2i &cell);
