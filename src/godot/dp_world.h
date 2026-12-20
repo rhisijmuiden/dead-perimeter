@@ -650,6 +650,8 @@ private:
 	void build_detect();
 	void update_detect_visuals(float real_dt);
 	void make_sensor_visual(StructVisual &v, Node3D *root, const dp::Structure &s);
+	void make_searchlight_visual(StructVisual &v, Node3D *root, const dp::Structure &s); // power-grid pass
+	void update_searchlight_visual(StructVisual &v, const dp::Structure &s);
 	void make_drone_station_visual(StructVisual &v, Node3D *root, const dp::Structure &s);
 	void make_radar_visual(StructVisual &v, Node3D *root, const dp::Structure &s);
 	void update_sensor_visual(StructVisual &v, const dp::Structure &s);

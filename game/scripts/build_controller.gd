@@ -276,6 +276,12 @@ func rotate_selected(dir := 1) -> bool:
 	if selected.x < 0 or not world.has_method("rotate_structure"):
 		return false
 	var info: Dictionary = world.call("get_cell_info", selected)
+	if str(info.get("structure", "")) == "searchlight":
+		# Power-grid pass: the lamp sweeps round its facing; R turns that facing 45°.
+		var ok_l: bool = world.call("rotate_structure", selected, posmod(int(info.get("rotation", 0)) + dir, 8))
+		if ok_l:
+			action_result.emit({"ok": true, "key": "TOAST_ROTATED"})
+		return ok_l
 	if str(info.get("structure", "")) != "mg_nest":
 		return false
 	var arc: Dictionary = world.call("get_mg_arc", selected)
@@ -948,6 +954,12 @@ func _draw_preview() -> void:
 				_draw_arc(world.call("get_mg_arc_preview", _hover, rotation_step), valid)
 			elif tool == "ciws":
 				_draw_arc(ciws_arc_preview(_hover), valid)
+			elif tool == "searchlight":
+				# Where its pool of light lands, straight ahead of its facing (it sweeps ±30° round it).
+				var w0: Vector3 = world.call("cell_to_world", _hover)
+				var pw := w0 + rotation_dir(rotation_step) * Catalog.SEARCHLIGHT_REACH_M
+				_disc(pw, Catalog.SEARCHLIGHT_POOL_M, _tint(valid, 0.16))
+				_band_ring(pw, Catalog.SEARCHLIGHT_POOL_M, _tint(valid, 0.95), 0.3)
 			elif tool == "motion_sensor":
 				# Its 18 m detection disc.
 				var w: Vector3 = world.call("cell_to_world", _hover)
@@ -971,6 +983,13 @@ func _draw_selection() -> void:
 		if arc.is_empty() and kind == "ciws":
 			arc = ciws_arc_preview(selected, true)
 		_draw_arc(arc, true)
+	elif kind == "searchlight":
+		var base: Vector3 = world.call("cell_to_world", selected)
+		var p: Vector2 = info.get("pool", Vector2(base.x, base.z))
+		var pw := Vector3(p.x, base.y, p.y)
+		var col := T.ACCENT if bool(info.get("lit", false)) else T.TEXT_MUTED
+		_disc(pw, Catalog.SEARCHLIGHT_POOL_M, Color(col, 0.10))
+		_band_ring(pw, Catalog.SEARCHLIGHT_POOL_M, Color(col, 0.95), 0.3)
 	elif kind == "motion_sensor":
 		var w: Vector3 = world.call("cell_to_world", selected)
 		var on := bool(info.get("sensor_active", info.get("powered", false)))

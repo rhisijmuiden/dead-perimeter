@@ -745,6 +745,15 @@ Dictionary DPWorld::get_cell_info(const Vector2i &cell) const {
 			d["sensor_count"] = s->sensor_count;
 			d["range_m"] = static_cast<double>(dp::SENSOR_RANGE);
 			d["alerted"] = s->sensor_alert_t < 3.0f;
+		} else if (s->kind == dp::Kind::Searchlight) {
+			// Power-grid pass: lit now, mode, where its pool of light is (world metres, core space).
+			d["lit"] = s->running;
+			d["rotation"] = s->rotation;
+			d["mode"] = String(dp::turret_mode_name(s->mode));
+			const dp::Vec2 p = game_.searchlight_pool(*s);
+			d["pool"] = Vector2(p.x, p.y);
+			d["pool_r"] = static_cast<double>(dp::SEARCHLIGHT_POOL_R);
+			d["reach_m"] = static_cast<double>(dp::SEARCHLIGHT_REACH);
 		} else if (s->kind == dp::Kind::RadioMast) {
 			d["on_air"] = s->powered; // balance pass 2
 		} else if (s->kind == dp::Kind::SupplyDepot) {
