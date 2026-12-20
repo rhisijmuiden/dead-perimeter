@@ -1884,7 +1884,11 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 			const float W = static_cast<float>(s.w) * dp::CELL, H = static_cast<float>(s.h) * dp::CELL;
 			{
 				MeshBuilder mb;
-				bld::tent(mb, W, H);
+				if (s.level >= 2) {
+					bld::prefab_hut(mb, W, H); // building levels: 12 beds
+				} else {
+					bld::tent(mb, W, H, s.level == 1 ? 2.7f : 1.9f); // large tent: 8 beds
+				}
 				add_built(root, mb, m_model_);
 			}
 			break;

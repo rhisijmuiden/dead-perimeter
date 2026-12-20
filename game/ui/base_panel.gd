@@ -443,6 +443,8 @@ func _refresh_housing(s: Dictionary) -> void:
 		var h: Dictionary = _housing[k]
 		var beds := int(hs.get(k + "s" if k == "tent" else k, 0))
 		var n: int = beds / maxi(1, int(Catalog.HOUSING[k]))
+		if k == "tent" and hs.has("tent_count"):
+			n = int(hs.tent_count)  # building levels: large tents / prefab huts hold more
 		h.name.text = tr(h.key)
 		h.count.text = "×" + Settings.fmt_int(n)
 		h.beds.text = tr("BASE_BEDS_N").format({"n": Settings.fmt_int(beds)})

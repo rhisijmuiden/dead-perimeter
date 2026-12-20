@@ -670,7 +670,7 @@ Dictionary DPWorld::get_cell_info(const Vector2i &cell) const {
 			d["progress"] = static_cast<double>(game_.hq_progress());
 			d["housing"] = game_.housing_post();
 		} else if (s->kind == dp::Kind::Tent) {
-			d["housing"] = dp::TENT_HOUSING;
+			d["housing"] = dp::tent_beds(s->level);
 		} else if (s->kind == dp::Kind::Barracks) {
 			d["housing"] = dp::BARRACKS_HOUSING;
 		}
@@ -1344,6 +1344,7 @@ Dictionary DPWorld::get_state() const {
 	Dictionary housing;
 	housing["post"] = hp.post;
 	housing["tents"] = hp.tents;
+	housing["tent_count"] = hp.tent_count;
 	housing["barracks"] = hp.barracks;
 	d["housing"] = housing;
 	// Step 3d defence
