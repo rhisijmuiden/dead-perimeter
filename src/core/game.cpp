@@ -192,6 +192,15 @@ bool blocks_movement(Kind k, const Structure &s) {
 	}
 }
 
+// Share of the dead's damage a structure takes (WALL_TIER_DEAD_DMG).
+float dead_damage_share(const Structure &s) {
+	// Walls and the MGs / CIWS / sensors set in them; not gates (the weak point by design).
+	if (s.kind == Kind::Wall || (is_wall_mount(s) && s.tier > 0)) {
+		return WALL_TIER_DEAD_DMG[std::max(1, std::min(WALL_TIERS, static_cast<int>(s.tier)))];
+	}
+	return 1.0f;
+}
+
 // Structures whose flow-field cost follows their HP band (walls and everything that blocks like one).
 bool has_hp_cost(Kind k) {
 	switch (k) {
@@ -1008,7 +1017,7 @@ void Game::rebuild_flow() {
 	// Wall cost from the HP band (HP rounded up to a quarter of max), not the exact HP.
 	auto wall_cost = [](const Structure &s) {
 		const float banded = s.max_hp * static_cast<float>(hp_band(s.hp, s.max_hp)) / static_cast<float>(FLOW_HP_BANDS);
-		return 1.0f + banded * WALL_COST_PER_HP;
+		return 1.0f + banded * WALL_COST_PER_HP / dead_damage_share(s);
 	};
 	for (size_t i = 0; i < n; ++i) {
 		float c = terrain_cost(terrain.cells[i]);
@@ -1711,7 +1720,7 @@ void Game::update_horde(float dt) {
 			if (blocks_movement(s.kind, s) && d < 1.9f) {
 				horde.attacking[i] = 1;
 				horde.heading[i] = yaw_of(dx, dy);
-				damage_structure(si, ZOMBIE_ATTACK_DPS * dt);
+				damage_structure(si, ZOMBIE_ATTACK_DPS * dead_damage_share(s) * dt);
 				if (game_over) {
 					return;
 				}

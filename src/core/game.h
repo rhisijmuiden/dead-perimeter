@@ -187,6 +187,11 @@ constexpr float LARGE_STORAGE_MULT = 1.5f; // warehouse capacities +50 %
 constexpr int WALL_TIERS = 7;
 constexpr float WALL_TIER_HP[WALL_TIERS + 1] = { 0.0f, 100.0f, 180.0f, 260.0f, 420.0f, 600.0f, 900.0f, 1400.0f };
 constexpr int WALL_TIER_COST[WALL_TIERS + 1] = { 0, 5, 8, 12, 20, 26, 40, 60 };
+// Share of the dead's damage a wall of each tier takes (Reinder 2026-12-20: a tier-7 reinforced
+// concrete wall is practically unbreakable, so the dead go round looking for gates and weaker
+// walls). Gates are not covered: at any tier a gate stays the weak point of its wall. The
+// flow field prices a wall cell at HP / share, so the dead detour long before they dig in.
+constexpr float WALL_TIER_DEAD_DMG[WALL_TIERS + 1] = { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.1f };
 constexpr bool WALL_TIER_SOLID[WALL_TIERS + 1] = { false, false, false, false, true, false, true, true };
 constexpr bool WALL_TIER_WALKWAY[WALL_TIERS + 1] = { false, false, false, false, true, false, true, true };
 constexpr float UPGRADE_MIN_PER_TIER = 10.0f; // in-game minutes per crew member for a cell to tier t: 10 x t
