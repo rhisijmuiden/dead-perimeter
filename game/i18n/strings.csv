@@ -180,7 +180,7 @@ HINT_WATER_PUMP,One worker pumps 6 water an hour. Needs 3 kW.,Eén werker pompt 
 HINT_WATER_TOWER,Stores 300 extra water.,Slaat 300 extra water op.
 HINT_TENT,Sleeps 4. People without a bed lose morale.,"Slaapplek voor 4. Wie geen bed heeft, verliest moreel."
 HINT_WAREHOUSE,"More room for materials, food, ammo and fuel. R turns it.","Meer ruimte voor materiaal, voedsel, munitie en brandstof. Met R draai je hem."
-SEL_NOTE_WINDMILL,Up to 8 kW in a strong wind. Low noise.,Tot 8 kW bij harde wind. Weinig geluid.
+SEL_NOTE_WINDMILL,Power from the wind. Low noise. Bigger levels give far more for little extra noise.,Stroom uit de wind. Weinig geluid. Grotere niveaus geven veel meer voor weinig extra geluid.
 SEL_NOTE_BATTERY,Charges from surplus power and covers shortfalls before a generator starts.,Laadt op met overschot en vangt tekorten op voordat een generator start.
 SEL_NOTE_FIELD,Grows food by day while there is water in stock. Walkers trample it.,Levert overdag voedsel zolang er water is. Lopers vertrappen het.
 SEL_NOTE_FARMHOUSE,Produces food and makes nearby fields 25% more productive.,Levert voedsel en maakt akkers in de buurt 25% productiever.
@@ -1177,3 +1177,26 @@ NOISE_SRC_TRENCHING,Digging,Graafwerk
 BASE_WORKERS_DIGGING,· {left} trench cells to dig,· {left} loopgraafvakken te graven
 BASE_WORKERS_DIGGING_ONLY,{n} on the crew (repairs first) · {left} trench cells to dig,{n} in de ploeg (eerst reparaties) · {left} loopgraafvakken te graven
 MINIMAP_TIP,"Click or drag: look there. Right-click: send the selected squad, vehicle or drone there.","Klik of sleep: kijk daar. Rechtsklik: stuur de geselecteerde groep, het voertuig of de drone daarheen."
+LEVEL_WINDMILL_1,Large windmill,Grote windmolen
+LEVEL_WINDMILL_2,Wind turbine,Windturbine
+RESEARCH_LARGE_WINDMILLS,Large windmills,Grote windmolens
+RESEARCH_LARGE_WINDMILLS_DESC,Upgrade a windmill in place to a large windmill: 24 kW instead of 8 kW in full wind.,Upgrade een windmolen ter plekke naar een grote windmolen: 24 kW in plaats van 8 kW bij volle wind.
+RESEARCH_WIND_TURBINES,Wind turbines,Windturbines
+RESEARCH_WIND_TURBINES_DESC,"Upgrade a large windmill to a wind turbine: 56 kW in full wind, seven small mills in one.","Upgrade een grote windmolen naar een windturbine: 56 kW bij volle wind, zeven kleine molens in één."
+SEL_LEVEL,Level,Niveau
+SEL_LEVEL_VALUE,{n} of {max},{n} van {max}
+SEL_LEVEL_STAT_KW,Full wind,Volle wind
+SEL_LEVEL_STAT_KW_VALUE,{v} kW,{v} kW
+SEL_LEVEL_ARROW,{a} → {b},{a} → {b}
+SEL_LEVEL_UPGRADE,Upgrade to {name},Upgrade naar {name}
+SEL_LEVEL_UPGRADE_ALL,Upgrade all ({n}) · {cost} materials,Alles upgraden ({n}) · {cost} materiaal
+SEL_LEVEL_UPGRADE_ALL_TIP,"Every building of this type goes up one level, lowest first, while materials last. {n} can go up.","Elk gebouw van dit type gaat één niveau omhoog, laagste eerst, zolang het materiaal strekt. {n} kunnen omhoog."
+SEL_LEVEL_LOCKED_TIP,Not researched yet. Click to open research.,Nog niet onderzocht. Klik om onderzoek te openen.
+SEL_LEVEL_NEEDS,Research {name} first. Click to open research.,Onderzoek eerst {name}. Klik om onderzoek te openen.
+SEL_LEVEL_COST,"{cost} materials. Upgraded in place, no crew needed.","{cost} materiaal. Ter plekke geüpgraded, geen ploeg nodig."
+SEL_LEVEL_COST_SHORT,{cost} materials. Need {short} more.,{cost} materiaal. Je komt er {short} tekort.
+SEL_LEVEL_TOP,Highest level.,Hoogste niveau.
+TOAST_LEVEL_UP,Upgraded. {n} materials used.,Geüpgraded. {n} materiaal gebruikt.
+TOAST_LEVEL_UP_ALL,{n} buildings upgraded. {cost} materials used.,{n} gebouwen geüpgraded. {cost} materiaal gebruikt.
+ERR_NO_LEVELS,This building has no upgrades.,Dit gebouw heeft geen upgrades.
+ERR_MAX_LEVEL,Already at the highest level.,Al op het hoogste niveau.

@@ -92,6 +92,10 @@ void DPWorld::_bind_methods() {
 			DEFVAL(Vector2i()));
 	ClassDB::bind_method(D_METHOD("can_upgrade_turret", "cell"), &DPWorld::can_upgrade_turret);
 	ClassDB::bind_method(D_METHOD("upgrade_turret", "cell"), &DPWorld::upgrade_turret);
+	ClassDB::bind_method(D_METHOD("can_upgrade_building", "cell"), &DPWorld::can_upgrade_building);
+	ClassDB::bind_method(D_METHOD("upgrade_building", "cell"), &DPWorld::upgrade_building);
+	ClassDB::bind_method(D_METHOD("preview_upgrade_all", "kind"), &DPWorld::preview_upgrade_all);
+	ClassDB::bind_method(D_METHOD("upgrade_all_buildings", "kind"), &DPWorld::upgrade_all_buildings);
 	ClassDB::bind_method(D_METHOD("set_turret_mode", "cell", "mode"), &DPWorld::set_turret_mode);
 	ClassDB::bind_method(D_METHOD("get_ciws_arc_preview", "cell"), &DPWorld::get_ciws_arc_preview);
 	// Step 3e detection
@@ -683,6 +687,12 @@ Dictionary DPWorld::get_cell_info(const Vector2i &cell) const {
 		}
 		d["origin"] = to_v2i(s->cell());
 		d["size"] = Vector2i(s->w, s->h);
+		// Building levels: current level and the highest (0 = the kind has no levels).
+		d["max_level"] = dp::building_max_level(s->kind);
+		d["level"] = s->level;
+		if (s->kind == dp::Kind::Windmill) {
+			d["peak_kw"] = static_cast<double>(dp::WINDMILL_LEVEL_KW[std::clamp(s->level, 0, dp::BUILDING_LEVEL_MAX)]);
+		}
 		// Step 3d: automatic MG towers and the CIWS (mode, heat, spin).
 		if (s->kind == dp::Kind::MgNest) {
 			d["automatic"] = s->automatic;
@@ -2068,6 +2078,45 @@ Dictionary DPWorld::can_upgrade_turret(const Vector2i &cell) const {
 }
 
 bool DPWorld::upgrade_turret(const Vector2i &cell) { return started_ && game_.upgrade_turret(to_cell(cell)); }
+
+Dictionary DPWorld::can_upgrade_building(const Vector2i &cell) const {
+	Dictionary d;
+	dp::PlaceCheck r;
+	if (started_) {
+		r = game_.can_upgrade_building(to_cell(cell));
+	} else {
+		r.reason = "ERR_GAME_OVER";
+	}
+	d["valid"] = r.valid;
+	d["cost"] = r.cost;
+	d["reason"] = String(r.reason.c_str());
+	if (!r.required.empty()) {
+		d["requires"] = String(r.required.c_str());
+	}
+	return d;
+}
+
+bool DPWorld::upgrade_building(const Vector2i &cell) { return started_ && game_.upgrade_building(to_cell(cell)); }
+
+Dictionary DPWorld::preview_upgrade_all(const String &kind) const {
+	Dictionary d;
+	dp::Game::LevelPreview p;
+	if (started_ && kind.length() <= 32) {
+		p = game_.preview_upgrade_all(dp::kind_from_name(kind.utf8().get_data()));
+	}
+	d["count"] = p.count;
+	d["cost"] = p.cost;
+	d["upgradable"] = p.upgradable;
+	d["upgradable_cost"] = p.upgradable_cost;
+	return d;
+}
+
+int DPWorld::upgrade_all_buildings(const String &kind) {
+	if (!started_ || kind.length() > 32) {
+		return 0;
+	}
+	return game_.upgrade_all_buildings(dp::kind_from_name(kind.utf8().get_data()));
+}
 
 bool DPWorld::set_turret_mode(const Vector2i &cell, const String &mode) {
 	return started_ && mode.length() <= 16 && game_.set_turret_mode(to_cell(cell), std::string(mode.utf8().get_data()));
