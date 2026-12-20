@@ -209,6 +209,11 @@ public:
 	Dictionary preview_squad_order(int squad_id, const String &order, const Vector2i &from, const Vector2i &to) const;
 	Dictionary can_upgrade_turret(const Vector2i &cell) const;
 	bool upgrade_turret(const Vector2i &cell);
+	// Building levels (windmill): next level of the building on `cell`; every building of a kind.
+	Dictionary can_upgrade_building(const Vector2i &cell) const;
+	bool upgrade_building(const Vector2i &cell);
+	Dictionary preview_upgrade_all(const String &kind) const;
+	int upgrade_all_buildings(const String &kind);
 	bool set_turret_mode(const Vector2i &cell, const String &mode);
 	Dictionary get_ciws_arc_preview(const Vector2i &cell) const;
 	// Step 3e detection
@@ -336,6 +341,7 @@ private:
 		Node3D *glow = nullptr; // research tent: lit doorway/windows and lantern (night)
 		// Step 3c
 		int stage = 0; // command post: 0 post, 1 building the bunker, 2 bunker (rebuilt on change)
+		int level = 0; // building level (windmill size; rebuilt on change)
 		Node3D *site_forms = nullptr; // command post stage 1: rising walls, scaled with progress
 		float site_progress = -1.0f;
 		Node3D *site_band = nullptr; // stage 1: formwork + rebar riding on top of the walls

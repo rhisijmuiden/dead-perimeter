@@ -844,7 +844,7 @@ TEST_CASE("research: sniper_training, auto_turret, ciws nodes") {
 	CHECK(research_info(cw).prereq2 == static_cast<int>(Research::WallT6));
 	CHECK(std::string(research_info(cw).unlocks) == "ciws");
 	CHECK(research_for_kind(Kind::Ciws) == cw);
-	CHECK(RESEARCH_COUNT == 32); // step 3e: + 6 intel nodes; step 3f: + 3 vehicle nodes; air support: + heli_payload; artillery: + mortar_pit, howitzer
+	CHECK(RESEARCH_COUNT == 34); // step 3e: + 6 intel nodes; step 3f: + 3 vehicle nodes; air support: + heli_payload; building levels: + 2 windmill nodes; artillery: + mortar_pit, howitzer
 	Game g;
 	g.new_game(42);
 	g.rp = 1000.0f;

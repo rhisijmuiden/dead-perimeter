@@ -485,6 +485,27 @@ void windmill_mast(MeshBuilder &mb, float mast) {
 	ground_ao(mb, 0.0f, 0.6f, 0.65f);
 }
 
+void turbine_tower(MeshBuilder &mb, float mast) {
+	// Building level 2 wind turbine: tapered steel tube on a concrete pad, door + junction box at
+	// the foot, a darker band where the sections bolt together, yaw deck under the nacelle.
+	abox(mb, Vector3(-0.95f, -0.25f, -0.95f), Vector3(0.95f, 0.15f, 0.95f), C_CONC);
+	const float r0 = 0.72f, r1 = 0.36f;
+	const int secs = 3;
+	for (int k = 0; k < secs; ++k) {
+		const float y0 = mast * k / secs, y1 = mast * (k + 1) / secs;
+		const float a = r0 + (r1 - r0) * (y0 / mast), b = r0 + (r1 - r0) * (y1 / mast);
+		cyl(mb, Vector3(0, y0 + 0.15f, 0), Vector3(0, y1, 0), a, b, 14, vary(C_WHITE, k, 0.03f), k == secs - 1);
+		if (k > 0) {
+			cyl(mb, Vector3(0, y0 - 0.05f, 0), Vector3(0, y0 + 0.05f, 0), a + 0.02f, a + 0.02f, 14, hx(0x9A968C), false);
+		}
+	}
+	// Door (south face) and the cable junction box beside it.
+	face(mb, Vector3(-0.22f, 0.2f, r0 + 0.005f), Vector3(0.44f, 0, 0), Vector3(0, 1.6f, 0), Vector3(0, 0, 1), hx(0x5C6266));
+	abox(mb, Vector3(-0.25f, 1.0f, 0.62f), Vector3(0.25f, 1.6f, 0.95f), C_OLIVE);
+	face(mb, Vector3(-0.1f, 1.45f, 0.951f), Vector3(0.2f, 0, 0), Vector3(0, 0.06f, 0), Vector3(0, 0, 1), C_SODIUM);
+	cyl(mb, Vector3(0, mast - 0.05f, 0), Vector3(0, mast + 0.08f, 0), r1 + 0.12f, r1 + 0.12f, 14, C_STEEL);
+}
+
 void windmill_head(MeshBuilder &mb) {
 	// Nacelle (rounded by chamfered corners), tail boom and vane, hub cone.
 	cyl(mb, Vector3(0, 0, 0.65f), Vector3(0, 0, -0.45f), 0.2f, 0.18f, 8, C_WHITE);

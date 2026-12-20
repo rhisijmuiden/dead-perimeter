@@ -44,6 +44,9 @@ const ResearchInfo NODES[RESEARCH_COUNT] = {
 	{ "heavy_armour", "defence", 80, 5.0f, R(Research::MotorPool), "heavy_hangar,mbt", R(Research::WallT4) },
 	// Air support: scout helicopter payloads (decoy drop, bomb run), between drones and radar in cost.
 	{ "heli_payload", "intel", 45, 4.0f, R(Research::Drones), "lure_drop,bomb_run" },
+	// Building levels (power-grid pass): windmill upgrades in place.
+	{ "large_windmills", "economy", 25, 3.0f, -1, "" },
+	{ "wind_turbines", "economy", 50, 5.0f, R(Research::LargeWindmills), "", R(Research::BatteryBanks) },
 	// Artillery: short-range mortar pit, then the long-range howitzer.
 	{ "mortar_pit", "defence", 30, 3.0f, R(Research::MgDrill), "mortar_pit" },
 	{ "howitzer", "defence", 70, 5.0f, R(Research::MortarPit), "howitzer" },

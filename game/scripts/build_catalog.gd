@@ -201,6 +201,7 @@ const RESEARCH_ICONS := {
 	"sniper_training": "sniper", "auto_turret": "auto_turret", "ciws": "ciws",
 	"motion_sensors": "motion_sensor", "minefields": "mines", "drones": "drone", "radar": "radar",
 	"radar_range": "radar", "aerostat": "aerostat", "heli_payload": "helicopter",
+	"large_windmills": "windmill", "wind_turbines": "windmill",
 	"motor_pool": "garage", "paved_roads": "road", "heavy_armour": "mbt",
 	"mortar_pit": "mortar", "howitzer": "howitzer",
 }
@@ -235,6 +236,22 @@ const SQUAD_ORDERS := {
 ## Turret modes for automatic MG towers and the CIWS (set_turret_mode), in button order.
 const TURRET_MODES := ["auto", "horde_alert", "last_line", "hold"]
 ## MG tower → automatic turret (upgrade_turret): materials and power (contract values).
+## Building levels (power-grid pass, contract values; live cost/research come from
+## can_upgrade_building): kind -> one entry per level [name key, research node, materials, stat].
+## The stat is shown with LEVEL_STAT[kind] (windmill: peak kW at full wind).
+const LEVELS := {
+	"windmill": [["STRUCT_WINDMILL", "", 0, 8.0], ["LEVEL_WINDMILL_1", "large_windmills", 90, 24.0],
+			["LEVEL_WINDMILL_2", "wind_turbines", 180, 56.0]],
+}
+const LEVEL_STAT := {"windmill": ["SEL_LEVEL_STAT_KW", "SEL_LEVEL_STAT_KW_VALUE"]}
+
+## Name key of a building at its level (level 0 = the plain kind name).
+static func level_name_key(kind: String, level: int) -> String:
+	var lv: Array = LEVELS.get(kind, [])
+	if lv.is_empty():
+		return name_key(kind)
+	return str(lv[clampi(level, 0, lv.size() - 1)][0])
+
 const TURRET_UPGRADE_COST := 60
 const TURRET_POWER_KW := 1
 ## Guard radius in cells (order "guard").

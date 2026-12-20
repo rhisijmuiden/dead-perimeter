@@ -1154,10 +1154,12 @@ void Game::update_power(float game_hours) {
 				g.gens += has_fuel ? 1 : 0;
 				g.was_running = g.was_running || s.running;
 				break;
-			case Kind::Windmill:
-				g.wind += wind_out;
-				s.production = wind_out;
+			case Kind::Windmill: { // building levels: bigger rotors, same wind curve
+				const float out = wind_out * WINDMILL_LEVEL_KW[std::clamp(s.level, 0, BUILDING_LEVEL_MAX)] / WINDMILL_KW;
+				g.wind += out;
+				s.production = out;
 				break;
+			}
 			case Kind::Battery:
 				g.e += s.charge;
 				g.cap += BATTERY_KWH;
@@ -2225,7 +2227,7 @@ void Game::noise_parts(float &gen, float &mg, float &wind, float &heli, float &b
 		} else if (s.kind == Kind::MgNest) {
 			mg += NOISE_MG * s.mg.firing;
 		} else if (s.kind == Kind::Windmill && s.production > 0.0f) {
-			wind += NOISE_WINDMILL;
+			wind += WINDMILL_LEVEL_NOISE[std::clamp(s.level, 0, BUILDING_LEVEL_MAX)];
 		}
 	}
 }
