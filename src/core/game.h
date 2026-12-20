@@ -305,6 +305,7 @@ constexpr float CIWS_SPIN_UP_S = 1.0f, CIWS_SPIN_DOWN_S = 2.0f;
 constexpr float CIWS_ROUNDS_PER_S = 50.0f, CIWS_DAMAGE = 30.0f, CIWS_HIT = 0.30f;
 constexpr float CIWS_OVERHEAT_S = 8.0f, CIWS_COOL_S = 5.0f;
 constexpr float CIWS_YAW_RATE = 180.0f * DEG, CIWS_ALIGN_TOL = 4.0f * DEG;
+constexpr float WALL_SPONSON_OUT = 1.3f; // metres from the wall cell centre to a wall gun's pivot
 constexpr float CIWS_WALL_HALF_ARC = 120.0f * DEG; // 240 degrees on a wall, centred outward
 constexpr int CIWS_MIN_WALL_TIER = 6;
 constexpr int CIWS_TRACER_EVERY = 5;
@@ -1044,6 +1045,10 @@ struct Structure {
 	// and losing it breaches the wall.
 	MgTurret mg;
 	bool on_wall = false;
+	// Wall-mounted MG / CIWS: the gun sits on a sponson this far from the cell centre (metres),
+	// outside the wall face; mount_in = the player flipped it to the inner face (R on an MG).
+	float mount_ox = 0.0f, mount_oy = 0.0f;
+	bool mount_in = false;
 	// Generator
 	bool running = false;
 	// Auto repair: HP restored in the current repair run and materials already charged for it.
@@ -1761,6 +1766,11 @@ private:
 	void update_ciws(Structure &s, int idx, float dt);
 	bool turret_mode_allows(Structure &s, float range, float dt);
 	void ciws_setup(Structure &s);
+	// Unit normal of the wall through `c` pointing away from the command post (flip: the inner
+	// side). Corners and T-joins take the diagonal away from the post.
+	Vec2 wall_outward(CellPos c, bool flip) const;
+	// Puts a wall-mounted MG or CIWS on its sponson: pivot offset outward, arc centred on it.
+	void mount_setup(Structure &s);
 	// True when a hash query of this radius is cheaper than a linear scan over all slots (both give
 	// the same answer; the hash only while it is valid).
 	bool horde_query_cheaper(float radius) const;

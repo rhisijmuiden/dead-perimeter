@@ -1710,6 +1710,57 @@ bool Game::turret_mode_allows(Structure &s, float range, float dt) {
 	return s.mode_ok;
 }
 
+Vec2 Game::wall_outward(CellPos c, bool flip) const {
+	auto wall = [&](int ox, int oy) {
+		const Structure *n = structure_at({ c.x + ox, c.y + oy });
+		return n && (n->kind == Kind::Wall || is_gate(n->kind) || is_wall_mount(*n));
+	};
+	const bool ew = wall(-1, 0) || wall(1, 0), ns = wall(0, -1) || wall(0, 1);
+	const Vec2 p = cell_center(c.x, c.y), cp = cp_center();
+	const float ax = p.x - cp.x, ay = p.y - cp.y; // away from the post
+	constexpr float R2 = 0.70710678f;
+	Vec2 n{ 0.0f, 0.0f };
+	if (ew && !ns) {
+		n = { 0.0f, 1.0f };
+	} else if (ns && !ew) {
+		n = { 1.0f, 0.0f };
+	} else if (!ew && !ns && (wall(1, 1) || wall(-1, -1)) != (wall(1, -1) || wall(-1, 1))) {
+		n = (wall(1, 1) || wall(-1, -1)) ? Vec2{ R2, -R2 } : Vec2{ R2, R2 }; // a 45 degree wall
+	} else {
+		// Corner, T-join or a lone cell: the 45 degree direction nearest to "away from the post".
+		const float a = (ax == 0.0f && ay == 0.0f) ? 0.0f : std::atan2(ay, ax);
+		const float snapped = std::round(a / (PI * 0.25f)) * (PI * 0.25f);
+		n = { std::cos(snapped), std::sin(snapped) };
+	}
+	if (n.x * ax + n.y * ay < 0.0f) {
+		n = { -n.x, -n.y };
+	}
+	return flip ? Vec2{ -n.x, -n.y } : n;
+}
+
+void Game::mount_setup(Structure &s) {
+	if (!s.on_wall) {
+		s.mount_ox = s.mount_oy = 0.0f;
+		s.mount_in = false;
+		return;
+	}
+	if (s.kind == Kind::Ciws) {
+		ciws_setup(s);
+		return;
+	}
+	if (s.kind != Kind::MgNest) {
+		return;
+	}
+	const Vec2 p = cell_center(s.x, s.y);
+	const Vec2 n = wall_outward({ s.x, s.y }, s.mount_in);
+	s.mount_ox = n.x * WALL_SPONSON_OUT;
+	s.mount_oy = n.y * WALL_SPONSON_OUT;
+	const int rounds = s.mg.round_counter;
+	s.mg.reset(p.x + s.mount_ox, p.y + s.mount_oy, yaw_of(n.x, n.y));
+	s.mg.half_arc = MG_WALL_HALF_ARC;
+	s.mg.round_counter = rounds;
+}
+
 void Game::ciws_setup(Structure &s) {
 	CiwsState &c = s.ciws;
 	const Vec2 p = cell_center(s.x, s.y);
@@ -1717,9 +1768,13 @@ void Game::ciws_setup(Structure &s) {
 	c.x = p.x;
 	c.y = p.y;
 	if (s.on_wall) {
-		// 240 degrees centred outward: away from the command post.
-		const Vec2 cp = cp_center();
-		c.yaw_center = (p.x == cp.x && p.y == cp.y) ? rotation_to_yaw(s.rotation) : yaw_of(p.x - cp.x, p.y - cp.y);
+		// 240 degrees centred outward, on a sponson outside the wall face (mount_setup).
+		const Vec2 n = wall_outward({ s.x, s.y }, s.mount_in);
+		s.mount_ox = n.x * WALL_SPONSON_OUT;
+		s.mount_oy = n.y * WALL_SPONSON_OUT;
+		c.x = p.x + s.mount_ox;
+		c.y = p.y + s.mount_oy;
+		c.yaw_center = yaw_of(n.x, n.y);
 		c.half_arc = CIWS_WALL_HALF_ARC;
 	} else {
 		c.yaw_center = rotation_to_yaw(s.rotation);

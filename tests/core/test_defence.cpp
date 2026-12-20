@@ -1289,3 +1289,36 @@ TEST_CASE("patrol: soldiers never leave the base side through a gate on the way 
 	// Survivors still walk through own gates (friendly field unchanged).
 	CHECK(g.survivor_walkable(g.cell_index({ cp.x - 5, cp.y - 6 })));
 }
+
+TEST_CASE("wall guns sit on a sponson outside the wall and sweep along it") {
+	Game g;
+	g.new_game(42);
+	g.materials = 5000;
+	g.complete_research_now("wall_t4");
+	const CellPos cp = g.command_post_cell();
+	const CellPos a{ cp.x - 10, cp.y - 10 }, b{ cp.x + 10, cp.y - 10 };
+	REQUIRE(g.build_wall_line(a, b, 4) == 21);
+	const CellPos cell{ cp.x, cp.y - 10 };
+	REQUIRE(g.place("mg_nest", cell, 0));
+	const Structure *s = g.structure_at(cell);
+	REQUIRE(s);
+	REQUIRE(s->on_wall);
+	// The wall runs east-west north of the post: the sponson points north (away from the post).
+	CHECK(s->mount_ox == doctest::Approx(0.0f));
+	CHECK(s->mount_oy == doctest::Approx(-WALL_SPONSON_OUT));
+	const Vec2 c = cell_center(cell.x, cell.y);
+	CHECK(s->mg.y == doctest::Approx(c.y - WALL_SPONSON_OUT));
+	// A walker at the foot of the wall 9 cells along it (outside) is in the arc both ways.
+	const Vec2 east = cell_center(cell.x + 9, cell.y - 1), west = cell_center(cell.x - 9, cell.y - 1);
+	CHECK(s->mg.in_arc(east.x, east.y));
+	CHECK(s->mg.in_arc(west.x, west.y));
+	// Inside the base, behind the gun: not in the arc.
+	const Vec2 inside = cell_center(cell.x, cell.y + 6);
+	CHECK_FALSE(s->mg.in_arc(inside.x, inside.y));
+	// R moves it to the inner face.
+	REQUIRE(g.rotate_structure(cell, 2));
+	s = g.structure_at(cell);
+	CHECK(s->mount_in);
+	CHECK(s->mount_oy == doctest::Approx(WALL_SPONSON_OUT));
+	CHECK(s->mg.in_arc(inside.x, inside.y));
+}
