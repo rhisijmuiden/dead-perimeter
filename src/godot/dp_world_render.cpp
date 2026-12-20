@@ -1601,6 +1601,7 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 	v.rot = s.rotation;
 	v.tier = s.on_wall ? s.tier : 0;
 	v.stage = s.stage;
+	v.level = s.level;
 	if (s.kind == dp::Kind::Wall || s.kind == dp::Kind::None) {
 		return v; // walls are batched
 	}
@@ -2014,16 +2015,24 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 			break;
 		}
 		case dp::Kind::Windmill: {
-			// Lattice mast: four tapered legs with braces; nacelle on top turns into the wind and
-			// carries a three-blade rotor.
-			const float mast = 8.0f;
+			// Level 0/1: lattice mast (four tapered legs with braces), level 2: tubular wind-turbine
+			// tower. The nacelle on top turns into the wind and carries a three-blade rotor; bigger
+			// levels scale the head + rotor (blade 2.5 m -> 4 m -> 6.5 m).
+			const int lvl = std::clamp(s.level, 0, dp::BUILDING_LEVEL_MAX);
+			const float mast = lvl == 0 ? 8.0f : (lvl == 1 ? 13.0f : 20.0f);
+			const float head_scale = lvl == 0 ? 1.0f : (lvl == 1 ? 1.6f : 2.6f);
 			{
 				MeshBuilder mb;
-				bld::windmill_mast(mb, mast);
+				if (lvl < 2) {
+					bld::windmill_mast(mb, mast);
+				} else {
+					bld::turbine_tower(mb, mast);
+				}
 				add_built(root, mb, m_model_);
 			}
 			v.head = memnew(Node3D);
-			v.head->set_position(Vector3(0, mast + 0.2f, 0));
+			v.head->set_position(Vector3(0, mast + 0.2f * head_scale, 0));
+			v.head->set_scale(Vector3(head_scale, head_scale, head_scale));
 			root->add_child(v.head);
 			{
 				MeshBuilder mb;
@@ -2111,7 +2120,7 @@ void DPWorld::rebuild_structure_visuals() {
 		const dp::Structure &s = game_.structures[i];
 		StructVisual &v = visuals_[i];
 		if (v.kind == s.kind && v.x == s.x && v.y == s.y && v.on_wall == s.on_wall && v.rot == s.rotation && v.tier == (s.on_wall ? s.tier : 0) &&
-				v.stage == s.stage) {
+				v.stage == s.stage && v.level == s.level) {
 			continue;
 		}
 		if (v.root) {

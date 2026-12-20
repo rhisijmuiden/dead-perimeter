@@ -119,6 +119,15 @@ constexpr float BATTERY_MAX_KW = 20.0f; // per battery: most it charges (grid si
 constexpr float GEN_HYSTERESIS = 0.15f;
 constexpr float GEN_THRESHOLD_DEFAULT = 0.1f;
 constexpr float NOISE_WINDMILL = 2.0f;
+// Building levels (power-grid pass): some buildings are upgraded in place from the selection panel,
+// one level at a time, paid in materials; every level needs its own research node.
+// Windmill: 0 windmill, 1 large windmill, 2 wind turbine. Bigger rotors give far more power for a
+// little more noise, so a CIWS (8 kW) no longer needs a whole wind park.
+constexpr int BUILDING_LEVEL_MAX = 2;
+constexpr float WINDMILL_LEVEL_KW[BUILDING_LEVEL_MAX + 1] = { WINDMILL_KW, 24.0f, 56.0f }; // x wind^1.5
+constexpr float WINDMILL_LEVEL_NOISE[BUILDING_LEVEL_MAX + 1] = { NOISE_WINDMILL, 3.0f, 4.0f };
+constexpr float WINDMILL_LEVEL_HP[BUILDING_LEVEL_MAX + 1] = { 120.0f, 200.0f, 320.0f };
+constexpr int WINDMILL_LEVEL_COST[BUILDING_LEVEL_MAX + 1] = { 0, 90, 180 }; // materials for reaching the level
 
 // ---------------------------------------------------------------- step 3b research + wall tiers
 // Numbers from docs/ARCHITECTURE.md "Step 3b contract: research tree + wall tiers" (first pass).
@@ -521,6 +530,8 @@ enum class Research : uint8_t {
 	PavedRoads,
 	HeavyArmour,
 	HeliPayload, // air support: decoy drop + bomb run (intel, after drones)
+	LargeWindmills, // building levels: windmill level 1
+	WindTurbines, // windmill level 2
 	Count
 };
 constexpr int RESEARCH_COUNT = static_cast<int>(Research::Count);
@@ -551,6 +562,12 @@ struct KindInfo {
 KindInfo kind_info(Kind k);
 Kind kind_from_name(const std::string &name);
 const char *terrain_name(Terrain t);
+// Building levels: highest level of a kind (0 = has no levels), research node and materials for
+// reaching `level` (1..max; -1 / 0 outside), max HP at a level.
+int building_max_level(Kind k);
+int building_level_research(Kind k, int level);
+int building_level_cost(Kind k, int level);
+float building_level_hp(Kind k, int level);
 const char *job_cat_name(JobCat c);
 JobCat job_cat_from_name(const std::string &name);
 // Footprint size for a kind at a rotation (0..7; 90 degree steps = rotation / 2).
@@ -992,6 +1009,8 @@ struct Structure {
 	int tier = 0;
 	// Step 3c: command post stage (0 command post, 1 building the HQ bunker, 2 bunker).
 	int stage = 0;
+	// Building level (windmill: 0 windmill, 1 large, 2 turbine), see building_max_level().
+	int level = 0;
 	// Upgrade in place (walls): target tier (0 = not queued), in-game minutes worked, materials paid.
 	int upgrade_to = 0;
 	float upgrade_min = 0.0f;
@@ -1192,6 +1211,16 @@ public:
 	OrderCheck check_order(int squad_id, const std::string &order, CellPos from, CellPos to) const;
 	bool order_squad(int squad_id, const std::string &order, CellPos from, CellPos to);
 	bool upgrade_turret(CellPos cell); // MG tower -> automatic (research auto_turret, 60 materials)
+	// Building levels (windmill): the next level of the building on `cell` (cost, research, reason).
+	PlaceCheck can_upgrade_building(CellPos cell) const;
+	bool upgrade_building(CellPos cell);
+	// Every building of `kind` one level up (where researched), lowest level first, while materials
+	// last. preview: how many and what it costs; `upgradable`: how many could go up with enough materials.
+	struct LevelPreview {
+		int count = 0, cost = 0, upgradable = 0, upgradable_cost = 0;
+	};
+	LevelPreview preview_upgrade_all(Kind kind) const;
+	int upgrade_all_buildings(Kind kind);
 	PlaceCheck can_upgrade_turret(CellPos cell) const;
 	bool set_turret_mode(CellPos cell, const std::string &mode); // CIWS and automatic turrets
 	// Walkway / tower cell soldiers can man (wall tier 4/6/7, wall-mounted MG).

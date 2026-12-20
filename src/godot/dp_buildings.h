@@ -39,6 +39,7 @@ void generator(MeshBuilder &mb);
 void battery(MeshBuilder &mb);
 void windmill_mast(MeshBuilder &mb, float mast);
 void windmill_head(MeshBuilder &mb);
+void turbine_tower(MeshBuilder &mb, float mast); // building level 2 windmill
 void windmill_blade(MeshBuilder &mb);
 void warehouse(MeshBuilder &mb, float W, float H, bool long_x);
 void water_tower(MeshBuilder &mb);
