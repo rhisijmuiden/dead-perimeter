@@ -170,6 +170,13 @@ public:
 	Array get_power_links() const;
 	Dictionary get_mg_arc(const Vector2i &cell) const;
 	Dictionary get_mg_arc_preview(const Vector2i &cell, int rotation) const;
+	// Wall-mount placement (MG tower, CIWS, motion sensor): the wall cell the mouse ray really hits,
+	// counting the wall's height, so pointing at a wall top picks that wall and not the ground behind
+	// it; else a wall cell right next to the ground hit (snap). (-1, -1): no wall there.
+	Vector2i pick_wall_cell(const Vector3 &origin, const Vector3 &dir, const Vector3 &ground) const;
+	// Wall cells within `radius` cells of `center` where `kind` can be mounted ("ok") and, for a
+	// CIWS, walls that are too low ("low"); world points on the wall top, for the build preview.
+	Dictionary get_wall_mount_cells(const String &kind, const Vector2i &center, int radius) const;
 	void set_time_scale(double scale);
 	void skip_to_night();
 	Dictionary get_state() const;
@@ -198,6 +205,7 @@ public:
 	bool requisition(const String &id);
 	Array get_squads() const;
 	bool order_squad(int squad_id, const String &order, const Vector2i &from, const Vector2i &to);
+	Array wall_run_at(const Vector2i &cell, int max_len) const;
 	Dictionary preview_squad_order(int squad_id, const String &order, const Vector2i &from, const Vector2i &to) const;
 	Dictionary can_upgrade_turret(const Vector2i &cell) const;
 	bool upgrade_turret(const Vector2i &cell);

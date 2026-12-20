@@ -131,6 +131,8 @@ static func vehicle_gate_cells(anchor: Vector2i, axis: String) -> Array:
 const LINE_TOOLS := ["wall", "upgrade"]
 ## Squad order tools (step 3d): not build tools, they order the selected squad.
 const SQUAD_TOOLS := ["man_wall", "guard"]
+## Right-click quick order: the longest wall stretch (cells) a squad mans around the click.
+const QUICK_WALL_RUN := 12
 ## Step 3e minefield tools: drag a rectangle (max MINE_MAX × MINE_MAX cells), in sub-tool order.
 const MINE_TOOLS := ["mines", "mines_rearm", "mines_clear"]
 ## Forest clearing tools: drag a rectangle (max CLEAR_MAX × CLEAR_MAX cells), in sub-tool order.

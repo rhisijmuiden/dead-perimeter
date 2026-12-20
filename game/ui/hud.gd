@@ -2068,7 +2068,7 @@ func _on_tool_changed(tool: String) -> void:
 
 
 func _on_preview_changed(info: Dictionary) -> void:
-	if build.tool == "" or info.get("offmap", false):
+	if (build.tool == "" and not info.get("quick", false)) or info.get("offmap", false):
 		_tip.visible = false
 		return
 	var tool := str(info.get("tool", ""))
@@ -2142,7 +2142,8 @@ func _squad_tip(tool: String, info: Dictionary) -> void:
 	_tip_labels.tier_row.visible = false
 	_tip_labels.cost_row.visible = false
 	_tip_labels.keys.visible = false
-	_tip_labels.name.text = tr("TIP_ORDER_" + tool.to_upper()).format({"name": Catalog.squad_name(sq)})
+	var tip_key := ("TIP_QUICK_" if info.get("quick", false) else "TIP_ORDER_") + tool.to_upper()
+	_tip_labels.name.text = tr(tip_key).format({"name": Catalog.squad_name(sq)})
 	var n: int = info.get("count", 0)
 	var bad: int = info.get("bad", 0)
 	if tool == "man_wall" and n > 0:
