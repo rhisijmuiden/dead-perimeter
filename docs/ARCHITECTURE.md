@@ -51,6 +51,8 @@ Gameplay rules live in C++. GDScript only does camera, input, HUD and menus.
 | `set_auto_repair(enabled: bool)` | void | Automatic repair of damaged structures. Default on. See "Contract changes (auto repair)". |
 | `get_power_links()` | `Array` | `[{from: Vector3, to: Vector3, powered: bool}]` for the power overlay. |
 | `get_mg_arc(cell: Vector2i)` | `Dictionary` | `{origin: Vector3, yaw_center: float, half_arc: float, range: float}` for drawing the arc preview. Also valid for a hypothetical placement: `get_mg_arc_preview(cell, rotation)`. |
+| `pick_wall_cell(origin: Vector3, dir: Vector3, ground: Vector3)` | `Vector2i` | Wall-mount placement (playtest 2026-12-20): the wall / wall-mount cell the mouse ray hits counting wall height (0.2 m ray march from 7 m above `ground`), else a wall cell whose centre is within 1.5 m of `ground`; `(-1,-1)` none. Used by the MG tower, CIWS and motion sensor tools. |
+| `get_wall_mount_cells(kind: String, center: Vector2i, radius: int)` | `Dictionary` | `{ok: PackedVector3Array, low: PackedVector3Array}`: wall-top points within `radius` (max 40) cells where `kind` fits (`ok`, also when only short of materials) or where the wall is too low (`low`, CIWS below tier 6). Cell info of walls and wall mounts also has `top_height` (m). |
 | `set_time_scale(scale: float)` | void | 0 = pause, 1, 2, 3. Build actions work while paused. |
 | `skip_to_night()` | void | Debug/dev helper, also on F9. |
 | `get_state()` | `Dictionary` | Polled by the HUD ~10×/s, see below. |
