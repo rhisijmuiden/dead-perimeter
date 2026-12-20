@@ -43,7 +43,8 @@ void turbine_tower(MeshBuilder &mb, float mast); // building level 2 windmill
 void windmill_blade(MeshBuilder &mb);
 void warehouse(MeshBuilder &mb, float W, float H, bool long_x);
 void water_tower(MeshBuilder &mb);
-void tent(MeshBuilder &mb, float W, float H);
+void tent(MeshBuilder &mb, float W, float H, float ht = 1.9f); // ht 2.7: building level 1 large tent
+void prefab_hut(MeshBuilder &mb, float W, float H); // building level 2 tent
 void hand_pump(MeshBuilder &mb);
 void water_pump(MeshBuilder &mb);
 void farmhouse(MeshBuilder &mb, MeshBuilder &glass, float W, float H);

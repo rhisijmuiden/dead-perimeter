@@ -225,3 +225,42 @@ TEST_CASE("levels: radar tower range, sweep and power by level") {
 	// Its sweep time drives the dish: one full turn in RADAR_LEVEL_SWEEP_S[2] when powered.
 	CHECK(RADAR_LEVEL_SWEEP_S[2] < RADAR_LEVEL_SWEEP_S[0]);
 }
+
+TEST_CASE("levels: tent -> large tent -> prefab hut adds beds") {
+	Game g;
+	g.new_game(42);
+	g.materials = 1000;
+	CellPos c = g.command_post_cell();
+	bool placed = false;
+	for (int r = 5; r < 30 && !placed; ++r) {
+		for (int d = -r; d <= r && !placed; ++d) {
+			const CellPos p{ c.x + d, c.y + r };
+			if (g.can_place("tent", p, 0).valid) {
+				placed = g.place("tent", p, 0);
+				c = p;
+			}
+		}
+	}
+	REQUIRE(placed);
+	const int before = g.housing();
+	CHECK(g.housing_parts().tents == TENT_LEVEL_BEDS[0]);
+	CHECK(g.can_upgrade_building(c).required == "large_tents");
+	g.complete_research_now("large_tents");
+	REQUIRE(g.upgrade_building(c));
+	CHECK(g.housing() == before + TENT_LEVEL_BEDS[1] - TENT_LEVEL_BEDS[0]);
+	g.complete_research_now("prefab_huts");
+	REQUIRE(g.upgrade_building(c));
+	const Game::HousingParts h = g.housing_parts();
+	CHECK(h.tents == TENT_LEVEL_BEDS[2]);
+	CHECK(h.tent_count == 1);
+	CHECK(g.housing() == before + TENT_LEVEL_BEDS[2] - TENT_LEVEL_BEDS[0]);
+	// Survivors move in on the next step (jobs and beds are re-assigned).
+	g.step(1.0f / 30.0f);
+	int home_here = 0;
+	const int si = g.struct_at[static_cast<size_t>(g.cell_index(c))];
+	for (const Survivor &sv : g.survivors) {
+		home_here += sv.home == si ? 1 : 0;
+	}
+	CHECK(home_here <= TENT_LEVEL_BEDS[2]);
+	CHECK(home_here > 0);
+}

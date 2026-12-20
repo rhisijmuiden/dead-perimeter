@@ -78,7 +78,8 @@ func refresh(kind: String, cell: Vector2i, info: Dictionary, state: Dictionary) 
 	v.text = tr("SEL_LEVEL_VALUE").format({"n": level + 1, "max": max_level + 1})
 	# What this building gives now, and what the next level would give.
 	var stat: Array = Catalog.LEVEL_STAT.get(kind, [])
-	_rows.stat_row.visible = not stat.is_empty()
+	# The beds row above already shows a top-level tent's beds.
+	_rows.stat_row.visible = not stat.is_empty() and not (top and kind == "tent")
 	if not stat.is_empty():
 		_rows.stat_cap.text = tr(stat[0])
 		var now := tr(stat[1]).format({"v": Settings.fmt_int(roundi(float(levels[level][3])))})

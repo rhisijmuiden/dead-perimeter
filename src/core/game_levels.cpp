@@ -20,6 +20,7 @@ const LevelSpec *spec_of(Kind k) {
 		WINDMILL_LEVEL_HP };
 	static const LevelSpec pole = { { Research::Count, Research::PowerPylons, Research::HvLines }, POLE_LEVEL_COST, POLE_LEVEL_HP };
 	static const LevelSpec radar = { { Research::Count, Research::HeavyRadar, Research::PhasedArray }, RADAR_LEVEL_COST, RADAR_LEVEL_HP };
+	static const LevelSpec tent = { { Research::Count, Research::LargeTents, Research::PrefabHuts }, TENT_LEVEL_COST, TENT_LEVEL_HP };
 	switch (k) {
 		case Kind::Windmill:
 			return &windmill;
@@ -27,6 +28,8 @@ const LevelSpec *spec_of(Kind k) {
 			return &pole;
 		case Kind::RadarTower:
 			return &radar;
+		case Kind::Tent:
+			return &tent;
 		default:
 			return nullptr;
 	}
@@ -110,6 +113,7 @@ bool Game::upgrade_building(CellPos cell) {
 	Structure &s = structures[static_cast<size_t>(struct_at[static_cast<size_t>(cell_index(cell))])];
 	raise_level(s);
 	power_dirty_ = power_dirty_ || s.kind == Kind::Pole; // longer spans: the grid changes
+	jobs_dirty_ = jobs_dirty_ || s.kind == Kind::Tent; // more beds: re-house
 	++structures_version; // the renderer rebuilds this building at its new size
 	flow_hp_dirty_ = true; // flow cost follows max HP
 	return true;
@@ -171,6 +175,7 @@ int Game::upgrade_all_buildings(Kind kind) {
 	}
 	if (!pick.empty()) {
 		power_dirty_ = power_dirty_ || kind == Kind::Pole;
+		jobs_dirty_ = jobs_dirty_ || kind == Kind::Tent;
 		++structures_version;
 		flow_hp_dirty_ = true;
 	}

@@ -187,7 +187,7 @@ SEL_NOTE_FARMHOUSE,Produces food and makes nearby fields 25% more productive.,Le
 SEL_NOTE_HAND_PUMP,Slow but needs no power.,"Langzaam, maar werkt zonder stroom."
 SEL_NOTE_WATER_PUMP,Fast groundwater pump. Stops without power.,Snelle grondwaterpomp. Stopt zonder stroom.
 SEL_NOTE_WATER_TOWER,Adds 300 to the water you can store.,Je kunt 300 water meer opslaan.
-SEL_NOTE_TENT,Beds for 4 survivors.,Bedden voor 4 overlevenden.
+SEL_NOTE_TENT,Beds for survivors. Upgrade for more beds on the same spot.,Bedden voor overlevenden. Upgrade voor meer bedden op dezelfde plek.
 SEL_NOTE_WAREHOUSE,"Adds 400 materials, 200 food, 3,000 ammo and 300 L fuel to storage.","Geeft 400 materiaal, 200 voedsel, 3.000 munitie en 300 L brandstof extra opslag."
 RES_FOOD,Food,Voedsel
 RES_WATER,Water,Water
@@ -1215,3 +1215,10 @@ RESEARCH_PHASED_ARRAY,Phased-array radar,Phased-array-radar
 RESEARCH_PHASED_ARRAY_DESC,"Upgrade a heavy radar: range x2.2, sweep every 2 s, draws 12 kW.","Upgrade een zware radar: bereik x2,2, elke 2 s een rondgang, trekt 12 kW."
 SEL_LEVEL_STAT_RANGE,Range bonus,Bereikbonus
 SEL_LEVEL_STAT_PCT_VALUE,+{v}%,+{v}%
+LEVEL_TENT_1,Large tent,Grote tent
+LEVEL_TENT_2,Prefab hut,Woonunit
+RESEARCH_LARGE_TENTS,Large tents,Grote tenten
+RESEARCH_LARGE_TENTS_DESC,Upgrade a tent in place to a large tent: 8 beds instead of 4.,Upgrade een tent ter plekke naar een grote tent: 8 bedden in plaats van 4.
+RESEARCH_PREFAB_HUTS,Prefab huts,Woonunits
+RESEARCH_PREFAB_HUTS_DESC,"Upgrade a large tent to a prefab hut: 12 beds on the same spot, much sturdier.","Upgrade een grote tent naar een woonunit: 12 bedden op dezelfde plek, veel steviger."
+SEL_LEVEL_STAT_BEDS_VALUE,{v},{v}

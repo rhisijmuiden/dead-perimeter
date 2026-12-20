@@ -142,6 +142,11 @@ constexpr float RADAR_LEVEL_SWEEP_S[BUILDING_LEVEL_MAX + 1] = { 4.0f, 3.0f, 2.0f
 constexpr float RADAR_LEVEL_KW[BUILDING_LEVEL_MAX + 1] = { 4.0f, 8.0f, 12.0f };
 constexpr float RADAR_LEVEL_HP[BUILDING_LEVEL_MAX + 1] = { 200.0f, 320.0f, 450.0f };
 constexpr int RADAR_LEVEL_COST[BUILDING_LEVEL_MAX + 1] = { 0, 150, 300 };
+// Tent: 0 tent (4 beds), 1 large tent (8), 2 prefab hut (12) on the same 2x2 footprint.
+constexpr int TENT_LEVEL_BEDS[BUILDING_LEVEL_MAX + 1] = { 4, 8, 12 };
+constexpr float TENT_LEVEL_HP[BUILDING_LEVEL_MAX + 1] = { 80.0f, 140.0f, 300.0f };
+constexpr int TENT_LEVEL_COST[BUILDING_LEVEL_MAX + 1] = { 0, 40, 90 };
+inline int tent_beds(int level) { return TENT_LEVEL_BEDS[level < 0 ? 0 : (level > BUILDING_LEVEL_MAX ? BUILDING_LEVEL_MAX : level)]; }
 
 // ---------------------------------------------------------------- step 3b research + wall tiers
 // Numbers from docs/ARCHITECTURE.md "Step 3b contract: research tree + wall tiers" (first pass).
@@ -550,6 +555,8 @@ enum class Research : uint8_t {
 	HvLines, // pole level 2
 	HeavyRadar, // radar tower level 1
 	PhasedArray, // radar tower level 2
+	LargeTents, // tent level 1
+	PrefabHuts, // tent level 2
 	Count
 };
 constexpr int RESEARCH_COUNT = static_cast<int>(Research::Count);
@@ -1558,6 +1565,7 @@ public:
 	int housing() const; // post/bunker + 4 per tent + 8 per barracks
 	struct HousingParts {
 		int post = 0, tents = 0, barracks = 0; // beds per part (get_state.housing)
+		int tent_count = 0; // tents of any level (building levels: beds per tent differ)
 	};
 	HousingParts housing_parts() const; // one pass over the structures; sum = housing()
 	int idle() const;
