@@ -48,6 +48,9 @@ var squads: Array = []
 const SOLDIER_PICK_PX := 22.0
 ## Step 3e: the drone station the "Send drone" click tool sends from (its anchor cell).
 var drone_station := Vector2i(-1, -1)
+## Minimap: the map cell under the mouse while it is over the overview map (-1 = not over it).
+## It stands in for the ground ray, so previews, tips and point tools work from the map too.
+var map_hover := Vector2i(-1, -1)
 ## Step 3e: a ground point the HUD wants marked (hovered contact): [Vector3 centre, radius m], or [].
 var highlight_point: Array = []
 ## Step 3f: the vehicle the order tools act on (-1 = none) and the last get_vehicles() answer.
@@ -526,6 +529,36 @@ func _order_guard() -> void:
 		action_result.emit({"ok": false, "key": "ERR_NO_GROUND"})
 
 
+## Minimap left-click at `cell`: runs a point tool there (send drone, move aerostat, air
+## support, guard, vehicle orders). False when no such tool is on (the map then moves the camera).
+func minimap_primary(cell: Vector2i) -> bool:
+	if hud_blocking or not (tool in Catalog.POINT_TOOLS or tool == "guard" or tool in Catalog.VEHICLE_TOOLS):
+		return false
+	_hover = cell
+	_on_primary_pressed()
+	return true
+
+
+## Minimap right-click at `cell`: orders the selected unit there. A squad gets the quick order
+## (man the wall / guard), a vehicle drives there, a selected drone station sends its drone.
+## False when nothing selected can go there (the map then moves the camera).
+func minimap_secondary(cell: Vector2i) -> bool:
+	if hud_blocking or tool != "":
+		return false
+	_hover = cell
+	if selected_squad >= 0:
+		quick_order_squad(cell)
+		return true
+	if selected_vehicle >= 0:
+		order_vehicle_to("move", _hover_point(), _hover_point())
+		return true
+	if selected.x >= 0 and str(world.call("get_cell_info", selected).get("structure", "")) == "drone_station":
+		drone_station = world.call("get_cell_info", selected).get("origin", selected)
+		_send_drone()
+		return true
+	return false
+
+
 ## Right-click quick order for the selected squad at `cell`: [from, to] of the wall stretch it
 ## would man (QUICK_WALL_RUN cells around the click), or [] for "guard here".
 func quick_wall_run(cell: Vector2i) -> Array:
@@ -687,7 +720,9 @@ func _process(_delta: float) -> void:
 		return
 	_hover = Vector2i(-1, -1)
 	var vp := get_viewport()
-	if not hud_blocking and vp.gui_get_hovered_control() == null:
+	if map_hover.x >= 0 and not hud_blocking:
+		_hover = map_hover
+	elif not hud_blocking and vp.gui_get_hovered_control() == null:
 		var p = rig.ground_point(vp.get_mouse_position())
 		if p != null:
 			_hover = world.call("world_to_cell", p)

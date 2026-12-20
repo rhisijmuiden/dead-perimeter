@@ -590,7 +590,7 @@ CMD_ORDERS,Orders,Bevelen
 ORDER_MAN_WALL,Man wall,Muur bemannen
 ORDER_GUARD,Guard here,Hier bewaken
 ORDER_RETURN,Return,Terug
-CMD_HINT_PICK,"Right-click a wall with a walkway: the squad mans it. Right-click open ground: it guards there. The buttons above do the same with a drag or click; Return sends it back to the barracks.","Rechtsklik op een muur met looppad: de groep bemant hem. Rechtsklik op open grond: de groep bewaakt die plek. De knoppen hierboven doen hetzelfde met slepen of klikken; Terug stuurt de groep naar de barakken."
+CMD_HINT_PICK,"Right-click a wall with a walkway: the squad mans it. Right-click open ground: it guards there. Works on the minimap too. The buttons above do the same with a drag or click; Return sends it back to the barracks.","Rechtsklik op een muur met looppad: de groep bemant hem. Rechtsklik op open grond: de groep bewaakt die plek. Werkt ook op de minimap. De knoppen hierboven doen hetzelfde met slepen of klikken; Terug stuurt de groep naar de barakken."
 CMD_HINT_MAN_WALL,"Drag along a wall. Orange cells have a walkway (tier 4, 6, 7 or an MG tower on the wall); red cells are skipped. Right-click cancels.","Sleep langs een muur. Oranje vakken hebben een looppad (tier 4, 6, 7 of een MG-toren op de muur); rode vakken worden overgeslagen. Rechtsklik annuleert."
 CMD_HINT_GUARD,Click open ground. The squad holds within 8 m of that spot. Right-click cancels.,Klik op open grond. De groep houdt stand binnen 8 m van die plek. Rechtsklik annuleert.
 TOOL_MAN_WALL,Man wall,Muur bemannen
@@ -995,7 +995,7 @@ HINT_VEH_MOVE,Click the ground to drive there and hold. Right-click cancels.,Kli
 HINT_VEH_PATROL,Click two points: the vehicle drives between them.,Klik twee punten: het voertuig rijdt ertussen heen en weer.
 HINT_VEH_SORTIE,"Click a spot: it drives there, fights until it is quiet for 20 s, then comes back.","Klik een plek: het rijdt erheen, vecht tot het 20 s stil is en komt dan terug."
 HINT_VEH_GUARD,Click a spot to hold within 15 m and face threats.,Klik een plek om binnen 15 m stand te houden en naar dreiging te draaien.
-VEH_HINT_PICK,Pick an order. Right-click the ground to move there.,Kies een bevel. Rechtsklik op de grond om erheen te rijden.
+VEH_HINT_PICK,Pick an order. Right-click the ground or the minimap to move there.,Kies een bevel. Rechtsklik op de grond of de minimap om erheen te rijden.
 VEH_HINT_MOVE,Click the ground to drive there.,Klik op de grond om erheen te rijden.
 VEH_HINT_PATROL_1,Click the first patrol point.,Klik het eerste patrouillepunt.
 VEH_HINT_PATROL_2,Click the second patrol point.,Klik het tweede patrouillepunt.
@@ -1176,6 +1176,7 @@ ALERT_TRENCH_DUG_BODY,The dead that walk in stay stuck until {fill} fill a cell.
 NOISE_SRC_TRENCHING,Digging,Graafwerk
 BASE_WORKERS_DIGGING,· {left} trench cells to dig,· {left} loopgraafvakken te graven
 BASE_WORKERS_DIGGING_ONLY,{n} on the crew (repairs first) · {left} trench cells to dig,{n} in de ploeg (eerst reparaties) · {left} loopgraafvakken te graven
+MINIMAP_TIP,"Click or drag: look there. Right-click: send the selected squad, vehicle or drone there.","Klik of sleep: kijk daar. Rechtsklik: stuur de geselecteerde groep, het voertuig of de drone daarheen."
 LEVEL_WINDMILL_1,Large windmill,Grote windmolen
 LEVEL_WINDMILL_2,Wind turbine,Windturbine
 RESEARCH_LARGE_WINDMILLS,Large windmills,Grote windmolens
