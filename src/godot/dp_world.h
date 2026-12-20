@@ -170,6 +170,13 @@ public:
 	Array get_power_links() const;
 	Dictionary get_mg_arc(const Vector2i &cell) const;
 	Dictionary get_mg_arc_preview(const Vector2i &cell, int rotation) const;
+	// Wall-mount placement (MG tower, CIWS, motion sensor): the wall cell the mouse ray really hits,
+	// counting the wall's height, so pointing at a wall top picks that wall and not the ground behind
+	// it; else a wall cell right next to the ground hit (snap). (-1, -1): no wall there.
+	Vector2i pick_wall_cell(const Vector3 &origin, const Vector3 &dir, const Vector3 &ground) const;
+	// Wall cells within `radius` cells of `center` where `kind` can be mounted ("ok") and, for a
+	// CIWS, walls that are too low ("low"); world points on the wall top, for the build preview.
+	Dictionary get_wall_mount_cells(const String &kind, const Vector2i &center, int radius) const;
 	void set_time_scale(double scale);
 	void skip_to_night();
 	Dictionary get_state() const;

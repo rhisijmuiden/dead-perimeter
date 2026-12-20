@@ -23,6 +23,9 @@ const T := preload("res://ui/tokens.gd")
 const Catalog := preload("res://scripts/build_catalog.gd")
 const POLE_REACH_M := 12.0
 const CELL_M := 2.0
+## Tools that can go on a wall cell: mouse picking counts wall height, wall tops get highlighted.
+const WALL_MOUNT_TOOLS := ["mg_nest", "ciws", "motion_sensor"]
+const WALL_MOUNT_HINT_CELLS := 18
 
 var world: Node
 var rig: Node3D           # camera_rig.gd
@@ -634,6 +637,15 @@ func _process(_delta: float) -> void:
 		var p = rig.ground_point(vp.get_mouse_position())
 		if p != null:
 			_hover = world.call("world_to_cell", p)
+			if tool in WALL_MOUNT_TOOLS and world.has_method("pick_wall_cell"):
+				# Playtest: the ground point lies behind a tall wall's top on screen, so pointing at
+				# the wall picked the cell behind it. Pick the wall the ray really hits (or the wall
+				# right beside the ground hit) instead; no wall there keeps the ground cell.
+				var cam := vp.get_camera_3d()
+				var mp := vp.get_mouse_position()
+				var wc: Vector2i = world.call("pick_wall_cell", cam.project_ray_origin(mp), cam.project_ray_normal(mp), p)
+				if wc.x >= 0:
+					_hover = wc
 	squads = world.call("get_squads") if world.has_method("get_squads") else []
 	if selected_squad >= 0 and squad(selected_squad).is_empty():
 		select_squad(-1)  # the squad is gone (all soldiers lost)
@@ -835,7 +847,13 @@ func _draw_preview() -> void:
 			var r: Dictionary = world.call("can_place", tool, _hover, rotation_step)
 			var valid: bool = r.get("valid", false)
 			info.requires = str(r.get("requires", ""))
-			_cells_fill([_hover], _tint(valid))
+			if tool in WALL_MOUNT_TOOLS:
+				_draw_wall_mount_hints()
+			var top := _wall_top(_hover) if tool in WALL_MOUNT_TOOLS else 0.0
+			if top > 0.0:
+				_cells_fill_lifted([_hover], _tint(valid, 0.55), top)
+			else:
+				_cells_fill([_hover], _tint(valid))
 			if tool != "ciws" and tool != "motion_sensor":  # 360° / outward on a wall: no rotation to show
 				_direction_tick(_hover, rotation_step, _tint(valid, 0.95))
 			if tool == "mg_nest":
@@ -1084,6 +1102,57 @@ func _y(cell: Vector2i) -> float:
 ## Height of the walkway (or wall-mounted MG deck) above a wall cell's ground; 0 elsewhere.
 func _deck_height(c: Vector2i) -> float:
 	return float(world.call("get_cell_info", c).get("deck_height", 0.0))
+
+
+## Wall top above the cell's ground when the cell is a wall (or wall mount), else 0.
+func _wall_top(c: Vector2i) -> float:
+	return float(world.call("get_cell_info", c).get("top_height", 0.0))
+
+
+## Wall-mount tools: mark every wall top nearby where it fits (Sodium) and, for a CIWS, the walls
+## that are too low for it (faint Flare), so the player sees where to point instead of searching.
+func _draw_wall_mount_hints() -> void:
+	if not world.has_method("get_wall_mount_cells") or _hover.x < 0:
+		return
+	var d: Dictionary = world.call("get_wall_mount_cells", tool, _hover, WALL_MOUNT_HINT_CELLS)
+	_tops_fill(d.get("ok", PackedVector3Array()), Color(T.ACCENT, 0.30))
+	_tops_fill(d.get("low", PackedVector3Array()), Color(T.DANGER, 0.22))
+
+
+## Flat squares (a bit smaller than a cell) at given world points, e.g. wall tops.
+func _tops_fill(points: PackedVector3Array, col: Color) -> void:
+	if points.is_empty():
+		return
+	_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+	_mesh.surface_set_color(col)
+	var h := CELL_M * 0.34
+	for w in points:
+		var y := w.y + 0.08
+		var a := Vector3(w.x - h, y, w.z - h)
+		var b := Vector3(w.x + h, y, w.z - h)
+		var cc := Vector3(w.x + h, y, w.z + h)
+		var d := Vector3(w.x - h, y, w.z + h)
+		for v in [a, b, cc, a, cc, d]:
+			_mesh.surface_add_vertex(v)
+	_mesh.surface_end()
+
+
+## One filled + outlined cell drawn `lift` metres above its ground (on a wall top).
+func _cells_fill_lifted(cells: Array, col: Color, lift: float) -> void:
+	var pts := PackedVector3Array()
+	for c in cells:
+		pts.append((world.call("cell_to_world", c) as Vector3) + Vector3(0, lift + 0.05, 0))
+	var h := CELL_M * 0.5
+	_tops_fill(pts, col)
+	_mesh.surface_begin(Mesh.PRIMITIVE_LINES)
+	_mesh.surface_set_color(Color(col, 0.95))
+	for w in pts:
+		var y := w.y + 0.1
+		var q := [Vector3(w.x - h, y, w.z - h), Vector3(w.x + h, y, w.z - h), Vector3(w.x + h, y, w.z + h), Vector3(w.x - h, y, w.z + h)]
+		for i in 4:
+			_mesh.surface_add_vertex(q[i])
+			_mesh.surface_add_vertex(q[(i + 1) % 4])
+	_mesh.surface_end()
 
 
 ## on_deck: draw on the walkway of wall cells (man-wall orders), not on the ground inside the wall.

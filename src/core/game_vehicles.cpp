@@ -551,6 +551,34 @@ void Game::vehicle_pick_bay(Vehicle &v) {
 			}
 		}
 	}
+	if (v.bay < 0 && vehicle_info(v.kind).cls == 2) {
+		// Playtest 2026-12-20: a 4x4 / MRAP / APC that took a hangar bay while no tank needed it kept it,
+		// so the next tank stood on the apron for good. A tank now claims such a bay; the lighter vehicle
+		// drives out and picks again (a garage bay, or the apron / the post).
+		for (Vehicle &o : vehicles_) {
+			if (o.id == v.id || !o.alive() || vehicle_info(o.kind).cls == 2 || o.home < 0 || o.bay < 0 ||
+					o.home >= static_cast<int>(structures.size())) {
+				continue;
+			}
+			const Structure &h = structures[static_cast<size_t>(o.home)];
+			if (h.kind != Kind::HeavyHangar || !bay_fits(h, v.kind) || !bay_reachable(from, h, o.bay, wide)) {
+				continue;
+			}
+			v.home = o.home;
+			v.bay = o.bay;
+			o.home = -1;
+			o.bay = -1;
+			if (o.order == VehOrder::Return) {
+				// Parked in that bay or on its way there: re-route now (out of the hangar first).
+				o.has_goal = false;
+				o.arrived = false;
+				o.in_bay = false;
+				o.on_apron = false;
+				o.done_sent = true; // no second "return" done when it re-parks
+			}
+			break;
+		}
+	}
 	if (v.bay < 0) {
 		v.home = apron_home; // no free bay: parks on the apron in front (or by the post: -1)
 	}
