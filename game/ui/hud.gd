@@ -17,6 +17,7 @@ const PowerPanel := preload("res://ui/power_panel.gd")
 const ResearchPanel := preload("res://ui/research_panel.gd")
 const CommandPanel := preload("res://ui/command_panel.gd")
 const IntelSelection := preload("res://ui/intel_selection.gd")
+const LevelSelection := preload("res://ui/level_selection.gd")
 const ContactsList := preload("res://ui/contacts_list.gd")
 const VehicleSelection := preload("res://ui/vehicle_selection.gd")
 const VehicleSection := preload("res://ui/vehicle_section.gd")
@@ -57,6 +58,7 @@ var _toast_tween: Tween
 var _hint_label: Label
 var _overlay_btn: Button
 var _build_plate: PanelContainer
+var _build_shift := 0.0  # px the build bar is slid right to clear the selection panel
 var _repair_btn: Button
 var _repair_label: Label
 var _upgrade_label: Label
@@ -88,6 +90,7 @@ var _base_selecting := false  # true while the base panel's "show" selects a cel
 var _troop_alert_s := -1
 # Step 3e.
 var _intel_sel: VBoxContainer     # intel_selection.gd inside the selection panel
+var _level_sel: VBoxContainer     # level_selection.gd (building levels) inside the selection panel
 var _contacts: PanelContainer     # contacts_list.gd under the alerts
 var _mine_row: VBoxContainer      # lay / re-arm / clear switch over the build tiles
 var _mine_btns := {}
@@ -166,6 +169,8 @@ func setup(p_world: Node, p_build: Node, p_rig: Node3D) -> void:
 	_intel_sel.world = world
 	_intel_sel.build = build
 	_intel_sel.hud = self
+	_level_sel.world = world
+	_level_sel.hud = self
 	_on_category_changed(build.category)
 	_poll.start()
 	_on_poll()
@@ -921,6 +926,11 @@ func _build_selection_panel() -> void:
 	turret.add_child(gauges)
 	v.add_child(turret)
 
+	# Building levels (power-grid pass): windmill -> large windmill -> wind turbine.
+	_level_sel = LevelSelection.new()
+	_level_sel.visible = false
+	v.add_child(_level_sel)
+
 	# Detection structures (step 3e): drone station, radar tower, motion sensor.
 	_intel_sel = IntelSelection.new()
 	_intel_sel.visible = false
@@ -1667,6 +1677,28 @@ func _on_poll() -> void:
 	_refresh_tier_row()
 	_refresh_contacts()
 	_watch_vehicles()
+	_keep_build_bar_clear()
+
+
+## The build bar sits bottom centre and the selection panel bottom left: at 1920 wide a wide
+## category reaches under the selection panel. Slide the bar right of the panel while both are
+## open (as far as the screen allows), back to centre otherwise.
+func _keep_build_bar_clear() -> void:
+	if not is_instance_valid(_build_plate):
+		return
+	var shift := 0.0
+	if _sel.panel.visible and _build_plate.visible:
+		var sr: Rect2 = _sel.panel.get_global_rect()
+		var bw := _build_plate.size.x
+		var vw := get_viewport_rect().size.x
+		var centred_left := (vw - bw) * 0.5
+		if sr.end.x + 12.0 > centred_left and sr.position.y < get_viewport_rect().size.y - 24.0:
+			shift = minf(sr.end.x + 12.0 - centred_left, maxf(0.0, vw - 24.0 - (centred_left + bw)))
+	var dx := shift - _build_shift
+	if absf(dx) > 0.5:
+		_build_plate.offset_left += dx
+		_build_plate.offset_right += dx
+		_build_shift = shift
 
 
 ## Research tree cache (step 3b): which build kinds are still locked and by which node.
@@ -2275,6 +2307,9 @@ func _refresh_selection() -> void:
 	var unmanned := _refresh_jobs(kind, info)
 	_refresh_turret_selection(kind, info)
 	_intel_sel.refresh(kind, cell, info, state, _sel.status)
+	var level_name: String = _level_sel.refresh(kind, cell, info, state)
+	if level_name != "":
+		_sel.name.text = tr(level_name)
 	_veh_sel.refresh(kind, cell, info)
 	if unmanned and kind == "mg_nest" and not bool(info.get("automatic", false)):
 		_sel.status.text = tr("SEL_NO_GUNNER")
