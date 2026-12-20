@@ -72,6 +72,8 @@ KindInfo kind_info(Kind k) {
 			return { MORTAR_COST, MORTAR_HP, "mortar_pit", 2, 2, 2, JobCat::Defence };
 		case Kind::Howitzer: // artillery: bermed gun position, crew 3
 			return { HOWITZER_COST, HOWITZER_HP, "howitzer", 3, 3, 3, JobCat::Defence };
+		case Kind::Helipad: // air wing: concrete pad, holds one attack helicopter
+			return { HELIPAD_COST, HELIPAD_HP, "helipad", 3, 3 };
 		default:
 			return { 0, 0.0f, "" };
 	}
@@ -185,6 +187,7 @@ bool blocks_movement(Kind k, const Structure &s) {
 		case Kind::RadioMast: // balance pass 2
 		case Kind::MortarPit: // artillery
 		case Kind::Howitzer:
+		case Kind::Helipad: // air wing
 			return true;
 		case Kind::MotionSensor: // a post on open ground is walked past; on a wall it is the wall
 			return s.on_wall;
@@ -220,6 +223,7 @@ bool has_hp_cost(Kind k) {
 		case Kind::RadioMast:
 		case Kind::MortarPit:
 		case Kind::Howitzer:
+		case Kind::Helipad:
 			return true;
 		default:
 			return false;
@@ -799,6 +803,10 @@ PlaceCheck Game::can_place(const std::string &kind_name, CellPos cell, int rotat
 	}
 	if (k == Kind::RadarTower && radar_towers() >= RADAR_MAX) {
 		r.reason = "ERR_LIMIT_REACHED"; // step 3e: max 2 radar towers
+		return r;
+	}
+	if (k == Kind::Helipad && helipads_built() >= HELIPAD_MAX) {
+		r.reason = "ERR_LIMIT_REACHED"; // air wing: max 4 helipads
 		return r;
 	}
 	if (k == Kind::RadioMast && radio_masts() >= RADIO_MAX) {
@@ -2206,8 +2214,9 @@ void Game::substep(float dt) {
 	const float clearing = noise_clearing();
 	const float trenching = noise_trench();
 	const float artillery = arty_noise();
+	const float attack_heli = heli_noise();
 	float target = 0.0f;
-	for (const float a : { gen, mg, wind, heli, build, rifles, ciws, drones, mines, vehs, tank_gun, radio, clearing, trenching, artillery }) {
+	for (const float a : { gen, mg, wind, heli, build, rifles, ciws, drones, mines, vehs, tank_gun, radio, clearing, trenching, artillery, attack_heli }) {
 		if (a > 0.0f) {
 			target += a;
 		}
@@ -2288,6 +2297,10 @@ std::vector<NoiseSourceInfo> Game::noise_sources() const {
 	const float artillery = arty_noise();
 	if (artillery > 0.0f) {
 		out.push_back({ "artillery", artillery });
+	}
+	const float attack_heli = heli_noise();
+	if (attack_heli > 0.0f) {
+		out.push_back({ "attack_heli", attack_heli });
 	}
 	return out;
 }

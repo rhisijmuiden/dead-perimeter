@@ -15,6 +15,7 @@ signal focus_point(pos: Vector3)
 const T := preload("res://ui/tokens.gd")
 const Catalog := preload("res://scripts/build_catalog.gd")
 const VehicleSection := preload("res://ui/vehicle_section.gd")
+const HeliSelection := preload("res://ui/heli_selection.gd")
 
 var world: Node
 var build: Node  # build_controller.gd
@@ -35,12 +36,16 @@ var _orders := {}          # order footer widgets
 var _aero := {}            # step 3e aerostat row widgets
 var _air := {}             # air support section widgets
 var _arty := {}            # artillery section widgets (kind -> row widgets, plus "panel")
+var _wing := {}            # air wing section widgets (one row per helipad, plus "panel")
 var _state := {}
 ## Step 3f: Troops / Vehicles tabs (the vehicle cards and list do not fit under the squads).
 var tab := "troops"
 var _tabs: HBoxContainer
 var _troops: VBoxContainer
 var _vehicles: VBoxContainer    # vehicle_section.gd
+## Air wing: third tab with the scout helicopter's air support and the helipads (the Troops tab had
+## no room left for a fourth section once artillery came in).
+var _air_tab: VBoxContainer
 
 
 ## Experience chevrons (0..3 filled of 3), drawn so they stay crisp at any size.
@@ -104,14 +109,15 @@ func _ready() -> void:
 
 	v.add_child(HSeparator.new())
 
-	# Step 3f: Troops / Vehicles.
-	_tabs = UIKit.segmented([["troops", "CMD_TAB_TROOPS"], ["vehicles", "CMD_TAB_VEHICLES"]], tab,
+	# Step 3f: Troops / Vehicles; air wing: Air.
+	_tabs = UIKit.segmented([["troops", "CMD_TAB_TROOPS"], ["vehicles", "CMD_TAB_VEHICLES"], ["air", "CMD_TAB_AIR"]], tab,
 			func(t: String) -> void: show_tab(t), false)
+	var tab_icons := {"troops": "squad", "vehicles": "patrol_4x4", "air": "attack_heli"}
 	for b in _tabs.get_children():
 		(b as Button).size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		(b as Button).custom_minimum_size = Vector2(0, 34)
 		(b as Button).alignment = HORIZONTAL_ALIGNMENT_CENTER
-		(b as Button).icon = UIKit.icon_texture("squad" if b.get_meta("value") == "troops" else "patrol_4x4")
+		(b as Button).icon = UIKit.icon_texture(tab_icons.get(b.get_meta("value"), "squad"))
 	v.add_child(_tabs)
 	var outer := v
 	v = UIKit.vbox(12)
@@ -123,6 +129,10 @@ func _ready() -> void:
 	_vehicles.open_research.connect(func(node: String) -> void: open_research.emit(node))
 	_vehicles.focus_point.connect(func(p: Vector3) -> void: focus_point.emit(p))
 	outer.add_child(_vehicles)
+	_air_tab = UIKit.vbox(12)
+	_air_tab.visible = false
+	_air_tab.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	outer.add_child(_air_tab)
 
 	# Requisitions.
 	var rhead := UIKit.hbox(8)
@@ -138,8 +148,9 @@ func _ready() -> void:
 		_req_box.add_child(_req_card(id))
 	v.add_child(_build_flight())
 	v.add_child(_build_aerostat())
-	v.add_child(_build_air())
 	v.add_child(_build_arty())
+	_air_tab.add_child(_build_wing())
+	_air_tab.add_child(_build_air())
 
 	v.add_child(HSeparator.new())
 
@@ -181,6 +192,7 @@ func show_tab(t: String) -> void:
 	if _troops:
 		_troops.visible = t == "troops"
 		_vehicles.visible = t == "vehicles"
+		_air_tab.visible = t == "air"
 	if world and is_node_ready():
 		refresh(_state if not _state.is_empty() else world.call("get_state"))
 
@@ -417,10 +429,13 @@ func refresh(s: Dictionary) -> void:
 		_vehicles.hud = get_parent()
 		_vehicles.refresh(s, cp, free)
 		return
+	if tab == "air":
+		_refresh_wing(s)
+		_refresh_air(s, cp)
+		return
 	_refresh_requisitions(s, cp, free)
 	_refresh_flight(s)
 	_refresh_aerostat(s)
-	_refresh_air(s, cp)
 	_refresh_arty(s)
 	_refresh_squads()
 	_refresh_orders()
@@ -438,6 +453,11 @@ func _refresh_tab_labels() -> void:
 		bt.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
 		if bt.get_meta("value") == "troops":
 			bt.text = tr("CMD_TAB_TROOPS_N").format({"n": ns})
+		elif bt.get_meta("value") == "air":
+			var na := 0
+			for h in _state.get("attack_helis", []):
+				na += 1 if h is Dictionary and str(h.get("state", "none")) != "none" else 0
+			bt.text = tr("CMD_TAB_AIR_N").format({"n": na})
 		else:
 			bt.text = tr("CMD_TAB_VEHICLES_N").format({"n": nv})
 			bt.disabled = not world.has_method("get_vehicles")
@@ -1207,3 +1227,249 @@ func _refresh_arty(s: Dictionary) -> void:
 	_arty.title.add_theme_color_override(&"font_color", T.TEXT_MUTED if all_locked else T.TEXT)
 	(_arty.sb as StyleBoxFlat).border_color = T.ACCENT if any_firing or any_ready else T.LINE
 	(_arty.sb as StyleBoxFlat).border_width_left = 2 if any_firing or any_ready else 1
+
+
+# --- Air wing: helipads and attack helicopters ------------------------------------------------
+
+## One row per helipad (max 4): its number, the helicopter state, and either "Request · 150 CP"
+## or the three orders (Attack area = click tool, Guard base, Return). Locked: what to research
+## (with a link); no pad yet: "Build a helipad first" with a Build link.
+func _build_wing() -> Control:
+	var p := PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(T.BG, 0.55)
+	sb.border_color = T.LINE
+	sb.border_width_left = 1
+	sb.set_content_margin_all(8)
+	sb.content_margin_left = 10
+	p.add_theme_stylebox_override(&"panel", sb)
+	p.mouse_filter = Control.MOUSE_FILTER_PASS
+	var v := UIKit.vbox(8)
+	var h := UIKit.hbox(8)
+	var art := UIKit.icon("helipad", 20, T.TEXT)
+	h.add_child(art)
+	var title := UIKit.label("CMD_HELIPADS", "HudTitle")
+	h.add_child(title)
+	h.add_child(UIKit.spacer())
+	var status := UIKit.value_label("HudCaption")
+	status.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	h.add_child(status)
+	v.add_child(h)
+	var rows := UIKit.vbox(12)
+	v.add_child(rows)
+
+	var why_row := UIKit.hbox(6)
+	var why_icon := UIKit.icon("lock", 13, T.TEXT_MUTED)
+	why_row.add_child(why_icon)
+	var why := UIKit.value_label("HudLabel", T.TEXT_MUTED)
+	why.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	why.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	why_row.add_child(why)
+	var link := UIKit.button("", "ButtonSeg", "research")
+	link.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+	link.focus_mode = Control.FOCUS_NONE
+	link.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	link.pressed.connect(func() -> void:
+		if link.get_meta("action", "") == "build":
+			if build:
+				build.set_tool("helipad")
+			closed.emit()
+		else:
+			open_research.emit(Catalog.HELI_RESEARCH))
+	why_row.add_child(link)
+	v.add_child(why_row)
+	p.add_child(v)
+	p.visible = false
+	_wing = {"panel": p, "sb": sb, "art": art, "title": title, "status": status, "rows": rows, "why_row": why_row,
+		"why_icon": why_icon, "why": why, "link": link, "pads": []}
+	return p
+
+
+func _wing_row() -> Dictionary:
+	var box := UIKit.vbox(6)
+	var head := UIKit.hbox(8)
+	var icon := UIKit.icon("attack_heli", 18, T.TEXT)
+	head.add_child(icon)
+	var name := UIKit.value_label("HudStrong", T.TEXT)
+	head.add_child(name)
+	var show := UIKit.button("", "ButtonIcon", "info")
+	show.focus_mode = Control.FOCUS_NONE
+	show.tooltip_text = "CMD_HELI_SHOW_TIP"
+	show.custom_minimum_size = Vector2(28, 28)
+	show.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	head.add_child(show)
+	head.add_child(UIKit.spacer())
+	# Rounds and rockets left: icon + number pairs (tooltip spells it out).
+	var ammo := UIKit.hbox(4)
+	ammo.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	ammo.mouse_filter = Control.MOUSE_FILTER_PASS
+	ammo.add_child(UIKit.icon("ammo", 12))
+	var rounds := UIKit.value_label("HudCaption")
+	ammo.add_child(rounds)
+	ammo.add_child(UIKit.margin(UIKit.icon("mines", 12), 6, 0, 0, 0))
+	var rockets := UIKit.value_label("HudCaption")
+	ammo.add_child(rockets)
+	head.add_child(ammo)
+	var state := UIKit.value_label("HudCaption")
+	state.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	head.add_child(state)
+	box.add_child(head)
+	var request := UIKit.button("", "ButtonPrimary", "attack_heli")
+	request.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+	request.focus_mode = Control.FOCUS_NONE
+	request.custom_minimum_size = Vector2(0, 36)
+	box.add_child(request)
+	# Orders: Attack area on its own line (the main order, a click tool), Guard / Return under it.
+	var ctl := UIKit.vbox(6)
+	var attack := UIKit.button("", "ButtonPrimary", "attack_heli")
+	attack.toggle_mode = true
+	var pair := UIKit.hbox(6)
+	var guard := UIKit.button("", "ButtonSeg", "guard")
+	var ret := UIKit.button("", "ButtonSeg", "return")
+	for b in [attack, guard, ret]:
+		(b as Button).auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+		(b as Button).focus_mode = Control.FOCUS_NONE
+		(b as Button).custom_minimum_size = Vector2(0, 36)
+		(b as Button).size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ctl.add_child(attack)
+	pair.add_child(guard)
+	pair.add_child(ret)
+	ctl.add_child(pair)
+	box.add_child(ctl)
+	var w := {"box": box, "icon": icon, "name": name, "show": show, "ammo": ammo, "rounds": rounds, "rockets": rockets,
+		"state": state, "request": request, "ctl": ctl,
+		"attack": attack, "guard": guard, "return": ret, "pad": Vector2i(-1, -1)}
+	show.pressed.connect(func() -> void:
+		var pad: Vector2i = w.pad
+		if world:
+			focus_point.emit(world.call("cell_to_world", pad) + Vector3(2, 0, 2)))
+	request.pressed.connect(func() -> void:
+		if build:
+			build.request_heli(w.pad)
+		refresh(world.call("get_state")))
+	attack.pressed.connect(func() -> void:
+		if build:
+			build.start_heli_tool(w.pad)
+		refresh(world.call("get_state")))
+	guard.pressed.connect(func() -> void:
+		if build:
+			build.order_heli(w.pad, "guard")
+		refresh(world.call("get_state")))
+	ret.pressed.connect(func() -> void:
+		if build:
+			build.order_heli(w.pad, "return")
+		refresh(world.call("get_state")))
+	return w
+
+
+func _refresh_wing(s: Dictionary) -> void:
+	var p: Control = _wing.panel
+	p.visible = world.has_method("can_request_heli")
+	if not p.visible:
+		return
+	var over := bool(s.get("game_over", false))
+	var probe: Dictionary = world.call("can_request_heli", Vector2i(-1, -1))
+	var locked := str(probe.get("reason", "")) == "ERR_NOT_RESEARCHED"
+	over = over or str(probe.get("reason", "")) == "ERR_GAME_OVER"
+	var pads: Array = build.helipads(s) if build and not locked else []
+	var mx := int(s.get("helipad_max", Catalog.HELIPAD_MAX))
+	# One row widget set per pad, reused.
+	var rows: Array = _wing.pads
+	while rows.size() < pads.size():
+		var w := _wing_row()
+		(_wing.rows as Control).add_child(w.box)
+		rows.append(w)
+	var flying := 0
+	var ready := 0
+	for i in rows.size():
+		var w: Dictionary = rows[i]
+		(w.box as Control).visible = i < pads.size()
+		if i >= pads.size():
+			continue
+		var pad: Vector2i = pads[i]
+		w.pad = pad
+		var hv: Variant = world.call("get_cell_info", pad).get("heli", {})
+		var h: Dictionary = hv if hv is Dictionary else {}
+		var st := str(h.get("state", "none"))
+		var present := not h.is_empty() and st != "none"
+		var air := st in Catalog.HELI_AIR_STATES
+		flying += 1 if air or st == "inbound" else 0
+		ready += 1 if st == "parked" else 0
+		(w.name as Label).text = tr("CMD_HELI_PAD").format({"n": i + 1})
+		var sl: Label = w.state
+		sl.text = tr(HeliSelection.state_key(h))
+		sl.add_theme_color_override(&"font_color", HeliSelection.state_color(h))
+		var al: Control = w.ammo
+		al.visible = present
+		(w.rounds as Label).text = Settings.fmt_int(int(h.get("rounds", 0)))
+		(w.rockets as Label).text = str(int(h.get("rockets", 0)))
+		al.tooltip_text = tr("TIP_HELI_AMMO").format({"r": Settings.fmt_int(int(h.get("rounds", 0))), "k": int(h.get("rockets", 0))})
+		(w.icon as TextureRect).texture = UIKit.icon_texture("attack_heli" if present else "helipad")
+		(w.icon as CanvasItem).modulate = T.TEXT if present else T.TEXT_MUTED
+		var request: Button = w.request
+		request.visible = not present
+		(w.ctl as Control).visible = present
+		if not present:
+			var rq: Dictionary = world.call("can_request_heli", pad)
+			request.text = tr("HELI_REQUEST").format({"cp": Settings.fmt_int(int(rq.get("cost", Catalog.HELI_CP)))})
+			request.disabled = not bool(rq.get("ok", false))
+			var eta := float(rq.get("eta", -1.0))
+			var tip := tr("HELI_REQUEST_TIP_ETA").format({"s": Settings.fmt_int(ceili(eta))}) if eta > 0.0 else tr("HELI_REQUEST_TIP")
+			request.tooltip_text = HeliSelection.tip_with_reason(tip, str(rq.get("reason", "")) if request.disabled else "",
+					str(rq.get("requires", "")))
+			continue
+		var attack: Button = w.attack
+		attack.text = tr("HELI_ORDER_ATTACK")
+		var pa: Dictionary = world.call("can_heli_order", pad, "attack", -1.0, -1.0)
+		var ra := str(pa.get("reason", ""))
+		attack.disabled = not (ra == "ERR_OFF_MAP" or bool(pa.get("ok", false)))
+		attack.set_pressed_no_signal(build != null and build.tool == "heli_attack" and build.heli_pad == pad)
+		attack.tooltip_text = HeliSelection.tip_with_reason(tr("HELI_ORDER_ATTACK_TIP").format({"r": roundi(Catalog.HELI_ORBIT_M),
+				"s": roundi(Catalog.HELI_STATION_S), "g": roundi(Catalog.HELI_GUN_RANGE_M)}), ra if attack.disabled else "")
+		var guard: Button = w.guard
+		guard.text = tr("HELI_ORDER_GUARD")
+		var pg: Dictionary = world.call("can_heli_order", pad, "guard", 0.0, 0.0)
+		var guarding := air and str(h.get("order", "")) == "guard" and st != "returning"
+		guard.disabled = not bool(pg.get("ok", false)) or guarding
+		guard.tooltip_text = HeliSelection.tip_with_reason(tr("HELI_ORDER_GUARD_TIP").format({"r": roundi(Catalog.HELI_GUARD_M)}),
+				str(pg.get("reason", "")) if not bool(pg.get("ok", false)) else "")
+		var ret: Button = w["return"]
+		ret.text = tr("HELI_ORDER_RETURN")
+		var pr: Dictionary = world.call("can_heli_order", pad, "return", 0.0, 0.0)
+		ret.disabled = not bool(pr.get("ok", false)) or not air or st == "returning"
+		ret.tooltip_text = HeliSelection.tip_with_reason(tr("HELI_ORDER_RETURN_TIP"),
+				str(pr.get("reason", "")) if not bool(pr.get("ok", false)) else "")
+
+	# Lock / build line.
+	var why := ""
+	var link: Button = _wing.link
+	link.visible = false
+	if locked:
+		why = tr("CMD_WHY_RESEARCH").format({"name": tr(Catalog.research_name_key(Catalog.HELI_RESEARCH))})
+		link.visible = true
+		link.text = tr("CMD_OPEN_RESEARCH")
+		link.icon = UIKit.icon_texture("research")
+		link.set_meta("action", "research")
+	elif pads.is_empty() and not over:
+		why = tr("CMD_HELI_WHY_BUILD")
+		link.visible = true
+		link.text = tr("CMD_ARTY_BUILD")
+		link.icon = UIKit.icon_texture("helipad")
+		link.set_meta("action", "build")
+	(_wing.why_row as Control).visible = why != ""
+	(_wing.why as Label).text = why
+	(_wing.why_icon as CanvasItem).visible = locked
+	var status: Label = _wing.status
+	if locked or over or pads.is_empty():
+		status.text = ""
+	elif flying > 0:
+		status.text = tr("CMD_HELI_AIRBORNE").format({"n": flying})
+		status.add_theme_color_override(&"font_color", T.ACCENT)
+	else:
+		status.text = tr("CMD_HELI_PADS").format({"n": maxi(pads.size(), int(s.get("helipads_built", 0))), "max": mx})
+		status.add_theme_color_override(&"font_color", T.TEXT_MUTED)
+	var active := flying > 0 or ready > 0
+	(_wing.art as CanvasItem).modulate = Color(1, 1, 1, 0.45) if locked else Color.WHITE
+	(_wing.title as Label).add_theme_color_override(&"font_color", T.TEXT_MUTED if locked else T.TEXT)
+	(_wing.sb as StyleBoxFlat).border_color = T.ACCENT if active else T.LINE
+	(_wing.sb as StyleBoxFlat).border_width_left = 2 if active else 1

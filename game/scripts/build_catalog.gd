@@ -7,7 +7,9 @@ class_name BuildCatalog
 const CATEGORIES := [
 	# [id, name key, icon, tools in slot order]
 	# Artillery: mortar pit (slot 6) and howitzer (slot 7), locked behind their research.
-	["defence", "CAT_DEFENCE", "shield", ["wall", "gate", "mg_nest", "upgrade", "ciws", "mortar_pit", "howitzer"]],
+	# Air wing: helipad (slot 8), locked behind attack_helicopters.
+	["defence", "CAT_DEFENCE", "shield", ["wall", "gate", "mg_nest", "upgrade", "ciws", "mortar_pit", "howitzer",
+		"helipad"]],
 	["power", "CAT_POWER", "power", ["generator", "pole", "windmill", "battery"]],
 	["food", "CAT_FOOD_WATER", "food", ["field", "farmhouse", "hand_pump", "water_pump", "water_tower"]],
 	# Forest clearing: the seventh Base slot opens the clearing tools (mark / cancel), like the minefield tile.
@@ -49,6 +51,8 @@ const KINDS := {
 	# Artillery (fire missions from the command panel or the gun's selection).
 	"mortar_pit": ["STRUCT_MORTAR_PIT", "mortar", 120],
 	"howitzer": ["STRUCT_HOWITZER", "howitzer", 350],
+	# Air wing: a pad for one attack helicopter (requested from the pad's selection or the command panel).
+	"helipad": ["STRUCT_HELIPAD", "helipad", 150],
 	# Not a structure: the wall upgrade tool (drag along a wall, step 3b).
 	"upgrade": ["TOOL_UPGRADE", "upgrade", 0],
 	"command_post": ["STRUCT_COMMAND_POST", "flag", 0],
@@ -80,6 +84,8 @@ const KINDS := {
 	# Artillery: pick the target of a fire mission (started from the command panel or a gun).
 	"arty_mortar": ["TOOL_ARTY_MORTAR", "mortar", 0],
 	"arty_howitzer": ["TOOL_ARTY_HOWITZER", "howitzer", 0],
+	# Air wing: pick the area the attack helicopter of a pad circles (started from the pad or the command panel).
+	"heli_attack": ["TOOL_HELI_ATTACK", "attack_heli", 0],
 	# Step 3f: roads (drag a line; cost per cell) and the vehicle buildings.
 	"path": ["TOOL_PATH", "path", 1],
 	"road": ["TOOL_ROAD", "road", 3],
@@ -112,7 +118,7 @@ const SIZES := {
 	"water_tower": Vector2i(2, 2), "tent": Vector2i(2, 2), "research_tent": Vector2i(2, 2),
 	"barracks": Vector2i(3, 2), "drone_station": Vector2i(2, 2), "radar_tower": Vector2i(2, 2),
 	"garage": Vector2i(3, 4), "heavy_hangar": Vector2i(4, 5), "supply_depot": Vector2i(3, 3),
-	"mortar_pit": Vector2i(2, 2), "howitzer": Vector2i(3, 3),
+	"mortar_pit": Vector2i(2, 2), "howitzer": Vector2i(3, 3), "helipad": Vector2i(3, 3),
 }
 
 ## Vehicle gate: cells along the wall line, centred on the anchor (contract: 3).
@@ -147,7 +153,8 @@ const CLEAR_TOOLS := ["clear_forest", "clear_forest_cancel"]
 ## Trench tools: drag a rectangle (max TRENCH_MAX × TRENCH_MAX cells), in sub-tool order. Right-drag cancels.
 const TRENCH_TOOLS := ["trench", "trench_cancel"]
 ## Step 3e click tools that pick a point on the map (not build tools; keep the selection).
-const POINT_TOOLS := ["drone_target", "aerostat_move", "air_lure", "air_bomb", "arty_mortar", "arty_howitzer"]
+const POINT_TOOLS := ["drone_target", "aerostat_move", "air_lure", "air_bomb", "arty_mortar", "arty_howitzer",
+	"heli_attack"]
 ## Air support click tools -> the DPWorld.air_support() kind they order.
 const AIR_TOOLS := {"air_lure": "lure_drop", "air_bomb": "bomb_run"}
 ## Step 3f road tools: drag a snapped line like walls (no tiers, no rotation).
@@ -200,7 +207,7 @@ const RESEARCH_ICONS := {
 	"motion_sensors": "motion_sensor", "minefields": "mines", "drones": "drone", "radar": "radar",
 	"radar_range": "radar", "aerostat": "aerostat", "heli_payload": "helicopter",
 	"motor_pool": "garage", "paved_roads": "road", "heavy_armour": "mbt",
-	"mortar_pit": "mortar", "howitzer": "howitzer",
+	"mortar_pit": "mortar", "howitzer": "howitzer", "attack_helicopters": "attack_heli",
 }
 ## Step 3f: the contract lets the core file the vehicle nodes under a "vehicles" branch; the UI
 ## shows them under construction (motor pool, paved roads) and defence (heavy armour).
@@ -210,7 +217,7 @@ const RESEARCH_BRANCH := {"motor_pool": "construction", "paved_roads": "construc
 const TOOL_RESEARCH := {"mines": "minefields", "mines_rearm": "minefields", "mines_clear": "minefields",
 	"motion_sensor": "motion_sensors", "drone_station": "drones", "radar_tower": "radar",
 	"road": "paved_roads", "garage": "motor_pool", "heavy_hangar": "heavy_armour", "vehicle_gate": "motor_pool",
-	"mortar_pit": "mortar_pit", "howitzer": "howitzer"}
+	"mortar_pit": "mortar_pit", "howitzer": "howitzer", "helipad": "attack_helicopters"}
 
 ## Step 3d requisitions (High Command, paid in CP): id -> [name key, icon, CP cost, soldiers,
 ## research node]. Live cost and availability come from DPWorld.get_requisitions().
@@ -324,6 +331,40 @@ static func is_artillery(kind: String) -> bool:
 ## in the strings, so the artillery wording gets its own key; the other reasons are used as they are.
 static func arty_reason(reason: String) -> String:
 	return "ERR_ARTY_OUT_OF_RANGE" if reason == "ERR_OUT_OF_RANGE" else reason
+
+
+## Air wing (contract "Air wing: helipads and attack helicopters"; the live answers come from
+## DPWorld.can_request_heli() / can_heli_order() and get_state()["attack_helis"]).
+const HELI_RESEARCH := "attack_helicopters"
+const HELI_CP := 150
+const HELIPAD_MAX := 4
+const HELI_ROUNDS := 300
+const HELI_ROCKETS := 8
+const HELI_ORBIT_M := 45.0
+const HELI_GUN_RANGE_M := 70.0
+const HELI_GUARD_M := 70.0
+const HELI_STATION_S := 120.0
+const HELI_REARM_S := 30.0
+const HELI_SPEED_MS := 40.0
+## Helicopter states -> label key; "busy" states refuse orders (ERR_HELI_BUSY), "air" states fly.
+const HELI_STATES := {"none": "HELI_STATE_NONE", "inbound": "HELI_STATE_INBOUND", "parked": "HELI_STATE_PARKED",
+	"rearming": "HELI_STATE_REARMING", "outbound": "HELI_STATE_OUTBOUND", "on_station": "HELI_STATE_ON_STATION",
+	"returning": "HELI_STATE_RETURNING"}
+const HELI_AIR_STATES := ["outbound", "on_station", "returning"]
+## Orders: id -> [button key, icon, tooltip key].
+const HELI_ORDERS := {
+	"attack": ["HELI_ORDER_ATTACK", "attack_heli", "HELI_ORDER_ATTACK_TIP"],
+	"guard": ["HELI_ORDER_GUARD", "guard", "HELI_ORDER_GUARD_TIP"],
+	"return": ["HELI_ORDER_RETURN", "return", "HELI_ORDER_RETURN_TIP"],
+}
+
+
+## i18n key for a can_request_heli() / can_heli_order() reason. ERR_NO_FUEL already says "no fuel for
+## the vehicles" in the strings, so the helicopter gets its own wording; the other reasons are used as they are.
+static func heli_reason(reason: String) -> String:
+	if reason == "ERR_NO_FUEL":
+		return "ERR_HELI_NO_FUEL"
+	return reason if reason != "" else "ERR_HELI_REFUSED"
 
 
 ## Drone states (get_drones().state) -> label key.

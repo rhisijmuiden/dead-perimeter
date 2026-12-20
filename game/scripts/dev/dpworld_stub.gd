@@ -46,6 +46,10 @@ signal bomb_dropped(kills: int, x: float, y: float)
 signal artillery_fired(kind: String, x: float, y: float)
 signal artillery_impact(kind: String, kills: int, x: float, y: float)
 signal fire_mission_done(kind: String, kills: int, x: float, y: float)  # x, y: the target (C++ adds them)
+# Air wing (helipads, attack helicopters).
+signal heli_arrived(cell: Vector2i)
+signal heli_order_done(cell: Vector2i, order: String, kills: int)
+signal heli_rocket(x: float, y: float, kills: int)
 # Forest clearing.
 signal clearing_done(cells: int, materials: int)
 # Trenches.
@@ -62,20 +66,23 @@ const COSTS := {"wall": 5, "gate": 20, "mg_nest": 80, "generator": 60, "pole": 4
 	"water_tower": 60, "tent": 25, "windmill": 70, "battery": 60, "research_tent": 40, "barracks": 120, "ciws": 250,
 	"motion_sensor": 15, "drone_station": 80, "radar_tower": 120,
 	"garage": 120, "heavy_hangar": 260, "vehicle_gate": 60, "supply_depot": 100, "radio_mast": 80,  # step 3f, balance pass 1
-	"mortar_pit": 120, "howitzer": 350}  # artillery
+	"mortar_pit": 120, "howitzer": 350,  # artillery
+	"helipad": 150}  # air wing
 const MAX_HP := {"wall": 100.0, "gate": 150.0, "mg_nest": 200.0, "generator": 120.0, "pole": 40.0, "command_post": 1500.0,
 	"field": 60.0, "farmhouse": 200.0, "hand_pump": 80.0, "water_pump": 120.0, "warehouse": 300.0,
 	"water_tower": 200.0, "tent": 80.0, "windmill": 120.0, "battery": 100.0, "research_tent": 100.0, "barracks": 400.0, "ciws": 400.0,
 	"motion_sensor": 40.0, "drone_station": 150.0, "radar_tower": 200.0,
 	"garage": 300.0, "heavy_hangar": 600.0, "vehicle_gate": 450.0, "supply_depot": 250.0, "radio_mast": 120.0,  # step 3f, balance pass 1
-	"mortar_pit": 220.0, "howitzer": 400.0}  # artillery
+	"mortar_pit": 220.0, "howitzer": 400.0,  # artillery
+	"helipad": 300.0}  # air wing
 ## Step 3a footprints (unrotated w x h). Rotation quarter = rotation / 2; odd quarters swap w and h.
 ## The anchor cell passed to place/can_place is the top-left of the rotated footprint.
 const SIZES := {"field": Vector2i(3, 3), "farmhouse": Vector2i(2, 2), "warehouse": Vector2i(3, 2),
 	"water_tower": Vector2i(2, 2), "tent": Vector2i(2, 2), "research_tent": Vector2i(2, 2),
 	"barracks": Vector2i(3, 2), "drone_station": Vector2i(2, 2), "radar_tower": Vector2i(2, 2),
 	"garage": Vector2i(3, 4), "heavy_hangar": Vector2i(4, 5), "supply_depot": Vector2i(3, 3),  # step 3f, balance pass 1
-	"mortar_pit": Vector2i(2, 2), "howitzer": Vector2i(3, 3)}  # artillery
+	"mortar_pit": Vector2i(2, 2), "howitzer": Vector2i(3, 3),  # artillery
+	"helipad": Vector2i(3, 3)}  # air wing
 const JOBS := {"field": 1, "farmhouse": 2, "hand_pump": 1, "water_pump": 1, "mg_nest": 1, "research_tent": 3,
 	"mortar_pit": 2, "howitzer": 3}
 const JOB_CATEGORY := {"field": "food", "farmhouse": "food", "hand_pump": "water", "water_pump": "water", "mg_nest": "defence",
@@ -121,6 +128,8 @@ const TREE := [
 	# Artillery: appended to the defence branch (end of the enum).
 	["mortar_pit", "defence", 30, 3, ["mg_drill"], ["mortar_pit"]],
 	["howitzer", "defence", 70, 5, ["mortar_pit"], ["howitzer"]],
+	# Air wing: appended to the intel branch.
+	["attack_helicopters", "intel", 60, 4, ["heli_payload"], ["helipad", "attack_heli"]],
 ]
 const SKILL_SPEED := [1.0, 1.5, 2.0]
 ## Stub-only box colours per wall tier (the real renderer draws a model per tier).
@@ -402,6 +411,8 @@ func get_cell_info(cell: Vector2i) -> Dictionary:
 			out.dish_angle = fmod(Time.get_ticks_msec() / 1000.0 * TAU / 4.0, TAU)
 		"mortar_pit", "howitzer":
 			_arty_cell_info(anchor, s, out)
+		"helipad":
+			out.heli = _heli_dict(anchor) if _helis.has(anchor) else {}
 	if kind == "" and _mines.has(cell):
 		out.kind = "mine"
 		out.armed = bool(_mines[cell])
@@ -512,6 +523,8 @@ func can_place(kind: String, cell: Vector2i, rotation: int) -> Dictionary:
 		return {"valid": false, "cost": cost, "reason": "ERR_NOT_RESEARCHED", "requires": req}
 	if kind == "vehicle_gate":
 		return _can_place_vgate(cell, rotation)
+	if kind == "helipad" and _arty_anchors_kind("helipad").size() >= HELIPAD_MAX:
+		return {"valid": false, "cost": cost, "reason": "ERR_LIMIT_REACHED"}
 	if SIZES.has(kind):
 		var cells := footprint(kind, cell, rotation)
 		var packed := PackedVector2Array()
@@ -748,6 +761,8 @@ func get_state() -> Dictionary:
 		sources.append({"kind": "trenching", "amount": 2.0 * _trench_working()})
 	if _arty_noise > 0.0:
 		sources.append({"kind": "artillery", "amount": 30.0 * _arty_noise})
+	if _helis_flying() > 0:
+		sources.append({"kind": "attack_heli", "amount": 40.0 * _helis_flying()})
 	var demand := _demand()
 	var night := _day
 	var horde := maxi(8, roundi((10.0 + 1.2 * _noise) * (1.0 + 0.35 * (night - 1))))
@@ -852,6 +867,12 @@ func get_state() -> Dictionary:
 		"air_support_cooldown": _air_cool,
 		# Artillery.
 		"artillery": _arty_state(),
+		# Air wing.
+		"attack_helis": _heli_list(),
+		# "helipads" stays the 3c bunker roof pad (see the 3c key above).
+		"helipads_built": _arty_anchors_kind("helipad").size(),
+		"helipad_cells": _arty_anchors_kind("helipad"),  # stub only (the UI uses it when a core sends it)
+		"helipad_max": HELIPAD_MAX,
 		# Step 3f.
 		"vehicles": _vehicles_alive(),
 		"vehicles_out": _vehicles_out(),
@@ -1223,6 +1244,10 @@ func _add_structure(kind: String, cell: Vector2i, rot: int, tier := 1) -> void:
 			size = Vector3(1, 9.0, 1)
 			col = Color("#7d8a90")
 			y = 4.5
+		"helipad":
+			size = Vector3(1, 0.25, 1)
+			col = Color("#6d7068")
+			y = 0.125
 		"mortar_pit", "howitzer":
 			size = Vector3(1, 0.7 if kind == "mortar_pit" else 1.0, 1)
 			col = Color("#8a7a58") if kind == "mortar_pit" else Color("#6f6a4c")
@@ -2573,6 +2598,7 @@ func _reset_3e() -> void:
 	_aerostat = {}
 	_reset_air()
 	_reset_arty()
+	_reset_helis()
 	if _intel_root == null:
 		_intel_root = Node3D.new()
 		_intel_root.name = "Intel"
@@ -2636,6 +2662,10 @@ func _vision_sources() -> Array:
 			out.append([d.pos, DRONE_R])
 	if bool(_aerostat.get("present", false)) and str(_aerostat.state) != "inflating":
 		out.append([_aerostat.pos, 60.0 if _is_night else 90.0])
+	for a in _helis:  # air wing: an attack helicopter in the air lights 80 m around itself
+		var h: Dictionary = _helis[a]
+		if str(h.state) in HELI_FLYING:
+			out.append([Vector3(float(h.x), 0.0, float(h.y)), HELI_VISION])
 	return out
 
 
@@ -3058,6 +3088,7 @@ func _tick_3e(dt: float) -> void:
 	_tick_aerostat(dt)
 	_tick_air(dt)
 	_tick_arty(dt)
+	_tick_helis(dt)
 	_tick_mines()
 	for i in range(_contacts.size() - 1, -1, -1):
 		var c: Dictionary = _contacts[i]
@@ -4392,3 +4423,326 @@ func _tick_arty(dt: float) -> void:
 			var m: Dictionary = _arty_missions[id]
 			_arty_missions.erase(id)
 			fire_mission_done.emit(str(m.kind), int(m.kills), float(m.x), float(m.y))
+
+
+# Air wing: helipads and attack helicopters (contract docs/ARCHITECTURE.md "Air wing") -----------
+# One helicopter per pad, requested for 150 CP; flies in from the nearest map edge at 40 m/s, lands.
+# Orders attack (circle a point 45 m for 120 s) / guard (circle the base 70 m until recalled) /
+# return. Gun: nearest walker within 70 m every 0.2 s, 75 % hit; rockets at groups of 7+. Rearm
+# 30 s on the pad (ammo: rounds used + 5 per rocket); fuel 0.5 L/s in the air.
+
+const HELIPAD_MAX := 4
+const HELI_CP := 150
+const HELI_SPEED := 40.0
+const HELI_ALT := 30.0
+const HELI_CLIMB := 8.0
+const HELI_ORBIT_R := 45.0
+const HELI_ORBIT_MS := 18.0
+const HELI_GUARD_R := 70.0
+const HELI_STATION_S := 120.0
+const HELI_GUN_RANGE := 70.0
+const HELI_GUN_S := 0.2
+const HELI_ROUNDS := 300
+const HELI_ROCKETS := 8
+const HELI_REARM_S := 30.0
+const HELI_FUEL_PER_S := 0.5
+const HELI_VISION := 80.0
+const HELI_FLYING := ["inbound", "outbound", "on_station", "returning"]
+var _helis := {}   # pad anchor -> {state, order, x, y, alt, yaw, tx, ty, orbit, station, rearm, rounds, rockets, kills, gun_cd, rocket_cd, node}
+
+
+func _reset_helis() -> void:
+	for a in _helis:
+		if is_instance_valid(_helis[a].get("node")):
+			(_helis[a].node as Node).queue_free()
+	_helis.clear()
+
+
+func _arty_anchors_kind(kind: String) -> Array:
+	var out: Array = []
+	for a in _structures:
+		if str(_structures[a].kind) == kind:
+			out.append(a)
+	return out
+
+
+## Pad anchor for any cell of a helipad, or (-1, -1).
+func _pad_at(cell: Vector2i) -> Vector2i:
+	var a: Vector2i = _occ.get(cell, cell)
+	if str(_structures.get(a, {}).get("kind", "")) == "helipad":
+		return a
+	return Vector2i(-1, -1)
+
+
+func _helis_flying() -> int:
+	var n := 0
+	for a in _helis:
+		n += 1 if str(_helis[a].state) in HELI_FLYING else 0
+	return n
+
+
+func _heli_dict(a: Vector2i) -> Dictionary:
+	var h: Dictionary = _helis[a]
+	return {"cell": a, "state": h.state, "order": h.order, "x": h.x, "y": h.y, "alt": h.alt, "yaw": h.yaw,
+		"rounds": h.rounds, "rockets": h.rockets, "rearm": h.rearm, "station_left": h.station if h.order == "attack" else 0.0,
+		"tx": h.tx, "ty": h.ty, "kills": h.kills}
+
+
+func _heli_list() -> Array:
+	var out: Array = []
+	for a in _helis:
+		out.append(_heli_dict(a))
+	return out
+
+
+func can_request_heli(cell: Vector2i) -> Dictionary:
+	var out := {"ok": false, "reason": "", "cost": HELI_CP, "eta": -1.0}
+	var a := _pad_at(cell)
+	if a.x >= 0:
+		var c := _arty_centre(a)
+		var e := _air_entry(c.x, c.y)
+		out.eta = Vector2(c.x - e.x, c.y - e.z).length() / HELI_SPEED + HELI_ALT / HELI_CLIMB
+	if _game_over:
+		out.reason = "ERR_GAME_OVER"
+	elif not _done.has("attack_helicopters"):
+		out.reason = "ERR_NOT_RESEARCHED"
+		out.requires = "attack_helicopters"
+	elif a.x < 0:
+		out.reason = "ERR_NOT_HELIPAD"
+	elif _helis.has(a):
+		out.reason = "ERR_PAD_TAKEN"
+	elif _cpts < float(HELI_CP):
+		out.reason = "ERR_NO_CP"
+	out.ok = out.reason == ""
+	return out
+
+
+func request_heli(cell: Vector2i) -> Dictionary:
+	var c := can_request_heli(cell)
+	if not c.ok:
+		return c
+	_cpts -= float(HELI_CP)
+	var a := _pad_at(cell)
+	var p := _arty_centre(a)
+	var e := _air_entry(p.x, p.y)
+	var node := _heli_node()
+	_intel_root.add_child(node)
+	_helis[a] = {"state": "inbound", "order": "", "x": e.x, "y": e.z, "alt": HELI_ALT,
+		"yaw": atan2(-(p.x - e.x), -(p.y - e.z)), "tx": 0.0, "ty": 0.0, "orbit": 0.0, "station": 0.0, "rearm": 0.0,
+		"rounds": HELI_ROUNDS, "rockets": HELI_ROCKETS, "kills": 0, "gun_cd": 0.0, "rocket_cd": 0.0, "node": node,
+		"lost_pad": false}
+	return c
+
+
+func can_heli_order(cell: Vector2i, order: String, x: float, y: float) -> Dictionary:
+	var out := {"ok": false, "reason": "", "eta": -1.0}
+	var a := _pad_at(cell)
+	var h: Dictionary = _helis.get(a, {})
+	var attack := order == "attack"
+	if not h.is_empty() and order in ["attack", "guard"]:
+		var t := Vector2(x, y) if attack else get_base_center()
+		var d := t.distance_to(Vector2(float(h.x), float(h.y)))
+		out.eta = d / HELI_SPEED + (0.0 if str(h.state) in HELI_FLYING else HELI_ALT / HELI_CLIMB) if is_finite(d) else -1.0
+	var on_map := is_finite(x) and is_finite(y) and x >= 0.0 and y >= 0.0 and x <= MAP.x * CELL and y <= MAP.y * CELL
+	if _game_over:
+		out.reason = "ERR_GAME_OVER"
+	elif not order in ["attack", "guard", "return"]:
+		out.reason = "ERR_UNKNOWN_ORDER"
+	elif a.x < 0:
+		out.reason = "ERR_NOT_HELIPAD"
+	elif h.is_empty():
+		out.reason = "ERR_NO_HELI"
+	elif str(h.state) in ["inbound", "rearming"]:
+		out.reason = "ERR_HELI_BUSY"
+	elif attack and not on_map:
+		out.reason = "ERR_OFF_MAP"
+	elif order != "return" and not (str(h.state) in HELI_FLYING) and _fuel <= 0.0:
+		out.reason = "ERR_NO_FUEL"
+	out.ok = out.reason == ""
+	return out
+
+
+func heli_order(cell: Vector2i, order: String, x: float, y: float) -> Dictionary:
+	var c := can_heli_order(cell, order, x, y)
+	if not c.ok:
+		return c
+	var h: Dictionary = _helis[_pad_at(cell)]
+	if order == "return":
+		if str(h.state) in HELI_FLYING:
+			h.state = "returning"
+		return c
+	if str(h.state) == "parked":
+		h.kills = 0
+	h.order = order
+	var t := Vector2(x, y) if order == "attack" else get_base_center()
+	h.tx = t.x
+	h.ty = t.y
+	h.station = HELI_STATION_S
+	h.state = "outbound"
+	return c
+
+
+func _heli_node() -> Node3D:
+	var n := Node3D.new()
+	var body := _box_node(Vector3(1.6, 1.6, 8.0), Color("#3d4a2c"))
+	n.add_child(body)
+	var wing := _box_node(Vector3(4.0, 0.3, 1.0), Color("#3d4a2c"))
+	wing.position = Vector3(0, -0.3, 0.5)
+	n.add_child(wing)
+	var rotor := _box_node(Vector3(11.0, 0.1, 0.4), Color("#1d2320"))
+	rotor.name = "Rotor"
+	rotor.position = Vector3(0, 1.1, 0)
+	n.add_child(rotor)
+	return n
+
+
+## Moves `h` towards (x, y) at the helicopter speed; true when there.
+func _heli_fly(h: Dictionary, x: float, y: float, dt: float) -> bool:
+	var d := Vector2(x - float(h.x), y - float(h.y))
+	var step := HELI_SPEED * dt
+	if d.length() > 0.01:
+		h.yaw = atan2(-d.x, -d.y)
+	if d.length() <= step:
+		h.x = x
+		h.y = y
+		return true
+	var m := d.normalized() * step
+	h.x = float(h.x) + m.x
+	h.y = float(h.y) + m.y
+	return false
+
+
+func _heli_fire(h: Dictionary, dt: float) -> void:
+	h.gun_cd = maxf(0.0, float(h.gun_cd) - dt)
+	h.rocket_cd = maxf(0.0, float(h.rocket_cd) - dt)
+	var best := HELI_GUN_RANGE
+	var bi := -1
+	for i in _zombies.size():
+		var dz := Vector2(_zombies[i].x - float(h.x), _zombies[i].z - float(h.y)).length()
+		if dz < best:
+			best = dz
+			bi = i
+	if bi < 0:
+		return
+	var tp: Vector3 = _zombies[bi]
+	if int(h.rockets) > 0 and float(h.rocket_cd) <= 0.0:
+		var near: Array = []
+		for i in _zombies.size():
+			if Vector2(_zombies[i].x - tp.x, _zombies[i].z - tp.z).length() <= 8.0:
+				near.append(i)
+		if near.size() >= 7:
+			h.rockets = int(h.rockets) - 1
+			h.rocket_cd = 4.0
+			var kills := 0
+			for i in range(_zombies.size() - 1, -1, -1):
+				if Vector2(_zombies[i].x - tp.x, _zombies[i].z - tp.z).length() <= 3.0 + (4.0 if _rng.randf() < 0.5 else 0.0):
+					_zombies.remove_at(i)
+					kills += 1
+			_killed += kills
+			h.kills = int(h.kills) + kills
+			heli_rocket.emit(tp.x, tp.z, kills)
+			return
+	while int(h.rounds) > 0 and float(h.gun_cd) <= 0.0 and bi < _zombies.size():
+		h.rounds = int(h.rounds) - 1
+		h.gun_cd = float(h.gun_cd) + HELI_GUN_S
+		if _rng.randf() < 0.75:
+			_zombies.remove_at(bi)
+			_killed += 1
+			h.kills = int(h.kills) + 1
+			break
+
+
+func _tick_helis(dt: float) -> void:
+	for a in _helis.keys():
+		var h: Dictionary = _helis[a]
+		var pad_ok := _structures.has(a) and str(_structures[a].kind) == "helipad"
+		var st := str(h.state)
+		if not pad_ok and st in ["parked", "rearming"]:
+			(h.node as Node).queue_free()  # pad destroyed: the helicopter on it is lost
+			_helis.erase(a)
+			continue
+		if st in HELI_FLYING:
+			_fuel = maxf(0.0, _fuel - HELI_FUEL_PER_S * dt)
+		var home := _arty_centre(a)
+		match st:
+			"inbound", "returning":
+				h.alt = minf(HELI_ALT, maxf(2.0, Vector2(home.x - float(h.x), home.y - float(h.y)).length() * 0.5))
+				if _heli_fly(h, home.x, home.y, dt):
+					if not pad_ok:
+						(h.node as Node).queue_free()  # came back to no pad: lost
+						_helis.erase(a)
+						continue
+					h.alt = 0.0
+					if st == "inbound":
+						h.state = "parked"
+						heli_arrived.emit(a)
+					else:
+						var used := HELI_ROUNDS - int(h.rounds) + 5 * (HELI_ROCKETS - int(h.rockets))
+						var order := str(h.order)
+						h.order = ""
+						if used > 0:
+							_ammo = maxi(0, _ammo - used)
+							h.state = "rearming"
+							h.rearm = HELI_REARM_S
+						else:
+							h.state = "parked"
+						heli_order_done.emit(a, order, int(h.kills))
+			"outbound":
+				h.alt = minf(HELI_ALT, float(h.alt) + HELI_CLIMB * dt)
+				var r := HELI_ORBIT_R if str(h.order) == "attack" else HELI_GUARD_R
+				var t := Vector2(float(h.tx), float(h.ty))
+				var to := t - Vector2(float(h.x), float(h.y))
+				if to.length() <= r + 1.0:
+					h.state = "on_station"
+					h.orbit = atan2(-to.y, -to.x)
+				else:
+					var aim := t - to.normalized() * r
+					_heli_fly(h, aim.x, aim.y, dt)
+				_heli_fire(h, dt)
+			"on_station":
+				var r := HELI_ORBIT_R if str(h.order) == "attack" else HELI_GUARD_R
+				h.alt = minf(HELI_ALT, float(h.alt) + HELI_CLIMB * dt)
+				h.orbit = float(h.orbit) + HELI_ORBIT_MS / r * dt
+				var nx := float(h.tx) + cos(float(h.orbit)) * r
+				var ny := float(h.ty) + sin(float(h.orbit)) * r
+				h.yaw = atan2(-(nx - float(h.x)), -(ny - float(h.y)))
+				h.x = nx
+				h.y = ny
+				if str(h.order) == "attack":
+					h.station = maxf(0.0, float(h.station) - dt)
+				_heli_fire(h, dt)
+				if (str(h.order) == "attack" and float(h.station) <= 0.0) or int(h.rounds) <= 0:
+					h.state = "returning"
+			"rearming":
+				h.rearm = maxf(0.0, float(h.rearm) - dt)
+				if float(h.rearm) <= 0.0:
+					h.rounds = HELI_ROUNDS
+					h.rockets = HELI_ROCKETS
+					h.state = "parked"
+		var n: Node3D = h.node
+		var gy := cell_to_world(world_to_cell(Vector3(float(h.x), 0.0, float(h.y)))).y if world_to_cell(Vector3(float(h.x), 0.0, float(h.y))).x >= 0 else 0.0
+		n.position = Vector3(float(h.x), gy + float(h.alt) + 0.8 + (0.25 if st in ["parked", "rearming"] else 0.0), float(h.y))
+		n.rotation.y = float(h.yaw)
+		var rotor := n.get_node_or_null("Rotor") as Node3D
+		if rotor and str(h.state) in HELI_FLYING:
+			rotor.rotation.y += 20.0 * dt
+
+
+func debug_heli(cell: Vector2i, state: String, rounds := HELI_ROUNDS, rockets := HELI_ROCKETS) -> void:
+	var a := _pad_at(cell)
+	if a.x < 0:
+		return
+	if not _helis.has(a):
+		_done["attack_helicopters"] = true
+		_cpts += float(HELI_CP)
+		request_heli(a)
+	var h: Dictionary = _helis[a]
+	var p := _arty_centre(a)
+	h.state = state
+	h.rounds = rounds
+	h.rockets = rockets
+	if state in ["parked", "rearming"]:
+		h.x = p.x
+		h.y = p.y
+		h.alt = 0.0
+		h.rearm = HELI_REARM_S * 0.4 if state == "rearming" else 0.0

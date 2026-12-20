@@ -248,6 +248,12 @@ public:
 	Dictionary fire_mission(const String &kind, double x, double y, int rounds);
 	Dictionary can_fire_mission(const String &kind, double x, double y, int rounds) const;
 	int cease_fire(const String &kind);
+	// Air wing: helipads and attack helicopters (`cell` = any cell of the pad).
+	Dictionary can_request_heli(const Vector2i &cell) const;
+	Dictionary request_heli(const Vector2i &cell);
+	Dictionary can_heli_order(const Vector2i &cell, const String &order, double x, double y) const;
+	Dictionary heli_order(const Vector2i &cell, const String &order, double x, double y);
+	static Dictionary heli_dict(const dp::Structure &s);
 	PackedByteArray get_visibility() const; // vis_w x vis_h bytes, 1 = lit (4 m cells)
 	Vector2i get_visibility_size() const;
 	// Step 3f vehicles and roads
@@ -453,6 +459,12 @@ private:
 		float sent_strength = -1.0f;
 	};
 	HeliVis supply_vis_, troop_vis_, scout_vis_; // scout: air support flight (no rotor wash: it stays at cruise height)
+	// Air wing: one attack helicopter visual per slot, bound to a helipad structure index (-1 free).
+	HeliVis attack_vis_[dp::HELIPAD_MAX];
+	int attack_vis_pad_[dp::HELIPAD_MAX] = { -1, -1, -1, -1 };
+	void build_attack_helis();
+	void update_attack_helis(float real_dt);
+	void make_helipad_visual(StructVisual &v, Node3D *root, const dp::Structure &s);
 	MeshInstance3D *heli_crate_ = nullptr;
 	Ref<ArrayMesh> heli_body_mesh_, heli_lights_mesh_, heli_blades_mesh_, heli_tail_mesh_, heli_cabin_mesh_, heli_slider_mesh_;
 	Ref<Shader> rotor_shader_;
@@ -460,7 +472,7 @@ private:
 	Ref<StandardMaterial3D> m_heli_lights_, m_heli_cabin_, m_rope_;
 	void make_heli(HeliVis &h, const char *name);
 	// Shared per-frame pose, rotors, lights and rotor wash; returns false while hidden.
-	bool update_heli(HeliVis &h, const dp::SupplyFlight &f, int wash_slot, float real_dt, float beacon_phase);
+	bool update_heli(HeliVis &h, const dp::SupplyFlight &f, int wash_slot, float real_dt, float beacon_phase, bool shut_down = false);
 	std::vector<StructVisual> visuals_;
 	std::vector<Tracer> tracers_;
 	std::vector<float> walk_prev_, walk_rate_; // per horde slot: last phase, smoothed phase rate

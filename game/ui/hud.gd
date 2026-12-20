@@ -21,6 +21,7 @@ const ContactsList := preload("res://ui/contacts_list.gd")
 const VehicleSelection := preload("res://ui/vehicle_selection.gd")
 const VehicleSection := preload("res://ui/vehicle_section.gd")
 const ArtillerySelection := preload("res://ui/artillery_selection.gd")
+const HeliSelection := preload("res://ui/heli_selection.gd")
 const Catalog := preload("res://scripts/build_catalog.gd")
 
 ## Power draw of consumer kinds, for the tile caption (contract values).
@@ -113,6 +114,7 @@ var _blast_kills := 0
 # Step 3f: vehicles.
 var _veh_sel: VBoxContainer       # vehicle_selection.gd (garage / hangar bays) in the selection panel
 var _arty_sel: VBoxContainer      # artillery_selection.gd (mortar pit / howitzer) in the selection panel
+var _heli_sel: VBoxContainer      # heli_selection.gd (helipad + attack helicopter) in the selection panel
 var _veh_seen := {}               # vehicle id -> {name, kind, pos, fuel_ok} from the last poll
 
 
@@ -151,7 +153,7 @@ func setup(p_world: Node, p_build: Node, p_rig: Node3D) -> void:
 			"sensor_alert", "mine_blast", "drone_report", "roaming_horde_spawned", "aerostat_arrived",
 			"vehicle_arrived", "vehicle_lost", "vehicle_order_done",
 			"air_support_inbound", "decoy_dropped", "bomb_dropped", "clearing_done", "trench_dug",
-			"fire_mission_done"]:
+			"fire_mission_done", "heli_arrived", "heli_order_done"]:
 		if world.has_signal(sig):
 			world.connect(sig, Callable(self, "_on_" + sig))
 	build.tool_changed.connect(_on_tool_changed)
@@ -177,6 +179,9 @@ func setup(p_world: Node, p_build: Node, p_rig: Node3D) -> void:
 	_arty_sel.world = world
 	_arty_sel.build = build
 	_arty_sel.hud = self
+	_heli_sel.world = world
+	_heli_sel.build = build
+	_heli_sel.hud = self
 	_on_category_changed(build.category)
 	_poll.start()
 	_on_poll()
@@ -941,6 +946,11 @@ func _build_selection_panel() -> void:
 	_arty_sel = ArtillerySelection.new()
 	_arty_sel.visible = false
 	v.add_child(_arty_sel)
+
+	# Air wing: helipad and its attack helicopter (state, ammo, orders).
+	_heli_sel = HeliSelection.new()
+	_heli_sel.visible = false
+	v.add_child(_heli_sel)
 
 	# Vehicle buildings (step 3f): garage / heavy hangar bays.
 	_veh_sel = VehicleSelection.new()
@@ -1962,6 +1972,7 @@ func _noise_icon(kind: String) -> String:
 		"clearing": return "clear_forest"
 		"trenching": return "trench"
 		"artillery": return "howitzer"
+		"attack_heli": return "attack_heli"
 	return "noise"
 
 
@@ -2204,6 +2215,10 @@ func _on_action_result(r: Dictionary) -> void:
 					"cost": Settings.fmt_int(int(r.get("cost", 0)))}), T.OK)
 		elif key in ["TOAST_DRONE_SENT", "TOAST_AEROSTAT_MOVING", "TOAST_AEROSTAT_LATER", "TOAST_AIR_ORDERED"]:
 			show_toast(tr(key).format({"s": Settings.fmt_int(maxi(1, roundi(float(r.get("eta", 0.0)))))}), T.OK)
+		elif key in ["TOAST_HELI_REQUESTED", "TOAST_HELI_ATTACK"]:
+			show_toast(tr(key).format({"s": Settings.fmt_int(maxi(1, roundi(float(r.get("eta", 0.0)))))}), T.OK)
+		elif key in ["TOAST_HELI_GUARD", "TOAST_HELI_RETURN"]:
+			show_toast(tr(key), T.OK)
 		elif key == "TOAST_ARTY_ORDERED":
 			var ak := str(r.get("kind", "mortar"))
 			show_toast(tr(key).format({"name": tr(Catalog.ARTILLERY.get(ak, Catalog.ARTILLERY.mortar).name),
@@ -2299,6 +2314,7 @@ func _refresh_selection() -> void:
 	_refresh_turret_selection(kind, info)
 	_intel_sel.refresh(kind, cell, info, state, _sel.status)
 	_arty_sel.refresh(kind, info, state, _sel.status)
+	_heli_sel.refresh(kind, cell, info, _sel.status)
 	_veh_sel.refresh(kind, cell, info)
 	if unmanned and kind == "mg_nest" and not bool(info.get("automatic", false)):
 		_sel.status.text = tr("SEL_NO_GUNNER")
@@ -3354,6 +3370,37 @@ func _arty_tip(info: Dictionary) -> void:
 		_tip_labels.count.text += "  ·  " + tr("TIP_ARTY_SHORT_AMMO")
 
 
+# Air wing: attack helicopter arrived / sortie done -----------------------------------------
+
+## Re-reads the selection now (after a button in a selection section changed something).
+func refresh_selection_now() -> void:
+	_on_poll()
+
+
+func _show_pad(cell: Vector2i) -> void:
+	close_command_panel()
+	if world.has_method("get_cell_info") and str(world.call("get_cell_info", cell).get("structure", "")) == "helipad":
+		build.select(cell)
+	_focus_cell(cell)
+
+
+func _on_heli_arrived(cell: Vector2i) -> void:
+	_alerts.push("info", "attack_heli", ["ALERT_HELI_ARRIVED_TITLE"], ["ALERT_HELI_ARRIVED_BODY"], [],
+			[["ALERT_ORDERS"], func() -> void: _show_pad(cell)], 10.0)
+	if _command.visible:
+		_command.refresh(world.call("get_state"))
+
+
+func _on_heli_order_done(cell: Vector2i, order: String, kills: int) -> void:
+	var title: Array = ["ALERT_HELI_DONE_TITLE", {"n": kills}] if kills > 0 else ["ALERT_HELI_DONE_TITLE_NONE"]
+	var side: Array = [["ALERT_KILLED"], ["{n}", {"n": kills}]] if kills > 0 else []
+	var body: Array = ["ALERT_HELI_DONE_BODY_GUARD" if order == "guard" else "ALERT_HELI_DONE_BODY_ATTACK"]
+	_alerts.push("intel", "attack_heli", title, body, side,
+			[["ALERT_SHOW"], func() -> void: _show_pad(cell)], 10.0)
+	if _command.visible:
+		_command.refresh(world.call("get_state"))
+
+
 func _on_aerostat_arrived() -> void:
 	_alerts.push("info", "aerostat", ["ALERT_AEROSTAT_TITLE"], ["ALERT_AEROSTAT_BODY"], [],
 			[["ALERT_MOVE"], func() -> void:
@@ -3586,6 +3633,13 @@ func _point_tip(tool: String, info: Dictionary) -> void:
 	var valid: bool = info.get("valid", false)
 	if Catalog.ARTY_TOOLS.has(tool):  # artillery: guns that would fire, rounds, ammo and time to impact
 		_arty_tip(info)
+	elif tool == "heli_attack":  # air wing: time to the area, orbit and gun reach, what it carries
+		_tip_labels.count.text = tr("TIP_HELI").format({"s": Settings.fmt_int(maxi(1, roundi(float(info.get("eta", 0.0))))),
+				"r": roundi(Catalog.HELI_ORBIT_M), "g": roundi(Catalog.HELI_GUN_RANGE_M)})
+		_tip_labels.tier_row.visible = true
+		_tip_labels.tier_sw.color = T.ACCENT
+		_tip_labels.tier.text = tr("TIP_HELI_AMMO").format({"r": Settings.fmt_int(int(info.get("rounds", 0))),
+				"k": int(info.get("rockets", 0))})
 	elif Catalog.AIR_TOOLS.has(tool):  # air support: flight time from the map edge and the CP price
 		_tip_labels.count.text = tr("TIP_AIR").format({"s": Settings.fmt_int(maxi(1, roundi(float(info.get("eta", 0.0))))),
 				"cost": Settings.fmt_int(int(info.get("cost", 0)))})

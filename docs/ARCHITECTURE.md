@@ -2618,3 +2618,78 @@ illumination / incendiary / airburst rounds, mobile guns, MLRS, trees broken by 
   "Cease fire" buttons.
 - HUD alerts: mission ordered (toast), mission done with kills ("Show" jumps to the target).
 - Research icons: `mortar_pit` and `howitzer`. i18n EN + NL.
+
+## Air wing: helipads and attack helicopters
+
+Playtest 2026-12-20 (Reinder): more troops and air units, starting with the helipad. Design source:
+the air units doc (`docs/units/air.md`, "Hornet" attack helicopter), kept small. This slice: a
+buildable helipad that holds one attack helicopter requisitioned from High Command, with two orders
+(attack an area, guard the base) and automatic return + rearm. Not yet: transport / heavy-lift
+helicopters, hangars, pilots with names, crashes, incendiary rockets. Core: `src/core/game_heli.cpp`;
+numbers in `game.h` (`HELIPAD_*`, `AHELI_*`).
+
+### Helipad (Defence tab, slot 8)
+
+- Kind `helipad` (`Kind::Helipad`, appended before `Count`): 3×3, 150 materials, 300 HP, no crew, no power.
+  Max `HELIPAD_MAX` 4 (`ERR_LIMIT_REACHED`). Blocks movement like other buildings. Research
+  `attack_helicopters`.
+- A helipad holds at most one attack helicopter. Destroying the pad loses its helicopter, also one in
+  the air (keep pads inside the walls).
+
+### Research
+
+| node | branch | RP | hours | prereq | unlocks |
+|---|---|---|---|---|---|
+| `attack_helicopters` | intel | 60 | 4 | `heli_payload` | `helipad,attack_heli` |
+
+### Attack helicopter
+
+- Requisition per pad: `AHELI_CP` 150 CP. Flies in from the nearest map edge (`air_entry`) at
+  `AHELI_SPEED` 40 m/s, lands on the pad (state `inbound` -> `parked`).
+- States: `none`, `inbound`, `parked`, `rearming`, `outbound`, `on_station`, `returning`.
+- Orders: `attack` (x, y): flies there and circles it (radius `AHELI_ORBIT_R` 45 m, `AHELI_ORBIT_MS`
+  18 m/s, altitude `AHELI_ALT` 30 m) for `AHELI_STATION_S` 120 s; `guard`: circles the base centre
+  (`cp_center`, radius 70 m) until recalled; `return`: flies home. Any order also works while in the
+  air (re-tasks it). It returns by itself when the station time is over or the gun is empty.
+- Weapons (only the dead are hurt, like artillery): 30 mm chain gun at the nearest walker within
+  `AHELI_GUN_RANGE` 70 m of the helicopter's ground point, one round every 0.2 s, hit chance 0.75, a hit
+  is a small blast (kill 1.5 m, hurt 3 m, 60 dmg); `AHELI_ROUNDS` 300 per sortie. Rockets: `AHELI_ROCKETS`
+  8 per sortie, one every 4 s at a walker that has at least 6 others within 8 m, in gun range; lands 1 s
+  later, kill 3 m, hurt 7 m, 90 dmg. Kills count towards the rating.
+- Rearm on the pad: `AHELI_REARM_S` 30 s; takes rounds used + 5 per rocket used from the ammo stock
+  (partly when the stock is short). Fuel: `AHELI_FUEL_PER_S` 0.5 L per second in the air from the fuel
+  stock; it cannot take off with no fuel (`ERR_NO_FUEL`).
+- Noise: `NOISE_HELICOPTER` (40) per attack helicopter in the air, source `"attack_heli"`. It lights
+  the fog of war `AHELI_VISION` 80 m around itself while flying (the dead show, so artillery can fire).
+
+### API (DPWorld)
+
+- `can_request_heli(cell) -> {ok, reason, cost, eta}` / `request_heli(cell)` (same dict). Reasons in
+  order: `ERR_GAME_OVER`, `ERR_NOT_RESEARCHED` (+ `requires`), `ERR_NOT_HELIPAD`, `ERR_PAD_TAKEN`,
+  `ERR_NO_CP`. `cell` = any cell of the pad.
+- `can_heli_order(cell, order, x, y) -> {ok, reason, eta}` / `heli_order(cell, order, x, y)` (same
+  dict). Orders `attack` / `guard` / `return` (x, y ignored except for `attack`). Reasons: `ERR_GAME_OVER`,
+  `ERR_UNKNOWN_ORDER`, `ERR_NOT_HELIPAD`, `ERR_NO_HELI`, `ERR_HELI_BUSY` (inbound or rearming),
+  `ERR_OFF_MAP` (attack), `ERR_NO_FUEL` (taking off).
+- `get_state()["attack_helis"]`: `[{cell (pad origin), state, order, x, y, alt, yaw, rounds, rockets,
+  rearm, station_left, tx, ty, kills}]`, one per pad that has a helicopter. Also `helipads_built`
+  (built helipad structures; `helipads` stays the 3c bunker roof pad), `helipad_cells: Array[Vector2i]`
+  (origin of every built pad, empty or not) and `helipad_max`.
+- `get_cell_info` on a pad: `heli` = the same dict or `{}` when empty.
+- Signals: `heli_arrived(cell)`, `heli_order_done(cell, order, kills)` (back on the pad after an
+  attack/guard sortie), `heli_rocket(x, y, kills)` (FX + alert-free).
+
+### Render (C++)
+
+- Pad: concrete slab with a painted white circle + H, corner lights (lit at night), windsock.
+- Helicopter: the shared heli body with stub wings, two rocket pods and a chin gun; pose and rotor through
+  `update_heli`. Gun: tracers (`ShotEvent::Heli`) from the chin; rocket: smoke trail + explosion.
+
+### UI (DesignPiet)
+
+- Build bar Defence slot 8 (`helipad`).
+- Selection panel of a pad: helicopter state, rounds / rockets bars, station time, buttons
+  "Request attack helicopter (150 CP)", "Attack area" (click tool: target ring 45 m + 70 m gun reach,
+  dashed line from the pad), "Guard base", "Return".
+- Command panel section "Air wing": one row per pad with the same three orders.
+- HUD alerts: helicopter arrived, sortie done with kills. i18n EN + NL.

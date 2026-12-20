@@ -802,6 +802,7 @@ void DPWorld::build_static_world() {
 	build_soldiers(); // step 3d models (end of file)
 	build_troop_heli();
 	build_air_support(); // air support (end of file)
+	build_attack_helis(); // air wing (end of file)
 	build_detect(); // step 3e models (end of file)
 	build_vehicles(); // step 3f models (end of file)
 	build_clearing(); // forest clearing (end of file)
@@ -2084,6 +2085,9 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 		case dp::Kind::Howitzer:
 			make_artillery_visual(v, root, s);
 			break;
+		case dp::Kind::Helipad: // air wing (end of file)
+			make_helipad_visual(v, root, s);
+			break;
 		case dp::Kind::MotionSensor: // step 3e models (end of file)
 			make_sensor_visual(v, root, s);
 			break;
@@ -2187,6 +2191,7 @@ void DPWorld::sync_visuals(float real_dt) {
 	update_supply_heli(real_dt);
 	update_troop_heli(real_dt);
 	update_air_support(real_dt); // air support: scout helicopter, decoy beacons
+	update_attack_helis(real_dt); // air wing: attack helicopters
 	update_detect_visuals(real_dt); // step 3e
 	update_clearing_visuals(); // forest clearing: stakes on marked cells, stumps on felled ones
 	update_trench_visuals(); // trenches: string outlines on marked cells, pits on dug ones
@@ -2341,6 +2346,11 @@ void DPWorld::update_structures(float real_dt) {
 				}
 				break;
 			}
+			case dp::Kind::Helipad:
+				if (v.glow && v.glow->is_visible() != night) {
+					v.glow->set_visible(night);
+				}
+				break;
 			case dp::Kind::ResearchTent: {
 				if (v.glow->is_visible() != night) {
 					v.glow->set_visible(night);
@@ -7386,7 +7396,7 @@ void build_heli_body(MeshBuilder &mb, MeshBuilder &lights, MeshBuilder &cabin) {
 		{ 8.0f, 0.15f, 2.36f, 2.66f, 0.5f },
 		{ 8.45f, 0.1f, 2.42f, 2.62f, 0.5f },
 	};
-	loft(mb, boom, 4, [&](int seg, int e) -> Color { return e == 0 ? BELLY : D; }, false, true);
+	loft(mb, boom, 4, [&](int, int e) -> Color { return e == 0 ? BELLY : D; }, false, true);
 	{
 		const Vector3 f[8] = { Vector3(-0.07f, 2.5f, 7.3f), Vector3(0.07f, 2.5f, 7.3f), Vector3(0.07f, 2.5f, 8.35f), Vector3(-0.07f, 2.5f, 8.35f),
 			Vector3(-0.05f, 4.05f, 8.1f), Vector3(0.05f, 4.05f, 8.1f), Vector3(0.05f, 4.05f, 8.65f), Vector3(-0.05f, 4.05f, 8.65f) };
@@ -7613,7 +7623,7 @@ void DPWorld::make_heli(HeliVis &h, const char *name) {
 	h.root->set_visible(false);
 }
 
-bool DPWorld::update_heli(HeliVis &h, const dp::SupplyFlight &f, int wash_slot, float real_dt, float beacon_phase) {
+bool DPWorld::update_heli(HeliVis &h, const dp::SupplyFlight &f, int wash_slot, float real_dt, float beacon_phase, bool shut_down) {
 	const bool show = f.phase > 0;
 	if (h.root->is_visible() != show) {
 		h.root->set_visible(show);
@@ -7650,7 +7660,9 @@ bool DPWorld::update_heli(HeliVis &h, const dp::SupplyFlight &f, int wash_slot, 
 	h.root->set_transform(Transform3D(bas, pos));
 	// Rotor speed: full in flight and in a hover, ground idle while unloading, back up before lift-off.
 	const bool idle = f.phase == 2 && !f.crate && f.t > 2.5f && f.t < dp::SUPPLY_LEG_S - 4.0f;
-	h.rpm += ((idle ? 0.3f : 1.0f) - h.rpm) * std::min(1.0f, sim * 0.9f);
+	// Attack helicopters parked on their pad shut down: the rotor winds down to a stop (no wash).
+	const float want = shut_down ? 0.0f : (idle ? 0.3f : 1.0f);
+	h.rpm += (want - h.rpm) * std::min(1.0f, sim * (shut_down ? 0.35f : 0.9f));
 	const float omega = 26.0f * h.rpm; // rad/s at the rotor
 	h.spin = std::fmod(h.spin + sim * omega, 2.0f * dp::PI);
 	h.tail_spin = std::fmod(h.tail_spin + sim * omega * 4.6f, 2.0f * dp::PI);
@@ -8268,6 +8280,103 @@ void DPWorld::update_artillery_visual(StructVisual &v, const dp::Structure &s, f
 	if (v.flash_mesh->is_visible() != flash) {
 		v.flash_mesh->set_visible(flash);
 		v.flash_light->set_visible(flash);
+	}
+}
+
+// ---------------------------------------------------------------- air wing (helipads, attack helicopters)
+
+void DPWorld::make_helipad_visual(StructVisual &v, Node3D *root, const dp::Structure &s) {
+	// A 5.6 m concrete slab with a painted circle and H, four corner lights (lit at night), a windsock.
+	(void)s;
+	MeshBuilder mb;
+	abox(mb, Vector3(-2.8f, 0.0f, -2.8f), Vector3(2.8f, 0.14f, 2.8f), K_PAD);
+	ring(mb, Vector3(0, 0.145f, 0), 2.0f, 2.25f, 32, K_MARK);
+	abox(mb, Vector3(-0.85f, 0.14f, -1.0f), Vector3(-0.55f, 0.15f, 1.0f), K_MARK); // H
+	abox(mb, Vector3(0.55f, 0.14f, -1.0f), Vector3(0.85f, 0.15f, 1.0f), K_MARK);
+	abox(mb, Vector3(-0.55f, 0.14f, -0.15f), Vector3(0.55f, 0.15f, 0.15f), K_MARK);
+	for (int c = 0; c < 4; ++c) {
+		const float x = (c & 1) ? 2.6f : -2.6f, z = (c & 2) ? 2.6f : -2.6f;
+		abox(mb, Vector3(x - 0.08f, 0.14f, z - 0.08f), Vector3(x + 0.08f, 0.3f, z + 0.08f), K_STEEL);
+	}
+	tube(mb, Vector3(2.75f, 0.14f, -2.75f), Vector3(2.75f, 2.6f, -2.75f), 0.04f, K_STEEL); // windsock mast
+	add_built(root, mb, m_model_);
+	Node3D *glow = memnew(Node3D);
+	root->add_child(glow);
+	for (int c = 0; c < 4; ++c) {
+		const float x = (c & 1) ? 2.6f : -2.6f, z = (c & 2) ? 2.6f : -2.6f;
+		add_mesh(glow, box(Vector3(0.14f, 0.08f, 0.14f), m_red_light_), Vector3(x, 0.34f, z))->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+	}
+	glow->set_visible(false);
+	v.glow = glow;
+	add_mesh(root, cylinder(0.12f, 0.2f, 0.9f, make_mat(hex(0xE0782E), 0.8f), 8), Vector3(2.75f, 2.4f, -2.3f), Vector3(dp::PI * 0.5f, 0, 0)); // windsock
+}
+
+void DPWorld::build_attack_helis() {
+	for (int i = 0; i < dp::HELIPAD_MAX; ++i) {
+		make_heli(attack_vis_[i], "AttackHelicopter");
+		// Stub wings with a rocket pod each and a chin gun.
+		for (int sd = 0; sd < 2; ++sd) {
+			const float x = sd ? 1.0f : -1.0f;
+			add_mesh(attack_vis_[i].root, box(Vector3(1.3f, 0.08f, 0.55f), m_olive_), Vector3(x, 1.25f, 0.2f));
+			add_mesh(attack_vis_[i].root, cylinder(0.2f, 0.2f, 1.2f, m_dark_metal_, 8), Vector3(x * 1.45f, 1.05f, 0.1f), Vector3(dp::PI * 0.5f, 0, 0));
+		}
+		add_mesh(attack_vis_[i].root, cylinder(0.05f, 0.05f, 1.1f, m_dark_metal_, 6), Vector3(0, 0.45f, -2.9f), Vector3(dp::PI * 0.5f, 0, 0));
+		attack_vis_pad_[i] = -1;
+	}
+}
+
+void DPWorld::update_attack_helis(float real_dt) {
+	bool used[dp::HELIPAD_MAX] = {};
+	// Keep each helicopter on the slot it had; free slots whose pad is gone.
+	for (int i = 0; i < dp::HELIPAD_MAX; ++i) {
+		const int p = attack_vis_pad_[i];
+		if (p < 0 || static_cast<size_t>(p) >= game_.structures.size() || game_.structures[static_cast<size_t>(p)].kind != dp::Kind::Helipad ||
+				!game_.structures[static_cast<size_t>(p)].heli.present()) {
+			attack_vis_pad_[i] = -1;
+		}
+	}
+	for (const int pi : game_.heli_pads()) { // cached pad indices: no walk over every structure per frame
+		const size_t si = static_cast<size_t>(pi);
+		const dp::Structure &s = game_.structures[si];
+		if (s.kind != dp::Kind::Helipad || !s.heli.present()) {
+			continue;
+		}
+		int slot = -1;
+		for (int i = 0; i < dp::HELIPAD_MAX && slot < 0; ++i) {
+			slot = attack_vis_pad_[i] == static_cast<int>(si) ? i : -1;
+		}
+		for (int i = 0; i < dp::HELIPAD_MAX && slot < 0; ++i) {
+			if (attack_vis_pad_[i] < 0) {
+				slot = i;
+				attack_vis_pad_[i] = static_cast<int>(si);
+				attack_vis_[i].has_prev = false;
+			}
+		}
+		if (slot < 0) {
+			continue;
+		}
+		used[slot] = true;
+		const dp::AttackHeli &h = s.heli;
+		dp::SupplyFlight f;
+		const dp::Vec2 c = s.center();
+		f.landing = c;
+		f.x = h.x;
+		f.y = h.y;
+		f.yaw = h.yaw;
+		// Height is drawn above the pad's ground: lift it by the local ground difference in flight.
+		f.alt = h.alt + (h.flying() ? ground(h.x, h.y) - ground(c.x, c.y) : 0.0f) + 0.14f;
+		f.phase = h.flying() ? 1 : 2;
+		f.crate = false;
+		f.t = h.flying() ? 0.0f : 5.0f; // on the pad: ground idle
+		// Parked or rearming: engines off. Inbound/outbound/returning/on station: rotor up.
+		const bool off = h.mode == dp::HeliMode::Parked || h.mode == dp::HeliMode::Rearming;
+		update_heli(attack_vis_[slot], f, -1, real_dt, 0.15f * static_cast<float>(slot), off);
+	}
+	for (int i = 0; i < dp::HELIPAD_MAX; ++i) {
+		if (!used[i]) {
+			dp::SupplyFlight none;
+			update_heli(attack_vis_[i], none, -1, real_dt, 0.0f);
+		}
 	}
 }
 

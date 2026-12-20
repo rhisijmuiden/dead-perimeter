@@ -397,6 +397,22 @@ constexpr float MORTAR_KILL_R = 4.0f, MORTAR_HURT_R = 9.0f, MORTAR_HURT_DMG = 90
 constexpr float HOWITZER_KILL_R = 8.0f, HOWITZER_HURT_R = 18.0f, HOWITZER_HURT_DMG = 120.0f;
 constexpr int ARTY_MAX_ROUNDS = 12; // per gun per mission
 constexpr float ARTY_SPOT_MARGIN_M = 10.0f; // a target this far outside a contact ring still counts as spotted
+// ---------------------------------------------------------------- air wing (helipads, attack helicopters)
+// docs/ARCHITECTURE.md "Air wing: helipads and attack helicopters".
+constexpr int HELIPAD_COST = 150, HELIPAD_MAX = 4;
+constexpr float HELIPAD_HP = 300.0f;
+constexpr int AHELI_CP = 150;
+constexpr float AHELI_SPEED = 40.0f, AHELI_ALT = 30.0f, AHELI_CLIMB = 8.0f; // m/s, m, m/s
+constexpr float AHELI_ORBIT_R = 45.0f, AHELI_ORBIT_MS = 18.0f, AHELI_GUARD_R = 70.0f;
+constexpr float AHELI_STATION_S = 120.0f;
+constexpr float AHELI_GUN_RANGE = 70.0f, AHELI_GUN_S = 0.2f, AHELI_GUN_HIT = 0.75f;
+constexpr float AHELI_GUN_KILL_R = 1.5f, AHELI_GUN_HURT_R = 3.0f, AHELI_GUN_DMG = 60.0f;
+constexpr int AHELI_ROUNDS = 300, AHELI_ROCKETS = 8, AHELI_ROCKET_AMMO = 5;
+constexpr float AHELI_ROCKET_S = 4.0f, AHELI_ROCKET_FLIGHT_S = 1.0f, AHELI_ROCKET_GROUP_R = 8.0f;
+constexpr int AHELI_ROCKET_GROUP = 6; // others within AHELI_ROCKET_GROUP_R of the aim walker
+constexpr float AHELI_ROCKET_KILL_R = 3.0f, AHELI_ROCKET_HURT_R = 7.0f, AHELI_ROCKET_DMG = 90.0f;
+constexpr float AHELI_REARM_S = 30.0f, AHELI_FUEL_PER_S = 0.5f, AHELI_VISION = 80.0f;
+
 // Noise: each round adds to a 0..1 value that decays to 0 in ARTY_NOISE_S; source = NOISE_ARTILLERY x value.
 constexpr float NOISE_ARTILLERY = 30.0f, ARTY_NOISE_MORTAR = 0.15f, ARTY_NOISE_HOWITZER = 0.35f, ARTY_NOISE_S = 20.0f;
 
@@ -545,6 +561,7 @@ enum class Research : uint8_t {
 	HeliPayload, // air support: decoy drop + bomb run (intel, after drones)
 	MortarPit, // artillery: mortar pit (defence, after mg_drill)
 	Howitzer, // artillery: howitzer emplacement (defence, after mortar_pit)
+	AttackHelicopters, // air wing: helipad + attack helicopter (intel, after heli_payload)
 	Count
 };
 constexpr int RESEARCH_COUNT = static_cast<int>(Research::Count);
@@ -1005,6 +1022,40 @@ struct Shell {
 	float t = 0.0f, flight = 1.0f;
 	float apex = 0.0f; // arc height, metres
 };
+// Air wing: the attack helicopter that belongs to a helipad (Structure::heli).
+enum class HeliMode : uint8_t { None, Inbound, Parked, Rearming, Outbound, OnStation, Returning };
+enum class HeliOrder : uint8_t { None, Attack, Guard };
+const char *heli_mode_name(HeliMode m); // "none" / "inbound" / ... / "returning"
+const char *heli_order_name(HeliOrder o); // "" / "attack" / "guard"
+struct HeliRocket {
+	int pad = -1; // structure index of the helipad
+	float x = 0.0f, y = 0.0f, t = 0.0f;
+};
+struct AttackHeli {
+	HeliMode mode = HeliMode::None;
+	HeliOrder order = HeliOrder::None;
+	float x = 0.0f, y = 0.0f, alt = 0.0f, yaw = 0.0f; // alt above the ground under it
+	float tx = 0.0f, ty = 0.0f; // order centre
+	float orbit = 0.0f; // angle on the orbit
+	float station = 0.0f; // seconds left on station (attack)
+	float rearm = 0.0f; // seconds of rearming left
+	int rounds = AHELI_ROUNDS, rockets = AHELI_ROCKETS;
+	float gun_cd = 0.0f, rocket_cd = 0.0f;
+	int target = -1; // walker slot the gun is on
+	float gun_yaw = 0.0f;
+	int kills = 0; // this sortie
+	Vec2 from; // inbound: map-edge entry
+	bool present() const { return mode != HeliMode::None; }
+	bool flying() const { return mode == HeliMode::Inbound || mode == HeliMode::Outbound || mode == HeliMode::OnStation || mode == HeliMode::Returning; }
+};
+struct HeliCheck {
+	bool ok = false;
+	std::string reason;
+	std::string requires_node;
+	int cost = 0;
+	float eta = -1.0f;
+};
+
 struct ArtyCheck {
 	bool ok = false;
 	std::string reason;
@@ -1075,6 +1126,8 @@ struct Structure {
 	bool veh_opened = false;
 	// Artillery: gun state (mortar pit / howitzer).
 	ArtyState arty;
+	// Air wing: the helipad's attack helicopter.
+	AttackHeli heli;
 
 	bool alive() const { return kind != Kind::None; }
 	CellPos cell() const { return CellPos{ x, y }; }
@@ -1133,7 +1186,10 @@ struct GameEvent {
 		TrenchDug, // trench queue empty: a = cells dug since it last ran empty
 		ArtilleryFired, // kind = gun kind, f = x, g = y (gun centre), a = structure index
 		ArtilleryImpact, // kind = gun kind, a = kills, f = x, g = y
-		FireMissionDone // kind = gun kind, a = kills, f = x, g = y (the target)
+		FireMissionDone, // kind = gun kind, a = kills, f = x, g = y (the target)
+		HeliArrived, // cell = helipad origin
+		HeliOrderDone, // cell = helipad origin, key = order, a = kills
+		HeliRocket // f = x, g = y, a = kills (impact)
 	};
 	Type type = DayStarted;
 	int a = 0, b = 0;
@@ -1354,6 +1410,19 @@ public:
 	ArtyCheck fire_mission(const std::string &kind, float x, float y, int rounds);
 	int cease_fire(const std::string &kind); // "" = all kinds; guns stopped
 	const std::vector<Shell> &shells() const { return shells_; }
+	// Air wing (game_heli.cpp): `cell` = any cell of the helipad.
+	HeliCheck can_request_heli(CellPos cell) const;
+	HeliCheck request_heli(CellPos cell);
+	HeliCheck can_heli_order(CellPos cell, const std::string &order, float x, float y) const;
+	HeliCheck heli_order(CellPos cell, const std::string &order, float x, float y);
+	int helipads_built() const; // built helipads (helipads() is the bunker roof pad)
+	// Structure indices of every built helipad, in index order (cached on structures_version).
+	const std::vector<int> &heli_pads() const;
+	// The chin gun's pick (public for the tests): nearest live walker within AHELI_GUN_RANGE, -1 none.
+	int heli_gun_target(float x, float y) const;
+	int horde_alive_in_box(float x, float y, float radius) const; // live walkers in the horde.query box
+	const std::vector<HeliRocket> &heli_rockets() const { return heli_rockets_; }
+	float heli_noise() const;
 	bool target_spotted(float x, float y) const; // seen, or inside a contact ring (+ margin)
 	float arty_noise() const { return NOISE_ARTILLERY * arty_noise_; }
 	static float arty_min_m(Kind k) { return k == Kind::Howitzer ? HOWITZER_MIN_M : MORTAR_MIN_M; }
@@ -1792,6 +1861,10 @@ private:
 	void update_air(float dt);
 	// Artillery (game_artillery.cpp).
 	void reset_artillery();
+	void reset_helis();
+	void update_helis(float dt);
+	void heli_fire(int pad, AttackHeli &h, float dt);
+	int helipad_index(CellPos cell) const; // structure index of the helipad covering the cell, -1 none
 	void update_artillery(float dt);
 	void shell_impact(const Shell &sh);
 	const std::vector<int> &arty_guns(); // structure indices of every gun (cached on structures_version)
@@ -2190,6 +2263,10 @@ private:
 	std::vector<MissionTally> missions_;
 	std::vector<int> arty_idx_; // arty_guns(): structure indices of the guns
 	uint32_t arty_idx_ver_ = ~0u; // structures_version arty_idx_ was built for (~0u = stale)
+	std::vector<HeliRocket> heli_rockets_;
+	mutable std::vector<int> heli_idx_; // heli_pads(): structure indices of the helipads
+	mutable uint32_t heli_idx_ver_ = ~0u; // structures_version heli_idx_ was built for (~0u = stale)
+	Rng heli_rng_; // own stream: helicopter hit rolls
 	Rng arty_rng_; // own stream: scatter rolls do not shift the others
 	std::vector<Lure> lures_;
 	int next_lure_id_ = 1;

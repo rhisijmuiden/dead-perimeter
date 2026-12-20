@@ -64,6 +64,7 @@ func _run() -> void:
 	_detection(w)
 	_air_support(w)
 	_artillery(w)
+	_helipad(w)
 	_clearing(w)
 	_trenches(w)
 	_vehicles(w)
@@ -369,10 +370,12 @@ func _research(w: Node3D) -> void:
 	_check(st["job_priority"] == PackedStringArray(["defence", "water", "food", "research", "repair"]), "default priority %s" % st["job_priority"])
 	var tree: Array = w.get_research_tree()
 	# 30 nodes after step 3f + heli_payload (air support, appended to the intel branch), + mortar_pit and
-	# howitzer (artillery, appended to the defence branch).
-	_check(tree.size() == 32 and tree[0]["id"] == "wall_t2" and tree[1]["requires"] == PackedStringArray(["wall_t2"]), "research tree %s" % [tree.slice(0, 2)])
+	# howitzer (artillery, appended to the defence branch), + attack_helicopters (air wing, intel).
+	_check(tree.size() == 33 and tree[0]["id"] == "wall_t2" and tree[1]["requires"] == PackedStringArray(["wall_t2"]), "research tree %s" % [tree.slice(0, 2)])
 	_check(tree[30]["id"] == "mortar_pit" and tree[30]["branch"] == "defence" and tree[30]["requires"] == PackedStringArray(["mg_drill"])
 			and tree[31]["id"] == "howitzer" and tree[31]["requires"] == PackedStringArray(["mortar_pit"]), "artillery nodes %s" % [tree.slice(30)])
+	_check(tree[32]["id"] == "attack_helicopters" and tree[32]["branch"] == "intel" and tree[32]["requires"] == PackedStringArray(["heli_payload"])
+			and "helipad" in tree[32]["unlocks"], "air wing node %s" % [tree.slice(32)])
 	_check(w.get_wall_tiers().size() == 7, "wall tiers")
 	var t2: Dictionary = w.preview_wall_line(cp + Vector2i(-6, 8), cp + Vector2i(6, 8), 2)
 	_check(not t2["valid"] and t2["reason"] == "ERR_NOT_RESEARCHED", "tier 2 locked %s" % t2)
@@ -634,7 +637,7 @@ func _detection(w: Node3D) -> void:
 		w.debug_complete_research(id)
 	var tree: Array = w.get_research_tree()
 	# 6 step 3e nodes + heli_payload (air support).
-	_check(tree.filter(func(n): return n["branch"] == "intel").size() == 7, "intel branch has 7 nodes")
+	_check(tree.filter(func(n): return n["branch"] == "intel").size() == 8, "intel branch has 8 nodes")
 	# Sensor, drone station, radar tower, a generator and poles.
 	var gen := _find_free(w, "generator", 0, cp, 4)
 	_check(gen.x >= 0 and w.place("generator", gen, 0), "generator placed")
@@ -818,6 +821,83 @@ func _artillery(w: Node3D) -> void:
 	w.set_fog_of_war(true)
 	w.debug_set_supply_line(true)
 	print("artillery: %d fired, %d impacts, %d kills, done %s, ammo %d -> %d" % [ae["fired"], ae["impact"], ae["kills"], ae.get("done"), ammo0, st["ammo"]])
+
+
+# ---------------------------------------------------------------- part 5d: air wing (helipad + attack helicopter)
+
+const HELI_KEYS := ["cell", "state", "order", "x", "y", "alt", "yaw", "rounds", "rockets", "rearm", "station_left",
+	"tx", "ty", "kills"]
+
+
+func _helipad(w: Node3D) -> void:
+	var he := {"arrived": 0, "rockets": 0}
+	w.connect("heli_arrived", func(_cell): he["arrived"] += 1)
+	w.connect("heli_order_done", func(cell, order, kills): he["done"] = [cell, order, kills])
+	w.connect("heli_rocket", func(_x, _y, _kills): he["rockets"] += 1)
+	w.new_game(7171)
+	var st: Dictionary = w.get_state()
+	_check(st.has("attack_helis") and st["attack_helis"].is_empty() and st.get("helipad_max", 0) == 4
+			and st.get("helipads_built", -1) == 0, "air wing state keys")
+	var cp: Vector2i = w.get_command_post_cell()
+	var chk: Dictionary = w.can_request_heli(cp)
+	_check(chk["reason"] == "ERR_NOT_RESEARCHED" and chk.get("requires", "") == "attack_helicopters", "attack heli locked %s" % chk)
+	_check(w.can_place("helipad", cp + Vector2i(8, 0), 0)["reason"] == "ERR_NOT_RESEARCHED", "helipad locked")
+	w.debug_add_materials(5000)
+	w.debug_complete_research("attack_helicopters")
+	_check(w.can_request_heli(cp)["reason"] == "ERR_NOT_HELIPAD", "post is no helipad")
+	var at := _find_free(w, "helipad", 0, cp, 6)
+	_check(at.x >= 0 and w.place("helipad", at, 0), "helipad placed at %s" % at)
+	var pad := at + Vector2i(1, 1)  # any cell of the pad
+	_check(w.get_state().get("helipads_built", 0) == 1, "helipads_built 1")
+	_check(w.get_cell_info(pad).get("heli", null) is Dictionary and w.get_cell_info(pad)["heli"].is_empty(), "empty pad: heli {}")
+	_check(w.can_heli_order(pad, "guard", 0.0, 0.0)["reason"] == "ERR_NO_HELI", "no heli yet")
+	_check(w.can_heli_order(pad, "dance", 0.0, 0.0)["reason"] == "ERR_UNKNOWN_ORDER", "unknown heli order")
+	w.debug_add_cp(200.0)
+	var r: Dictionary = w.request_heli(pad)
+	_check(r["ok"] and r["cost"] == 150 and r["eta"] > 0.0, "request_heli %s" % r)
+	_check(w.can_request_heli(pad)["reason"] == "ERR_PAD_TAKEN", "pad taken")
+	_check(w.can_heli_order(pad, "guard", 0.0, 0.0)["reason"] == "ERR_HELI_BUSY", "busy while inbound")
+	for i in 240:
+		w.debug_advance(0.5)
+		if he["arrived"] > 0:
+			break
+	var h: Dictionary = w.get_cell_info(pad)["heli"]
+	_check(he["arrived"] == 1 and h.get("state", "") == "parked", "heli parked %s" % h)
+	for k in HELI_KEYS:
+		_check(h.has(k), "heli dict has %s" % k)
+	_check(w.get_state()["attack_helis"].size() == 1, "attack_helis lists the heli")
+	_check(w.can_heli_order(pad, "attack", -5.0, -5.0)["reason"] == "ERR_OFF_MAP", "attack off the map")
+	# Walkers in a ring around the base; attack a point on that ring.
+	w.debug_spawn_zombies(60, 95.0, 115.0)
+	var bc: Vector2 = w.get_base_center()
+	var tx := bc.x + 100.0
+	var ty := bc.y
+	chk = w.can_heli_order(pad, "attack", tx, ty)
+	_check(chk["ok"] and chk["eta"] > 0.0, "attack possible %s" % chk)
+	r = w.heli_order(pad, "attack", tx, ty)
+	_check(r["ok"], "heli_order attack %s" % r)
+	var loud := false
+	var kills := 0
+	for i in 400:
+		w.debug_advance(0.5)
+		st = w.get_state()
+		for src in st["noise_sources"]:
+			loud = loud or str(src.get("kind", "")) == "attack_heli"
+		var hs: Array = st["attack_helis"]
+		if not hs.is_empty():
+			kills = maxi(kills, int(hs[0].get("kills", 0)))
+		if he.has("done") or kills > 0:
+			break
+	_check(he.has("done") or kills > 0, "heli sortie killed or finished (kills %d, done %s)" % [kills, he.get("done")])
+	_check(loud, "attack_heli noise source while flying")
+	# Re-task in the air, then recall.
+	h = w.get_cell_info(pad)["heli"]
+	if h.get("state", "") in ["outbound", "on_station"]:
+		_check(w.heli_order(pad, "guard", 0.0, 0.0)["ok"], "re-task to guard in the air")
+		_check(w.heli_order(pad, "return", 0.0, 0.0)["ok"], "return")
+		w.debug_advance(1.0)
+		_check(w.get_cell_info(pad)["heli"]["state"] == "returning", "returning %s" % w.get_cell_info(pad)["heli"])
+	print("air wing: arrived %d, kills %d, rockets %d, done %s" % [he["arrived"], kills, he["rockets"], he.get("done")])
 
 
 # ---------------------------------------------------------------- forest clearing

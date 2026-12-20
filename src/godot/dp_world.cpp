@@ -106,6 +106,10 @@ void DPWorld::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("fire_mission", "kind", "x", "y", "rounds"), &DPWorld::fire_mission);
 	ClassDB::bind_method(D_METHOD("can_fire_mission", "kind", "x", "y", "rounds"), &DPWorld::can_fire_mission);
 	ClassDB::bind_method(D_METHOD("cease_fire", "kind"), &DPWorld::cease_fire);
+	ClassDB::bind_method(D_METHOD("can_request_heli", "cell"), &DPWorld::can_request_heli);
+	ClassDB::bind_method(D_METHOD("request_heli", "cell"), &DPWorld::request_heli);
+	ClassDB::bind_method(D_METHOD("can_heli_order", "cell", "order", "x", "y"), &DPWorld::can_heli_order);
+	ClassDB::bind_method(D_METHOD("heli_order", "cell", "order", "x", "y"), &DPWorld::heli_order);
 	ClassDB::bind_method(D_METHOD("can_place_mines", "from", "to"), &DPWorld::can_place_mines);
 	ClassDB::bind_method(D_METHOD("place_mines", "from", "to"), &DPWorld::place_mines);
 	ClassDB::bind_method(D_METHOD("can_rearm_mines", "from", "to"), &DPWorld::can_rearm_mines);
@@ -201,6 +205,9 @@ void DPWorld::_bind_methods() {
 	ADD_SIGNAL(MethodInfo("clearing_done", PropertyInfo(Variant::INT, "cells"), PropertyInfo(Variant::INT, "materials")));
 	// Trenches: the dig queue ran empty after digging `cells` cells.
 	ADD_SIGNAL(MethodInfo("trench_dug", PropertyInfo(Variant::INT, "cells")));
+	ADD_SIGNAL(MethodInfo("heli_arrived", PropertyInfo(Variant::VECTOR2I, "cell")));
+	ADD_SIGNAL(MethodInfo("heli_order_done", PropertyInfo(Variant::VECTOR2I, "cell"), PropertyInfo(Variant::STRING, "order"), PropertyInfo(Variant::INT, "kills")));
+	ADD_SIGNAL(MethodInfo("heli_rocket", PropertyInfo(Variant::FLOAT, "x"), PropertyInfo(Variant::FLOAT, "y"), PropertyInfo(Variant::INT, "kills")));
 	ADD_SIGNAL(MethodInfo("artillery_fired", PropertyInfo(Variant::STRING, "kind"), PropertyInfo(Variant::FLOAT, "x"), PropertyInfo(Variant::FLOAT, "y")));
 	ADD_SIGNAL(MethodInfo("artillery_impact", PropertyInfo(Variant::STRING, "kind"), PropertyInfo(Variant::INT, "kills"), PropertyInfo(Variant::FLOAT, "x"), PropertyInfo(Variant::FLOAT, "y")));
 	ADD_SIGNAL(MethodInfo("fire_mission_done", PropertyInfo(Variant::STRING, "kind"), PropertyInfo(Variant::INT, "kills"), PropertyInfo(Variant::FLOAT, "x"), PropertyInfo(Variant::FLOAT, "y")));
@@ -371,6 +378,11 @@ void DPWorld::drain_events() {
 			t.squad = s.turret;
 			t.shot_yaw = s.yaw;
 			t.hit = s.hit;
+		} else if (s.source == dp::ShotEvent::Heli) {
+			// Air wing: the chin gun, from the helicopter's height (core gives it in oz).
+			t.origin = Vector3(s.ox, ground(s.ox, s.oy) + s.oz, s.oy);
+			t.streak = 5.0f;
+			t.snapped = true;
 		} else if (s.source == dp::ShotEvent::Vehicle) {
 			// Step 3f: from the turret (core: the hull centre), a little ahead along the barrel.
 			const dp::Vehicle *v = game_.vehicle(s.turret);
@@ -513,6 +525,15 @@ void DPWorld::drain_events() {
 				emit_signal("bomb_dropped", e.a, static_cast<double>(e.f), static_cast<double>(e.g));
 				break;
 			case dp::GameEvent::BombBlast: // FX only (fx_event)
+				break;
+			case dp::GameEvent::HeliArrived:
+				emit_signal("heli_arrived", to_v2i(e.cell));
+				break;
+			case dp::GameEvent::HeliOrderDone:
+				emit_signal("heli_order_done", to_v2i(e.cell), String(e.key.c_str()), e.a);
+				break;
+			case dp::GameEvent::HeliRocket:
+				emit_signal("heli_rocket", static_cast<double>(e.f), static_cast<double>(e.g), e.a);
 				break;
 			case dp::GameEvent::ArtilleryFired:
 				emit_signal("artillery_fired", String(dp::arty_kind_id(e.kind)), static_cast<double>(e.f), static_cast<double>(e.g));
@@ -702,6 +723,8 @@ Dictionary DPWorld::get_cell_info(const Vector2i &cell) const {
 				d["mode"] = String(dp::turret_mode_name(s->mode));
 				d["alerted"] = s->auto_state == 1;
 			}
+		} else if (s->kind == dp::Kind::Helipad) {
+			d["heli"] = s->heli.present() ? heli_dict(*s) : Dictionary();
 		} else if (dp::is_artillery(s->kind)) {
 			d["aim_yaw"] = static_cast<double>(s->arty.yaw);
 			d["rounds_left"] = s->arty.rounds_left;
@@ -1482,6 +1505,27 @@ Dictionary DPWorld::get_state() const {
 		art["shells"] = shells;
 		d["artillery"] = art;
 	}
+	// Air wing: one entry per helipad with a helicopter.
+	{
+		Array helis;
+		Array pad_cells;
+		int built = 0;
+		for (const int si : game_.heli_pads()) { // cached pad indices, not a walk over every structure
+			const dp::Structure &s = game_.structures[static_cast<size_t>(si)];
+			if (s.kind != dp::Kind::Helipad) {
+				continue;
+			}
+			++built;
+			pad_cells.push_back(Vector2i(s.x, s.y));
+			if (s.heli.present()) {
+				helis.push_back(heli_dict(s));
+			}
+		}
+		d["attack_helis"] = helis;
+		d["helipad_cells"] = pad_cells;
+		d["helipads_built"] = started_ ? built : 0;
+		d["helipad_max"] = dp::HELIPAD_MAX;
+	}
 	// Step 3f vehicles and roads
 	d["vehicles"] = game_.vehicle_count();
 	d["vehicles_out"] = started_ ? game_.vehicles_out() : 0;
@@ -1740,6 +1784,18 @@ Dictionary DPWorld::can_air_support(const String &kind, double x, double y) cons
 }
 
 namespace {
+Dictionary heli_check_dict(const dp::HeliCheck &c) {
+	Dictionary d;
+	d["ok"] = c.ok;
+	d["reason"] = String(c.reason.c_str());
+	d["cost"] = c.cost;
+	d["eta"] = static_cast<double>(c.eta);
+	if (!c.requires_node.empty()) {
+		d["requires"] = String(c.requires_node.c_str());
+	}
+	return d;
+}
+
 Dictionary arty_dict(const dp::ArtyCheck &c) {
 	Dictionary d;
 	d["ok"] = c.ok;
@@ -1777,6 +1833,68 @@ Dictionary DPWorld::can_fire_mission(const String &kind, double x, double y, int
 }
 
 int DPWorld::cease_fire(const String &kind) { return started_ ? game_.cease_fire(short_id(kind)) : 0; }
+
+Dictionary DPWorld::heli_dict(const dp::Structure &s) {
+	const dp::AttackHeli &h = s.heli;
+	Dictionary d;
+	d["cell"] = to_v2i(s.cell());
+	d["state"] = String(dp::heli_mode_name(h.mode));
+	d["order"] = String(dp::heli_order_name(h.order));
+	d["x"] = static_cast<double>(h.x);
+	d["y"] = static_cast<double>(h.y);
+	d["alt"] = static_cast<double>(h.alt);
+	d["yaw"] = static_cast<double>(h.yaw);
+	d["rounds"] = h.rounds;
+	d["rockets"] = h.rockets;
+	d["rounds_max"] = dp::AHELI_ROUNDS;
+	d["rockets_max"] = dp::AHELI_ROCKETS;
+	d["rearm"] = static_cast<double>(h.mode == dp::HeliMode::Rearming ? h.rearm : 0.0f);
+	d["station_left"] = static_cast<double>(h.order == dp::HeliOrder::Attack ? h.station : -1.0f);
+	d["tx"] = static_cast<double>(h.tx);
+	d["ty"] = static_cast<double>(h.ty);
+	d["kills"] = h.kills;
+	return d;
+}
+
+Dictionary DPWorld::can_request_heli(const Vector2i &cell) const {
+	dp::HeliCheck c;
+	if (started_) {
+		c = game_.can_request_heli(to_cell(cell));
+	} else {
+		c.reason = "ERR_GAME_OVER";
+	}
+	return heli_check_dict(c);
+}
+
+Dictionary DPWorld::request_heli(const Vector2i &cell) {
+	dp::HeliCheck c;
+	if (started_) {
+		c = game_.request_heli(to_cell(cell));
+	} else {
+		c.reason = "ERR_GAME_OVER";
+	}
+	return heli_check_dict(c);
+}
+
+Dictionary DPWorld::can_heli_order(const Vector2i &cell, const String &order, double x, double y) const {
+	dp::HeliCheck c;
+	if (started_) {
+		c = game_.can_heli_order(to_cell(cell), short_id(order), static_cast<float>(x), static_cast<float>(y));
+	} else {
+		c.reason = "ERR_GAME_OVER";
+	}
+	return heli_check_dict(c);
+}
+
+Dictionary DPWorld::heli_order(const Vector2i &cell, const String &order, double x, double y) {
+	dp::HeliCheck c;
+	if (started_) {
+		c = game_.heli_order(to_cell(cell), short_id(order), static_cast<float>(x), static_cast<float>(y));
+	} else {
+		c.reason = "ERR_GAME_OVER";
+	}
+	return heli_check_dict(c);
+}
 
 PackedByteArray DPWorld::get_visibility() const {
 	PackedByteArray out;

@@ -1237,3 +1237,68 @@ ERR_ARTY_REFUSED,The guns cannot fire there,De stukken kunnen daar niet op vuren
 JOB_GUN_CREW,Gun crew,Stukbemanning
 NOISE_SRC_ARTILLERY,Artillery,Artillerie
 BRANCH_ARTILLERY,Artillery,Artillerie
+STRUCT_HELIPAD,Helipad,Helipad
+HINT_HELIPAD,"Landing pad for one attack helicopter, 3×3, max 4. Request the helicopter (150 CP) from the pad or the Command panel (C).","Landingsplatform voor één gevechtshelikopter, 3×3, max. 4. Vraag de helikopter (150 CP) aan via het platform of het Commandopaneel (C)."
+RESEARCH_ATTACK_HELICOPTERS,Attack helicopters,Gevechtshelikopters
+RESEARCH_ATTACK_HELICOPTERS_DESC,"Helipads and an attack helicopter from High Command (150 CP a pad). It circles an area or the base with a 30 mm chain gun and 8 rockets, then flies home to rearm.",Helipads en een gevechtshelikopter van het opperbevel (150 CP per platform). Hij cirkelt boven een gebied of de basis met een 30mm-kanon en 8 raketten en vliegt daarna terug om te herbewapenen.
+TOOL_HELI_ATTACK,Attack area,Gebied aanvallen
+HINT_HELI_ATTACK,Click an area on the map: the attack helicopter circles it and fires at the dead in reach. Right-click or Esc cancels.,Klik op een gebied op de kaart: de gevechtshelikopter cirkelt erboven en vuurt op de doden binnen bereik. Rechtsklik of Esc annuleert.
+HELI_STATE_NONE,No helicopter,Geen helikopter
+HELI_STATE_INBOUND,Inbound,Aanvliegend
+HELI_STATE_PARKED,Ready,Gereed
+HELI_STATE_REARMING,Rearming,Herbewapenen
+HELI_STATE_OUTBOUND,Flying out,Vliegt uit
+HELI_STATE_ON_STATION,On station,Boven het doel
+HELI_STATE_GUARDING,Guarding the base,Bewaakt de basis
+HELI_STATE_RETURNING,Returning,Keert terug
+HELI_REQUEST,Request attack helicopter ({cp} CP),Gevechtshelikopter aanvragen ({cp} CP)
+HELI_REQUEST_TIP,High Command flies one in from the nearest map edge and lands it on this pad.,Het opperbevel vliegt er een in vanaf de dichtstbijzijnde kaartrand en zet hem op dit platform.
+HELI_REQUEST_TIP_ETA,High Command flies one in from the nearest map edge. On the pad in about {s} s.,Het opperbevel vliegt er een in vanaf de dichtstbijzijnde kaartrand. Over ongeveer {s} s op het platform.
+HELI_ORDER_ATTACK,Attack area,Gebied aanvallen
+HELI_ORDER_ATTACK_TIP,Pick an area on the map. The helicopter circles it ({r} m) for {s} s and fires at the dead within {g} m.,Kies een gebied op de kaart. De helikopter cirkelt erboven ({r} m) gedurende {s} s en vuurt op de doden binnen {g} m.
+HELI_ORDER_GUARD,Guard base,Basis bewaken
+HELI_ORDER_GUARD_TIP,"Circles the base ({r} m) and fires at the dead that come close, until you recall it or the gun is empty.","Cirkelt boven de basis ({r} m) en vuurt op de doden die naderen, tot je hem terugroept of het kanon leeg is."
+HELI_ORDER_RETURN,Return,Terugkeren
+HELI_ORDER_RETURN_TIP,Flies back to its pad and rearms.,Vliegt terug naar zijn platform en wordt herbewapend.
+SEL_HELI_STATE,Helicopter,Helikopter
+SEL_HELI_ROUNDS,30 mm rounds,30mm-patronen
+SEL_HELI_ROCKETS,Rockets,Raketten
+SEL_HELI_STATION,Station time,Tijd boven het doel
+SEL_HELI_STATION_LEFT,{s} s left,nog {s} s
+SEL_HELI_STATION_GUARD,Until recalled,Tot terugroepen
+SEL_HELI_REARM,Ready in,Gereed over
+SEL_HELI_REARM_LEFT,{s} s,{s} s
+SEL_HELI_INBOUND_LEFT,Lands in {s} s,Landt over {s} s
+SEL_HELI_KILLS,Kills,Gedood
+SEL_HELI_NOTE_NONE,No helicopter on this pad yet. High Command sends one for {cp} CP.,Nog geen helikopter op dit platform. Het opperbevel stuurt er een voor {cp} CP.
+SEL_HELI_NOTE_LOCKED,Research Attack helicopters to request a helicopter for this pad.,Onderzoek Gevechtshelikopters om een helikopter voor dit platform aan te vragen.
+SEL_HELI_HINT_AIM,Click an area on the map. Right-click or Esc cancels.,Klik op een gebied op de kaart. Rechtsklik of Esc annuleert.
+SEL_HELI_FACTS,"Hits only the dead. Flies home by itself when its station time is over or the gun is empty; rearming takes ammo, flying takes fuel.","Raakt alleen de doden. Vliegt vanzelf terug als de tijd boven het doel om is of het kanon leeg is; herbewapenen kost munitie, vliegen kost brandstof."
+CMD_HELI_PAD,Helipad {n},Helipad {n}
+CMD_HELI_AIRBORNE,{n} in the air,{n} in de lucht
+CMD_HELI_PADS,{n} / {max} pads,{n} / {max} platforms
+CMD_HELI_WHY_BUILD,"Build a helipad first (Build bar, Defence, 8).","Bouw eerst een helipad (bouwbalk, Verdediging, 8)."
+CMD_HELI_SHOW_TIP,Show this pad on the map.,Toon dit platform op de kaart.
+TOAST_HELI_REQUESTED,Attack helicopter requested: on the pad in {s} s.,Gevechtshelikopter aangevraagd: over {s} s op het platform.
+TOAST_HELI_ATTACK,Attack helicopter on its way: over the area in {s} s.,Gevechtshelikopter onderweg: over {s} s boven het gebied.
+TOAST_HELI_GUARD,Attack helicopter guards the base.,Gevechtshelikopter bewaakt de basis.
+TOAST_HELI_RETURN,Attack helicopter returns to its pad.,Gevechtshelikopter keert terug naar zijn platform.
+TIP_HELI,Over the area in {s} s · circles {r} m · gun {g} m,Over {s} s boven het gebied · cirkel {r} m · kanon {g} m
+TIP_HELI_AMMO,{r} rounds · {k} rockets,{r} patronen · {k} raketten
+ALERT_HELI_ARRIVED_TITLE,Attack helicopter on the pad,Gevechtshelikopter geland
+ALERT_HELI_ARRIVED_BODY,Armed and fuelled: attack an area or guard the base.,Bewapend en getankt: val een gebied aan of bewaak de basis.
+ALERT_HELI_DONE_TITLE,Attack helicopter: {n} killed,Gevechtshelikopter: {n} gedood
+ALERT_HELI_DONE_TITLE_NONE,Attack helicopter: nothing hit,Gevechtshelikopter: niets geraakt
+ALERT_HELI_DONE_BODY_ATTACK,Back on its pad after the attack. Rearming.,Terug op zijn platform na de aanval. Wordt herbewapend.
+ALERT_HELI_DONE_BODY_GUARD,Back on its pad after guarding the base. Rearming.,Terug op zijn platform na het bewaken van de basis. Wordt herbewapend.
+ERR_NOT_HELIPAD,Not a helipad.,Geen helipad.
+ERR_PAD_TAKEN,This pad already has a helicopter.,Dit platform heeft al een helikopter.
+ERR_NO_HELI,No helicopter on this pad.,Geen helikopter op dit platform.
+ERR_HELI_BUSY,The helicopter is landing or rearming.,De helikopter landt of wordt herbewapend.
+ERR_HELI_NO_FUEL,No fuel to take off.,Geen brandstof om op te stijgen.
+ERR_HELI_REFUSED,The helicopter cannot fly there.,De helikopter kan daar niet heen.
+NOISE_SRC_ATTACK_HELI,Attack helicopter,Gevechtshelikopter
+SEL_HELI_ETA,Arrival,Aankomst
+CMD_TAB_AIR,Air wing,Luchtmacht
+CMD_TAB_AIR_N,Air wing ({n}),Luchtmacht ({n})
+CMD_HELIPADS,Helipads,Helipads

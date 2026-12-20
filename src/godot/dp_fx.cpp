@@ -1723,6 +1723,12 @@ void DPWorld::fx_shot(const dp::ShotEvent &s) {
 	} else {
 		fx_.impact(Vector3(ex, ground(ex, ey) + 0.05f, ey), Vector3(0, 1, 0), DPFx::SURF_DIRT, delay);
 	}
+	// Air wing chin gun: 20 mm HE, small bursts where it lands, a light pop under the nose.
+	if (s.source == dp::ShotEvent::Heli) {
+		fx_.explosion(Vector3(ex, ground(ex, ey), ey), 0.3f);
+		fx_.muzzle_light(Vector3(s.ox, ground(s.ox, s.oy) + s.oz, s.oy) + fwd * 0.8f, 0.9f);
+		return;
+	}
 	// Step 3f vehicle guns: 120 mm HE bursts as a real explosion where the shell lands, 30 mm as
 	// a small one; .50 cal / coax only get the impacts above. A light pop at the muzzle.
 	if (s.source == dp::ShotEvent::Vehicle) {
@@ -1774,6 +1780,10 @@ void DPWorld::fx_event(const dp::GameEvent &e) {
 	if (e.type == dp::GameEvent::ArtilleryImpact) { // HE shell: mortar a mine-sized blast, howitzer a big one
 		const bool how = e.kind == dp::Kind::Howitzer;
 		fx_.explosion(Vector3(e.f, ground(e.f, e.g), e.g), (how ? 2.2f : 1.2f) + 0.03f * static_cast<float>(std::min(e.a, 10)));
+		return;
+	}
+	if (e.type == dp::GameEvent::HeliRocket) { // attack heli rocket: between a mortar and a howitzer shell
+		fx_.explosion(Vector3(e.f, ground(e.f, e.g), e.g), 1.1f + 0.03f * static_cast<float>(std::min(e.a, 10)));
 		return;
 	}
 	if (e.type == dp::GameEvent::ArtilleryFired) { // muzzle blast: light pop + dust ring round the gun

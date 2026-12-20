@@ -58,6 +58,13 @@ var arty_rounds := {"mortar": Catalog.ARTY_DEFAULT_ROUNDS, "howitzer": Catalog.A
 var _arty_cache := {}         # kind -> {"t": msec, "guns": Array} (arty_guns, refreshed twice a second)
 ## Artillery: where the last fire mission of each kind was called (Vector3), for the alert's "Show".
 var arty_last_target := {}
+## Air wing: the helipad (anchor cell) the "Attack area" click tool orders, and where its last attack
+## order went (pad -> Vector3), for the sortie alert's "Show".
+var heli_pad := Vector2i(-1, -1)
+var heli_last_target := {}
+## Helipads this session built (origin -> true). The contract lists only pads that have a helicopter
+## (get_state()["attack_helis"]); the command panel needs the empty ones too. See helipads().
+var known_pads := {}
 var _patrol_set := false      # the patrol tool has its first point
 var _patrol_a := Vector3.ZERO
 
@@ -376,6 +383,8 @@ func _on_primary_pressed() -> void:
 			_call_air()
 		"arty_mortar", "arty_howitzer":
 			_call_arty()
+		"heli_attack":
+			_call_heli()
 		"guard":
 			_order_guard()
 		"hq_bunker":
@@ -396,6 +405,8 @@ func _on_primary_pressed() -> void:
 			var r: Dictionary = world.call("can_place", tool, at, rotation_step)
 			if r.get("valid", false) and world.call("place", tool, at, rotation_step):
 				action_result.emit({"ok": true, "key": "TOAST_BUILT", "cost": int(r.get("cost", 0))})
+				if tool == "helipad":
+					known_pads[Vector2i(world.call("get_cell_info", at).get("origin", at))] = true
 			else:
 				action_result.emit({"ok": false, "key": str(r.get("reason", "ERR_NOT_BUILDABLE")),
 						"requires": str(r.get("requires", ""))})
@@ -812,6 +823,10 @@ func _draw_preview() -> void:
 			var atp := arty_preview(tool, _hover)
 			_draw_arty_target(atp)
 			info.merge(atp)
+		"heli_attack":
+			var hp := heli_preview(_hover)
+			_draw_heli_target(hp)
+			info.merge(hp)
 		"hq_bunker":
 			var at := hq_anchor_for(_hover)
 			var r: Dictionary = world.call("preview_hq", at)
@@ -923,6 +938,8 @@ func _draw_selection() -> void:
 		var dr := drone_for(info.get("origin", selected))
 		if not dr.is_empty():
 			_draw_drone(dr, footprint_centre(info))
+	elif kind == "helipad" and tool != "heli_attack":
+		_draw_heli_selection(info)
 	elif Catalog.is_artillery(kind) and not Catalog.ARTY_TOOLS.has(tool):
 		# Its reach, and the current fire mission's target (dashed line + impact ring).
 		var a: Dictionary = Catalog.ARTILLERY[Catalog.ARTY_KINDS[kind]]
@@ -2153,6 +2170,189 @@ func _call_arty() -> void:
 	else:
 		var why := str(res.get("reason", "")) if res is Dictionary else ""
 		action_result.emit({"ok": false, "key": Catalog.arty_reason(why) if why != "" else "ERR_ARTY_REFUSED"})
+
+
+# Air wing: attack helicopters ---------------------------------------------------------------
+
+## Starts (or stops) the "Attack area" click tool for the helicopter of the pad at `pad` (any pad cell).
+func start_heli_tool(pad: Vector2i) -> void:
+	var info: Dictionary = world.call("get_cell_info", pad)
+	var o: Vector2i = info.get("origin", pad)
+	if tool == "heli_attack" and o == heli_pad:
+		set_tool("")
+		return
+	heli_pad = o
+	if tool == "heli_attack":
+		tool_changed.emit(tool)  # another pad: same tool, new owner
+	else:
+		set_tool("heli_attack")
+
+
+## Every helipad origin the UI knows, sorted (stable numbering "Helipad 1..4"): the core's
+## state["helipad_cells"] if it sends one, the pads of state["attack_helis"], and the pads built
+## through this controller; each one checked with get_cell_info (demolished pads drop out).
+func helipads(s: Dictionary) -> Array:
+	var seen := {}
+	for c in s.get("helipad_cells", []):
+		seen[Vector2i(c)] = true
+	for h in s.get("attack_helis", []):
+		if h is Dictionary and h.has("cell"):
+			seen[Vector2i(h.cell)] = true
+	for c in known_pads:
+		seen[c] = true
+	var out: Array = []
+	for c in seen:
+		var info: Dictionary = world.call("get_cell_info", c)
+		if str(info.get("structure", "")) == "helipad":
+			var o := Vector2i(info.get("origin", c))
+			if not out.has(o):
+				out.append(o)
+		else:
+			known_pads.erase(c)
+	out.sort_custom(func(a: Vector2i, b: Vector2i) -> bool: return a.y < b.y or (a.y == b.y and a.x < b.x))
+	return out
+
+
+## The helicopter of the pad at `pad` (get_cell_info().heli: {} when the pad is empty).
+func heli_for(pad: Vector2i) -> Dictionary:
+	if pad.x < 0 or world == null:
+		return {}
+	var h: Variant = world.call("get_cell_info", pad).get("heli", {})
+	return h if h is Dictionary else {}
+
+
+## Gives order `order` ("guard" / "return"; "attack" needs a point) to the helicopter of `pad` and
+## reports the result like a click tool would.
+func order_heli(pad: Vector2i, order: String, x := -1.0, y := -1.0) -> bool:
+	if world == null or not world.has_method("heli_order"):
+		return false
+	var res: Variant = world.call("heli_order", pad, order, x, y)
+	var r: Dictionary = res if res is Dictionary else {"ok": bool(res)}
+	if bool(r.get("ok", false)):
+		var key: String = {"attack": "TOAST_HELI_ATTACK", "guard": "TOAST_HELI_GUARD", "return": "TOAST_HELI_RETURN"}.get(order, "")
+		action_result.emit({"ok": true, "key": key, "eta": float(r.get("eta", -1.0))})
+		if order == "attack":
+			heli_last_target[pad] = ground_point(x, y)
+		return true
+	action_result.emit({"ok": false, "key": Catalog.heli_reason(str(r.get("reason", ""))), "requires": str(r.get("requires", ""))})
+	return false
+
+
+## Requests the attack helicopter for the pad at `pad` (150 CP).
+func request_heli(pad: Vector2i) -> bool:
+	if world == null or not world.has_method("request_heli"):
+		return false
+	var res: Variant = world.call("request_heli", pad)
+	var r: Dictionary = res if res is Dictionary else {"ok": bool(res)}
+	if bool(r.get("ok", false)):
+		action_result.emit({"ok": true, "key": "TOAST_HELI_REQUESTED", "eta": float(r.get("eta", -1.0)),
+				"cost": int(r.get("cost", Catalog.HELI_CP))})
+		return true
+	action_result.emit({"ok": false, "key": Catalog.heli_reason(str(r.get("reason", ""))), "requires": str(r.get("requires", ""))})
+	return false
+
+
+## What "Attack area" on the point under `cell` would do, from DPWorld.can_heli_order(): ok / reason /
+## eta, plus what the preview draws (pad centre, where the helicopter is, the point).
+func heli_preview(cell: Vector2i) -> Dictionary:
+	var p := _hover_point()
+	var r: Dictionary = {}
+	if cell.x < 0:
+		r = {"ok": false, "reason": "ERR_OFF_MAP"}
+	elif world.has_method("can_heli_order"):
+		r = world.call("can_heli_order", heli_pad, "attack", p.x, p.z)
+	else:
+		r = {"ok": false, "reason": "ERR_HELI_REFUSED"}
+	var info: Dictionary = world.call("get_cell_info", heli_pad) if heli_pad.x >= 0 else {}
+	var pad := footprint_centre(info) if not info.is_empty() else p
+	var h := heli_for(heli_pad)
+	var from := pad
+	if not h.is_empty() and str(h.get("state", "")) in Catalog.HELI_AIR_STATES:
+		from = ground_point(float(h.get("x", pad.x)), float(h.get("y", pad.z)))
+	var eta := float(r.get("eta", -1.0))
+	if eta < 0.0:
+		eta = Vector2(p.x - from.x, p.z - from.z).length() / Catalog.HELI_SPEED_MS
+	return {"valid": bool(r.get("ok", false)), "reason": Catalog.heli_reason(str(r.get("reason", ""))) if not bool(r.get("ok", false)) else "",
+		"requires": str(r.get("requires", "")), "cost": 0, "count": 1, "eta": eta, "point": p, "pad": pad, "from": from,
+		"rounds": int(h.get("rounds", Catalog.HELI_ROUNDS)), "rockets": int(h.get("rockets", Catalog.HELI_ROCKETS))}
+
+
+## Dashed band ring: the orbit the helicopter flies (reads as "circles here", unlike the solid reach rings).
+func _dash_ring(centre: Vector3, radius: float, col: Color, width := 0.6, dashes := 24) -> void:
+	_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+	_mesh.surface_set_color(col)
+	var y := centre.y + 0.17
+	var c := Vector3(centre.x, y, centre.z)
+	var seg := 4
+	for k in dashes:
+		var a_from := TAU * k / float(dashes)
+		var a_to := a_from + TAU / float(dashes) * 0.6
+		for i in seg:
+			var a0 := lerpf(a_from, a_to, i / float(seg))
+			var a1 := lerpf(a_from, a_to, (i + 1) / float(seg))
+			var d0 := Vector3(cos(a0), 0, sin(a0))
+			var d1 := Vector3(cos(a1), 0, sin(a1))
+			var i0 := c + d0 * (radius - width * 0.5)
+			var o0 := c + d0 * (radius + width * 0.5)
+			var i1 := c + d1 * (radius - width * 0.5)
+			var o1 := c + d1 * (radius + width * 0.5)
+			for v in [i0, o0, o1, i0, o1, i1]:
+				_mesh.surface_add_vertex(v)
+	_mesh.surface_end()
+
+
+## The attack order under the cursor: dashed line from the pad (or the helicopter in the air), the
+## 45 m orbit (dashed) and the 70 m gun reach (faint disc + ring). Red when refused.
+func _draw_heli_target(hp: Dictionary) -> void:
+	var pad: Vector3 = hp.pad
+	_band_ring(pad, 4.2, Color(T.ACCENT, 0.9), 0.4, 32)
+	if _hover.x < 0:
+		return
+	var valid: bool = hp.valid
+	var p: Vector3 = hp.point
+	var from: Vector3 = hp.from
+	if from.distance_to(pad) > 1.0:
+		_route_dash(pad, from, Color(T.TEXT_MUTED, 0.6), 0.35, 2.0)
+		_ring(from, 1.8, Color(T.ACCENT, 1.0), 16)
+	_route_dash(from, p, _tint(valid, 0.9), 0.5, 3.0)
+	_disc(p, Catalog.HELI_GUN_RANGE_M, _tint(valid, 0.07))
+	_band_ring(p, Catalog.HELI_GUN_RANGE_M, _tint(valid, 0.5), 0.5, 128)
+	_dash_ring(p, Catalog.HELI_ORBIT_M, _tint(valid, 0.95), 0.7, 28)
+	_ring(p, 1.5, _tint(valid, 1.0), 16)
+
+
+## Selected helipad: where its helicopter is (ring + gun reach while flying) and what it is doing
+## (dashed line to the attack area or the base, the orbit it flies there).
+func _draw_heli_selection(info: Dictionary) -> void:
+	var pad := footprint_centre(info)
+	var h: Variant = info.get("heli", {})
+	if not (h is Dictionary) or (h as Dictionary).is_empty():
+		return
+	var st := str(h.get("state", ""))
+	if not (st in Catalog.HELI_AIR_STATES or st == "inbound"):
+		return
+	var at := ground_point(float(h.get("x", pad.x)), float(h.get("y", pad.z)))
+	_ring(at, 2.0, Color(T.ACCENT, 1.0), 16)
+	if st == "inbound" or st == "returning":
+		_route_dash(at, pad, Color(T.ACCENT, 0.8), 0.45, 2.4)
+		return
+	_disc(at, Catalog.HELI_GUN_RANGE_M, Color(T.ACCENT, 0.05))
+	_band_ring(at, Catalog.HELI_GUN_RANGE_M, Color(T.ACCENT, 0.35), 0.4, 96)
+	var guard := str(h.get("order", "")) == "guard"
+	var t := ground_point(float(h.get("tx", pad.x)), float(h.get("ty", pad.z)))
+	if st == "outbound":
+		_route_dash(at, t, Color(T.ACCENT, 0.8), 0.45, 2.4)
+	_dash_ring(t, Catalog.HELI_GUARD_M if guard else Catalog.HELI_ORBIT_M, Color(T.ACCENT, 0.9), 0.6, 32 if guard else 24)
+
+
+func _call_heli() -> void:
+	var hp := heli_preview(_hover)
+	if not bool(hp.valid):
+		action_result.emit({"ok": false, "key": str(hp.reason), "requires": str(hp.requires)})
+		return
+	var p: Vector3 = hp.point
+	if order_heli(heli_pad, "attack", p.x, p.z):
+		set_tool("")
 
 
 ## Selected drone station: the drone (ring + its 35 m view while flying) and a dashed line to

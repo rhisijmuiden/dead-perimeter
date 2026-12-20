@@ -47,6 +47,8 @@ const ResearchInfo NODES[RESEARCH_COUNT] = {
 	// Artillery: short-range mortar pit, then the long-range howitzer.
 	{ "mortar_pit", "defence", 30, 3.0f, R(Research::MgDrill), "mortar_pit" },
 	{ "howitzer", "defence", 70, 5.0f, R(Research::MortarPit), "howitzer" },
+	// Air wing: helipads and the attack helicopter.
+	{ "attack_helicopters", "intel", 60, 4.0f, R(Research::HeliPayload), "helipad,attack_heli" },
 };
 const ResearchInfo NO_NODE = { "", "", 0, 0.0f, -1, "" };
 
@@ -122,6 +124,8 @@ int research_for_kind(Kind k) {
 			return static_cast<int>(Research::MortarPit);
 		case Kind::Howitzer:
 			return static_cast<int>(Research::Howitzer);
+		case Kind::Helipad:
+			return static_cast<int>(Research::AttackHelicopters);
 		default:
 			return -1;
 	}
