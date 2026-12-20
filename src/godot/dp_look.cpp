@@ -34,6 +34,9 @@ uniform sampler2D splat : filter_linear, repeat_disable;
 // a = centre dash code of the cell. Texel i sits at world i * 0.5 m (the cell centre on a texel).
 uniform sampler2D road_tex : hint_default_black, filter_linear, repeat_disable;
 uniform float road_res = 1024.0;
+// Bounds of everything written into road_tex (min x, min z, max x, max z; metres): outside it the
+// read is skipped (the terrain pixels and every grass / clutter vertex away from roads).
+uniform vec4 road_box = vec4(1e9, 1e9, -1e9, -1e9);
 uniform float map_size = 512.0;
 uniform float water_level = -0.25;
 uniform float day = 1.0;
@@ -45,7 +48,12 @@ vec3 lin3(vec3 c) { return c * c * (c * 0.305306 + 0.682171) + c * 0.012523; }
 
 vec2 ground_warp(vec2 xz) { return (textureLod(noise_tex, xz / 14.0, 0.0).rg - 0.5) * 2.4; }
 
-vec4 player_road(vec2 xz) { return textureLod(road_tex, (xz * 2.0 + 0.5) / road_res, 0.0); }
+vec4 player_road(vec2 xz) {
+	if (any(lessThan(xz, road_box.xy)) || any(greaterThan(xz, road_box.zw))) {
+		return vec4(0.0);
+	}
+	return textureLod(road_tex, (xz * 2.0 + 0.5) / road_res, 0.0);
+}
 
 // x: bare dirt patch, y: worn ground (structures), z: road, w: shore.
 vec4 ground_masks(vec2 xz, float h) {
@@ -231,6 +239,7 @@ uniform vec4 wash0 = vec4(0.0);
 uniform vec4 wash1 = vec4(0.0);
 // Grass pressed flat by wheels and tracks (DPLook::trample; 1 texel per metre, grass only).
 uniform sampler2D trample_tex : hint_default_black, filter_linear, repeat_disable;
+uniform vec4 trample_box = vec4(1e9, 1e9, -1e9, -1e9); // pressed texels (metres); no read outside
 #ifdef FOLIAGE
 uniform sampler2D leaf_tex : filter_linear_mipmap, repeat_enable;
 #endif
@@ -290,7 +299,7 @@ void vertex() {
 		}
 	}
 	float flat_k = 0.0;
-	if (ground_tint > 0.5) {
+	if (ground_tint > 0.5 && all(greaterThanEqual(o.xz, trample_box.xy)) && all(lessThanEqual(o.xz, trample_box.zw))) {
 		// Laid over along a vehicle's path: blades bent down and pushed out, darker and crushed.
 		flat_k = textureLod(trample_tex, o.xz / map_size, 0.0).r;
 		if (flat_k > 0.0) {
@@ -378,6 +387,7 @@ varying vec3 v_col;
 varying vec3 v_wp;
 varying vec3 v_wn;
 varying vec3 v_cn; // lobe direction (world); zero off the lobes
+varying float v_far; // 0 near .. 1 far (narrower sun-shadow range in light())
 
 void vertex() {
 	vec3 o = MODEL_MATRIX[3].xyz;
@@ -385,6 +395,7 @@ void vertex() {
 	float hsh = fract(sin(dot(o.xz, vec2(12.9898, 78.233))) * 43758.5453);
 	float d = distance(CAMERA_POSITION_WORLD, o) + (hsh - 0.5) * lod_spread;
 	float t = clamp((d - lod_dist) / lod_band + 0.5, 0.0, 1.0);
+	v_far = max(smoothstep(55.0, 130.0, d), lod_side * 0.6);
 	float k = lod_side > 0.5 ? mix(0.8, 1.0, smoothstep(0.0, 0.55, t)) : mix(1.0, 0.86, smoothstep(0.45, 1.0, t));
 	vec3 pivot = o + vec3(0.0, 4.4 * sc, 0.0);
 	vec3 v = pivot + (VERTEX - pivot) * k;
@@ -462,8 +473,10 @@ void light() {
 	float att = ATTENUATION;
 	if (LIGHT_IS_DIRECTIONAL) {
 		// Foliage shadows stay soft and never black (light leaks through gaps between clumps); the
-		// shallower range also keeps the soft-shadow filter's grain off the crowns.
-		att = mix(0.3, 1.0, att);
+		// shallower range also keeps the soft-shadow filter's grain off the crowns. Far away (coarser
+		// shadow splits, the far LOD) the range narrows further: the grain read as dotted shadows on
+		// distant pines (phase 5).
+		att = mix(mix(0.3, 0.68, v_far), 1.0, att);
 	}
 	// Thin foliage glows when lit from behind.
 	float back = pow(clamp(dot(VIEW, -LIGHT), 0.0, 1.0), 3.0) * 0.35 + clamp(-ndl, 0.0, 1.0) * 0.12;
@@ -475,7 +488,7 @@ void light() {
 		// Written through DIFFUSE_LIGHT divided by the albedo (the renderer multiplies it back), so it
 		// comes out the same in Forward+ and Compatibility (their specular paths scale differently).
 		float top = clamp(ndl, 0.0, 1.0);
-		vec3 sheen = vec3(0.72, 0.84, 1.0) * (top * top * ATTENUATION * 0.035 * night);
+		vec3 sheen = vec3(0.72, 0.84, 1.0) * (top * top * att * att * 0.035 * night);
 		DIFFUSE_LIGHT += l * (wrap * 0.25 * night + sheen / max(ALBEDO, vec3(0.02)));
 	}
 }
@@ -498,13 +511,34 @@ varying vec3 v_wpos;
 
 vec3 lin3(vec3 c) { return c * c * (c * 0.305306 + 0.682171) + c * 0.012523; }
 
+// Cubic B-spline height from four bilinear taps: bilinear heights bent the shoreline (and the
+// foam drawn along it) into kinks at every 2 m grid corner, visible close up (phase 5).
+vec4 bspline(float v) {
+	vec4 n = vec4(1.0, 2.0, 3.0, 4.0) - v;
+	vec4 s = n * n * n;
+	float x = s.x, y = s.y - 4.0 * s.x, z = s.z - 4.0 * s.y + 6.0 * s.x;
+	return vec4(x, y, z, 6.0 - x - y - z) * (1.0 / 6.0);
+}
+float height_smooth(vec2 coord) { // coord in texels (corner i at i + 0.5)
+	vec2 tc = coord - 0.5;
+	vec2 f = fract(tc);
+	tc -= f;
+	vec4 xc = bspline(f.x), yc = bspline(f.y);
+	vec4 c = tc.xxyy + vec2(-0.5, 1.5).xyxy;
+	vec4 sw = vec4(xc.xz + xc.yw, yc.xz + yc.yw);
+	vec4 o = (c + vec4(xc.yw, yc.yw) / sw) / corners;
+	float s0 = texture(heights, o.xz).r, s1 = texture(heights, o.yz).r, s2 = texture(heights, o.xw).r, s3 = texture(heights, o.yw).r;
+	float sx = sw.x / (sw.x + sw.y), sy = sw.z / (sw.z + sw.w);
+	return mix(mix(s3, s2, sx), mix(s1, s0, sx), sy);
+}
+
 void vertex() {
 	v_wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 }
 
 void fragment() {
 	vec2 xz = v_wpos.xz;
-	float ground = texture(heights, (xz / cell + 0.5) / corners).r;
+	float ground = height_smooth(xz / cell + 0.5);
 	float depth = max(water_level - ground, 0.0);
 	vec2 flow = vec2(0.018, 0.011);
 	vec2 n1 = texture(noise_tex, xz / 7.0 + TIME * flow).ba - 0.5;
@@ -1204,6 +1238,8 @@ constexpr float TREE_FADE = 6.0f, TREE_SPREAD = 18.0f, TREE_BAND = (TREE_FADE + 
 
 // Moon light share in the night fog volume (lamps and searchlights: 1).
 constexpr float MOON_FOG = 0.9f;
+constexpr float FOG_DENSITY = 0.028f; // night ground fog at full night (was 0.04)
+const Color FOG_ALBEDO(0.88f, 0.9f, 0.86f);
 
 bool forward_plus() {
 	RenderingServer *rs = RenderingServer::get_singleton();
@@ -1312,6 +1348,10 @@ void DPLook::build(Node3D *parent, const dp::Game &g) {
 	trample_.assign(static_cast<size_t>(trample_w_) * static_cast<size_t>(trample_w_), 0);
 	trample_live_ = 0;
 	trample_dirty_ = false;
+	tb_x0_ = tb_z0_ = 1;
+	tb_x1_ = tb_z1_ = 0;
+	sent_trample_box_ = Vector4(1e9f, 1e9f, -1e9f, -1e9f);
+	m_grass_->set_shader_parameter("trample_box", sent_trample_box_);
 	trample_acc_ = trample_up_ = 0.0f;
 	{
 		PackedByteArray tb;
@@ -1331,13 +1371,16 @@ void DPLook::build(Node3D *parent, const dp::Game &g) {
 	if (forward_plus()) { // fog shaders do not exist in the Compatibility renderer
 		fog_mat_.instantiate();
 		fog_mat_->set_density(0.0f);
-		fog_mat_->set_albedo(Color(0.62f, 0.68f, 0.78f));
+		// Phase 5: a bright, neutral albedo (the moon and the blue ambient tint the haze cold anyway),
+		// thinner. With the old blue-grey albedo (0.62, 0.68, 0.78) at 0.04 the fog took ~15 % off the
+		// open grass at night and turned it blue. Measured on open grass (fog / no fog): 0.85 -> 1.01.
+		fog_mat_->set_albedo(FOG_ALBEDO);
 		fog_mat_->set_height_falloff(0.12f);
 		fog_mat_->set_edge_fade(0.05f);
 		fog_ = memnew(FogVolume);
 		fog_->set_name("NightFog");
 		fog_->set_shape(RenderingServer::FOG_VOLUME_SHAPE_BOX);
-		fog_->set_size(Vector3(map_m + 200.0f, 24.0f, map_m + 200.0f));
+		fog_->set_size(Vector3(map_m + 900.0f, 24.0f, map_m + 900.0f)); // over the forest skirt beyond the edge too
 		fog_->set_position(Vector3(map_m * 0.5f, 9.0f, map_m * 0.5f));
 		fog_->set_material(fog_mat_);
 		parent->add_child(fog_);
@@ -1403,7 +1446,7 @@ void DPLook::fill_splat(const dp::Game &g, bool worn_only) {
 			}
 		}
 	}
-	// Worn ground: structures (255) and houses (230), then a soft ring of trampled earth round them
+	// Worn ground: structures and dug trenches (255) and houses (230), then a soft ring of trampled earth round them
 	// (value - 95 per cell step, two steps: a 4-neighbour max dilation applied twice). Only cells
 	// within two steps of a changed source cell can change, so a structure change rewrites that
 	// rectangle instead of the whole map.
@@ -1413,6 +1456,8 @@ void DPLook::fill_splat(const dp::Game &g, bool worn_only) {
 			src[i] = 255;
 		} else if (t.cells[i] == dp::Terrain::House) {
 			src[i] = 230;
+		} else if (g.trench_at(static_cast<int>(i)) == 2) {
+			src[i] = 255; // a dug trench: bare earth, grass folds away (spoil ring round it)
 		}
 	}
 	int x0 = 0, y0 = 0, x1 = W - 1, y1 = H - 1;
@@ -1565,6 +1610,24 @@ bool DPLook::fill_roads(const dp::Game &g) {
 			}
 		}
 	}
+	// Box round every road cell plus the two cells the field reaches (and a texel of filtering).
+	// Vector4, not Color: a Color sent to a vec4 uniform came out wrong (no road drawn at all).
+	Vector4 box(1e9f, 1e9f, -1e9f, -1e9f);
+	if (any) {
+		for (int y = 0; y < H; ++y) {
+			for (int x = 0; x < W; ++x) {
+				if (r[static_cast<size_t>(y * W + x)]) {
+					box.x = std::min(box.x, static_cast<float>(x - 3) * dp::CELL);
+					box.y = std::min(box.y, static_cast<float>(y - 3) * dp::CELL);
+					box.z = std::max(box.z, static_cast<float>(x + 4) * dp::CELL);
+					box.w = std::max(box.w, static_cast<float>(y + 4) * dp::CELL);
+				}
+			}
+		}
+	}
+	for (const Ref<ShaderMaterial> &m : { m_terrain_, m_grass_, m_bush_, m_rock_ }) {
+		m->set_shader_parameter("road_box", box);
+	}
 	if (road_img_.is_null() || road_img_->get_width() != RW || road_img_->get_height() != RH) {
 		road_img_ = Image::create_from_data(RW, RH, false, Image::FORMAT_RGBA8, road_bytes_);
 		road_tex_ = ImageTexture::create_from_image(road_img_);
@@ -1610,6 +1673,14 @@ void DPLook::trample(float x, float z, float r, float amount) {
 				trample_live_ += c == 0 ? 1 : 0;
 				c = v;
 				trample_dirty_ = true;
+				if (tb_x0_ > tb_x1_) {
+					tb_x0_ = tb_x1_ = xx;
+					tb_z0_ = tb_z1_ = zz;
+				}
+				tb_x0_ = std::min(tb_x0_, xx);
+				tb_x1_ = std::max(tb_x1_, xx);
+				tb_z0_ = std::min(tb_z0_, zz);
+				tb_z1_ = std::max(tb_z1_, zz);
 			}
 		}
 	}
@@ -1624,15 +1695,24 @@ void DPLook::update_trample(float dt) {
 	if (trample_acc_ >= 0.5f) {
 		trample_acc_ = std::fmod(trample_acc_, 0.5f);
 		if (trample_live_ > 0) {
+			// Only the box of pressed texels; it empties once everything has sprung back.
 			int live = 0;
-			for (uint8_t &c : trample_) {
-				if (c) {
-					c = c > 2 ? static_cast<uint8_t>(c - 2) : 0;
-					live += c ? 1 : 0;
+			for (int zz = tb_z0_; zz <= tb_z1_; ++zz) {
+				uint8_t *row = trample_.data() + static_cast<size_t>(zz) * static_cast<size_t>(trample_w_);
+				for (int xx = tb_x0_; xx <= tb_x1_; ++xx) {
+					uint8_t &c = row[xx];
+					if (c) {
+						c = c > 2 ? static_cast<uint8_t>(c - 2) : 0;
+						live += c ? 1 : 0;
+					}
 				}
 			}
 			trample_live_ = live;
 			trample_dirty_ = true;
+			if (live == 0) {
+				tb_x0_ = tb_z0_ = 1;
+				tb_x1_ = tb_z1_ = 0;
+			}
 		}
 	}
 	trample_up_ += dt;
@@ -1644,6 +1724,14 @@ void DPLook::update_trample(float dt) {
 		std::copy(trample_.begin(), trample_.end(), b.ptrw());
 		trample_img_->set_data(trample_w_, trample_w_, false, Image::FORMAT_R8, b);
 		trample_tex_->update(trample_img_);
+		// Shader box in metres, one texel of filtering margin.
+		const Vector4 box = tb_x0_ > tb_x1_ ? Vector4(1e9f, 1e9f, -1e9f, -1e9f)
+										  : Vector4(static_cast<float>(tb_x0_ - 1), static_cast<float>(tb_z0_ - 1), static_cast<float>(tb_x1_ + 2),
+													static_cast<float>(tb_z1_ + 2));
+		if (box != sent_trample_box_) {
+			sent_trample_box_ = box;
+			m_grass_->set_shader_parameter("trample_box", box);
+		}
 	}
 }
 
@@ -1652,6 +1740,63 @@ void DPLook::structures_changed(const dp::Game &g) {
 		return;
 	}
 	fill_splat(g, true);
+}
+
+void DPLook::forest_cleared(const dp::Game &g, const int *cells, size_t n) {
+	if (!parent_ || splat_tex_.is_null() || n == 0) {
+		return;
+	}
+	const dp::TerrainMap &t = g.terrain;
+	const int W = t.w, H = t.h;
+	std::vector<uint8_t> dirty(chunks_.size(), 0);
+	int x0 = W, y0 = H, x1 = -1, y1 = -1;
+	for (size_t k = 0; k < n; ++k) {
+		const int c = cells[k];
+		if (c < 0 || c >= W * H) {
+			continue;
+		}
+		const int x = c % W, y = c / W;
+		x0 = std::min(x0, x), x1 = std::max(x1, x), y0 = std::min(y0, y), y1 = std::max(y1, y);
+		// Grass tufts sit inside their cell; a tree's crown never leaves its chunk's batch box.
+		dirty[static_cast<size_t>((y / CHUNK) * chunks_x_ + x / CHUNK)] = 1;
+	}
+	if (x1 < 0) {
+		return;
+	}
+	// Forest channel of the biome map: the same [1 2 1] x [1 2 1] blur fill_splat applies (clamped at
+	// the edges), recomputed only for the changed cells and their neighbours.
+	uint8_t *p = splat_bytes_.ptrw();
+	auto forest = [&](int x, int y) {
+		x = std::clamp(x, 0, W - 1);
+		y = std::clamp(y, 0, H - 1);
+		return t.cells[static_cast<size_t>(y * W + x)] == dp::Terrain::Forest ? 1.0f : 0.0f;
+	};
+	for (int y = std::max(y0 - 1, 0); y <= std::min(y1 + 1, H - 1); ++y) {
+		for (int x = std::max(x0 - 1, 0); x <= std::min(x1 + 1, W - 1); ++x) {
+			// Horizontal pass, then vertical, with fill_splat's operations in fill_splat's order.
+			auto row = [&](int yy) { return (forest(x - 1, yy) + 2.0f * forest(x, yy) + forest(x + 1, yy)) * 0.25f; };
+			const float v = (row(y - 1) + 2.0f * row(y) + row(y + 1)) * 0.25f;
+			p[static_cast<size_t>(y * W + x) * 4] = static_cast<uint8_t>(std::clamp(v, 0.0f, 1.0f) * 255.0f + 0.5f);
+		}
+	}
+	splat_img_->set_data(W, H, false, Image::FORMAT_RGBA8, splat_bytes_);
+	splat_tex_->update(splat_img_);
+	// Grass and clutter (forest has a third of the grass and more bushes) and the trees, per chunk.
+	int nd = 0;
+	for (int cy = 0; cy < chunks_y_; ++cy) {
+		for (int cx = 0; cx < chunks_x_; ++cx) {
+			if (dirty[static_cast<size_t>(cy * chunks_x_ + cx)]) {
+				build_grass_chunk(g, cx, cy);
+				++nd;
+			}
+		}
+	}
+	grass_instances_ = 0;
+	for (const Chunk &ch : chunks_) {
+		grass_instances_ += ch.grass_n;
+	}
+	rebuild_tree_chunks(g, &dirty); // calls apply_ranges for the new batches
+	forest_chunks_ = nd;
 }
 
 MultiMeshInstance3D *DPLook::make_batch(Node3D *parent, const Ref<Mesh> &mesh, const PackedFloat32Array &buf, int count,
@@ -1693,86 +1838,94 @@ void DPLook::build_grass(const dp::Game &g) {
 	if (!parent_) {
 		return;
 	}
-	const dp::TerrainMap &t = g.terrain;
-	const Preset &q = PRESETS[quality_];
-	grass_instances_ = 0;
-	const float wl = t.water_level;
 	for (int cy = 0; cy < chunks_y_; ++cy) {
 		for (int cx = 0; cx < chunks_x_; ++cx) {
-			Chunk &ch = chunks_[static_cast<size_t>(cy * chunks_x_ + cx)];
-			std::vector<float> grass[GRASS_SUB * GRASS_SUB], bush, rock;
-			constexpr int SUB_CELLS = CHUNK / GRASS_SUB;
-			for (int y = cy * CHUNK; y < std::min(t.h, (cy + 1) * CHUNK); ++y) {
-				for (int x = cx * CHUNK; x < std::min(t.w, (cx + 1) * CHUNK); ++x) {
-					const dp::Terrain tt = t.at(x, y);
-					if (tt == dp::Terrain::Water || tt == dp::Terrain::Road || tt == dp::Terrain::House) {
-						continue;
-					}
-					const float c00 = t.corner(x, y), c10 = t.corner(x + 1, y), c01 = t.corner(x, y + 1), c11 = t.corner(x + 1, y + 1);
-					const float lo = std::min(std::min(c00, c10), std::min(c01, c11));
-					if (lo < wl + 0.05f) {
-						continue;
-					}
-					const float slope = std::max(std::fabs(c10 - c00 + c11 - c01), std::fabs(c01 - c00 + c11 - c10)) * 0.5f / dp::CELL;
-					const uint32_t cell_seed = static_cast<uint32_t>(y * t.w + x) * 2654435761u ^ static_cast<uint32_t>(seed_ * 40503u);
-					float dens = q.grass_per_cell;
-					if (tt == dp::Terrain::Forest) {
-						dens *= 0.35f;
-					} else if (tt == dp::Terrain::Sand) {
-						dens *= 0.15f;
-					}
-					if (slope > 0.3f) {
-						dens *= 0.2f; // rock
-					}
-					const int nt = static_cast<int>(dens) + (hash01(cell_seed) < dens - std::floor(dens) ? 1 : 0);
-					std::vector<float> &gq = grass[((y - cy * CHUNK) / SUB_CELLS) * GRASS_SUB + (x - cx * CHUNK) / SUB_CELLS];
-					for (int i = 0; i < nt; ++i) {
-						const uint32_t h = cell_seed + static_cast<uint32_t>(i) * 0x9E3779B9u;
-						const float px = (static_cast<float>(x) + hash01(h * 3u + 1u)) * dp::CELL;
-						const float pz = (static_cast<float>(y) + hash01(h * 5u + 2u)) * dp::CELL;
-						const float s = 0.75f + 0.6f * hash01(h * 7u + 3u);
-						float xf[12];
-						put_xf(xf, hash01(h * 11u + 4u) * 6.2831853f, s, 0.8f + 0.5f * hash01(h * 13u + 5u), Vector3(px, t.height_at(px, pz) - 0.03f, pz));
-						gq.insert(gq.end(), xf, xf + 12);
-					}
-					// Bushes at forest edges and scattered in meadows; rocks on slopes and in forest.
-					const float pb = tt == dp::Terrain::Forest ? 0.1f : 0.012f;
-					if (hash01(cell_seed * 17u + 9u) < pb) {
-						const float px = (static_cast<float>(x) + 0.2f + 0.6f * hash01(cell_seed * 19u)) * dp::CELL;
-						const float pz = (static_cast<float>(y) + 0.2f + 0.6f * hash01(cell_seed * 23u)) * dp::CELL;
-						float xf[16];
-						put_xf(xf, hash01(cell_seed * 29u) * 6.2831853f, 0.7f + 0.7f * hash01(cell_seed * 31u), 1.0f, Vector3(px, t.height_at(px, pz) - 0.05f, pz));
-						bush.insert(bush.end(), xf, xf + 12);
-					}
-					const float pr = (slope > 0.22f ? 0.25f : 0.0f) + (tt == dp::Terrain::Forest ? 0.04f : 0.006f) + (lo < wl + 0.6f ? 0.08f : 0.0f);
-					if (hash01(cell_seed * 37u + 11u) < pr) {
-						const float px = (static_cast<float>(x) + hash01(cell_seed * 41u)) * dp::CELL;
-						const float pz = (static_cast<float>(y) + hash01(cell_seed * 43u)) * dp::CELL;
-						float xf[12];
-						put_xf(xf, hash01(cell_seed * 47u) * 6.2831853f, 0.4f + 1.1f * hash01(cell_seed * 53u), 0.8f + 0.6f * hash01(cell_seed * 59u),
-								Vector3(px, t.height_at(px, pz) - 0.08f, pz));
-						rock.insert(rock.end(), xf, xf + 12);
-					}
-				}
-			}
-			auto upload = [&](std::vector<float> &v, const Ref<ArrayMesh> &mesh, MultiMeshInstance3D *old, int sub) {
-				PackedFloat32Array buf;
-				buf.resize(static_cast<int64_t>(v.size()));
-				if (!v.empty()) {
-					std::copy(v.begin(), v.end(), buf.ptrw());
-				}
-				return make_batch(parent_, mesh, buf, static_cast<int>(v.size() / 12), false, cx, cy, false, false, old, sub);
-			};
-			for (int k = 0; k < GRASS_SUB * GRASS_SUB; ++k) {
-				ch.grass[k] = upload(grass[k], grass_mesh_, ch.grass[k], k);
-				grass_instances_ += static_cast<int>(grass[k].size() / 12);
-			}
-			ch.bush = upload(bush, bush_mesh_, ch.bush, -1);
-			ch.rock = upload(rock, rock_mesh_, ch.rock, -1);
+			build_grass_chunk(g, cx, cy);
 		}
+	}
+	grass_instances_ = 0;
+	for (const Chunk &ch : chunks_) {
+		grass_instances_ += ch.grass_n;
 	}
 	apply_ranges();
 	apply_grass_uniforms();
+}
+
+void DPLook::build_grass_chunk(const dp::Game &g, int cx, int cy) {
+	const dp::TerrainMap &t = g.terrain;
+	const Preset &q = PRESETS[quality_];
+	const float wl = t.water_level;
+	Chunk &ch = chunks_[static_cast<size_t>(cy * chunks_x_ + cx)];
+	std::vector<float> grass[GRASS_SUB * GRASS_SUB], bush, rock;
+	constexpr int SUB_CELLS = CHUNK / GRASS_SUB;
+	for (int y = cy * CHUNK; y < std::min(t.h, (cy + 1) * CHUNK); ++y) {
+		for (int x = cx * CHUNK; x < std::min(t.w, (cx + 1) * CHUNK); ++x) {
+			const dp::Terrain tt = t.at(x, y);
+			if (tt == dp::Terrain::Water || tt == dp::Terrain::Road || tt == dp::Terrain::House) {
+				continue;
+			}
+			const float c00 = t.corner(x, y), c10 = t.corner(x + 1, y), c01 = t.corner(x, y + 1), c11 = t.corner(x + 1, y + 1);
+			const float lo = std::min(std::min(c00, c10), std::min(c01, c11));
+			if (lo < wl + 0.05f) {
+				continue;
+			}
+			const float slope = std::max(std::fabs(c10 - c00 + c11 - c01), std::fabs(c01 - c00 + c11 - c10)) * 0.5f / dp::CELL;
+			const uint32_t cell_seed = static_cast<uint32_t>(y * t.w + x) * 2654435761u ^ static_cast<uint32_t>(seed_ * 40503u);
+			float dens = q.grass_per_cell;
+			if (tt == dp::Terrain::Forest) {
+				dens *= 0.35f;
+			} else if (tt == dp::Terrain::Sand) {
+				dens *= 0.15f;
+			}
+			if (slope > 0.3f) {
+				dens *= 0.2f; // rock
+			}
+			const int nt = static_cast<int>(dens) + (hash01(cell_seed) < dens - std::floor(dens) ? 1 : 0);
+			std::vector<float> &gq = grass[((y - cy * CHUNK) / SUB_CELLS) * GRASS_SUB + (x - cx * CHUNK) / SUB_CELLS];
+			for (int i = 0; i < nt; ++i) {
+				const uint32_t h = cell_seed + static_cast<uint32_t>(i) * 0x9E3779B9u;
+				const float px = (static_cast<float>(x) + hash01(h * 3u + 1u)) * dp::CELL;
+				const float pz = (static_cast<float>(y) + hash01(h * 5u + 2u)) * dp::CELL;
+				const float s = 0.75f + 0.6f * hash01(h * 7u + 3u);
+				float xf[12];
+				put_xf(xf, hash01(h * 11u + 4u) * 6.2831853f, s, 0.8f + 0.5f * hash01(h * 13u + 5u), Vector3(px, t.height_at(px, pz) - 0.03f, pz));
+				gq.insert(gq.end(), xf, xf + 12);
+			}
+			// Bushes at forest edges and scattered in meadows; rocks on slopes and in forest.
+			const float pb = tt == dp::Terrain::Forest ? 0.1f : 0.012f;
+			if (hash01(cell_seed * 17u + 9u) < pb) {
+				const float px = (static_cast<float>(x) + 0.2f + 0.6f * hash01(cell_seed * 19u)) * dp::CELL;
+				const float pz = (static_cast<float>(y) + 0.2f + 0.6f * hash01(cell_seed * 23u)) * dp::CELL;
+				float xf[16];
+				put_xf(xf, hash01(cell_seed * 29u) * 6.2831853f, 0.7f + 0.7f * hash01(cell_seed * 31u), 1.0f, Vector3(px, t.height_at(px, pz) - 0.05f, pz));
+				bush.insert(bush.end(), xf, xf + 12);
+			}
+			const float pr = (slope > 0.22f ? 0.25f : 0.0f) + (tt == dp::Terrain::Forest ? 0.04f : 0.006f) + (lo < wl + 0.6f ? 0.08f : 0.0f);
+			if (hash01(cell_seed * 37u + 11u) < pr) {
+				const float px = (static_cast<float>(x) + hash01(cell_seed * 41u)) * dp::CELL;
+				const float pz = (static_cast<float>(y) + hash01(cell_seed * 43u)) * dp::CELL;
+				float xf[12];
+				put_xf(xf, hash01(cell_seed * 47u) * 6.2831853f, 0.4f + 1.1f * hash01(cell_seed * 53u), 0.8f + 0.6f * hash01(cell_seed * 59u),
+						Vector3(px, t.height_at(px, pz) - 0.08f, pz));
+				rock.insert(rock.end(), xf, xf + 12);
+			}
+		}
+	}
+	auto upload = [&](std::vector<float> &v, const Ref<ArrayMesh> &mesh, MultiMeshInstance3D *old, int sub) {
+		PackedFloat32Array buf;
+		buf.resize(static_cast<int64_t>(v.size()));
+		if (!v.empty()) {
+			std::copy(v.begin(), v.end(), buf.ptrw());
+		}
+		return make_batch(parent_, mesh, buf, static_cast<int>(v.size() / 12), false, cx, cy, false, false, old, sub);
+	};
+	ch.grass_n = 0;
+	for (int k = 0; k < GRASS_SUB * GRASS_SUB; ++k) {
+		ch.grass[k] = upload(grass[k], grass_mesh_, ch.grass[k], k);
+		ch.grass_n += static_cast<int>(grass[k].size() / 12);
+	}
+	ch.bush = upload(bush, bush_mesh_, ch.bush, -1);
+	ch.rock = upload(rock, rock_mesh_, ch.rock, -1);
 }
 
 void DPLook::apply_grass_uniforms() {
@@ -1785,31 +1938,35 @@ void DPLook::apply_grass_uniforms() {
 	}
 }
 
-void DPLook::rebuild_trees(const dp::Game &g) {
+void DPLook::rebuild_trees(const dp::Game &g) { rebuild_tree_chunks(g, nullptr); }
+
+void DPLook::rebuild_tree_chunks(const dp::Game &g, const std::vector<uint8_t> *dirty) {
 	if (!parent_) {
 		return;
 	}
 	const std::vector<dp::Tree> &trees = g.terrain.trees;
 	const size_t nch = chunks_.size();
-	// No tree on a laid road (the core clears its cell) or with its trunk within 1.6 m of one: the
-	// crowns of the next row would otherwise close over the road through a forest.
+	// No tree on a laid road (the core clears its cell) or with its crown reaching over one: a trunk
+	// 1.6 m away still closed its canopy over the road through a forest (phase 5). A tree is kept
+	// only when its crown (radius by variant and scale, 85 %) stays off every road cell.
 	const std::vector<uint8_t> &rd = g.roads();
 	const int tw = g.terrain.w, th = g.terrain.h;
 	const bool roads = rd.size() == static_cast<size_t>(tw * th);
-	auto near_road = [&](float x, float y) {
+	auto near_road = [&](float x, float y, float reach) {
 		if (!roads) {
 			return false;
 		}
 		const int cx = static_cast<int>(x / dp::CELL), cy = static_cast<int>(y / dp::CELL);
-		for (int oy = -1; oy <= 1; ++oy) {
-			for (int ox = -1; ox <= 1; ++ox) {
+		const int n = static_cast<int>(std::ceil(reach / dp::CELL));
+		for (int oy = -n; oy <= n; ++oy) {
+			for (int ox = -n; ox <= n; ++ox) {
 				const int qx = cx + ox, qy = cy + oy;
 				if (qx < 0 || qy < 0 || qx >= tw || qy >= th || !rd[static_cast<size_t>(qy * tw + qx)]) {
 					continue;
 				}
 				const float ex = std::max({ qx * dp::CELL - x, 0.0f, x - (qx + 1) * dp::CELL });
 				const float ey = std::max({ qy * dp::CELL - y, 0.0f, y - (qy + 1) * dp::CELL });
-				if (ex * ex + ey * ey < 1.6f * 1.6f) {
+				if (ex * ex + ey * ey < reach * reach) {
 					return true;
 				}
 			}
@@ -1817,21 +1974,25 @@ void DPLook::rebuild_trees(const dp::Game &g) {
 		return false;
 	};
 	std::vector<std::vector<float>> per(nch * TREE_VARIANTS), shadow(nch * 2), lod(nch * 2);
-	tree_instances_ = 0;
-	for (size_t k = 0; k < trees.size(); ++k) {
+	std::vector<int> count(nch, 0);
+	auto add_tree = [&](size_t k) {
 		const dp::Tree &tr = trees[k];
-		if (!tr.alive || near_road(tr.x, tr.y)) {
-			continue;
+		if (!tr.alive) {
+			return;
 		}
-		const int cx = std::clamp(static_cast<int>(tr.x / dp::CELL) / CHUNK, 0, chunks_x_ - 1);
-		const int cy = std::clamp(static_cast<int>(tr.y / dp::CELL) / CHUNK, 0, chunks_y_ - 1);
-		const size_t ci = static_cast<size_t>(cy * chunks_x_ + cx);
 		const uint32_t h = static_cast<uint32_t>(k) * 2654435761u + 77u;
 		// Mostly pines; broadleaves cluster where a slow noise says so (stands, not salt and pepper).
 		const float stand = std::sin(tr.x * 0.021f + 1.3f) * std::cos(tr.y * 0.017f - 0.4f);
 		const bool broad = hash01(h) < 0.22f + 0.45f * std::max(stand, 0.0f);
 		const int variant = broad ? PINE_VARIANTS + static_cast<int>(hash01(h * 3u) * BROAD_VARIANTS) % BROAD_VARIANTS
 								  : static_cast<int>(hash01(h * 5u) * PINE_VARIANTS) % PINE_VARIANTS;
+		const float crown = (broad ? broad_r(variant - PINE_VARIANTS) : pine_r(variant)) * tr.scale;
+		if (near_road(tr.x, tr.y, std::max(1.6f, crown * 0.85f))) {
+			return;
+		}
+		const int cx = std::clamp(static_cast<int>(tr.x / dp::CELL) / CHUNK, 0, chunks_x_ - 1);
+		const int cy = std::clamp(static_cast<int>(tr.y / dp::CELL) / CHUNK, 0, chunks_y_ - 1);
+		const size_t ci = static_cast<size_t>(cy * chunks_x_ + cx);
 		const float yaw = hash01(h * 7u) * 6.2831853f;
 		const float s = tr.scale;
 		const Vector3 o(tr.x, g.terrain.height_at(tr.x, tr.y), tr.y);
@@ -1862,12 +2023,44 @@ void DPLook::rebuild_trees(const dp::Game &g) {
 		}
 		std::vector<float> &ld = lod[ci * 2 + (broad ? 1 : 0)];
 		ld.insert(ld.end(), xf, xf + 16);
-		++tree_instances_;
+		++count[ci];
+	};
+	if (!dirty) {
+		for (size_t k = 0; k < trees.size(); ++k) {
+			add_tree(k);
+		}
+	} else {
+		// Only the dirty chunks' trees: terrain keeps trees sorted by cell, so each chunk row is one
+		// run found by binary search (a 64 m chunk costs ~32 searches instead of a pass over the map).
+		const int tw = g.terrain.w;
+		auto by_cell = [](const dp::Tree &t, int cell) { return t.cell < cell; };
+		for (int cy = 0; cy < chunks_y_; ++cy) {
+			for (int cx = 0; cx < chunks_x_; ++cx) {
+				if (!(*dirty)[static_cast<size_t>(cy * chunks_x_ + cx)]) {
+					continue;
+				}
+				const int x0 = cx * CHUNK, x1 = std::min(g.terrain.w, (cx + 1) * CHUNK);
+				for (int y = cy * CHUNK; y < std::min(g.terrain.h, (cy + 1) * CHUNK); ++y) {
+					const int end = y * tw + x1;
+					auto it = std::lower_bound(trees.begin(), trees.end(), y * tw + x0, by_cell);
+					for (; it != trees.end() && it->cell < end; ++it) {
+						add_tree(static_cast<size_t>(it - trees.begin()));
+					}
+				}
+			}
+		}
 	}
+	tree_instances_ = 0;
 	for (int cy = 0; cy < chunks_y_; ++cy) {
 		for (int cx = 0; cx < chunks_x_; ++cx) {
 			const size_t ci = static_cast<size_t>(cy * chunks_x_ + cx);
 			Chunk &ch = chunks_[ci];
+			if (dirty && !(*dirty)[ci]) {
+				tree_instances_ += ch.tree_n;
+				continue;
+			}
+			ch.tree_n = count[ci];
+			tree_instances_ += ch.tree_n;
 			for (int v = 0; v < TREE_VARIANTS; ++v) {
 				std::vector<float> &src = per[ci * TREE_VARIANTS + static_cast<size_t>(v)];
 				PackedFloat32Array buf;
@@ -1998,7 +2191,7 @@ void DPLook::update_lighting(const dp::Game &g, Environment *env, DirectionalLig
 	// Thin: the haze must scatter (glow in the moonlight, clearly in the beams and round fires), not
 	// absorb. At 0.045 with forward-only scattering it took ~30 % off the moonlit ground seen from
 	// the high camera.
-	const float fog = want ? 0.04f * std::clamp((night - 0.35f) / 0.4f, 0.0f, 1.0f) : 0.0f;
+	const float fog = want ? FOG_DENSITY * std::clamp((night - 0.35f) / 0.4f, 0.0f, 1.0f) : 0.0f;
 	if (std::fabs(fog - sent_fog_) > 0.0005f && fog_mat_.is_valid()) {
 		sent_fog_ = fog;
 		fog_mat_->set_density(fog);
@@ -2046,15 +2239,19 @@ void DPLook::set_quality(int q, const dp::Game *g, Environment *env, Directional
 		env->set_ssil_radius(4.0f);
 		// Global volumetric density stays 0: only the ground fog volume has density.
 		env->set_volumetric_fog_density(0.0f);
-		env->set_volumetric_fog_albedo(Color(0.62f, 0.68f, 0.78f));
+		env->set_volumetric_fog_albedo(FOG_ALBEDO);
 		env->set_volumetric_fog_length(280.0f);
 		env->set_volumetric_fog_detail_spread(1.6f);
 		// A mild forward lobe: lamps and fires still halo, but the high camera also gets the moonlight
 		// scattered back up (at 0.45 almost none came back, so the fog only darkened the ground).
 		env->set_volumetric_fog_anisotropy(0.3f);
-		// Ambient lights the haze (cool blue), so the denser fog adds air instead of darkening the ground.
-		env->set_volumetric_fog_ambient_inject(0.8f);
-		env->set_volumetric_fog_sky_affect(0.0f);
+		// Ambient lights the haze (cool blue), so the fog adds air instead of darkening the ground; less
+		// than before (0.8) so it does not turn the grass blue.
+		env->set_volumetric_fog_ambient_inject(0.4f);
+		// The fog box veils the sky too: low rays cross it for hundreds of metres, so the horizon gets
+		// the same moonlit haze as the tree line in front of it (sky_affect 0 left a black band with
+		// the trees cut out against it); higher up the box is thin and the stars show.
+		env->set_volumetric_fog_sky_affect(1.0f); // 0.6 brought back a dark step above the tree line at low angles
 		env->set_volumetric_fog_temporal_reprojection_enabled(true);
 		vol_fog_on_ = -1; // update_lighting re-decides
 		if (rs) {
@@ -2100,8 +2297,9 @@ void DPLook::set_wash(int slot, const Vector3 &pos, float radius, float strength
 	}
 	sent = w;
 	const StringName &name = sn_wash_[slot];
-	m_grass_->set_shader_parameter(name, w);
-	m_bush_->set_shader_parameter(name, w);
+	const Vector4 v(w.r, w.g, w.b, w.a); // vec4 uniforms take a Vector4: a Color comes out wrong
+	m_grass_->set_shader_parameter(name, v);
+	m_bush_->set_shader_parameter(name, v);
 }
 
 } // namespace godot

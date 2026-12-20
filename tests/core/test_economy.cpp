@@ -290,6 +290,7 @@ TEST_CASE("economy: windmill charges a battery, battery carries the night, gener
 TEST_CASE("economy: unmanned MG tower does not fire; a gunner dies with the tower") {
 	Game g;
 	g.new_game(7);
+	g.set_supply_line(false); // exact ammo counts (balance pass 4: ammo flows in steadily)
 	unlock_farming(g);
 	g.materials = 5000;
 	const CellPos cp = g.command_post_cell();

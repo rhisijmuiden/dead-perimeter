@@ -108,7 +108,7 @@ float dist_xy(float ax, float ay, float bx, float by) { return std::hypot(ax - b
 // ---------------------------------------------------------------- research + catalogue
 
 TEST_CASE("intel research branch: six nodes, prerequisites, unlocks") {
-	CHECK(RESEARCH_COUNT == 29); // step 3f: + 3 vehicle nodes
+	CHECK(RESEARCH_COUNT == 30); // step 3f: + 3 vehicle nodes; air support: + heli_payload (appended, intel)
 	const char *ids[6] = { "motion_sensors", "minefields", "drones", "radar", "radar_range", "aerostat" };
 	const int costs[6] = { 20, 30, 35, 50, 40, 60 };
 	const float hours[6] = { 2, 3, 3, 4, 3, 5 };
@@ -220,8 +220,8 @@ TEST_CASE("fog of war: walkers far from the base are not seen; structure discs s
 	CHECK_FALSE(g.walker_seen(static_cast<size_t>(far)));
 	CHECK(g.walker_seen(static_cast<size_t>(near)));
 	CHECK(g.seen_walkers() == 1);
-	CHECK(g.vis_w() == 128);
-	CHECK(g.vis_h() == 128);
+	CHECK(g.vis_w() == MAP_W / 2);
+	CHECK(g.vis_h() == MAP_H / 2);
 	// A lone pole 80 m out: 20 m disc by day, 12 m at night.
 	const CellPos pole{ cp.x, cp.y - 40 };
 	REQUIRE(g.place("pole", pole, 0));

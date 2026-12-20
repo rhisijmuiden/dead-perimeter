@@ -1,7 +1,7 @@
 // Core simulation benchmark (not a unit test). Build + run:
 //   scons core_bench && ./build/tests/core_bench [seconds]
 // Scenarios:
-//   - flow-field rebuild on the 256x256 map with a walled base;
+//   - flow-field rebuild on the full map with a walled base;
 //   - sim step time with 500 / 2,000 / 5,000 zombies attacking a walled base with 6 MG nests.
 //     The horde is topped up every step so the count stays at N while the MGs kill, and the
 //     base is "repaired" (structure HP back to max once it drops below 30 %) so the siege lasts
@@ -24,6 +24,9 @@
 //   - vehicles (step 3f): the detection base plus a garage on a path, 8 vehicles (2 of each kind)
 //     sortieing round the ring again and again, vs 5,000 walkers (`core_bench 60 vehicles`); then the
 //     routing worst cases: a long route, a walled pocket, and a wall cutting all 8 routes at once.
+//   - air support: the minefield siege plus 7 roaming hordes and a decoy (`core_bench 60 air`).
+//   - trenches: the 6-MG base with a trench ring outside the wall vs 5,000 walkers (`core_bench 60 trench`
+//     runs it next to the plain 5,000 step scenario).
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -117,7 +120,7 @@ void bench_flow() {
 	for (int i = 0; i < reps; ++i) {
 		g.rebuild_flow();
 	}
-	std::printf("flow rebuild 256x256        : %8.3f ms (avg of %d)\n", ms_since(t0) / reps, reps);
+	std::printf("flow rebuild %dx%d        : %8.3f ms (avg of %d)\n", MAP_W, MAP_H, ms_since(t0) / reps, reps);
 }
 
 void bench_power(int count) {
@@ -184,6 +187,56 @@ void bench_steps(int n, float seconds) {
 			game_over_at >= 0 ? " (GAME OVER, stopped early)" : "");
 }
 
+// Trenches: the 6-MG base with a 1-cell trench ring 4 cells outside the wall (gate lane left open), vs
+// n walkers topped up every step. Walkers fall in, fill the cells, climb out over the bridged ones.
+void bench_trench(int n, float seconds) {
+	Game g;
+	g.new_game(42);
+	build_base(g);
+	const CellPos cp = g.command_post_cell();
+	const int r = 16;
+	int dug = 0;
+	for (int k = -r; k <= r + 1; k += TRENCH_RECT_MAX) {
+		const int e = std::min(r + 1, k + TRENCH_RECT_MAX - 1);
+		dug += g.debug_dig_trench({ cp.x + k, cp.y - r }, { cp.x + e, cp.y - r });
+		dug += g.debug_dig_trench({ cp.x + k, cp.y + r + 1 }, { cp.x + e, cp.y + r + 1 });
+		dug += g.debug_dig_trench({ cp.x - r, cp.y + k }, { cp.x - r, cp.y + e });
+		dug += g.debug_dig_trench({ cp.x + r + 1, cp.y + k }, { cp.x + r + 1, cp.y + e });
+	}
+	g.skip_to_night();
+	g.step(1.0f / 30.0f);
+	Rng rng(n * 7919u + 3u);
+	spawn_ring(g, rng, std::max(0, n - g.horde.alive_count));
+	const int steps = static_cast<int>(seconds * 30.0f);
+	std::vector<double> times;
+	times.reserve(static_cast<size_t>(steps));
+	const int kills0 = g.zombies_killed;
+	int max_trapped = 0;
+	for (int s = 0; s < steps; ++s) {
+		const Clock::time_point t0 = Clock::now();
+		g.step(1.0f / 30.0f);
+		times.push_back(ms_since(t0));
+		g.events.clear();
+		g.shots.clear();
+		max_trapped = std::max(max_trapped, g.trench_trapped());
+		if (g.game_over) {
+			break;
+		}
+		spawn_ring(g, rng, n - g.horde.alive_count);
+		repair(g);
+	}
+	int bridged = 0;
+	for (const int c : g.trench_cells()) {
+		bridged += g.trench_bridged(c) ? 1 : 0;
+	}
+	double sum = 0.0;
+	for (double t : times) {
+		sum += t;
+	}
+	std::printf("trench ring %d cells %5d zom : mean %7.3f  p95 %7.3f  max %7.3f ms | kills %d, trapped max %d, bridged %d\n",
+			dug, n, sum / static_cast<double>(std::max<size_t>(1, times.size())), percentile(times, 0.95), percentile(times, 1.0),
+			g.zombies_killed - kills0, max_trapped, bridged);
+}
 
 // 30 economy buildings on a 4-cell lattice inside a 37x37 wall ring (1-cell lanes between them),
 // a gate, a generator and six MG nests; 40 survivors.
@@ -888,6 +941,61 @@ void bench_vehicles(float seconds, int n = 5000) {
 }
 // BENCH_VEHICLES_END
 
+// BENCH_AIR_BEGIN (air support): the minefield siege of the detect scenario (mine blasts are many
+// attractors) plus 7 roaming hordes of 200 crossing the map and a decoy 150 m out. Measures the roam
+// release check (loud_near) with lure points among the attractors.
+void bench_air(float seconds, int n = 3000) {
+	Game g;
+	g.new_game(42);
+	const CellPos cp = g.command_post_cell();
+	grass(g, cp.x - 40, cp.y - 40, cp.x + 80, cp.y + 40);
+	g.rebuild_flow();
+	build_base(g);
+	g.complete_research_now("minefields");
+	g.complete_research_now("heli_payload");
+	g.set_auto_repair(false);
+	const int r = 12;
+	const int x0 = cp.x - r, x1 = cp.x + r + 1, y0 = cp.y - r, y1 = cp.y + r + 1;
+	int mines = 0;
+	mines += g.place_mines({ x0 - 12, y0 - 2 }, { x0 - 3, y0 + 9 });
+	mines += g.place_mines({ x1 + 3, y1 - 9 }, { x1 + 12, y1 + 2 });
+	mines += g.place_mines({ x0, y1 + 3 }, { x0 + 9, y1 + 10 });
+	for (int k = 0; k < 7; ++k) {
+		g.debug_spawn_roaming(200);
+	}
+	g.cp = 1000.0f;
+	const Vec2 c = cell_center(cp.x, cp.y);
+	const bool ordered = g.air_support("lure_drop", c.x + 150.0f, c.y);
+	Rng rng(7007u);
+	spawn_ring(g, rng, std::max(0, n - g.horde.alive_count + g.roaming_walkers()));
+	const int steps = static_cast<int>(seconds * 30.0f);
+	std::vector<double> times;
+	times.reserve(static_cast<size_t>(steps));
+	int max_attr = 0, max_members = 0;
+	for (int s = 0; s < steps && !g.game_over; ++s) {
+		const Clock::time_point t0 = Clock::now();
+		g.step(1.0f / 30.0f);
+		times.push_back(ms_since(t0));
+		max_attr = std::max(max_attr, g.attractor_count());
+		for (const Lure &l : g.lures()) {
+			max_members = std::max(max_members, l.members);
+		}
+		g.events.clear();
+		g.shots.clear();
+		spawn_ring(g, rng, n - (g.horde.alive_count - g.roaming_walkers()));
+		repair(g);
+	}
+	double sum = 0.0;
+	for (double t : times) {
+		sum += t;
+	}
+	std::printf("air 7 roam hordes+decoy+%d mines %d : mean %7.3f  p95 %7.3f  max %7.3f ms | roaming %d, attractors max %d, "
+				"decoy %s, lure members max %d\n",
+			mines, n, sum / static_cast<double>(std::max<size_t>(1, times.size())), percentile(times, 0.95), percentile(times, 1.0),
+			g.roaming_walkers(), max_attr, ordered ? "ordered" : "REFUSED", max_members);
+}
+// BENCH_AIR_END
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -900,6 +1008,15 @@ int main(int argc, char **argv) {
 	}
 	if (argc > 2 && std::string(argv[2]) == "detect") { // only the step 3e scenario
 		bench_detect(seconds);
+		return 0;
+	}
+	if (argc > 2 && std::string(argv[2]) == "air") { // only the air support scenario
+		bench_air(seconds);
+		return 0;
+	}
+	if (argc > 2 && std::string(argv[2]) == "trench") { // only the trench scenario (and the plain 5,000 one)
+		bench_steps(5000, seconds);
+		bench_trench(5000, seconds);
 		return 0;
 	}
 	if (argc > 2 && std::string(argv[2]) == "vehicles") { // only the step 3f scenario
@@ -923,5 +1040,7 @@ int main(int argc, char **argv) {
 	bench_defence(seconds, 5000, 8, 6);
 	bench_detect(seconds);
 	bench_vehicles(seconds);
+	bench_air(seconds);
+	bench_trench(5000, seconds);
 	return 0;
 }

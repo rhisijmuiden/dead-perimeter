@@ -27,7 +27,7 @@ const POWER_USE := {"water_pump": 3, "barracks": 2, "ciws": 8, "motion_sensor": 
 const LOW_FUEL := 60.0
 const LOW_AMMO := 400
 const TILE_W := 124
-const TILE_SLOTS := 6  # Roads has six tools since the vehicle gate (playtest 3f)
+const TILE_SLOTS := 8  # Base has eight tools since trenches (seven since forest clearing, Roads six)
 
 var world: Node
 var build: Node     # build_controller.gd
@@ -92,6 +92,11 @@ var _contacts: PanelContainer     # contacts_list.gd under the alerts
 var _mine_row: VBoxContainer      # lay / re-arm / clear switch over the build tiles
 var _mine_btns := {}
 var _mine_detail: Label
+# Forest clearing and trenches: mark / cancel switch over the build tiles, one per tool group
+# ("clear_forest" / "trench" -> {row: VBoxContainer, btns: {tool: Button}, detail: Label}).
+var _rect_rows := {}
+var _clear_label: Label           # "Felling forest: N cells" caption in the build bar head
+var _trench_label: Label          # "Trenches: N to dig · M trapped" caption in the build bar head
 var _roaming_watch := false       # a roaming horde spawned and has not been spotted yet
 # Mine blasts within 10 s / 15 m share one alert (chain reactions send one signal per blast).
 var _blast_alert: Variant = null
@@ -137,7 +142,8 @@ func setup(p_world: Node, p_build: Node, p_rig: Node3D) -> void:
 			"hq_completed", "supply_inbound", "supply_delivered", "supply_rating_up",
 			"requisition_inbound", "squad_arrived", "soldier_lost", "turret_alert", "squad_promoted",
 			"sensor_alert", "mine_blast", "drone_report", "roaming_horde_spawned", "aerostat_arrived",
-			"vehicle_arrived", "vehicle_lost", "vehicle_order_done"]:
+			"vehicle_arrived", "vehicle_lost", "vehicle_order_done",
+			"air_support_inbound", "decoy_dropped", "bomb_dropped", "clearing_done", "trench_dug"]:
 		if world.has_signal(sig):
 			world.connect(sig, Callable(self, "_on_" + sig))
 	build.tool_changed.connect(_on_tool_changed)
@@ -1004,6 +1010,12 @@ func _build_build_bar() -> void:
 	_upgrade_label = UIKit.value_label("HudCaption", T.ACCENT)
 	_upgrade_label.visible = false
 	head.add_child(_upgrade_label)
+	_clear_label = UIKit.value_label("HudCaption", T.ACCENT)
+	_clear_label.visible = false
+	head.add_child(_clear_label)
+	_trench_label = UIKit.value_label("HudCaption", T.ACCENT)
+	_trench_label.visible = false
+	head.add_child(_trench_label)
 	_repair_btn = UIKit.button("HUD_AUTO_REPAIR", "ButtonSeg", "walls")
 	_repair_btn.toggle_mode = true
 	_repair_btn.button_pressed = true # core default: on
@@ -1022,6 +1034,7 @@ func _build_build_bar() -> void:
 	v.add_child(_hint_label)
 	_build_tier_row(v)
 	_build_mine_row(v)
+	_build_clear_row(v)
 
 	# Category tabs (Tab / Shift+Tab cycle), mockup style: flat with a Sodium underline.
 	var tabs := UIKit.hbox(2)
@@ -1208,6 +1221,10 @@ func _make_tile(tool: String, hotkey: String) -> Button:
 	b.pressed.connect(func() -> void:
 		# The minefield tile stands for all three mine tools: pressing it again drops whichever is on.
 		if tool == "mines" and build.tool in Catalog.MINE_TOOLS:
+			build.set_tool("")
+		elif tool == "clear_forest" and build.tool in Catalog.CLEAR_TOOLS:
+			build.set_tool("")
+		elif tool == "trench" and build.tool in Catalog.TRENCH_TOOLS:
 			build.set_tool("")
 		else:
 			build.set_tool(tool))
@@ -1454,7 +1471,7 @@ func open_command_panel(keyboard := false) -> void:
 	close_research_panel()
 	close_base_panel()
 	if build.tool != "" and not (build.tool in Catalog.SQUAD_TOOLS) and build.tool != "aerostat_move" \
-			and not (build.tool in Catalog.VEHICLE_TOOLS):
+			and not (build.tool in Catalog.VEHICLE_TOOLS) and not Catalog.AIR_TOOLS.has(build.tool):
 		build.set_tool("")
 	# The selection panel would hide under this one with its range ring still drawn: drop it.
 	if build.selected.x >= 0:
@@ -1707,7 +1724,10 @@ func _refresh_top_bar() -> void:
 	var fuel: float = s.get("fuel", 0.0)
 	_set_res(_res.fuel, Settings.fmt_int(roundi(fuel)), " " + tr("UNIT_LITRE"), fuel < LOW_FUEL)
 	var ammo: int = s.get("ammo", 0)
-	_set_res(_res.ammo, Settings.fmt_int(ammo), "", ammo < LOW_AMMO)
+	# Balance pass 4: ammo also comes in steadily ("+40/min").
+	var ammo_rate: float = s.get("ammo_per_min", 0.0)
+	var ammo_small := "" if ammo_rate <= 0.0 else "+" + Settings.fmt_int(roundi(ammo_rate)) + tr("UNIT_PER_MIN")
+	_set_res(_res.ammo, Settings.fmt_int(ammo), ammo_small, ammo < LOW_AMMO)
 	var prod: float = s.get("power_produced", 0.0)
 	var dem: float = s.get("power_demand", 0.0)
 	var bat_ok: bool = float(s.get("battery", 0.0)) > 0.05
@@ -1722,7 +1742,16 @@ func _refresh_top_bar() -> void:
 			"kpl": int(s.get("rating_kills_per_level", 250)), "k": int(s.get("rating_kills", 0))})
 	else:
 		_stock_tip(_res.materials, "RES_MATERIALS", float(s.get("materials", 0)), s.get("materials_cap", null))
-	_stock_tip(_res.ammo, "RES_AMMO", float(ammo), s.get("ammo_cap", null))
+	if s.has("ammo_per_min"):
+		_res.ammo.wrap.tooltip_text = tr("TIP_AMMO_INCOME").format({
+			"v": Settings.fmt_int(ammo), "cap": Settings.fmt_int(int(s.get("ammo_cap", 0))),
+			"rate": Settings.fmt_int(roundi(ammo_rate)), "line": Settings.fmt_int(roundi(float(s.get("ammo_line_per_min", 0.0)))),
+			"rating": int(s.get("command_rating", 0)), "rating_max": int(s.get("command_rating_max", 20)),
+			"depots": int(s.get("supply_depots", 0)), "depots_max": int(s.get("supply_depots_max", 3)),
+			"dep": Settings.fmt_int(roundi(float(s.get("ammo_depots_per_min", 0.0)))),
+			"drop": Settings.fmt_int(int(s.get("supply_ammo_today", 600)))})
+	else:
+		_stock_tip(_res.ammo, "RES_AMMO", float(ammo), s.get("ammo_cap", null))
 	_stock_tip(_res.fuel, "RES_FUEL", fuel, s.get("fuel_cap", null))
 	_refresh_economy(s)
 	_refresh_points(s)
@@ -1733,6 +1762,20 @@ func _refresh_top_bar() -> void:
 	var upgrading: int = s.get("upgrading", 0)
 	_upgrade_label.visible = upgrading > 0
 	_upgrade_label.text = tr("HUD_UPGRADING").format({"n": upgrading})
+	var felling: int = s.get("clearing_queued", 0)
+	_clear_label.visible = felling > 0
+	_clear_label.text = tr("HUD_CLEARING").format({"n": Settings.fmt_int(felling)})
+	_clear_label.add_theme_color_override(&"font_color", T.ACCENT if int(s.get("clearing_working", 0)) > 0 else T.TEXT_MUTED)
+	_clear_label.tooltip_text = tr("HUD_CLEARING_TOOLTIP")
+	var digging: int = s.get("trench_queued", 0)
+	var trapped: int = s.get("trench_trapped", 0)
+	_trench_label.visible = digging > 0 or trapped > 0
+	_trench_label.text = tr("HUD_TRENCH" if trapped <= 0 else "HUD_TRENCH_TRAPPED").format(
+			{"n": Settings.fmt_int(digging), "t": Settings.fmt_int(trapped)})
+	_trench_label.add_theme_color_override(&"font_color", T.ACCENT if int(s.get("trench_working", 0)) > 0 or trapped > 0 else T.TEXT_MUTED)
+	_trench_label.tooltip_text = tr("HUD_TRENCH_TOOLTIP")
+	if build and (build.tool in Catalog.CLEAR_TOOLS or build.tool in Catalog.TRENCH_TOOLS):
+		_refresh_clear_row()  # the marked-cell count in its line
 
 	var night: bool = s.get("is_night", false)
 	var day: int = s.get("day", 1)
@@ -1898,6 +1941,8 @@ func _noise_icon(kind: String) -> String:
 		"vehicles": return "apc"
 		"tank_gun": return "mbt"
 		"radio_mast": return "radio_mast"
+		"clearing": return "clear_forest"
+		"trenching": return "trench"
 	return "noise"
 
 
@@ -1960,7 +2005,7 @@ func _refresh_affordability() -> void:
 		var cost: int = Catalog.tier_cost(tier) if tool == "wall" else Catalog.cost(tool)
 		lbl.text = Settings.fmt_int(cost) if tool != "wall" else tr("HUD_PER_CELL_TIER").format(
 				{"n": Settings.fmt_int(cost), "tier": tier})
-		if tool == "mines":
+		if tool == "mines" or tool == "clear_forest" or tool == "trench":
 			lbl.text = tr("HUD_PER_CELL").format({"n": Settings.fmt_int(cost)})
 		lbl.add_theme_color_override(&"font_color", T.DANGER if cost > mats else T.TEXT_MUTED)
 
@@ -1972,7 +2017,8 @@ func _refresh_affordability() -> void:
 func _on_tool_changed(tool: String) -> void:
 	for t in _tiles:
 		var b: Button = _tiles[t].button
-		var on: bool = t == tool or (t == "mines" and tool in Catalog.MINE_TOOLS)
+		var on: bool = t == tool or (t == "mines" and tool in Catalog.MINE_TOOLS) \
+				or (t == "clear_forest" and tool in Catalog.CLEAR_TOOLS) or (t == "trench" and tool in Catalog.TRENCH_TOOLS)
 		b.set_pressed_no_signal(on)
 		_tiles[t].art.modulate = T.ACCENT if on else T.TEXT
 	var n_tools: int = Catalog.CATEGORIES[build.category][3].size() if build else 5
@@ -1981,6 +2027,7 @@ func _on_tool_changed(tool: String) -> void:
 	_tip.visible = false
 	_refresh_tier_row()
 	_refresh_mine_row()
+	_refresh_clear_row()
 	_refresh_affordability()
 	if _command and _command.visible:
 		_command.refresh(state)
@@ -1998,6 +2045,9 @@ func _on_preview_changed(info: Dictionary) -> void:
 		return
 	if tool in Catalog.MINE_TOOLS:
 		_mine_tip(tool, info)
+		return
+	if tool in Catalog.CLEAR_TOOLS or tool in Catalog.TRENCH_TOOLS:
+		_clear_tip(tool, info)
 		return
 	if tool in Catalog.POINT_TOOLS:
 		_point_tip(tool, info)
@@ -2129,10 +2179,11 @@ func _on_action_result(r: Dictionary) -> void:
 	if r.get("ok", false):
 		if key == "TOAST_BUILT" or key == "TOAST_HQ_ORDERED":
 			show_toast(tr(key).format({"n": Settings.fmt_int(int(r.get("cost", 0)))}), T.OK)
-		elif key in ["TOAST_MINES_LAID", "TOAST_MINES_REARMED", "TOAST_MINES_CLEARED"]:
+		elif key in ["TOAST_MINES_LAID", "TOAST_MINES_REARMED", "TOAST_MINES_CLEARED", "TOAST_CLEARING_ORDERED",
+				"TOAST_CLEARING_CANCELLED", "TOAST_TRENCH_ORDERED", "TOAST_TRENCH_CANCELLED"]:
 			show_toast(tr(key).format({"n": Settings.fmt_int(int(r.get("n", 0))),
 					"cost": Settings.fmt_int(int(r.get("cost", 0)))}), T.OK)
-		elif key in ["TOAST_DRONE_SENT", "TOAST_AEROSTAT_MOVING", "TOAST_AEROSTAT_LATER"]:
+		elif key in ["TOAST_DRONE_SENT", "TOAST_AEROSTAT_MOVING", "TOAST_AEROSTAT_LATER", "TOAST_AIR_ORDERED"]:
 			show_toast(tr(key).format({"s": Settings.fmt_int(maxi(1, roundi(float(r.get("eta", 0.0)))))}), T.OK)
 		elif key in ["TOAST_ROAD_LAID", "TOAST_PATH_LAID", "TOAST_ROAD_REMOVED"]:
 			show_toast(tr(key).format({"n": Settings.fmt_int(int(r.get("n", 0))),
@@ -2827,7 +2878,8 @@ func _show_command_post() -> void:
 func _on_supply_rating_up(rating: int, reason_key: String) -> void:
 	var st: Dictionary = world.call("get_state")
 	_alerts.push("info", "materials", ["ALERT_RATING_UP_TITLE"], ["ALERT_RATING_UP_BODY", {"why": [reason_key],
-			"n": rating, "rate": Settings.fmt_int(roundi(float(st.get("materials_per_min", 0.0))))}], [], [], 8.0)
+			"n": rating, "rate": Settings.fmt_int(roundi(float(st.get("materials_per_min", 0.0)))),
+			"ammo": Settings.fmt_int(roundi(float(st.get("ammo_per_min", 0.0))))}], [], [], 8.0)
 
 
 func _on_hq_completed() -> void:
@@ -2882,7 +2934,7 @@ func _refresh_supply_alert(sup: Variant) -> void:
 func _on_supply_delivered(food: float, ammo: int, fuel: float) -> void:
 	var st: Dictionary = world.call("get_state")
 	# Less than the contract amounts means storage was full: say so, or the numbers look wrong.
-	var full := food + 0.05 < float(st.get("survivors", 0)) * 1.5 or ammo < 600 or fuel + 0.05 < 40.0
+	var full := food + 0.05 < float(st.get("survivors", 0)) * 1.5 or ammo < int(st.get("supply_ammo_today", 600)) or fuel + 0.05 < 40.0
 	var f: Variant = roundi(food) if is_equal_approx(food, roundf(food)) else Settings.fmt_float(food, 1)
 	# Only what actually came in: "+0 L fuel" reads like a bug.
 	var parts := []
@@ -3074,6 +3126,7 @@ func _on_locale_changed() -> void:
 	if _ptoast.visible:
 		_ptoast.visible = false  # its lines were built in the old language
 	_refresh_mine_row()
+	_refresh_clear_row()
 
 
 # =============================================================================
@@ -3213,6 +3266,30 @@ func _on_roaming_horde_spawned() -> void:
 	_alerts.push("intel", "horde", ["ALERT_ROAMING_TITLE"], ["ALERT_ROAMING_BODY"], [], [], 12.0)
 
 
+# Air support: scout helicopter inbound, decoy down, bomb run result -----------------------
+
+func _on_air_support_inbound(kind: String, eta_s: float) -> void:
+	var s := maxi(1, roundi(eta_s))
+	_alerts.push("info", "helicopter", ["ALERT_AIR_INBOUND_TITLE"],
+			["ALERT_AIR_INBOUND_BODY_BOMB" if kind == "bomb_run" else "ALERT_AIR_INBOUND_BODY_LURE", {"s": s}], [], [], 8.0)
+	if _command.visible:
+		_command.refresh(world.call("get_state"))
+
+
+func _on_decoy_dropped(x: float, y: float) -> void:
+	var p: Vector3 = build.ground_point(x, y) if build else Catalog.point_to_world(x, y)
+	_alerts.push("intel", "noise", ["ALERT_DECOY_TITLE"], ["ALERT_DECOY_BODY", _where_args(p).merged(
+			{"r": roundi(Catalog.DECOY_PULL_M), "min": roundi(Catalog.DECOY_S / 60.0)})], [],
+			[["ALERT_SHOW"], func() -> void: _focus_point(p)], 10.0)
+
+
+func _on_bomb_dropped(kills: int, x: float, y: float) -> void:
+	var p: Vector3 = build.ground_point(x, y) if build else Catalog.point_to_world(x, y)
+	_alerts.push("intel", "mines", ["ALERT_BOMB_TITLE", {"n": kills}] if kills > 0 else ["ALERT_BOMB_TITLE_NONE"],
+			["ALERT_BOMB_BODY", _where_args(p)], [["ALERT_KILLED"], ["{n}", {"n": kills}]],
+			[["ALERT_SHOW"], func() -> void: _focus_point(p)], 10.0)
+
+
 func _on_aerostat_arrived() -> void:
 	_alerts.push("info", "aerostat", ["ALERT_AEROSTAT_TITLE"], ["ALERT_AEROSTAT_BODY"], [],
 			[["ALERT_MOVE"], func() -> void:
@@ -3305,6 +3382,137 @@ func _mine_tip(tool: String, info: Dictionary) -> void:
 	_place_tip()
 
 
+# Forest clearing sub-tools -------------------------------------------------------------------
+
+## Mark / Cancel switch, shown over the tiles while a clearing tool is on (like the mine modes).
+## The line under it says what the mode does and costs; R switches, right-drag always cancels.
+## Trenches use the same row (Mark / Cancel) with their own tools and line.
+func _build_clear_row(v: VBoxContainer) -> void:
+	_build_rect_row(v, "clear_forest", Catalog.CLEAR_TOOLS)
+	_build_rect_row(v, "trench", Catalog.TRENCH_TOOLS)
+
+
+func _build_rect_row(v: VBoxContainer, key: String, tools: Array) -> void:
+	var box := UIKit.vbox(6)
+	box.visible = false
+	var btns := {}
+	var row := UIKit.hbox(6)
+	var group := ButtonGroup.new()
+	group.allow_unpress = false
+	for t in tools:
+		var b := UIKit.button("", "ButtonSeg", key if t == tools[0] else "close")
+		b.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+		b.toggle_mode = true
+		b.button_group = group
+		b.focus_mode = Control.FOCUS_NONE
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.custom_minimum_size = Vector2(0, 38)
+		b.alignment = HORIZONTAL_ALIGNMENT_CENTER
+		b.pressed.connect(func() -> void: build.set_tool(t))
+		row.add_child(b)
+		btns[t] = b
+	box.add_child(row)
+	var foot := UIKit.hbox(8)
+	var detail := UIKit.value_label("HudLabel")
+	detail.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	foot.add_child(detail)
+	foot.add_child(UIKit.key_chip("R"))
+	foot.add_child(UIKit.label("HUD_MINE_CYCLE", "HudCaption"))
+	box.add_child(foot)
+	v.add_child(box)
+	_rect_rows[key] = {"row": box, "btns": btns, "detail": detail}
+
+
+func _refresh_clear_row() -> void:
+	if _rect_rows.is_empty() or build == null:
+		return
+	for key in _rect_rows:
+		var r: Dictionary = _rect_rows[key]
+		var tools: Array = Catalog.CLEAR_TOOLS if key == "clear_forest" else Catalog.TRENCH_TOOLS
+		var show: bool = build.tool in tools
+		(r.row as Control).visible = show
+		if not show:
+			continue
+		for t in r.btns:
+			var b: Button = r.btns[t]
+			b.text = tr(Catalog.name_key(t))
+			b.tooltip_text = tr("HINT_" + t.to_upper())
+			b.set_pressed_no_signal(t == build.tool)
+		var label: Label = r.detail
+		if key == "clear_forest":
+			label.text = tr("HUD_CLEAR_LINE_" + str(build.tool).to_upper()).format({
+					"n": Catalog.CLEAR_COST, "wood": Catalog.CLEAR_WOOD, "max": Catalog.CLEAR_MAX,
+					"queued": Settings.fmt_int(int(state.get("clearing_queued", 0)))})
+		else:
+			label.text = tr("HUD_TRENCH_LINE_" + str(build.tool).to_upper()).format({
+					"n": Catalog.TRENCH_COST, "max": Catalog.TRENCH_MAX, "fill": Catalog.TRENCH_FILL,
+					"queued": Settings.fmt_int(int(state.get("trench_queued", 0))),
+					"dug": Settings.fmt_int(int(state.get("trenches_dug", 0)))})
+
+
+## In-game duration of `game_s` game seconds (one game second is 1.75 in-game minutes by day), as
+## "45 min" or "2h 10m".
+func _game_duration(game_s: float) -> String:
+	var mins := maxi(1, roundi(game_s * 840.0 / 480.0))
+	if mins < 60:
+		return tr("DURATION_M").format({"m": mins})
+	return tr("DURATION_HM").format({"h": mins / 60, "m": mins % 60})
+
+
+## Cursor tip for the clearing tools: forest cells and field size, cost and how long the crew
+## needs (or the refund when cancelling), why not.
+func _clear_tip(tool: String, info: Dictionary) -> void:
+	var cancel: bool = info.get("cancel", false)
+	var trench: bool = tool in Catalog.TRENCH_TOOLS  # same tip, its own texts
+	_tip_labels.tier_row.visible = false
+	_tip_labels.name.text = tr(Catalog.name_key(("trench_cancel" if trench else "clear_forest_cancel") if cancel else tool))
+	var n: int = info.get("count", 0)
+	var sz: Vector2i = info.get("size", Vector2i.ONE)
+	var eta := float(info.get("eta", 0.0))
+	var pre := "TIP_TRENCH_" if trench else "TIP_CLEAR_"
+	var line := tr(pre + ("COUNT_ONE" if n == 1 else "COUNT")).format({"n": Settings.fmt_int(n), "w": sz.x, "h": sz.y})
+	if cancel:
+		line = tr(pre + "CANCEL_COUNT").format({"n": Settings.fmt_int(n), "w": sz.x, "h": sz.y})
+		if trench and int(info.get("filled", 0)) > 0:
+			line += "\n" + tr("TIP_TRENCH_FILL_IN").format({"n": Settings.fmt_int(int(info.get("filled", 0)))})
+	elif n > 0:
+		line += "\n" + (tr(pre + "ETA").format({"t": _game_duration(eta)}) if eta > 0.0 else tr("TIP_CLEAR_NO_CREW"))
+	_tip_labels.count.text = line
+	_tip_labels.count.add_theme_color_override(&"font_color", T.TEXT_MUTED)
+	var mats: int = state.get("materials", 0)
+	var cost: int = info.get("cost", 0)
+	var refund: int = info.get("refund", 0)
+	_tip_labels.cost_row.visible = n > 0
+	if cancel:
+		_tip_labels.cost.text = tr("TIP_REFUND").format({"n": Settings.fmt_int(refund)})
+		_tip_labels.cost.add_theme_color_override(&"font_color", T.OK)
+	else:
+		_tip_labels.cost.text = Settings.fmt_int(cost)
+		_tip_labels.cost.add_theme_color_override(&"font_color", T.DANGER if cost > mats else T.TEXT)
+	var reason := str(info.get("reason", ""))
+	_tip_labels.reason.visible = not info.get("valid", false) and reason != ""
+	if _tip_labels.reason.visible:
+		_tip_labels.reason.text = _reason_text(reason, "", cost - mats)
+	_tip_labels.keys.visible = true
+	_tip_labels.key_lbl.text = tr("HUD_MINE_CYCLE")
+	_tip.visible = true
+	_tip.reset_size()
+	_place_tip()
+
+
+## Trenches: the dig queue ran empty.
+func _on_trench_dug(cells: int) -> void:
+	_alerts.push("info", "trench", ["ALERT_TRENCH_DUG_TITLE", {"n": cells}],
+			["ALERT_TRENCH_DUG_BODY", {"n": cells, "fill": Catalog.TRENCH_FILL}], [], [], 8.0)
+
+
+## Forest clearing: the queue ran empty (alert with what it brought back).
+func _on_clearing_done(cells: int, materials: int) -> void:
+	_alerts.push("info", "clear_forest", ["ALERT_CLEARING_DONE_TITLE", {"n": cells}],
+			["ALERT_CLEARING_DONE_BODY", {"n": cells, "m": materials}], [], [], 8.0)
+
+
 ## Cursor tip for "Send drone" and "Move aerostat": distance and flight time, or why not.
 func _point_tip(tool: String, info: Dictionary) -> void:
 	_tip_labels.tier_row.visible = false
@@ -3312,15 +3520,19 @@ func _point_tip(tool: String, info: Dictionary) -> void:
 	_tip_labels.keys.visible = false
 	_tip_labels.name.text = tr(Catalog.name_key(tool))
 	var valid: bool = info.get("valid", false)
-	_tip_labels.count.text = tr("TIP_FLIGHT").format({"m": Settings.fmt_int(roundi(float(info.get("distance", 0.0)))),
-			"s": Settings.fmt_int(maxi(1, roundi(float(info.get("eta", 0.0)))))})
+	if Catalog.AIR_TOOLS.has(tool):  # air support: flight time from the map edge and the CP price
+		_tip_labels.count.text = tr("TIP_AIR").format({"s": Settings.fmt_int(maxi(1, roundi(float(info.get("eta", 0.0))))),
+				"cost": Settings.fmt_int(int(info.get("cost", 0)))})
+	else:
+		_tip_labels.count.text = tr("TIP_FLIGHT").format({"m": Settings.fmt_int(roundi(float(info.get("distance", 0.0)))),
+				"s": Settings.fmt_int(maxi(1, roundi(float(info.get("eta", 0.0)))))})
 	_tip_labels.count.add_theme_color_override(&"font_color", T.ACCENT if valid else T.TEXT_MUTED)
 	var reason := str(info.get("reason", ""))
 	_tip_labels.reason.visible = not valid and reason != ""
 	if reason == "ERR_NOT_CHARGED":
 		_tip_labels.reason.text = tr("ERR_NOT_CHARGED_P").format({"p": roundi(float(info.get("battery", 0.0)) * 100.0)})
 	else:
-		_tip_labels.reason.text = tr(reason)
+		_tip_labels.reason.text = _reason_text(reason, str(info.get("requires", "")), 0)
 	_tip.visible = true
 	_tip.reset_size()
 	_place_tip()

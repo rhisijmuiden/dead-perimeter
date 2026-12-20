@@ -190,8 +190,8 @@ void Game::assign_jobs() {
 		const Vec2 c = structures[static_cast<size_t>(i)].center();
 		return (c.x - cp.x) * (c.x - cp.x) + (c.y - cp.y) * (c.y - cp.y);
 	};
-	// With auto repair off the crew slots stay while the upgrade queue has work.
-	crew_for_upgrades_ = !auto_repair_ && !upgrade_queue_.empty();
+	// With auto repair off the crew slots stay while the upgrade or clearing queue has work.
+	crew_for_upgrades_ = !auto_repair_ && (!upgrade_queue_.empty() || !clear_queue_.empty() || !trench_queue_.empty());
 	for (JobCat c : priority_) {
 		if (c == JobCat::Repair) {
 			if (auto_repair_ || crew_for_upgrades_) {
@@ -406,6 +406,19 @@ void Game::materials_income(float dt) {
 		const int whole = static_cast<int>(materials_acc_);
 		materials_acc_ -= static_cast<float>(whole);
 		add_materials_capped(whole);
+	}
+}
+
+void Game::ammo_income(float dt) {
+	// Balance pass 4: same as materials, whole rounds, lost at a full store.
+	ammo_acc_ += ammo_per_min() * dt / 60.0f;
+	if (ammo_acc_ >= 1.0f) {
+		const int whole = static_cast<int>(ammo_acc_);
+		ammo_acc_ -= static_cast<float>(whole);
+		const int cap = ammo_cap();
+		if (ammo < cap) {
+			ammo = std::min(cap, ammo + whole);
+		}
 	}
 }
 

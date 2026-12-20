@@ -153,10 +153,10 @@ public:
 	// --- Contract API
 	void new_game(int64_t seed);
 	Vector2i world_to_cell(const Vector3 &pos) const;
-	Vector2i pick_cell(const Vector3 &origin, const Vector3 &dir) const;
 	Vector3 cell_to_world(const Vector2i &cell) const;
 	Vector2i get_map_size() const;
 	Vector2i get_command_post_cell() const; // top-left cell of the 2x2 command post
+	Vector2 get_base_center() const; // centre of the post / bunker footprint in metres (x, y = world x, z); (-1, -1) before start
 	Dictionary get_cell_info(const Vector2i &cell) const;
 	Dictionary preview_wall_line(const Vector2i &from, const Vector2i &to, int tier = -1) const;
 	int build_wall_line(const Vector2i &from, const Vector2i &to, int tier = -1);
@@ -170,6 +170,13 @@ public:
 	Array get_power_links() const;
 	Dictionary get_mg_arc(const Vector2i &cell) const;
 	Dictionary get_mg_arc_preview(const Vector2i &cell, int rotation) const;
+	// Wall-mount placement (MG tower, CIWS, motion sensor): the wall cell the mouse ray really hits,
+	// counting the wall's height, so pointing at a wall top picks that wall and not the ground behind
+	// it; else a wall cell right next to the ground hit (snap). (-1, -1): no wall there.
+	Vector2i pick_wall_cell(const Vector3 &origin, const Vector3 &dir, const Vector3 &ground) const;
+	// Wall cells within `radius` cells of `center` where `kind` can be mounted ("ok") and, for a
+	// CIWS, walls that are too low ("low"); world points on the wall top, for the build preview.
+	Dictionary get_wall_mount_cells(const String &kind, const Vector2i &center, int radius) const;
 	void set_time_scale(double scale);
 	void skip_to_night();
 	Dictionary get_state() const;
@@ -220,7 +227,23 @@ public:
 	int clear_mines(const Vector2i &from, const Vector2i &to);
 	PackedInt32Array get_mines() const; // cell_index * 4 + state (1 armed, 2 spent)
 	int get_mines_version() const;
+	// Forest clearing (rectangles a..b, max CLEAR_RECT_MAX cells a side).
+	Dictionary can_mark_clearing(const Vector2i &a, const Vector2i &b) const; // {ok, reason, count, cost, eta}
+	int mark_clearing(const Vector2i &a, const Vector2i &b);
+	int cancel_clearing(const Vector2i &a, const Vector2i &b);
+	PackedInt32Array get_clearing() const; // marked cells in queue order: cell_index * 4 + (1 queued, 2 being felled)
+	int get_clearing_version() const;
+	// Trenches (rectangles a..b, max TRENCH_RECT_MAX cells a side).
+	Dictionary can_mark_trench(const Vector2i &a, const Vector2i &b) const; // {ok, reason, count, cost, eta}
+	int mark_trench(const Vector2i &a, const Vector2i &b);
+	int cancel_trench(const Vector2i &a, const Vector2i &b); // marks cancelled (refund) + dug cells filled in
+	// cell_index * 16 + code: 1 marked, 2 being dug, 3 + fill (0..TRENCH_FILL) dug.
+	PackedInt32Array get_trenches() const;
+	int get_trench_version() const;
 	bool move_aerostat(double x, double y);
+	// Air support (scout heli payloads): kind "lure_drop" / "bomb_run", target in metres.
+	bool air_support(const String &kind, double x, double y);
+	Dictionary can_air_support(const String &kind, double x, double y) const; // {ok, reason, cost, eta}
 	PackedByteArray get_visibility() const; // vis_w x vis_h bytes, 1 = lit (4 m cells)
 	Vector2i get_visibility_size() const;
 	// Step 3f vehicles and roads
@@ -252,6 +275,7 @@ public:
 
 	// Dev helper (smoke test): run the simulation for `seconds` game seconds right now.
 	void debug_advance(double seconds);
+	void debug_set_supply_line(bool on); // tests: stop the steady materials/ammo income
 	// Dev helpers (game/dev/render_bench.gd): spawn `count` zombies on a ring around the command post,
 	// and render counters {sync_usec, wall_rebuilds, wall_color_updates, pole_lamps_lit}.
 	int debug_spawn_zombies(int count, double min_radius, double max_radius);
@@ -289,7 +313,8 @@ private:
 		float last_flash = 0.0f; // mg: to spot a new shot (re-roll the flash shape)
 		Node3D *gate_hinge = nullptr; // gate
 		CPUParticles3D *smoke = nullptr; // generator
-		OmniLight3D *lamp = nullptr; // command post / generator lamp
+		OmniLight3D *lamp = nullptr; // command post / generator lamp / pole lamp / barracks window spill
+		float flicker_seed = 0.0f; // pole: phase of its brown-out flicker
 		float smoke_dir = 1e9f; // generator: wind direction the smoke drift was last set for
 		// Step 3a
 		Node3D *crops = nullptr; // field: crop rows, scaled by growth / trampling
@@ -419,7 +444,7 @@ private:
 		bool has_prev = false, blades_shown = true, disc_shown = true, cabin_shown = false;
 		float sent_strength = -1.0f;
 	};
-	HeliVis supply_vis_, troop_vis_;
+	HeliVis supply_vis_, troop_vis_, scout_vis_; // scout: air support flight (no rotor wash: it stays at cruise height)
 	MeshInstance3D *heli_crate_ = nullptr;
 	Ref<ArrayMesh> heli_body_mesh_, heli_lights_mesh_, heli_blades_mesh_, heli_tail_mesh_, heli_cabin_mesh_, heli_slider_mesh_;
 	Ref<Shader> rotor_shader_;
@@ -453,10 +478,14 @@ private:
 	uint64_t stat_fx_usec_ = 0, stat_drain_usec_ = 0; // last frame: update_fx, drain_events (sim events -> FX, tracers)
 	uint64_t stat_worn_usec_ = 0, stat_worn_updates_ = 0; // last / count of worn-ground refreshes
 	uint32_t stat_wall_rebuilds_ = 0, stat_wall_color_updates_ = 0, stat_pole_lamps_ = 0;
+	uint32_t stat_shadow_lights_ = 0, stat_light_cands_ = 0; // light budget: shadowed / candidate local lights
 	int64_t stat_wall_tris_ = 0, stat_wall_shadow_tris_ = 0; // per drawn copy, after the last rebuild
 
 	// Shared materials
 	float smoke_gain_ = -1.0f; // diesel smoke albedo gain last sent (update_lighting)
+	float sun_size_ = -1.0f; // sun / moon angular size last sent (update_lighting)
+	float sky_sent_day_ = -1.0f; // daylight the sky uniforms were last set for
+	Ref<ShaderMaterial> m_sky_;
 	Ref<StandardMaterial3D> m_vcol_, m_olive_, m_dark_metal_, m_sandbag_, m_concrete_, m_smoke_, m_wire_, m_cable_, m_wood_, m_steel_;
 	Ref<ShaderMaterial> m_zombie_, m_zombie_far_, m_flash_, m_tracer_, m_beam_, m_survivor_;
 	Ref<StandardMaterial3D> m_canvas_, m_soil_, m_tin_, m_white_, m_red_light_, m_lamp_glow_;
@@ -509,6 +538,16 @@ private:
 	void update_survivors(float real_dt);
 	void update_tracers(float real_dt);
 	void update_lighting();
+	// Phase 5 light budget: real shadows only for the few local lights (searchlights, flares, lamps)
+	// nearest the camera focus, per quality preset (re-ranked 4x a second).
+	struct LightCand {
+		Light3D *light;
+		float score;
+	};
+	std::vector<LightCand> light_cands_;
+	float light_budget_t_ = 0.0f;
+	void update_light_budget(float real_dt);
+	Vector3 camera_focus() const;
 	// Step 3c models (dp_world_render.cpp, end of file).
 	void make_command_post_visual(StructVisual &v, Node3D *root, const dp::Structure &s);
 	void make_barracks_visual(StructVisual &v, Node3D *root, const dp::Structure &s);
@@ -546,6 +585,30 @@ private:
 	void update_auto_marker(StructVisual &v, const dp::Structure &s);
 	void build_troop_heli();
 	void update_troop_heli(float real_dt);
+	// Air support (end of dp_world_render.cpp): the scout helicopter and the decoy beacons (mast + siren
+	// with a flashing orange lamp; batched, one draw each).
+	MMBatch decoy_mast_mm_, decoy_lamp_mm_;
+	void build_air_support();
+	void update_air_support(float real_dt);
+	// Forest clearing (dp_world_render.cpp, end of file).
+	void build_clearing();
+	void update_clearing_visuals();
+	void sync_trees();
+	MMBatch clear_marks_mm_, stumps_mm_;
+	uint32_t seen_clearing_ver_ = 0xFFFFFFFFu, seen_clear_flushes_ = 0;
+	uint64_t seen_stumps_ = ~0ull;
+	size_t seen_cleared_ = 0;
+	bool seen_trees_valid_ = false;
+	uint64_t stat_forest_usec_ = 0, stat_forest_updates_ = 0; // last / count of per-chunk forest rebuilds
+	// Trenches (dp_world_render.cpp, end of file): string outline per marked cell, a dark pit (instance
+	// colour = fill) plus a spoil rim per dug cell; rebuilt when the trench layout changes, pit colours
+	// recoloured in place when only the fill changes.
+	void build_trenches();
+	void update_trench_visuals();
+	MMBatch trench_marks_mm_, trench_pit_mm_, trench_rim_mm_;
+	uint32_t seen_trench_ver_ = 0xFFFFFFFFu, seen_trench_fill_ver_ = 0xFFFFFFFFu, seen_trench_dug_ver_ = 0xFFFFFFFFu;
+	int64_t stat_forest_cells_ = 0; // cells in the last one
+	uint64_t stat_trees_usec_ = 0; // last full tree rebuild (every chunk), for comparison
 	void snap_new_tracers();
 	// Step 3e models (dp_world_render.cpp, section "step 3e models" at the end). Sensors, drone
 	// stations and radar towers are structure visuals; drones, mines, contacts, blasts and the

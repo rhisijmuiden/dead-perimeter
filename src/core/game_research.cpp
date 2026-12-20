@@ -42,6 +42,8 @@ const ResearchInfo NODES[RESEARCH_COUNT] = {
 	{ "motor_pool", "construction", 30, 3.0f, -1, "garage,patrol_4x4,mrap,apc" },
 	{ "paved_roads", "construction", 20, 2.0f, R(Research::MotorPool), "road" },
 	{ "heavy_armour", "defence", 80, 5.0f, R(Research::MotorPool), "heavy_hangar,mbt", R(Research::WallT4) },
+	// Air support: scout helicopter payloads (decoy drop, bomb run), between drones and radar in cost.
+	{ "heli_payload", "intel", 45, 4.0f, R(Research::Drones), "lure_drop,bomb_run" },
 };
 const ResearchInfo NO_NODE = { "", "", 0, 0.0f, -1, "" };
 
@@ -642,7 +644,7 @@ void Game::upgrade_removed(int idx) {
 	s.upgrade_paid = 0;
 	upgrade_queue_.erase(std::remove(upgrade_queue_.begin(), upgrade_queue_.end(), idx), upgrade_queue_.end());
 	add_materials_capped(refund);
-	if (upgrade_queue_.empty() && crew_for_upgrades_) {
+	if (upgrade_queue_.empty() && clear_queue_.empty() && trench_queue_.empty() && crew_for_upgrades_) {
 		jobs_dirty_ = true;
 	}
 }

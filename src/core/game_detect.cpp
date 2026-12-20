@@ -34,6 +34,8 @@ const char *contact_source_name(ContactSource s) {
 			return "drone";
 		case ContactSource::LastSeen:
 			return "last_seen";
+		case ContactSource::Decoy:
+			return "decoy";
 		default:
 			return "radar";
 	}
@@ -112,6 +114,8 @@ void Game::reset_detect() {
 		g = RoamGroup();
 	}
 	any_roam_ = false;
+	roam_serial_ = 0;
+	reset_air(); // air support lures hold roam slots: reset with them
 }
 
 void Game::set_fog_of_war(bool on) {
@@ -140,6 +144,7 @@ void Game::update_detect(float dt) {
 	if (game_over) {
 		return;
 	}
+	update_air(dt); // air support: scout flight, drops, lures (before update_roaming: a new lure group is `fresh`)
 	update_roaming(dt);
 	update_drones(dt);
 	update_radar(dt);
@@ -967,8 +972,8 @@ void Game::update_drones(float dt) {
 			const float r2 = DRONE_LURE_RADIUS * DRONE_LURE_RADIUS;
 			auto lure = [&](int j) {
 				const size_t k = static_cast<size_t>(j);
-				if (!horde.alive[k]) {
-					return;
+				if (!horde.alive[k] || horde.trench[k] >= 0) {
+					return; // trapped in a trench: stays down there
 				}
 				const float dx = d.x - horde.x[k], dy = d.y - horde.y[k];
 				const float q = dx * dx + dy * dy;
@@ -1359,16 +1364,17 @@ void Game::update_mines(float dt) {
 	}
 }
 
-void Game::detonate(int cell) {
-	mines_[static_cast<size_t>(cell)] = 2;
-	--mines_armed_;
-	++mines_spent_;
-	++mines_version_;
-	const CellPos cc{ cell % terrain.w, cell / terrain.w };
-	const Vec2 p = cell_center(cc.x, cc.y);
-	// The dead: killed within MINE_KILL_R, MINE_HURT_DMG within MINE_HURT_R.
+// One blast at (px, py) (mines, air support bombs): walkers within kill_r die, within hurt_r they take
+// hurt_dmg (falling off linearly to 0 at hurt_r when `falloff`); soldiers on the ground the same (lost
+// within kill_r), survivors outside within kill_r die (`death_key`); own structures with a footprint cell
+// centre within struct_r take struct_dmg once. Counts the kills (add_kills) and returns them.
+int Game::blast_damage(float px, float py, float kill_r, float hurt_r, float hurt_dmg, bool falloff, float struct_r, float struct_dmg,
+		const char *death_key) {
+	const Vec2 p{ px, py };
+	const float span = std::max(1e-3f, hurt_r - kill_r);
+	auto hurt_at = [&](float d) { return falloff ? hurt_dmg * clampf(1.0f - (d - kill_r) / span, 0.0f, 1.0f) : hurt_dmg; };
 	int kills = 0;
-	const float kr2 = MINE_KILL_R * MINE_KILL_R, hr2 = MINE_HURT_R * MINE_HURT_R;
+	const float kr2 = kill_r * kill_r, hr2 = hurt_r * hurt_r;
 	auto hit = [&](int j) {
 		const size_t k = static_cast<size_t>(j);
 		if (!horde.alive[k]) {
@@ -1382,21 +1388,100 @@ void Game::detonate(int cell) {
 		if (q <= kr2) {
 			horde.hp[k] = 0.0f;
 		} else {
-			horde.hp[k] -= MINE_HURT_DMG;
+			horde.hp[k] -= hurt_at(std::sqrt(q));
 		}
 		if (horde.hp[k] <= 0.0f) {
 			horde.kill(j);
 			++kills;
 		}
 	};
-	if (horde_query_cheaper(MINE_HURT_R)) {
-		horde.query(p.x, p.y, MINE_HURT_R, hit);
+	if (horde_query_cheaper(hurt_r)) {
+		horde.query(p.x, p.y, hurt_r, hit);
 	} else {
 		for (size_t k = 0; k < horde.capacity(); ++k) {
 			hit(static_cast<int>(k));
 		}
 	}
 	add_kills(kills);
+	const CellPos cc{ static_cast<int>(clampf(p.x / CELL, 0.0f, static_cast<float>(terrain.w - 1))),
+		static_cast<int>(clampf(p.y / CELL, 0.0f, static_cast<float>(terrain.h - 1))) };
+	// Own people: soldiers on the ground within hurt_r (lost within kill_r), survivors outside within
+	// kill_r die (they route around armed mines, so a mine death is rare).
+	for (Squad &q : squads_) {
+		for (size_t k = q.soldiers.size(); k-- > 0;) {
+			Soldier &so = q.soldiers[k];
+			if (so.inside || so.on_cell >= 0) {
+				continue;
+			}
+			const float d = dist(so.x, so.y, p.x, p.y);
+			if (d > hurt_r) {
+				continue;
+			}
+			so.hp -= d <= kill_r ? so.hp : hurt_at(d);
+			if (so.hp <= 0.0f) {
+				lose_soldier(q, k);
+			}
+		}
+	}
+	squads_.erase(std::remove_if(squads_.begin(), squads_.end(), [](const Squad &q) { return q.soldiers.empty(); }), squads_.end());
+	for (size_t i = 0; i < survivors.size();) {
+		const Survivor &sv = survivors[i];
+		if (sv.inside || dist(sv.x, sv.y, p.x, p.y) > kill_r) {
+			++i;
+			continue;
+		}
+		GameEvent e;
+		e.type = GameEvent::SurvivorDied;
+		e.name = sv.name;
+		e.key = death_key;
+		e.cell = cc;
+		events.push_back(e);
+		grief_ = std::max(-40.0f, grief_ + MORALE_PER_DEATH);
+		death_days_.push_back(clock.day);
+		survivors.erase(survivors.begin() + static_cast<std::ptrdiff_t>(i));
+		jobs_dirty_ = true;
+		++survivors_version;
+	}
+	// Own structures with a footprint cell centre within struct_r (each hit once).
+	thread_local std::vector<int> hit_structs;
+	hit_structs.clear();
+	const int rc = static_cast<int>(std::ceil(struct_r / CELL)) + 1;
+	for (int oy = -rc; oy <= rc; ++oy) {
+		for (int ox = -rc; ox <= rc; ++ox) {
+			const CellPos c{ cc.x + ox, cc.y + oy };
+			if (!in_bounds(c)) {
+				continue;
+			}
+			const Vec2 q = cell_center(c.x, c.y);
+			if (dist(q.x, q.y, p.x, p.y) > struct_r + 1e-3f) {
+				continue;
+			}
+			const int32_t si = struct_at[static_cast<size_t>(cell_index(c))];
+			if (si >= 0 && std::find(hit_structs.begin(), hit_structs.end(), si) == hit_structs.end()) {
+				hit_structs.push_back(si);
+			}
+		}
+	}
+	for (const int si : hit_structs) {
+		if (structures[static_cast<size_t>(si)].alive()) {
+			damage_structure(si, struct_dmg);
+			if (game_over) {
+				break;
+			}
+		}
+	}
+	return kills;
+}
+
+void Game::detonate(int cell) {
+	mines_[static_cast<size_t>(cell)] = 2;
+	--mines_armed_;
+	++mines_spent_;
+	++mines_version_;
+	const CellPos cc{ cell % terrain.w, cell / terrain.w };
+	const Vec2 p = cell_center(cc.x, cc.y);
+	// The dead: killed within MINE_KILL_R, MINE_HURT_DMG within MINE_HURT_R; own people and structures too.
+	const int kills = blast_damage(p.x, p.y, MINE_KILL_R, MINE_HURT_R, MINE_HURT_DMG, false, MINE_STRUCT_R, MINE_STRUCT_DMG, "DEATH_MINE");
 	// Walkers left around the blast (for the contact estimate).
 	int around = kills;
 	auto count_near = [&](int j) {
@@ -1408,71 +1493,6 @@ void Game::detonate(int cell) {
 	} else {
 		for (size_t k = 0; k < horde.capacity(); ++k) {
 			count_near(static_cast<int>(k));
-		}
-	}
-	// Own people: soldiers on the ground within MINE_HURT_R (lost within MINE_KILL_R), survivors
-	// outside within MINE_KILL_R die (they route around armed mines, so this is rare).
-	for (Squad &q : squads_) {
-		for (size_t k = q.soldiers.size(); k-- > 0;) {
-			Soldier &so = q.soldiers[k];
-			if (so.inside || so.on_cell >= 0) {
-				continue;
-			}
-			const float d = dist(so.x, so.y, p.x, p.y);
-			if (d > MINE_HURT_R) {
-				continue;
-			}
-			so.hp -= d <= MINE_KILL_R ? so.hp : MINE_HURT_DMG;
-			if (so.hp <= 0.0f) {
-				lose_soldier(q, k);
-			}
-		}
-	}
-	squads_.erase(std::remove_if(squads_.begin(), squads_.end(), [](const Squad &q) { return q.soldiers.empty(); }), squads_.end());
-	for (size_t i = 0; i < survivors.size();) {
-		const Survivor &sv = survivors[i];
-		if (sv.inside || dist(sv.x, sv.y, p.x, p.y) > MINE_KILL_R) {
-			++i;
-			continue;
-		}
-		GameEvent e;
-		e.type = GameEvent::SurvivorDied;
-		e.name = sv.name;
-		e.key = "DEATH_MINE";
-		e.cell = cc;
-		events.push_back(e);
-		grief_ = std::max(-40.0f, grief_ + MORALE_PER_DEATH);
-		death_days_.push_back(clock.day);
-		survivors.erase(survivors.begin() + static_cast<std::ptrdiff_t>(i));
-		jobs_dirty_ = true;
-		++survivors_version;
-	}
-	// Own structures with a footprint cell centre within MINE_STRUCT_R (each hit once).
-	thread_local std::vector<int> hit_structs;
-	hit_structs.clear();
-	const int rc = static_cast<int>(std::ceil(MINE_STRUCT_R / CELL));
-	for (int oy = -rc; oy <= rc; ++oy) {
-		for (int ox = -rc; ox <= rc; ++ox) {
-			const CellPos c{ cc.x + ox, cc.y + oy };
-			if (!in_bounds(c)) {
-				continue;
-			}
-			const Vec2 q = cell_center(c.x, c.y);
-			if (dist(q.x, q.y, p.x, p.y) > MINE_STRUCT_R + 1e-3f) {
-				continue;
-			}
-			const int32_t si = struct_at[static_cast<size_t>(cell_index(c))];
-			if (si >= 0 && std::find(hit_structs.begin(), hit_structs.end(), si) == hit_structs.end()) {
-				hit_structs.push_back(si);
-			}
-		}
-	}
-	for (const int si : hit_structs) {
-		if (structures[static_cast<size_t>(si)].alive()) {
-			damage_structure(si, MINE_STRUCT_DMG);
-			if (game_over) {
-				break;
-			}
 		}
 	}
 	MineBlast b;
@@ -1506,7 +1526,10 @@ void Game::detect_dusk() {
 	}
 	const Vec2 base = cp_center();
 	for (size_t i = 0; i < horde.capacity(); ++i) {
-		if (horde.alive[i] && horde.roam[i] && dist(horde.x[i], horde.y[i], base.x, base.y) <= ROAM_JOIN_RADIUS) {
+		// A group held at a decoy stays there (the decoy pulls harder than the base); it joins at the
+		// next dusk if it is still close then.
+		if (horde.alive[i] && horde.roam[i] && !roam_[horde.roam[i] - 1].lure_id &&
+				dist(horde.x[i], horde.y[i], base.x, base.y) <= ROAM_JOIN_RADIUS) {
 			horde.roam[i] = 0; // joins the siege (flow field)
 		}
 	}
@@ -1529,7 +1552,7 @@ int Game::debug_spawn_roaming(int n) {
 	return horde.alive_count - before;
 }
 
-void Game::spawn_roaming(int n) {
+bool Game::spawn_roaming(int n) {
 	int slot = -1;
 	for (int g = 0; g < ROAM_SLOTS; ++g) {
 		if (!roam_[g].active) {
@@ -1537,8 +1560,11 @@ void Game::spawn_roaming(int n) {
 			break;
 		}
 	}
-	if (slot < 0 || n <= 0) {
-		return;
+	if (slot < 0) {
+		return false;
+	}
+	if (n <= 0) {
+		return true;
 	}
 	if (flow.empty()) {
 		rebuild_flow();
@@ -1564,12 +1590,13 @@ void Game::spawn_roaming(int n) {
 		found = open_at(start.x, start.y);
 	}
 	if (!found) {
-		return;
+		return true;
 	}
 	RoamGroup &g = roam_[slot];
 	g = RoamGroup();
 	g.active = true;
 	g.fresh = true;
+	g.serial = ++roam_serial_;
 	for (int k = 0; k < ROAM_WAYPOINTS; ++k) {
 		for (int tries = 0; tries < 30; ++tries) {
 			const Vec2 w{ detect_rng_.range(0.1f, 0.9f) * mw, detect_rng_.range(0.1f, 0.9f) * mh };
@@ -1596,13 +1623,16 @@ void Game::spawn_roaming(int n) {
 		horde.roam[static_cast<size_t>(idx)] = static_cast<uint8_t>(slot + 1);
 	}
 	any_roam_ = true;
+	return true;
 }
 
 void Game::update_roaming(float dt) {
-	if (roam_time_ >= 0.0f && !clock.is_night() && clock.minutes >= roam_time_) {
+	// Today's roaming horde. Every slot in use (roaming groups, lure groups): it waits until one frees
+	// up that day instead of being skipped.
+	const int before = horde.alive_count;
+	if (roam_time_ >= 0.0f && !clock.is_night() && clock.minutes >= roam_time_ &&
+			spawn_roaming(std::min(ROAM_MAX, ROAM_BASE + ROAM_PER_DAY * clock.day))) {
 		roam_time_ = -1.0f;
-		const int before = horde.alive_count;
-		spawn_roaming(std::min(ROAM_MAX, ROAM_BASE + ROAM_PER_DAY * clock.day));
 		if (horde.alive_count > before) {
 			GameEvent e;
 			e.type = GameEvent::RoamingHordeSpawned;
@@ -1613,7 +1643,6 @@ void Game::update_roaming(float dt) {
 		return;
 	}
 	bool any = false;
-	const Vec2 base = cp_center();
 	for (RoamGroup &g : roam_) {
 		if (!g.active) {
 			continue;
@@ -1628,6 +1657,11 @@ void Game::update_roaming(float dt) {
 			continue;
 		}
 		any = true;
+		if (g.lure_id) { // held at a lure (game_air.cpp): no waypoints until it goes quiet
+			g.sx = g.sy = 0.0f;
+			g.n = 0;
+			continue;
+		}
 		const float cx = g.sx / static_cast<float>(g.n), cy = g.sy / static_cast<float>(g.n);
 		g.wp_t += dt;
 		const Vec2 &w = g.waypoints[g.wp];
@@ -1636,27 +1670,34 @@ void Game::update_roaming(float dt) {
 		if (d < ROAM_ARRIVE_M || g.wp_t > 1200.0f) {
 			g.wp_t = 0.0f;
 			if (++g.wp >= g.waypoints.size()) {
-				// Keeps wandering: a fresh route (no new RNG per substep, only per lap).
-				const float mw = static_cast<float>(terrain.w) * CELL, mh = static_cast<float>(terrain.h) * CELL;
-				g.waypoints.clear();
-				for (int k = 0; k < ROAM_WAYPOINTS; ++k) {
-					const Vec2 p{ detect_rng_.range(0.1f, 0.9f) * mw, detect_rng_.range(0.1f, 0.9f) * mh };
-					const int gx = static_cast<int>(p.x / CELL), gy = static_cast<int>(p.y / CELL);
-					if (terrain.in_bounds(gx, gy) && !is_blocked(terrain.idx(gx, gy)) && flow.reachable(terrain.idx(gx, gy)) &&
-							dist(p.x, p.y, base.x, base.y) > 50.0f) {
-						g.waypoints.push_back(p);
-					}
-				}
-				if (g.waypoints.empty()) {
-					g.waypoints.push_back(Vec2{ cx, cy });
-				}
-				g.wp = 0;
+				roam_route(g, cx, cy); // keeps wandering (no new RNG per substep, only per lap)
 			}
 		}
 		g.sx = g.sy = 0.0f;
 		g.n = 0;
 	}
 	any_roam_ = any;
+}
+
+// A fresh lap of ROAM_WAYPOINTS random waypoints, each on open, reachable ground more than 50 m from the
+// base (the group's own spot (cx, cy) when none is found).
+void Game::roam_route(RoamGroup &g, float cx, float cy) {
+	const Vec2 base = cp_center();
+	const float mw = static_cast<float>(terrain.w) * CELL, mh = static_cast<float>(terrain.h) * CELL;
+	g.waypoints.clear();
+	for (int k = 0; k < ROAM_WAYPOINTS; ++k) {
+		const Vec2 p{ detect_rng_.range(0.1f, 0.9f) * mw, detect_rng_.range(0.1f, 0.9f) * mh };
+		const int gx = static_cast<int>(p.x / CELL), gy = static_cast<int>(p.y / CELL);
+		if (terrain.in_bounds(gx, gy) && !is_blocked(terrain.idx(gx, gy)) && flow.reachable(terrain.idx(gx, gy)) &&
+				dist(p.x, p.y, base.x, base.y) > 50.0f) {
+			g.waypoints.push_back(p);
+		}
+	}
+	if (g.waypoints.empty()) {
+		g.waypoints.push_back(Vec2{ cx, cy });
+	}
+	g.wp = 0;
+	g.wp_t = 0.0f;
 }
 
 } // namespace dp

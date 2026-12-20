@@ -1059,8 +1059,8 @@ VEH_BUILD_VEHICLE_GATE,Build vehicle gate,Bouw voertuigpoort
 VEH_GATE_ANY_TIP,Fits through any gate.,Past door elke poort.
 VEH_GATE_WIDE_TIP,Too wide for a gate: needs a vehicle gate (6 m).,Te breed voor een poort: heeft een voertuigpoort (6 m) nodig.
 STRUCT_SUPPLY_DEPOT,Supply depot,Bevoorradingsdepot
-HINT_SUPPLY_DEPOT,"3×3. Unloading yard for High Command's convoys: +20 materials a minute. Max 3.","3×3. Losplaats voor de konvooien van het Hoofdkwartier: +20 materiaal per minuut. Max. 3."
-SEL_NOTE_SUPPLY_DEPOT,"Convoys unload building loads here: +20 materials a minute, day and night.","Konvooien laden hier bouwmateriaal uit: +20 materiaal per minuut, dag en nacht."
+HINT_SUPPLY_DEPOT,"3×3. Unloading yard for High Command's convoys: +20 materials and +15 rounds a minute. Max 3.","3×3. Losplaats voor de konvooien van het Hoofdkwartier: +20 materiaal en +15 patronen per minuut. Max. 3."
+SEL_NOTE_SUPPLY_DEPOT,"Convoys unload building loads and ammo here: +20 materials and +15 rounds a minute, day and night.","Konvooien laden hier bouwmateriaal en munitie uit: +20 materiaal en +15 patronen per minuut, dag en nacht."
 UNIT_PER_MIN,/min,/min
 TIP_MATERIALS_INCOME,"Materials: {v} of {cap} stored. +{rate} a minute, day and night.
 Supply line from High Command: +{line}/min (rating {rating} of {rating_max}).
@@ -1071,8 +1071,17 @@ Bevoorradingslijn van het Hoofdkwartier: +{line}/min (waardering {rating} van {r
 Bevoorradingsdepots ({depots} van {depots_max}): +{dep}/min.
 Waardering +1 voor elke overleefde nacht, +1 extra zonder doorbraak, +1 per {kpl} doden ({k} van {kpl} naar de volgende).
 Is de opslag vol, dan gaat de levering verloren: bouw een opslagloods."
+TIP_AMMO_INCOME,"Ammo: {v} of {cap} rounds stored. +{rate} a minute, day and night.
+Supply line from High Command: +{line}/min (rating {rating} of {rating_max}).
+Supply depots ({depots} of {depots_max}): +{dep}/min.
+Today's 10:00 helicopter brings {drop} rounds; the drop grows every day, like the horde.
+A full store loses the delivery: build a warehouse.","Munitie: {v} van {cap} patronen opgeslagen. +{rate} per minuut, dag en nacht.
+Bevoorradingslijn van het Hoofdkwartier: +{line}/min (waardering {rating} van {rating_max}).
+Bevoorradingsdepots ({depots} van {depots_max}): +{dep}/min.
+De helikopter van 10:00 brengt vandaag {drop} patronen; de lading groeit elke dag, net als de horde.
+Is de opslag vol, dan gaat de levering verloren: bouw een opslagloods."
 ALERT_RATING_UP_TITLE,High Command is impressed,Het Hoofdkwartier is onder de indruk
-ALERT_RATING_UP_BODY,"{why}. Command rating {n}: the supply line now brings {rate} materials a minute.","{why}. Commandowaardering {n}: de bevoorradingslijn brengt nu {rate} materiaal per minuut."
+ALERT_RATING_UP_BODY,"{why}. Command rating {n}: the supply line now brings {rate} materials and {ammo} rounds a minute.","{why}. Commandowaardering {n}: de bevoorradingslijn brengt nu {rate} materiaal en {ammo} patronen per minuut."
 RATING_NIGHT_HELD,Night held,Nacht standgehouden
 RATING_NO_BREACH,No breach all night,De hele nacht geen doorbraak
 RATING_KILLS,Kill tally reported,Aantal doden gemeld
@@ -1083,3 +1092,85 @@ NOISE_SRC_RADIO_MAST,Radio mast,Radiomast
 TIP_SURVIVOR_FLOW,"About {day} arrive a day, by day (base {base}, command rating +{rating}, radio +{radio}). {left} more expected today. Turned away today for lack of beds: {away}.","Er komen er ongeveer {day} per dag, overdag (basis {base}, commandowaardering +{rating}, radio +{radio}). Vandaag nog {left} verwacht. Vandaag weggestuurd wegens geen bed: {away}."
 ALERT_TURNED_AWAY_TITLE,Survivor turned away,Overlevende weggestuurd
 ALERT_TURNED_AWAY_BODY,"No bed left, so they walked on ({n} today). Build a tent or barracks.","Geen bed meer vrij, dus liep diegene door ({n} vandaag). Bouw een tent of barak."
+RESEARCH_HELI_PAYLOAD,Scout heli payloads,Lading voor de verkenningsheli
+RESEARCH_HELI_PAYLOAD_DESC,Air support from High Command: the scout helicopter drops a siren decoy that lures the dead away (30 CP) or two bombs (50 CP).,Luchtsteun van het opperbevel: de verkenningshelikopter dropt een sirene als lokaas die de doden weglokt (30 CP) of twee bommen (50 CP).
+CMD_AIR_SUPPORT,Air support,Luchtsteun
+CMD_AIR_LURE,Decoy drop ({cost} CP),Lokaas droppen ({cost} CP)
+CMD_AIR_BOMB,Bomb run ({cost} CP),Bombardement ({cost} CP)
+CMD_AIR_LURE_TIP,"Pick a spot on the map. The scout helicopter drops a siren there: for {min} minutes every walker within {r} m heads for it, away from the base.","Kies een plek op de kaart. De verkenningsheli dropt daar een sirene: {min} minuten lang gaat elke loper binnen {r} m erheen, weg van de basis."
+CMD_AIR_BOMB_TIP,"Pick a spot at least {base} m from the base. Two bombs, everything within {k} m dies. Your own structures are not spared.","Kies een plek minstens {base} m van de basis. Twee bommen, alles binnen {k} m sterft. Je eigen bouwwerken worden niet gespaard."
+CMD_AIR_READY,Ready,Gereed
+CMD_AIR_INBOUND,Scout inbound: {s} s,Verkenner onderweg: {s} s
+CMD_AIR_OUTBOUND,Scout returning,Verkenner keert terug
+CMD_AIR_COOLDOWN,Ready in {s} s,Gereed over {s} s
+CMD_AIR_DECOY,Decoy wailing: {s} s left · {n} walkers drawn,Lokaas loeit nog {s} s · {n} lopers gelokt
+TOOL_AIR_LURE,Decoy drop,Lokaas droppen
+TOOL_AIR_BOMB,Bomb run,Bombardement
+HINT_AIR_LURE,Click the map: the scout helicopter drops a siren decoy there. Walkers within 160 m gather around it for 3 minutes. Right-click or Esc cancels.,Klik op de kaart: de verkenningsheli dropt daar een sirene als lokaas. Lopers binnen 160 m verzamelen zich er 3 minuten omheen. Rechtsklik of Esc annuleert.
+HINT_AIR_BOMB,"Click the map, at least 60 m from the base: two bombs, everything within 10 m dies. Right-click or Esc cancels.","Klik op de kaart, minstens 60 m van de basis: twee bommen, alles binnen 10 m sterft. Rechtsklik of Esc annuleert."
+TIP_AIR,Drop in {s} s · {cost} CP,Drop over {s} s · {cost} CP
+TOAST_AIR_ORDERED,Scout helicopter on its way: {s} s,Verkenningsheli onderweg: {s} s
+ERR_FLIGHT_BUSY,The scout helicopter is not ready yet,De verkenningsheli is nog niet gereed
+ERR_TOO_CLOSE_TO_BASE,Too close to the base: bombs need 60 m,Te dicht bij de basis: bommen minstens 60 m ervandaan
+ERR_DECOY_TOO_CLOSE,"Too close to the base: a decoy needs 80 m, or the dead just wait at your wall","Te dicht bij de basis: een lokaas moet 80 m weg, anders wachten de doden gewoon bij je muur"
+ERR_BOMB_HITS_OWN,Your own buildings or people are in the blast,Je eigen gebouwen of mensen zitten in de explosie
+ERR_AIR_REFUSED,The scout helicopter cannot go there,De verkenningsheli kan daar niet heen
+DEATH_BOMB,Killed by one of our own bombs.,Omgekomen door een van onze eigen bommen.
+ALERT_AIR_INBOUND_TITLE,Scout helicopter inbound,Verkenningsheli onderweg
+ALERT_AIR_INBOUND_BODY_LURE,Drops the decoy in {s} s.,Dropt het lokaas over {s} s.
+ALERT_AIR_INBOUND_BODY_BOMB,Drops two bombs in {s} s.,Dropt twee bommen over {s} s.
+ALERT_DECOY_TITLE,Decoy wailing,Lokaas loeit
+ALERT_DECOY_BODY,{m} m {from} of the base. The dead within {r} m head for it for {min} minutes.,{m} m {from} van de basis. De doden binnen {r} m gaan er {min} minuten op af.
+ALERT_BOMB_TITLE,Bomb run: {n} killed,Bombardement: {n} gedood
+ALERT_BOMB_TITLE_NONE,Bomb run: nothing hit,Bombardement: niets geraakt
+ALERT_BOMB_BODY,{m} m {from} of the base. The blast holds the rest out there for a minute.,{m} m {from} van de basis. De klap houdt de rest daar een minuut vast.
+CONTACT_SRC_DECOY,Decoy,Lokaas
+TOOL_CLEAR_FOREST,Clear forest,Bos kappen
+TOOL_CLEAR_FOREST_CANCEL,Cancel,Annuleren
+HINT_CLEAR_FOREST,"Drag over forest (max 12×12) to mark it for felling. 2 materials a forest cell, 1 back as wood. Builders fell it by day; right-drag cancels.","Sleep over bos (max. 12×12) om het te markeren voor kap. 2 materialen per bosvak, 1 terug als hout. Bouwers kappen het overdag; rechts slepen annuleert."
+HINT_CLEAR_FOREST_CANCEL,Drag over marked forest to take it off the list. Its materials come back.,Sleep over gemarkeerd bos om het van de lijst te halen. De materialen komen terug.
+HUD_CLEAR_LINE_CLEAR_FOREST,{n} materials a forest cell · {wood} back as wood · max {max}×{max} · {queued} marked,{n} materialen per bosvak · {wood} terug als hout · max. {max}×{max} · {queued} gemarkeerd
+HUD_CLEAR_LINE_CLEAR_FOREST_CANCEL,Takes marked forest off the list · {n} back each · {queued} marked,Haalt gemarkeerd bos van de lijst · {n} terug per vak · {queued} gemarkeerd
+TIP_CLEAR_COUNT,{n} forest cells · {w}×{h},{n} bosvakken · {w}×{h}
+TIP_CLEAR_COUNT_ONE,1 forest cell · {w}×{h},1 bosvak · {w}×{h}
+TIP_CLEAR_CANCEL_COUNT,{n} marked · {w}×{h},{n} gemarkeerd · {w}×{h}
+TIP_CLEAR_ETA,About {t} for the builders (by day),Ongeveer {t} voor de bouwers (overdag)
+TIP_CLEAR_NO_CREW,Waits for builders (repair crew),Wacht op bouwers (reparatieploeg)
+TOAST_CLEARING_ORDERED,{n} forest cells marked. {cost} materials,{n} bosvakken gemarkeerd. {cost} materialen
+TOAST_CLEARING_CANCELLED,{n} marked cells cancelled. +{cost} materials back,{n} gemarkeerde vakken geannuleerd. +{cost} materialen terug
+ERR_NO_FOREST,No forest to clear here,Geen bos om te kappen hier
+ERR_CLEAR_QUEUE_FULL,Too much forest marked already. Let the builders catch up.,Er is al te veel bos gemarkeerd. Laat de bouwers eerst bijkomen.
+ERR_NOTHING_MARKED,Nothing marked here,Hier is niets gemarkeerd
+ERR_CLEAR_TOO_LARGE,Too large. Mark at most 12 by 12 cells at a time.,Te groot. Markeer hoogstens 12 bij 12 vakken tegelijk.
+HUD_CLEARING,Felling forest: {n},Bos kappen: {n}
+HUD_CLEARING_TOOLTIP,"Marked forest cells left. The repair crew fells them by day, after repairs and upgrades.","Gemarkeerde bosvakken die nog over zijn. De reparatieploeg kapt ze overdag, na reparaties en verbeteringen."
+ALERT_CLEARING_DONE_TITLE,Forest cleared: {n} cells,Bos gekapt: {n} vakken
+ALERT_CLEARING_DONE_BODY,+{m} materials from the wood. The ground is open for building.,+{m} materialen uit het hout. De grond ligt open om te bouwen.
+NOISE_SRC_CLEARING,Chainsaws,Kettingzagen
+BASE_WORKERS_FELLING,{n} on the crew (repairs first) · {left} cells to fell,{n} in de ploeg (eerst reparaties) · {left} vakken te kappen
+TOOL_TRENCH,Trench,Loopgraaf
+TOOL_TRENCH_CANCEL,Cancel / fill in,Annuleren / dichtgooien
+HINT_TRENCH,"Drag over open ground (max 12×12) to mark a trench. 3 materials a cell. Builders dig it by day. The dead walk straight in and stay stuck until 4 fill a cell (alive or dead); then the rest climb over, slowed. Your vehicles cannot cross it, and it may not cut a garage, hangar or the post off from the map edge. A lone trapped walker keeps its cell occupied: the builders will not work within 15 m of it until it is shot. Right-drag cancels.","Sleep over open terrein (max. 12×12) om een loopgraaf te markeren. 3 materialen per vak. Bouwers graven hem overdag. De doden lopen er recht in en blijven vastzitten tot 4 een vak vullen (levend of dood); daarna klimt de rest eroverheen, trager. Je voertuigen kunnen er niet over, en hij mag een garage, hangar of de post niet afsnijden van de kaartrand. Eén vastzittende dode houdt zijn vak bezet: de bouwers werken niet binnen 15 m ervan tot hij is neergeschoten. Rechts slepen annuleert."
+HINT_TRENCH_CANCEL,"Drag over marked cells to take them off the list (materials back), or over a dug trench to fill it in (free).","Sleep over gemarkeerde vakken om ze van de lijst te halen (materialen terug), of over een gegraven loopgraaf om hem dicht te gooien (gratis)."
+HUD_TRENCH_LINE_TRENCH,{n} materials a cell · max {max}×{max} · {fill} of the dead fill a cell · {queued} marked · {dug} dug,{n} materialen per vak · max. {max}×{max} · {fill} doden vullen een vak · {queued} gemarkeerd · {dug} gegraven
+HUD_TRENCH_LINE_TRENCH_CANCEL,Takes marks off the list ({n} back each) and fills dug trench in · {queued} marked · {dug} dug,Haalt markeringen van de lijst ({n} terug per vak) en gooit gegraven loopgraaf dicht · {queued} gemarkeerd · {dug} gegraven
+TIP_TRENCH_COUNT,{n} cells of trench · {w}×{h},{n} vakken loopgraaf · {w}×{h}
+TIP_TRENCH_COUNT_ONE,1 cell of trench · {w}×{h},1 vak loopgraaf · {w}×{h}
+TIP_TRENCH_CANCEL_COUNT,{n} marked or dug · {w}×{h},{n} gemarkeerd of gegraven · {w}×{h}
+TIP_TRENCH_FILL_IN,{n} dug cells get filled in (no refund),{n} gegraven vakken worden dichtgegooid (geen terugbetaling)
+TIP_TRENCH_ETA,About {t} of digging for the builders (by day),Ongeveer {t} graafwerk voor de bouwers (overdag)
+TOAST_TRENCH_ORDERED,{n} trench cells marked. {cost} materials,{n} loopgraafvakken gemarkeerd. {cost} materialen
+TOAST_TRENCH_CANCELLED,{n} trench cells cancelled or filled in. +{cost} materials back,{n} loopgraafvakken geannuleerd of dichtgegooid. +{cost} materialen terug
+ERR_NO_OPEN_GROUND,"No open ground for a trench here. Not on forest, water, roads, buildings or mines, and not next to a gate.","Geen open terrein voor een loopgraaf hier. Niet op bos, water, wegen, gebouwen of mijnen, en niet naast een poort."
+ERR_TRENCH_QUEUE_FULL,Too much trench marked already. Let the builders catch up.,Er is al te veel loopgraaf gemarkeerd. Laat de bouwers eerst bijkomen.
+ERR_TRENCH_TOO_LARGE,Too large. Mark at most 12 by 12 cells at a time.,Te groot. Markeer hoogstens 12 bij 12 vakken tegelijk.
+ERR_TRENCH_CUTS_ROUTE,"This trench would cut a garage, hangar or the command post off from the map edge. Leave a drivable way through.","Deze loopgraaf zou een garage, hangar of de commandopost afsnijden van de kaartrand. Laat een berijdbare doorgang vrij."
+ERR_TRENCH_AT_GATE,"A trench is too close: keep 2 cells around a gate free of trench (cancel or fill it in first).","Er ligt een loopgraaf te dichtbij: houd 2 vakken rond een poort vrij van loopgraaf (annuleer of gooi hem eerst dicht)."
+HUD_TRENCH,Trench to dig: {n},Loopgraaf te graven: {n}
+HUD_TRENCH_TRAPPED,Trench: {n} to dig · {t} trapped,Loopgraaf: {n} te graven · {t} vast
+HUD_TRENCH_TOOLTIP,"Trench cells left to dig, and the dead stuck in trenches right now. The repair crew digs by day, after repairs, upgrades and felling.","Loopgraafvakken die nog gegraven moeten worden, en de doden die nu in loopgraven vastzitten. De reparatieploeg graaft overdag, na reparaties, verbeteringen en kapwerk."
+ALERT_TRENCH_DUG_TITLE,Trench dug: {n} cells,Loopgraaf gegraven: {n} vakken
+ALERT_TRENCH_DUG_BODY,The dead that walk in stay stuck until {fill} fill a cell. Keep it under fire.,Doden die erin lopen blijven vastzitten tot {fill} een vak vullen. Houd hem onder vuur.
+NOISE_SRC_TRENCHING,Digging,Graafwerk
+BASE_WORKERS_DIGGING,· {left} trench cells to dig,· {left} loopgraafvakken te graven
+BASE_WORKERS_DIGGING_ONLY,{n} on the crew (repairs first) · {left} trench cells to dig,{n} in de ploeg (eerst reparaties) · {left} loopgraafvakken te graven

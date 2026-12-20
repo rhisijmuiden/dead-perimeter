@@ -261,6 +261,7 @@ void Game::new_game(uint64_t p_seed) {
 	command_rating_ = 0;
 	rating_kills_ = 0;
 	materials_acc_ = 0.0f;
+	ammo_acc_ = 0.0f;
 	supply_line_on_ = true;
 	fuel = START_FUEL;
 	ammo = START_AMMO;
@@ -283,6 +284,8 @@ void Game::new_game(uint64_t p_seed) {
 	reset_hq();
 	reset_defence();
 	reset_detect(); // step 3e (own RNG stream: nothing above or below shifts)
+	reset_clearing();
+	reset_trenches();
 	place_command_post();
 	find_supply_entry();
 	reset_vehicles(); // step 3f (own RNG stream); needs the terrain and the post
@@ -384,6 +387,9 @@ bool Game::cell_buildable(CellPos c) const {
 	const Terrain t = terrain.cells[i];
 	if (t == Terrain::Water || t == Terrain::House) {
 		return false;
+	}
+	if (!trench_.empty() && trench_[i] != 0) {
+		return false; // marked or dug trench: cancel / fill it in first
 	}
 	return struct_at[i] < 0 && (mines_.empty() || mines_[i] == 0); // step 3e: clear mines first
 }
@@ -681,7 +687,7 @@ PlaceCheck Game::can_place(const std::string &kind_name, CellPos cell, int rotat
 				continue;
 			}
 			const Terrain t = terrain.at(c.x, c.y);
-			if (t == Terrain::Water || t == Terrain::House || mine_at(cell_index(c)) != 0) {
+			if (t == Terrain::Water || t == Terrain::House || mine_at(cell_index(c)) != 0 || trench_at(cell_index(c)) != 0) {
 				r.reason = "ERR_NOT_BUILDABLE";
 				return r;
 			}
@@ -713,6 +719,10 @@ PlaceCheck Game::can_place(const std::string &kind_name, CellPos cell, int rotat
 			const Structure *s = structure_at(cell);
 			if (!s && mine_at(cell_index(cell)) != 0) {
 				r.reason = "ERR_NOT_BUILDABLE"; // step 3e: a mine cell (armed or spent) is cleared first
+				return r;
+			}
+			if (!s && trench_at(cell_index(cell)) != 0) {
+				r.reason = "ERR_NOT_BUILDABLE"; // a trench (marked or dug) is cancelled / filled in first
 				return r;
 			}
 			// An MG tower may be mounted on a wall cell (the wall stays part of it); a CIWS too, on a
@@ -752,6 +762,11 @@ PlaceCheck Game::can_place(const std::string &kind_name, CellPos cell, int rotat
 					return r;
 				}
 			}
+		}		if (is_gate(k) && trench_near_gate_site(x0, y0, fw, fh)) {
+			// Trenches keep TRENCH_GATE_KEEP cells clear around gates; the same lane is kept the other way
+			// round: a gate is refused next to a marked or dug trench (cancel / fill it in first).
+			r.reason = "ERR_TRENCH_AT_GATE";
+			return r;
 		}
 	}
 	if ((k == Kind::Garage || k == Kind::HeavyHangar) && !road_access(k, cell, rotation)) {
@@ -1413,7 +1428,25 @@ void Game::spawn_wanderer() {
 	}
 }
 
+// Something loud within ZOMBIE_JOG_RADIUS: the coverage grid / loop over the non-lure attractors
+// (loud_near), then the few lure points (decoys, bomb sites) one by one.
 bool Game::attractor_near(float px, float py) const {
+	if (loud_near(px, py)) {
+		return true;
+	}
+	const float r2 = ZOMBIE_JOG_RADIUS * ZOMBIE_JOG_RADIUS;
+	for (size_t k = lure_attr_from_; k < attractors_.size(); ++k) {
+		const float dx = attractors_[k].x - px, dy = attractors_[k].y - py;
+		if (dx * dx + dy * dy < r2) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// Something loud nearby that is not a lure point (the roam release rule: a decoy pulls, it never
+// releases). The coverage grid covers exactly these attractors (attractors_[0, lure_attr_from_)).
+bool Game::loud_near(float px, float py) const {
 	const float r2 = ZOMBIE_JOG_RADIUS * ZOMBIE_JOG_RADIUS;
 	if (att_grid_ && px >= 0.0f && py >= 0.0f) {
 		const int gx = static_cast<int>(px * (1.0f / ATTRACT_CELL)), gy = static_cast<int>(py * (1.0f / ATTRACT_CELL));
@@ -1424,8 +1457,9 @@ bool Game::attractor_near(float px, float py) const {
 			}
 		}
 	}
-	for (const Vec2 &a : attractors_) {
-		const float dx = a.x - px, dy = a.y - py;
+	const size_t n = std::min(lure_attr_from_, attractors_.size());
+	for (size_t k = 0; k < n; ++k) {
+		const float dx = attractors_[k].x - px, dy = attractors_[k].y - py;
 		if (dx * dx + dy * dy < r2) {
 			return true;
 		}
@@ -1433,10 +1467,12 @@ bool Game::attractor_near(float px, float py) const {
 	return false;
 }
 
-// The coverage grid for attractor_near, built when there are more than a few attractors (a
-// minefield under siege). Per attractor only the cells of its bounding square are visited.
+// The coverage grid for loud_near / attractor_near, built when there are more than a few non-lure
+// attractors (a minefield under siege); the lure points are checked one by one (attractor_near).
+// Per attractor only the cells of its bounding square are visited.
 void Game::build_attractor_grid() {
-	att_grid_ = attractors_.size() > 6;
+	const size_t n = std::min(lure_attr_from_, attractors_.size());
+	att_grid_ = n > 6;
 	if (!att_grid_) {
 		return;
 	}
@@ -1447,7 +1483,8 @@ void Game::build_attractor_grid() {
 	// it (2). Both spans are widened / narrowed by a small margin, so float rounding can only turn a
 	// 0 or 2 into a 1 (which falls back to the exact loop), never give a wrong answer.
 	const float r = ZOMBIE_JOG_RADIUS, r2 = r * r, eps = 1e-3f, inv = 1.0f / ATTRACT_CELL;
-	for (const Vec2 &a : attractors_) {
+	for (size_t k = 0; k < n; ++k) {
+		const Vec2 &a = attractors_[k];
 		const int y0 = std::max(0, static_cast<int>(std::floor((a.y - r) * inv)));
 		const int y1 = std::min(att_h_ - 1, static_cast<int>(std::floor((a.y + r) * inv)));
 		for (int gy = y0; gy <= y1; ++gy) {
@@ -1540,13 +1577,23 @@ void Game::update_horde(float dt) {
 	}
 	// Step 3e: a mine blast draws walkers for a few seconds.
 	for (const MineBlast &b : blasts_) {
-		if (b.t < MINE_LURE_S) {
+		if (b.t < MINE_LURE_S && !b.bomb) {
 			attractors_.push_back(Vec2{ b.x, b.y });
 		}
+	}
+	// Air support: decoys and bomb sites last (loud_near skips them: they pull, they never release).
+	lure_attr_from_ = attractors_.size();
+	for (const Lure &l : lures_) {
+		attractors_.push_back(Vec2{ l.x, l.y });
 	}
 	build_attractor_grid();
 
 	const size_t cap = horde.capacity();
+	// Trenches: only while a cell is dug or a walker is still down in one (cells filled in since).
+	const bool trenches = !trench_cells_.empty() || trench_trapped_ > 0;
+	if (trenches) {
+		begin_horde_trench();
+	}
 	for (size_t i = 0; i < cap; ++i) {
 		if (!horde.alive[i]) {
 			continue;
@@ -1554,16 +1601,29 @@ void Game::update_horde(float dt) {
 		horde.attacking[i] = 0;
 		if (i < zombie_hold_.size() && zombie_hold_[i]) {
 			horde.attacking[i] = 1; // biting a soldier on the ground (step 3d): stands still
+			if (trenches && horde.trench[i] >= 0) {
+				bool skip = false; // a trapped walker biting from the pit still counts in its cell
+				update_horde_trench(i, cell_of(horde.x[i], horde.y[i]), skip);
+			}
 			continue;
 		}
 		const float px = horde.x[i], py = horde.y[i];
 		const int cur = cell_of(px, py);
+		if (trenches) {
+			bool skip = false;
+			update_horde_trench(i, cur, skip); // falls in / stays down in a dug cell
+			if (skip) {
+				continue;
+			}
+		}
 		// Step 3e roaming horde: walks its group's slow random route instead of the flow field, until
 		// something loud nearby (an attractor) pulls it in: then it is a normal walker.
 		if (any_roam_ && horde.roam[i]) {
 			const int g = horde.roam[i] - 1;
 			RoamGroup &rg = roam_[g];
-			if (!rg.active || rg.wp >= rg.waypoints.size() || attractor_near(px, py)) {
+			// Air support: a lure group jogs to its decoy / bomb site and stands around it (loud_near
+			// ignores the lure points, so the decoy pulls them in instead of releasing them).
+			if (!rg.active || rg.wp >= rg.waypoints.size() || loud_near(px, py)) {
 				horde.roam[i] = 0;
 			} else {
 				rg.sx += px;
@@ -1572,12 +1632,12 @@ void Game::update_horde(float dt) {
 				// Own point around the waypoint (from the look seed), so the group does not pile up.
 				const uint32_t lk = horde.look[i] * 2654435761u;
 				const float ang = static_cast<float>(lk & 0xFFFFu) / 65536.0f * 2.0f * PI;
-				const float rad = static_cast<float>((lk >> 16) & 0xFFFFu) / 65536.0f * ROAM_SPREAD_M;
+				const float rad = static_cast<float>((lk >> 16) & 0xFFFFu) / 65536.0f * (rg.lure_id ? DECOY_SPREAD_M : ROAM_SPREAD_M);
 				const Vec2 &w0 = rg.waypoints[rg.wp];
 				const float rx = w0.x + std::cos(ang) * rad - px, ry = w0.y + std::sin(ang) * rad - py;
 				const float rd = std::sqrt(rx * rx + ry * ry);
 				if (rd > 0.3f) {
-					const float st = std::min(ROAM_SPEED * horde.speed_mul[i] * dt, rd);
+					const float st = std::min((rg.lure_id ? ZOMBIE_JOG : ROAM_SPEED) * horde.speed_mul[i] * dt, rd);
 					float nx = clampf(px + rx / rd * st, 0.01f, max_x), ny = clampf(py + ry / rd * st, 0.01f, max_y);
 					if (!can_step(cur, cell_of(nx, ny))) {
 						if (can_step(cur, cell_of(nx, py))) {
@@ -1622,7 +1682,10 @@ void Game::update_horde(float dt) {
 		if (d < 1e-4f) {
 			continue;
 		}
-		const float speed = (attractor_near(px, py) ? ZOMBIE_JOG : ZOMBIE_SHAMBLE) * horde.speed_mul[i];
+		float speed = (attractor_near(px, py) ? ZOMBIE_JOG : ZOMBIE_SHAMBLE) * horde.speed_mul[i];
+		if (trenches && trench_[static_cast<size_t>(cur)] == 2) {
+			speed *= TRENCH_BRIDGE_SPEED; // over the pile in a bridged (full) trench cell
+		}
 		const float step = std::min(speed * dt, d);
 		float nx = clampf(px + dx / d * step, 0.01f, max_x), ny = clampf(py + dy / d * step, 0.01f, max_y);
 		if (!can_step(cur, cell_of(nx, ny))) {
@@ -1651,13 +1714,14 @@ void Game::update_horde(float dt) {
 	prev_y_ = horde.y;
 	horde.build_hash(w, h, CELL);
 	horde.separate(0.8f);
+	const bool trapped = trench_trapped_ > 0;
 	for (size_t i = 0; i < cap; ++i) {
 		if (!horde.alive[i]) {
 			continue;
 		}
 		horde.x[i] = clampf(horde.x[i], 0.01f, max_x);
 		horde.y[i] = clampf(horde.y[i], 0.01f, max_y);
-		if (!can_step(cell_of(prev_x_[i], prev_y_[i]), cell_of(horde.x[i], horde.y[i]))) {
+		if ((trapped && horde.trench[i] >= 0) || !can_step(cell_of(prev_x_[i], prev_y_[i]), cell_of(horde.x[i], horde.y[i]))) {
 			horde.x[i] = prev_x_[i];
 			horde.y[i] = prev_y_[i];
 		}
@@ -1745,9 +1809,11 @@ void Game::update_repair(float dt, float game_minutes) {
 	if (crew > 0 && work_speed() < 1.0f) {
 		max_cells = std::max(1, static_cast<int>(std::floor(static_cast<float>(crew) * work_speed())));
 	}
-	if (max_cells <= 0 || (!auto_repair_ && upgrade_queue_.empty())) {
+	if (max_cells <= 0 || (!auto_repair_ && upgrade_queue_.empty() && clear_queue_.empty() && trench_queue_.empty())) {
 		repair_targets_.clear();
 		upgrade_targets_.clear();
+		clear_targets_.clear();
+		trench_targets_.clear();
 		return;
 	}
 	if (!auto_repair_) {
@@ -1793,12 +1859,25 @@ void Game::update_repair(float dt, float game_minutes) {
 				upgrade_targets_.push_back(s.cell());
 			}
 		}
+		// Forest clearing with whoever is still free (by day only, game_clearing.cpp).
+		pick_clear_targets(left - upgrade_targets_.size());
+		// Trenches with whoever is left after that (by day only, game_trench.cpp).
+		const size_t used = std::min(left, upgrade_targets_.size() + clear_targets_.size());
+		pick_trench_targets(left - used);
 	}
 	if (repair_targets_.size() > static_cast<size_t>(max_cells)) {
 		repair_targets_.resize(static_cast<size_t>(max_cells)); // crew shrank since the scan
 	}
 	if (upgrade_targets_.size() > static_cast<size_t>(max_cells) - repair_targets_.size()) {
 		upgrade_targets_.resize(static_cast<size_t>(max_cells) - repair_targets_.size());
+	}
+	const size_t clear_left = static_cast<size_t>(max_cells) - repair_targets_.size() - upgrade_targets_.size();
+	if (clear_targets_.size() > clear_left) {
+		clear_targets_.resize(clear_left);
+	}
+	const size_t trench_left = clear_left - clear_targets_.size();
+	if (trench_targets_.size() > trench_left) {
+		trench_targets_.resize(trench_left);
 	}
 	for (const CellPos &c : repair_targets_) {
 		const int32_t idx = struct_at[static_cast<size_t>(cell_index(c))];
@@ -1859,7 +1938,7 @@ void Game::update_repair(float dt, float game_minutes) {
 		s.upgrade_min = 0.0f;
 		s.upgrade_paid = 0;
 		upgrade_queue_.erase(std::remove(upgrade_queue_.begin(), upgrade_queue_.end(), idx), upgrade_queue_.end());
-		if (upgrade_queue_.empty() && crew_for_upgrades_) {
+		if (upgrade_queue_.empty() && clear_queue_.empty() && trench_queue_.empty() && crew_for_upgrades_) {
 			jobs_dirty_ = true; // auto repair off: the crew slots go with the last order
 		}
 		flow_hp_dirty_ = true; // the flow cost follows max HP too (batched rebuild)
@@ -1936,6 +2015,9 @@ void Game::substep(float dt) {
 	} else if (supply_line_on_) {
 		materials_income(dt);
 	}
+	if (supply_line_on_) {
+		ammo_income(dt); // balance pass 4 (the unlimited toggle does not cover ammo)
+	}
 	// Walkers killed since the last substep (turrets, tests) leave bodies; done before anything can
 	// spawn into their freed slots.
 	drain_kills();
@@ -1998,6 +2080,16 @@ void Game::substep(float dt) {
 	}
 	update_gates(dt);
 	update_repair(dt, tick.game_minutes);
+	if (!clear_queue_.empty() || clear_flushed_ < cleared_cells_.size()) {
+		update_clearing(dt);
+	} else {
+		clear_working_ = 0;
+	}
+	if (!trench_queue_.empty() || !trench_cells_.empty()) {
+		update_trenches(dt);
+	} else {
+		trench_working_ = 0;
+	}
 
 	// Turrets. Research effects are the same for every MG this substep.
 	const bool night = clock.is_night();
@@ -2103,8 +2195,10 @@ void Game::substep(float dt) {
 	noise_parts_3e(drones, mines);
 	noise_parts_3f(vehs, tank_gun);
 	const float radio = noise_radio(); // balance pass 2
+	const float clearing = noise_clearing();
+	const float trenching = noise_trench();
 	float target = 0.0f;
-	for (const float a : { gen, mg, wind, heli, build, rifles, ciws, drones, mines, vehs, tank_gun, radio }) {
+	for (const float a : { gen, mg, wind, heli, build, rifles, ciws, drones, mines, vehs, tank_gun, radio, clearing, trenching }) {
 		if (a > 0.0f) {
 			target += a;
 		}
@@ -2173,6 +2267,14 @@ std::vector<NoiseSourceInfo> Game::noise_sources() const {
 	const float radio = noise_radio();
 	if (radio > 0.0f) {
 		out.push_back({ "radio_mast", radio });
+	}
+	const float clearing = noise_clearing();
+	if (clearing > 0.0f) {
+		out.push_back({ "clearing", clearing });
+	}
+	const float trenching = noise_trench();
+	if (trenching > 0.0f) {
+		out.push_back({ "trenching", trenching });
 	}
 	return out;
 }

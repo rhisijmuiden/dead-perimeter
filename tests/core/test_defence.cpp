@@ -372,6 +372,7 @@ TEST_CASE("line of sight: solid tiers (4, 6, 7) and gates block ground fire, tie
 TEST_CASE("rifles: hits use ammo and make noise; no fire through a solid wall from the ground") {
 	Game g;
 	const CellPos cp = setup(g);
+	g.set_supply_line(false); // exact ammo counts (balance pass 4: ammo flows in steadily)
 	g.complete_research_now("wall_t4");
 	const int id = g.debug_spawn_squad(SquadKind::Rifle, (cp.x + 0.5f) * CELL, (cp.y + 10.5f) * CELL);
 	REQUIRE(g.order_squad(id, "guard", { cp.x, cp.y + 10 }, { 0, 0 }));
@@ -565,6 +566,7 @@ TEST_CASE("losses: soldiers on a wall are safe from bites, but fall with a destr
 TEST_CASE("automatic turret: research, cost, no gunner, 1 kW, alert + 2 s delay, one alert per 30 s") {
 	Game g;
 	const CellPos cp = setup(g);
+	g.set_supply_line(false); // exact ammo counts (balance pass 4: ammo flows in steadily)
 	const CellPos t{ cp.x + 6, cp.y };
 	REQUIRE(g.place("mg_nest", t, 2)); // arc centred east
 	run(g, 0.5f);
@@ -802,7 +804,7 @@ TEST_CASE("research: sniper_training, auto_turret, ciws nodes") {
 	CHECK(research_info(cw).prereq2 == static_cast<int>(Research::WallT6));
 	CHECK(std::string(research_info(cw).unlocks) == "ciws");
 	CHECK(research_for_kind(Kind::Ciws) == cw);
-	CHECK(RESEARCH_COUNT == 29); // step 3e: + 6 intel nodes; step 3f: + 3 vehicle nodes
+	CHECK(RESEARCH_COUNT == 30); // step 3e: + 6 intel nodes; step 3f: + 3 vehicle nodes; air support: + heli_payload
 	Game g;
 	g.new_game(42);
 	g.rp = 1000.0f;
@@ -822,7 +824,7 @@ TEST_CASE("defence: hostile input") {
 	g.complete_research_now("ciws");
 	g.complete_research_now("sniper_training");
 	const int id = g.debug_spawn_squad(SquadKind::Rifle, (cp.x + 0.5f) * CELL, (cp.y + 5.5f) * CELL);
-	const CellPos bad[] = { { INT_MIN, INT_MIN }, { INT_MAX, INT_MAX }, { -1, 0 }, { 0, -1 }, { 256, 256 }, { INT_MIN, 5 } };
+	const CellPos bad[] = { { INT_MIN, INT_MIN }, { INT_MAX, INT_MAX }, { -1, 0 }, { 0, -1 }, { MAP_W, MAP_H }, { INT_MIN, 5 } };
 	for (const CellPos &a : bad) {
 		for (const CellPos &b : bad) {
 			CHECK_FALSE(g.order_squad(id, "man_wall", a, b));

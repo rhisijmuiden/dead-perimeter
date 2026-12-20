@@ -71,7 +71,7 @@ constexpr float WATER_PER_SURVIVOR_DAY = 1.5f;
 constexpr float BASE_FOOD_CAP = 100.0f;
 constexpr float BASE_WATER_CAP = 100.0f;
 constexpr int BASE_MATERIALS_CAP = 1500; // balance pass 1: was 600
-constexpr int BASE_AMMO_CAP = 4000;
+constexpr int BASE_AMMO_CAP = 6000; // balance pass 4: was 4000
 constexpr float BASE_FUEL_CAP = 400.0f;
 constexpr int WAREHOUSE_MATERIALS = 400;
 constexpr float WAREHOUSE_FOOD = 200.0f;
@@ -169,7 +169,9 @@ constexpr float SUPPLY_TOUCHDOWN_MIN = 10.0f * 60.0f; // clock minutes
 constexpr float SUPPLY_SIGNAL_MIN = 9.5f * 60.0f; // supply_inbound at 09:30
 constexpr float SUPPLY_LEG_S = 20.0f; // inbound, on the ground, outbound: game seconds each (x1 = real)
 constexpr float SUPPLY_FOOD_PER_SURVIVOR = 1.5f;
-constexpr int SUPPLY_AMMO = 600;
+constexpr int SUPPLY_AMMO = 600; // day 1; balance pass 4: + SUPPLY_AMMO_PER_DAY each day after
+constexpr int SUPPLY_AMMO_PER_DAY = 150; // the horde grows each night, so does the 10:00 drop
+constexpr int SUPPLY_AMMO_MAX = 2400;
 constexpr float SUPPLY_FUEL = 40.0f;
 constexpr float NOISE_HELICOPTER = 40.0f;
 constexpr int SUPPLY_ZONE_RANGE = 20; // landing zone: nearest free 3x3 within this many cells of the post
@@ -188,6 +190,11 @@ constexpr int RATING_KILLS_PER_LEVEL = 250; // every this many kills: rating +1 
 constexpr float DEPOT_PER_MIN = 20.0f; // per supply depot
 constexpr int DEPOT_MAX = 3;
 constexpr int DEPOT_COST = 100;
+// Balance pass 4 (playtest 2026-12-16: "ammo is gone by night 5"): ammo also comes in steadily along the
+// supply line, faster with the command rating, plus a share per supply depot.
+constexpr float AMMO_LINE_PER_MIN = 40.0f;
+constexpr float AMMO_PER_RATING_PER_MIN = 8.0f;
+constexpr float AMMO_DEPOT_PER_MIN = 15.0f;
 // Balance pass 2 (playtest 2026-12-15): steady survivor flow. Each dawn (and at the start) the day's
 // arrivals are scheduled between ARRIVAL_FROM_MIN and ARRIVAL_TO_MIN: SURVIVORS_PER_DAY + rating x
 // SURVIVORS_PER_RATING + radio masts x SURVIVORS_PER_RADIO, then -1 per death in the last 3 days and
@@ -336,7 +343,65 @@ constexpr float ROAM_JOIN_RADIUS = 160.0f; // joins the siege at dusk when this 
 constexpr int ROAM_WAYPOINTS = 5;
 constexpr float ROAM_ARRIVE_M = 15.0f; // group centre this close to its waypoint: next one
 constexpr float ROAM_SPREAD_M = 8.0f; // each walker aims at its own point this far around the waypoint
-constexpr int ROAM_SLOTS = 8; // roaming groups alive at once
+// Roaming groups alive at once (ordinary roaming hordes and air support lure groups; Horde::roam holds
+// slot + 1 in a uint8_t). A lure never releases a roaming group: with no free slot it pulls nobody.
+constexpr int ROAM_SLOTS = 16;
+static_assert(ROAM_SLOTS < 255, "Horde::roam is slot + 1 in a uint8_t");
+
+// ---------------------------------------------------------------- air support (scout heli payloads)
+// docs/ARCHITECTURE.md "Air support: decoy drop and bomb run". Called in from High Command for CP once
+// `heli_payload` is researched; the scout helicopter flies in from the nearest map edge, drops, flies out.
+constexpr int AIR_LURE_CP = 30; // lure_drop: one siren decoy
+constexpr int AIR_BOMB_CP = 50; // bomb_run: two bombs
+constexpr float AIR_COOLDOWN_S = 60.0f; // after the scout lands back (one flight at a time)
+constexpr float SCOUT_SPEED = 45.0f; // m/s average along each leg
+constexpr float SCOUT_OVER_S = 2.0f; // over the target: drops and turns for home
+// Decoy (siren beacon): pulls every walker within DECOY_PULL_M into a lure group that jogs to it and
+// stands around it until it goes quiet; then the group roams on (fresh waypoints away from the base).
+constexpr float DECOY_S = 180.0f;
+constexpr float DECOY_PULL_M = 160.0f;
+constexpr float DECOY_SPREAD_M = 12.0f; // each lured walker stands at its own point this far around it
+constexpr float LURE_SCAN_S = 2.0f; // walkers that come within the pull radius later join this often
+// Bombs: two blasts BOMB_SPACING_M apart along the flight line, BOMB_GAP_S apart. Killed within
+// BOMB_KILL_R, BOMB_HURT_DMG falling off linearly to 0 at BOMB_HURT_R; structures within BOMB_STRUCT_R
+// take BOMB_STRUCT_DMG. The blast site then holds the survivors around it for BOMB_LURE_S (a short
+// lure group, BOMB_PULL_M), so they stay out there instead of jogging on to the base.
+constexpr float BOMB_SPACING_M = 6.0f, BOMB_GAP_S = 1.0f;
+constexpr float BOMB_KILL_R = 10.0f, BOMB_HURT_R = 18.0f, BOMB_HURT_DMG = 90.0f;
+constexpr float BOMB_STRUCT_R = 8.0f, BOMB_STRUCT_DMG = 150.0f;
+constexpr float BOMB_LURE_S = 60.0f, BOMB_PULL_M = 40.0f;
+constexpr float BOMB_MIN_BASE_M = 60.0f; // bomb_run refused this close to the command post (ERR_TOO_CLOSE_TO_BASE)
+// lure_drop refused this close (ERR_DECOY_TOO_CLOSE): a decoy at the wall would park the dead there unharmed.
+constexpr float DECOY_MIN_BASE_M = 80.0f;
+// The siege is never pulled off: walkers attacking a structure or within LURE_SIEGE_M of the base
+// (cp_center) never join a lure group (decoy or bomb site). A lure that goes quiet at night hands its
+// group back to the flow field (they besiege the base again).
+constexpr float LURE_SIEGE_M = 60.0f;
+
+// ---------------------------------------------------------------- forest clearing
+// Forest clearing (docs/ARCHITECTURE.md "Forest clearing"): drag a rectangle over forest, the repair
+// crew left over after repairs and upgrades fells it cell by cell by day.
+constexpr int CLEAR_COST = 2; // materials per forest cell, paid at order (refunded on cancel)
+constexpr int CLEAR_WOOD = 1; // materials back per cleared cell (wood); net 1 per cell, no farm
+constexpr float CLEAR_S_PER_CELL = 4.0f; // game seconds (real seconds at x1) per cell per crew member
+constexpr int CLEAR_RECT_MAX = MINE_RECT_MAX; // cells per side of one mark / cancel rectangle
+constexpr int CLEAR_QUEUE_MAX = 2048; // marked cells at once (ERR_CLEAR_QUEUE_FULL past it)
+constexpr float NOISE_CLEARING = 4.0f; // per crew member felling (chainsaws), day only
+constexpr float CLEAR_FLUSH_S = 1.0f; // finished cells reach the caches (trees, flow, vehicle grid) at most this often
+
+// ---------------------------------------------------------------- trenches
+// Trenches (docs/ARCHITECTURE.md "Trenches"): drag a rectangle over open ground, the repair crew left
+// over after repairs, upgrades and clearing digs it by day. A dug cell traps the dead that walk into it
+// until TRENCH_FILL of them (alive or dead) fill it; then it is bridged and they walk over, slowed.
+constexpr int TRENCH_COST = 3; // materials per cell, paid at order (refunded on cancel while not dug)
+constexpr float TRENCH_S_PER_CELL = 6.0f; // game seconds per cell per crew member
+constexpr int TRENCH_RECT_MAX = MINE_RECT_MAX; // cells per side of one mark / cancel rectangle
+constexpr int TRENCH_QUEUE_MAX = 2048; // marked cells at once (ERR_TRENCH_QUEUE_FULL past it)
+constexpr int TRENCH_FILL = 4; // walkers (trapped alive or dead) that fill one cell: then it is bridged
+constexpr float TRENCH_BRIDGE_SPEED = 0.5f; // speed factor of the dead crossing a bridged (full) cell
+constexpr float TRENCH_CLEAR_S = 60.0f; // game seconds of daylight to empty a full cell (burial detail)
+constexpr float NOISE_TRENCH = 2.0f; // per crew member digging (shovels), day only
+constexpr int TRENCH_GATE_KEEP = 2; // no trench within this many cells (Chebyshev) of a gate: the exit lanes
 
 // ---------------------------------------------------------------- step 3f vehicles and roads
 // Numbers from docs/ARCHITECTURE.md "Step 3f contract: vehicles outside the fort and roads" (first pass).
@@ -455,6 +520,7 @@ enum class Research : uint8_t {
 	MotorPool, // step 3f
 	PavedRoads,
 	HeavyArmour,
+	HeliPayload, // air support: decoy drop + bomb run (intel, after drones)
 	Count
 };
 constexpr int RESEARCH_COUNT = static_cast<int>(Research::Count);
@@ -657,8 +723,8 @@ struct DroneState {
 	bool flying() const { return state == DroneMode::Outbound || state == DroneMode::OnStation || state == DroneMode::Returning; }
 };
 // Step 3e contacts (blips): radar sweeps, sensor alerts, mine blasts, drone reports, stale sightings.
-enum class ContactSource : uint8_t { Radar, Sensor, Mine, Drone, LastSeen };
-const char *contact_source_name(ContactSource s); // "radar" / "sensor" / "mine" / "drone" / "last_seen"
+enum class ContactSource : uint8_t { Radar, Sensor, Mine, Drone, LastSeen, Decoy };
+const char *contact_source_name(ContactSource s); // "radar" / "sensor" / "mine" / "drone" / "last_seen" / "decoy"
 struct Contact {
 	int id = 0;
 	float x = 0.0f, y = 0.0f;
@@ -691,10 +757,59 @@ struct MineCheck {
 	std::string reason;
 	std::string required;
 };
+// can_mark_clearing: forest cells (not yet marked, no mine) in the rectangle, their cost and the
+// work time in game seconds with the current crew (-1: nobody on the repair crew).
+struct ClearCheck {
+	bool ok = false;
+	int count = 0;
+	int cost = 0;
+	float eta = 0.0f;
+	std::string reason;
+};
+// can_mark_trench: open-ground cells (not marked or dug yet) in the rectangle, their cost and the
+// digging time in game seconds with the current crew (-1: nobody on the repair crew).
+struct TrenchCheck {
+	bool ok = false;
+	int count = 0;
+	int cost = 0;
+	float eta = 0.0f;
+	std::string reason;
+};
 // A mine blast (render flash, light in the visibility grid, lure).
 struct MineBlast {
 	float x = 0.0f, y = 0.0f;
 	float t = 0.0f; // seconds since the blast
+	bool bomb = false; // air support bomb: no MINE_LURE_S attractor (its own lure holds the walkers)
+};
+
+// Air support (game_air.cpp). The scout flight reuses the supply flight model fields for the renderer:
+// phase 0 none, 1 inbound, 2 over the target (drops, turns), 3 outbound; `landing` = the target,
+// `crate` = true (never idles its rotor), alt = SUPPLY_CRUISE_ALT throughout.
+enum class AirKind : uint8_t { None, Lure, Bomb };
+const char *air_kind_id(AirKind k); // "" / "lure_drop" / "bomb_run"
+AirKind air_kind_from_id(const std::string &id); // None when unknown
+struct ScoutFlight : SupplyFlight {
+	AirKind kind = AirKind::None;
+	int bombs = 0; // bombs dropped so far on this run
+	int kills = 0; // walkers killed by this run's bombs
+};
+// A lure point: a decoy (siren, DECOY_S) or a bomb site (BOMB_LURE_S). Walkers within `pull` join the
+// lure's roam group (roam slot `slot`, -1 none yet), re-checked every LURE_SCAN_S.
+struct Lure {
+	int id = 0;
+	float x = 0.0f, y = 0.0f;
+	float t_left = 0.0f; // seconds until it goes quiet
+	float pull = 0.0f; // metres
+	float scan = 0.0f; // seconds to the next join check
+	int slot = -1;
+	int members = 0; // walkers in its group at the last check
+	bool decoy = false;
+};
+struct AirCheck {
+	bool ok = false;
+	std::string reason;
+	int cost = 0; // CP
+	float eta = 0.0f; // game seconds to the drop
 };
 
 // Step 3f vehicles (game_vehicles.cpp).
@@ -952,7 +1067,13 @@ struct GameEvent {
 		VehicleLost, // a = vehicle id, name
 		VehicleOrderDone, // a = vehicle id, key = order
 		SupplyRatingUp, // balance pass 1: a = new command rating, key = reason
-		SurvivorTurnedAway // balance pass 2: no free bed for an arrival
+		SurvivorTurnedAway, // balance pass 2: no free bed for an arrival
+		AirSupportInbound, // air support: key = kind ("lure_drop" / "bomb_run"), f = eta (game seconds)
+		DecoyDropped, // f = x, g = y (metres)
+		BombBlast, // one bomb (FX only): f = x, g = y, a = kills
+		BombRunDone, // both bombs down: a = kills, f = x, g = y (the target)
+		ClearingDone, // forest clearing queue empty: a = cells cleared, b = materials back (wood)
+		TrenchDug // trench queue empty: a = cells dug since it last ran empty
 	};
 	Type type = DayStarted;
 	int a = 0, b = 0;
@@ -1136,6 +1257,11 @@ public:
 	float supply_line_per_min() const { return SUPPLY_LINE_PER_MIN + RATING_PER_LEVEL_PER_MIN * static_cast<float>(command_rating_); }
 	float depots_per_min() const { return DEPOT_PER_MIN * static_cast<float>(std::min(DEPOT_MAX, supply_depots())); }
 	float materials_per_min() const { return supply_line_per_min() + depots_per_min(); }
+	// Balance pass 4: steady ammo income + a 10:00 drop that grows by day.
+	float ammo_line_per_min() const { return AMMO_LINE_PER_MIN + AMMO_PER_RATING_PER_MIN * static_cast<float>(command_rating_); }
+	float ammo_depots_per_min() const { return AMMO_DEPOT_PER_MIN * static_cast<float>(std::min(DEPOT_MAX, supply_depots())); }
+	float ammo_per_min() const { return ammo_line_per_min() + ammo_depots_per_min(); }
+	int supply_ammo_today() const { return std::min(SUPPLY_AMMO_MAX, SUPPLY_AMMO + SUPPLY_AMMO_PER_DAY * std::max(0, clock.day - 1)); }
 	// Balance pass 2: survivor flow (see SURVIVORS_PER_DAY).
 	int radio_masts() const; // powered ones count for arrivals and noise
 	int radio_masts_on() const;
@@ -1156,6 +1282,85 @@ public:
 	int mines_armed() const { return mines_armed_; }
 	int mines_spent() const { return mines_spent_; }
 	const std::vector<MineBlast> &mine_blasts() const { return blasts_; }
+	// Air support (game_air.cpp): kind "lure_drop" / "bomb_run", target (x, y) in metres.
+	AirCheck can_air_support(const std::string &kind, float x, float y) const;
+	bool air_support(const std::string &kind, float x, float y);
+	const ScoutFlight &scout_flight() const { return scout_; }
+	float air_support_cooldown() const { return air_cooldown_; } // seconds left after the last landing
+	float scout_eta() const; // inbound: game seconds to the drop, else 0
+	const std::vector<Lure> &lures() const { return lures_; } // decoys (decoy == true) and bomb sites
+	// Forest clearing (game_clearing.cpp): rectangle from..to, max CLEAR_RECT_MAX cells a side, any
+	// order, clipped to the map. Only forest cells without a mark or a mine count and pay CLEAR_COST.
+	ClearCheck can_mark_clearing(CellPos from, CellPos to) const;
+	int mark_clearing(CellPos from, CellPos to); // cells queued (0: refused, nothing paid)
+	int cancel_clearing(CellPos from, CellPos to); // marked cells taken off the queue, CLEAR_COST back each
+	// 0 none, 1 marked (queued or being felled), 2 cleared by the tool (stumps); per map cell.
+	uint8_t clearing_at(int cell) const {
+		return cell >= 0 && static_cast<size_t>(cell) < clearing_.size() ? clearing_[static_cast<size_t>(cell)] : 0;
+	}
+	int clearing_queued() const { return static_cast<int>(clear_queue_.size()); }
+	int clearing_working() const { return clear_working_; } // crew members felling in the last substep
+	float clearing_rate() const; // cells per in-game hour right now (0 at night or without crew)
+	bool clearing_active(int cell) const; // a crew member is on this marked cell
+	float clearing_progress(int cell) const; // 0..1 for a marked cell, else 0
+	// Queue order (cells); the first clearing_working() reachable ones are being felled.
+	template <typename F>
+	void for_each_clearing(F f) const {
+		for (const ClearJob &j : clear_queue_) {
+			f(j.cell, j.work / CLEAR_S_PER_CELL);
+		}
+	}
+	uint32_t clearing_version() const { return clearing_version_; } // marks added / removed / done
+	// Cells cleared by the tool in the order they were felled, and the number of batches pushed to
+	// trees_version (renderer: per-chunk tree / grass rebuilds and stumps instead of a full rebuild).
+	const std::vector<int> &cleared_cells() const { return cleared_cells_; }
+	size_t cleared_flushed() const { return clear_flushed_; }
+	uint32_t clear_flushes() const { return clear_flushes_; }
+	// Trenches (game_trench.cpp): rectangle from..to, max TRENCH_RECT_MAX cells a side, any order,
+	// clipped to the map. Only open ground counts (trench_site_ok) and pays TRENCH_COST.
+	TrenchCheck can_mark_trench(CellPos from, CellPos to) const;
+	int mark_trench(CellPos from, CellPos to); // cells queued (0: refused, nothing paid)
+	// Marked cells leave the queue (TRENCH_COST back each); dug cells in the rectangle are filled in
+	// (free, no refund; walkers trapped there climb out). Returns marks cancelled + cells filled in.
+	int cancel_trench(CellPos from, CellPos to);
+	bool trench_site_ok(int cell) const; // open ground a trench may be marked on (ignores the current mark)
+	// Gate placement: a marked or dug trench cell within TRENCH_GATE_KEEP of the footprint (ERR_TRENCH_AT_GATE).
+	bool trench_near_gate_site(int x0, int y0, int fw, int fh) const;
+	// 0 none, 1 marked (queued or being dug), 2 dug; per map cell.
+	uint8_t trench_at(int cell) const {
+		return cell >= 0 && static_cast<size_t>(cell) < trench_.size() ? trench_[static_cast<size_t>(cell)] : 0;
+	}
+	// Fill of a dug cell: trapped walkers (alive) plus bodies, 0..TRENCH_FILL. Bridged at TRENCH_FILL.
+	int trench_fill(int cell) const {
+		return cell >= 0 && static_cast<size_t>(cell) < trench_fill_.size() ? trench_fill_[static_cast<size_t>(cell)] : 0;
+	}
+	int trench_live(int cell) const { // live walkers trapped in the cell
+		return cell >= 0 && static_cast<size_t>(cell) < trench_live_.size() ? trench_live_[static_cast<size_t>(cell)] : 0;
+	}
+	bool trench_bridged(int cell) const { return trench_at(cell) == 2 && trench_fill(cell) >= TRENCH_FILL; }
+	int trench_queued() const { return static_cast<int>(trench_queue_.size()); }
+	int trenches_dug() const { return static_cast<int>(trench_cells_.size()); }
+	int trench_trapped() const { return trench_trapped_; } // live walkers in trenches (last horde update)
+	int trench_working() const { return trench_working_; } // crew members digging in the last substep
+	bool trench_active(int cell) const; // a crew member is on this marked cell
+	float trench_progress(int cell) const; // 0..1 for a marked cell, else 0
+	template <typename F>
+	void for_each_trench_job(F f) const {
+		for (const TrenchJob &j : trench_queue_) {
+			f(j.cell, j.work / TRENCH_S_PER_CELL);
+		}
+	}
+	const std::vector<int> &trench_cells() const { return trench_cells_; } // dug cells (any order)
+	uint32_t trench_version() const { return trench_version_ + trench_fill_ver_; } // marks, digs, fill changes
+	uint32_t trench_layout_version() const { return trench_version_; } // marks, digs, fill-ins (not fill)
+	uint32_t trench_fill_version() const { return trench_fill_ver_; } // the fill of a dug cell changed
+	uint32_t trench_dug_version() const { return trench_route_ver_; } // the set of dug cells changed
+	int debug_dig_trench(CellPos from, CellPos to); // tests / bench: dig open ground in the rectangle now, free
+	Vec2 air_entry(float x, float y) const; // nearest map-edge point to (x, y): where the scout comes in
+	// Tests: the roam slot's lure id (0 = an ordinary roaming group or free) and current target point.
+	int roam_lure(int slot) const { return slot >= 0 && slot < ROAM_SLOTS && roam_[slot].active ? roam_[slot].lure_id : 0; }
+	Vec2 roam_target(int slot) const;
+	Vec2 base_center() const { return cp_center(); } // centre of the post / bunker footprint (metres)
 	// Aerostat.
 	const AerostatState &aerostat() const { return aerostat_; }
 	bool move_aerostat(float x, float y);
@@ -1426,7 +1631,7 @@ private:
 	void drain_kills(); // horde.killed -> bodies
 	void add_body(float x, float y, float yaw, uint32_t look);
 	void find_supply_entry();
-	Vec2 cp_center() const; // centre of the post / bunker footprint (metres)
+	Vec2 cp_center() const; // centre of the post / bunker footprint (metres); public: base_center()
 	// Supply / troop flight pose from phase and t (shared flight model).
 	static void flight_pose(SupplyFlight &f);
 	// Step 3d (game_defence.cpp)
@@ -1511,8 +1716,22 @@ private:
 	void update_aerostat(float dt);
 	void update_mines(float dt);
 	void update_roaming(float dt);
+	// Air support (game_air.cpp).
+	void reset_air();
+	void update_air(float dt);
+	void scout_pose();
+	void scout_drop();
+	void drop_bomb(float x, float y);
+	void add_lure(float x, float y, float life, float pull, bool decoy);
+	void lure_scan(Lure &l);
+	void end_lure(const Lure &l);
+	int take_roam_slot(int lure_id, float x, float y);
+	bool bomb_hits_own(float x, float y) const; // ERR_BOMB_HITS_OWN: own structures / people / vehicles in the blast
+	bool loud_near(float px, float py) const; // attractor_near without the lure points (they never release a roamer)
 	void update_contacts(float dt);
 	void detonate(int cell);
+	int blast_damage(float px, float py, float kill_r, float hurt_r, float hurt_dmg, bool falloff, float struct_r, float struct_dmg,
+			const char *death_key);
 	void add_contact(ContactSource src, float x, float y, int count, bool roaming = false);
 	void add_drone_alert(float x, float y, int kind);
 	void drone_takes_alerts(Structure &s);
@@ -1523,7 +1742,7 @@ private:
 	void merge_groups();
 	bool contact_in_sight(const Contact &c) const;
 	bool walkers_near(float x, float y, float r) const;
-	void spawn_roaming(int n);
+	bool spawn_roaming(int n); // false: no free roam slot (nothing spawned, no RNG used)
 	void detect_dusk();
 	void detect_dawn();
 	void deliver_aerostat();
@@ -1590,6 +1809,7 @@ private:
 	int command_rating_ = 0;
 	int rating_kills_ = 0;
 	float materials_acc_ = 0.0f;
+	float ammo_acc_ = 0.0f;
 	bool supply_line_on_ = true;
 	// Balance pass 2: today's survivor arrivals (clock minutes, unsorted) and what was planned.
 	std::vector<float> arrival_times_;
@@ -1600,8 +1820,65 @@ private:
 	void schedule_arrivals(float from_min);
 	void survivor_arrival();
 	float noise_radio() const;
+	// Forest clearing (game_clearing.cpp).
+	struct ClearJob {
+		int cell = 0;
+		float work = 0.0f; // game seconds of felling done
+	};
+	std::vector<ClearJob> clear_queue_; // order of ordering
+	std::vector<uint8_t> clearing_; // per cell, see clearing_at
+	std::vector<int> clear_targets_; // cells picked with the repair targets (crew left over)
+	size_t clear_pick_from_ = 0; // round-robin start for add_clear_targets (dead near one block must not stall the rest)
+	std::vector<int> cleared_cells_;
+	size_t clear_flushed_ = 0; // cleared_cells_ already pushed to trees_version / the flow field
+	float clear_flush_timer_ = 0.0f;
+	int clear_working_ = 0;
+	int clear_done_cells_ = 0, clear_done_wood_ = 0; // since the queue last ran empty (ClearingDone)
+	uint32_t clearing_version_ = 0, clear_flushes_ = 0;
+	void reset_clearing();
+	void pick_clear_targets(size_t slots);
+	void add_clear_targets(size_t slots);
+	void update_clearing(float dt);
+	void finish_clearing(size_t job);
+	void flush_clearing();
+	void clearing_emptied();
+	float noise_clearing() const;
+	// Trenches (game_trench.cpp).
+	struct TrenchJob {
+		int cell = 0;
+		float work = 0.0f; // game seconds of digging done
+	};
+	std::vector<TrenchJob> trench_queue_; // order of ordering
+	std::vector<uint8_t> trench_; // per cell, see trench_at
+	std::vector<uint8_t> trench_fill_, trench_live_; // per cell, see trench_fill / trench_live
+	std::vector<int> trench_cells_; // dug cells
+	std::vector<int> trench_targets_; // cells picked with the repair targets (crew left over)
+	size_t trench_pick_from_ = 0;
+	int trench_working_ = 0, trench_trapped_ = 0, trench_done_cells_ = 0;
+	float trench_decay_acc_ = 0.0f;
+	uint32_t trench_version_ = 0; // layout: marks, digs, cancels / fill-ins
+	uint32_t trench_fill_ver_ = 0; // fill of dug cells (walkers falling in, bodies, clearing by day)
+	uint32_t trench_route_ver_ = 0; // bumped when a cell is dug or filled in (vehicle routes)
+	uint32_t veh_block_ver() const { return mines_version_ + trench_route_ver_; } // vehicle cost changes
+	void reset_trenches();
+	void pick_trench_targets(size_t slots);
+	void add_trench_targets(size_t slots);
+	void update_trenches(float dt);
+	void finish_trench(size_t job);
+	void trench_emptied();
+	void trench_on_kill(size_t slot); // drain_kills: a body in a trench fills it
+	// Horde::trench of a walker that climbed out of `cell` over the pile (and still stands on it).
+	static int32_t trench_escaped(int cell) { return -2 - cell; }
+	bool trench_keeps_routes(const std::vector<int> &extra) const; // can_mark_trench: no vehicle route cut
+	bool trench_vehicle_on(int cell) const; // a vehicle (not in its bay) stands on / next to the cell
+
+	void begin_horde_trench(); // update_horde: recount the live trapped walkers
+	void update_horde_trench(size_t i, int cur, bool &skip); // update_horde: fall in / stay trapped
+	bool trench_gate_lane(int x, int y) const;
+	float noise_trench() const;
 	void rating_up(const char *reason);
 	void materials_income(float dt);
+	void ammo_income(float dt);
 	bool supply_signalled_ = false; // between 09:30 and the flight start
 	Vec2 supply_entry_;
 	mutable uint32_t landing_version_ = ~0u; // structures_version the cached landing was found for
@@ -1635,8 +1912,9 @@ private:
 	std::vector<float> wanderer_times_; // clock minutes at which a day wanderer appears
 	std::vector<Vec2> attractors_; // rebuilt each substep
 	// Step 3e: with many attractors (mine blasts) a coverage grid (ATTRACT_CELL m cells: 0 no disc
-	// touches the cell, 1 partly covered, 2 wholly inside a disc) answers attractor_near without the
-	// loop except on the thin partly covered rim. Same answers as the plain loop.
+	// touches the cell, 1 partly covered, 2 wholly inside a disc) answers loud_near without the loop
+	// except on the thin partly covered rim. Same answers as the plain loop. Built over the non-lure
+	// attractors only; attractor_near adds the few lure points one by one.
 	std::vector<uint8_t> att_cover_;
 	int att_w_ = 0, att_h_ = 0;
 	bool att_grid_ = false;
@@ -1664,7 +1942,7 @@ private:
 	bool research_waiting_rp_ = false;
 	std::vector<int> upgrade_queue_; // wall structure indices, order of ordering
 	std::vector<CellPos> upgrade_targets_; // picked with the repair targets
-	bool crew_for_upgrades_ = false; // crew slots exist for the upgrade queue (auto repair off)
+	bool crew_for_upgrades_ = false; // crew slots exist for the upgrade / clearing queue (auto repair off)
 	bool jobs_dirty_ = true;
 	int next_survivor_id_ = 1;
 	std::vector<MoraleReason> morale_reasons_;
@@ -1803,6 +2081,8 @@ private:
 	float roam_time_ = -1.0f; // clock minutes of today's roaming horde, -1 none
 	struct RoamGroup {
 		bool active = false;
+		int lure_id = 0; // air support: held at a lure (Lure::id) until it goes quiet, 0 = roaming
+		uint32_t serial = 0; // creation order
 		std::vector<Vec2> waypoints;
 		size_t wp = 0;
 		float wp_t = 0.0f; // seconds on the current leg (a stuck group skips the waypoint)
@@ -1812,6 +2092,14 @@ private:
 	};
 	RoamGroup roam_[ROAM_SLOTS];
 	bool any_roam_ = false;
+	void roam_route(RoamGroup &g, float cx, float cy); // fresh random waypoints away from the base
+	uint32_t roam_serial_ = 0;
+	// Air support
+	ScoutFlight scout_;
+	float air_cooldown_ = 0.0f;
+	std::vector<Lure> lures_;
+	int next_lure_id_ = 1;
+	size_t lure_attr_from_ = 0; // attractors_[lure_attr_from_..] are lure points (update_horde)
 	// Step 3f roads and vehicles
 	Rng vehicle_rng_; // own stream: vehicle hit rolls and crew names do not shift the others
 	std::vector<uint8_t> roads_; // player-laid: 0 none, 1 path, 2 road

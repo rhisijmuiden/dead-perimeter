@@ -62,13 +62,16 @@ func _run() -> void:
 	_hq(w)
 	_defence(w)
 	_detection(w)
+	_air_support(w)
+	_clearing(w)
+	_trenches(w)
 	_vehicles(w)
 	_settings_file()
 	_signals.clear()
 	_destroyed.clear()
 	w.new_game(1234)
 	var size: Vector2i = w.get_map_size()
-	_check(size == Vector2i(256, 256), "map size %s" % size)
+	_check(size == Vector2i(384, 384), "map size %s" % size)
 	# Graphics presets: every level applies (grass rebuilt per density), back to the default.
 	if w.has_method("set_graphics_quality"):
 		var grass := {}
@@ -81,8 +84,9 @@ func _run() -> void:
 
 	# Find the command post near the centre.
 	var cp := Vector2i(-1, -1)
-	for y in range(96, 160):
-		for x in range(96, 160):
+	var mid := size / 2
+	for y in range(mid.y - 32, mid.y + 32):
+		for x in range(mid.x - 32, mid.x + 32):
 			if cp.x < 0 and w.get_cell_info(Vector2i(x, y))["structure"] == "command_post":
 				cp = Vector2i(x, y)
 	_check(cp.x >= 0, "command post found")
@@ -293,10 +297,13 @@ func _economy(w: Node3D) -> void:
 	w.set_job_priority(PackedStringArray(["water", "food", "repair", "defence"]))
 	_check(w.get_cell_info(mg)["jobs_filled"] == 0, "MG tower unmanned with defence last")
 	var spawned: int = w.debug_spawn_zombies(25, 22.0, 34.0)
+	w.debug_set_supply_line(false) # balance pass 4: no steady ammo while counting rounds
 	var ammo0: int = w.get_state()["ammo"]
 	var killed0: int = w.get_state()["zombies_killed"]
 	w.debug_advance(12.0)
 	_check(w.get_state()["ammo"] == ammo0, "unmanned MG did not fire")
+	w.debug_set_supply_line(true)
+	_check(w.get_state()["zombies_killed"] == killed0, "unmanned MG killed nobody")
 	w.set_job_priority(PackedStringArray(["defence", "water", "food", "repair"]))
 	_check(w.get_cell_info(mg)["jobs_filled"] == 1, "MG tower manned again")
 	for i in 30:
@@ -360,7 +367,8 @@ func _research(w: Node3D) -> void:
 	_check(st["rp"] == 20.0 and st["cp"] == 20.0 and st["best_wall_tier"] == 1, "3b start state %s" % st)
 	_check(st["job_priority"] == PackedStringArray(["defence", "water", "food", "research", "repair"]), "default priority %s" % st["job_priority"])
 	var tree: Array = w.get_research_tree()
-	_check(tree.size() == 29 and tree[0]["id"] == "wall_t2" and tree[1]["requires"] == PackedStringArray(["wall_t2"]), "research tree %s" % [tree.slice(0, 2)])
+	# 29 nodes after step 3f + heli_payload (air support, appended to the intel branch).
+	_check(tree.size() == 30 and tree[0]["id"] == "wall_t2" and tree[1]["requires"] == PackedStringArray(["wall_t2"]), "research tree %s" % [tree.slice(0, 2)])
 	_check(w.get_wall_tiers().size() == 7, "wall tiers")
 	var t2: Dictionary = w.preview_wall_line(cp + Vector2i(-6, 8), cp + Vector2i(6, 8), 2)
 	_check(not t2["valid"] and t2["reason"] == "ERR_NOT_RESEARCHED", "tier 2 locked %s" % t2)
@@ -621,7 +629,8 @@ func _detection(w: Node3D) -> void:
 	for id in ["aerostat", "drones", "minefields", "radar_range"]:
 		w.debug_complete_research(id)
 	var tree: Array = w.get_research_tree()
-	_check(tree.filter(func(n): return n["branch"] == "intel").size() == 6, "intel branch has 6 nodes")
+	# 6 step 3e nodes + heli_payload (air support).
+	_check(tree.filter(func(n): return n["branch"] == "intel").size() == 7, "intel branch has 7 nodes")
 	# Sensor, drone station, radar tower, a generator and poles.
 	var gen := _find_free(w, "generator", 0, cp, 4)
 	_check(gen.x >= 0 and w.place("generator", gen, 0), "generator placed")
@@ -648,7 +657,8 @@ func _detection(w: Node3D) -> void:
 	_check(st["seen_walkers"] == st["zombies_alive"], "fog off: all seen")
 	w.set_fog_of_war(true)
 	var vis: PackedByteArray = w.get_visibility()
-	_check(vis.size() == 128 * 128 and w.get_visibility_size() == Vector2i(128, 128), "visibility grid")
+	var vsz: Vector2i = w.get_map_size() / 2
+	_check(vis.size() == vsz.x * vsz.y and w.get_visibility_size() == vsz, "visibility grid")
 	# Radar picks the walkers up as contacts within a sweep.
 	w.debug_advance(4.5)
 	var contacts: Array = w.get_contacts()
@@ -687,6 +697,190 @@ func _detection(w: Node3D) -> void:
 	print("detection: seen %d of %d, contacts %d, drones %d, aerostat %s, signals %s" % [st["seen_walkers"], st["zombies_alive"], st["contacts"], st["drones"], st["aerostat"]["state"], de])
 
 
+# ---------------------------------------------------------------- part 5b: air support (scout heli payloads)
+
+const STATE_KEYS_AIR := ["scout_flight", "decoys", "air_support_cooldown"]
+
+
+func _air_support(w: Node3D) -> void:
+	var ae := {}
+	w.connect("air_support_inbound", func(kind, eta): ae["inbound"] = [kind, eta])
+	w.connect("decoy_dropped", func(x, y): ae["decoy"] = [x, y])
+	w.connect("bomb_dropped", func(kills, x, y): ae["bomb"] = kills)
+	w.new_game(5151)
+	var st: Dictionary = w.get_state()
+	for k in STATE_KEYS_AIR:
+		_check(st.has(k), "get_state() has %s" % k)
+	var cp: Vector3 = w.cell_to_world(w.get_command_post_cell())
+	var x := cp.x + 150.0
+	var y := cp.z
+	var chk: Dictionary = w.can_air_support("lure_drop", x, y)
+	_check(not chk["ok"] and chk["reason"] == "ERR_NOT_RESEARCHED", "air support locked before research %s" % chk)
+	w.debug_complete_research("heli_payload")
+	w.debug_add_cp(200.0)
+	chk = w.can_air_support("lure_drop", x, y)
+	_check(chk["ok"] and chk["cost"] == 30 and chk["eta"] > 0.0, "decoy drop possible %s" % chk)
+	_check(w.can_air_support("bomb_run", cp.x + 20.0, cp.z)["reason"] == "ERR_TOO_CLOSE_TO_BASE", "no bombs on the base")
+	_check(w.can_air_support("nuke", x, y)["reason"] == "ERR_UNKNOWN_ORDER", "unknown air support kind")
+	_check(not w.air_support("lure_drop", NAN, y), "NaN refused")
+	var cp0: float = w.get_state()["cp"]
+	_check(w.air_support("lure_drop", x, y), "air_support lure_drop")
+	_check(absf(w.get_state()["cp"] - (cp0 - 30.0)) < 0.01, "decoy cost 30 CP")
+	_check(w.get_state()["scout_flight"]["phase"] == "inbound", "scout inbound %s" % w.get_state()["scout_flight"])
+	_check(w.can_air_support("bomb_run", x, y)["reason"] == "ERR_FLIGHT_BUSY", "one flight at a time")
+	w.debug_spawn_zombies(20, 100.0, 140.0)
+	w.debug_advance(float(chk["eta"]) + 3.0)
+	st = w.get_state()
+	var decoys: Array = st["decoys"]
+	_check(decoys.size() == 1 and absf(float(decoys[0]["x"]) - x) < 0.5 and float(decoys[0]["t_left"]) > 100.0, "decoy on the map %s" % [decoys])
+	_check(ae.has("inbound") and ae.has("decoy"), "air support signals %s" % ae)
+	w.debug_advance(20.0)
+	st = w.get_state()
+	_check(st["scout_flight"]["phase"] == "idle" and float(st["air_support_cooldown"]) > 0.0, "scout back, cooldown %s" % st["air_support_cooldown"])
+	print("air support: decoy %s, cooldown %.0f s, signals %s" % [st["decoys"], st["air_support_cooldown"], ae])
+
+
+# ---------------------------------------------------------------- forest clearing
+
+const STATE_KEYS_CLEARING := ["clearing_queued", "clearing_rate", "clearing_working"]
+
+
+# Top-left of the nearest s x s block of forest (all forest when `full`, else mixed) near the post.
+func _find_forest(w: Node3D, s: int, full: bool) -> Vector2i:
+	var cp: Vector2i = w.get_command_post_cell()
+	for r in range(10, 140, 3):
+		for dy in range(-r, r + 1, 3):
+			for dx in [-r, r]:
+				for p in [Vector2i(cp.x + dx, cp.y + dy), Vector2i(cp.x + dy, cp.y + dx)]:
+					var n := 0
+					for y in s:
+						for x in s:
+							n += 1 if str(w.get_cell_info(p + Vector2i(x, y)).get("terrain", "")) == "forest" else 0
+					if (full and n == s * s) or (not full and n > 0 and n < s * s):
+						return p
+	return Vector2i(-1, -1)
+
+
+func _clearing(w: Node3D) -> void:
+	var done := []
+	w.connect("clearing_done", func(cells, mats): done.append([cells, mats]))
+	w.new_game(6161)
+	w.debug_set_supply_line(false)
+	var st: Dictionary = w.get_state()
+	for k in STATE_KEYS_CLEARING:
+		_check(st.has(k), "get_state() has %s" % k)
+	_check(w.can_mark_clearing(Vector2i(0, 0), Vector2i(12, 0))["reason"] == "ERR_CLEAR_TOO_LARGE", "clearing: 13 wide refused")
+	_check(w.can_mark_clearing(Vector2i(-50, -50), Vector2i(-40, -40))["reason"] == "ERR_OFF_MAP", "clearing: off the map refused")
+	_check(w.mark_clearing(Vector2i(-2147483648, 0), Vector2i(2147483647, 0)) == 0, "clearing: hostile rectangle refused")
+	var a := _find_forest(w, 12, true)
+	_check(a.x >= 0, "clearing: a 12x12 forest block near the post")
+	if a.x < 0:
+		return
+	var b := a + Vector2i(11, 11)
+	var chk: Dictionary = w.can_mark_clearing(a, b)
+	_check(chk["ok"] and int(chk["count"]) == 144 and int(chk["cost"]) == 288 and float(chk["eta"]) > 0.0, "clearing: preview %s" % chk)
+	var m0: int = w.get_state()["materials"]
+	_check(w.mark_clearing(a, b) == 144, "clearing: 144 cells marked")
+	_check(int(w.get_state()["materials"]) == m0 - 288, "clearing: paid at order")
+	_check(w.get_clearing().size() == 144 and int(w.get_state()["clearing_queued"]) == 144, "clearing: queue of 144")
+	_check(bool(w.get_cell_info(a)["clearing"]), "clearing: cell info shows the mark")
+	# Cancel the bottom row: 12 cells back.
+	_check(w.cancel_clearing(Vector2i(a.x, b.y), b) == 12, "clearing: cancel 12")
+	_check(int(w.get_state()["materials"]) == m0 - 264, "clearing: cancel refunds")
+	w.debug_advance(2.0)
+	st = w.get_state()
+	var noisy := false
+	for src in st["noise_sources"]:
+		noisy = noisy or str(src["kind"]) == "clearing"
+	_check(noisy and int(st["clearing_working"]) > 0 and float(st["clearing_rate"]) > 0.0, "clearing: crew felling, noise source %s" % [st["noise_sources"]])
+	# The rest in one go: the renderer sees the whole block finish in one sync (worst case).
+	w.debug_advance(150.0)
+	st = w.get_state()
+	var rs: Dictionary = w.debug_render_stats()
+	_check(int(st["clearing_queued"]) == 0, "clearing: queue done (%d left)" % st["clearing_queued"])
+	_check(done.size() == 1 and int(done[0][0]) == 132 and int(done[0][1]) == 132, "clearing_done signal %s" % [done])
+	var ci: Dictionary = w.get_cell_info(a)
+	_check(str(ci["terrain"]) == "grass" and bool(ci["buildable"]) and bool(ci["cleared"]), "clearing: felled cell is buildable grass %s" % ci)
+	_check(int(rs.get("forest_updates", 0)) > 0, "clearing: per-chunk forest rebuild ran")
+	for src in st["noise_sources"]:
+		_check(str(src["kind"]) != "clearing", "clearing: silent when the queue is empty")
+	# For comparison: a pole in the forest clears its cell the old way (full tree rebuild).
+	var f := _find_forest(w, 1, true)
+	if f.x >= 0 and w.place("pole", f, 0):
+		w.debug_advance(0.1)
+	var rs2: Dictionary = w.debug_render_stats()
+	print("clearing: 132 cells felled, +%d materials, forest rebuild %d us (%d cells, %d chunks, %d rebuilds); full tree rebuild %d us" % [
+		done[0][1] if done.size() > 0 else 0, rs.get("forest_usec", -1), rs.get("forest_cells", -1),
+		rs.get("forest_chunks", -1), rs.get("forest_updates", -1), rs2.get("trees_usec", -1)])
+
+
+# ---------------------------------------------------------------- trenches
+
+const STATE_KEYS_TRENCH := ["trench_queued", "trenches_dug", "trench_trapped", "trench_working"]
+
+
+# Top-left of the nearest w x h block where every cell may take a trench (can_mark_trench counts all).
+func _find_open(w: Node3D, sw: int, sh: int) -> Vector2i:
+	var cp: Vector2i = w.get_command_post_cell()
+	for r in range(14, 140, 3):
+		for dy in range(-r, r + 1, 3):
+			for dx in [-r, r]:
+				for p in [Vector2i(cp.x + dx, cp.y + dy), Vector2i(cp.x + dy, cp.y + dx)]:
+					if int(w.can_mark_trench(p, p + Vector2i(sw - 1, sh - 1))["count"]) == sw * sh:
+						return p
+	return Vector2i(-1, -1)
+
+
+func _trenches(w: Node3D) -> void:
+	var dug := []
+	w.connect("trench_dug", func(cells): dug.append(cells))
+	w.new_game(7171)
+	w.debug_set_supply_line(false)
+	var st: Dictionary = w.get_state()
+	for k in STATE_KEYS_TRENCH:
+		_check(st.has(k), "get_state() has %s" % k)
+	_check(w.can_mark_trench(Vector2i(0, 0), Vector2i(12, 0))["reason"] == "ERR_TRENCH_TOO_LARGE", "trench: 13 wide refused")
+	_check(w.can_mark_trench(Vector2i(-50, -50), Vector2i(-40, -40))["reason"] == "ERR_OFF_MAP", "trench: off the map refused")
+	_check(w.mark_trench(Vector2i(-2147483648, 0), Vector2i(2147483647, 0)) == 0, "trench: hostile rectangle refused")
+	var a := _find_open(w, 8, 1)
+	_check(a.x >= 0, "trench: an 8x1 open strip near the post")
+	if a.x < 0:
+		return
+	var b := a + Vector2i(7, 0)
+	var chk: Dictionary = w.can_mark_trench(a, b)
+	_check(chk["ok"] and int(chk["count"]) == 8 and int(chk["cost"]) == 24 and float(chk["eta"]) > 0.0, "trench: preview %s" % chk)
+	var m0: int = w.get_state()["materials"]
+	_check(w.mark_trench(a, b) == 8, "trench: 8 cells marked")
+	_check(int(w.get_state()["materials"]) == m0 - 24, "trench: paid at order")
+	_check(w.get_trenches().size() == 8 and int(w.get_state()["trench_queued"]) == 8, "trench: queue of 8")
+	var ci: Dictionary = w.get_cell_info(a)
+	_check(bool(ci["trench"]) and not bool(ci["buildable"]), "trench: cell info shows the mark, not buildable %s" % ci)
+	_check(not bool(w.can_place("pole", a, 0)["valid"]), "trench: no building on a marked cell")
+	w.debug_advance(1.0)
+	st = w.get_state()
+	var noisy := false
+	for src in st["noise_sources"]:
+		noisy = noisy or str(src["kind"]) == "trenching"
+	_check(noisy and int(st["trench_working"]) > 0, "trench: crew digging, noise source %s" % [st["noise_sources"]])
+	w.debug_advance(20.0)
+	st = w.get_state()
+	_check(int(st["trench_queued"]) == 0 and int(st["trenches_dug"]) == 8, "trench: all dug (%d left, %d dug)" % [st["trench_queued"], st["trenches_dug"]])
+	_check(dug.size() == 1 and int(dug[0]) == 8, "trench_dug signal %s" % [dug])
+	ci = w.get_cell_info(a)
+	_check(bool(ci["trench_dug"]) and int(ci["trench_fill"]) == 0 and not bool(ci["trench_bridged"]), "trench: dug cell info %s" % ci)
+	var codes := 0
+	for v in w.get_trenches():
+		codes += 1 if (v & 15) == 3 else 0
+	_check(codes == 8, "trench: get_trenches has 8 empty dug cells")
+	# Fill the strip in again: free, the ground is buildable.
+	var m1: int = w.get_state()["materials"]
+	_check(w.cancel_trench(a, b) == 8, "trench: filled in")
+	_check(int(w.get_state()["materials"]) == m1 and int(w.get_state()["trenches_dug"]) == 0, "trench: fill-in is free")
+	_check(bool(w.get_cell_info(a)["buildable"]), "trench: ground buildable again")
+	w.debug_advance(0.2)  # the renderer syncs on the version change
+	print("trench: 8 cells dug and filled in again")
+
+
 # `n` free cells in a row (x direction), near the command post.
 # ---------------------------------------------------------------- part 6: vehicles and roads (step 3f)
 
@@ -717,7 +911,7 @@ func _vehicles(w: Node3D) -> void:
 	_check(chk["ok"] and chk["count"] == 6 and chk["cells"].size() == 6, "path preview %s" % chk)
 	var v0: int = w.get_roads_version()
 	_check(w.place_road(r, r + Vector2i(5, 0), "path") == 6, "path laid")
-	_check(w.get_roads_version() != v0 and w.get_roads()[r.y * 256 + r.x] == 1, "roads grid updated")
+	_check(w.get_roads_version() != v0 and w.get_roads()[r.y * w.get_map_size().x + r.x] == 1, "roads grid updated")
 	_check(w.get_cell_info(r)["road"] == "path", "cell info road %s" % w.get_cell_info(r).get("road"))
 	_check(w.get_state()["road_cells"] == 6, "road_cells 6")
 	_check(not w.can_place("pole", r, 0)["valid"] and w.can_place("pole", r, 0)["reason"] == "ERR_ROAD", "ERR_ROAD on a path")

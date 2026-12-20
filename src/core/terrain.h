@@ -28,7 +28,7 @@ struct TerrainMap {
 	std::vector<uint8_t> bridge; // w*h, 1 where a road crosses water
 	std::vector<float> corner_h; // (w+1)*(h+1) vertex heights in metres
 	std::vector<House> houses;
-	std::vector<Tree> trees;
+	std::vector<Tree> trees; // sorted by cell (clear_trees relies on it)
 	float water_level = -0.25f;
 
 	bool in_bounds(int x, int y) const { return x >= 0 && y >= 0 && x < w && y < h; }

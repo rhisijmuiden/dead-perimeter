@@ -551,6 +551,39 @@ void Game::vehicle_pick_bay(Vehicle &v) {
 			}
 		}
 	}
+	if (v.bay < 0 && vehicle_info(v.kind).cls == 2) {
+		// Playtest 2026-12-20: a 4x4 / MRAP / APC that took a hangar bay while no tank needed it kept it,
+		// so the next tank stood on the apron for good. A tank now claims such a bay; the lighter vehicle
+		// drives out and picks again (a garage bay, or the apron / the post).
+		for (Vehicle &o : vehicles_) {
+			if (o.id == v.id || !o.alive() || vehicle_info(o.kind).cls == 2 || o.home < 0 || o.bay < 0 ||
+					o.home >= static_cast<int>(structures.size())) {
+				continue;
+			}
+			if (o.in_bay && o.order != VehOrder::Return) {
+				continue; // standing in the bay on another order (an APC waiting to load): it would stay put with no home
+			}
+			const Structure &h = structures[static_cast<size_t>(o.home)];
+			if (h.kind != Kind::HeavyHangar || !bay_fits(h, v.kind) || !bay_reachable(from, h, o.bay, wide)) {
+				continue;
+			}
+			v.home = o.home;
+			v.bay = o.bay;
+			o.home = -1;
+			o.bay = -1;
+			if (o.order == VehOrder::Return) {
+				// Parked in that bay or on its way there: re-route now (out of the hangar first).
+				o.has_goal = false;
+				o.arrived = false;
+				o.in_bay = false;
+				o.on_apron = false;
+				// No second "return" done when it re-parks. A convoy still inbound keeps done_sent false:
+				// vehicle_parked must still clear `inbound`, drop its requisition and send VehicleArrived.
+				o.done_sent = o.done_sent || !o.inbound;
+			}
+			break;
+		}
+	}
 	if (v.bay < 0) {
 		v.home = apron_home; // no free bay: parks on the apron in front (or by the post: -1)
 	}
@@ -596,6 +629,9 @@ float Game::veh_cell_cost(int cell, int own, bool wide) const {
 	}
 	if (!mines_.empty() && mines_[i] == 1) {
 		return -1.0f; // own armed mines are avoided
+	}
+	if (!trench_.empty() && trench_[i] == 2) {
+		return -1.0f; // a dug trench: no vehicle crosses it (filled with the dead or not)
 	}
 	const bool bridge = !terrain.bridge.empty() && terrain.bridge[i];
 	const Terrain t = terrain.cells[i];
@@ -686,7 +722,7 @@ void Game::ensure_vehicle_grid() const {
 		veh_static_trees_ = trees_version;
 		veh_comp_ok_ = false;
 	}
-	if (veh_comp_ok_ && veh_comp_[0].size() == n && veh_comp_struct_ == structures_version && veh_comp_mines_ == mines_version_) {
+	if (veh_comp_ok_ && veh_comp_[0].size() == n && veh_comp_struct_ == structures_version && veh_comp_mines_ == veh_block_ver()) {
 		return;
 	}
 	// [0] narrow vehicles, [1] wide ones (normal gates closed to them, vehicle gates by the middle cell).
@@ -702,7 +738,8 @@ void Game::ensure_vehicle_grid() const {
 				any_gate = any_gate || gate;
 				cost[i] = gate ? gate_cell_cost(s, static_cast<int>(i), W, g == 1) : -1.0f; // own gates open
 			} else {
-				cost[i] = !mines_.empty() && mines_[i] == 1 ? -1.0f : veh_static_[i]; // own armed mines are avoided
+				// Own armed mines are avoided; dug trenches are closed to vehicles.
+				cost[i] = (!mines_.empty() && mines_[i] == 1) || (!trench_.empty() && trench_[i] == 2) ? -1.0f : veh_static_[i];
 			}
 		}
 		if (g == 1 && !any_gate) {
@@ -736,7 +773,7 @@ void Game::ensure_vehicle_grid() const {
 	}
 	veh_comp_ok_ = true;
 	veh_comp_struct_ = structures_version;
-	veh_comp_mines_ = mines_version_;
+	veh_comp_mines_ = veh_block_ver();
 }
 
 int Game::nearest_veh_cell(float x, float y, int own, int radius, bool wide) const {
@@ -961,7 +998,7 @@ bool Game::vehicle_set_goal(Vehicle &v, float x, float y, bool in_bay, const Veh
 	v.path.clear();
 	v.path_i = 0;
 	v.path_struct_ver = structures_version;
-	v.path_mines_ver = mines_version_;
+	v.path_mines_ver = veh_block_ver();
 	v.stuck_t = 0.0f;
 	v.stuck_ref = -1.0f; // playtest: the first sample of the new route is the reference (tries are kept)
 	v.stuck_tries = 0;
@@ -1620,7 +1657,7 @@ void Game::vehicle_goal(Vehicle &v, float dt) {
 				// Bay fix round: or after VEH_RETURN_RETRY_S when the way home is open and only other vehicles
 				// made it give up (a crowd at a gate: it stood outside for good).
 				retry = v.arrived && !v.in_bay && v.unreachable &&
-						(v.path_struct_ver != structures_version || v.path_mines_ver != mines_version_ ||
+						(v.path_struct_ver != structures_version || v.path_mines_ver != veh_block_ver() ||
 								(v.still_t > VEH_RETURN_RETRY_S && std::fmod(v.still_t, VEH_RETURN_RETRY_S) < dt && veh_return_open(v)));
 				if (!retry) {
 					return;
@@ -1839,14 +1876,14 @@ void Game::vehicle_drive(Vehicle &v, float dt, bool night) {
 	// Structures / mines changed: re-plan only when a cell still ahead became impassable.
 	// Re-plans are capped per substep (VEH_REPLANS_PER_STEP): without budget the versions stay stale and
 	// the check runs again next substep, while the vehicle keeps driving (it never enters a blocked cell).
-	if (v.path_struct_ver != structures_version || v.path_mines_ver != mines_version_) {
+	if (v.path_struct_ver != structures_version || v.path_mines_ver != veh_block_ver()) {
 		bool blocked = false;
 		for (size_t k = v.path_i; k < v.path.size() && !blocked; ++k) {
 			blocked = veh_cell_cost(v.path[k], own, wide) < 0.0f;
 		}
 		if (!blocked) {
 			v.path_struct_ver = structures_version;
-			v.path_mines_ver = mines_version_;
+			v.path_mines_ver = veh_block_ver();
 		} else if (vehicle_replan_ok()) {
 			vehicle_set_goal(v, v.gx, v.gy, v.goal_in_bay);
 		}
@@ -1922,7 +1959,10 @@ void Game::vehicle_drive(Vehicle &v, float dt, bool night) {
 				cur_hull = vehicle_hull(v);
 				have_cur = true;
 			}
-			if (dn < hull_clearance(cur_hull, oc) - 1e-4f) {
+			// Clear of it now: no overlap at all (the 1e-4 rounding slack, meant for hulls already overlapping,
+			// let two touching hulls slide into each other). Already overlapping: not more (within rounding).
+			const float dc = hull_clearance(cur_hull, oc);
+			if (dc >= 0.0f || dn < dc - 1e-4f) {
 				return false;
 			}
 		}
@@ -2478,8 +2518,20 @@ void Game::vehicle_drive(Vehicle &v, float dt, bool night) {
 			}
 		}
 		if (!hull_clear(nx, ny)) {
-			nx = v.x;
-			ny = v.y;
+			// Refused by a hull it touches (towards the next waypoint it would overlap it, if only by float
+			// rounding): drive along the way instead when that pose is clear. The avoidance sweep looks along
+			// the way, so it did not count that one as in the way and nothing else got it moving: it stood
+			// wedged there, not blocked, until its stuck re-plans gave up (unreachable; map 384: a returning
+			// tank in the gate lane, wedged against the next one in line). Not while it steers round one or
+			// waits for a gate lane.
+			const float fx = v.x + ux * step, fy = v.y + uy * step;
+			if (!steer && !lane_hold && (fx != nx || fy != ny) && ok_cell(fx, fy) && hull_clear(fx, fy)) {
+				nx = fx;
+				ny = fy;
+			} else {
+				nx = v.x;
+				ny = v.y;
+			}
 		}
 		// Hull fix: progress is what it drove along its way (sliding to and fro beside another hull is not).
 		const float px0 = v.x, py0 = v.y;
@@ -2512,7 +2564,10 @@ void Game::vehicle_drive(Vehicle &v, float dt, bool night) {
 	v.blocker = blk->id;
 	v.block_t += dt;
 	const bool blk_still = !veh_moving(*blk);
-	if (blk_still && remain < 1.5f * blk_rr + 3.0f && v.block_t > 1.0f && !in_gate_mouth()) {
+	// Only parked (no goal, or arrived): one merely standing (waiting for a gate lane, queued) drives on,
+	// and taking it as "spot taken" parked vehicles 8+ m off their goals (map 384, gate lanes).
+	const bool blk_parked = blk_still && (!blk->has_goal || blk->arrived);
+	if (blk_parked && remain < 1.5f * blk_rr + 3.0f && v.block_t > 1.0f && !in_gate_mouth()) {
 		arrive(); // its spot is taken: close enough
 		return;
 	}
@@ -2608,7 +2663,7 @@ void Game::vehicle_contacts(Vehicle &v, float dt) {
 		}
 		horde.attacking[i] = 1;
 		horde.heading[i] = yaw_of(-nx, -ny); // facing the hull
-		if (d < 0.0f) { // pushed out of the hull (not into a blocked cell)
+		if (d < 0.0f && horde.trench[i] < 0) { // pushed out of the hull (not into a blocked cell, not out of a trench)
 			const float px = clampf(horde.x[i] + nx * (0.05f - d), 0.01f, mw), py = clampf(horde.y[i] + ny * (0.05f - d), 0.01f, mh);
 			const int c = static_cast<int>(py / CELL) * terrain.w + static_cast<int>(px / CELL);
 			if (!is_blocked(c)) {
@@ -2633,8 +2688,8 @@ void Game::vehicle_contacts(Vehicle &v, float dt) {
 		const float lr = VEH_LIGHT_LURE_R, st = VEH_LIGHT_LURE_SPEED * dt;
 		auto lure = [&](int j) {
 			const size_t i = static_cast<size_t>(j);
-			if (!horde.alive[i] || horde.attacking[i]) {
-				return;
+			if (!horde.alive[i] || horde.attacking[i] || horde.trench[i] >= 0) {
+				return; // trapped in a trench: the lights cannot pull it out
 			}
 			const float dx = v.x - horde.x[i], dy = v.y - horde.y[i];
 			const float d2 = dx * dx + dy * dy;
@@ -2720,7 +2775,7 @@ void Game::vehicles_building_lost(int idx) {
 		if (v.order == VehOrder::Return && v.alive()) {
 			v.has_goal = false;
 			v.arrived = false;
-			v.done_sent = true; // no second "return" done when it just re-parks
+			v.done_sent = v.done_sent || !v.inbound; // no second "return" done when it just re-parks (an inbound convoy still arrives)
 		}
 	}
 }

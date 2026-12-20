@@ -38,12 +38,20 @@ signal mine_blast(cell: Vector2i, kills: int)
 signal drone_report(station_cell: Vector2i, x: float, y: float, count: int)
 signal roaming_horde_spawned()
 signal aerostat_arrived()
+# Air support (scout heli payloads)
+signal air_support_inbound(kind: String, eta_s: float)
+signal decoy_dropped(x: float, y: float)
+signal bomb_dropped(kills: int, x: float, y: float)
+# Forest clearing.
+signal clearing_done(cells: int, materials: int)
+# Trenches.
+signal trench_dug(cells: int)
 # Step 3f (vehicles outside the fort and roads).
 signal vehicle_arrived(id: int)
 signal vehicle_lost(id: int, name: String)
 signal vehicle_order_done(id: int, order: String)
 
-const MAP := Vector2i(256, 256)
+const MAP := Vector2i(384, 384)  # balance pass 3: bigger map
 const CELL := 2.0
 const COSTS := {"wall": 5, "gate": 20, "mg_nest": 80, "generator": 60, "pole": 4,
 	"field": 15, "farmhouse": 60, "hand_pump": 20, "water_pump": 50, "warehouse": 80,
@@ -97,6 +105,7 @@ const TREE := [
 	["radar", "intel", 50, 4, ["motion_sensors"], ["radar_tower"]],
 	["radar_range", "intel", 40, 3, ["radar"], []],
 	["aerostat", "intel", 60, 5, ["radar"], ["aerostat"]],
+	["heli_payload", "intel", 45, 4, ["drones"], ["lure_drop", "bomb_run"]],
 	# Step 3f: the stub files them under "vehicles" (the contract allows it; the UI picks the column).
 	["motor_pool", "vehicles", 30, 3, [], ["garage", "vehicle_gate", "patrol_4x4", "mrap", "apc"]],
 	["paved_roads", "vehicles", 20, 2, ["motor_pool"], ["road"]],
@@ -135,7 +144,7 @@ var _walls_breached := 0
 var _game_over := false
 var _ammo_warned := false
 var _fuel_warned := false
-var _cp := Vector2i(127, 127)
+var _cp := MAP / 2 - Vector2i(1, 1)
 # Step 3a state.
 var _occ := {}  # footprint cell -> anchor cell (in _structures)
 var _survivors: Array = []
@@ -257,6 +266,8 @@ func new_game(seed: int) -> void:
 	_reset_3d()
 	_reset_3e()
 	_reset_3f()
+	_reset_clearing()
+	_reset_trenches()
 	_food = 40.0
 	_water = 40.0
 	_morale = 70.0
@@ -285,6 +296,13 @@ func cell_to_world(cell: Vector2i) -> Vector3:
 ## Contract changes 3c: once the bunker stands, the top-left of the 4x4.
 func get_command_post_cell() -> Vector2i:
 	return _hq_anchor if _hq_stage == 2 else _cp
+
+
+## Centre of the post (2x2) or the bunker (4x4) in metres, like the core's cp_center.
+func get_base_center() -> Vector2:
+	if _hq_stage == 2:
+		return Vector2((_hq_anchor.x + 2) * CELL, (_hq_anchor.y + 2) * CELL)
+	return Vector2((_cp.x + 1) * CELL, (_cp.y + 1) * CELL)
 
 
 func get_map_size() -> Vector2i:
@@ -374,6 +392,22 @@ func get_cell_info(cell: Vector2i) -> Dictionary:
 	if kind == "" and _mines.has(cell):
 		out.kind = "mine"
 		out.armed = bool(_mines[cell])
+	out.clearing = _clear_queue.has(cell)
+	if out.clearing:
+		out.clearing_progress = _clear_work / CLEAR_S_PER_CELL if _clear_queue[0] == cell else 0.0
+	out.cleared = _cleared.has(cell)
+	out.trench = _trench_queue.has(cell)
+	if out.trench:
+		out.trench_progress = _trench_work / TRENCH_S_PER_CELL if _trench_queue[0] == cell else 0.0
+	out.trench_dug = _trench_dug.has(cell)
+	out.trench_ok = _trench_site(cell)
+	if out.trench_dug:
+		out.trench_fill = int(_trench_dug[cell])
+		out.trench_capacity = TRENCH_FILL
+		out.trench_trapped = 0
+		out.trench_bridged = int(_trench_dug[cell]) >= TRENCH_FILL
+	if out.trench or out.trench_dug:
+		out.buildable = false
 	return out
 
 
@@ -695,6 +729,10 @@ func get_state() -> Dictionary:
 		sources.append({"kind": "rifles", "amount": 4.0 * _squads_on_duty()})
 	if _ciws_fire > 0.2:
 		sources.append({"kind": "ciws", "amount": 45.0})
+	if _clear_working() > 0:
+		sources.append({"kind": "clearing", "amount": 4.0 * _clear_working()})
+	if _trench_working() > 0:
+		sources.append({"kind": "trenching", "amount": 2.0 * _trench_working()})
 	var demand := _demand()
 	var night := _day
 	var horde := maxi(8, roundi((10.0 + 1.2 * _noise) * (1.0 + 0.35 * (night - 1))))
@@ -738,7 +776,11 @@ func get_state() -> Dictionary:
 		"supply_line_per_min": 60.0, "depots_per_min": 20.0 * mini(3, _cells_of("supply_depot").size()),
 		"supply_depots": _cells_of("supply_depot").size(), "supply_depots_max": 3,
 		"command_rating": 0, "command_rating_max": 20, "rating_kills": 0, "rating_kills_per_level": 250,
-		"ammo_cap": 4000 + 3000 * _cells_of("warehouse").size(),
+		"ammo_cap": 6000 + 3000 * _cells_of("warehouse").size(),
+		# Balance pass 4: steady ammo (figures only, like materials).
+		"ammo_per_min": 40.0 + 15.0 * mini(3, _cells_of("supply_depot").size()),
+		"ammo_line_per_min": 40.0, "ammo_depots_per_min": 15.0 * mini(3, _cells_of("supply_depot").size()),
+		"supply_ammo_today": 600,
 		"fuel_cap": 400.0 + 300.0 * _cells_of("warehouse").size(),
 		"food_rate": _food_rate(),
 		"water_rate": _water_rate(),
@@ -779,7 +821,20 @@ func get_state() -> Dictionary:
 		"aerostat": _aerostat_state(),
 		"mines_armed": _mine_count(true),
 		"mines_spent": _mine_count(false),
+		# Forest clearing: marked cells left, cells per in-game hour, builders felling.
+		"clearing_queued": _clear_queue.size(),
+		"clearing_rate": _clear_working() / CLEAR_S_PER_CELL * 60.0 / MINUTES_PER_SECOND if _clear_working() > 0 else 0.0,
+		"clearing_working": _clear_working(),
+		# Trenches: marked cells left, cells dug, walkers trapped (the stub's dead never fall in), diggers.
+		"trench_queued": _trench_queue.size(),
+		"trenches_dug": _trench_dug.size(),
+		"trench_trapped": 0,
+		"trench_working": _trench_working(),
 		"radar_towers": _cells_of("radar_tower").size(),
+		# Air support.
+		"scout_flight": _scout_state(),
+		"decoys": _decoy_state(),
+		"air_support_cooldown": _air_cool,
 		# Step 3f.
 		"vehicles": _vehicles_alive(),
 		"vehicles_out": _vehicles_out(),
@@ -843,6 +898,8 @@ func _process(delta: float) -> void:
 	_tick_3d(dt)
 	_tick_3e(dt)
 	_tick_3f(dt)
+	_tick_clearing(dt)
+	_tick_trenches(dt)
 	if not _cells_of("generator").is_empty() and _fuel > 0.0:
 		_fuel = maxf(0.0, _fuel - 4.0 * hours)
 		if _fuel == 0.0 and not _fuel_warned:
@@ -866,7 +923,13 @@ func _update_zombies(dt: float) -> void:
 		var to := centre - z
 		to.y = 0.0
 		var d := to.length()
-		if d > 26.0:
+		var lure := _decoy_near(z)
+		if lure != Vector3.INF:  # air support: a decoy pulls everything within 160 m, except the siege
+			var tl := lure - z
+			tl.y = 0.0
+			if tl.length() > 8.0:
+				z += tl.normalized() * 2.4 * dt
+		elif d > 26.0:
 			z += to / d * 1.1 * dt
 		elif d < 70.0:
 			firing = true
@@ -921,6 +984,8 @@ func _phase_progress() -> float:
 func _terrain(cell: Vector2i) -> String:
 	if cell.x < 0 or cell.y < 0 or cell.x >= MAP.x or cell.y >= MAP.y:
 		return "water"
+	if _cleared.has(cell):
+		return "grass"  # forest clearing
 	var river_x := 92.0 + 9.0 * sin(cell.y / 17.0)
 	if absf(cell.x - river_x) < 3.0:
 		return "water"
@@ -1964,7 +2029,7 @@ func debug_supply_now() -> void:
 func _deliver_supply() -> void:
 	var fcap := 100.0 + 200.0 * _cells_of("warehouse").size()
 	var food := minf(_survivors.size() * 1.5, maxf(0.0, fcap - _food))
-	var ammo_cap := 4000 + 3000 * _cells_of("warehouse").size()
+	var ammo_cap := 6000 + 3000 * _cells_of("warehouse").size()
 	var ammo := mini(600, maxi(0, ammo_cap - _ammo))
 	var fuel_cap := 400.0 + 300.0 * _cells_of("warehouse").size()
 	var fuel := minf(40.0, maxf(0.0, fuel_cap - _fuel))
@@ -2474,6 +2539,7 @@ func _reset_3e() -> void:
 	if is_instance_valid(_aerostat.get("node")):
 		(_aerostat.node as Node).queue_free()
 	_aerostat = {}
+	_reset_air()
 	if _intel_root == null:
 		_intel_root = Node3D.new()
 		_intel_root.name = "Intel"
@@ -2957,6 +3023,7 @@ func _tick_3e(dt: float) -> void:
 	_tick_radar(dt)
 	_tick_drones(dt)
 	_tick_aerostat(dt)
+	_tick_air(dt)
 	_tick_mines()
 	for i in range(_contacts.size() - 1, -1, -1):
 		var c: Dictionary = _contacts[i]
@@ -3588,3 +3655,428 @@ func debug_destroy_vehicle(id: int) -> void:
 	v.hp = 0.0
 	v.t = 0.0
 	vehicle_lost.emit(int(v.id), str(v.name))
+
+
+
+# Air support (scout heli payloads): simple stand-ins for DPWorld.air_support / can_air_support ----
+
+const AIR_COST := {"lure_drop": 30, "bomb_run": 50}
+const SCOUT_SPEED := 45.0
+const BOMB_HURT_R := 18.0
+const DECOY_PULL_R := 160.0
+const LURE_SIEGE_R := 60.0  # walkers this close to the base never join a decoy (the siege stays on)
+var _scout := {}          # {phase: inbound/over_target/outbound, kind, t, from, to, eta, node}
+var _air_cool := 0.0
+var _decoys: Array = []   # {x, y, t_left, members, node}
+
+
+func _reset_air() -> void:
+	if is_instance_valid(_scout.get("node")):
+		(_scout.node as Node).queue_free()
+	_scout = {}
+	_air_cool = 0.0
+	for d in _decoys:
+		if is_instance_valid(d.get("node")):
+			(d.node as Node).queue_free()
+	_decoys.clear()
+
+
+func _air_entry(x: float, y: float) -> Vector3:
+	var mw := MAP.x * CELL
+	var mh := MAP.y * CELL
+	var d := [x, mw - x, y, mh - y]
+	var m: float = d.min()
+	if m == d[0]:
+		return Vector3(0, 0, y)
+	if m == d[1]:
+		return Vector3(mw, 0, y)
+	if m == d[2]:
+		return Vector3(x, 0, 0)
+	return Vector3(x, 0, mh)
+
+
+func can_air_support(kind: String, x: float, y: float) -> Dictionary:
+	var cost: int = AIR_COST.get(kind, 0)
+	var on_map := is_finite(x) and is_finite(y) and x >= 0.0 and y >= 0.0 and x <= MAP.x * CELL and y <= MAP.y * CELL
+	var eta := 0.0
+	if on_map:
+		var e := _air_entry(x, y)
+		eta = maxf(0.5, Vector2(x - e.x, y - e.z).length() / SCOUT_SPEED)
+	var bc := get_base_center()
+	var cp := Vector3(bc.x, 0.0, bc.y)
+	var why := ""
+	if _game_over:
+		why = "ERR_GAME_OVER"
+	elif not AIR_COST.has(kind):
+		why = "ERR_UNKNOWN_ORDER"
+	elif not _done.has("heli_payload"):
+		why = "ERR_NOT_RESEARCHED"
+	elif not on_map:
+		why = "ERR_OFF_MAP"
+	elif kind == "bomb_run" and Vector2(x - cp.x, y - cp.z).length() < 60.0:
+		why = "ERR_TOO_CLOSE_TO_BASE"
+	elif kind == "lure_drop" and Vector2(x - cp.x, y - cp.z).length() < 80.0:
+		why = "ERR_DECOY_TOO_CLOSE"
+	elif not _scout.is_empty() or _air_cool > 0.0:
+		why = "ERR_FLIGHT_BUSY"
+	elif _cpts < cost:
+		why = "ERR_NO_CP"
+	var out := {"ok": why == "", "reason": why, "cost": cost, "eta": eta}
+	if why == "ERR_NOT_RESEARCHED":
+		out["requires"] = "heli_payload"
+	return out
+
+
+func air_support(kind: String, x: float, y: float) -> bool:
+	var c := can_air_support(kind, x, y)
+	if not c.ok:
+		return false
+	_cpts -= float(c.cost)
+	var node := _box_node(Vector3(2.5, 1.6, 9.0), Color("#4b5320"))
+	_intel_root.add_child(node)
+	_scout = {"phase": "inbound", "kind": kind, "t": 0.0, "from": _air_entry(x, y), "to": Vector3(x, 0, y),
+		"eta": float(c.eta), "node": node}
+	air_support_inbound.emit(kind, float(c.eta))
+	return true
+
+
+func _scout_pos() -> Vector3:
+	if _scout.is_empty():
+		return Vector3.ZERO
+	var u := clampf(float(_scout.t) / float(_scout.eta), 0.0, 1.0)
+	match str(_scout.phase):
+		"inbound":
+			return (_scout.from as Vector3).lerp(_scout.to, u)
+		"outbound":
+			return (_scout.to as Vector3).lerp(_scout.from, u)
+	return _scout.to
+
+
+func _scout_state() -> Dictionary:
+	if _scout.is_empty():
+		return {"phase": "idle", "kind": "", "x": 0.0, "y": 0.0, "alt": 0.0, "yaw": 0.0, "eta_s": 0.0,
+			"target": Vector2.ZERO, "pos": Vector3.ZERO}
+	var p := _scout_pos()
+	var t: Vector3 = _scout.to
+	var f: Vector3 = _scout.from
+	return {"phase": _scout.phase, "kind": _scout.kind, "x": p.x, "y": p.z, "alt": 45.0,
+		"yaw": atan2(-(t.x - f.x), -(t.z - f.z)), "target": Vector2(t.x, t.z), "pos": p + Vector3(0, 45, 0),
+		"eta_s": maxf(0.0, float(_scout.eta) - float(_scout.t)) if _scout.phase == "inbound" else 0.0}
+
+
+func _decoy_state() -> Array:
+	var out: Array = []
+	for d in _decoys:
+		out.append({"x": d.x, "y": d.y, "t_left": d.t_left, "members": d.members, "pos": Vector3(d.x, 0, d.y)})
+	return out
+
+
+## The decoy walker `z` joins (within its pull radius, not part of the siege), else Vector3.INF.
+func _decoy_near(z: Vector3) -> Vector3:
+	var bc := get_base_center()
+	if Vector2(z.x - bc.x, z.z - bc.y).length() < LURE_SIEGE_R:
+		return Vector3.INF
+	for d in _decoys:
+		if Vector2(z.x - float(d.x), z.z - float(d.y)).length() <= DECOY_PULL_R:
+			return Vector3(d.x, 0, d.y)
+	return Vector3.INF
+
+
+func _tick_air(dt: float) -> void:
+	_air_cool = maxf(0.0, _air_cool - dt)
+	for i in range(_decoys.size() - 1, -1, -1):
+		var d: Dictionary = _decoys[i]
+		d.t_left = float(d.t_left) - dt
+		var n := 0
+		for z in _zombies:
+			var j := _decoy_near(z)
+			n += 1 if j != Vector3.INF and is_equal_approx(j.x, float(d.x)) and is_equal_approx(j.z, float(d.y)) else 0
+		d.members = n
+		if float(d.t_left) <= 0.0:
+			if is_instance_valid(d.get("node")):
+				(d.node as Node).queue_free()
+			_decoys.remove_at(i)
+	if _scout.is_empty():
+		return
+	_scout.t = float(_scout.t) + dt
+	if _scout.phase == "inbound" and float(_scout.t) >= float(_scout.eta):
+		_scout.phase = "over_target"
+		_scout.t = 0.0
+		var t: Vector3 = _scout.to
+		if _scout.kind == "lure_drop":
+			var node := _box_node(Vector3(0.6, 2.6, 0.6), Color("#ff8a1e"))
+			node.position = t + Vector3(0, 1.3, 0)
+			_intel_root.add_child(node)
+			_decoys.append({"x": t.x, "y": t.z, "t_left": 180.0, "members": 0, "node": node})
+			decoy_dropped.emit(t.x, t.z)
+		else:
+			var kills := 0
+			for i in range(_zombies.size() - 1, -1, -1):
+				if Vector2(_zombies[i].x - t.x, _zombies[i].z - t.z).length() <= BOMB_HURT_R:
+					_zombies.remove_at(i)
+					kills += 1
+			_killed += kills
+			bomb_dropped.emit(kills, t.x, t.z)
+	elif _scout.phase == "over_target" and float(_scout.t) >= 2.0:
+		_scout.phase = "outbound"
+		_scout.t = 0.0
+	elif _scout.phase == "outbound" and float(_scout.t) >= float(_scout.eta):
+		(_scout.node as Node).queue_free()
+		_scout = {}
+		_air_cool = 60.0
+		return
+	(_scout.node as Node3D).position = _scout_pos() + Vector3(0, 45, 0)
+
+
+# ---------------------------------------------------------------- forest clearing
+# Like DPWorld: forest cells marked in rectangles (max 12 x 12) cost CLEAR_COST each at order and
+# come back when cancelled; four builders fell them by day, CLEAR_S_PER_CELL game seconds a cell
+# each, +CLEAR_WOOD per felled cell. The stub's trees are scenery: they stay.
+
+const CLEAR_COST := 2
+const CLEAR_WOOD := 1
+const CLEAR_S_PER_CELL := 4.0
+const CLEAR_QUEUE_MAX := 2048
+const CLEAR_CREW := 4
+var _clear_queue: Array[Vector2i] = []
+var _cleared := {}        # cell -> true (now grass)
+var _clear_work := 0.0    # game seconds of felling banked (shared by the crew)
+var _clear_ver := 0
+var _clear_done := [0, 0] # cells, wood since the queue last ran empty
+
+
+func _reset_clearing() -> void:
+	_clear_queue.clear()
+	_cleared.clear()
+	_clear_work = 0.0
+	_clear_done = [0, 0]
+	_clear_ver += 1
+
+
+func _clear_working() -> int:
+	return mini(CLEAR_CREW, _clear_queue.size()) if not _is_night and not _game_over else 0
+
+
+func _clear_rect_reason(a: Vector2i, b: Vector2i) -> String:
+	if absi(b.x - a.x) + 1 > MINE_MAX or absi(b.y - a.y) + 1 > MINE_MAX:
+		return "ERR_CLEAR_TOO_LARGE"
+	if maxi(a.x, b.x) < 0 or maxi(a.y, b.y) < 0 or mini(a.x, b.x) >= MAP.x or mini(a.y, b.y) >= MAP.y:
+		return "ERR_OFF_MAP"
+	return ""
+
+
+func _clear_cells(a: Vector2i, b: Vector2i) -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	for y in range(maxi(0, mini(a.y, b.y)), mini(MAP.y - 1, maxi(a.y, b.y)) + 1):
+		for x in range(maxi(0, mini(a.x, b.x)), mini(MAP.x - 1, maxi(a.x, b.x)) + 1):
+			out.append(Vector2i(x, y))
+	return out
+
+
+func can_mark_clearing(a: Vector2i, b: Vector2i) -> Dictionary:
+	var reason := "ERR_GAME_OVER" if _game_over else _clear_rect_reason(a, b)
+	var n := 0
+	if reason == "":
+		for c in _clear_cells(a, b):
+			if _terrain(c) == "forest" and not _clear_queue.has(c) and not _mines.has(c):
+				n += 1
+		if n == 0:
+			reason = "ERR_NO_FOREST"
+		elif _clear_queue.size() + n > CLEAR_QUEUE_MAX:
+			reason = "ERR_CLEAR_QUEUE_FULL"
+		elif n * CLEAR_COST > _materials:
+			reason = "ERR_NO_MATERIALS"
+	var eta := ceili(float(_clear_queue.size() + n) / CLEAR_CREW) * CLEAR_S_PER_CELL
+	return {"ok": reason == "", "reason": reason, "count": n, "cost": n * CLEAR_COST, "eta": eta}
+
+
+func mark_clearing(a: Vector2i, b: Vector2i) -> int:
+	if not bool(can_mark_clearing(a, b).ok):
+		return 0
+	var n := 0
+	for c in _clear_cells(a, b):
+		if _terrain(c) == "forest" and not _clear_queue.has(c) and not _mines.has(c):
+			_clear_queue.append(c)
+			n += 1
+	_materials -= n * CLEAR_COST
+	_clear_ver += 1
+	return n
+
+
+func cancel_clearing(a: Vector2i, b: Vector2i) -> int:
+	if _game_over or _clear_rect_reason(a, b) != "":
+		return 0
+	var n := 0
+	for c in _clear_cells(a, b):
+		if _clear_queue.has(c):
+			_clear_queue.erase(c)
+			n += 1
+	if n > 0:
+		_materials += n * CLEAR_COST
+		_clear_ver += 1
+		if _clear_queue.is_empty():
+			_clearing_emptied()
+	return n
+
+
+## Marked cells in queue order: cell_index * 4 + (1 queued, 2 being felled).
+func get_clearing() -> PackedInt32Array:
+	var out := PackedInt32Array()
+	var working := _clear_working()
+	for i in _clear_queue.size():
+		var c: Vector2i = _clear_queue[i]
+		out.append((c.y * MAP.x + c.x) * 4 + (2 if i < working else 1))
+	return out
+
+
+func get_clearing_version() -> int:
+	return _clear_ver
+
+
+func _tick_clearing(dt: float) -> void:
+	var crew := _clear_working()
+	if crew <= 0:
+		return
+	_clear_work += dt * crew
+	while _clear_work >= CLEAR_S_PER_CELL and not _clear_queue.is_empty():
+		_clear_work -= CLEAR_S_PER_CELL
+		var c: Vector2i = _clear_queue.pop_front()
+		_cleared[c] = true
+		_materials += CLEAR_WOOD
+		_clear_done[0] += 1
+		_clear_done[1] += CLEAR_WOOD
+		_clear_ver += 1
+		if _clear_queue.is_empty():
+			_clearing_emptied()
+
+
+func _clearing_emptied() -> void:
+	_clear_work = 0.0
+	if int(_clear_done[0]) > 0:
+		clearing_done.emit(int(_clear_done[0]), int(_clear_done[1]))
+	_clear_done = [0, 0]
+
+
+# ---------------------------------------------------------------- trenches
+# Like DPWorld: open grass / sand marked in rectangles (max 12 x 12) costs TRENCH_COST a cell at order
+# (back on cancel); the builders left after felling dig them by day, TRENCH_S_PER_CELL game seconds a
+# cell each. Cancel also fills dug cells in (free). The stub's dead do not fall in (fill stays 0).
+
+const TRENCH_COST := 3
+const TRENCH_S_PER_CELL := 6.0
+const TRENCH_QUEUE_MAX := 2048
+const TRENCH_FILL := 4
+var _trench_queue: Array[Vector2i] = []
+var _trench_dug := {}      # cell -> fill
+var _trench_work := 0.0
+var _trench_ver := 0
+var _trench_done := 0
+
+
+func _reset_trenches() -> void:
+	_trench_queue.clear()
+	_trench_dug.clear()
+	_trench_work = 0.0
+	_trench_done = 0
+	_trench_ver += 1
+
+
+func _trench_working() -> int:
+	if _is_night or _game_over:
+		return 0
+	return mini(maxi(0, CLEAR_CREW - _clear_working()), _trench_queue.size())
+
+
+func _trench_site(c: Vector2i) -> bool:
+	return _terrain(c) in ["grass", "sand"] and not _occ.has(c) and not _mines.has(c) and not _roads.has(c) \
+			and not _trench_queue.has(c) and not _trench_dug.has(c)
+
+
+func can_mark_trench(a: Vector2i, b: Vector2i) -> Dictionary:
+	var reason := "ERR_GAME_OVER" if _game_over else _clear_rect_reason(a, b)
+	if reason == "ERR_CLEAR_TOO_LARGE":
+		reason = "ERR_TRENCH_TOO_LARGE"
+	var n := 0
+	if reason == "":
+		for c in _clear_cells(a, b):
+			if _trench_site(c):
+				n += 1
+		if n == 0:
+			reason = "ERR_NO_OPEN_GROUND"
+		elif _trench_queue.size() + n > TRENCH_QUEUE_MAX:
+			reason = "ERR_TRENCH_QUEUE_FULL"
+		elif n * TRENCH_COST > _materials:
+			reason = "ERR_NO_MATERIALS"
+	var eta := ceili(float(_trench_queue.size() + n) / CLEAR_CREW) * TRENCH_S_PER_CELL
+	return {"ok": reason == "", "reason": reason, "count": n, "cost": n * TRENCH_COST, "eta": eta}
+
+
+func mark_trench(a: Vector2i, b: Vector2i) -> int:
+	if not bool(can_mark_trench(a, b).ok):
+		return 0
+	var n := 0
+	for c in _clear_cells(a, b):
+		if _trench_site(c):
+			_trench_queue.append(c)
+			n += 1
+	_materials -= n * TRENCH_COST
+	_trench_ver += 1
+	return n
+
+
+func cancel_trench(a: Vector2i, b: Vector2i) -> int:
+	if _game_over or _clear_rect_reason(a, b) != "":
+		return 0
+	var marks := 0
+	var filled := 0
+	for c in _clear_cells(a, b):
+		if _trench_queue.has(c):
+			_trench_queue.erase(c)
+			marks += 1
+		elif _trench_dug.has(c):
+			_trench_dug.erase(c)
+			filled += 1
+	if marks + filled > 0:
+		_materials += marks * TRENCH_COST
+		_trench_ver += 1
+		if marks > 0 and _trench_queue.is_empty():
+			_trench_emptied()
+	return marks + filled
+
+
+## cell_index * 16 + code: 1 marked, 2 being dug, 3 + fill dug.
+func get_trenches() -> PackedInt32Array:
+	var out := PackedInt32Array()
+	var working := _trench_working()
+	for i in _trench_queue.size():
+		var c: Vector2i = _trench_queue[i]
+		out.append((c.y * MAP.x + c.x) * 16 + (2 if i < working else 1))
+	for c in _trench_dug:
+		out.append((c.y * MAP.x + c.x) * 16 + 3 + int(_trench_dug[c]))
+	return out
+
+
+func get_trench_version() -> int:
+	return _trench_ver
+
+
+func _tick_trenches(dt: float) -> void:
+	var crew := _trench_working()
+	if crew <= 0:
+		return
+	_trench_work += dt * crew
+	while _trench_work >= TRENCH_S_PER_CELL and not _trench_queue.is_empty():
+		_trench_work -= TRENCH_S_PER_CELL
+		var c: Vector2i = _trench_queue.pop_front()
+		_trench_dug[c] = 0
+		_trench_done += 1
+		_trench_ver += 1
+		if _trench_queue.is_empty():
+			_trench_emptied()
+
+
+func _trench_emptied() -> void:
+	_trench_work = 0.0
+	if _trench_done > 0:
+		trench_dug.emit(_trench_done)
+	_trench_done = 0

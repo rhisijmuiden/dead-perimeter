@@ -23,6 +23,9 @@ const T := preload("res://ui/tokens.gd")
 const Catalog := preload("res://scripts/build_catalog.gd")
 const POLE_REACH_M := 12.0
 const CELL_M := 2.0
+## Tools that can go on a wall cell: mouse picking counts wall height, wall tops get highlighted.
+const WALL_MOUNT_TOOLS := ["mg_nest", "ciws", "motion_sensor"]
+const WALL_MOUNT_HINT_CELLS := 18
 
 var world: Node
 var rig: Node3D           # camera_rig.gd
@@ -58,6 +61,8 @@ var _patrol_a := Vector3.ZERO
 var gate_open := {}
 var _hover := Vector2i(-1, -1)
 var _drag_from := Vector2i(-1, -1)
+## Forest clearing: right-drag start with a clearing tool (cancels marked cells), -1 = none.
+var _cancel_from := Vector2i(-1, -1)
 var _mesh := ImmediateMesh.new()
 var _mi := MeshInstance3D.new()
 var _mat := StandardMaterial3D.new()
@@ -87,6 +92,7 @@ func set_tool(t: String) -> void:
 		t = ""
 	tool = t
 	_drag_from = Vector2i(-1, -1)
+	_cancel_from = Vector2i(-1, -1)
 	_patrol_set = false
 	if tool != "" and not (tool in Catalog.SQUAD_TOOLS):
 		select_squad(-1)
@@ -124,6 +130,12 @@ func pick_slot(slot: int) -> void:
 		# The minefield slot stands for all three mine tools: pressing it again drops whichever is on.
 		if tools[slot - 1] == "mines" and tool in Catalog.MINE_TOOLS:
 			set_tool("")
+			return
+		if tools[slot - 1] == "clear_forest" and tool in Catalog.CLEAR_TOOLS:
+			set_tool("")  # same for the clearing tile: mark or cancel, pressing it again drops it
+			return
+		if tools[slot - 1] == "trench" and tool in Catalog.TRENCH_TOOLS:
+			set_tool("")  # and for the trench tile
 			return
 		set_tool(tools[slot - 1])
 
@@ -183,7 +195,7 @@ func rotate_placement(dir := 1) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if world == null or hud_blocking:
 		return
-	for i in range(1, 7):
+	for i in range(1, 9):
 		if InputMap.has_action("build_slot_%d" % i) and event.is_action_pressed("build_slot_%d" % i):
 			pick_slot(i)
 			get_viewport().set_input_as_handled()
@@ -203,6 +215,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			pass  # orders, click tools, roads, the CIWS and the sensor have no rotation
 		elif tool in Catalog.MINE_TOOLS:
 			cycle_mine_tool(dir)  # R: lay → re-arm → clear
+		elif tool in Catalog.CLEAR_TOOLS:
+			set_tool(Catalog.CLEAR_TOOLS[posmod(Catalog.CLEAR_TOOLS.find(tool) + dir, Catalog.CLEAR_TOOLS.size())])
+		elif tool in Catalog.TRENCH_TOOLS:
+			set_tool(Catalog.TRENCH_TOOLS[posmod(Catalog.TRENCH_TOOLS.find(tool) + dir, Catalog.TRENCH_TOOLS.size())])
 		elif tool in Catalog.LINE_TOOLS:
 			cycle_tier(dir)  # walls have no rotation: R picks the tier instead
 		elif tool == "" and selected.x >= 0:
@@ -219,6 +235,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			if c == selected:
 				select(selected)
 	elif event.is_action_pressed("build_secondary"):
+		# Forest clearing: right-drag takes marked cells off the queue (a plain right-click on
+		# unmarked ground still drops the tool, see _on_cancel_released).
+		if (tool in Catalog.CLEAR_TOOLS or tool in Catalog.TRENCH_TOOLS) and _hover.x >= 0:
+			_cancel_from = _hover
+			get_viewport().set_input_as_handled()
+			return
 		# Step 3f: right-click on the ground with a vehicle selected = Move there.
 		if tool == "" and selected_vehicle >= 0 and _hover.x >= 0:
 			order_vehicle_to("move", _hover_point(), _hover_point())
@@ -234,6 +256,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		_on_primary_pressed()
 	elif event.is_action_released("build_primary"):
 		_on_primary_released()
+	elif event.is_action_released("build_secondary") and _cancel_from.x >= 0:
+		_on_cancel_released()
 
 
 ## Turns the selected MG nest one 45° step (free; DPWorld.rotate_structure). Returns success.
@@ -334,7 +358,8 @@ func _on_primary_pressed() -> void:
 	match tool:
 		"":
 			select(_hover)
-		"wall", "upgrade", "man_wall", "mines", "mines_rearm", "mines_clear", "path", "road", "road_remove":
+		"wall", "upgrade", "man_wall", "mines", "mines_rearm", "mines_clear", "path", "road", "road_remove", \
+				"clear_forest", "clear_forest_cancel", "trench", "trench_cancel":
 			_drag_from = _hover
 		"veh_move", "veh_patrol", "veh_sortie", "veh_guard":
 			_vehicle_click()
@@ -342,6 +367,8 @@ func _on_primary_pressed() -> void:
 			_send_drone()
 		"aerostat_move":
 			_move_aerostat()
+		"air_lure", "air_bomb":
+			_call_air()
 		"guard":
 			_order_guard()
 		"hq_bunker":
@@ -374,6 +401,14 @@ func _on_primary_released() -> void:
 		return
 	if tool in Catalog.MINE_TOOLS and _drag_from.x >= 0:
 		_apply_mines(_drag_from, _hover if _hover.x >= 0 else _drag_from)
+		_drag_from = Vector2i(-1, -1)
+		return
+	if tool in Catalog.CLEAR_TOOLS and _drag_from.x >= 0:
+		_apply_clearing(_drag_from, _hover if _hover.x >= 0 else _drag_from, tool == "clear_forest_cancel")
+		_drag_from = Vector2i(-1, -1)
+		return
+	if tool in Catalog.TRENCH_TOOLS and _drag_from.x >= 0:
+		_apply_trench(_drag_from, _hover if _hover.x >= 0 else _drag_from, tool == "trench_cancel")
 		_drag_from = Vector2i(-1, -1)
 		return
 	if tool == "man_wall" and _drag_from.x >= 0:
@@ -593,24 +628,24 @@ func _wall_reason(p: Dictionary, fallback := "ERR_NOT_BUILDABLE") -> String:
 
 # --- Per-frame preview and overlay ---------------------------------------------
 
-## Cell under the mouse. Walls count by their real height (DPWorld.pick_cell), so pointing at the top
-## of a tall wall picks that wall cell and not the ground behind it (MG towers go on walls).
-func _pick_hover(vp: Viewport) -> Vector2i:
-	var mouse := vp.get_mouse_position()
-	var cam := vp.get_camera_3d()
-	if cam != null and world.has_method("pick_cell"):
-		return world.call("pick_cell", cam.project_ray_origin(mouse), cam.project_ray_normal(mouse))
-	var p = rig.ground_point(mouse)
-	return world.call("world_to_cell", p) if p != null else Vector2i(-1, -1)
-
-
 func _process(_delta: float) -> void:
 	if world == null or rig == null:
 		return
 	_hover = Vector2i(-1, -1)
 	var vp := get_viewport()
 	if not hud_blocking and vp.gui_get_hovered_control() == null:
-		_hover = _pick_hover(vp)
+		var p = rig.ground_point(vp.get_mouse_position())
+		if p != null:
+			_hover = world.call("world_to_cell", p)
+			if tool in WALL_MOUNT_TOOLS and world.has_method("pick_wall_cell"):
+				# Playtest: the ground point lies behind a tall wall's top on screen, so pointing at
+				# the wall picked the cell behind it. Pick the wall the ray really hits (or the wall
+				# right beside the ground hit) instead; no wall there keeps the ground cell.
+				var cam := vp.get_camera_3d()
+				var mp := vp.get_mouse_position()
+				var wc: Vector2i = world.call("pick_wall_cell", cam.project_ray_origin(mp), cam.project_ray_normal(mp), p)
+				if wc.x >= 0:
+					_hover = wc
 	squads = world.call("get_squads") if world.has_method("get_squads") else []
 	if selected_squad >= 0 and squad(selected_squad).is_empty():
 		select_squad(-1)  # the squad is gone (all soldiers lost)
@@ -720,6 +755,28 @@ func _draw_preview() -> void:
 			info.merge({"valid": p.valid, "cost": p.cost, "refund": p.refund, "count": p.count,
 					"bad": (p.bad as Array).size(), "reason": p.reason, "requires": p.requires, "size": p.size,
 					"dragging": _drag_from.x >= 0})
+		"clear_forest", "clear_forest_cancel":
+			# A right-drag cancels with either tool; a left-drag does what the tool says.
+			var cancel := tool == "clear_forest_cancel" or _cancel_from.x >= 0
+			var start := _cancel_from if _cancel_from.x >= 0 else _drag_from
+			var from := start if start.x >= 0 else _hover
+			var to := _hover if _hover.x >= 0 else from
+			var cp := clear_preview(cancel, from, to)
+			_draw_clear_marks()
+			_draw_clear_preview(cancel, cp)
+			info.merge({"valid": cp.valid, "cost": cp.cost, "refund": cp.refund, "count": cp.count, "eta": cp.eta,
+					"reason": cp.reason, "size": cp.size, "cancel": cancel, "dragging": start.x >= 0})
+		"trench", "trench_cancel":
+			# Same as the clearing tools: right-drag cancels with either tool.
+			var cancel := tool == "trench_cancel" or _cancel_from.x >= 0
+			var start := _cancel_from if _cancel_from.x >= 0 else _drag_from
+			var from := start if start.x >= 0 else _hover
+			var to := _hover if _hover.x >= 0 else from
+			var tp := trench_preview(cancel, from, to)
+			_draw_trench_marks()
+			_draw_clear_preview(cancel, tp)
+			info.merge({"valid": tp.valid, "cost": tp.cost, "refund": tp.refund, "count": tp.count, "eta": tp.eta,
+					"filled": tp.filled, "reason": tp.reason, "size": tp.size, "cancel": cancel, "dragging": start.x >= 0})
 		"path", "road", "road_remove":
 			var from := _drag_from if _drag_from.x >= 0 else _hover
 			var to := _hover if _hover.x >= 0 else from
@@ -740,6 +797,10 @@ func _draw_preview() -> void:
 			var ap := aerostat_preview(_hover)
 			_draw_aerostat_target(ap)
 			info.merge(ap)
+		"air_lure", "air_bomb":
+			var arp := air_preview(tool, _hover)
+			_draw_air_target(arp)
+			info.merge(arp)
 		"hq_bunker":
 			var at := hq_anchor_for(_hover)
 			var r: Dictionary = world.call("preview_hq", at)
@@ -786,7 +847,13 @@ func _draw_preview() -> void:
 			var r: Dictionary = world.call("can_place", tool, _hover, rotation_step)
 			var valid: bool = r.get("valid", false)
 			info.requires = str(r.get("requires", ""))
-			_cells_fill([_hover], _tint(valid))
+			if tool in WALL_MOUNT_TOOLS:
+				_draw_wall_mount_hints()
+			var top := _wall_top(_hover) if tool in WALL_MOUNT_TOOLS else 0.0
+			if top > 0.0:
+				_cells_fill_lifted([_hover], _tint(valid, 0.55), top)
+			else:
+				_cells_fill([_hover], _tint(valid))
 			if tool != "ciws" and tool != "motion_sensor":  # 360° / outward on a wall: no rotation to show
 				_direction_tick(_hover, rotation_step, _tint(valid, 0.95))
 			if tool == "mg_nest":
@@ -1035,6 +1102,57 @@ func _y(cell: Vector2i) -> float:
 ## Height of the walkway (or wall-mounted MG deck) above a wall cell's ground; 0 elsewhere.
 func _deck_height(c: Vector2i) -> float:
 	return float(world.call("get_cell_info", c).get("deck_height", 0.0))
+
+
+## Wall top above the cell's ground when the cell is a wall (or wall mount), else 0.
+func _wall_top(c: Vector2i) -> float:
+	return float(world.call("get_cell_info", c).get("top_height", 0.0))
+
+
+## Wall-mount tools: mark every wall top nearby where it fits (Sodium) and, for a CIWS, the walls
+## that are too low for it (faint Flare), so the player sees where to point instead of searching.
+func _draw_wall_mount_hints() -> void:
+	if not world.has_method("get_wall_mount_cells") or _hover.x < 0:
+		return
+	var d: Dictionary = world.call("get_wall_mount_cells", tool, _hover, WALL_MOUNT_HINT_CELLS)
+	_tops_fill(d.get("ok", PackedVector3Array()), Color(T.ACCENT, 0.30))
+	_tops_fill(d.get("low", PackedVector3Array()), Color(T.DANGER, 0.22))
+
+
+## Flat squares (a bit smaller than a cell) at given world points, e.g. wall tops.
+func _tops_fill(points: PackedVector3Array, col: Color) -> void:
+	if points.is_empty():
+		return
+	_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+	_mesh.surface_set_color(col)
+	var h := CELL_M * 0.34
+	for w in points:
+		var y := w.y + 0.08
+		var a := Vector3(w.x - h, y, w.z - h)
+		var b := Vector3(w.x + h, y, w.z - h)
+		var cc := Vector3(w.x + h, y, w.z + h)
+		var d := Vector3(w.x - h, y, w.z + h)
+		for v in [a, b, cc, a, cc, d]:
+			_mesh.surface_add_vertex(v)
+	_mesh.surface_end()
+
+
+## One filled + outlined cell drawn `lift` metres above its ground (on a wall top).
+func _cells_fill_lifted(cells: Array, col: Color, lift: float) -> void:
+	var pts := PackedVector3Array()
+	for c in cells:
+		pts.append((world.call("cell_to_world", c) as Vector3) + Vector3(0, lift + 0.05, 0))
+	var h := CELL_M * 0.5
+	_tops_fill(pts, col)
+	_mesh.surface_begin(Mesh.PRIMITIVE_LINES)
+	_mesh.surface_set_color(Color(col, 0.95))
+	for w in pts:
+		var y := w.y + 0.1
+		var q := [Vector3(w.x - h, y, w.z - h), Vector3(w.x + h, y, w.z - h), Vector3(w.x + h, y, w.z + h), Vector3(w.x - h, y, w.z + h)]
+		for i in 4:
+			_mesh.surface_add_vertex(q[i])
+			_mesh.surface_add_vertex(q[(i + 1) % 4])
+	_mesh.surface_end()
 
 
 ## on_deck: draw on the walkway of wall cells (man-wall orders), not on the ground inside the wall.
@@ -1410,6 +1528,255 @@ func _apply_mines(from: Vector2i, to: Vector2i) -> void:
 			action_result.emit({"ok": true, "key": "TOAST_MINES_CLEARED", "n": cleared, "cost": int(p.refund)})
 
 
+# Forest clearing --------------------------------------------------------------------------
+
+## What a clearing tool would do on the rectangle from→to (clamped to CLEAR_MAX like the mine
+## tools). Mark: forest cells not yet marked are `ok` (they get felled), marked ones `marked`, the rest
+## is skipped for free. Cancel: marked cells are `ok` (refunded). DPWorld.can_mark_clearing() has
+## the final count, cost, estimate and reason.
+func clear_preview(cancel: bool, from: Vector2i, to: Vector2i) -> Dictionary:
+	var rect := mine_rect(from, to)
+	var ok: Array = []
+	var marked: Array = []
+	for y in range(rect.position.y, rect.end.y):
+		for x in range(rect.position.x, rect.end.x):
+			var c := Vector2i(x, y)
+			var info: Dictionary = world.call("get_cell_info", c)
+			if bool(info.get("clearing", false)):
+				marked.append(c)
+			elif not cancel and str(info.get("terrain", "")) == "forest" and str(info.get("kind", "")) != "mine":
+				ok.append(c)
+	var out := {"ok": ok, "marked": marked, "count": ok.size(), "cost": 0, "refund": 0, "eta": 0.0,
+		"reason": "", "valid": false, "size": rect.size, "from": rect.position, "to": rect.end - Vector2i.ONE}
+	if cancel:
+		out.ok = marked
+		out.marked = []
+		out.count = marked.size()
+		out.refund = marked.size() * Catalog.CLEAR_COST
+		out.valid = not marked.is_empty()
+		out.reason = "" if out.valid else "ERR_NOTHING_MARKED"
+		return out
+	out.cost = ok.size() * Catalog.CLEAR_COST
+	if world.has_method("can_mark_clearing"):
+		var r: Dictionary = world.call("can_mark_clearing", out.from, out.to)
+		out.valid = bool(r.get("ok", false))
+		out.count = int(r.get("count", ok.size()))
+		out.cost = int(r.get("cost", out.cost))
+		out.eta = float(r.get("eta", 0.0))
+		out.reason = str(r.get("reason", ""))
+	else:
+		out.valid = not ok.is_empty()
+		out.reason = "" if out.valid else "ERR_NO_FOREST"
+	return out
+
+
+# Marked cells while a clearing tool is on (the stakes in the world fade at long range): a small
+# Flare square per cell, brighter where a builder is felling. Cached per get_clearing_version().
+var _clear_seen := -1
+var _clear_queued: Array = []
+var _clear_active: Array = []
+
+
+func _draw_clear_marks() -> void:
+	if world == null or not world.has_method("get_clearing"):
+		return
+	var ver: int = world.call("get_clearing_version")
+	if ver != _clear_seen:
+		_clear_seen = ver
+		_clear_queued.clear()
+		_clear_active.clear()
+		var w: int = (world.call("get_map_size") as Vector2i).x
+		for v in world.call("get_clearing"):
+			var idx: int = v >> 2
+			var c := Vector2i(idx % w, idx / w)
+			if (v & 3) == 2:
+				_clear_active.append(c)
+			else:
+				_clear_queued.append(c)
+	_square_dots(_clear_queued, Color(T.DANGER, 0.7), 0.22)
+	_square_dots(_clear_active, Color(T.ACCENT, 0.95), 0.32)
+
+
+func _draw_clear_preview(cancel: bool, p: Dictionary) -> void:
+	if cancel:
+		_cells_fill(p.ok, Color(T.DANGER, 0.42))
+		_cross_marks(p.ok, Color(T.ON_ACCENT, 0.85))
+	else:
+		var blocked := str(p.reason) in ["ERR_NO_MATERIALS", "ERR_CLEAR_QUEUE_FULL", "ERR_TRENCH_QUEUE_FULL"]
+		_cells_fill(p.ok, Color(T.DANGER, 0.45) if blocked else Color(MINE_OK, 0.55))
+		_cells_outline(p.marked, Color(T.DANGER, 0.7))
+	_rect_outline(p.from, p.to, Color(T.TEXT, 0.8))
+
+
+## A small square per cell (a survey stake seen from above).
+func _square_dots(cells: Array, col: Color, r: float) -> void:
+	if cells.is_empty():
+		return
+	_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+	_mesh.surface_set_color(col)
+	for c in cells:
+		var w: Vector3 = world.call("cell_to_world", c)
+		w.y += 0.2
+		for v in [w + Vector3(-r, 0, -r), w + Vector3(r, 0, -r), w + Vector3(r, 0, r),
+				w + Vector3(-r, 0, -r), w + Vector3(r, 0, r), w + Vector3(-r, 0, r)]:
+			_mesh.surface_add_vertex(v)
+	_mesh.surface_end()
+
+
+func _apply_clearing(from: Vector2i, to: Vector2i, cancel: bool) -> void:
+	var p := clear_preview(cancel, from, to)
+	if not bool(p.valid):
+		action_result.emit({"ok": false, "key": str(p.reason) if str(p.reason) != "" else "ERR_NO_FOREST", "cost": int(p.cost)})
+		return
+	if cancel:
+		var before := int(world.call("get_state").get("materials", 0))
+		var n: int = world.call("cancel_clearing", p.from, p.to) if world.has_method("cancel_clearing") else 0
+		# What actually came back (a full store caps the refund).
+		var back := maxi(0, int(world.call("get_state").get("materials", 0)) - before)
+		action_result.emit({"ok": true, "key": "TOAST_CLEARING_CANCELLED", "n": n, "cost": back})
+		return
+	var m: int = world.call("mark_clearing", p.from, p.to) if world.has_method("mark_clearing") else 0
+	if m > 0:
+		action_result.emit({"ok": true, "key": "TOAST_CLEARING_ORDERED", "n": m, "cost": m * Catalog.CLEAR_COST})
+	else:
+		action_result.emit({"ok": false, "key": "ERR_NO_FOREST"})
+
+
+## Right button up after a right-drag with a clearing tool: cancels the marked cells under it. A
+## plain right-click (one cell, nothing marked there) keeps its usual meaning: drop the tool.
+func _on_cancel_released() -> void:
+	var from := _cancel_from
+	_cancel_from = Vector2i(-1, -1)
+	var to := _hover if _hover.x >= 0 else from
+	var trench := tool in Catalog.TRENCH_TOOLS
+	var p := trench_preview(true, from, to) if trench else clear_preview(true, from, to)
+	if from == to and not bool(p.valid):
+		set_tool("")
+		return
+	if trench:
+		_apply_trench(from, to, true)
+	else:
+		_apply_clearing(from, to, true)
+
+
+# Trenches ---------------------------------------------------------------------------------
+
+## What a trench tool would do on the rectangle from→to (clamped like the mine tools). Mark: open
+## buildable grass / sand not yet marked is `ok`, marked or dug cells are `marked`, the rest is skipped
+## for free. Cancel: marked cells (refunded) and dug cells (filled in, free) are `ok`.
+## DPWorld.can_mark_trench() has the final count, cost, estimate and reason.
+func trench_preview(cancel: bool, from: Vector2i, to: Vector2i) -> Dictionary:
+	var rect := mine_rect(from, to)
+	# Cached per (mode, rect, trench version); refreshed twice a second anyway (materials, buildings and
+	# the crew change the answer too), so get_cell_info / can_mark_trench are not called per cell per frame.
+	var ver: int = world.call("get_trench_version") if world.has_method("get_trench_version") else -1
+	var key := [cancel, rect, ver]
+	var now := Time.get_ticks_msec()
+	if key == _trench_preview_key and now - _trench_preview_at < 500:
+		return _trench_preview_cache
+	var out := _trench_preview_uncached(cancel, rect)
+	_trench_preview_key = key
+	_trench_preview_at = now
+	_trench_preview_cache = out
+	return out
+
+
+var _trench_preview_key: Array = []
+var _trench_preview_at := 0
+var _trench_preview_cache := {}
+
+
+func _trench_preview_uncached(cancel: bool, rect: Rect2i) -> Dictionary:
+	var ok: Array = []
+	var marked: Array = []
+	var dug := 0
+	for y in range(rect.position.y, rect.end.y):
+		for x in range(rect.position.x, rect.end.x):
+			var c := Vector2i(x, y)
+			var info: Dictionary = world.call("get_cell_info", c)
+			if bool(info.get("trench", false)):
+				marked.append(c)
+			elif bool(info.get("trench_dug", false)):
+				marked.append(c)
+				dug += 1
+			elif not cancel and (bool(info.trench_ok) if info.has("trench_ok") else \
+					str(info.get("terrain", "")) in ["grass", "sand"] and bool(info.get("buildable", false))):
+				ok.append(c)  # trench_ok: the core's own site rule (gate lanes, bay doors, bridges)
+	var out := {"ok": ok, "marked": marked, "count": ok.size(), "cost": 0, "refund": 0, "eta": 0.0, "filled": 0,
+		"reason": "", "valid": false, "size": rect.size, "from": rect.position, "to": rect.end - Vector2i.ONE}
+	if cancel:
+		out.ok = marked
+		out.marked = []
+		out.count = marked.size()
+		out.filled = dug
+		out.refund = (marked.size() - dug) * Catalog.TRENCH_COST
+		out.valid = not marked.is_empty()
+		out.reason = "" if out.valid else "ERR_NOTHING_MARKED"
+		return out
+	out.cost = ok.size() * Catalog.TRENCH_COST
+	if world.has_method("can_mark_trench"):
+		var r: Dictionary = world.call("can_mark_trench", out.from, out.to)
+		out.valid = bool(r.get("ok", false))
+		out.count = int(r.get("count", ok.size()))
+		out.cost = int(r.get("cost", out.cost))
+		out.eta = float(r.get("eta", 0.0))
+		out.reason = str(r.get("reason", ""))
+	else:
+		out.valid = not ok.is_empty()
+		out.reason = "" if out.valid else "ERR_NO_OPEN_GROUND"
+	return out
+
+
+# Marked and dug trench cells while a trench tool is on. Cached per get_trench_version().
+var _trench_seen := -1
+var _trench_queued: Array = []
+var _trench_active: Array = []
+var _trench_dug: Array = []
+
+
+func _draw_trench_marks() -> void:
+	if world == null or not world.has_method("get_trenches"):
+		return
+	var ver: int = world.call("get_trench_version")
+	if ver != _trench_seen:
+		_trench_seen = ver
+		_trench_queued.clear()
+		_trench_active.clear()
+		_trench_dug.clear()
+		var w: int = (world.call("get_map_size") as Vector2i).x
+		for v in world.call("get_trenches"):
+			var idx: int = v >> 4
+			var code: int = v & 15
+			var c := Vector2i(idx % w, idx / w)
+			if code == 2:
+				_trench_active.append(c)
+			elif code == 1:
+				_trench_queued.append(c)
+			else:
+				_trench_dug.append(c)
+	_square_dots(_trench_queued, Color(T.DANGER, 0.7), 0.22)
+	_square_dots(_trench_active, Color(T.ACCENT, 0.95), 0.32)
+	_cells_outline(_trench_dug, Color(T.TEXT, 0.5))
+
+
+func _apply_trench(from: Vector2i, to: Vector2i, cancel: bool) -> void:
+	var p := _trench_preview_uncached(cancel, mine_rect(from, to))  # fresh: materials may have changed
+	if not bool(p.valid):
+		action_result.emit({"ok": false, "key": str(p.reason) if str(p.reason) != "" else "ERR_NO_OPEN_GROUND", "cost": int(p.cost)})
+		return
+	if cancel:
+		var before := int(world.call("get_state").get("materials", 0))
+		var n: int = world.call("cancel_trench", p.from, p.to) if world.has_method("cancel_trench") else 0
+		var back := maxi(0, int(world.call("get_state").get("materials", 0)) - before)
+		action_result.emit({"ok": true, "key": "TOAST_TRENCH_CANCELLED", "n": n, "cost": back})
+		return
+	var m: int = world.call("mark_trench", p.from, p.to) if world.has_method("mark_trench") else 0
+	if m > 0:
+		action_result.emit({"ok": true, "key": "TOAST_TRENCH_ORDERED", "n": m, "cost": m * Catalog.TRENCH_COST})
+	else:
+		action_result.emit({"ok": false, "key": "ERR_NO_OPEN_GROUND"})
+
+
 # Drones and the aerostat ----------------------------------------------------------------
 
 func drone_for(station: Vector2i) -> Dictionary:
@@ -1542,6 +1909,97 @@ func _move_aerostat() -> void:
 		set_tool("")
 	else:
 		action_result.emit({"ok": false, "key": "ERR_AEROSTAT_REFUSED"})
+
+
+# Air support ------------------------------------------------------------------------------
+
+## Starts (or stops) the click tool for an air support kind ("lure_drop" / "bomb_run").
+func start_air_tool(kind: String) -> void:
+	var t: String = Catalog.AIR_SUPPORT[kind][0]
+	set_tool("" if tool == t else t)
+
+
+## Nearest map-edge point to (x, z): where the scout helicopter comes in (mirrors Game::air_entry).
+func air_entry(p: Vector3) -> Vector3:
+	var size: Vector2i = world.call("get_map_size") if world and world.has_method("get_map_size") else Vector2i(384, 384)
+	var mw := float(size.x) * 2.0
+	var mh := float(size.y) * 2.0
+	var d := [p.x, mw - p.x, p.z, mh - p.z]
+	var m: float = d.min()
+	if m == d[0]:
+		return Vector3(0.0, p.y, p.z)
+	if m == d[1]:
+		return Vector3(mw, p.y, p.z)
+	if m == d[2]:
+		return Vector3(p.x, p.y, 0.0)
+	return Vector3(p.x, p.y, mh)
+
+
+## The order a click at `cell` would give, from DPWorld.can_air_support(): ok / reason / cost / eta,
+## plus what the preview draws (entry point, drop point, command post centre).
+func air_preview(t: String, cell: Vector2i) -> Dictionary:
+	var kind: String = Catalog.AIR_TOOLS.get(t, "lure_drop")
+	var p := _hover_point()
+	var r: Dictionary = {}
+	if cell.x < 0:
+		r = {"ok": false, "reason": "ERR_OFF_MAP"}
+	elif world.has_method("can_air_support"):
+		r = world.call("can_air_support", kind, p.x, p.z)
+	else:
+		r = {"ok": false, "reason": "ERR_AIR_REFUSED"}
+	# The real base centre from the core (post or 4x4 bunker), so the no-go rings match the check.
+	var cp: Vector3 = (world.call("cell_to_world", world.call("get_command_post_cell")) as Vector3) + Vector3(1, 0, 1)
+	if world.has_method("get_base_center"):
+		var bc: Vector2 = world.call("get_base_center")
+		if bc.x >= 0.0:
+			cp = Vector3(bc.x, cp.y, bc.y)
+	var from := air_entry(p)
+	var dist := Vector2(p.x - from.x, p.z - from.z).length()
+	return {"valid": bool(r.get("ok", false)), "reason": str(r.get("reason", "")), "requires": str(r.get("requires", "")),
+		"cost": int(r.get("cost", Catalog.AIR_SUPPORT[kind][3])), "count": 1, "kind": kind, "distance": dist,
+		"eta": float(r.get("eta", dist / Catalog.SCOUT_SPEED_MS)), "from": from, "point": p, "base": cp}
+
+
+## Dashed flight line from the map edge; decoy: the 160 m pull ring; bomb: both kill rings and the
+## no-bomb ring around the command post (red while the point is inside it).
+func _draw_air_target(ap: Dictionary) -> void:
+	if _hover.x < 0:
+		return
+	var valid: bool = ap.valid
+	var p: Vector3 = ap.point
+	_dashed(ap.from, p, _tint(valid, 0.9), 3.0)
+	if ap.kind == "lure_drop":
+		var near := str(ap.reason) == "ERR_DECOY_TOO_CLOSE"
+		_band_ring(ap.base, Catalog.DECOY_MIN_BASE_M, Color(T.DANGER, 0.95 if near else 0.45), 0.5, 96)
+		if near:
+			_disc(ap.base, Catalog.DECOY_MIN_BASE_M, Color(T.DANGER, 0.08))
+		_disc(p, Catalog.DECOY_PULL_M, _tint(valid, 0.05))
+		_band_ring(p, Catalog.DECOY_PULL_M, _tint(valid, 0.95), 0.8, 128)
+		_ring(p, 1.5, _tint(valid, 1.0), 16)
+		return
+	var too_close := str(ap.reason) == "ERR_TOO_CLOSE_TO_BASE"
+	_band_ring(ap.base, Catalog.BOMB_MIN_BASE_M, Color(T.DANGER, 0.95 if too_close else 0.45), 0.5, 96)
+	if too_close:
+		_disc(ap.base, Catalog.BOMB_MIN_BASE_M, Color(T.DANGER, 0.08))
+	var dir := Vector3(p.x - ap.from.x, 0.0, p.z - ap.from.z).normalized()
+	for k in [-0.5, 0.5]:
+		var b: Vector3 = p + dir * Catalog.BOMB_SPACING_M * k
+		_disc(b, Catalog.BOMB_KILL_M, _tint(valid, 0.1))
+		_band_ring(b, Catalog.BOMB_KILL_M, _tint(valid, 0.95), 0.35)
+	_band_ring(p, Catalog.BOMB_HURT_M + Catalog.BOMB_SPACING_M * 0.5, _tint(valid, 0.4), 0.25)
+
+
+func _call_air() -> void:
+	var ap := air_preview(tool, _hover)
+	if not bool(ap.valid):
+		action_result.emit({"ok": false, "key": str(ap.reason), "requires": str(ap.requires)})
+		return
+	var p: Vector3 = ap.point
+	if world.call("air_support", ap.kind, p.x, p.z):
+		action_result.emit({"ok": true, "key": "TOAST_AIR_ORDERED", "eta": float(ap.eta), "cost": int(ap.cost)})
+		set_tool("")
+	else:
+		action_result.emit({"ok": false, "key": "ERR_AIR_REFUSED"})
 
 
 ## Selected drone station: the drone (ring + its 35 m view while flying) and a dashed line to

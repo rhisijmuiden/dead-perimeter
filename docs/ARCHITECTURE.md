@@ -22,7 +22,7 @@ Gameplay rules live in C++. GDScript only does camera, input, HUD and menus.
 
 ## Units and coordinates
 
-- Grid cell = **2 m**. Prototype map = **256 × 256 cells** (512 m). Cell `(x, y)` maps to world
+- Grid cell = **2 m**. Map = **384 × 384 cells** (768 m; 256 × 256 until balance pass 3). Cell `(x, y)` maps to world
   `Vector3(x*2+1, height, y*2+1)` (cell centre). World Y is up. Grid y = world Z.
 - Time: one in-game day = 720 real seconds at ×1. Day phase 06:00–20:00 (480 s), night 20:00–06:00 (240 s).
   A new game starts on day 1 at 08:00. The UI only reads `clock` from `get_state()`.
@@ -51,6 +51,8 @@ Gameplay rules live in C++. GDScript only does camera, input, HUD and menus.
 | `set_auto_repair(enabled: bool)` | void | Automatic repair of damaged structures. Default on. See "Contract changes (auto repair)". |
 | `get_power_links()` | `Array` | `[{from: Vector3, to: Vector3, powered: bool}]` for the power overlay. |
 | `get_mg_arc(cell: Vector2i)` | `Dictionary` | `{origin: Vector3, yaw_center: float, half_arc: float, range: float}` for drawing the arc preview. Also valid for a hypothetical placement: `get_mg_arc_preview(cell, rotation)`. |
+| `pick_wall_cell(origin: Vector3, dir: Vector3, ground: Vector3)` | `Vector2i` | Wall-mount placement (playtest 2026-12-20): the wall / wall-mount cell the mouse ray hits counting wall height (0.2 m ray march from 7 m above `ground`), else a wall cell whose centre is within 1.5 m of `ground`; `(-1,-1)` none. Used by the MG tower, CIWS and motion sensor tools. |
+| `get_wall_mount_cells(kind: String, center: Vector2i, radius: int)` | `Dictionary` | `{ok: PackedVector3Array, low: PackedVector3Array}`: wall-top points within `radius` (max 40) cells where `kind` fits (`ok`, also when only short of materials) or where the wall is too low (`low`, CIWS below tier 6). Cell info of walls and wall mounts also has `top_height` (m). |
 | `set_time_scale(scale: float)` | void | 0 = pause, 1, 2, 3. Build actions work while paused. |
 | `skip_to_night()` | void | Debug/dev helper, also on F9. |
 | `get_state()` | `Dictionary` | Polled by the HUD ~10×/s, see below. |
@@ -125,7 +127,7 @@ game_over: bool
   written in one buffer per frame (`multimesh.buffer`), not per-instance calls.
 - MG nest: sandbag ring + rotating turret with a visible barrel; muzzle flash `OmniLight3D`
   `#FFE7A3`; tracers as short stretched quads along the barrel; searchlight `SpotLight3D`
-  `#FFB45A` at night when powered.
+  cool white `#DCE8FF` at night when powered (phase 5; was sodium `#FFB45A`).
 - Generator: box with exhaust; black smoke particles while running.
 - Walls: crowd-barrier boxes + wire; damaged sections tint towards `#F2664D`, destroyed = rubble.
 
@@ -1952,8 +1954,8 @@ gameplay state; `dp_world_render.cpp` only calls into it (`build_static_world`, 
   blocky darker repair patches, lighter polished wheel paths, a faded centre dash (drawn exactly from
   the cell centre, `texelFetch` of the code), crumbling edges with dirt and a gravel / dirt verge.
   `ground_masks().z` includes it, so grass, bushes and rocks fold away within ~1.5 m of a laid centre
-  line. Trees with their trunk on or within 1.6 m of a laid road cell are not drawn (`rebuild_trees`;
-  the core already kills the trees in the cell itself). The old vertex-coloured decal skin
+  line. Trees whose crown (85 % of the variant's crown radius x scale, at least 1.6 m) reaches a laid
+  road cell are not drawn (`rebuild_trees`, phase 5; the core already kills the trees in the cell itself). The old vertex-coloured decal skin
   (`build_road_chunk`) is gone.
 - **Trampled grass** (phase 4 fix): `trample(x, z, r, amount)` stamps a 512x512 R8 map (1 texel per
   metre) along tyre / track prints off roads; the grass vertex shader lays blades flat (to ~18 %
@@ -2015,12 +2017,15 @@ gameplay state; `dp_world_render.cpp` only calls into it (`build_static_world`, 
   torn into lace by a coarser noise (1.7 m) with wide ramps (no small sharp curls close up); the
   waterline fades in over the first centimetres.
 - **Night fog** (Forward+ only; the Compatibility renderer has no fog shaders): a `FogVolume` box over the
-  map (24 m tall, height falloff 0.12, density up to 0.04); env volumetric fog is enabled only after
+  map and the land beyond its edge (24 m tall, height falloff 0.12, density up to 0.028, phase 5); env volumetric fog is enabled only after
   dusk (`night > 0.35`) and its global density stays 0. The haze must scatter, not absorb: anisotropy
   0.3 (a mild forward lobe: lamps and fires still halo, but the high camera also gets moonlight
   scattered back up; at 0.45 almost none came back) and the moon's `light_volumetric_fog_energy` 0.9
   (`MOON_FOG`, was 0.25), so it adds about as much light as it takes over moonlit ground (polish
   round 2: at 0.045 / 0.45 / 0.25 the open grass came out ~20-30 % darker than without the fog).
+  Phase 5: the blue-grey albedo (0.62, 0.68, 0.78) at density 0.04 with ambient inject 0.8 still took
+  ~15 % off open grass and turned it blue; now a neutral albedo (0.88, 0.9, 0.86), density 0.028 and
+  inject 0.4: open grass with / without the fog 1.01 (mean pixel value, seed 4242, lavapipe).
   Lamps, fires and searchlights (fog energy 1) light it clearly. Night moon 0.62 and ambient energy
   1.3, slightly cold moon.
 - **Grading**: `adjustment_contrast/saturation` per time of day (less saturated, more contrast at night).
@@ -2046,6 +2051,7 @@ setting changes (pause menu and main menu: "Graphics" segmented control). Safe t
 | SSAO / SSIL | off / off | low, half size / off | medium / low, half | high / medium |
 | Sun shadows | 2 splits, 90 m, 2k atlas | 4 splits, 115 m, 4k | 4 splits, 135 m, 4k | 4 splits, 170 m, 8k |
 | Anti-aliasing / scaling | FXAA, FSR 1 at 77 % | FXAA | MSAA 2x | MSAA 4x |
+| Shadowed local lights (phase 5) | 0 | 2 | 4 | 6 |
 
 FSR, SSIL, FXAA and the fog volume apply in Forward+ only. Grass tufts are batched per 16x16 cells
 (32 m boxes, 4 per chunk) so frustum culling drops more off-screen vertex work; bushes, rocks and
@@ -2135,6 +2141,61 @@ after a wall and a few MG towers. Now:
 - The unlimited test option is unchanged (materials topped up, no income added). Tests that count
   materials exactly call `Game::set_supply_line(false)`.
 
+## Light and night (graphics phase 5, DesignPiet, `dp_world_render.cpp`, `dp_fx.cpp`, `dp_look.cpp`)
+
+Presentation only: no gameplay or `get_state()` change. Searchlights keep their gameplay meaning
+(same range, aim and on/off rules: lit when manned or automatic, powered, at night).
+
+- **Light shafts** (`BEAM_SHADER`, searchlights and vehicle headlights): a ray-marched volume, not an
+  additive cone skin. The mesh is a capped bounding cone `BEAM_BOUND` (1.45) x wider than the shaft,
+  drawn back faces only with the depth test off, so each pixel is shaded once from outside or inside
+  the beam. Per pixel the view ray is clipped to the bounding cylinder, the beam's length and the
+  scene depth (depth texture), then `steps` jittered samples (10 searchlight, 6 headlight) integrate a
+  gaussian density across the beam (`r0` / `r1` radius at the lens / far end) that thins along it,
+  modulated by slow drifting dust from the shared noise texture. Output saturates (`1 - exp`), fog
+  disabled. Soft edges from every angle, a soft end where the shaft meets the ground, no hard planes.
+  With the eye inside the beam the haze is thinned by how deep inside it is (the old cone filled the
+  screen with orange haze). Searchlight: cool white `C_SEARCH` `#DCE8FF`, shaft energy 0.32, SpotLight
+  energy 22, cone 14 deg, spot attenuation 1.25 (soft pool edge), fog energy 0.35 (the shaft mesh draws
+  the beam; the froxel fog only adds a little). The SpotLight sits 0.4 m in front of the lens so the
+  lamp housing does not shadow its own pool once the light gets shadows. Headlights: one faint shaft per vehicle between its
+  lamps (two overlapping cones stacked into hard wedges from above), energy 0.16.
+- **Light budget** (`update_light_budget`, 4x a second): the lit searchlights, flares, pole lamps and
+  building lights (barracks, HQ, research tent) nearest the camera focus get real shadows, flares
+  first (weight 0.3), then searchlights (0.6), then lamps (1.0) on squared distance, none past 90 m,
+  `SHADOW_LIGHTS_Q` = 0 / 2 / 4 / 6 by preset. Shadows are switched only when the choice changes.
+  `debug_render_stats()`: `shadow_lights`, `light_candidates`. Omni lights use dual-paraboloid shadows.
+- **Practical lights**: pole lamps are warm sodium pools (range 12 m, energy 1.8) under a glowing
+  lamp; while the grid is short (`power_demand > power_produced`) or the fuel is nearly gone (< 8 L)
+  they flicker: a slow dim wander plus short dropouts, per lamp out of phase, the bulb goes dark in a
+  dropout. Barracks: a warm window-spill light in front of the long side lays a pool on the ground.
+- **Flares** (`DPFx::flare(pos, burn)`, dev `debug_fx("flare", pos)`, burst 30 m over the point): up
+  to 4; a white-hot camera-facing star with a soft halo (`FLARE_SHADER`) swinging under its canopy
+  (two out-of-phase pendulums) as it drifts down with the wind at 2 m/s, a pale smoke trail lit by the
+  flare itself, a warm-white OmniLight (energy 14, range 60 m, attenuation 0.8, flicker) whose shadows
+  swing. Look only: there is no flare item in the core yet; a gameplay flare should call `fx_.flare`
+  and light the visibility grid like a mine blast does.
+- **Moon and sky**: the key light's angular size grows from 0.6 deg by day to 1.5 deg at night (softer
+  moon shadows). Background is a `Sky` with `SKY_SHADER` (radiance 64, no `TIME`, re-rendered only when
+  its colours change): horizon haze in the depth-fog colour, darker zenith, the moon disc and a cold
+  glow round the key light (warm sun glow by day), stars at night (not in the reflection cubemap).
+  Depth fog at night is moonlit haze `(0.085, 0.105, 0.15)` instead of the near-black sky colour.
+- **Beyond the map edge**: the old flat dark plane under the terrain (a black band with the edge
+  trees cut out against it) is replaced by the boundary extruded outwards in rings (4 .. 700 m), flat
+  at the edge height, kept above the water, drawn with the terrain material (its biome map clamps at
+  the border, so the edge biome carries on); the night fog box covers it, and `volumetric_fog_sky_affect` 1.0 lets
+  that haze veil the low sky too (at 0 the horizon stayed a black band behind the tree line).
+- **Leftovers from phase 1**: tree `light()` narrows the sun-shadow range with distance and on the far
+  LOD (floor 0.3 near, 0.68 far; the moon sheen uses the same smoothed value): the filter grain read
+  as dotted shadows on distant pines. Water depth uses a cubic B-spline of the height texture (four
+  bilinear taps): bilinear heights kinked the shoreline and the foam along it at every grid corner.
+- **Terrain / grass cost**: `road_box` (metres, round every laid road cell + 3 cells) and
+  `trample_box` (pressed texels + 1) uniforms: outside them the terrain fragment and every grass /
+  clutter vertex skip the road distance-field and trample reads. The trample decay loop runs over the
+  pressed box only and the box empties when everything has sprung back. Both boxes go to the shaders as
+  `Vector4`: sent as a `Color` the box came out wrong and clipped every road away.
+
+
 ## Balance pass 2: steady survivor flow (playtest 2026-12-15)
 
 Playtest: arrivals were one dice roll at dawn and the start crew of 6 already filled the post's
@@ -2157,3 +2218,316 @@ towers took every hand. Now:
   `survivors_radio_per_day`, `arrivals_left_today`, `survivors_expected_today`, `turned_away_today`, `radio_masts`.
   `get_cell_info` on a mast: `on_air`.
 - Tests that count survivors exactly call `Game::set_survivor_arrivals(false)`.
+
+## Balance pass 3: bigger map (playtest 2026-12-15)
+
+Playtest: the 512 m map was too tight for artillery ranges and roaming hordes. Now:
+
+- **Map 384 × 384 cells (768 m a side)**, `MAP_W`/`MAP_H` in `types.h` (was 256). Everything that
+  sizes from the map (flow field, visibility grid at half resolution = 192 × 192, roads grid, render
+  chunks) follows; UI and tests read `get_map_size()` instead of hard-coding 256.
+- **Second river** on maps of 320+ cells: same axis as the first, on the other side of the centre,
+  so the start area sits between two water lines with bridges as chokepoints. `water_dist` takes
+  the nearer river.
+- **Villages scale with the area** (4 per 256² → 9 on 384²) and are never placed within 28 cells
+  of the centre, so the command post always has room for a first wall ring.
+- Horde balance checked on 8 seeds, 256 vs 384: first kill and wall damage times match (night hordes
+  spawn on a ring around the command post, not at the map edge).
+- Cost: full flow-field rebuild 3.3 → ~6 ms (only when wall HP bands change); mean sim step with 5000
+  walkers unchanged (~1.1 ms).
+- Vehicle fixes found by the new layout (`game_vehicles.cpp`): a hull wedged against another now
+  takes a free step along its route instead of re-planning forever; `pose_clear` only allows the
+  rounding margin for hulls that already overlap; "spot taken, close enough" only counts a vehicle
+  that is really parked, not one waiting for the gate lane.
+
+## Balance pass 4: steady ammo (playtest 2026-12-16)
+
+Playtest: "you almost always fail on night 5, the ammo is gone". The only income was the fixed 600-round
+10:00 drop, while the horde grows 35 % a night and walkers left at dawn keep drawing fire by day
+(core sim, 4 MG towers: dry by night 7-8; bigger bases sooner). Now, mirroring materials (pass 1):
+
+- **Ammo along the supply line**: `AMMO_LINE_PER_MIN` (40) + `AMMO_PER_RATING_PER_MIN` (8) × command
+  rating, day and night (`ammo_income`, whole rounds, lost at a full store). Off with
+  `set_supply_line(false)`; the unlimited test option does not cover ammo, so the flow keeps running.
+- **Supply depots** also add `AMMO_DEPOT_PER_MIN` (15) each (max 3).
+- **10:00 drop grows by day**: `supply_ammo_today()` = 600 + 150 × (day − 1), max 2400.
+- **Ammo cap** 4000 → 6000 (`BASE_AMMO_CAP`), warehouses +3000 as before.
+- `get_state()`: `ammo_per_min`, `ammo_line_per_min`, `ammo_depots_per_min`, `supply_ammo_today`;
+  depot cell info `ammo_per_min`. HUD: "+X/min" next to ammo, tooltip `TIP_AMMO_INCOME`; the rating-up
+  alert names both rates.
+- Same sim after the change: the stock stays at 4,000+ through night 10 on 3 seeds (lowest 2,530 on a
+  noise-74 night).
+- Tests that count ammo exactly call `set_supply_line(false)`.
+
+## Air support: decoy drop and bomb run (scout heli payloads)
+
+Research `heli_payload` (intel, after `drones`, 45 RP / 4 h; `Research::HeliPayload`, appended to the
+enum so saved ids stay put) unlocks two High Command orders flown by the scout helicopter. Core:
+`src/core/game_air.cpp`; numbers in `game.h` (`AIR_*`, `SCOUT_*`, `DECOY_*`, `LURE_SCAN_S`, `BOMB_*`).
+
+- **Flight**: one at a time (`ScoutFlight : SupplyFlight`). Straight in from the nearest map edge
+  (`air_entry`) at `SCOUT_SPEED` 45 m/s and `SUPPLY_CRUISE_ALT`, `SCOUT_OVER_S` 2 s over the target, the
+  same way back. When it has gone: `AIR_COOLDOWN_S` 60 s cooldown. The scout is neither an attractor nor
+  base noise (as an attractor it would release roaming groups under its flight path).
+- **`lure_drop`, 30 CP**: refused within `DECOY_MIN_BASE_M` 80 m of the base (`ERR_DECOY_TOO_CLOSE`: a decoy at the wall would park the dead there unharmed). Drops a decoy (`Lure`, `DECOY_S` 180 s). Every `LURE_SCAN_S` 2 s the walkers
+  within `DECOY_PULL_M` 160 m that no other lure holds join one roam group for that lure (`RoamGroup::lure_id`,
+  in a free roam slot). The group jogs (`ZOMBIE_JOG`) to the decoy and mills about within `DECOY_SPREAD_M`
+  12 m. When the decoy runs out by day, `end_lure` gives the group a fresh roam lap (`roam_route`, waypoints
+  > 50 m from the base; from then on it is an ordinary roaming group); at night its walkers become ordinary
+  flow-field walkers again (`roam = 0`, slot freed) and join the siege. The decoy point is pushed as an attractor
+  (noise at its own spot, jog speed nearby) but **not** as base noise. The roam release rule uses
+  `loud_near()`, which skips lure attractors, so the decoy pulls walkers instead of turning them into
+  base attackers. Dusk detection skips lure groups. A decoy with members is a contact (`source: "decoy"`).
+- **`bomb_run`, 50 CP**: refused within `BOMB_MIN_BASE_M` 60 m of the base (`cp_center`). Two blasts
+  `BOMB_SPACING_M` 6 m apart along the flight line, `BOMB_GAP_S` 1 s apart. Each one: kill radius
+  `BOMB_KILL_R` 10 m, damage out to `BOMB_HURT_R` 18 m (`BOMB_HURT_DMG` 90, linear falloff), structures
+  within `BOMB_STRUCT_R` 8 m take `BOMB_STRUCT_DMG` 150. Soldiers and survivors are hit too (`DEATH_BOMB`).
+  Kills count towards the rating. Shared code with mines: `blast_damage(...)` (detonate calls it with the
+  mine values). Render: a `MineBlast` with `bomb = true` (dust and light; left out of the 5 s mine
+  attractor) plus a `BombBlast` event for the FX explosion. Afterwards a bomb lure (`BOMB_LURE_S` 60 s,
+  `BOMB_PULL_M` 40 m) holds the survivors of the blast at the spot. Refused with `ERR_BOMB_HITS_OWN` when
+  anything of ours is in the blast (`bomb_hits_own`): for each of the two bomb points (`bomb_point`, the
+  same points the drop uses: along the approach from `air_entry`, clamped to the map) an alive own
+  structure with a footprint cell centre within `BOMB_STRUCT_R` + half a cell diagonal (8 + 1.41 m; the
+  blast hits cell centres within 8 m, the margin covers the cell itself), or a soldier on the ground (not
+  on a wall, in reserve or aboard), a survivor outside or a vehicle out of its bay within `BOMB_HURT_R`
+  18 m. A wall built after the order is still hit (the blast spares nothing).
+- **The siege stays on** (`LURE_SIEGE_M` 60 m): a walker that is attacking a structure (`horde.attacking`)
+  or stands within 60 m of `cp_center`, or is nearer the base than the lure (its way there would run
+  through the base and leave it waiting at the far wall), never joins a lure group, decoy or bomb site
+  alike. A lure that goes quiet at night hands the members within `ROAM_JOIN_RADIUS` back to the flow
+  field (like dusk detection); members farther out keep roaming, so a decoy never sends a distant horde
+  at the base. A decoy can delay the night's attackers but never switch the siege off.
+- **Roam slots**: `ROAM_SLOTS` 16 (ordinary roaming hordes and lure groups share them; `Horde::roam` is
+  slot + 1 in a `uint8_t`). A lure never evicts a roaming group (`take_roam_slot` only takes a free slot:
+  releasing a horde would send it marching on the base); with every slot in use a lure pulls nobody. The
+  day's roaming horde waits for a free slot that day instead of being skipped (`spawn_roaming` returns
+  false without using RNG).
+- **Attractor checks**: the coverage grid (`build_attractor_grid`) covers the non-lure attractors only;
+  `loud_near` (the roam release rule) reads just the grid / that list, `attractor_near` (jog speed) adds
+  the few lure points one by one. Same answers as before, no linear scan per roaming walker.
+
+### API (DPWorld)
+
+- `can_air_support(kind, x, y) -> {ok, reason, cost, eta}` and `air_support(kind, x, y)` (same dict).
+  Kinds `lure_drop` / `bomb_run`. Check order: `ERR_GAME_OVER`, `ERR_UNKNOWN_ORDER`, `ERR_NOT_RESEARCHED`
+  (+ `requires: "heli_payload"`), `ERR_OFF_MAP` (outside the map or not finite), `ERR_TOO_CLOSE_TO_BASE`
+  (bomb, < 60 m), `ERR_DECOY_TOO_CLOSE` (decoy, < 80 m), `ERR_BOMB_HITS_OWN` (bomb, own structures /
+  people / vehicles in the blast), `ERR_FLIGHT_BUSY` (flying or cooldown), `ERR_NO_CP`. `eta` (s to the drop) is filled whenever the
+  point is on the map. `can_air_support(kind, -1, -1)` with `ERR_NOT_RESEARCHED` is the UI's lock probe.
+- `get_base_center() -> Vector2`: centre of the post / bunker footprint in metres (`Game::base_center`,
+  i.e. `cp_center`); the click tool draws its no-go rings round it (correct after the 4x4 bunker upgrade).
+- `get_state()`: `scout_flight {phase: idle|inbound|over_target|outbound, kind, x, y, alt, yaw, target,
+  eta_s, pos}`, `decoys [{x, y, t_left, members, pos}]`, `air_support_cooldown`.
+- Signals: `air_support_inbound(kind, eta_s)`, `decoy_dropped(x, y)`, `bomb_dropped(kills, x, y)`
+  (x, y added to the planned signatures so the alerts can offer "Show").
+
+### Render and UI
+
+- `dp_world_render.cpp`: `scout_vis_` through the shared `make_heli`/`update_heli` (no rotor wash slot);
+  decoy: a mast MultiMesh (drum, tripod, mast, horn) plus an orange unshaded lamp that flashes per decoy.
+- Command panel: section "Air support" with two buttons, a status line (ready / inbound / returning /
+  cooldown), the reason when locked (research link) and a decoy line. Click tool in `build_controller.gd`
+  (`air_lure`, `air_bomb` in `POINT_TOOLS`): dashed line from the map edge, 160 m pull ring for the decoy;
+  for bombs the 60 m no-go ring round the base (red when too close), two kill rings and a faint damage
+  ring; red tint plus the reason in the tooltip when refused (e.g. `ERR_BOMB_HITS_OWN`); tooltip with ETA
+  and cost; right click / Esc cancels. HUD alerts for inbound, decoy and bomb run.
+- i18n keys: `CMD_AIR_*`, `TOOL_AIR_*`, `HINT_AIR_*`, `TIP_AIR`, `TOAST_AIR_ORDERED`, `ERR_AIR_REFUSED`,
+  `ERR_FLIGHT_BUSY`, `ERR_TOO_CLOSE_TO_BASE`, `ERR_DECOY_TOO_CLOSE`, `ERR_BOMB_HITS_OWN`, `DEATH_BOMB`, `ALERT_AIR_*`, `ALERT_DECOY_*`,
+  `ALERT_BOMB_*`, `CONTACT_SRC_DECOY`, `RESEARCH_HELI_PAYLOAD[_DESC]` (EN + NL).
+
+### Known limits
+
+- Bombs do not hurt vehicles (same as mines).
+- The decoy contact uses the drone glyph in the sensor overlay.
+
+## Forest clearing
+
+The player marks forest for felling; the repair crew cuts it to grass by day. Core:
+`src/core/game_clearing.cpp`; numbers in `game.h` ("forest clearing" block). Forest was already
+buildable (a structure clears its own trees), so clearing is about open ground: vehicles drive at full
+speed instead of `FOREST_SPEED`, the zombie flow cost drops from 1.5 to 1, and the view opens up.
+
+- **Order**: a rectangle of at most `CLEAR_RECT_MAX` (= `MINE_RECT_MAX`, 12) cells a side, with the same
+  rectangle rules as the minefield tool (`mine_rect`: clipped to the map, `ERR_OFF_MAP` when nothing is left).
+  Only `Terrain::Forest` cells that are not marked yet and hold no mine count; anything else in the rectangle
+  is skipped for free. `CLEAR_COST` 2 materials per counted cell, paid when ordering. The queue holds at
+  most `CLEAR_QUEUE_MAX` 2048 cells (`ERR_CLEAR_QUEUE_FULL`).
+- **Work**: survivors on the repair crew (`JobCat::Repair`, up to `REPAIR_CREW_SLOTS` 4). Repairs come
+  first, then upgrades, then clearing with whoever is left (`pick_clear_targets` at the 0.5 s repair scan,
+  topped up at once when a cell is done). With auto repair off the crew is still staffed while the clearing
+  queue has work (`crew_for_upgrades_`). One crew member fells one cell in `CLEAR_S_PER_CELL` 4 game
+  seconds (sim dt). Day only: at night the crew stops and the queue waits. Cells with a walker within
+  `REPAIR_SAFE_RADIUS` are skipped for now (same rule as repairs).
+- **Done cell**: `Terrain::Grass`, its trees removed (`Terrain::clear_trees`, binary search on the sorted
+  tree list), `CLEAR_WOOD` 1 material back (capped by storage). The terrain flips at once; the caches are
+  batched: every `CLEAR_FLUSH_S` 1 s (or when the queue empties) one flush bumps `trees_version` (vehicle
+  grid) and sets `flow_hp_dirty_` (flow field, rebuilt after its own delay). A whole 12x12 block is a
+  handful of flushes, not 144.
+- **Refunds**: `cancel_clearing` returns `CLEAR_COST` for every marked cell still waiting in the rectangle
+  (a cell being felled is cancelled too). A marked cell that stops being forest before the crew gets there
+  (built over, paved) leaves the queue with a refund.
+- **Noise**: source `"clearing"`, `NOISE_CLEARING` 4 per crew member working, by day only.
+- `new_game` resets everything (`reset_clearing`).
+
+### API (DPWorld)
+
+- `can_mark_clearing(a, b) -> {ok, reason, count, cost, eta}`. Check order: `ERR_GAME_OVER`,
+  `ERR_CLEAR_TOO_LARGE`, `ERR_OFF_MAP`, `ERR_NO_FOREST`, `ERR_CLEAR_QUEUE_FULL`, `ERR_NO_MATERIALS`.
+  `eta` in game seconds (best case: whole rounds of `crew` cells for the queue ahead plus these cells,
+  ignoring repairs and nights), -1 while nobody is on the crew.
+- `mark_clearing(a, b) -> int` cells marked (0 = refused); `cancel_clearing(a, b) -> int` cells unmarked.
+- `get_clearing() -> PackedInt32Array` (`cell * 4 + 1` queued, `+ 2` being felled) and
+  `get_clearing_version()` (changes when the queue changes; the UI caches on it).
+- `get_state()`: `clearing_queued`, `clearing_rate` (cells per in-game hour right now), `clearing_working`.
+- `get_cell_info()`: `clearing` (marked), `clearing_progress` (0..1, while marked), `cleared`.
+- Signal `clearing_done(cells, materials)` when the queue runs empty (`GameEvent::ClearingDone`).
+- `debug_render_stats()`: `forest_usec`, `forest_updates`, `forest_cells`, `forest_chunks`, `trees_usec`.
+
+### Render and UI
+
+- `dp_look.cpp`: `forest_cleared(g, cells, n)` marks the touched 32x32 chunks dirty, recomputes the splat
+  forest channel in the rectangle plus 1 cell (same [1 2 1] blur), uploads it, and rebuilds grass and tree
+  MultiMeshes of those chunks only (`rebuild_tree_chunks` with a dirty mask). `sync_trees` in
+  `dp_world_render.cpp` takes this path when every `trees_version` bump since the last frame was a clearing
+  flush; any other change still does the full `rebuild_trees`. Measured: 132 cells / 2 chunks 1.6 ms
+  headless (full tree rebuild 16 ms); llvmpipe at 1080p 2.3-3.1 ms per batch (full rebuild 38 ms).
+- Marks: an orange-taped stake per queued cell (rebuilt on `clearing_version`), stumps at the old tree
+  spots of cleared grass cells without a structure or road.
+- Build menu, Base tab, 7th tile "Clear forest" (key 7, `TILE_SLOTS` 7). Left drag marks, right drag
+  cancels, R switches between Mark and Cancel mode (seg buttons in the tool row). Preview: green/red
+  rectangle with count, cost and ETA in the tooltip. HUD: "Felling forest: N" in the build head, noise
+  source "Chainsaws", alert on `clearing_done`, base panel shows how many workers are felling.
+- i18n keys: `TOOL_CLEAR_FOREST[_CANCEL]`, `HINT_CLEAR_FOREST[_CANCEL]`, `HUD_CLEAR_LINE_*`, `TIP_CLEAR_*`,
+  `TOAST_CLEARING_*`, `ERR_NO_FOREST`, `ERR_CLEAR_QUEUE_FULL`, `ERR_NOTHING_MARKED`, `ERR_CLEAR_TOO_LARGE`,
+  `HUD_CLEARING[_TOOLTIP]`, `ALERT_CLEARING_DONE_*`, `NOISE_SRC_CLEARING`, `BASE_WORKERS_FELLING` (EN + NL).
+
+### Known limits
+
+- Repairs and upgrades still run at night; clearing does not (chainsaws in the dark draw the horde).
+- `clearing_done` fires once when the queue empties, not per flush.
+- The dev stub (`dpworld_stub.gd`) flips cells to grass but leaves its scenery trees standing.
+
+## Trenches
+
+Player request: "trenches as a first line that trap the dead until they pile over each other". The
+player marks open ground; the repair crew digs it by day. A dug cell is a trap: the dead walk straight
+in, stay stuck until the cell is full of them (alive or dead), then the rest climb over the pile. Core:
+`src/core/game_trench.cpp`; numbers in `game.h` ("trenches" block).
+
+- **Order**: a rectangle of at most `TRENCH_RECT_MAX` (= `MINE_RECT_MAX`, 12) cells a side, same rectangle
+  rules as the minefield tool (`mine_rect`: clipped to the map, `ERR_OFF_MAP` when nothing is left). A cell
+  counts when `trench_site_ok`: grass or sand (no water, forest, map road, house), no structure, no player
+  road, no mine (armed or spent), no bridge, not a garage / hangar exit cell (`bay_exit_cell`) and no gate
+  or vehicle gate within `TRENCH_GATE_KEEP` 2 cells (Chebyshev; the gate's way in and out). Anything else
+  in the rectangle is skipped for free. `TRENCH_COST` 3 materials per counted cell, paid when ordering.
+  Queue cap `TRENCH_QUEUE_MAX` 2048 (`ERR_TRENCH_QUEUE_FULL`).
+- **Vehicle routes stay open**: last of all, `can_mark_trench` runs `trench_keeps_routes`: a flood fill on
+  the cached vehicle cost grids (narrow, and wide when there are gates) from the convoy entry cell, with the
+  marked cells and the new ones closed. Every target it reaches now (marked cells closed) — the command-post
+  parking cell and the apron cell of every garage / hangar bay — must still be reached, else
+  `ERR_TRENCH_CUTS_ROUTE` (nothing marked or paid). Targets already cut off by something else do not block a
+  mark. Only on a mark check (two BFS per grid over the cell grid).
+- **Gate lane both ways**: a gate or vehicle gate whose footprint is within `TRENCH_GATE_KEEP` cells of a
+  marked or dug trench cell is **refused** (`ERR_TRENCH_AT_GATE`, `trench_near_gate_site` in `can_place`);
+  cancel / fill the trench in first.
+- **Nothing goes on a trench**: `cell_buildable` is false on marked and dug cells, so walls, multi-cell
+  buildings, mines and the bunker upgrade refuse them; single-cell kinds, the vehicle gate and roads/paths
+  check `trench_at` too (`ERR_NOT_BUILDABLE`). Cancel / fill in first.
+- **Work**: the repair crew (`JobCat::Repair`, `REPAIR_CREW_SLOTS` 4), its own queue after the others:
+  repairs, then upgrades, then forest clearing, then trenches with whoever is left (`pick_trench_targets`
+  at the 0.5 s repair scan; a finished cell tops up at once). With auto repair off the crew is staffed while
+  the trench queue has work (`crew_for_upgrades_`). One crew member digs one cell in `TRENCH_S_PER_CELL`
+  6 game seconds. Day only. A cell with a walker within `REPAIR_SAFE_RADIUS` or a vehicle on it is skipped
+  for now (round-robin pick like clearing). A vehicle that drives onto a cell after the pick holds it just
+  short of done (`trench_vehicle_on` before `finish_trench`); the crew member moves on and the cell finishes
+  once it is clear. **A lone trapped walker keeps its cell occupied**: it is a walker within
+  `REPAIR_SAFE_RADIUS` 15 m, so the crew does not dig, repair or clear near it until it is shot. Noise source `"trenching"`, `NOISE_TRENCH` 2 per digger, day only.
+- **Refunds / fill in**: `cancel_trench` returns `TRENCH_COST` for every marked cell still waiting in the
+  rectangle (a cell being dug too, its work is lost) and **fills dug cells in** (free, no refund; walkers
+  trapped there climb out). The return value counts both.
+- **The dead**: the flow field does not know about trenches (dead are dumb: no cost, no detour; the field is
+  bit-identical with or without them). `update_horde` checks each walker's cell while any cell is dug or a
+  walker is still down (`update_horde_trench`):
+  - A walker entering a dug cell whose fill is below `TRENCH_FILL` 4 falls in: `Horde::trench[i]` = the cell,
+    the fill goes up by one, it stops moving (also not pushed by separation; never attacks). A roaming walker
+    that falls in becomes an ordinary one.
+  - Fill = walkers that fell in (alive or since killed) + bodies of walkers killed in the cell while crossing
+    it (`trench_on_kill` from `drain_kills`; capped at `TRENCH_FILL`). A trapped walker that is shot leaves its
+    body in the fill (no change).
+  - At `TRENCH_FILL` the cell is **bridged**: the trapped walkers climb out (they stay counted: the pile they
+    climb over) and everyone crosses at `TRENCH_BRIDGE_SPEED` 0.5 of their speed while on the cell. A walker
+    that climbed out keeps `Horde::trench[i]` = `trench_escaped(cell)` (-2 - cell) while it stays on that cell,
+    so it never falls back in (counted twice) when the fill drops by day; leaving the cell resets it to -1.
+    Its death on that cell adds no body either.
+  - Trapped walkers stay put: drone lures, vehicle light lures and the vehicle hull push skip them. One that is
+    held biting a hull (`zombie_hold_`) is still counted in its cell.
+  - Live trapped counts are recounted every horde update (`begin_horde_trench`), so a slot that dies and is
+    reused never leaves a stale count.
+- **Bodies cleared by day** (automatic burial detail, no crew): by day every `TRENCH_CLEAR_S / TRENCH_FILL`
+  (60 / 4 = 15 game s) each dug cell loses one unit of fill, never below the walkers still alive in it. A full
+  cell is empty after `TRENCH_CLEAR_S` 60 game s of daylight and traps again next night. At night the fill stays.
+- **Vehicles**: own vehicles never cross a dug cell (bridged or not): `veh_cell_cost` and the cached vehicle
+  grids treat it like an armed mine (impassable). Vehicle routes re-plan through `veh_block_ver()`
+  (= `mines_version_` + trench route version, bumped when a cell is dug or filled in). Marked cells are still
+  drivable. Soldiers and survivors on foot ignore trenches.
+- `new_game` resets everything (`reset_trenches`). No save system yet.
+
+### API (DPWorld)
+
+- `can_mark_trench(a, b) -> {ok, reason, count, cost, eta}`. Check order: `ERR_GAME_OVER`,
+  `ERR_TRENCH_TOO_LARGE`, `ERR_OFF_MAP`, `ERR_NO_OPEN_GROUND`, `ERR_TRENCH_QUEUE_FULL`, `ERR_NO_MATERIALS`,
+  `ERR_TRENCH_CUTS_ROUTE`.
+  `eta` in game seconds (best case: whole rounds of `crew` cells for the trench queue ahead plus these
+  cells; repairs, upgrades, clearing and nights ignored), -1 while nobody is on the crew.
+- `mark_trench(a, b) -> int` cells marked (0 = refused); `cancel_trench(a, b) -> int` marks cancelled +
+  dug cells filled in.
+- `get_trenches() -> PackedInt32Array`: `cell * 16 + code`, code 1 marked, 2 being dug, `3 + fill`
+  (fill 0..`TRENCH_FILL`) dug. `get_trench_version()` changes with marks, digs, fills and fill-ins (the UI
+  caches on it). Core splits it: `trench_layout_version()` (marks, digs, fill-ins) and
+  `trench_fill_version()` (fill only); `trench_version()` is their sum.
+- `get_state()`: `trench_queued`, `trenches_dug`, `trench_trapped` (live walkers stuck in trenches),
+  `trench_working` (crew members digging).
+- `get_cell_info()`: `trench` (marked), `trench_progress` (0..1, while marked), `trench_dug`, `trench_ok`
+  (not marked or dug and `trench_site_ok`: a mark would take it), and on a dug
+  cell `trench_fill`, `trench_capacity`, `trench_trapped`, `trench_bridged`.
+- Signal `trench_dug(cells)` when the dig queue runs empty (`GameEvent::TrenchDug`).
+- Tests / bench: `Game::debug_dig_trench(a, b)` digs open ground at once, free (not bound to GDScript).
+
+### Render and UI
+
+- `dp_world_render.cpp` (`build_trenches` / `update_trench_visuals`: the three batches are rebuilt on
+  `trench_layout_version`; a fill-only change just recolours the pit instances in place (`set_color`), no
+  other per-frame work): marked cells get a pale string outline with corner pegs (MultiMesh), dug cells a dark pit
+  slab (instance colour from near-black empty to dull red-brown full) plus low spoil banks, both tilted to the
+  terrain. Trapped walkers are drawn 0.75 m lower (chest-deep in the pit) in the attack pose.
+- `dp_look.cpp`: dug cells count as worn ground (like structures) in the splat map, so grass folds away
+  and a ring of bare earth surrounds the trench; refreshed via `structures_changed` when the set of dug
+  cells changes (`trench_dug_version`).
+- Build menu, Base tab, 8th tile "Trench" (key 8, `TILE_SLOTS` 8, input `build_slot_8`). Left drag marks,
+  right drag cancels / fills in, R switches between Trench and Cancel / fill in (seg buttons). Preview like
+  clearing: green/red cells (green = the core's `trench_ok`) with count, cost and ETA in the tooltip, cached
+  per (mode, rectangle, `get_trench_version`) and refreshed every 0.5 s (marking itself always re-checks); cancel shows refund and how many dug
+  cells get filled in. HUD: "Trench to dig: N" / "Trench: N to dig · M trapped" in the build head, noise
+  source "Digging", alert on `trench_dug`, base panel repair row shows the trench cells left.
+- i18n keys: `TOOL_TRENCH[_CANCEL]`, `HINT_TRENCH[_CANCEL]`, `HUD_TRENCH_LINE_*`, `TIP_TRENCH_*`,
+  `TOAST_TRENCH_*`, `ERR_NO_OPEN_GROUND`, `ERR_TRENCH_QUEUE_FULL`, `ERR_TRENCH_TOO_LARGE`,
+  `ERR_TRENCH_CUTS_ROUTE`, `ERR_TRENCH_AT_GATE`,
+  `HUD_TRENCH[_TRAPPED|_TOOLTIP]`, `ALERT_TRENCH_DUG_*`, `NOISE_SRC_TRENCHING`, `BASE_WORKERS_DIGGING[_ONLY]` (EN + NL).
+  Icon `game/ui/icons/trench.svg` (+ `art/`).
+- Dev stub (`dpworld_stub.gd`): marks, digs (crew left after felling), cancels / fills in and reports the
+  same keys; its dead never fall in (fill stays 0).
+- Bench: `core_bench 60 trench` (the 6-MG base with a 126-cell trench ring vs 5,000 walkers, next to the
+  plain 5,000 scenario).
+
+### Known limits
+
+- Bodies are cleared automatically by day; the crew does not do it and it costs nothing.
+- A lone trapped walker (fill below `TRENCH_FILL`) never gets out by itself: it blocks crew work within 15 m
+  until it is shot. The trench tooltip (`HINT_TRENCH`) says so.
+- The route check covers trenches only; walls and buildings have their own rules (`ERR_BLOCKS_EXIT`,
+  `vehicle_exit_ok`).
+- Vehicles cannot cross a trench even when it is bridged with bodies; fill it in to open a way.
+- A walker killed and its slot reused by a spawn in the same substep before `drain_kills` counts as a body
+  crossing (one extra unit of fill at most).
+- Walkers do not path around trenches at all, also not when a cell next to it would be equally short.

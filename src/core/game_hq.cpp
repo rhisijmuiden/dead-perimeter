@@ -384,7 +384,7 @@ void Game::start_supply_flight() {
 void Game::deliver_supply() {
 	// Step 3d: rations scale with survivors + soldiers.
 	const float food_add = std::max(0.0f, std::min(SUPPLY_FOOD_PER_SURVIVOR * static_cast<float>(people()), food_cap() - food));
-	const int ammo_add = std::max(0, std::min(SUPPLY_AMMO, ammo_cap() - ammo));
+	const int ammo_add = std::max(0, std::min(supply_ammo_today(), ammo_cap() - ammo));
 	const float fuel_add = std::max(0.0f, std::min(SUPPLY_FUEL, fuel_cap() - fuel));
 	food += food_add;
 	ammo += ammo_add;
@@ -504,6 +504,7 @@ void Game::drain_kills() {
 		const size_t i = static_cast<size_t>(k);
 		if (k >= 0 && i < horde.capacity()) {
 			add_body(horde.x[i], horde.y[i], horde.heading[i], horde.look[i]);
+			trench_on_kill(i); // a body in a trench fills it (game_trench.cpp)
 		}
 	}
 	horde.killed.clear();

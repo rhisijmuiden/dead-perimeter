@@ -9,6 +9,7 @@
 #include <godot_cpp/classes/image.hpp>
 #include <godot_cpp/classes/image_texture.hpp>
 #include <godot_cpp/classes/mesh.hpp>
+#include <godot_cpp/classes/quad_mesh.hpp>
 #include <godot_cpp/classes/rendering_server.hpp>
 #include <godot_cpp/classes/shader.hpp>
 #include <godot_cpp/classes/viewport.hpp>
@@ -570,6 +571,24 @@ void fragment() {
 }
 )";
 
+// Flare star: camera-facing quad, white-hot core plus a soft warm halo (additive; bloom and, in
+// Forward+, the night fog round the flare light do the rest). Size rides on the node scale.
+const char *FLARE_SHADER = R"(
+shader_type spatial;
+render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
+void vertex() {
+	MODELVIEW_MATRIX = VIEW_MATRIX * mat4(INV_VIEW_MATRIX[0] * length(MODEL_MATRIX[0].xyz), INV_VIEW_MATRIX[1] * length(MODEL_MATRIX[1].xyz),
+			INV_VIEW_MATRIX[2], MODEL_MATRIX[3]);
+}
+void fragment() {
+	vec2 p = UV * 2.0 - 1.0;
+	float r2 = dot(p, p);
+	float core = exp(-r2 * 140.0);
+	float halo = exp(-r2 * 7.0) * max(1.0 - r2, 0.0);
+	ALBEDO = vec3(1.0, 0.92, 0.78) * (core * 24.0 + halo * 0.45) + vec3(1.0) * exp(-r2 * 600.0) * 20.0;
+}
+)";
+
 Ref<ShaderMaterial> fx_mat(const char *code) {
 	Ref<Shader> sh;
 	sh.instantiate();
@@ -789,6 +808,34 @@ void DPFx::init(Node3D *parent, const dp::TerrainMap *terrain) {
 		l->set_param(Light3D::PARAM_ATTENUATION, 1.4f);
 		parent->add_child(l);
 		lights_.push_back(l);
+	}
+	// Flares: a camera-facing white-hot point with a soft halo (bloom does the rest) and a strong
+	// warm-white light each, hidden while the slot is free.
+	if (m_flare_.is_null()) {
+		m_flare_ = fx_mat(FLARE_SHADER);
+	}
+	Ref<QuadMesh> fq;
+	fq.instantiate();
+	fq->set_size(Vector2(3.0f, 3.0f));
+	fq->set_material(m_flare_);
+	for (Flare &f : flares_) {
+		f = Flare();
+		f.light = memnew(OmniLight3D);
+		f.light->set_name("FlareLight");
+		f.light->set_color(Color(1.0f, 0.93f, 0.8f));
+		f.light->set_param(Light3D::PARAM_RANGE, 60.0f);
+		f.light->set_param(Light3D::PARAM_ATTENUATION, 0.8f); // reaches the ground from 30 m up
+		f.light->set_param(Light3D::PARAM_SIZE, 0.4f);
+		f.light->set_param(Light3D::PARAM_SHADOW_BIAS, 0.08f);
+		f.light->set_shadow_mode(OmniLight3D::SHADOW_DUAL_PARABOLOID);
+		f.light->set_shadow(false);
+		f.light->set_visible(false);
+		parent->add_child(f.light);
+		f.glow = memnew(MeshInstance3D);
+		f.glow->set_mesh(fq);
+		f.glow->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+		f.glow->set_visible(false);
+		parent->add_child(f.glow);
 	}
 	shake_ = 0.0f;
 	set_quality(quality_);
@@ -1412,9 +1459,81 @@ void DPFx::update(float dt, const Vector3 &cam, const Vector3 &focus, float dayl
 		m_puff_->set_shader_parameter("night", 1.0f - day);
 	}
 	update_lights();
+	update_flares(dt);
 	shake_ = std::max(0.0f, shake_ - std::max(0.0f, dt) * 0.8f);
 	impacts_this_frame_ = casings_this_frame_ = pops_this_frame_ = 0;
 	++frame_;
+}
+
+void DPFx::flare(const Vector3 &pos, float burn) {
+	if (!ready()) {
+		return;
+	}
+	Flare *slot = &flares_[0];
+	for (Flare &f : flares_) { // a free slot, else the oldest
+		if (!f.used) {
+			slot = &f;
+			break;
+		}
+		if (f.t0 < slot->t0) {
+			slot = &f;
+		}
+	}
+	slot->used = true;
+	slot->pos0 = pos;
+	slot->t0 = time_;
+	slot->burn = std::max(burn, 3.0f);
+	slot->seed = rnd(0.0f, 6.2831853f);
+	slot->trail_acc = 0.0f;
+	// The burst: a small pop of smoke where the shell opened.
+	for (int i = 0; i < 6; ++i) {
+		emit(puffs_, pos, rnd_dir(-1.0f) * rnd(0.6f, 1.6f), time_, rnd(3.0f, 5.0f), rnd(0.5f, 0.8f), P_SMOKE, rnd(), 0.0f,
+				Color(0.62f, 0.6f, 0.58f, 0.3f));
+	}
+}
+
+// Flares drift down with the wind at ~2 m/s; the burning star hangs ~1 m under the canopy and swings
+// (two slow out-of-phase pendulums), so the light and every shadow it casts sway. Ignites over half a
+// second, flickers a little, dies over the last 2.5 s; the trail keeps drifting a few seconds more.
+void DPFx::update_flares(float dt) {
+	for (Flare &f : flares_) {
+		if (!f.used || !f.light) {
+			continue;
+		}
+		const float age = time_ - f.t0;
+		if (age > f.burn + 0.1f) {
+			f.used = false;
+			f.light->set_visible(false);
+			f.glow->set_visible(false);
+			continue;
+		}
+		Vector3 c = f.pos0 + last_wind_ * (0.8f * age) + Vector3(0.0f, -2.0f * age, 0.0f);
+		c.y = std::max(c.y, ground(c.x, c.z) + 1.4f);
+		const Vector3 sw(std::sin(age * 1.7f + f.seed) * 0.8f, 0.0f, std::cos(age * 1.25f + f.seed * 1.3f) * 0.55f);
+		const Vector3 lp = c + sw - Vector3(0.0f, 1.0f + 0.1f * sw.length(), 0.0f);
+		const float ign = std::clamp(age / 0.5f, 0.0f, 1.0f);
+		const float fade = 1.0f - std::clamp((age - (f.burn - 2.5f)) / 2.5f, 0.0f, 1.0f);
+		const float flick = 0.9f + 0.1f * std::sin(time_ * 23.0f + f.seed * 5.0f) * std::sin(time_ * 17.3f + f.seed);
+		const float k = ign * fade;
+		f.light->set_position(lp);
+		f.light->set_param(Light3D::PARAM_ENERGY, 14.0f * k * flick);
+		if (!f.light->is_visible()) {
+			f.light->set_visible(true);
+			f.glow->set_visible(true);
+		}
+		f.glow->set_position(lp);
+		const float gs = 0.25f + 0.75f * k * (0.95f + 0.05f * flick);
+		f.glow->set_scale(Vector3(gs, gs, gs));
+		// Pale smoke trail from the burning star, lit by the flare itself.
+		if (dt > 0.0f && fade > 0.05f) {
+			f.trail_acc += dt * 10.0f * Q_SPAWN[quality_];
+			for (int i = 0; i < 4 && f.trail_acc >= 1.0f; ++i) {
+				f.trail_acc -= 1.0f;
+				emit(puffs_, lp + Vector3(0.0f, 0.25f, 0.0f), Vector3(rnd(-0.15f, 0.15f), rnd(0.15f, 0.45f), rnd(-0.15f, 0.15f)), time_,
+						rnd(5.0f, 8.0f), rnd(0.32f, 0.48f), P_SMOKE, rnd(), 0.0f, Color(0.78f, 0.77f, 0.74f, 0.2f));
+			}
+		}
+	}
 }
 
 void DPFx::rebase(float d) {
@@ -1424,6 +1543,9 @@ void DPFx::rebase(float d) {
 	// burning since before the last rebase (rounded by < 0.25 ms of loop phase: invisible).
 	const float t_old = time_;
 	time_ -= d;
+	for (Flare &f : flares_) {
+		f.t0 -= d;
+	}
 	for (Ring *r : rings()) {
 		if (!r->mm.is_valid()) {
 			continue;
@@ -1568,7 +1690,8 @@ void DPWorld::update_fx(float real_dt) {
 		const float sz = std::clamp(0.45f + 0.18f * static_cast<float>(std::max(s.w, s.h)), 0.5f, 1.3f);
 		fx_.keep_fire(static_cast<uint32_t>(s.x) * 65536u + static_cast<uint32_t>(s.y) + 1u, Vector3(c.x, y, c.y), sz);
 	}
-	Vector3 cam(256, 80, 256), focus(256, 0, 256);
+	const float mid_m = 0.5f * static_cast<float>(dp::MAP_W) * dp::CELL;
+	Vector3 cam(mid_m, 80, mid_m), focus(mid_m, 0, mid_m);
 	if (Viewport *vp = get_viewport()) {
 		if (Camera3D *c = vp->get_camera_3d()) {
 			const Transform3D xf = c->get_global_transform();
@@ -1642,6 +1765,10 @@ void DPWorld::fx_event(const dp::GameEvent &e) {
 	if (e.type == dp::GameEvent::MineBlast) {
 		const dp::Vec2 c = dp::cell_center(e.cell.x, e.cell.y);
 		fx_.explosion(Vector3(c.x, ground(c.x, c.y), c.y), 1.0f + 0.03f * static_cast<float>(std::min(e.a, 10)));
+		return;
+	}
+	if (e.type == dp::GameEvent::BombBlast) { // air support: a bomb is a big mine blast
+		fx_.explosion(Vector3(e.f, ground(e.f, e.g), e.g), 2.0f + 0.05f * static_cast<float>(std::min(e.a, 10)));
 		return;
 	}
 	if (e.type == dp::GameEvent::VehicleLost) { // step 3f: the wreck blows up and burns ~60 s
@@ -1777,6 +1904,8 @@ bool DPWorld::debug_fx(const String &kind, const Vector3 &pos) {
 			const Vector3 q(p.x + std::cos(static_cast<float>(i)) * 20.0f, 0.0f, p.z + std::sin(static_cast<float>(i)) * 20.0f);
 			fx_.explosion(Vector3(q.x, ground(q.x, q.z), q.z), 2.0f);
 		}
+	} else if (kind == "flare") { // phase 5: illumination flare bursting 30 m over the point
+		fx_.flare(p + Vector3(0, 30.0f, 0), 25.0f);
 	} else if (kind == "time_skip") { // dev: fx clock + pos.x seconds (tests the clock rebase)
 		fx_.debug_skip_time(static_cast<float>(pos.x));
 	} else {
