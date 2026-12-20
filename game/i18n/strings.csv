@@ -730,7 +730,7 @@ SEL_RADAR_RANGE,Range,Bereik
 SEL_RADAR_CONTACTS,In range,Binnen bereik
 SEL_RADAR_SWEEP,Sweep,Rondgang
 SEL_METRES,{n} m,{n} m
-SEL_RADAR_RANGE_UP,{n} m (+50%),{n} m (+50%)
+SEL_RADAR_RANGE_UP,{n} m (+{p}%),{n} m (+{p}%)
 SEL_RADAR_CONTACTS_VALUE,{n} groups · ~{w},{n} groepen · ~{w}
 SEL_RADAR_CONTACTS_NONE,Nothing,Niets
 SEL_RADAR_SWEEP_VALUE,Every {s} s,Elke {s} s
@@ -1207,3 +1207,11 @@ RESEARCH_HV_LINES,High-voltage lines,Hoogspanningslijnen
 RESEARCH_HV_LINES_DESC,"Upgrade a power pylon to an HV pylon: 48 m spans between pylons, feeds buildings within 24 m.","Upgrade een stroommast naar een hoogspanningsmast: 48 m tussen masten, voedt gebouwen binnen 24 m."
 SEL_LEVEL_STAT_SPAN,Span,Overspanning
 SEL_LEVEL_STAT_M_VALUE,{v} m,{v} m
+LEVEL_RADAR_TOWER_1,Heavy radar,Zware radar
+LEVEL_RADAR_TOWER_2,Phased-array radar,Phased-array-radar
+RESEARCH_HEAVY_RADAR,Heavy radar,Zware radar
+RESEARCH_HEAVY_RADAR_DESC,"Upgrade a radar tower in place: range x1.5, sweep every 3 s, draws 8 kW.","Upgrade een radartoren ter plekke: bereik x1,5, elke 3 s een rondgang, trekt 8 kW."
+RESEARCH_PHASED_ARRAY,Phased-array radar,Phased-array-radar
+RESEARCH_PHASED_ARRAY_DESC,"Upgrade a heavy radar: range x2.2, sweep every 2 s, draws 12 kW.","Upgrade een zware radar: bereik x2,2, elke 2 s een rondgang, trekt 12 kW."
+SEL_LEVEL_STAT_RANGE,Range bonus,Bereikbonus
+SEL_LEVEL_STAT_PCT_VALUE,+{v}%,+{v}%

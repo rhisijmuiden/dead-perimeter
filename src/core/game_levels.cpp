@@ -1,6 +1,7 @@
 // Building levels (power-grid pass): in-place upgrades of single buildings, one level at a time.
 // Windmill: 0 windmill (8 kW), 1 large windmill (24 kW), 2 wind turbine (56 kW), all x wind^1.5.
 // Pole: 0 pole (12 m), 1 power pylon (24 m), 2 HV pylon (48 m spans, feeds 24 m).
+// Radar tower: 0 radar, 1 heavy radar (x1.5 range, 3 s sweep), 2 phased array (x2.2, 2 s).
 #include "game.h"
 
 namespace dp {
@@ -18,11 +19,14 @@ const LevelSpec *spec_of(Kind k) {
 	static const LevelSpec windmill = { { Research::Count, Research::LargeWindmills, Research::WindTurbines }, WINDMILL_LEVEL_COST,
 		WINDMILL_LEVEL_HP };
 	static const LevelSpec pole = { { Research::Count, Research::PowerPylons, Research::HvLines }, POLE_LEVEL_COST, POLE_LEVEL_HP };
+	static const LevelSpec radar = { { Research::Count, Research::HeavyRadar, Research::PhasedArray }, RADAR_LEVEL_COST, RADAR_LEVEL_HP };
 	switch (k) {
 		case Kind::Windmill:
 			return &windmill;
 		case Kind::Pole:
 			return &pole;
+		case Kind::RadarTower:
+			return &radar;
 		default:
 			return nullptr;
 	}

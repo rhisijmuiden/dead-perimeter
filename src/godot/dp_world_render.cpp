@@ -4877,7 +4877,6 @@ void DPWorld::update_drone_station_visual(StructVisual &v, const dp::Structure &
 }
 
 void DPWorld::make_radar_visual(StructVisual &v, Node3D *root, const dp::Structure &s) {
-	(void)s;
 	// Four-legged steel lattice tower (~12 m): concrete footings, girts, X-bracing, a caged ladder
 	// up the middle, railed platform, turntable; the reflector head turns (v.head, dish angle).
 	MeshBuilder mb;
@@ -4950,6 +4949,9 @@ void DPWorld::make_radar_visual(StructVisual &v, Node3D *root, const dp::Structu
 	// back truss, feed horn on a boom.
 	Node3D *head = memnew(Node3D);
 	head->set_position(Vector3(0, H + 0.5f, 0));
+	// Building levels: heavy radar / phased array carry a bigger reflector.
+	const float hs = s.level <= 0 ? 1.0f : (s.level == 1 ? 1.35f : 1.7f);
+	head->set_scale(Vector3(hs, hs, hs));
 	root->add_child(head);
 	v.head = head;
 	v.head_yaw = 1e9f;

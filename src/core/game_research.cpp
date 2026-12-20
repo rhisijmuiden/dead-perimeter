@@ -50,6 +50,9 @@ const ResearchInfo NODES[RESEARCH_COUNT] = {
 	// Pole upgrades: longer spans, fewer poles.
 	{ "power_pylons", "economy", 20, 2.0f, -1, "" },
 	{ "hv_lines", "economy", 40, 4.0f, R(Research::PowerPylons), "" },
+	// Radar tower upgrades: range and sweep.
+	{ "heavy_radar", "intel", 45, 4.0f, R(Research::RadarRange), "" },
+	{ "phased_array", "intel", 70, 5.0f, R(Research::HeavyRadar), "" },
 };
 const ResearchInfo NO_NODE = { "", "", 0, 0.0f, -1, "" };
 
