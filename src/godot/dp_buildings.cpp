@@ -634,8 +634,47 @@ void water_tower(MeshBuilder &mb) {
 	ground_ao(mb, 0.0f, 0.8f, 0.62f);
 }
 
-void tent(MeshBuilder &mb, float W, float H) {
-	const float hw = W * 0.5f - 0.25f, hd = H * 0.5f - 0.15f, ht = 1.9f, wall = 0.5f;
+void prefab_hut(MeshBuilder &mb, float W, float H) {
+	// Building level 2 tent: prefab accommodation hut on blocks. Insulated panel walls with
+	// vertical seams, a shallow pitched tin roof with overhang, door + steps at +Z, small windows,
+	// AC box and a vent stack.
+	const float hw = W * 0.5f - 0.2f, hd = H * 0.5f - 0.2f, wh = 2.5f, base = 0.3f;
+	for (float sx : { -1.0f, 1.0f }) {
+		for (float sz : { -1.0f, 1.0f }) {
+			abox(mb, Vector3(sx * (hw - 0.3f) - 0.15f, -0.2f, sz * (hd - 0.3f) - 0.15f), Vector3(sx * (hw - 0.3f) + 0.15f, base, sz * (hd - 0.3f) + 0.15f), C_CONC);
+		}
+	}
+	const Color panel = hx(0x8A8C7A), panel_dk = hx(0x6C6E5E);
+	abox(mb, Vector3(-hw, base, -hd), Vector3(hw, base + wh, hd), panel);
+	for (int i = 1; i < 6; ++i) { // panel seams
+		const float x = -hw + 2.0f * hw * i / 6.0f;
+		face(mb, Vector3(x - 0.02f, base, hd + 0.005f), Vector3(0.04f, 0, 0), Vector3(0, wh, 0), Vector3(0, 0, 1), panel_dk);
+		face(mb, Vector3(x + 0.02f, base, -hd - 0.005f), Vector3(-0.04f, 0, 0), Vector3(0, wh, 0), Vector3(0, 0, -1), panel_dk);
+	}
+	// Roof: two shallow slopes over an overhang.
+	const float rh = base + wh, ridge = rh + 0.45f, oh = 0.25f;
+	for (float sx : { -1.0f, 1.0f }) {
+		mb.quad(Vector3(sx * (hw + oh), rh - 0.05f, -hd - oh), Vector3(0, ridge, -hd - oh), Vector3(0, ridge, hd + oh), Vector3(sx * (hw + oh), rh - 0.05f, hd + oh),
+				Vector3(0, 0.0f, 0), hx(0x5E6466), Vector2());
+	}
+	for (float sz : { -1.0f, 1.0f }) {
+		mb.tri(Vector3(-hw, rh, sz * hd), Vector3(hw, rh, sz * hd), Vector3(0, ridge - 0.05f, sz * hd), Vector3(0, rh, 0), panel_dk, Vector2());
+	}
+	// Door, steps, windows.
+	face(mb, Vector3(-0.42f, base, hd + 0.01f), Vector3(0.84f, 0, 0), Vector3(0, 2.0f, 0), Vector3(0, 0, 1), hx(0x3E4A3A));
+	abox(mb, Vector3(-0.6f, 0.0f, hd), Vector3(0.6f, 0.18f, hd + 0.55f), C_TIMBER);
+	abox(mb, Vector3(-0.6f, 0.0f, hd + 0.55f), Vector3(0.6f, 0.09f, hd + 0.85f), C_TIMBER);
+	for (float sx : { -1.0f, 1.0f }) {
+		face(mb, Vector3(sx * (hw + 0.005f), base + 1.2f, -0.5f), Vector3(0, 0, 1.0f), Vector3(0, 0.6f, 0), Vector3(sx, 0, 0), hx(0x23292B));
+		face(mb, Vector3(sx * 1.1f - 0.35f, base + 1.2f, hd + 0.01f), Vector3(0.7f, 0, 0), Vector3(0, 0.6f, 0), Vector3(0, 0, 1), hx(0x23292B));
+	}
+	abox(mb, Vector3(hw - 0.05f, base + 1.6f, -hd + 0.4f), Vector3(hw + 0.4f, base + 2.2f, -hd + 1.2f), hx(0xB8B4A6)); // AC box
+	cyl(mb, Vector3(-hw + 0.6f, ridge - 0.25f, -hd + 0.8f), Vector3(-hw + 0.6f, ridge + 0.5f, -hd + 0.8f), 0.08f, 0.08f, 6, C_STEEL); // vent
+	sandbag(mb, Vector3(hw + 0.12f, 0.0f, hd - 0.3f), 1.57f, 0.24f, 0.13f, 0.15f, 5u);
+}
+
+void tent(MeshBuilder &mb, float W, float H, float ht) {
+	const float hw = W * 0.5f - 0.25f, hd = H * 0.5f - 0.15f, wall = 0.5f + (ht - 1.9f) * 0.6f;
 	const Color can = hx(0x4A563C), can_dk = hx(0x3A4430);
 	// Low side walls, a ridge roof in two slopes, end walls, ridge pole, door flap rolled up.
 	for (float sx : { -1.0f, 1.0f }) {

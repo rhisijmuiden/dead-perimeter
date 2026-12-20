@@ -53,6 +53,9 @@ const ResearchInfo NODES[RESEARCH_COUNT] = {
 	// Radar tower upgrades: range and sweep.
 	{ "heavy_radar", "intel", 45, 4.0f, R(Research::RadarRange), "" },
 	{ "phased_array", "intel", 70, 5.0f, R(Research::HeavyRadar), "" },
+	// Tent upgrades: more beds on the same spot.
+	{ "large_tents", "economy", 15, 2.0f, -1, "" },
+	{ "prefab_huts", "economy", 35, 3.0f, R(Research::LargeTents), "" },
 };
 const ResearchInfo NO_NODE = { "", "", 0, 0.0f, -1, "" };
 
