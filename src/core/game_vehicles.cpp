@@ -560,6 +560,9 @@ void Game::vehicle_pick_bay(Vehicle &v) {
 					o.home >= static_cast<int>(structures.size())) {
 				continue;
 			}
+			if (o.in_bay && o.order != VehOrder::Return) {
+				continue; // standing in the bay on another order (an APC waiting to load): it would stay put with no home
+			}
 			const Structure &h = structures[static_cast<size_t>(o.home)];
 			if (h.kind != Kind::HeavyHangar || !bay_fits(h, v.kind) || !bay_reachable(from, h, o.bay, wide)) {
 				continue;
@@ -574,7 +577,9 @@ void Game::vehicle_pick_bay(Vehicle &v) {
 				o.arrived = false;
 				o.in_bay = false;
 				o.on_apron = false;
-				o.done_sent = true; // no second "return" done when it re-parks
+				// No second "return" done when it re-parks. A convoy still inbound keeps done_sent false:
+				// vehicle_parked must still clear `inbound`, drop its requisition and send VehicleArrived.
+				o.done_sent = o.done_sent || !o.inbound;
 			}
 			break;
 		}
@@ -2770,7 +2775,7 @@ void Game::vehicles_building_lost(int idx) {
 		if (v.order == VehOrder::Return && v.alive()) {
 			v.has_goal = false;
 			v.arrived = false;
-			v.done_sent = true; // no second "return" done when it just re-parks
+			v.done_sent = v.done_sent || !v.inbound; // no second "return" done when it just re-parks (an inbound convoy still arrives)
 		}
 	}
 }

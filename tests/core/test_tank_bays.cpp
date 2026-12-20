@@ -37,8 +37,10 @@ void flat_tb(Game &g) {
 
 TEST_CASE("tank bays: two tanks requisitioned one after the other both park in the hangar (every door direction)") {
 	for (const int rot : { 0, 2, 4, 6 }) {
-		for (const int variant : { 0, 1, 2 }) {
-			const bool together = variant == 1;
+		for (const int variant : { 0, 1, 2, 3 }) {
+			// 0: one after the other, 1: both tanks together, 2: a 4x4 parked first,
+			// 3: a 4x4 and both tanks together (the 4x4 is still inbound when the second tank claims its bay).
+			const bool together = variant == 1 || variant == 3;
 			CAPTURE(rot);
 			CAPTURE(variant);
 			Game g;
@@ -94,7 +96,9 @@ TEST_CASE("tank bays: two tanks requisitioned one after the other both park in t
 					g.events.clear();
 					bool all = !g.vehicles().empty();
 					for (const Vehicle &v : g.vehicles()) {
-						all = all && v.in_bay && !v.inbound;
+						// The 4x4 that gave its bay up ends outside, parked (arrived) rather than in a bay.
+						const bool parked = v.kind == VehicleKind::Patrol4x4 && variant >= 2 ? (v.in_bay || (v.arrived && v.bay < 0)) : v.in_bay;
+						all = all && parked && !v.inbound;
 					}
 					if (all) {
 						return true;
@@ -102,6 +106,10 @@ TEST_CASE("tank bays: two tanks requisitioned one after the other both park in t
 				}
 				return false;
 			};
+			if (variant == 3) {
+				REQUIRE(g.requisition("patrol_4x4"));
+				g.debug_add_cp(5000.0f);
+			}
 			if (variant == 2) {
 				// A 4x4 came first, before any tank was on its way: it took a hangar bay (no garage).
 				REQUIRE(g.requisition("patrol_4x4"));
@@ -121,8 +129,10 @@ TEST_CASE("tank bays: two tanks requisitioned one after the other both park in t
 							together, v.id, v.x, v.y, v.yaw, v.home, v.bay, v.in_bay, v.on_apron, v.inbound, v.unreachable, static_cast<int>(v.state));
 				}
 			}
-			if (variant != 2) {
-				CHECK(ok);
+			CHECK(ok);
+			for (const Vehicle &v : g.vehicles()) {
+				CHECK_FALSE(v.inbound); // a convoy that lost its bay on the way still arrives
+				CHECK((v.bay < 0 || (v.home >= 0 && v.home < static_cast<int>(g.structures.size()))));
 			}
 			int light_out = 0;
 			int in_hangar = 0;
@@ -130,7 +140,7 @@ TEST_CASE("tank bays: two tanks requisitioned one after the other both park in t
 				in_hangar += v.home == hangar && v.in_bay && v.kind == VehicleKind::Mbt ? 1 : 0;
 				light_out += v.kind == VehicleKind::Patrol4x4 && v.bay < 0 && !v.in_bay && v.on_apron ? 1 : 0;
 			}
-			CHECK(light_out == (variant == 2 ? 1 : 0)); // the 4x4 gave its hangar bay up and parked outside
+			CHECK(light_out == (variant >= 2 ? 1 : 0)); // the 4x4 gave its hangar bay up and parked outside
 			CHECK(in_hangar == 2);
 		}
 	}
