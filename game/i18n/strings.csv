@@ -136,7 +136,7 @@ SEL_NOTE_WALL,Crowd barriers with barbed wire. The dead go for the weakest secti
 SEL_NOTE_GATE,Motor opens and closes it when powered. G works it by hand.,Met stroom gaat hij met een motor open en dicht. Met G bedien je hem met de hand.
 SEL_NOTE_MG_NEST,"Fires over your walls within its 120° arc. On a wall it is part of the line. R turns it for free. With power, the searchlight doubles its hit rate at night.",Vuurt over je muren binnen een boog van 120°. Op een muur hoort hij bij de linie. Met R draai je hem gratis. Met stroom verdubbelt het zoeklicht ’s nachts de trefkans.
 SEL_NOTE_GENERATOR,20 kW. Burns 4 L of fuel an hour while there is demand. Loud.,20 kW. Verbruikt 4 L brandstof per uur zolang er vraag is. Luid.
-SEL_NOTE_POLE,Carries power 12 m.,Draagt stroom 12 m ver.
+SEL_NOTE_POLE,Carries power to the next pole. Upgrade for longer spans and fewer poles.,Draagt stroom naar de volgende paal. Upgrade voor langere overspanning en minder palen.
 SEL_NOTE_COMMAND_POST,Lose this and the base falls.,"Valt deze, dan valt de basis."
 ALERT_DAWN_TITLE,Dawn. Day {n},Zonsopgang. Dag {n}
 ALERT_DAWN_BODY,The dead fall back. Repair the walls and expand.,De doden trekken zich terug. Herstel de muren en breid uit.
@@ -1200,3 +1200,11 @@ TOAST_LEVEL_UP,Upgraded. {n} materials used.,Geüpgraded. {n} materiaal gebruikt
 TOAST_LEVEL_UP_ALL,{n} buildings upgraded. {cost} materials used.,{n} gebouwen geüpgraded. {cost} materiaal gebruikt.
 ERR_NO_LEVELS,This building has no upgrades.,Dit gebouw heeft geen upgrades.
 ERR_MAX_LEVEL,Already at the highest level.,Al op het hoogste niveau.
+LEVEL_POLE_1,Power pylon,Stroommast
+LEVEL_POLE_2,HV pylon,Hoogspanningsmast HV
+RESEARCH_POWER_PYLONS,Power pylons,Stroommasten
+RESEARCH_POWER_PYLONS_DESC,Upgrade a pole in place to a power pylon: 24 m spans instead of 12 m.,Upgrade een paal ter plekke naar een stroommast: overspanning 24 m in plaats van 12 m.
+RESEARCH_HV_LINES,High-voltage lines,Hoogspanningslijnen
+RESEARCH_HV_LINES_DESC,"Upgrade a power pylon to an HV pylon: 48 m spans between pylons, feeds buildings within 24 m.","Upgrade een stroommast naar een hoogspanningsmast: 48 m tussen masten, voedt gebouwen binnen 24 m."
+SEL_LEVEL_STAT_SPAN,Span,Overspanning
+SEL_LEVEL_STAT_M_VALUE,{v} m,{v} m

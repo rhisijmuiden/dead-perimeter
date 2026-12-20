@@ -1,47 +1,53 @@
 // Building levels (power-grid pass): in-place upgrades of single buildings, one level at a time.
 // Windmill: 0 windmill (8 kW), 1 large windmill (24 kW), 2 wind turbine (56 kW), all x wind^1.5.
+// Pole: 0 pole (12 m), 1 power pylon (24 m), 2 HV pylon (48 m spans, feeds 24 m).
 #include "game.h"
 
 namespace dp {
 
-int building_max_level(Kind k) {
+namespace {
+
+// Per kind: research node per level (index 1..max) and materials / max HP per level.
+struct LevelSpec {
+	Research node[BUILDING_LEVEL_MAX + 1];
+	const int *cost;
+	const float *hp;
+};
+
+const LevelSpec *spec_of(Kind k) {
+	static const LevelSpec windmill = { { Research::Count, Research::LargeWindmills, Research::WindTurbines }, WINDMILL_LEVEL_COST,
+		WINDMILL_LEVEL_HP };
+	static const LevelSpec pole = { { Research::Count, Research::PowerPylons, Research::HvLines }, POLE_LEVEL_COST, POLE_LEVEL_HP };
 	switch (k) {
 		case Kind::Windmill:
-			return BUILDING_LEVEL_MAX;
+			return &windmill;
+		case Kind::Pole:
+			return &pole;
 		default:
-			return 0;
+			return nullptr;
 	}
 }
 
+} // namespace
+
+int building_max_level(Kind k) { return spec_of(k) ? BUILDING_LEVEL_MAX : 0; }
+
 int building_level_research(Kind k, int level) {
-	if (level < 1 || level > building_max_level(k)) {
+	const LevelSpec *sp = spec_of(k);
+	if (!sp || level < 1 || level > BUILDING_LEVEL_MAX) {
 		return -1;
 	}
-	switch (k) {
-		case Kind::Windmill:
-			return static_cast<int>(level == 1 ? Research::LargeWindmills : Research::WindTurbines);
-		default:
-			return -1;
-	}
+	return static_cast<int>(sp->node[level]);
 }
 
 int building_level_cost(Kind k, int level) {
-	if (level < 1 || level > building_max_level(k)) {
-		return 0;
-	}
-	switch (k) {
-		case Kind::Windmill:
-			return WINDMILL_LEVEL_COST[level];
-		default:
-			return 0;
-	}
+	const LevelSpec *sp = spec_of(k);
+	return sp && level >= 1 && level <= BUILDING_LEVEL_MAX ? sp->cost[level] : 0;
 }
 
 float building_level_hp(Kind k, int level) {
-	if (k == Kind::Windmill && level >= 0 && level <= BUILDING_LEVEL_MAX) {
-		return WINDMILL_LEVEL_HP[level];
-	}
-	return kind_info(k).hp;
+	const LevelSpec *sp = spec_of(k);
+	return sp && level >= 0 && level <= BUILDING_LEVEL_MAX ? sp->hp[level] : kind_info(k).hp;
 }
 
 PlaceCheck Game::can_upgrade_building(CellPos cell) const {
@@ -97,7 +103,9 @@ bool Game::upgrade_building(CellPos cell) {
 		return false;
 	}
 	materials -= c.cost;
-	raise_level(structures[static_cast<size_t>(struct_at[static_cast<size_t>(cell_index(cell))])]);
+	Structure &s = structures[static_cast<size_t>(struct_at[static_cast<size_t>(cell_index(cell))])];
+	raise_level(s);
+	power_dirty_ = power_dirty_ || s.kind == Kind::Pole; // longer spans: the grid changes
 	++structures_version; // the renderer rebuilds this building at its new size
 	flow_hp_dirty_ = true; // flow cost follows max HP
 	return true;
@@ -158,6 +166,7 @@ int Game::upgrade_all_buildings(Kind kind) {
 		raise_level(structures[i]);
 	}
 	if (!pick.empty()) {
+		power_dirty_ = power_dirty_ || kind == Kind::Pole;
 		++structures_version;
 		flow_hp_dirty_ = true;
 	}

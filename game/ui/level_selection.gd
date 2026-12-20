@@ -67,7 +67,7 @@ func refresh(kind: String, cell: Vector2i, info: Dictionary, state: Dictionary) 
 	_cell = cell
 	_kind = kind
 	var levels: Array = Catalog.LEVELS.get(kind, [])
-	var max_level := int(info.get("max_level", 0))
+	var max_level := mini(int(info.get("max_level", 0)), levels.size() - 1)
 	var shown := not levels.is_empty() and max_level > 0 and world != null and world.has_method("can_upgrade_building")
 	visible = shown
 	if not shown:
