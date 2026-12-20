@@ -902,7 +902,12 @@ bool Game::demolish(CellPos cell) {
 		return false;
 	}
 	// Walls refund half of their current tier's cost.
-	const int refund = (s->kind == Kind::Wall ? WALL_TIER_COST[std::max(1, std::min(WALL_TIERS, s->tier))] : kind_info(s->kind).cost) / 2;
+	// Building levels: the materials paid for levels count too.
+	int paid = s->kind == Kind::Wall ? WALL_TIER_COST[std::max(1, std::min(WALL_TIERS, s->tier))] : kind_info(s->kind).cost;
+	for (int l = 1; l <= std::min(s->level, BUILDING_LEVEL_MAX); ++l) {
+		paid += building_level_cost(s->kind, l);
+	}
+	const int refund = paid / 2;
 	const bool restore_wall = wall_mount(*s);
 	const int restore_tier = std::max(1, std::min(WALL_TIERS, s->tier));
 	const CellPos origin = s->cell(); // any footprint cell demolishes the whole structure
@@ -1055,6 +1060,9 @@ void Game::rebuild_power_nodes() {
 			n.source_active = true;
 		} else if (s.kind == Kind::Pole) {
 			n.role = PowerRole::Pole;
+			const int lvl = std::clamp(s.level, 0, BUILDING_LEVEL_MAX); // building levels: pylons
+			n.reach = POLE_LEVEL_REACH[lvl];
+			n.feed = POLE_LEVEL_FEED[lvl];
 		} else if (s.kind == Kind::MgNest || is_gate(s.kind) || s.kind == Kind::WaterPump || s.kind == Kind::Barracks || s.kind == Kind::Ciws ||
 				s.kind == Kind::MotionSensor || s.kind == Kind::DroneStation || s.kind == Kind::RadarTower || s.kind == Kind::Garage ||
 				s.kind == Kind::HeavyHangar || s.kind == Kind::RadioMast) {

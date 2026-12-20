@@ -612,7 +612,8 @@ Dictionary DPWorld::get_cell_info(const Vector2i &cell) const {
 	d["structure"] = s ? String(dp::kind_info(s->kind).name) : String();
 	d["hp"] = s ? static_cast<double>(s->hp) : 0.0;
 	d["max_hp"] = s ? static_cast<double>(s->max_hp) : 0.0;
-	d["powered"] = s ? s->powered || (s->kind == dp::Kind::Generator && s->running) : false;
+	// Poles carry power rather than draw it: "powered" = linked to a live grid.
+	d["powered"] = s ? s->powered || (s->kind == dp::Kind::Generator && s->running) || (s->kind == dp::Kind::Pole && s->connected) : false;
 	d["open"] = s && s->kind == dp::Kind::Gate && s->gate_open; // commanded state (auto-close flips it)
 	if (s && s->kind == dp::Kind::VehicleGate) {
 		// Step 3f playtest: vehicle gate (3 cells). open: how far open 0..1 (animated); gate_open: the
@@ -690,6 +691,9 @@ Dictionary DPWorld::get_cell_info(const Vector2i &cell) const {
 		d["level"] = s->level;
 		if (s->kind == dp::Kind::Windmill) {
 			d["peak_kw"] = static_cast<double>(dp::WINDMILL_LEVEL_KW[std::clamp(s->level, 0, dp::BUILDING_LEVEL_MAX)]);
+		} else if (s->kind == dp::Kind::Pole) {
+			d["reach_m"] = static_cast<double>(dp::POLE_LEVEL_REACH[std::clamp(s->level, 0, dp::BUILDING_LEVEL_MAX)]);
+			d["feed_m"] = static_cast<double>(dp::POLE_LEVEL_FEED[std::clamp(s->level, 0, dp::BUILDING_LEVEL_MAX)]);
 		}
 		// Step 3d: automatic MG towers and the CIWS (mode, heat, spin).
 		if (s->kind == dp::Kind::MgNest) {
@@ -946,7 +950,8 @@ Vector3 DPWorld::attach_point(int structure_index) const {
 	float lift = 1.5f;
 	switch (s.kind) {
 		case dp::Kind::Pole:
-			lift = 6.9f; // cross-arm insulators (bld::pole)
+			// Cross-arm insulators: bld::pole 6.9 m, power pylon 9.9 m, HV pylon strings 11.85 m.
+			lift = s.level <= 0 ? 6.9f : (s.level == 1 ? 9.9f : 11.85f);
 			break;
 		case dp::Kind::Generator:
 			lift = 1.7f;
