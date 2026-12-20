@@ -286,6 +286,46 @@ TEST_CASE("orders: man_wall needs a walkway (ERR_NO_WALKWAY), guard, return, bad
 	CHECK_FALSE(g.order_squad(id, std::string(5000, 'x'), { 0, 0 }, { 0, 0 }));
 }
 
+TEST_CASE("quick order: wall_run_at finds the straight walkway run under a click, capped and centred") {
+	Game g;
+	const CellPos cp = setup(g);
+	g.complete_research_now("wall_t4");
+	const CellPos a{ cp.x - 10, cp.y - 8 }, b{ cp.x + 10, cp.y - 8 };
+	REQUIRE(g.build_wall_line(a, b, 4) == 21);
+	CellPos f, t;
+	// On the wall: the run along x, capped at 12 and centred on the click.
+	REQUIRE(g.wall_run_at({ cp.x, cp.y - 8 }, 12, f, t));
+	CHECK(f.y == cp.y - 8);
+	CHECK(t.y == cp.y - 8);
+	CHECK(t.x - f.x + 1 == 12);
+	CHECK(f.x <= cp.x);
+	CHECK(t.x >= cp.x);
+	CHECK(std::abs((cp.x - f.x) - (t.x - cp.x)) <= 1);
+	// Near the end the run is cut by the wall's end, not shifted off it.
+	REQUIRE(g.wall_run_at(b, 12, f, t));
+	CHECK(t == b);
+	CHECK(f.x == b.x - 11);
+	// A click right beside the wall snaps onto it.
+	REQUIRE(g.wall_run_at({ cp.x, cp.y - 7 }, 30, f, t));
+	CHECK(f == a);
+	CHECK(t == b);
+	// The run is a valid man_wall order.
+	const int id = g.debug_spawn_squad(SquadKind::Rifle, (cp.x + 0.5f) * CELL, (cp.y + 5.5f) * CELL);
+	CHECK(g.check_order(id, "man_wall", f, t).valid);
+	// Open ground and low walls (no walkway) give nothing.
+	CHECK_FALSE(g.wall_run_at({ cp.x, cp.y + 12 }, 12, f, t));
+	const CellPos c0{ cp.x - 5, cp.y + 14 }, c1{ cp.x + 5, cp.y + 14 };
+	REQUIRE(g.build_wall_line(c0, c1, 1) == 11);
+	CHECK_FALSE(g.wall_run_at({ cp.x, cp.y + 14 }, 12, f, t));
+	CHECK_FALSE(g.wall_run_at({ -3, 5 }, 12, f, t));
+	// Vertical walls work the same.
+	const CellPos v0{ cp.x + 14, cp.y - 4 }, v1{ cp.x + 14, cp.y + 4 };
+	REQUIRE(g.build_wall_line(v0, v1, 4) == 9);
+	REQUIRE(g.wall_run_at({ cp.x + 14, cp.y }, 12, f, t));
+	CHECK(f == v0);
+	CHECK(t == v1);
+}
+
 TEST_CASE("patrol: soldiers climb onto the walkway, spread over the section and stay on walkway cells") {
 	Game g;
 	const CellPos cp = setup(g);

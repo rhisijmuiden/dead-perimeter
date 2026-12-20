@@ -561,6 +561,8 @@ func _defence(w: Node3D) -> void:
 	_check(w.build_wall_line(row, row + Vector2i(7, 0), 4) == 8, "tier 4 wall built")
 	pv = w.preview_squad_order(id, "man_wall", row, row + Vector2i(7, 0))
 	_check(pv["valid"] and pv["walkway"].size() == 8, "walkway on tier 4 %s" % pv)
+	var run: Array = w.wall_run_at(row + Vector2i(3, 1), 12)
+	_check(run.size() == 2 and run[0] == row and run[1] == row + Vector2i(7, 0), "quick order wall run %s" % [run])
 	_check(w.order_squad(id, "man_wall", row, row + Vector2i(7, 0)), "order man_wall")
 	var on_wall := 0
 	for i in 60:

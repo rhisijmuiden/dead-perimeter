@@ -85,6 +85,7 @@ void DPWorld::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("requisition", "id"), &DPWorld::requisition);
 	ClassDB::bind_method(D_METHOD("get_squads"), &DPWorld::get_squads);
 	ClassDB::bind_method(D_METHOD("order_squad", "squad_id", "order", "from", "to"), &DPWorld::order_squad, DEFVAL(Vector2i()), DEFVAL(Vector2i()));
+	ClassDB::bind_method(D_METHOD("wall_run_at", "cell", "max_len"), &DPWorld::wall_run_at);
 	ClassDB::bind_method(D_METHOD("preview_squad_order", "squad_id", "order", "from", "to"), &DPWorld::preview_squad_order, DEFVAL(Vector2i()),
 			DEFVAL(Vector2i()));
 	ClassDB::bind_method(D_METHOD("can_upgrade_turret", "cell"), &DPWorld::can_upgrade_turret);
@@ -1961,6 +1962,17 @@ Dictionary DPWorld::preview_squad_order(int squad_id, const String &order, const
 	d["cells"] = packed(c.cells);
 	d["walkway"] = packed(c.walkway);
 	return d;
+}
+
+// Quick order: [from, to] of the straight walkway run at `cell` (max_len cells), [] when none.
+Array DPWorld::wall_run_at(const Vector2i &cell, int max_len) const {
+	Array a;
+	dp::CellPos f, t;
+	if (started_ && game_.wall_run_at(to_cell(cell), std::max(1, std::min(64, max_len)), f, t)) {
+		a.push_back(Vector2i(f.x, f.y));
+		a.push_back(Vector2i(t.x, t.y));
+	}
+	return a;
 }
 
 Dictionary DPWorld::can_upgrade_turret(const Vector2i &cell) const {
