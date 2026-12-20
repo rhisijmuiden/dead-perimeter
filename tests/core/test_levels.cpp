@@ -191,3 +191,37 @@ TEST_CASE("levels: pole -> power pylon -> HV pylon spans further and rebuilds th
 	}
 	CHECK(found);
 }
+
+TEST_CASE("levels: radar tower range, sweep and power by level") {
+	Game g;
+	g.new_game(42);
+	g.materials = 2000;
+	g.complete_research_now("radar");
+	g.complete_research_now("radar_range");
+	CellPos c = g.command_post_cell();
+	bool placed = false;
+	for (int r = 6; r < 30 && !placed; ++r) {
+		for (int d = -r; d <= r && !placed; ++d) {
+			const CellPos p{ c.x + d, c.y - r };
+			if (g.can_place("radar_tower", p, 0).valid) {
+				placed = g.place("radar_tower", p, 0);
+				c = p;
+			}
+		}
+	}
+	REQUIRE(placed);
+	const Structure *s = g.structure_at(c);
+	REQUIRE(s);
+	CHECK(g.radar_range(*s) == doctest::Approx(RADAR_RANGE * RADAR_RANGE_MULT));
+	CHECK(g.can_upgrade_building(c).required == "heavy_radar");
+	g.complete_research_now("heavy_radar");
+	REQUIRE(g.upgrade_building(c));
+	CHECK(g.radar_range(*s) == doctest::Approx(RADAR_RANGE * RADAR_RANGE_MULT * RADAR_LEVEL_RANGE[1]));
+	g.complete_research_now("phased_array");
+	REQUIRE(g.upgrade_building(c));
+	CHECK(s->level == 2);
+	CHECK(g.radar_range(*s) == doctest::Approx(RADAR_RANGE * RADAR_RANGE_MULT * 2.2f));
+	CHECK(s->max_hp == doctest::Approx(RADAR_LEVEL_HP[2]));
+	// Its sweep time drives the dish: one full turn in RADAR_LEVEL_SWEEP_S[2] when powered.
+	CHECK(RADAR_LEVEL_SWEEP_S[2] < RADAR_LEVEL_SWEEP_S[0]);
+}

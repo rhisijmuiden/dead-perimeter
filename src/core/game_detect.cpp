@@ -1022,15 +1022,18 @@ void Game::update_radar(float dt) {
 	if (!any) {
 		return;
 	}
-	const float range = radar_range(), r2 = range * range;
-	const float turn = 2.0f * PI / RADAR_SWEEP_S * dt;
 	for (Structure &s : structures) {
 		if (s.kind != Kind::RadarTower || !s.powered) {
 			continue;
 		}
+		// Building levels: each tower has its own range and sweep time.
+		const int lvl = std::clamp(s.level, 0, BUILDING_LEVEL_MAX);
+		const float range = radar_range(s), r2 = range * range;
+		const float sweep_s = RADAR_LEVEL_SWEEP_S[lvl];
+		const float turn = 2.0f * PI / sweep_s * dt;
 		const float from = s.dish;
 		s.dish = wrap_angle(s.dish - turn);
-		s.sweep = std::fmod(s.sweep + dt, RADAR_SWEEP_S);
+		s.sweep = std::fmod(s.sweep + dt, sweep_s);
 		const Vec2 c = s.center();
 		// Passed this substep: the bearing lies in (dish, from], measured clockwise from `from`.
 		auto passed = [&](float dx, float dy) {
