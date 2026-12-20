@@ -31,6 +31,15 @@ constexpr float ZOMBIE_ATTACK_DPS = 1.5f; // per zombie, vs walls/gates/structur
 constexpr float GENERATOR_KW = 20.0f;
 constexpr float GENERATOR_L_PER_HOUR = 4.0f;
 constexpr float SEARCHLIGHT_KW = 2.0f;
+// Power-grid pass: stand-alone searchlight (wall cell or light tower). At night, powered and not in
+// hold, it lights a pool SEARCHLIGHT_REACH ahead that sweeps +-SEARCHLIGHT_SWEEP rad round its facing.
+// The pool is seen (fog of war), soldiers hit walkers in it x SEARCHLIGHT_SOLDIER_MULT, and it draws
+// the dead to it (light attracts: aim it at a killing ground). Horde alert: on only while at least
+// HORDE_ALERT_COUNT walkers are within SEARCHLIGHT_ALERT_R of the lamp.
+constexpr float SEARCHLIGHT_REACH = 26.0f, SEARCHLIGHT_POOL_R = 11.0f;
+constexpr float SEARCHLIGHT_SWEEP = 0.5f, SEARCHLIGHT_SWEEP_S = 16.0f; // divides 1440 min: no jump at midnight
+constexpr float SEARCHLIGHT_SOLDIER_MULT = 1.5f;
+constexpr float SEARCHLIGHT_ALERT_R = 50.0f;
 constexpr float GATE_MOTOR_KW = 1.0f;
 constexpr float GATE_AUTO_RADIUS = 30.0f;
 constexpr float WALL_COST_PER_HP = 0.2f; // flow-field cost of a wall cell per HP
@@ -1074,7 +1083,7 @@ struct Structure {
 // A sensor or turret mounted on a wall cell (MG tower, CIWS, step 3e motion sensor): it keeps
 // blocking the cell, counts as wall (tier, line of sight) and losing it breaches the wall.
 inline bool is_wall_mount(const Structure &s) {
-	return s.on_wall && (s.kind == Kind::MgNest || s.kind == Kind::Ciws || s.kind == Kind::MotionSensor);
+	return s.on_wall && (s.kind == Kind::MgNest || s.kind == Kind::Ciws || s.kind == Kind::MotionSensor || s.kind == Kind::Searchlight);
 }
 
 struct GameEvent {
@@ -1773,6 +1782,16 @@ private:
 	void reset_detect();
 	void update_detect(float dt);
 	void update_sensors(float dt, bool scan);
+	// Power-grid pass: searchlights (game_lights.cpp): lit state, sweep, pools of light.
+	void update_searchlights(float dt);
+	std::vector<Vec2> light_pools_; // centres of the lit searchlight pools this step
+public:
+	// Centre of a searchlight's pool of light (where its beam meets the ground) in metres.
+	Vec2 searchlight_pool(const Structure &s) const;
+	// A point inside a lit searchlight pool (night only).
+	bool in_searchlight(float x, float y) const;
+	const std::vector<Vec2> &light_pools() const { return light_pools_; }
+private:
 	void update_drones(float dt);
 	void update_radar(float dt);
 	void update_aerostat(float dt);

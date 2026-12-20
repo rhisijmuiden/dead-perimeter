@@ -1222,3 +1222,19 @@ RESEARCH_LARGE_TENTS_DESC,Upgrade a tent in place to a large tent: 8 beds instea
 RESEARCH_PREFAB_HUTS,Prefab huts,Woonunits
 RESEARCH_PREFAB_HUTS_DESC,"Upgrade a large tent to a prefab hut: 12 beds on the same spot, much sturdier.","Upgrade een grote tent naar een woonunit: 12 bedden op dezelfde plek, veel steviger."
 SEL_LEVEL_STAT_BEDS_VALUE,{v},{v}
+STRUCT_SEARCHLIGHT,Searchlight,Zoeklicht
+HINT_SEARCHLIGHT,"On open ground (own light tower) or on a wall. Lights a pool 26 m ahead at night and sweeps round its facing; R turns it. Needs 2 kW at night. The dead come to the light.","Op open grond (eigen lichtmast) of op een muur. Verlicht 's nachts een vlek 26 m voor zich en zwaait rond zijn richting; R draait hem. Heeft 's nachts 2 kW nodig. De doden komen op het licht af."
+SEL_NOTE_SEARCHLIGHT,"Lit at night only. Walkers in the pool are seen and soldiers hit them 50 % more often, but the light draws the dead. Dark without power.","Brandt alleen 's nachts. Lopers in de lichtvlek zijn zichtbaar en soldaten raken ze 50 % vaker, maar het licht trekt de doden aan. Donker zonder stroom."
+SEL_LIGHT_ON,Lit,Brandt
+SEL_LIGHT_OFF,Dark,Donker
+SEL_LIGHT_OFF_DAY,Off by day,Overdag uit
+MODE_AUTO_LIGHT,Always on,Altijd aan
+MODE_HORDE_ALERT_LIGHT,Horde alert,Horde-alarm
+MODE_LAST_LINE_LIGHT,Last line,Laatste linie
+MODE_HOLD_LIGHT,Dark,Donker
+MODE_AUTO_LIGHT_DESC,On all night. Lights up the ground and draws the dead.,De hele nacht aan. Verlicht de grond en trekt de doden aan.
+MODE_HORDE_ALERT_LIGHT_DESC,Switches on only when 15 or more walkers are within 50 m. Dark and drawing no power on calm nights.,Gaat alleen aan bij 15 of meer lopers binnen 50 m. Donker en zonder stroomverbruik in rustige nachten.
+MODE_LAST_LINE_LIGHT_DESC,Switches on only when a wall cell within 50 m is below 50 % HP.,Gaat alleen aan als een muurvak binnen 50 m onder 50 % HP zit.
+MODE_HOLD_LIGHT_DESC,"Stays dark and uses no power. Draws nothing, shows nothing.","Blijft donker en gebruikt geen stroom. Trekt niets aan, laat niets zien."
+SEL_LIGHT_MODE,Light mode,Lichtstand
+TOAST_LIGHT_MODE,Searchlight: {mode},Zoeklicht: {mode}

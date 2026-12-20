@@ -81,6 +81,7 @@ float dist(float ax, float ay, float bx, float by) {
 // ---------------------------------------------------------------- setup
 
 void Game::reset_detect() {
+	light_pools_.clear(); // no pools from the previous map
 	detect_rng_ = Rng(seed * 0x9E6C63D0676A9A99ull + 505u);
 	// fog_ is a setting (New-game screen): it survives new_game.
 	vis_w_ = static_cast<int>(std::ceil(static_cast<float>(terrain.w) * CELL / VIS_CELL));
@@ -148,6 +149,7 @@ void Game::update_detect(float dt) {
 	update_roaming(dt);
 	update_drones(dt);
 	update_radar(dt);
+	update_searchlights(dt); // power-grid pass: before the visibility rebuild (pools are seen)
 	update_aerostat(dt);
 	vis_timer_ -= dt;
 	const bool scan = vis_timer_ <= 0.0f;
@@ -246,6 +248,10 @@ void Game::rebuild_visibility() {
 		if (b.t < MINE_LIGHT_S) {
 			stamp(b.x, b.y, MINE_LIGHT_R);
 		}
+	}
+	// Power-grid pass: searchlight pools (the lamp itself stamps like any structure, above).
+	for (const Vec2 &p : light_pools_) {
+		stamp(p.x, p.y, SEARCHLIGHT_POOL_R);
 	}
 	// Step 3f: vehicles (inbound convoys too; not parked in a bay: the building stamps its own disc).
 	for (const Vehicle &v : vehicles_) {

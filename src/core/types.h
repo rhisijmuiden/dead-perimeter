@@ -51,6 +51,8 @@ enum class Kind : uint8_t {
 	SupplyDepot,
 	// Balance pass 2: radio mast (survivor arrivals), max RADIO_MAX.
 	RadioMast,
+	// Power-grid pass: stand-alone searchlight, on a wall cell or on its own light tower.
+	Searchlight,
 	Count
 };
 

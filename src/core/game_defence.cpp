@@ -419,7 +419,8 @@ bool Game::walkway_cell(int cell) const {
 	const Structure &s = structures[static_cast<size_t>(si)];
 	const int t = std::max(0, std::min(WALL_TIERS, s.tier));
 	// Step 3e: a motion sensor clamped on a walkway wall leaves the walkway usable.
-	return ((s.kind == Kind::Wall || (s.kind == Kind::MotionSensor && s.on_wall)) && WALL_TIER_WALKWAY[t]) || (s.kind == Kind::MgNest && s.on_wall);
+	return ((s.kind == Kind::Wall || ((s.kind == Kind::MotionSensor || s.kind == Kind::Searchlight) && s.on_wall)) && WALL_TIER_WALKWAY[t]) ||
+			(s.kind == Kind::MgNest && s.on_wall);
 }
 
 bool Game::solid_cell(int cell) const {
@@ -452,7 +453,8 @@ const uint8_t *Game::los_grid() const {
 					if (c < 0 || static_cast<size_t>(c) >= n || struct_at[static_cast<size_t>(c)] != static_cast<int32_t>(si)) {
 						continue;
 					}
-					los_grid_[static_cast<size_t>(c)] = solid_cell(c) ? 1 : ((s.kind == Kind::Wall || (s.kind == Kind::MotionSensor && s.on_wall)) && s.tier == 5 ? 2 : 0);
+					los_grid_[static_cast<size_t>(c)] =
+							solid_cell(c) ? 1 : ((s.kind == Kind::Wall || ((s.kind == Kind::MotionSensor || s.kind == Kind::Searchlight) && s.on_wall)) && s.tier == 5 ? 2 : 0);
 				}
 			}
 		}
@@ -1079,6 +1081,9 @@ void Game::update_soldier(Squad &q, Soldier &so, size_t k, float dt, bool night)
 	if (see_through) {
 		chance *= SEE_THROUGH_HIT_MULT;
 	}
+	if (!light_pools_.empty() && in_searchlight(horde.x[t], horde.y[t])) {
+		chance *= SEARCHLIGHT_SOLDIER_MULT; // power-grid pass: a walker caught in a searchlight
+	}
 	chance = clampf(chance, 0.0f, 1.0f);
 	const bool hit = defence_rng_.chance(chance);
 	if (hit) {
@@ -1329,7 +1334,7 @@ bool Game::set_turret_mode(CellPos cell, const std::string &mode) {
 		return false;
 	}
 	const Structure *cs = structure_at(cell);
-	if (!cs || !(cs->kind == Kind::Ciws || (cs->kind == Kind::MgNest && cs->automatic))) {
+	if (!cs || !(cs->kind == Kind::Ciws || cs->kind == Kind::Searchlight || (cs->kind == Kind::MgNest && cs->automatic))) {
 		return false;
 	}
 	TurretMode m;
