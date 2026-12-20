@@ -47,6 +47,15 @@ const ResearchInfo NODES[RESEARCH_COUNT] = {
 	// Building levels (power-grid pass): windmill upgrades in place.
 	{ "large_windmills", "economy", 25, 3.0f, -1, "" },
 	{ "wind_turbines", "economy", 50, 5.0f, R(Research::LargeWindmills), "", R(Research::BatteryBanks) },
+	// Pole upgrades: longer spans, fewer poles.
+	{ "power_pylons", "economy", 20, 2.0f, -1, "" },
+	{ "hv_lines", "economy", 40, 4.0f, R(Research::PowerPylons), "" },
+	// Radar tower upgrades: range and sweep.
+	{ "heavy_radar", "intel", 45, 4.0f, R(Research::RadarRange), "" },
+	{ "phased_array", "intel", 70, 5.0f, R(Research::HeavyRadar), "" },
+	// Tent upgrades: more beds on the same spot.
+	{ "large_tents", "economy", 15, 2.0f, -1, "" },
+	{ "prefab_huts", "economy", 35, 3.0f, R(Research::LargeTents), "" },
 	// Artillery: short-range mortar pit, then the long-range howitzer.
 	{ "mortar_pit", "defence", 30, 3.0f, R(Research::MgDrill), "mortar_pit" },
 	{ "howitzer", "defence", 70, 5.0f, R(Research::MortarPit), "howitzer" },

@@ -86,8 +86,20 @@ struct CarrierGrid {
 } // namespace
 
 std::vector<PowerLink> compute_power(std::vector<PowerNode> &nodes, float reach) {
-	const float r2 = reach * reach;
 	const size_t n = nodes.size();
+	// Per-carrier reach (building levels: pylons span further). The bucket grid uses the longest.
+	float max_reach = reach;
+	for (const PowerNode &p : nodes) {
+		if (p.role != PowerRole::Consumer) {
+			max_reach = std::max(max_reach, std::max(p.reach, p.feed));
+		}
+	}
+	auto reach_of = [&](size_t i) { return nodes[i].reach > 0.0f ? nodes[i].reach : reach; };
+	auto feed_of = [&](size_t i) { return nodes[i].feed > 0.0f ? nodes[i].feed : reach_of(i); };
+	auto link_r2 = [&](size_t a, size_t b) {
+		const float r = std::max(reach_of(a), reach_of(b));
+		return r * r;
+	};
 	std::deque<int> q;
 	for (size_t i = 0; i < n; ++i) {
 		nodes[i].connected = false;
@@ -105,7 +117,7 @@ std::vector<PowerLink> compute_power(std::vector<PowerNode> &nodes, float reach)
 	// Grid buckets instead of an all-pairs scan: O(n) for evenly spread poles. Candidates are visited
 	// in ascending index order, so BFS parents, link order and tie-breaks match the old O(n^2) code.
 	CarrierGrid grid;
-	grid.build(nodes, reach);
+	grid.build(nodes, max_reach);
 	std::vector<int> cand;
 
 	// BFS over carriers (generators + poles).
@@ -118,7 +130,7 @@ std::vector<PowerLink> compute_power(std::vector<PowerNode> &nodes, float reach)
 			if (nodes[v].connected) {
 				continue;
 			}
-			if (d2(u, v) <= r2) {
+			if (nodes[v].role != PowerRole::Consumer && d2(u, v) <= link_r2(u, v)) {
 				nodes[v].connected = true;
 				nodes[v].parent = static_cast<int>(u);
 				q.push_back(vi);
@@ -140,7 +152,7 @@ std::vector<PowerLink> compute_power(std::vector<PowerNode> &nodes, float reach)
 			grid.near(nodes[u].x, nodes[u].y, cand);
 			for (int vi : cand) {
 				const size_t v = static_cast<size_t>(vi);
-				if (nodes[v].connected && nodes[v].grid < 0 && d2(u, v) <= r2) {
+				if (nodes[v].connected && nodes[v].grid < 0 && d2(u, v) <= link_r2(u, v)) {
 					nodes[v].grid = grids;
 					q.push_back(vi);
 				}
@@ -162,7 +174,7 @@ std::vector<PowerLink> compute_power(std::vector<PowerNode> &nodes, float reach)
 			}
 			// Every carrier pair within reach is a link, sources included (generator, windmill,
 			// battery): the drawn network is the real grid.
-			if (d2(a, b) <= r2) {
+			if (d2(a, b) <= link_r2(a, b)) {
 				links.push_back({ static_cast<int>(a), bi, nodes[a].connected && nodes[b].connected });
 			}
 		}
@@ -173,12 +185,13 @@ std::vector<PowerLink> compute_power(std::vector<PowerNode> &nodes, float reach)
 			continue;
 		}
 		int best = -1;
-		float best_d = r2 + 1.0f;
+		float best_d = 0.0f;
 		bool best_conn = false;
 		grid.near(nodes[c].x, nodes[c].y, cand);
 		for (int pi : cand) {
 			const float dd = d2(c, static_cast<size_t>(pi));
-			if (dd > r2) {
+			const float f = feed_of(static_cast<size_t>(pi));
+			if (dd > f * f) {
 				continue;
 			}
 			const bool conn = nodes[static_cast<size_t>(pi)].connected;

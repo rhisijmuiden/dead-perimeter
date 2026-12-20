@@ -634,8 +634,47 @@ void water_tower(MeshBuilder &mb) {
 	ground_ao(mb, 0.0f, 0.8f, 0.62f);
 }
 
-void tent(MeshBuilder &mb, float W, float H) {
-	const float hw = W * 0.5f - 0.25f, hd = H * 0.5f - 0.15f, ht = 1.9f, wall = 0.5f;
+void prefab_hut(MeshBuilder &mb, float W, float H) {
+	// Building level 2 tent: prefab accommodation hut on blocks. Insulated panel walls with
+	// vertical seams, a shallow pitched tin roof with overhang, door + steps at +Z, small windows,
+	// AC box and a vent stack.
+	const float hw = W * 0.5f - 0.2f, hd = H * 0.5f - 0.2f, wh = 2.5f, base = 0.3f;
+	for (float sx : { -1.0f, 1.0f }) {
+		for (float sz : { -1.0f, 1.0f }) {
+			abox(mb, Vector3(sx * (hw - 0.3f) - 0.15f, -0.2f, sz * (hd - 0.3f) - 0.15f), Vector3(sx * (hw - 0.3f) + 0.15f, base, sz * (hd - 0.3f) + 0.15f), C_CONC);
+		}
+	}
+	const Color panel = hx(0x8A8C7A), panel_dk = hx(0x6C6E5E);
+	abox(mb, Vector3(-hw, base, -hd), Vector3(hw, base + wh, hd), panel);
+	for (int i = 1; i < 6; ++i) { // panel seams
+		const float x = -hw + 2.0f * hw * i / 6.0f;
+		face(mb, Vector3(x - 0.02f, base, hd + 0.005f), Vector3(0.04f, 0, 0), Vector3(0, wh, 0), Vector3(0, 0, 1), panel_dk);
+		face(mb, Vector3(x + 0.02f, base, -hd - 0.005f), Vector3(-0.04f, 0, 0), Vector3(0, wh, 0), Vector3(0, 0, -1), panel_dk);
+	}
+	// Roof: two shallow slopes over an overhang.
+	const float rh = base + wh, ridge = rh + 0.45f, oh = 0.25f;
+	for (float sx : { -1.0f, 1.0f }) {
+		mb.quad(Vector3(sx * (hw + oh), rh - 0.05f, -hd - oh), Vector3(0, ridge, -hd - oh), Vector3(0, ridge, hd + oh), Vector3(sx * (hw + oh), rh - 0.05f, hd + oh),
+				Vector3(0, 0.0f, 0), hx(0x5E6466), Vector2());
+	}
+	for (float sz : { -1.0f, 1.0f }) {
+		mb.tri(Vector3(-hw, rh, sz * hd), Vector3(hw, rh, sz * hd), Vector3(0, ridge - 0.05f, sz * hd), Vector3(0, rh, 0), panel_dk, Vector2());
+	}
+	// Door, steps, windows.
+	face(mb, Vector3(-0.42f, base, hd + 0.01f), Vector3(0.84f, 0, 0), Vector3(0, 2.0f, 0), Vector3(0, 0, 1), hx(0x3E4A3A));
+	abox(mb, Vector3(-0.6f, 0.0f, hd), Vector3(0.6f, 0.18f, hd + 0.55f), C_TIMBER);
+	abox(mb, Vector3(-0.6f, 0.0f, hd + 0.55f), Vector3(0.6f, 0.09f, hd + 0.85f), C_TIMBER);
+	for (float sx : { -1.0f, 1.0f }) {
+		face(mb, Vector3(sx * (hw + 0.005f), base + 1.2f, -0.5f), Vector3(0, 0, 1.0f), Vector3(0, 0.6f, 0), Vector3(sx, 0, 0), hx(0x23292B));
+		face(mb, Vector3(sx * 1.1f - 0.35f, base + 1.2f, hd + 0.01f), Vector3(0.7f, 0, 0), Vector3(0, 0.6f, 0), Vector3(0, 0, 1), hx(0x23292B));
+	}
+	abox(mb, Vector3(hw - 0.05f, base + 1.6f, -hd + 0.4f), Vector3(hw + 0.4f, base + 2.2f, -hd + 1.2f), hx(0xB8B4A6)); // AC box
+	cyl(mb, Vector3(-hw + 0.6f, ridge - 0.25f, -hd + 0.8f), Vector3(-hw + 0.6f, ridge + 0.5f, -hd + 0.8f), 0.08f, 0.08f, 6, C_STEEL); // vent
+	sandbag(mb, Vector3(hw + 0.12f, 0.0f, hd - 0.3f), 1.57f, 0.24f, 0.13f, 0.15f, 5u);
+}
+
+void tent(MeshBuilder &mb, float W, float H, float ht) {
+	const float hw = W * 0.5f - 0.25f, hd = H * 0.5f - 0.15f, wall = 0.5f + (ht - 1.9f) * 0.6f;
 	const Color can = hx(0x4A563C), can_dk = hx(0x3A4430);
 	// Low side walls, a ridge roof in two slopes, end walls, ridge pole, door flap rolled up.
 	for (float sx : { -1.0f, 1.0f }) {
@@ -713,6 +752,64 @@ void pole(MeshBuilder &mb) {
 	face(mb, Vector3(-0.08f, 1.6f, 0.11f), Vector3(0.16f, 0, 0), Vector3(0, 0.08f, 0), Vector3(0, 0, 1), C_SODIUM); // number tag
 }
 
+
+void pylon(MeshBuilder &mb, int level) {
+	// Building levels. Level 1 power pylon: 10 m concrete pole, wide cross-arm, stay wire.
+	// Level 2 HV pylon: 16 m galvanised lattice tower with two cross-arms and hanging insulator
+	// strings. Both keep the street lamp at 6.5 m (same arm as bld::pole) and a fuse box.
+	if (level <= 1) {
+		cyl(mb, Vector3(0, -0.3f, 0), Vector3(0, 10.2f, 0), 0.17f, 0.1f, 8, C_CONC);
+		abox(mb, Vector3(-1.1f, 9.55f, -0.06f), Vector3(1.1f, 9.7f, 0.06f), C_STEEL);
+		for (float x : { -0.95f, -0.35f, 0.35f, 0.95f }) {
+			cyl(mb, Vector3(x, 9.7f, 0), Vector3(x, 9.9f, 0), 0.045f, 0.03f, 6, hx(0x6E7A6C));
+		}
+		beam(mb, Vector3(0, 8.7f, 0), Vector3(-0.9f, 9.55f, 0), 0.03f, C_STEEL);
+		beam(mb, Vector3(0, 8.7f, 0), Vector3(0.9f, 9.55f, 0), 0.03f, C_STEEL);
+		beam(mb, Vector3(0, 9.0f, 0), Vector3(0, 0.0f, 2.6f), 0.008f, C_CABLE); // stay wire
+		abox(mb, Vector3(-0.1f, -0.1f, 2.5f), Vector3(0.1f, 0.1f, 2.7f), C_CONC);
+	} else {
+		const float top = 16.0f, base = 0.85f, topw = 0.3f;
+		auto L = [&](float sx, float sz, float y) {
+			const float w = base + (topw - base) * std::min(1.0f, y / (top - 2.0f));
+			return Vector3(sx * w, y, sz * w);
+		};
+		for (int i = 0; i < 4; ++i) {
+			const float sx = (i & 1) ? 1.0f : -1.0f, sz = (i & 2) ? 1.0f : -1.0f;
+			beam(mb, L(sx, sz, 0.0f), L(sx, sz, top), 0.05f, C_GALV);
+			abox(mb, L(sx, sz, 0.0f) + Vector3(-0.2f, -0.3f, -0.2f), L(sx, sz, 0.0f) + Vector3(0.2f, 0.12f, 0.2f), C_CONC);
+		}
+		const int bays = 7;
+		for (int k = 0; k < bays; ++k) {
+			const float y0 = top * k / bays, y1 = top * (k + 1) / bays;
+			for (int f = 0; f < 4; ++f) {
+				const float a = (f == 0 || f == 3) ? -1.0f : 1.0f;
+				const bool along_x = f < 2;
+				auto P = [&](float t, float y) { return along_x ? L(t, a, y) : L(a, t, y); };
+				beam(mb, P(-1.0f, y0), P(1.0f, y1), 0.022f, C_GALV);
+				beam(mb, P(1.0f, y0), P(-1.0f, y1), 0.022f, C_GALV);
+				beam(mb, P(-1.0f, y1), P(1.0f, y1), 0.025f, C_GALV);
+			}
+		}
+		// Two cross-arms (lower one wider) with insulator strings, an earth-wire peak.
+		for (const float y : { 12.6f, 14.6f }) {
+			const float span = y < 13.0f ? 2.4f : 1.8f;
+			beam(mb, Vector3(-span, y, 0), Vector3(span, y, 0), 0.05f, C_GALV);
+			beam(mb, Vector3(-span, y, 0), Vector3(-0.3f, y + 0.8f, 0), 0.025f, C_GALV);
+			beam(mb, Vector3(span, y, 0), Vector3(0.3f, y + 0.8f, 0), 0.025f, C_GALV);
+			for (float x : { -span + 0.15f, span - 0.15f }) {
+				cyl(mb, Vector3(x, y, 0), Vector3(x, y - 0.75f, 0), 0.06f, 0.06f, 6, hx(0x6E7A6C));
+			}
+		}
+		beam(mb, L(-1, 0, top), Vector3(0, top + 1.2f, 0), 0.03f, C_GALV);
+		beam(mb, L(1, 0, top), Vector3(0, top + 1.2f, 0), 0.03f, C_GALV);
+		// Danger plate and anti-climb band.
+		face(mb, Vector3(-0.15f, 2.2f, base * 0.86f + 0.02f), Vector3(0.3f, 0, 0), Vector3(0, 0.3f, 0), Vector3(0, 0, 1), C_SODIUM);
+		abox(mb, Vector3(-0.8f, 3.0f, -0.8f), Vector3(0.8f, 3.08f, 0.8f), C_DARK, true);
+	}
+	beam(mb, Vector3(0, 6.55f, 0.0f), Vector3(0, 6.55f, -0.45f), 0.02f, C_DARK); // lamp arm
+	abox(mb, Vector3(-0.08f, 6.45f, -0.5f), Vector3(0.08f, 6.55f, -0.2f), C_DARK); // lamp head
+	abox(mb, Vector3(-0.15f, 2.6f, 0.12f), Vector3(0.15f, 3.0f, 0.26f), C_OLIVE); // fuse box
+}
 
 // Balance pass 1: supply depot. Fenced gravel yard where High Command's convoys drop building
 // loads: a concrete pad, chain-link fence on posts with an open gateway, pallets of cement bags,

@@ -627,7 +627,8 @@ Dictionary DPWorld::get_cell_info(const Vector2i &cell) const {
 	d["structure"] = s ? String(dp::kind_info(s->kind).name) : String();
 	d["hp"] = s ? static_cast<double>(s->hp) : 0.0;
 	d["max_hp"] = s ? static_cast<double>(s->max_hp) : 0.0;
-	d["powered"] = s ? s->powered || (s->kind == dp::Kind::Generator && s->running) : false;
+	// Poles carry power rather than draw it: "powered" = linked to a live grid.
+	d["powered"] = s ? s->powered || (s->kind == dp::Kind::Generator && s->running) || (s->kind == dp::Kind::Pole && s->connected) : false;
 	d["open"] = s && s->kind == dp::Kind::Gate && s->gate_open; // commanded state (auto-close flips it)
 	if (s && s->kind == dp::Kind::VehicleGate) {
 		// Step 3f playtest: vehicle gate (3 cells). open: how far open 0..1 (animated); gate_open: the
@@ -682,7 +683,7 @@ Dictionary DPWorld::get_cell_info(const Vector2i &cell) const {
 			d["progress"] = static_cast<double>(game_.hq_progress());
 			d["housing"] = game_.housing_post();
 		} else if (s->kind == dp::Kind::Tent) {
-			d["housing"] = dp::TENT_HOUSING;
+			d["housing"] = dp::tent_beds(s->level);
 		} else if (s->kind == dp::Kind::Barracks) {
 			d["housing"] = dp::BARRACKS_HOUSING;
 		}
@@ -705,6 +706,9 @@ Dictionary DPWorld::get_cell_info(const Vector2i &cell) const {
 		d["level"] = s->level;
 		if (s->kind == dp::Kind::Windmill) {
 			d["peak_kw"] = static_cast<double>(dp::WINDMILL_LEVEL_KW[std::clamp(s->level, 0, dp::BUILDING_LEVEL_MAX)]);
+		} else if (s->kind == dp::Kind::Pole) {
+			d["reach_m"] = static_cast<double>(dp::POLE_LEVEL_REACH[std::clamp(s->level, 0, dp::BUILDING_LEVEL_MAX)]);
+			d["feed_m"] = static_cast<double>(dp::POLE_LEVEL_FEED[std::clamp(s->level, 0, dp::BUILDING_LEVEL_MAX)]);
 		}
 		// Step 3d: automatic MG towers and the CIWS (mode, heat, spin).
 		if (s->kind == dp::Kind::MgNest) {
@@ -763,19 +767,30 @@ Dictionary DPWorld::get_cell_info(const Vector2i &cell) const {
 			d["sensor_count"] = s->sensor_count;
 			d["range_m"] = static_cast<double>(dp::SENSOR_RANGE);
 			d["alerted"] = s->sensor_alert_t < 3.0f;
+		} else if (s->kind == dp::Kind::Searchlight) {
+			// Power-grid pass: lit now, mode, where its pool of light is (world metres, core space).
+			d["lit"] = s->running;
+			d["rotation"] = s->rotation;
+			d["mode"] = String(dp::turret_mode_name(s->mode));
+			const dp::Vec2 p = game_.searchlight_pool(*s);
+			d["pool"] = Vector2(p.x, p.y);
+			d["pool_r"] = static_cast<double>(dp::SEARCHLIGHT_POOL_R);
+			d["reach_m"] = static_cast<double>(dp::SEARCHLIGHT_REACH);
 		} else if (s->kind == dp::Kind::RadioMast) {
 			d["on_air"] = s->powered; // balance pass 2
 		} else if (s->kind == dp::Kind::SupplyDepot) {
 			d["materials_per_min"] = static_cast<double>(dp::DEPOT_PER_MIN); // balance pass 1
 			d["ammo_per_min"] = static_cast<double>(dp::AMMO_DEPOT_PER_MIN); // balance pass 4
 		} else if (s->kind == dp::Kind::RadarTower) {
-			d["radar_range_m"] = static_cast<double>(game_.radar_range());
+			const float rr = game_.radar_range(*s); // building levels: per tower
+			d["radar_range_m"] = static_cast<double>(rr);
+			d["sweep_s"] = static_cast<double>(dp::RADAR_LEVEL_SWEEP_S[std::clamp(s->level, 0, dp::BUILDING_LEVEL_MAX)]);
 			d["dish_angle"] = static_cast<double>(s->dish);
 			int in_range = 0;
 			const dp::Vec2 rc = s->center();
 			for (const dp::Contact &ct : game_.contacts()) {
 				const float dx = ct.x - rc.x, dy = ct.y - rc.y;
-				in_range += ct.source == dp::ContactSource::Radar && dx * dx + dy * dy <= game_.radar_range() * game_.radar_range() ? 1 : 0;
+				in_range += ct.source == dp::ContactSource::Radar && dx * dx + dy * dy <= rr * rr ? 1 : 0;
 			}
 			d["contacts_in_range"] = in_range;
 		} else if (s->kind == dp::Kind::DroneStation) {
@@ -970,7 +985,8 @@ Vector3 DPWorld::attach_point(int structure_index) const {
 	float lift = 1.5f;
 	switch (s.kind) {
 		case dp::Kind::Pole:
-			lift = 6.9f; // cross-arm insulators (bld::pole)
+			// Cross-arm insulators: bld::pole 6.9 m, power pylon 9.9 m, HV pylon strings 11.85 m.
+			lift = s.level <= 0 ? 6.9f : (s.level == 1 ? 9.9f : 11.85f);
 			break;
 		case dp::Kind::Generator:
 			lift = 1.7f;
@@ -1359,6 +1375,7 @@ Dictionary DPWorld::get_state() const {
 	Dictionary housing;
 	housing["post"] = hp.post;
 	housing["tents"] = hp.tents;
+	housing["tent_count"] = hp.tent_count;
 	housing["barracks"] = hp.barracks;
 	d["housing"] = housing;
 	// Step 3d defence

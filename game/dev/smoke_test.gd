@@ -368,11 +368,11 @@ func _research(w: Node3D) -> void:
 	_check(st["rp"] == 20.0 and st["cp"] == 20.0 and st["best_wall_tier"] == 1, "3b start state %s" % st)
 	_check(st["job_priority"] == PackedStringArray(["defence", "water", "food", "research", "repair"]), "default priority %s" % st["job_priority"])
 	var tree: Array = w.get_research_tree()
-	# 34 nodes: step 3f + heli_payload + large_windmills, wind_turbines (building levels), + mortar_pit and
-	# howitzer (artillery, appended to the defence branch).
-	_check(tree.size() == 34 and tree[0]["id"] == "wall_t2" and tree[1]["requires"] == PackedStringArray(["wall_t2"]), "research tree %s" % [tree.slice(0, 2)])
-	_check(tree[32]["id"] == "mortar_pit" and tree[32]["branch"] == "defence" and tree[32]["requires"] == PackedStringArray(["mg_drill"])
-			and tree[33]["id"] == "howitzer" and tree[33]["requires"] == PackedStringArray(["mortar_pit"]), "artillery nodes %s" % [tree.slice(32)])
+	# 40 nodes: step 3f + heli_payload + 8 building-level nodes (large_windmills .. prefab_huts), + mortar_pit
+	# and howitzer (artillery, appended to the defence branch).
+	_check(tree.size() == 40 and tree[0]["id"] == "wall_t2" and tree[1]["requires"] == PackedStringArray(["wall_t2"]), "research tree %s" % [tree.slice(0, 2)])
+	_check(tree[38]["id"] == "mortar_pit" and tree[38]["branch"] == "defence" and tree[38]["requires"] == PackedStringArray(["mg_drill"])
+			and tree[39]["id"] == "howitzer" and tree[39]["requires"] == PackedStringArray(["mortar_pit"]), "artillery nodes %s" % [tree.slice(38)])
 	_check(w.get_wall_tiers().size() == 7, "wall tiers")
 	var t2: Dictionary = w.preview_wall_line(cp + Vector2i(-6, 8), cp + Vector2i(6, 8), 2)
 	_check(not t2["valid"] and t2["reason"] == "ERR_NOT_RESEARCHED", "tier 2 locked %s" % t2)
@@ -635,8 +635,8 @@ func _detection(w: Node3D) -> void:
 	for id in ["aerostat", "drones", "minefields", "radar_range"]:
 		w.debug_complete_research(id)
 	var tree: Array = w.get_research_tree()
-	# 6 step 3e nodes + heli_payload (air support).
-	_check(tree.filter(func(n): return n["branch"] == "intel").size() == 7, "intel branch has 7 nodes")
+	# 6 step 3e nodes + heli_payload (air support) + heavy_radar, phased_array, large_tents, prefab_huts (building levels).
+	_check(tree.filter(func(n): return n["branch"] == "intel").size() == 9, "intel branch has 9 nodes")
 	# Sensor, drone station, radar tower, a generator and poles.
 	var gen := _find_free(w, "generator", 0, cp, 4)
 	_check(gen.x >= 0 and w.place("generator", gen, 0), "generator placed")

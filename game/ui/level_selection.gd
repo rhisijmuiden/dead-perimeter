@@ -67,7 +67,7 @@ func refresh(kind: String, cell: Vector2i, info: Dictionary, state: Dictionary) 
 	_cell = cell
 	_kind = kind
 	var levels: Array = Catalog.LEVELS.get(kind, [])
-	var max_level := int(info.get("max_level", 0))
+	var max_level := mini(int(info.get("max_level", 0)), levels.size() - 1)
 	var shown := not levels.is_empty() and max_level > 0 and world != null and world.has_method("can_upgrade_building")
 	visible = shown
 	if not shown:
@@ -78,7 +78,8 @@ func refresh(kind: String, cell: Vector2i, info: Dictionary, state: Dictionary) 
 	v.text = tr("SEL_LEVEL_VALUE").format({"n": level + 1, "max": max_level + 1})
 	# What this building gives now, and what the next level would give.
 	var stat: Array = Catalog.LEVEL_STAT.get(kind, [])
-	_rows.stat_row.visible = not stat.is_empty()
+	# The beds row above already shows a top-level tent's beds.
+	_rows.stat_row.visible = not stat.is_empty() and not (top and kind == "tent")
 	if not stat.is_empty():
 		_rows.stat_cap.text = tr(stat[0])
 		var now := tr(stat[1]).format({"v": Settings.fmt_int(roundi(float(levels[level][3])))})

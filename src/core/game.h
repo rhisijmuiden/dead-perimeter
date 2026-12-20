@@ -31,6 +31,15 @@ constexpr float ZOMBIE_ATTACK_DPS = 1.5f; // per zombie, vs walls/gates/structur
 constexpr float GENERATOR_KW = 20.0f;
 constexpr float GENERATOR_L_PER_HOUR = 4.0f;
 constexpr float SEARCHLIGHT_KW = 2.0f;
+// Power-grid pass: stand-alone searchlight (wall cell or light tower). At night, powered and not in
+// hold, it lights a pool SEARCHLIGHT_REACH ahead that sweeps +-SEARCHLIGHT_SWEEP rad round its facing.
+// The pool is seen (fog of war), soldiers hit walkers in it x SEARCHLIGHT_SOLDIER_MULT, and it draws
+// the dead to it (light attracts: aim it at a killing ground). Horde alert: on only while at least
+// HORDE_ALERT_COUNT walkers are within SEARCHLIGHT_ALERT_R of the lamp.
+constexpr float SEARCHLIGHT_REACH = 26.0f, SEARCHLIGHT_POOL_R = 11.0f;
+constexpr float SEARCHLIGHT_SWEEP = 0.5f, SEARCHLIGHT_SWEEP_S = 16.0f; // divides 1440 min: no jump at midnight
+constexpr float SEARCHLIGHT_SOLDIER_MULT = 1.5f;
+constexpr float SEARCHLIGHT_ALERT_R = 50.0f;
 constexpr float GATE_MOTOR_KW = 1.0f;
 constexpr float GATE_AUTO_RADIUS = 30.0f;
 constexpr float WALL_COST_PER_HP = 0.2f; // flow-field cost of a wall cell per HP
@@ -128,6 +137,25 @@ constexpr float WINDMILL_LEVEL_KW[BUILDING_LEVEL_MAX + 1] = { WINDMILL_KW, 24.0f
 constexpr float WINDMILL_LEVEL_NOISE[BUILDING_LEVEL_MAX + 1] = { NOISE_WINDMILL, 3.0f, 4.0f };
 constexpr float WINDMILL_LEVEL_HP[BUILDING_LEVEL_MAX + 1] = { 120.0f, 200.0f, 320.0f };
 constexpr int WINDMILL_LEVEL_COST[BUILDING_LEVEL_MAX + 1] = { 0, 90, 180 }; // materials for reaching the level
+// Pole: 0 pole (12 m), 1 power pylon (24 m), 2 HV pylon (48 m between carriers, feeds consumers
+// within 24 m). Two carriers link within the longer of their reaches, so one pylon picks up the
+// small poles round it. Fewer poles for the same grid.
+constexpr float POLE_LEVEL_REACH[BUILDING_LEVEL_MAX + 1] = { 12.0f, 24.0f, 48.0f };
+constexpr float POLE_LEVEL_FEED[BUILDING_LEVEL_MAX + 1] = { 12.0f, 24.0f, 24.0f };
+constexpr float POLE_LEVEL_HP[BUILDING_LEVEL_MAX + 1] = { 40.0f, 90.0f, 200.0f };
+constexpr int POLE_LEVEL_COST[BUILDING_LEVEL_MAX + 1] = { 0, 20, 50 };
+// Radar tower: 0 radar, 1 heavy radar, 2 phased-array radar. Range x1 / x1.5 / x2.2 (on top of
+// radar_range research: 150/225 m -> up to 495 m), faster sweep (re-reports sooner), more power.
+constexpr float RADAR_LEVEL_RANGE[BUILDING_LEVEL_MAX + 1] = { 1.0f, 1.5f, 2.2f };
+constexpr float RADAR_LEVEL_SWEEP_S[BUILDING_LEVEL_MAX + 1] = { 4.0f, 3.0f, 2.0f };
+constexpr float RADAR_LEVEL_KW[BUILDING_LEVEL_MAX + 1] = { 4.0f, 8.0f, 12.0f };
+constexpr float RADAR_LEVEL_HP[BUILDING_LEVEL_MAX + 1] = { 200.0f, 320.0f, 450.0f };
+constexpr int RADAR_LEVEL_COST[BUILDING_LEVEL_MAX + 1] = { 0, 150, 300 };
+// Tent: 0 tent (4 beds), 1 large tent (8), 2 prefab hut (12) on the same 2x2 footprint.
+constexpr int TENT_LEVEL_BEDS[BUILDING_LEVEL_MAX + 1] = { 4, 8, 12 };
+constexpr float TENT_LEVEL_HP[BUILDING_LEVEL_MAX + 1] = { 80.0f, 140.0f, 300.0f };
+constexpr int TENT_LEVEL_COST[BUILDING_LEVEL_MAX + 1] = { 0, 40, 90 };
+inline int tent_beds(int level) { return TENT_LEVEL_BEDS[level < 0 ? 0 : (level > BUILDING_LEVEL_MAX ? BUILDING_LEVEL_MAX : level)]; }
 
 // ---------------------------------------------------------------- step 3b research + wall tiers
 // Numbers from docs/ARCHITECTURE.md "Step 3b contract: research tree + wall tiers" (first pass).
@@ -554,6 +582,12 @@ enum class Research : uint8_t {
 	HeliPayload, // air support: decoy drop + bomb run (intel, after drones)
 	LargeWindmills, // building levels: windmill level 1
 	WindTurbines, // windmill level 2
+	PowerPylons, // pole level 1
+	HvLines, // pole level 2
+	HeavyRadar, // radar tower level 1
+	PhasedArray, // radar tower level 2
+	LargeTents, // tent level 1
+	PrefabHuts, // tent level 2
 	MortarPit, // artillery: mortar pit (defence, after mg_drill)
 	Howitzer, // artillery: howitzer emplacement (defence, after mortar_pit)
 	Count
@@ -1106,7 +1140,7 @@ struct Structure {
 // A sensor or turret mounted on a wall cell (MG tower, CIWS, step 3e motion sensor): it keeps
 // blocking the cell, counts as wall (tier, line of sight) and losing it breaches the wall.
 inline bool is_wall_mount(const Structure &s) {
-	return s.on_wall && (s.kind == Kind::MgNest || s.kind == Kind::Ciws || s.kind == Kind::MotionSensor);
+	return s.on_wall && (s.kind == Kind::MgNest || s.kind == Kind::Ciws || s.kind == Kind::MotionSensor || s.kind == Kind::Searchlight);
 }
 
 struct GameEvent {
@@ -1341,6 +1375,10 @@ public:
 	bool set_drone_auto_radar(CellPos station, bool on);
 	int drones_flying() const;
 	float radar_range() const { return RADAR_RANGE * (research_done(Research::RadarRange) ? RADAR_RANGE_MULT : 1.0f); }
+	// Building levels: range of one radar tower at its level (radar_range() x level multiplier).
+	float radar_range(const Structure &s) const {
+		return radar_range() * RADAR_LEVEL_RANGE[s.level < 0 ? 0 : (s.level > BUILDING_LEVEL_MAX ? BUILDING_LEVEL_MAX : s.level)];
+	}
 	int radar_towers() const;
 	// Balance pass 1: steady materials income (see SUPPLY_LINE_PER_MIN).
 	int command_rating() const { return command_rating_; }
@@ -1607,6 +1645,7 @@ public:
 	int housing() const; // post/bunker + 4 per tent + 8 per barracks
 	struct HousingParts {
 		int post = 0, tents = 0, barracks = 0; // beds per part (get_state.housing)
+		int tent_count = 0; // tents of any level (building levels: beds per tent differ)
 	};
 	HousingParts housing_parts() const; // one pass over the structures; sum = housing()
 	int idle() const;
@@ -1814,6 +1853,16 @@ private:
 	void reset_detect();
 	void update_detect(float dt);
 	void update_sensors(float dt, bool scan);
+	// Power-grid pass: searchlights (game_lights.cpp): lit state, sweep, pools of light.
+	void update_searchlights(float dt);
+	std::vector<Vec2> light_pools_; // centres of the lit searchlight pools this step
+public:
+	// Centre of a searchlight's pool of light (where its beam meets the ground) in metres.
+	Vec2 searchlight_pool(const Structure &s) const;
+	// A point inside a lit searchlight pool (night only).
+	bool in_searchlight(float x, float y) const;
+	const std::vector<Vec2> &light_pools() const { return light_pools_; }
+private:
 	void update_drones(float dt);
 	void update_radar(float dt);
 	void update_aerostat(float dt);

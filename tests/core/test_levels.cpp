@@ -161,3 +161,106 @@ TEST_CASE("levels: upgrade all raises every windmill one level, lowest first, wh
 	CHECK(g.upgrade_all_buildings(Kind::Wall) == 0);
 	CHECK(g.upgrade_all_buildings(Kind::None) == 0);
 }
+
+TEST_CASE("levels: pole -> power pylon -> HV pylon spans further and rebuilds the grid") {
+	Game g;
+	g.new_game(42);
+	g.materials = 1000;
+	const CellPos p = free_cell(g, 8);
+	REQUIRE(g.place("pole", p, 0));
+	const Structure *s = g.structure_at(p);
+	REQUIRE(s);
+	CHECK(g.can_upgrade_building(p).required == "power_pylons");
+	g.complete_research_now("power_pylons");
+	REQUIRE(g.upgrade_building(p));
+	CHECK(s->level == 1);
+	CHECK(s->max_hp == doctest::Approx(POLE_LEVEL_HP[1]));
+	CHECK(g.can_upgrade_building(p).required == "hv_lines");
+	g.complete_research_now("hv_lines");
+	REQUIRE(g.upgrade_building(p));
+	CHECK(s->level == 2);
+	// The next step rebuilds the power nodes with the pylon's reach.
+	g.step(1.0f / 30.0f);
+	bool found = false;
+	for (size_t k = 0; k < g.power_nodes.size(); ++k) {
+		if (g.structures[static_cast<size_t>(g.power_node_struct[k])].x == p.x && g.structures[static_cast<size_t>(g.power_node_struct[k])].y == p.y) {
+			found = true;
+			CHECK(g.power_nodes[k].reach == doctest::Approx(POLE_LEVEL_REACH[2]));
+			CHECK(g.power_nodes[k].feed == doctest::Approx(POLE_LEVEL_FEED[2]));
+		}
+	}
+	CHECK(found);
+}
+
+TEST_CASE("levels: radar tower range, sweep and power by level") {
+	Game g;
+	g.new_game(42);
+	g.materials = 2000;
+	g.complete_research_now("radar");
+	g.complete_research_now("radar_range");
+	CellPos c = g.command_post_cell();
+	bool placed = false;
+	for (int r = 6; r < 30 && !placed; ++r) {
+		for (int d = -r; d <= r && !placed; ++d) {
+			const CellPos p{ c.x + d, c.y - r };
+			if (g.can_place("radar_tower", p, 0).valid) {
+				placed = g.place("radar_tower", p, 0);
+				c = p;
+			}
+		}
+	}
+	REQUIRE(placed);
+	const Structure *s = g.structure_at(c);
+	REQUIRE(s);
+	CHECK(g.radar_range(*s) == doctest::Approx(RADAR_RANGE * RADAR_RANGE_MULT));
+	CHECK(g.can_upgrade_building(c).required == "heavy_radar");
+	g.complete_research_now("heavy_radar");
+	REQUIRE(g.upgrade_building(c));
+	CHECK(g.radar_range(*s) == doctest::Approx(RADAR_RANGE * RADAR_RANGE_MULT * RADAR_LEVEL_RANGE[1]));
+	g.complete_research_now("phased_array");
+	REQUIRE(g.upgrade_building(c));
+	CHECK(s->level == 2);
+	CHECK(g.radar_range(*s) == doctest::Approx(RADAR_RANGE * RADAR_RANGE_MULT * 2.2f));
+	CHECK(s->max_hp == doctest::Approx(RADAR_LEVEL_HP[2]));
+	// Its sweep time drives the dish: one full turn in RADAR_LEVEL_SWEEP_S[2] when powered.
+	CHECK(RADAR_LEVEL_SWEEP_S[2] < RADAR_LEVEL_SWEEP_S[0]);
+}
+
+TEST_CASE("levels: tent -> large tent -> prefab hut adds beds") {
+	Game g;
+	g.new_game(42);
+	g.materials = 1000;
+	CellPos c = g.command_post_cell();
+	bool placed = false;
+	for (int r = 5; r < 30 && !placed; ++r) {
+		for (int d = -r; d <= r && !placed; ++d) {
+			const CellPos p{ c.x + d, c.y + r };
+			if (g.can_place("tent", p, 0).valid) {
+				placed = g.place("tent", p, 0);
+				c = p;
+			}
+		}
+	}
+	REQUIRE(placed);
+	const int before = g.housing();
+	CHECK(g.housing_parts().tents == TENT_LEVEL_BEDS[0]);
+	CHECK(g.can_upgrade_building(c).required == "large_tents");
+	g.complete_research_now("large_tents");
+	REQUIRE(g.upgrade_building(c));
+	CHECK(g.housing() == before + TENT_LEVEL_BEDS[1] - TENT_LEVEL_BEDS[0]);
+	g.complete_research_now("prefab_huts");
+	REQUIRE(g.upgrade_building(c));
+	const Game::HousingParts h = g.housing_parts();
+	CHECK(h.tents == TENT_LEVEL_BEDS[2]);
+	CHECK(h.tent_count == 1);
+	CHECK(g.housing() == before + TENT_LEVEL_BEDS[2] - TENT_LEVEL_BEDS[0]);
+	// Survivors move in on the next step (jobs and beds are re-assigned).
+	g.step(1.0f / 30.0f);
+	int home_here = 0;
+	const int si = g.struct_at[static_cast<size_t>(g.cell_index(c))];
+	for (const Survivor &sv : g.survivors) {
+		home_here += sv.home == si ? 1 : 0;
+	}
+	CHECK(home_here <= TENT_LEVEL_BEDS[2]);
+	CHECK(home_here > 0);
+}
