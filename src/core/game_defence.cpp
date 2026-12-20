@@ -597,6 +597,62 @@ OrderCheck Game::check_order(int squad_id, const std::string &order, CellPos fro
 	return r;
 }
 
+bool Game::wall_run_at(CellPos at, int max_len, CellPos &from, CellPos &to) const {
+	if (!in_bounds(at) || max_len < 1) {
+		return false;
+	}
+	auto walk = [&](int x, int y) { return in_bounds(CellPos{ x, y }) && walkway_cell(cell_index(CellPos{ x, y })); };
+	// The clicked cell, else the nearest walkway cell around it (a click just beside the wall).
+	CellPos c = at;
+	if (!walk(c.x, c.y)) {
+		bool found = false;
+		for (int r = 1; r <= 1 && !found; ++r) {
+			for (int oy = -r; oy <= r && !found; ++oy) {
+				for (int ox = -r; ox <= r && !found; ++ox) {
+					if (walk(at.x + ox, at.y + oy)) {
+						c = CellPos{ at.x + ox, at.y + oy };
+						found = true;
+					}
+				}
+			}
+		}
+		if (!found) {
+			return false;
+		}
+	}
+	// Longest straight run through c over the four line directions (walls run in 8 directions).
+	static const int DIRS[4][2] = { { 1, 0 }, { 0, 1 }, { 1, 1 }, { 1, -1 } };
+	int best = -1, bfw = 0, bbw = 0, bd = 0;
+	for (int d = 0; d < 4; ++d) {
+		const int dx = DIRS[d][0], dy = DIRS[d][1];
+		int fw = 0, bw = 0;
+		while (fw < 256 && walk(c.x + (fw + 1) * dx, c.y + (fw + 1) * dy)) {
+			++fw;
+		}
+		while (bw < 256 && walk(c.x - (bw + 1) * dx, c.y - (bw + 1) * dy)) {
+			++bw;
+		}
+		if (fw + bw > best) {
+			best = fw + bw;
+			bfw = fw;
+			bbw = bw;
+			bd = d;
+		}
+	}
+	// Cap at max_len cells, centred on the click as far as the run allows.
+	while (bfw + bbw + 1 > max_len) {
+		if (bfw >= bbw) {
+			--bfw;
+		} else {
+			--bbw;
+		}
+	}
+	const int dx = DIRS[bd][0], dy = DIRS[bd][1];
+	from = CellPos{ c.x - bbw * dx, c.y - bbw * dy };
+	to = CellPos{ c.x + bfw * dx, c.y + bfw * dy };
+	return true;
+}
+
 // A walkway cell soldiers can climb onto from the base side (a base-side cell within reach of its
 // foot). The soldier field must be current.
 bool Game::walkway_reachable(int cell) const {

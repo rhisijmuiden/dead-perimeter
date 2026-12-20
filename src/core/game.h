@@ -1251,6 +1251,9 @@ public:
 	int free_beds() const; // housing - survivors - soldiers - soldiers ordered but not here yet
 	OrderCheck check_order(int squad_id, const std::string &order, CellPos from, CellPos to) const;
 	bool order_squad(int squad_id, const std::string &order, CellPos from, CellPos to);
+	// Quick order (right-click a wall): the straight walkway run through `at` (or through a walkway
+	// cell right next to it), at most `max_len` cells, centred on the click. False when none.
+	bool wall_run_at(CellPos at, int max_len, CellPos &from, CellPos &to) const;
 	bool upgrade_turret(CellPos cell); // MG tower -> automatic (research auto_turret, 60 materials)
 	PlaceCheck can_upgrade_turret(CellPos cell) const;
 	bool set_turret_mode(CellPos cell, const std::string &mode); // CIWS and automatic turrets

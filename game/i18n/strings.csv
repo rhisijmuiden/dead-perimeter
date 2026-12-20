@@ -590,7 +590,7 @@ CMD_ORDERS,Orders,Bevelen
 ORDER_MAN_WALL,Man wall,Muur bemannen
 ORDER_GUARD,Guard here,Hier bewaken
 ORDER_RETURN,Return,Terug
-CMD_HINT_PICK,Man wall: drag along a wall with a walkway. Guard here: click open ground. Return: back to the barracks.,Muur bemannen: sleep langs een muur met een looppad. Hier bewaken: klik op open grond. Terug: naar de barakken.
+CMD_HINT_PICK,"Right-click a wall with a walkway: the squad mans it. Right-click open ground: it guards there. The buttons above do the same with a drag or click; Return sends it back to the barracks.","Rechtsklik op een muur met looppad: de groep bemant hem. Rechtsklik op open grond: de groep bewaakt die plek. De knoppen hierboven doen hetzelfde met slepen of klikken; Terug stuurt de groep naar de barakken."
 CMD_HINT_MAN_WALL,"Drag along a wall. Orange cells have a walkway (tier 4, 6, 7 or an MG tower on the wall); red cells are skipped. Right-click cancels.","Sleep langs een muur. Oranje vakken hebben een looppad (tier 4, 6, 7 of een MG-toren op de muur); rode vakken worden overgeslagen. Rechtsklik annuleert."
 CMD_HINT_GUARD,Click open ground. The squad holds within 8 m of that spot. Right-click cancels.,Klik op open grond. De groep houdt stand binnen 8 m van die plek. Rechtsklik annuleert.
 TOOL_MAN_WALL,Man wall,Muur bemannen
@@ -599,6 +599,8 @@ HINT_MAN_WALL,Drag along a wall with a walkway to man it.,Sleep langs een muur m
 HINT_GUARD,Click open ground for the squad to hold.,Klik op open grond die de groep moet vasthouden.
 TIP_ORDER_MAN_WALL,{name}: man wall,{name}: muur bemannen
 TIP_ORDER_GUARD,{name}: guard here,{name}: hier bewaken
+TIP_QUICK_MAN_WALL,Right-click: {name} mans this wall,Rechtsklik: {name} bemant deze muur
+TIP_QUICK_GUARD,Right-click: {name} guards here,Rechtsklik: {name} bewaakt deze plek
 TIP_WALKWAY_CELLS,{n} walkway cells,{n} vakken met looppad
 TIP_WALKWAY_CELLS_ONE,1 walkway cell,1 vak met looppad
 TIP_WALKWAY_CELLS_SKIP,{n} walkway cells · {skip} skipped,{n} vakken met looppad · {skip} overgeslagen

@@ -158,6 +158,8 @@ func select_squad(id: int) -> void:
 		tool_changed.emit(tool)
 	if id == selected_squad:
 		return
+	if id < 0:
+		preview_changed.emit({"tool": "", "offmap": true})  # drop a quick-order tip
 	selected_squad = id
 	squad_selected.emit(id)
 
@@ -244,6 +246,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		# unmarked ground still drops the tool, see _on_cancel_released).
 		if (tool in Catalog.CLEAR_TOOLS or tool in Catalog.TRENCH_TOOLS) and _hover.x >= 0:
 			_cancel_from = _hover
+			get_viewport().set_input_as_handled()
+			return
+		# Right-click with a squad selected = quick order: a wall with a walkway is manned,
+		# open ground is guarded (the same orders as the panel buttons, no tool needed).
+		if tool == "" and selected_squad >= 0 and _hover.x >= 0:
+			quick_order_squad(_hover)
 			get_viewport().set_input_as_handled()
 			return
 		# Step 3f: right-click on the ground with a vehicle selected = Move there.
@@ -519,6 +527,46 @@ func _order_guard() -> void:
 		action_result.emit({"ok": false, "key": "ERR_NO_GROUND"})
 
 
+## Right-click quick order for the selected squad at `cell`: [from, to] of the wall stretch it
+## would man (QUICK_WALL_RUN cells around the click), or [] for "guard here".
+func quick_wall_run(cell: Vector2i) -> Array:
+	if cell.x < 0 or not world.has_method("wall_run_at"):
+		return []
+	var run: Array = world.call("wall_run_at", cell, Catalog.QUICK_WALL_RUN)
+	return run if run.size() == 2 else []
+
+
+## Right-click with a squad selected: man the wall under the cursor, or guard that spot.
+func quick_order_squad(cell: Vector2i) -> void:
+	var run := quick_wall_run(cell)
+	if run.size() == 2:
+		_order_man_wall(run[0], run[1])
+	else:
+		_order_guard()
+
+
+## Hover feedback for the quick order: the wall stretch (Sodium) or the guard ring, plus the
+## cursor tip that says what a right-click will do.
+func _draw_quick_order() -> void:
+	if _hover.x < 0:
+		preview_changed.emit({"tool": "", "offmap": true})
+		return
+	var sq := squad(selected_squad)
+	var run := quick_wall_run(_hover)
+	if run.size() == 2:
+		var p := man_wall_preview(run[0], run[1])
+		_cells_fill(p.ok, Color(T.ACCENT, 0.40), true, true)
+		_walkway_ticks(p.ok)
+		preview_changed.emit({"tool": "man_wall", "quick": true, "valid": p.reason == "", "cost": 0,
+				"count": p.ok.size(), "bad": 0, "reason": p.reason, "squad": sq})
+		return
+	var why := guard_reason(_hover)
+	var w: Vector3 = world.call("cell_to_world", _hover)
+	_ring(w, Catalog.GUARD_RADIUS * CELL_M, _tint(why == "", 0.6))
+	preview_changed.emit({"tool": "guard", "quick": true, "valid": why == "", "cost": 0, "count": 1,
+			"reason": why, "squad": sq})
+
+
 ## Squad id of the soldier under the screen point (nearest within SOLDIER_PICK_PX), or -1.
 ## Needs a `pos` per soldier in get_squads() (see the 3d contract gaps); without it soldiers
 ## cannot be clicked and the panel is the only way to pick a squad.
@@ -691,6 +739,11 @@ func _draw_preview() -> void:
 				and get_viewport().gui_get_hovered_control() == null else -1
 		if hs >= 0:
 			_draw_soldiers(squad(hs), Color(T.TEXT, 0.8))
+			if selected_squad >= 0:
+				preview_changed.emit({"tool": "", "offmap": true})
+			return
+		if selected_squad >= 0:
+			_draw_quick_order()
 			return
 		if _hover.x >= 0:
 			var info: Dictionary = world.call("get_cell_info", _hover)
