@@ -16,6 +16,7 @@ const T := preload("res://ui/tokens.gd")
 const Catalog := preload("res://scripts/build_catalog.gd")
 const VehicleSection := preload("res://ui/vehicle_section.gd")
 const HeliSelection := preload("res://ui/heli_selection.gd")
+const GunshipSelection := preload("res://ui/gunship_selection.gd")
 
 var world: Node
 var build: Node  # build_controller.gd
@@ -37,6 +38,8 @@ var _aero := {}            # step 3e aerostat row widgets
 var _air := {}             # air support section widgets
 var _arty := {}            # artillery section widgets (kind -> row widgets, plus "panel")
 var _wing := {}            # air wing section widgets (one row per helipad, plus "panel")
+var _gun := {}             # air wing: gunship section widgets
+var _tree_cache := {"t": -1, "done": {}}   # research node id -> true (done), read once a second
 var _state := {}
 ## Step 3f: Troops / Vehicles tabs (the vehicle cards and list do not fit under the squads).
 var tab := "troops"
@@ -45,7 +48,10 @@ var _troops: VBoxContainer
 var _vehicles: VBoxContainer    # vehicle_section.gd
 ## Air wing: third tab with the scout helicopter's air support and the helipads (the Troops tab had
 ## no room left for a fourth section once artillery came in).
-var _air_tab: VBoxContainer
+var _air_tab: Control
+## The Air wing tab's content (inside a scroll: four helipads, the gunship and air support are taller
+## than the panel on 1080p).
+var _air_box: VBoxContainer
 
 
 ## Experience chevrons (0..3 filled of 3), drawn so they stay crisp at any size.
@@ -129,9 +135,14 @@ func _ready() -> void:
 	_vehicles.open_research.connect(func(node: String) -> void: open_research.emit(node))
 	_vehicles.focus_point.connect(func(p: Vector3) -> void: focus_point.emit(p))
 	outer.add_child(_vehicles)
-	_air_tab = UIKit.vbox(12)
-	_air_tab.visible = false
-	_air_tab.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var air_scroll := ScrollContainer.new()
+	air_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	air_scroll.visible = false
+	air_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_air_tab = air_scroll
+	_air_box = UIKit.vbox(12)
+	_air_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	air_scroll.add_child(_air_box)
 	outer.add_child(_air_tab)
 
 	# Requisitions.
@@ -149,8 +160,9 @@ func _ready() -> void:
 	v.add_child(_build_flight())
 	v.add_child(_build_aerostat())
 	v.add_child(_build_arty())
-	_air_tab.add_child(_build_wing())
-	_air_tab.add_child(_build_air())
+	_air_box.add_child(_build_wing())
+	_air_box.add_child(_build_gunship())
+	_air_box.add_child(_build_air())
 
 	v.add_child(HSeparator.new())
 
@@ -431,6 +443,7 @@ func refresh(s: Dictionary) -> void:
 		return
 	if tab == "air":
 		_refresh_wing(s)
+		_refresh_gunship(s)
 		_refresh_air(s, cp)
 		return
 	_refresh_requisitions(s, cp, free)
@@ -457,6 +470,8 @@ func _refresh_tab_labels() -> void:
 			var na := 0
 			for h in _state.get("attack_helis", []):
 				na += 1 if h is Dictionary and str(h.get("state", "none")) != "none" else 0
+			var gs: Variant = _state.get("gunship", {})
+			na += 1 if gs is Dictionary and str((gs as Dictionary).get("state", "none")) != "none" else 0
 			bt.text = tr("CMD_TAB_AIR_N").format({"n": na})
 		else:
 			bt.text = tr("CMD_TAB_VEHICLES_N").format({"n": nv})
@@ -1473,3 +1488,277 @@ func _refresh_wing(s: Dictionary) -> void:
 	(_wing.title as Label).add_theme_color_override(&"font_color", T.TEXT_MUTED if locked else T.TEXT)
 	(_wing.sb as StyleBoxFlat).border_color = T.ACCENT if active else T.LINE
 	(_wing.sb as StyleBoxFlat).border_width_left = 2 if active else 1
+
+
+# --- Air wing: airstrip and Spectre gunship ---------------------------------------------------
+
+## Research node `id` done? (get_research_tree, cached for a second: the panel refreshes often.)
+func _node_done(id: String) -> bool:
+	var now := Time.get_ticks_msec()
+	if now - int(_tree_cache.t) > 1000 and world and world.has_method("get_research_tree"):
+		var done := {}
+		for n in world.call("get_research_tree"):
+			if str(n.get("state", "")) == "done":
+				done[str(n.get("id", ""))] = true
+		_tree_cache = {"t": now, "done": done}
+	return (_tree_cache.done as Dictionary).has(id)
+
+
+## The gunship section: title + state, the three guns as compact bars, and either
+## "Request Spectre gunship · 400 CP" or Orbit area (click tool) / Return. Locked or no strip: why,
+## with a link to the research or the Build bar.
+func _build_gunship() -> Control:
+	var p := PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(T.BG, 0.55)
+	sb.border_color = T.LINE
+	sb.border_width_left = 1
+	sb.set_content_margin_all(8)
+	sb.content_margin_left = 10
+	p.add_theme_stylebox_override(&"panel", sb)
+	p.mouse_filter = Control.MOUSE_FILTER_PASS
+	var v := UIKit.vbox(8)
+	var h := UIKit.hbox(8)
+	var art := UIKit.icon("gunship", 20, T.TEXT)
+	h.add_child(art)
+	var title := UIKit.label("CMD_GUNSHIP", "HudTitle")
+	h.add_child(title)
+	var show := UIKit.button("", "ButtonIcon", "info")
+	show.focus_mode = Control.FOCUS_NONE
+	show.tooltip_text = "CMD_GUNSHIP_SHOW_TIP"
+	show.custom_minimum_size = Vector2(28, 28)
+	show.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	h.add_child(show)
+	h.add_child(UIKit.spacer())
+	var status := UIKit.value_label("HudCaption")
+	status.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	h.add_child(status)
+	v.add_child(h)
+
+	# Three guns side by side: calibre, rounds left, a thin bar.
+	var guns := UIKit.hbox(10)
+	var gw := {}
+	for w in Catalog.GUNSHIP_GUNS:
+		var g: Dictionary = Catalog.GUNSHIP_GUNS[w]
+		var col := UIKit.vbox(3)
+		col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		col.mouse_filter = Control.MOUSE_FILTER_PASS
+		var r := UIKit.hbox(4)
+		r.add_child(UIKit.label(str(g.short), "HudCaption"))
+		r.add_child(UIKit.spacer())
+		var val := UIKit.value_label("HudValueSmall", T.TEXT)
+		r.add_child(val)
+		col.add_child(r)
+		var bar := ProgressBar.new()
+		bar.theme_type_variation = "BarAccent"
+		bar.show_percentage = false
+		bar.custom_minimum_size = Vector2(0, 5)
+		bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		col.add_child(bar)
+		guns.add_child(col)
+		gw[w] = {"col": col, "val": val, "bar": bar}
+	v.add_child(guns)
+
+	var timer := UIKit.hbox(8)
+	timer.add_child(UIKit.icon("clock", 13))
+	var tcap := UIKit.value_label("HudCaption")
+	timer.add_child(tcap)
+	timer.add_child(UIKit.spacer())
+	var tval := UIKit.value_label("HudValueSmall", T.TEXT)
+	timer.add_child(tval)
+	v.add_child(timer)
+
+	var request := UIKit.button("", "ButtonPrimary", "gunship")
+	request.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+	request.focus_mode = Control.FOCUS_NONE
+	request.custom_minimum_size = Vector2(0, 36)
+	v.add_child(request)
+	var ctl := UIKit.hbox(6)
+	var orbit := UIKit.button("", "ButtonPrimary", "gunship")
+	orbit.toggle_mode = true
+	orbit.size_flags_stretch_ratio = 1.8
+	var ret := UIKit.button("", "ButtonSeg", "return")
+	for b in [orbit, ret]:
+		(b as Button).auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+		(b as Button).focus_mode = Control.FOCUS_NONE
+		(b as Button).custom_minimum_size = Vector2(0, 36)
+		(b as Button).size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		ctl.add_child(b)
+	v.add_child(ctl)
+
+	var why_row := UIKit.hbox(6)
+	var why_icon := UIKit.icon("lock", 13, T.TEXT_MUTED)
+	why_row.add_child(why_icon)
+	var why := UIKit.value_label("HudLabel", T.TEXT_MUTED)
+	why.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	why.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	why_row.add_child(why)
+	var link := UIKit.button("", "ButtonSeg", "research")
+	link.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+	link.focus_mode = Control.FOCUS_NONE
+	link.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	link.pressed.connect(func() -> void:
+		if link.get_meta("action", "") == "build":
+			if build:
+				build.set_tool("airstrip")
+			closed.emit()
+		else:
+			open_research.emit(str(link.get_meta("node", Catalog.AIRSTRIP_RESEARCH))))
+	why_row.add_child(link)
+	v.add_child(why_row)
+	p.add_child(v)
+	p.visible = false
+	_gun = {"panel": p, "sb": sb, "art": art, "title": title, "show": show, "status": status, "guns": guns, "gw": gw,
+		"timer": timer, "tcap": tcap, "tval": tval, "request": request, "ctl": ctl, "orbit": orbit, "return": ret,
+		"why_row": why_row, "why_icon": why_icon, "why": why, "link": link, "strip": Vector2i(-1, -1)}
+	show.pressed.connect(func() -> void:
+		var st: Vector2i = _gun.strip
+		if world and st.x >= 0:
+			var info: Dictionary = world.call("get_cell_info", st)
+			focus_point.emit(build.footprint_centre(info) if build else world.call("cell_to_world", st)))
+	request.pressed.connect(func() -> void:
+		if build:
+			build.request_gunship(_gun.strip)
+		refresh(world.call("get_state")))
+	orbit.pressed.connect(func() -> void:
+		if build:
+			build.start_gunship_tool(_gun.strip)
+		refresh(world.call("get_state")))
+	ret.pressed.connect(func() -> void:
+		if build:
+			build.order_gunship(_gun.strip, "return")
+		refresh(world.call("get_state")))
+	return p
+
+
+func _refresh_gunship(s: Dictionary) -> void:
+	var p: Control = _gun.panel
+	p.visible = world.has_method("can_request_gunship")
+	if not p.visible:
+		return
+	var over := bool(s.get("game_over", false))
+	var strip_locked := not _node_done(Catalog.AIRSTRIP_RESEARCH)
+	var strips: Array = build.airstrips(s) if build and not strip_locked else []
+	var strip: Vector2i = strips[0] if not strips.is_empty() else Vector2i(-1, -1)
+	_gun.strip = strip
+	var gv: Variant = s.get("gunship", {})
+	var g: Dictionary = gv if gv is Dictionary else {}
+	if strip.x >= 0:
+		var ci: Variant = world.call("get_cell_info", strip).get("gunship", g)
+		g = ci if ci is Dictionary else g
+	var st := str(g.get("state", "none"))
+	var present := not g.is_empty() and st != "none"
+	var air := st in Catalog.HELI_AIR_STATES
+	var has_strip := strip.x >= 0
+	(_gun.show as Control).visible = has_strip
+
+	# Guns and timer.
+	(_gun.guns as Control).visible = present
+	var ammo := GunshipSelection.ammo_of(g)
+	for w in _gun.gw:
+		var a: Vector2i = ammo[w]
+		var gw: Dictionary = _gun.gw[w]
+		(gw.val as Label).text = Settings.fmt_int(a.x)
+		(gw.val as Label).add_theme_color_override(&"font_color", T.TEXT if a.x > 0 else T.TEXT_MUTED)
+		var bar: ProgressBar = gw.bar
+		bar.max_value = a.y
+		bar.value = a.x
+		bar.theme_type_variation = "BarDanger" if a.x < a.y * 0.2 else "BarAccent"
+		(gw.col as Control).tooltip_text = "%s\n%s" % [tr(str(Catalog.GUNSHIP_GUNS[w].name)), tr(str(Catalog.GUNSHIP_GUNS[w].rule))]
+	var timer: Control = _gun.timer
+	var tcap: Label = _gun.tcap
+	var tval: Label = _gun.tval
+	var pending := st == "parked" and float(g.get("rearm", 0.0)) > 0.0
+	if pending:
+		st = "rearming"  # rearm waiting for crew: show it like a rearm
+	timer.visible = present and st in ["on_station", "rearming", "inbound", "returning", "outbound"]
+	var crew := int(world.call("get_cell_info", strip).get("jobs_filled", 1)) if has_strip else 1
+	tval.add_theme_color_override(&"font_color", T.TEXT)
+	match st:
+		"on_station":
+			tcap.text = tr("SEL_HELI_STATION")
+			tval.text = tr("SEL_HELI_STATION_LEFT").format({"s": Settings.fmt_int(ceili(float(g.get("station_left", 0.0))))})
+		"rearming":
+			tcap.text = tr("SEL_HELI_REARM")
+			if crew == 0:
+				tval.text = tr("SEL_GUNSHIP_REARM_WAIT")
+				tval.add_theme_color_override(&"font_color", T.DANGER)
+			else:
+				tval.text = tr("SEL_HELI_REARM_LEFT").format({"s": Settings.fmt_int(ceili(float(g.get("rearm", 0.0))))})
+		"inbound", "returning":
+			tcap.text = tr("SEL_HELI_ETA")
+			var sc: Vector3 = build.footprint_centre(world.call("get_cell_info", strip)) if build and has_strip else Vector3.ZERO
+			tval.text = tr("SEL_GUNSHIP_LANDS_IN").format({"s": Settings.fmt_int(GunshipSelection.eta_home(g, sc))})
+		"outbound":
+			tcap.text = tr("SEL_HELI_ETA")
+			var d := Vector2(float(g.get("tx", 0.0)) - float(g.get("x", 0.0)), float(g.get("ty", 0.0)) - float(g.get("y", 0.0))).length()
+			tval.text = tr("SEL_GUNSHIP_ORBIT_IN").format({"s": Settings.fmt_int(maxi(1, ceili(maxf(0.0, d - Catalog.GUNSHIP_ORBIT_M) / Catalog.GUNSHIP_SPEED_MS)))})
+
+	# Buttons.
+	var request: Button = _gun.request
+	var ctl: Control = _gun.ctl
+	request.visible = has_strip and not present
+	ctl.visible = has_strip and present
+	var gun_locked := false
+	if request.visible:
+		var rq: Dictionary = world.call("can_request_gunship", strip)
+		gun_locked = str(rq.get("reason", "")) == "ERR_NOT_RESEARCHED"
+		request.text = tr("GUNSHIP_REQUEST").format({"cp": Settings.fmt_int(int(rq.get("cost", Catalog.GUNSHIP_CP)))})
+		request.disabled = not bool(rq.get("ok", false))
+		var eta := float(rq.get("eta", -1.0))
+		var tip := tr("GUNSHIP_REQUEST_TIP_ETA").format({"s": Settings.fmt_int(ceili(eta))}) if eta > 0.0 else tr("GUNSHIP_REQUEST_TIP")
+		request.tooltip_text = GunshipSelection.tip_with_reason(tip, str(rq.get("reason", "")) if request.disabled else "",
+				str(rq.get("requires", "")))
+	if ctl.visible:
+		var orbit: Button = _gun.orbit
+		orbit.text = tr("GUNSHIP_ORDER_ORBIT")
+		var po: Dictionary = world.call("can_gunship_order", strip, "orbit", -1.0, -1.0)
+		var ro := str(po.get("reason", ""))
+		orbit.disabled = not (ro == "ERR_OFF_MAP" or bool(po.get("ok", false)))
+		orbit.set_pressed_no_signal(build != null and build.tool == "gunship_orbit" and build.gunship_strip == strip)
+		orbit.tooltip_text = GunshipSelection.tip_with_reason(tr("GUNSHIP_ORDER_ORBIT_TIP").format({
+				"r": roundi(Catalog.GUNSHIP_ORBIT_M), "z": roundi(Catalog.GUNSHIP_ZONE_M), "s": roundi(Catalog.GUNSHIP_STATION_S),
+				"f": Catalog.GUNSHIP_FUEL_L}), ro if orbit.disabled else "")
+		var ret: Button = _gun["return"]
+		ret.text = tr("HELI_ORDER_RETURN")
+		var pr: Dictionary = world.call("can_gunship_order", strip, "return", 0.0, 0.0)
+		ret.disabled = not bool(pr.get("ok", false)) or not air or st == "returning"
+		ret.tooltip_text = GunshipSelection.tip_with_reason(tr("GUNSHIP_ORDER_RETURN_TIP"),
+				str(pr.get("reason", "")) if not bool(pr.get("ok", false)) else "")
+
+	# Lock / build line.
+	var why := ""
+	var link: Button = _gun.link
+	link.visible = false
+	if strip_locked or gun_locked:
+		var node := Catalog.AIRSTRIP_RESEARCH if strip_locked else Catalog.GUNSHIP_RESEARCH
+		why = tr("CMD_WHY_RESEARCH").format({"name": tr(Catalog.research_name_key(node))})
+		link.visible = true
+		link.text = tr("CMD_OPEN_RESEARCH")
+		link.icon = UIKit.icon_texture("research")
+		link.set_meta("action", "research")
+		link.set_meta("node", node)
+	elif not has_strip and not over:
+		why = tr("CMD_GUNSHIP_WHY_BUILD")
+		link.visible = true
+		link.text = tr("CMD_ARTY_BUILD")
+		link.icon = UIKit.icon_texture("airstrip")
+		link.set_meta("action", "build")
+	elif has_strip and present and crew == 0:
+		why = tr("SEL_GUNSHIP_NOTE_NO_CREW")
+	(_gun.why_row as Control).visible = why != ""
+	(_gun.why as Label).text = why
+	(_gun.why as Label).add_theme_color_override(&"font_color", T.DANGER if (has_strip and present and crew == 0 and not strip_locked) else T.TEXT_MUTED)
+	(_gun.why_icon as CanvasItem).visible = strip_locked or gun_locked
+	var status: Label = _gun.status
+	if strip_locked or over or not has_strip:
+		status.text = ""
+	else:
+		status.text = tr(GunshipSelection.state_key(g))
+		status.add_theme_color_override(&"font_color", GunshipSelection.state_color(g))
+	var active := present and st != "none"
+	var locked := strip_locked
+	(_gun.art as CanvasItem).modulate = Color(1, 1, 1, 0.45) if locked else Color.WHITE
+	(_gun.title as Label).add_theme_color_override(&"font_color", T.TEXT_MUTED if locked else T.TEXT)
+	(_gun.sb as StyleBoxFlat).border_color = T.ACCENT if active else T.LINE
+	(_gun.sb as StyleBoxFlat).border_width_left = 2 if active else 1

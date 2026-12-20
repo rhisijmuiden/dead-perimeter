@@ -93,7 +93,7 @@ float Game::heli_noise() const {
 	float n = 0.0f;
 	for (const int i : heli_pads()) {
 		const Structure &s = structures[static_cast<size_t>(i)];
-		if (s.kind == Kind::Helipad && s.heli.flying()) {
+		if (s.kind == Kind::Helipad && heli_of(s).flying()) {
 			n += NOISE_HELICOPTER;
 		}
 	}
@@ -116,7 +116,7 @@ HeliCheck Game::can_request_heli(CellPos cell) const {
 		c.requires_node = research_info(static_cast<int>(Research::AttackHelicopters)).id;
 	} else if (pi < 0) {
 		c.reason = "ERR_NOT_HELIPAD";
-	} else if (structures[static_cast<size_t>(pi)].heli.present()) {
+	} else if (heli_of(pi).present()) {
 		c.reason = "ERR_PAD_TAKEN";
 	} else if (cp < static_cast<float>(AHELI_CP)) {
 		c.reason = "ERR_NO_CP";
@@ -141,7 +141,7 @@ HeliCheck Game::request_heli(CellPos cell) {
 	h.y = h.from.y;
 	h.alt = AHELI_ALT;
 	h.yaw = yaw_of(p.x - h.x, p.y - h.y);
-	s.heli = h;
+	heli_of(s) = h;
 	return c;
 }
 
@@ -150,7 +150,7 @@ HeliCheck Game::can_heli_order(CellPos cell, const std::string &order, float x, 
 	const int pi = helipad_index(cell);
 	const bool attack = order == "attack", guard = order == "guard", ret = order == "return";
 	const float mw = static_cast<float>(terrain.w) * CELL, mh = static_cast<float>(terrain.h) * CELL;
-	const AttackHeli *h = pi >= 0 ? &structures[static_cast<size_t>(pi)].heli : nullptr;
+	const AttackHeli *h = pi >= 0 ? &heli_of(pi) : nullptr;
 	if (h && h->present() && (attack || guard)) {
 		const Vec2 t = attack ? Vec2{ x, y } : cp_center();
 		const float d = std::hypot(t.x - h->x, t.y - h->y);
@@ -181,7 +181,7 @@ HeliCheck Game::heli_order(CellPos cell, const std::string &order, float x, floa
 	if (!c.ok) {
 		return c;
 	}
-	AttackHeli &h = structures[static_cast<size_t>(helipad_index(cell))].heli;
+	AttackHeli &h = heli_of(helipad_index(cell));
 	if (order == "return") {
 		if (h.flying()) {
 			h.mode = HeliMode::Returning;
@@ -200,15 +200,21 @@ HeliCheck Game::heli_order(CellPos cell, const std::string &order, float x, floa
 
 // Nearest live walker within AHELI_GUN_RANGE of (hx, hy), -1 none. Same pick as a full scan: equal
 // distances go to the walker the old search met first (bucket order of the horde.query box when that
-// query is cheaper than a scan of every slot, else the lowest slot). Buckets of one hash row are
-// contiguous in bucket_items, so a row is one range; rows go outward from the helicopter and both the
-// rows and each row's width shrink with the best distance so far. With nobody near that is about 75
-// empty ranges instead of 5,000 buckets (or every slot).
-int Game::heli_gun_target(float hx, float hy) const {
-	if (!std::isfinite(hx) || !std::isfinite(hy)) {
+// query is cheaper than a scan of every slot, else the lowest slot).
+int Game::heli_gun_target(float hx, float hy) const { return nearest_walker(hx, hy, AHELI_GUN_RANGE, false); }
+
+// Nearest live walker within `range` of (hx, hy) (exactly `range` is out), -1 none. Candidates are
+// the walkers horde.query(range) would visit when that query is cheaper than a scan of every slot,
+// else every slot. Equal distances: `slot_ties` = lowest slot always; otherwise the bucket order of
+// the query box in the first case and the lowest slot in the second. Buckets of one hash row are
+// contiguous in bucket_items, so a row is one range; rows go outward from (hx, hy) and both the rows
+// and each row's width shrink with the best distance so far. With nobody near that is a few dozen
+// empty ranges instead of thousands of buckets (or every slot).
+int Game::nearest_walker(float hx, float hy, float range, bool slot_ties) const {
+	if (!std::isfinite(hx) || !std::isfinite(hy) || !(range > 0.0f)) {
 		return -1;
 	}
-	const float r2 = AHELI_GUN_RANGE * AHELI_GUN_RANGE;
+	const float r2 = range * range;
 	if (!horde.hash_valid() || !(horde.hash_cell > 0.0f)) {
 		int best_j = -1;
 		float best = r2;
@@ -224,14 +230,15 @@ int Game::heli_gun_target(float hx, float hy) const {
 		}
 		return best_j;
 	}
-	const bool by_slot = !horde_query_cheaper(AHELI_GUN_RANGE);
+	const bool wide = !horde_query_cheaper(range); // stands for a scan of every slot
+	const bool by_slot = wide || slot_ties;
 	const float cell = horde.hash_cell, slack = horde.hash_slack(), inv_cell = 1.0f / cell;
 	// A walker may be up to `slack` from where it was hashed (separation); vehicles can nudge a few
 	// more centimetres after the hash: one extra cell of margin on every bound below.
 	const float margin = slack + cell;
-	// Candidate buckets: exactly horde.query's box for the bucket-order pick; a margin wider for the
-	// slot-order pick (that one stood for a scan of every slot).
-	const float qr = AHELI_GUN_RANGE + (by_slot ? margin : slack);
+	// Candidate buckets: exactly horde.query's box when that is what the pick stood for; a margin
+	// wider when it stood for a scan of every slot.
+	const float qr = range + (wide ? margin : slack);
 	const int hw = horde.hash_w, hh = horde.hash_h;
 	int x0 = static_cast<int>((hx - qr) / cell), x1 = static_cast<int>((hx + qr) / cell);
 	int y0 = static_cast<int>((hy - qr) / cell), y1 = static_cast<int>((hy + qr) / cell);
@@ -395,7 +402,7 @@ void Game::update_helis(float dt) {
 		heli_rockets_.erase(heli_rockets_.begin() + static_cast<std::ptrdiff_t>(r));
 		const int kills = walker_blast(done.x, done.y, AHELI_ROCKET_KILL_R, AHELI_ROCKET_HURT_R, AHELI_ROCKET_DMG, true);
 		if (done.pad >= 0 && static_cast<size_t>(done.pad) < structures.size() && structures[static_cast<size_t>(done.pad)].kind == Kind::Helipad) {
-			structures[static_cast<size_t>(done.pad)].heli.kills += kills;
+			heli_of(done.pad).kills += kills;
 		}
 		GameEvent e;
 		e.type = GameEvent::HeliRocket;
@@ -407,10 +414,10 @@ void Game::update_helis(float dt) {
 	for (const int pi : heli_pads()) {
 		const size_t i = static_cast<size_t>(pi);
 		Structure &s = structures[i];
-		if (s.kind != Kind::Helipad || !s.heli.present()) {
+		if (s.kind != Kind::Helipad || !heli_of(s).present()) {
 			continue; // removed since the list was built (a stale list only ever misses a new pad)
 		}
-		AttackHeli &h = s.heli;
+		AttackHeli &h = heli_of(s);
 		const Vec2 pad = s.center();
 		if (h.mode == HeliMode::Parked || h.mode == HeliMode::Rearming) {
 			h.x = pad.x;

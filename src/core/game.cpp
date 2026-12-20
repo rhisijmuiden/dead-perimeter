@@ -74,6 +74,8 @@ KindInfo kind_info(Kind k) {
 			return { HOWITZER_COST, HOWITZER_HP, "howitzer", 3, 3, 3, JobCat::Defence };
 		case Kind::Helipad: // air wing: concrete pad, holds one attack helicopter
 			return { HELIPAD_COST, HELIPAD_HP, "helipad", 3, 3 };
+		case Kind::Airstrip: // air wing: runway with an apron, holds the gunship; ground crew 2
+			return { AIRSTRIP_COST, AIRSTRIP_HP, "airstrip", 5, 36, 2, JobCat::Defence };
 		default:
 			return { 0, 0.0f, "" };
 	}
@@ -260,6 +262,7 @@ void Game::new_game(uint64_t p_seed) {
 	generate_terrain(terrain, p_seed);
 	horde.clear();
 	structures.clear();
+	air_.clear();
 	struct_at.assign(static_cast<size_t>(terrain.w * terrain.h), -1);
 	rubble.clear();
 	power_nodes.clear();
@@ -447,6 +450,9 @@ int Game::add_structure(Kind k, CellPos c, int rotation) {
 	} else {
 		structures[static_cast<size_t>(idx)] = s;
 	}
+	if (k == Kind::Helipad || k == Kind::Airstrip) {
+		structures[static_cast<size_t>(idx)].air = air_alloc(idx); // its (empty) aircraft slot
+	}
 	// Every footprint cell points at the structure (callers checked the footprint is on the map).
 	for (int oy = 0; oy < s.h; ++oy) {
 		for (int ox = 0; ox < s.w; ++ox) {
@@ -458,6 +464,9 @@ int Game::add_structure(Kind k, CellPos c, int rotation) {
 			}
 			rubble.erase(std::remove(rubble.begin(), rubble.end(), fc), rubble.end());
 		}
+	}
+	if (s.kind == Kind::Airstrip) {
+		++trees_version; // the render keeps tree crowns off the strip like off a road
 	}
 	flow_dirty_ = true;
 	jobs_dirty_ = true;
@@ -486,6 +495,7 @@ void Game::remove_structure(int idx, bool destroyed) {
 	soldiers_lost_with(idx, destroyed); // step 3d: soldiers on a destroyed wall cell fall; bed buildings
 	vehicles_building_lost(idx); // step 3f: vehicles in its bays drive out / lose their bay
 	const bool mount = wall_mount(s);
+	air_free(idx); // a helipad / airstrip loses its aircraft (parked, or in the air: diverted)
 	s.kind = Kind::None;
 	s.jobs_filled = 0;
 	flow_dirty_ = true;
@@ -807,6 +817,10 @@ PlaceCheck Game::can_place(const std::string &kind_name, CellPos cell, int rotat
 	}
 	if (k == Kind::Helipad && helipads_built() >= HELIPAD_MAX) {
 		r.reason = "ERR_LIMIT_REACHED"; // air wing: max 4 helipads
+		return r;
+	}
+	if (k == Kind::Airstrip && airstrips_built() >= AIRSTRIP_MAX) {
+		r.reason = "ERR_LIMIT_REACHED"; // air wing: one airstrip
 		return r;
 	}
 	if (k == Kind::RadioMast && radio_masts() >= RADIO_MAX) {
@@ -1720,10 +1734,15 @@ void Game::update_horde(float dt) {
 		horde.y[i] = ny;
 		horde.heading[i] = yaw_of(dx, dy);
 		horde.anim[i] += step * 2.2f;
-		// Walkers trample fields they cross (fields do not block).
+		// Walkers trample fields they cross and wear the airstrip (neither blocks): HP/s per walker.
 		const int32_t fi = struct_at[static_cast<size_t>(cell_of(nx, ny))];
-		if (fi >= 0 && structures[static_cast<size_t>(fi)].kind == Kind::Field) {
-			damage_structure(fi, FIELD_TRAMPLE_DPS * dt);
+		if (fi >= 0) {
+			const Kind fk = structures[static_cast<size_t>(fi)].kind;
+			if (fk == Kind::Field) {
+				damage_structure(fi, FIELD_TRAMPLE_DPS * dt);
+			} else if (fk == Kind::Airstrip) {
+				damage_structure(fi, AIRSTRIP_WEAR_DPS * dt);
+			}
 		}
 	}
 
@@ -2215,8 +2234,9 @@ void Game::substep(float dt) {
 	const float trenching = noise_trench();
 	const float artillery = arty_noise();
 	const float attack_heli = heli_noise();
+	const float gunship = gunship_noise();
 	float target = 0.0f;
-	for (const float a : { gen, mg, wind, heli, build, rifles, ciws, drones, mines, vehs, tank_gun, radio, clearing, trenching, artillery, attack_heli }) {
+	for (const float a : { gen, mg, wind, heli, build, rifles, ciws, drones, mines, vehs, tank_gun, radio, clearing, trenching, artillery, attack_heli, gunship }) {
 		if (a > 0.0f) {
 			target += a;
 		}
@@ -2301,6 +2321,10 @@ std::vector<NoiseSourceInfo> Game::noise_sources() const {
 	const float attack_heli = heli_noise();
 	if (attack_heli > 0.0f) {
 		out.push_back({ "attack_heli", attack_heli });
+	}
+	const float gunship = gunship_noise();
+	if (gunship > 0.0f) {
+		out.push_back({ "gunship", gunship });
 	}
 	return out;
 }

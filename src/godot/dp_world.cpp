@@ -110,6 +110,10 @@ void DPWorld::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("request_heli", "cell"), &DPWorld::request_heli);
 	ClassDB::bind_method(D_METHOD("can_heli_order", "cell", "order", "x", "y"), &DPWorld::can_heli_order);
 	ClassDB::bind_method(D_METHOD("heli_order", "cell", "order", "x", "y"), &DPWorld::heli_order);
+	ClassDB::bind_method(D_METHOD("can_request_gunship", "cell"), &DPWorld::can_request_gunship);
+	ClassDB::bind_method(D_METHOD("request_gunship", "cell"), &DPWorld::request_gunship);
+	ClassDB::bind_method(D_METHOD("can_gunship_order", "cell", "order", "x", "y"), &DPWorld::can_gunship_order);
+	ClassDB::bind_method(D_METHOD("gunship_order", "cell", "order", "x", "y"), &DPWorld::gunship_order);
 	ClassDB::bind_method(D_METHOD("can_place_mines", "from", "to"), &DPWorld::can_place_mines);
 	ClassDB::bind_method(D_METHOD("place_mines", "from", "to"), &DPWorld::place_mines);
 	ClassDB::bind_method(D_METHOD("can_rearm_mines", "from", "to"), &DPWorld::can_rearm_mines);
@@ -208,6 +212,10 @@ void DPWorld::_bind_methods() {
 	ADD_SIGNAL(MethodInfo("heli_arrived", PropertyInfo(Variant::VECTOR2I, "cell")));
 	ADD_SIGNAL(MethodInfo("heli_order_done", PropertyInfo(Variant::VECTOR2I, "cell"), PropertyInfo(Variant::STRING, "order"), PropertyInfo(Variant::INT, "kills")));
 	ADD_SIGNAL(MethodInfo("heli_rocket", PropertyInfo(Variant::FLOAT, "x"), PropertyInfo(Variant::FLOAT, "y"), PropertyInfo(Variant::INT, "kills")));
+	ADD_SIGNAL(MethodInfo("gunship_arrived", PropertyInfo(Variant::VECTOR2I, "cell")));
+	ADD_SIGNAL(MethodInfo("gunship_fired", PropertyInfo(Variant::STRING, "weapon"), PropertyInfo(Variant::FLOAT, "x"), PropertyInfo(Variant::FLOAT, "y")));
+	ADD_SIGNAL(MethodInfo("gunship_impact", PropertyInfo(Variant::STRING, "weapon"), PropertyInfo(Variant::FLOAT, "x"), PropertyInfo(Variant::FLOAT, "y"), PropertyInfo(Variant::INT, "kills")));
+	ADD_SIGNAL(MethodInfo("gunship_done", PropertyInfo(Variant::VECTOR2I, "cell"), PropertyInfo(Variant::INT, "kills")));
 	ADD_SIGNAL(MethodInfo("artillery_fired", PropertyInfo(Variant::STRING, "kind"), PropertyInfo(Variant::FLOAT, "x"), PropertyInfo(Variant::FLOAT, "y")));
 	ADD_SIGNAL(MethodInfo("artillery_impact", PropertyInfo(Variant::STRING, "kind"), PropertyInfo(Variant::INT, "kills"), PropertyInfo(Variant::FLOAT, "x"), PropertyInfo(Variant::FLOAT, "y")));
 	ADD_SIGNAL(MethodInfo("fire_mission_done", PropertyInfo(Variant::STRING, "kind"), PropertyInfo(Variant::INT, "kills"), PropertyInfo(Variant::FLOAT, "x"), PropertyInfo(Variant::FLOAT, "y")));
@@ -305,6 +313,7 @@ Dictionary DPWorld::debug_render_stats() const {
 	Dictionary d;
 	d["sync_usec"] = static_cast<int64_t>(stat_sync_usec_);
 	d["fx_usec"] = static_cast<int64_t>(stat_fx_usec_);
+	d["gunship_usec"] = static_cast<int64_t>(stat_gunship_usec_);
 	d["drain_usec"] = static_cast<int64_t>(stat_drain_usec_);
 	d["worn_usec"] = static_cast<int64_t>(stat_worn_usec_);
 	d["worn_updates"] = static_cast<int64_t>(stat_worn_updates_);
@@ -535,6 +544,18 @@ void DPWorld::drain_events() {
 			case dp::GameEvent::HeliRocket:
 				emit_signal("heli_rocket", static_cast<double>(e.f), static_cast<double>(e.g), e.a);
 				break;
+			case dp::GameEvent::GunshipArrived:
+				emit_signal("gunship_arrived", to_v2i(e.cell));
+				break;
+			case dp::GameEvent::GunshipFired:
+				emit_signal("gunship_fired", String(e.key.c_str()), static_cast<double>(e.f), static_cast<double>(e.g));
+				break;
+			case dp::GameEvent::GunshipImpact:
+				emit_signal("gunship_impact", String(e.key.c_str()), static_cast<double>(e.f), static_cast<double>(e.g), e.a);
+				break;
+			case dp::GameEvent::GunshipDone:
+				emit_signal("gunship_done", to_v2i(e.cell), e.a);
+				break;
 			case dp::GameEvent::ArtilleryFired:
 				emit_signal("artillery_fired", String(dp::arty_kind_id(e.kind)), static_cast<double>(e.f), static_cast<double>(e.g));
 				break;
@@ -643,6 +664,7 @@ Dictionary DPWorld::get_cell_info(const Vector2i &cell) const {
 	d["structure"] = s ? String(dp::kind_info(s->kind).name) : String();
 	d["hp"] = s ? static_cast<double>(s->hp) : 0.0;
 	d["max_hp"] = s ? static_cast<double>(s->max_hp) : 0.0;
+	d["rotation"] = s ? s->rotation : 0; // 0..3 as placed (airstrip apron end, footprint orientation)
 	d["powered"] = s ? s->powered || (s->kind == dp::Kind::Generator && s->running) : false;
 	d["open"] = s && s->kind == dp::Kind::Gate && s->gate_open; // commanded state (auto-close flips it)
 	if (s && s->kind == dp::Kind::VehicleGate) {
@@ -724,7 +746,9 @@ Dictionary DPWorld::get_cell_info(const Vector2i &cell) const {
 				d["alerted"] = s->auto_state == 1;
 			}
 		} else if (s->kind == dp::Kind::Helipad) {
-			d["heli"] = s->heli.present() ? heli_dict(*s) : Dictionary();
+			d["heli"] = game_.heli_of(*s).present() ? heli_dict(*s) : Dictionary();
+		} else if (s->kind == dp::Kind::Airstrip) {
+			d["gunship"] = game_.gunship_of(*s).present() ? gunship_dict(*s) : Dictionary();
 		} else if (dp::is_artillery(s->kind)) {
 			d["aim_yaw"] = static_cast<double>(s->arty.yaw);
 			d["rounds_left"] = s->arty.rounds_left;
@@ -1517,7 +1541,7 @@ Dictionary DPWorld::get_state() const {
 			}
 			++built;
 			pad_cells.push_back(Vector2i(s.x, s.y));
-			if (s.heli.present()) {
+			if (game_.heli_of(s).present()) {
 				helis.push_back(heli_dict(s));
 			}
 		}
@@ -1525,6 +1549,33 @@ Dictionary DPWorld::get_state() const {
 		d["helipad_cells"] = pad_cells;
 		d["helipads_built"] = started_ ? built : 0;
 		d["helipad_max"] = dp::HELIPAD_MAX;
+	}
+	// Air wing: the gunship (one airstrip at most), strip origins, shells in the air.
+	{
+		Dictionary gun;
+		Array strip_cells;
+		for (const int si : game_.airstrips()) {
+			const dp::Structure &s = game_.structures[static_cast<size_t>(si)];
+			if (s.kind != dp::Kind::Airstrip) {
+				continue;
+			}
+			strip_cells.push_back(Vector2i(s.x, s.y));
+			if (game_.gunship_of(s).present() && gun.is_empty()) {
+				gun = gunship_dict(s);
+			}
+		}
+		d["gunship"] = gun;
+		d["airstrip_cells"] = strip_cells;
+		Array shells;
+		for (const dp::GunshipShell &sh : game_.gunship_shells()) {
+			Dictionary sd2;
+			sd2["weapon"] = String(dp::gunship_gun(sh.weapon).id);
+			sd2["x"] = static_cast<double>(sh.x);
+			sd2["y"] = static_cast<double>(sh.y);
+			sd2["t"] = static_cast<double>(sh.t);
+			shells.push_back(sd2);
+		}
+		d["gunship_shells"] = shells;
 	}
 	// Step 3f vehicles and roads
 	d["vehicles"] = game_.vehicle_count();
@@ -1834,8 +1885,8 @@ Dictionary DPWorld::can_fire_mission(const String &kind, double x, double y, int
 
 int DPWorld::cease_fire(const String &kind) { return started_ ? game_.cease_fire(short_id(kind)) : 0; }
 
-Dictionary DPWorld::heli_dict(const dp::Structure &s) {
-	const dp::AttackHeli &h = s.heli;
+Dictionary DPWorld::heli_dict(const dp::Structure &s) const {
+	const dp::AttackHeli &h = game_.heli_of(s);
 	Dictionary d;
 	d["cell"] = to_v2i(s.cell());
 	d["state"] = String(dp::heli_mode_name(h.mode));
@@ -1854,6 +1905,73 @@ Dictionary DPWorld::heli_dict(const dp::Structure &s) {
 	d["ty"] = static_cast<double>(h.ty);
 	d["kills"] = h.kills;
 	return d;
+}
+
+Dictionary DPWorld::gunship_dict(const dp::Structure &s) const {
+	const dp::Gunship &g = game_.gunship_of(s);
+	Dictionary d;
+	d["cell"] = to_v2i(s.cell());
+	d["state"] = String(dp::heli_mode_name(g.mode));
+	d["order"] = String(g.orbit_order ? "orbit" : "");
+	d["x"] = static_cast<double>(g.x);
+	d["y"] = static_cast<double>(g.y);
+	d["alt"] = static_cast<double>(g.alt);
+	d["yaw"] = static_cast<double>(g.yaw);
+	d["bank"] = static_cast<double>(g.bank);
+	d["tx"] = static_cast<double>(g.tx);
+	d["ty"] = static_cast<double>(g.ty);
+	Dictionary ammo, ammo_max;
+	for (int w = 0; w < dp::GUNSHIP_GUNS; ++w) {
+		const String id(dp::gunship_gun(w).id);
+		ammo[id] = g.ammo[w];
+		ammo_max[id] = dp::GUNSHIP_AMMO[w];
+	}
+	d["ammo"] = ammo;
+	d["ammo_max"] = ammo_max;
+	d["station_left"] = static_cast<double>(g.orbit_order ? g.station : -1.0f);
+	d["rearm"] = static_cast<double>(g.mode == dp::HeliMode::Rearming || !g.rearmed ? std::max(0.0f, g.rearm) : 0.0f);
+	d["kills"] = g.kills;
+	return d;
+}
+
+Dictionary DPWorld::can_request_gunship(const Vector2i &cell) const {
+	dp::HeliCheck c;
+	if (started_) {
+		c = game_.can_request_gunship(to_cell(cell));
+	} else {
+		c.reason = "ERR_GAME_OVER";
+	}
+	return heli_check_dict(c);
+}
+
+Dictionary DPWorld::request_gunship(const Vector2i &cell) {
+	dp::HeliCheck c;
+	if (started_) {
+		c = game_.request_gunship(to_cell(cell));
+	} else {
+		c.reason = "ERR_GAME_OVER";
+	}
+	return heli_check_dict(c);
+}
+
+Dictionary DPWorld::can_gunship_order(const Vector2i &cell, const String &order, double x, double y) const {
+	dp::HeliCheck c;
+	if (started_) {
+		c = game_.can_gunship_order(to_cell(cell), short_id(order), static_cast<float>(x), static_cast<float>(y));
+	} else {
+		c.reason = "ERR_GAME_OVER";
+	}
+	return heli_check_dict(c);
+}
+
+Dictionary DPWorld::gunship_order(const Vector2i &cell, const String &order, double x, double y) {
+	dp::HeliCheck c;
+	if (started_) {
+		c = game_.gunship_order(to_cell(cell), short_id(order), static_cast<float>(x), static_cast<float>(y));
+	} else {
+		c.reason = "ERR_GAME_OVER";
+	}
+	return heli_check_dict(c);
 }
 
 Dictionary DPWorld::can_request_heli(const Vector2i &cell) const {

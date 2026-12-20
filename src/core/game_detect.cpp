@@ -118,6 +118,7 @@ void Game::reset_detect() {
 	reset_air(); // air support lures hold roam slots: reset with them
 	reset_artillery();
 	reset_helis();
+	reset_gunship();
 }
 
 void Game::set_fog_of_war(bool on) {
@@ -155,6 +156,10 @@ void Game::update_detect(float dt) {
 		return;
 	}
 	update_helis(dt);
+	if (game_over) {
+		return;
+	}
+	update_gunship(dt);
 	if (game_over) {
 		return;
 	}
@@ -250,8 +255,10 @@ void Game::rebuild_visibility() {
 	for (const Structure &s : structures) {
 		if (s.kind == Kind::DroneStation && s.drone.flying()) {
 			stamp(s.drone.x, s.drone.y, DRONE_VIS);
-		} else if (s.kind == Kind::Helipad && s.heli.flying()) {
-			stamp(s.heli.x, s.heli.y, AHELI_VISION);
+		} else if (s.kind == Kind::Helipad && heli_of(s).flying()) {
+			stamp(heli_of(s).x, heli_of(s).y, AHELI_VISION);
+		} else if (s.kind == Kind::Airstrip && gunship_of(s).mode == HeliMode::OnStation) {
+			stamp(gunship_of(s).tx, gunship_of(s).ty, GUNSHIP_VISION); // it sees the orbit centre
 		}
 	}
 	if (aerostat_.present) {

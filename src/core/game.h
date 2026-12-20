@@ -412,6 +412,40 @@ constexpr float AHELI_ROCKET_S = 4.0f, AHELI_ROCKET_FLIGHT_S = 1.0f, AHELI_ROCKE
 constexpr int AHELI_ROCKET_GROUP = 6; // others within AHELI_ROCKET_GROUP_R of the aim walker
 constexpr float AHELI_ROCKET_KILL_R = 3.0f, AHELI_ROCKET_HURT_R = 7.0f, AHELI_ROCKET_DMG = 90.0f;
 constexpr float AHELI_REARM_S = 30.0f, AHELI_FUEL_PER_S = 0.5f, AHELI_VISION = 80.0f;
+// ---------------------------------------------------------------- air wing (airstrip, Spectre gunship)
+// docs/ARCHITECTURE.md "Air wing: airstrip and Spectre gunship (part 1: orbit + automatic fire)".
+constexpr int AIRSTRIP_COST = 500, AIRSTRIP_MAX = 1;
+constexpr float AIRSTRIP_HP = 900.0f;
+// Walkers on the strip wear it like a field (FIELD_TRAMPLE_DPS): HP/s per walker standing on it. 100
+// walkers on it take 50 HP/s off (900 HP in 18 s).
+constexpr float AIRSTRIP_WEAR_DPS = 0.1f; // per walker on the strip: 100 walkers need ~90 s for 900 HP
+constexpr int GUNSHIP_CP = 400;
+constexpr float GUNSHIP_SPEED = 90.0f, GUNSHIP_ALT = 150.0f, GUNSHIP_CLIMB = 12.0f; // m/s, m, m/s
+constexpr float GUNSHIP_ORBIT_R = 140.0f, GUNSHIP_ORBIT_MS = 60.0f, GUNSHIP_STATION_S = 240.0f;
+constexpr float GUNSHIP_ZONE_R = 110.0f, GUNSHIP_VISION = 150.0f;
+constexpr float GUNSHIP_FUEL = 150.0f, GUNSHIP_REARM_S = 90.0f;
+constexpr float GUNSHIP_BANK = 0.5236f; // 30 degrees, left wing down while on station
+// Landing: a straight-in final from GUNSHIP_FINAL_M out along the strip at GUNSHIP_FINAL_MS, touchdown at
+// the far end, roll back to the apron, turn round (nose down the strip). ~8 s from the final gate.
+constexpr float GUNSHIP_FINAL_M = 300.0f, GUNSHIP_FINAL_ALT = 60.0f, GUNSHIP_FINAL_MS = 60.0f;
+constexpr float GUNSHIP_TURN_S = 1.0f; // turn-round on the apron
+constexpr float GUNSHIP_APRON_M = 10.0f; // parking point: this far in from the apron end
+// Noise: NOISE_GUNSHIP while flying; every 105 mm impact adds GUNSHIP_NOISE_H105 to a 0..1 value that
+// decays to 0 in GUNSHIP_NOISE_S (like artillery); source = NOISE_GUNSHIP x (1 + value).
+constexpr float NOISE_GUNSHIP = 25.0f, GUNSHIP_NOISE_H105 = 0.5f, GUNSHIP_NOISE_S = 20.0f;
+// Guns: 0 g25 (25 mm Gatling), 1 g40 (40 mm Bofors), 2 h105 (105 mm howitzer).
+constexpr int GUNSHIP_GUNS = 3;
+constexpr int GUNSHIP_AMMO[GUNSHIP_GUNS] = { 1800, 120, 30 }; // per sortie
+struct GunshipGunInfo {
+	const char *id;
+	int ammo; // rounds per sortie
+	int per_shot; // rounds per shot (g25: a burst)
+	float reload, flight, scatter, kill_r, hurt_r, dmg;
+	int group; // others needed within group_r of the aim walker (0: any walker)
+	float group_r;
+};
+const GunshipGunInfo &gunship_gun(int w); // w out of range: g25
+int gunship_gun_from_id(const std::string &id); // -1 unknown
 
 // Noise: each round adds to a 0..1 value that decays to 0 in ARTY_NOISE_S; source = NOISE_ARTILLERY x value.
 constexpr float NOISE_ARTILLERY = 30.0f, ARTY_NOISE_MORTAR = 0.15f, ARTY_NOISE_HOWITZER = 0.35f, ARTY_NOISE_S = 20.0f;
@@ -562,6 +596,8 @@ enum class Research : uint8_t {
 	MortarPit, // artillery: mortar pit (defence, after mg_drill)
 	Howitzer, // artillery: howitzer emplacement (defence, after mortar_pit)
 	AttackHelicopters, // air wing: helipad + attack helicopter (intel, after heli_payload)
+	Airfield, // air wing: airstrip (intel, after attack_helicopters)
+	Gunship, // air wing: Spectre gunship (intel, after airfield)
 	Count
 };
 constexpr int RESEARCH_COUNT = static_cast<int>(Research::Count);
@@ -1048,6 +1084,41 @@ struct AttackHeli {
 	bool present() const { return mode != HeliMode::None; }
 	bool flying() const { return mode == HeliMode::Inbound || mode == HeliMode::Outbound || mode == HeliMode::OnStation || mode == HeliMode::Returning; }
 };
+// Air wing: the Spectre gunship that belongs to an airstrip (Structure::gunship). Modes as AttackHeli.
+struct Gunship {
+	HeliMode mode = HeliMode::None;
+	bool orbit_order = false; // "orbit" order given (until back on the strip)
+	float x = 0.0f, y = 0.0f, alt = 0.0f, yaw = 0.0f; // alt above the ground under it
+	float bank = 0.0f; // roll, radians, positive = left wing down
+	float tx = 0.0f, ty = 0.0f; // orbit centre
+	float orbit = 0.0f; // angle on the orbit (decreasing: counter-clockwise seen from above)
+	float station = 0.0f; // seconds left on station
+	float rearm = 0.0f; // seconds of rearming left
+	int ammo[GUNSHIP_GUNS] = { GUNSHIP_AMMO[0], GUNSHIP_AMMO[1], GUNSHIP_AMMO[2] };
+	float cd[GUNSHIP_GUNS] = { 0.0f, 0.0f, 0.0f };
+	bool rearmed = true; // false after a sortie that fired, until the rearm finished
+	int leg = 0; // inbound / returning: 0 to the final gate, 1 final, 2 roll, 3 turn round; outbound: 0 take-off roll, 1 airborne
+	float leg_t = 0.0f; // seconds into the current leg
+	float speed = 0.0f; // ground speed, m/s
+	int kills = 0; // this sortie
+	Vec2 from; // inbound: map-edge entry
+	bool present() const { return mode != HeliMode::None; }
+	bool flying() const { return mode == HeliMode::Inbound || mode == HeliMode::Outbound || mode == HeliMode::OnStation || mode == HeliMode::Returning; }
+};
+// Air wing side table entry (Game::air_): the aircraft of one helipad or airstrip. owner = structure
+// index, -1 free.
+struct AirSlot {
+	int owner = -1;
+	AttackHeli heli;
+	Gunship gunship;
+};
+struct GunshipShell {
+	int strip = -1; // structure index of the airstrip
+	int weapon = 0;
+	float ox = 0.0f, oy = 0.0f, oz = 0.0f; // fired from (oz: height above the ground under it)
+	float x = 0.0f, y = 0.0f; // impact point
+	float t = 0.0f, flight = 1.0f; // seconds to impact, total flight
+};
 struct HeliCheck {
 	bool ok = false;
 	std::string reason;
@@ -1126,8 +1197,9 @@ struct Structure {
 	bool veh_opened = false;
 	// Artillery: gun state (mortar pit / howitzer).
 	ArtyState arty;
-	// Air wing: the helipad's attack helicopter.
-	AttackHeli heli;
+	// Air wing: slot of a helipad's attack helicopter / an airstrip's gunship in Game's side table
+	// (Game::heli_of / gunship_of), -1 none. Kept off Structure so wall cells do not carry ~170 bytes.
+	int air = -1;
 
 	bool alive() const { return kind != Kind::None; }
 	CellPos cell() const { return CellPos{ x, y }; }
@@ -1189,7 +1261,11 @@ struct GameEvent {
 		FireMissionDone, // kind = gun kind, a = kills, f = x, g = y (the target)
 		HeliArrived, // cell = helipad origin
 		HeliOrderDone, // cell = helipad origin, key = order, a = kills
-		HeliRocket // f = x, g = y, a = kills (impact)
+		HeliRocket, // f = x, g = y, a = kills (impact)
+		GunshipArrived, // cell = airstrip origin
+		GunshipFired, // key = weapon id, f = x, g = y (aircraft), a = airstrip structure index
+		GunshipImpact, // key = weapon id, f = x, g = y, a = kills
+		GunshipDone // cell = airstrip origin, a = kills (back on the strip after a sortie)
 	};
 	Type type = DayStarted;
 	int a = 0, b = 0;
@@ -1423,6 +1499,48 @@ public:
 	int horde_alive_in_box(float x, float y, float radius) const; // live walkers in the horde.query box
 	const std::vector<HeliRocket> &heli_rockets() const { return heli_rockets_; }
 	float heli_noise() const;
+	// Air wing state of a helipad (attack helicopter) / an airstrip (gunship), held in a small side
+	// table (one entry per helipad / airstrip). Any other structure reads as "none" (mode None); the
+	// non-const forms give a scratch value for those (writes go nowhere).
+	const AttackHeli &heli_of(const Structure &s) const;
+	AttackHeli &heli_of(Structure &s);
+	const Gunship &gunship_of(const Structure &s) const;
+	Gunship &gunship_of(Structure &s);
+	// Index overloads: an index outside `structures` reads as "no aircraft" (the scratch slot).
+	bool struct_index_ok(int si) const { return si >= 0 && static_cast<size_t>(si) < structures.size(); }
+	const AttackHeli &heli_of(int si) const { return struct_index_ok(si) ? heli_of(structures[static_cast<size_t>(si)]) : air_none_.heli; }
+	AttackHeli &heli_of(int si) {
+		if (!struct_index_ok(si)) {
+			air_none_ = AirSlot();
+			return air_none_.heli;
+		}
+		return heli_of(structures[static_cast<size_t>(si)]);
+	}
+	const Gunship &gunship_of(int si) const { return struct_index_ok(si) ? gunship_of(structures[static_cast<size_t>(si)]) : air_none_.gunship; }
+	Gunship &gunship_of(int si) {
+		if (!struct_index_ok(si)) {
+			air_none_ = AirSlot();
+			return air_none_.gunship;
+		}
+		return gunship_of(structures[static_cast<size_t>(si)]);
+	}
+	size_t air_slots() const { return air_.size(); } // side table size (tests)
+	// Air wing (game_gunship.cpp): `cell` = any cell of the airstrip. Checks reuse HeliCheck.
+	HeliCheck can_request_gunship(CellPos cell) const;
+	HeliCheck request_gunship(CellPos cell);
+	HeliCheck can_gunship_order(CellPos cell, const std::string &order, float x, float y) const;
+	HeliCheck gunship_order(CellPos cell, const std::string &order, float x, float y);
+	int airstrips_built() const;
+	// Structure indices of every built airstrip, in index order (cached on structures_version).
+	const std::vector<int> &airstrips() const;
+	// The structure index of the airstrip with a gunship, -1 none.
+	int gunship_strip() const;
+	// Where the gunship parks (apron end) and its parked heading (nose down the strip).
+	Vec2 airstrip_apron(const Structure &s, float *yaw = nullptr) const;
+	// A gun's pick (public for the tests): walker slot within GUNSHIP_ZONE_R of (cx, cy), -1 none.
+	int gunship_target(int weapon, float cx, float cy) const;
+	const std::vector<GunshipShell> &gunship_shells() const { return gunship_shells_; }
+	float gunship_noise() const;
 	bool target_spotted(float x, float y) const; // seen, or inside a contact ring (+ margin)
 	float arty_noise() const { return NOISE_ARTILLERY * arty_noise_; }
 	static float arty_min_m(Kind k) { return k == Kind::Howitzer ? HOWITZER_MIN_M : MORTAR_MIN_M; }
@@ -1862,6 +1980,17 @@ private:
 	// Artillery (game_artillery.cpp).
 	void reset_artillery();
 	void reset_helis();
+	void reset_gunship();
+	void update_gunship(float dt);
+	void gunship_fire(int strip, Gunship &g, float dt);
+	void gunship_fly(const Structure &s, Gunship &g, float dt);
+	int airstrip_index(CellPos cell) const; // structure index of the airstrip covering the cell, -1 none
+	// Live walkers within r of (x, y) (exact distance), not counting slot `skip`; stops counting at
+	// `enough` (callers only ask "at least n?").
+	int walkers_within(float x, float y, float r, int skip, int enough) const;
+	// Nearest live walker within `range` (game_heli.cpp; heli chin gun, gunship 25 mm), -1 none.
+	// slot_ties: equal distances always go to the lowest slot (else bucket order of the query box).
+	int nearest_walker(float x, float y, float range, bool slot_ties) const;
 	void update_helis(float dt);
 	void heli_fire(int pad, AttackHeli &h, float dt);
 	int helipad_index(CellPos cell) const; // structure index of the helipad covering the cell, -1 none
@@ -2267,6 +2396,16 @@ private:
 	mutable std::vector<int> heli_idx_; // heli_pads(): structure indices of the helipads
 	mutable uint32_t heli_idx_ver_ = ~0u; // structures_version heli_idx_ was built for (~0u = stale)
 	Rng heli_rng_; // own stream: helicopter hit rolls
+	std::vector<GunshipShell> gunship_shells_;
+	std::vector<AirSlot> air_; // air wing side table (Structure::air)
+	AirSlot air_none_; // what heli_of / gunship_of give for a structure without a slot
+	int air_alloc(int owner);
+	void air_free(int idx); // structure idx is removed: its aircraft is lost, shells lose their strip
+	mutable std::vector<int> strip_idx_; // airstrips(): structure indices of the airstrips
+	mutable uint32_t strip_idx_ver_ = ~0u; // structures_version strip_idx_ was built for (~0u = stale)
+	float gunship_noise_ = 0.0f; // 0..1, 105 mm impacts
+	mutable std::vector<std::pair<float, int>> gunship_cand_; // gunship_target scratch (kept: no allocation per pick)
+	Rng gunship_rng_; // own stream: scatter rolls
 	Rng arty_rng_; // own stream: scatter rolls do not shift the others
 	std::vector<Lure> lures_;
 	int next_lure_id_ = 1;

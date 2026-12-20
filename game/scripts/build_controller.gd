@@ -65,6 +65,11 @@ var heli_last_target := {}
 ## Helipads this session built (origin -> true). The contract lists only pads that have a helicopter
 ## (get_state()["attack_helis"]); the command panel needs the empty ones too. See helipads().
 var known_pads := {}
+## Air wing: the airstrip (origin) the "Orbit area" click tool orders, where its last orbit went
+## (strip -> Vector3), and the strips this session built (the core lists them in airstrip_cells).
+var gunship_strip := Vector2i(-1, -1)
+var gunship_last_target := {}
+var known_strips := {}
 var _patrol_set := false      # the patrol tool has its first point
 var _patrol_a := Vector3.ZERO
 
@@ -385,6 +390,8 @@ func _on_primary_pressed() -> void:
 			_call_arty()
 		"heli_attack":
 			_call_heli()
+		"gunship_orbit":
+			_call_gunship()
 		"guard":
 			_order_guard()
 		"hq_bunker":
@@ -407,6 +414,8 @@ func _on_primary_pressed() -> void:
 				action_result.emit({"ok": true, "key": "TOAST_BUILT", "cost": int(r.get("cost", 0))})
 				if tool == "helipad":
 					known_pads[Vector2i(world.call("get_cell_info", at).get("origin", at))] = true
+				elif tool == "airstrip":
+					known_strips[Vector2i(world.call("get_cell_info", at).get("origin", at))] = true
 			else:
 				action_result.emit({"ok": false, "key": str(r.get("reason", "ERR_NOT_BUILDABLE")),
 						"requires": str(r.get("requires", ""))})
@@ -827,6 +836,10 @@ func _draw_preview() -> void:
 			var hp := heli_preview(_hover)
 			_draw_heli_target(hp)
 			info.merge(hp)
+		"gunship_orbit":
+			var gp := gunship_preview(_hover)
+			_draw_gunship_target(gp)
+			info.merge(gp)
 		"hq_bunker":
 			var at := hq_anchor_for(_hover)
 			var r: Dictionary = world.call("preview_hq", at)
@@ -860,6 +873,8 @@ func _draw_preview() -> void:
 			_footprint_ghost(cells, rotation_step, valid)
 			if tool in Catalog.VEHICLE_BUILDINGS:
 				info.access = _draw_road_access(cells, rotation_step)
+			if tool == "airstrip":
+				_draw_runway_marks(cells, rotation_step, valid)
 			if tool == "radar_tower":
 				# Range ring around the footprint centre: what it will sweep.
 				var c0: Vector3 = world.call("cell_to_world", cells[0])
@@ -940,6 +955,8 @@ func _draw_selection() -> void:
 			_draw_drone(dr, footprint_centre(info))
 	elif kind == "helipad" and tool != "heli_attack":
 		_draw_heli_selection(info)
+	elif kind == "airstrip" and tool != "gunship_orbit":
+		_draw_gunship_selection(info)
 	elif Catalog.is_artillery(kind) and not Catalog.ARTY_TOOLS.has(tool):
 		# Its reach, and the current fire mission's target (dashed line + impact ring).
 		var a: Dictionary = Catalog.ARTILLERY[Catalog.ARTY_KINDS[kind]]
@@ -2837,3 +2854,264 @@ func _route_dash(a: Vector3, b: Vector3, col: Color, width := 0.45, dash := 2.4)
 			_mesh.surface_add_vertex(v)
 		t += dash * 1.8
 	_mesh.surface_end()
+
+
+# Air wing: airstrip and Spectre gunship ------------------------------------------------------
+
+## Starts (or stops) the "Orbit area" click tool for the gunship of the strip at `strip` (any strip cell).
+func start_gunship_tool(strip: Vector2i) -> void:
+	var info: Dictionary = world.call("get_cell_info", strip)
+	var o: Vector2i = info.get("origin", strip)
+	if tool == "gunship_orbit" and o == gunship_strip:
+		set_tool("")
+		return
+	gunship_strip = o
+	if tool == "gunship_orbit":
+		tool_changed.emit(tool)
+	else:
+		set_tool("gunship_orbit")
+
+
+## Every airstrip origin the UI knows (max 1 by contract, kept general): state["airstrip_cells"], the
+## gunship's strip and the strips built through this controller, each checked with get_cell_info.
+func airstrips(s: Dictionary) -> Array:
+	var seen := {}
+	for c in s.get("airstrip_cells", []):
+		seen[Vector2i(c)] = true
+	var g: Variant = s.get("gunship", {})
+	if g is Dictionary and (g as Dictionary).has("cell"):
+		seen[Vector2i(g.cell)] = true
+	for c in known_strips:
+		seen[c] = true
+	var out: Array = []
+	for c in seen:
+		var info: Dictionary = world.call("get_cell_info", c)
+		if str(info.get("structure", "")) == "airstrip":
+			var o := Vector2i(info.get("origin", c))
+			if not out.has(o):
+				out.append(o)
+		else:
+			known_strips.erase(c)
+	out.sort_custom(func(a: Vector2i, b: Vector2i) -> bool: return a.y < b.y or (a.y == b.y and a.x < b.x))
+	return out
+
+
+## The gunship of the strip at `strip` (get_cell_info().gunship: {} when the strip is empty).
+func gunship_for(strip: Vector2i) -> Dictionary:
+	if strip.x < 0 or world == null:
+		return {}
+	var g: Variant = world.call("get_cell_info", strip).get("gunship", {})
+	return g if g is Dictionary else {}
+
+
+## Gives `order` ("orbit" needs a point, "return") to the gunship of `strip`, reporting like a click tool.
+func order_gunship(strip: Vector2i, order: String, x := -1.0, y := -1.0) -> bool:
+	if world == null or not world.has_method("gunship_order"):
+		return false
+	var res: Variant = world.call("gunship_order", strip, order, x, y)
+	var r: Dictionary = res if res is Dictionary else {"ok": bool(res)}
+	if bool(r.get("ok", false)):
+		action_result.emit({"ok": true, "key": "TOAST_GUNSHIP_ORBIT" if order == "orbit" else "TOAST_GUNSHIP_RETURN",
+				"eta": float(r.get("eta", -1.0))})
+		if order == "orbit":
+			gunship_last_target[strip] = ground_point(x, y)
+		return true
+	action_result.emit({"ok": false, "key": Catalog.gunship_reason(str(r.get("reason", ""))), "requires": str(r.get("requires", ""))})
+	return false
+
+
+## Requests the Spectre gunship for the strip at `strip` (400 CP).
+func request_gunship(strip: Vector2i) -> bool:
+	if world == null or not world.has_method("request_gunship"):
+		return false
+	var res: Variant = world.call("request_gunship", strip)
+	var r: Dictionary = res if res is Dictionary else {"ok": bool(res)}
+	if bool(r.get("ok", false)):
+		action_result.emit({"ok": true, "key": "TOAST_GUNSHIP_REQUESTED", "eta": float(r.get("eta", -1.0)),
+				"cost": int(r.get("cost", Catalog.GUNSHIP_CP))})
+		return true
+	action_result.emit({"ok": false, "key": Catalog.gunship_reason(str(r.get("reason", ""))), "requires": str(r.get("requires", ""))})
+	return false
+
+
+## Where the gunship of a strip is on the ground plane (its x/y, else the strip centre).
+func _gunship_ground(g: Dictionary, fallback: Vector3) -> Vector3:
+	if g.is_empty():
+		return fallback
+	return ground_point(float(g.get("x", fallback.x)), float(g.get("y", fallback.z)))
+
+
+## What "Orbit area" on the point under `cell` would do, from DPWorld.can_gunship_order(): ok / reason /
+## eta, plus what the preview draws (strip centre, where the gunship is, the point, ammo).
+func gunship_preview(cell: Vector2i) -> Dictionary:
+	var p := _hover_point()
+	var r: Dictionary = {}
+	if cell.x < 0:
+		r = {"ok": false, "reason": "ERR_OFF_MAP"}
+	elif world.has_method("can_gunship_order"):
+		r = world.call("can_gunship_order", gunship_strip, "orbit", p.x, p.z)
+	else:
+		r = {"ok": false, "reason": "ERR_GUNSHIP_REFUSED"}
+	var info: Dictionary = world.call("get_cell_info", gunship_strip) if gunship_strip.x >= 0 else {}
+	var strip := footprint_centre(info) if not info.is_empty() else p
+	var g := gunship_for(gunship_strip)
+	var from := _gunship_ground(g, strip)
+	var eta := float(r.get("eta", -1.0))
+	if eta < 0.0:
+		eta = maxf(0.0, Vector2(p.x - from.x, p.z - from.z).length() - Catalog.GUNSHIP_ORBIT_M) / Catalog.GUNSHIP_SPEED_MS
+	var ok := bool(r.get("ok", false))
+	var ammo: Dictionary = g.get("ammo", {}) if g.get("ammo", {}) is Dictionary else {}
+	return {"valid": ok, "reason": "" if ok else Catalog.gunship_reason(str(r.get("reason", ""))),
+		"requires": str(r.get("requires", "")), "cost": 0, "count": 1, "eta": eta, "point": p, "strip": strip,
+		"strip_info": info, "from": from, "ammo": ammo}
+
+
+## Small chevrons along a ring, pointing the way the gunship flies (counter-clockwise seen from above:
+## the guns on its left side look at the centre).
+func _orbit_chevrons(centre: Vector3, radius: float, col: Color, n := 8) -> void:
+	_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+	_mesh.surface_set_color(col)
+	var y := centre.y + 0.2
+	for k in n:
+		var a := TAU * (k + 0.5) / float(n)
+		var on := Vector3(centre.x + cos(a) * radius, y, centre.z + sin(a) * radius)
+		var fwd := Vector3(sin(a), 0, -cos(a))  # d/d(-a) of (cos a, sin a): counter-clockwise from above
+		var side := Vector3(cos(a), 0, sin(a))
+		_mesh.surface_add_vertex(on + fwd * 5.0)
+		_mesh.surface_add_vertex(on - fwd * 2.5 + side * 3.4)
+		_mesh.surface_add_vertex(on - fwd * 2.5 - side * 3.4)
+	_mesh.surface_end()
+
+
+## The orbit order under the cursor: the strip outlined, a dashed line from the strip (or the gunship in
+## the air) to where it joins the orbit, the 110 m target zone (faint disc + ring), the 140 m orbit
+## (dashed, with flight-direction chevrons) and the centre mark. Red when refused.
+func _draw_gunship_target(gp: Dictionary) -> void:
+	var sinfo: Dictionary = gp.strip_info
+	if not sinfo.is_empty():
+		_cells_outline(_result_cells(sinfo, [gunship_strip]), Color(T.ACCENT, 0.9))
+	if _hover.x < 0:
+		return
+	var valid: bool = gp.valid
+	var p: Vector3 = gp.point
+	var from: Vector3 = gp.from
+	var to := Vector2(p.x - from.x, p.z - from.z)
+	var join := p
+	if to.length() > Catalog.GUNSHIP_ORBIT_M:
+		var d := to.normalized()
+		join = Vector3(p.x - d.x * Catalog.GUNSHIP_ORBIT_M, p.y, p.z - d.y * Catalog.GUNSHIP_ORBIT_M)
+	_ring(from, 3.0, Color(T.ACCENT, 1.0), 20)
+	_route_dash(from, join, _tint(valid, 0.9), 0.9, 6.0)
+	_disc(p, Catalog.GUNSHIP_ZONE_M, _tint(valid, 0.11))
+	_band_ring(p, Catalog.GUNSHIP_ZONE_M, _tint(valid, 0.7), 1.0, 160)
+	_dash_ring(p, Catalog.GUNSHIP_ORBIT_M, _tint(valid, 0.95), 1.6, 40)
+	_orbit_chevrons(p, Catalog.GUNSHIP_ORBIT_M, _tint(valid, 0.95))
+	_ring(p, 2.5, _tint(valid, 1.0), 20)
+	_ring(p, 6.0, _tint(valid, 0.6), 24)
+
+
+## Selected airstrip: where the gunship is and what it does (dashed line out or home, the orbit and
+## the target zone on station, rings where rounds are about to land).
+func _draw_gunship_selection(info: Dictionary) -> void:
+	var strip := footprint_centre(info)
+	var gv: Variant = info.get("gunship", {})
+	if not (gv is Dictionary) or (gv as Dictionary).is_empty():
+		return
+	var g: Dictionary = gv
+	var st := str(g.get("state", ""))
+	var at := _gunship_ground(g, strip)
+	_ring(at, 3.0, Color(T.ACCENT, 1.0), 20)
+	if not (st in Catalog.HELI_AIR_STATES or st == "inbound"):
+		return
+	if st == "inbound" or st == "returning":
+		_route_dash(at, strip, Color(T.ACCENT, 0.8), 0.6, 4.0)
+		return
+	var t := ground_point(float(g.get("tx", strip.x)), float(g.get("ty", strip.z)))
+	if st == "outbound":
+		_route_dash(at, t, Color(T.ACCENT, 0.8), 0.6, 4.0)
+	_disc(t, Catalog.GUNSHIP_ZONE_M, Color(T.ACCENT, 0.07))
+	_band_ring(t, Catalog.GUNSHIP_ZONE_M, Color(T.ACCENT, 0.55), 1.0, 160)
+	_dash_ring(t, Catalog.GUNSHIP_ORBIT_M, Color(T.ACCENT, 0.85), 1.4, 40)
+	_orbit_chevrons(t, Catalog.GUNSHIP_ORBIT_M, Color(T.ACCENT, 0.85))
+	if world.has_method("get_state") and st == "on_station":
+		var radius := {"g25": 2.5, "g40": 3.0, "h105": 7.0}
+		for sh in _state_cache_shells():
+			var w := str(sh.get("weapon", "g25"))
+			_ring(ground_point(float(sh.get("x", 0.0)), float(sh.get("y", 0.0))), float(radius.get(w, 2.5)),
+					Color(T.DANGER, 0.9), 20)
+
+
+var _shell_cache := {"t": -1, "shells": []}
+
+
+## get_state()["gunship_shells"], read at most ten times a second (get_state is a big dictionary).
+func _state_cache_shells() -> Array:
+	var now := Time.get_ticks_msec()
+	if now - int(_shell_cache.t) > 100:
+		var s: Dictionary = world.call("get_state")
+		_shell_cache = {"t": now, "shells": s.get("gunship_shells", [])}
+	return _shell_cache.shells
+
+
+## Runway markings on the airstrip ghost: centreline dashes, threshold bars at both ends and the apron
+## (where the gunship parks, the end the rotation faces) as a solid block with a nose chevron.
+func _draw_runway_marks(cells: Array, rot: int, valid: bool) -> void:
+	if cells.is_empty():
+		return
+	var mn := Vector2i(1000000, 1000000)
+	var mx := Vector2i(-1000000, -1000000)
+	for c in cells:
+		mn = Vector2i(mini(mn.x, c.x), mini(mn.y, c.y))
+		mx = Vector2i(maxi(mx.x, c.x), maxi(mx.y, c.y))
+	var a: Vector3 = world.call("cell_to_world", mn)
+	var b: Vector3 = world.call("cell_to_world", mx)
+	var y := maxf(a.y, b.y) + 0.18
+	var centre := Vector3((a.x + b.x) * 0.5, y, (a.z + b.z) * 0.5)
+	var dir := rotation_dir(rot - rot % 2)  # towards the apron
+	var side := Vector3(-dir.z, 0, dir.x)
+	var half_len := (absf(b.x - a.x) * absf(dir.x) + absf(b.z - a.z) * absf(dir.z)) * 0.5 + CELL_M * 0.5
+	var half_w := (absf(b.x - a.x) * absf(side.x) + absf(b.z - a.z) * absf(side.z)) * 0.5 + CELL_M * 0.5
+	var line := Color(T.TEXT, 0.95) if valid else Color(T.DANGER, 0.9)
+	var quad := func(c: Vector3, along: float, across: float) -> void:
+		var p0 := c - dir * along - side * across
+		var p1 := c + dir * along - side * across
+		var p2 := c + dir * along + side * across
+		var p3 := c - dir * along + side * across
+		for v in [p0, p1, p2, p0, p2, p3]:
+			_mesh.surface_add_vertex(v)
+	# One surface, in paint order (transparent surfaces of one mesh are not sorted reliably).
+	_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+	if valid:
+		# Asphalt under the marks: reads as a runway on sunlit grass, and the white marks show on it.
+		_mesh.surface_set_color(Color(T.BG, 0.55))
+		quad.call(centre - Vector3(0, 0.01, 0), half_len - 0.3, half_w - 0.3)
+	# Apron: tinted block where the gunship parks (the end the rotation faces).
+	var apron := centre + dir * (half_len - 5.0)
+	_mesh.surface_set_color(Color(T.ACCENT, 0.55) if valid else _tint(false, 0.5))
+	quad.call(apron, 4.0, half_w - 0.4)
+	_mesh.surface_set_color(line)
+	# Centreline dashes (3 m dash, 3 m gap) between the thresholds.
+	var k := -half_len + 12.0
+	while k < half_len - 14.0:
+		quad.call(centre + dir * (k + 1.5), 1.5, 0.18)
+		k += 6.0
+	# Threshold bars at the far end (touchdown) and before the apron.
+	for end in [-1.0, 1.0]:
+		var e: Vector3 = centre + dir * (end * (half_len - (3.0 if end < 0.0 else 12.0)))
+		for i in 4:
+			quad.call(e + side * (-half_w + 1.6 + i * (half_w * 2.0 - 3.2) / 3.0), 1.6, 0.3)
+	# The parked gunship's nose chevron on the apron, pointing down the strip.
+	_mesh.surface_add_vertex(apron - dir * 3.2 + Vector3(0, 0.02, 0))
+	_mesh.surface_add_vertex(apron + dir * 1.6 + side * 2.0 + Vector3(0, 0.02, 0))
+	_mesh.surface_add_vertex(apron + dir * 1.6 - side * 2.0 + Vector3(0, 0.02, 0))
+	_mesh.surface_end()
+
+
+func _call_gunship() -> void:
+	var gp := gunship_preview(_hover)
+	if not bool(gp.valid):
+		action_result.emit({"ok": false, "key": str(gp.reason), "requires": str(gp.requires)})
+		return
+	var p: Vector3 = gp.point
+	if order_gunship(gunship_strip, "orbit", p.x, p.z):
+		set_tool("")

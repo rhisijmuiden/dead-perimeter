@@ -1786,6 +1786,34 @@ void DPWorld::fx_event(const dp::GameEvent &e) {
 		fx_.explosion(Vector3(e.f, ground(e.f, e.g), e.g), 1.1f + 0.03f * static_cast<float>(std::min(e.a, 10)));
 		return;
 	}
+	if (e.type == dp::GameEvent::GunshipImpact) { // gunship: g25 small sparkle bursts, g40 0.5, h105 2.0
+		const Vector3 p(e.f, ground(e.f, e.g), e.g);
+		const int w = dp::gunship_gun_from_id(e.key);
+		if (w == 0) {
+			fx_.explosion(p, 0.2f);
+			for (int i = 0; i < 4; ++i) { // the rest of the burst around the aim point
+				const float a = 1.7f * static_cast<float>(i) + e.f * 0.37f, r = 1.0f + 0.6f * static_cast<float>(i);
+				const float x = e.f + std::cos(a) * r, y = e.g + std::sin(a) * r;
+				fx_.impact(Vector3(x, ground(x, y) + 0.05f, y), Vector3(0, 1, 0), DPFx::SURF_DIRT, 0.04f * static_cast<float>(i + 1));
+			}
+		} else {
+			fx_.explosion(p, (w == 2 ? 2.0f : 0.5f) + 0.03f * static_cast<float>(std::min(e.a, 10)));
+		}
+		return;
+	}
+	if (e.type == dp::GameEvent::GunshipFired) { // gunship: a light pop at that gun's muzzle on the left side
+		const int w = dp::gunship_gun_from_id(e.key);
+		Vector3 p(e.f, ground(e.f, e.g) + dp::GUNSHIP_ALT, e.g);
+		if (e.a >= 0 && static_cast<size_t>(e.a) < game_.structures.size() && game_.structures[static_cast<size_t>(e.a)].kind == dp::Kind::Airstrip) {
+			const dp::Gunship &g = game_.gunship_of(e.a);
+			const int gi = std::clamp(w, 0, 2);
+			// Same pose as update_gunship_visual (no climb-out pitch: the guns only fire in the orbit).
+			const Basis bas = Basis(Vector3(0, 1, 0), g.yaw) * Basis(Vector3(0, 0, 1), g.bank);
+			p = Vector3(g.x, ground(g.x, g.y) + g.alt + 0.06f, g.y) + bas.xform(Vector3(GUNSHIP_MUZZLE[gi][0], GUNSHIP_MUZZLE[gi][1], GUNSHIP_MUZZLE[gi][2]));
+		}
+		fx_.muzzle_light(p, w == 2 ? 2.5f : (w == 1 ? 1.4f : 1.0f));
+		return;
+	}
 	if (e.type == dp::GameEvent::ArtilleryFired) { // muzzle blast: light pop + dust ring round the gun
 		const bool how = e.kind == dp::Kind::Howitzer;
 		const Vector3 p(e.f, ground(e.f, e.g), e.g);

@@ -89,6 +89,9 @@ constexpr float MG_GRIP_BEHIND = 0.37f;
 constexpr float MG_GRIP_ABOVE = 0.05f;
 inline float mg_gunner_behind(bool on_wall) { return on_wall ? 0.5f : 0.54f; }
 constexpr float MG_BARREL_ABOVE_PIVOT = 0.15f;
+// Spectre gunship gun muzzles in the aircraft frame (nose -z, left -x, origin under the fuselage
+// centre): 25 mm, 40 mm, 105 mm. The model's barrels end here and the muzzle flash pops here.
+inline constexpr float GUNSHIP_MUZZLE[3][3] = { { -2.45f, 1.5f, -4.2f }, { -2.95f, 1.72f, 2.9f }, { -3.85f, 1.7f, 4.0f } };
 inline float mg_deck_height(bool on_wall, int tier = 1) {
 	return on_wall ? std::max(MG_WALL_DECK, wall_top_height(tier) + 0.15f) : MG_TOWER_DECK;
 }
@@ -253,7 +256,13 @@ public:
 	Dictionary request_heli(const Vector2i &cell);
 	Dictionary can_heli_order(const Vector2i &cell, const String &order, double x, double y) const;
 	Dictionary heli_order(const Vector2i &cell, const String &order, double x, double y);
-	static Dictionary heli_dict(const dp::Structure &s);
+	Dictionary heli_dict(const dp::Structure &s) const;
+	// Air wing: airstrip and Spectre gunship (`cell` = any cell of the strip).
+	Dictionary can_request_gunship(const Vector2i &cell) const;
+	Dictionary request_gunship(const Vector2i &cell);
+	Dictionary can_gunship_order(const Vector2i &cell, const String &order, double x, double y) const;
+	Dictionary gunship_order(const Vector2i &cell, const String &order, double x, double y);
+	Dictionary gunship_dict(const dp::Structure &s) const;
 	PackedByteArray get_visibility() const; // vis_w x vis_h bytes, 1 = lit (4 m cells)
 	Vector2i get_visibility_size() const;
 	// Step 3f vehicles and roads
@@ -465,6 +474,21 @@ private:
 	void build_attack_helis();
 	void update_attack_helis(float real_dt);
 	void make_helipad_visual(StructVisual &v, Node3D *root, const dp::Structure &s);
+	// Air wing: the airstrip and the gunship (one at most; built once, posed per frame from the core).
+	struct GunshipVis {
+		Node3D *root = nullptr;
+		Node3D *prop[4] = {}; // blades, spun about Z
+		MeshInstance3D *disc[4] = {};
+		Ref<ShaderMaterial> disc_mat;
+		MeshInstance3D *streak[12] = {}; // shells in the air
+		float spin = 0.0f, ghost = 0.0f, rpm = 0.0f, sent_strength = -1.0f;
+		bool blades_shown = true;
+	};
+	GunshipVis gunship_vis_;
+	Ref<StandardMaterial3D> m_strip_light_, m_shell_streak_;
+	void build_gunship();
+	void update_gunship_visual(float real_dt);
+	void make_airstrip_visual(StructVisual &v, Node3D *root, const dp::Structure &s);
 	MeshInstance3D *heli_crate_ = nullptr;
 	Ref<ArrayMesh> heli_body_mesh_, heli_lights_mesh_, heli_blades_mesh_, heli_tail_mesh_, heli_cabin_mesh_, heli_slider_mesh_;
 	Ref<Shader> rotor_shader_;
@@ -495,6 +519,7 @@ private:
 	void rebuild_scaffolds();
 	// Dev counters (debug_render_stats).
 	uint64_t stat_sync_usec_ = 0;
+	uint64_t stat_gunship_usec_ = 0; // last frame: update_gunship_visual (airstrip gunship + shell streaks)
 	uint64_t stat_fx_usec_ = 0, stat_drain_usec_ = 0; // last frame: update_fx, drain_events (sim events -> FX, tracers)
 	uint64_t stat_worn_usec_ = 0, stat_worn_updates_ = 0; // last / count of worn-ground refreshes
 	uint32_t stat_wall_rebuilds_ = 0, stat_wall_color_updates_ = 0, stat_pole_lamps_ = 0;

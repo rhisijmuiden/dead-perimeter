@@ -65,11 +65,11 @@ int ready_heli(Game &g, CellPos at) {
 	g.cp = 1000.0f;
 	REQUIRE(g.request_heli(at).ok);
 	const int si = g.struct_at[static_cast<size_t>(g.cell_index(at))];
-	for (int i = 0; i < 120 * 30 && g.structures[static_cast<size_t>(si)].heli.mode != HeliMode::Parked; ++i) {
+	for (int i = 0; i < 120 * 30 && g.heli_of(si).mode != HeliMode::Parked; ++i) {
 		g.step(1.0f / 30.0f);
 		g.events.clear();
 	}
-	REQUIRE(g.structures[static_cast<size_t>(si)].heli.mode == HeliMode::Parked);
+	REQUIRE(g.heli_of(si).mode == HeliMode::Parked);
 	return si;
 }
 
@@ -108,7 +108,7 @@ TEST_CASE("air wing: request needs research, a pad, a free pad and CP; it flies 
 	g.cp = 1000.0f;
 	CHECK(g.can_request_heli(at).reason == "ERR_PAD_TAKEN");
 	const int si = g.struct_at[static_cast<size_t>(g.cell_index(at))];
-	CHECK(g.structures[static_cast<size_t>(si)].heli.mode == HeliMode::Inbound);
+	CHECK(g.heli_of(si).mode == HeliMode::Inbound);
 	CHECK(g.can_heli_order(at, "attack", 10.0f, 10.0f).reason == "ERR_HELI_BUSY");
 	std::vector<GameEvent> evs;
 	for (int i = 0; i < 120 * 30 && !find(evs, GameEvent::HeliArrived); ++i) {
@@ -118,7 +118,7 @@ TEST_CASE("air wing: request needs research, a pad, a free pad and CP; it flies 
 	}
 	REQUIRE(find(evs, GameEvent::HeliArrived) != nullptr);
 	CHECK(find(evs, GameEvent::HeliArrived)->cell == at);
-	const AttackHeli &h = g.structures[static_cast<size_t>(si)].heli;
+	const AttackHeli &h = g.heli_of(si);
 	CHECK(h.mode == HeliMode::Parked);
 	const Vec2 p = g.structures[static_cast<size_t>(si)].center();
 	CHECK(h.x == doctest::Approx(p.x));
@@ -141,14 +141,14 @@ TEST_CASE("air wing: an attack sortie kills only the dead, comes back and rearms
 	const float fuel0 = g.fuel;
 	const int killed0 = g.zombies_killed;
 	REQUIRE(g.heli_order(at, "attack", x, y).ok);
-	CHECK(g.structures[static_cast<size_t>(si)].heli.mode == HeliMode::Outbound);
+	CHECK(g.heli_of(si).mode == HeliMode::Outbound);
 	std::vector<GameEvent> evs;
 	bool on_station = false, noisy = false;
 	for (int i = 0; i < 220 * 30 && !find(evs, GameEvent::HeliOrderDone); ++i) {
 		g.step(1.0f / 30.0f);
 		evs.insert(evs.end(), g.events.begin(), g.events.end());
 		g.events.clear();
-		on_station = on_station || g.structures[static_cast<size_t>(si)].heli.mode == HeliMode::OnStation;
+		on_station = on_station || g.heli_of(si).mode == HeliMode::OnStation;
 		noisy = noisy || g.heli_noise() > 0.0f;
 	}
 	CHECK(on_station);
@@ -161,7 +161,7 @@ TEST_CASE("air wing: an attack sortie kills only the dead, comes back and rearms
 	CHECK(find(evs, GameEvent::HeliRocket) != nullptr);
 	CHECK(static_cast<int>(g.survivors.size()) == survivors0);
 	CHECK(g.fuel < fuel0);
-	AttackHeli &h = g.structures[static_cast<size_t>(si)].heli;
+	AttackHeli &h = g.heli_of(si);
 	CHECK(h.mode == HeliMode::Rearming);
 	CHECK(h.rounds < AHELI_ROUNDS);
 	CHECK(g.can_heli_order(at, "guard", 0.0f, 0.0f).reason == "ERR_HELI_BUSY");
@@ -182,7 +182,7 @@ TEST_CASE("air wing: guard circles the base until recalled; return brings it hom
 	g.fuel = 400.0f;
 	REQUIRE(g.heli_order(at, "guard", 0.0f, 0.0f).ok);
 	run(g, AHELI_STATION_S + 30.0f); // longer than an attack station: guard does not time out
-	const AttackHeli &h = g.structures[static_cast<size_t>(si)].heli;
+	const AttackHeli &h = g.heli_of(si);
 	CHECK(h.mode == HeliMode::OnStation);
 	const Vec2 c = g.base_center();
 	CHECK(std::hypot(h.x - c.x, h.y - c.y) == doctest::Approx(AHELI_GUARD_R).epsilon(0.1));
@@ -368,7 +368,7 @@ TEST_CASE("air wing: the pad list follows building and losing pads") {
 	CHECK(g.helipads_built() == 2);
 	REQUIRE(g.heli_order(b, "guard", 0.0f, 0.0f).ok);
 	run(g, 3.0f);
-	CHECK(g.structures[static_cast<size_t>(sb)].heli.flying());
+	CHECK(g.heli_of(sb).flying());
 	CHECK(g.heli_noise() == doctest::Approx(NOISE_HELICOPTER));
 	g.damage_structure(sa, 1e9f);
 	run(g, 0.5f);

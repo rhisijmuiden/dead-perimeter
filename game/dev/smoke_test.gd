@@ -65,6 +65,7 @@ func _run() -> void:
 	_air_support(w)
 	_artillery(w)
 	_helipad(w)
+	_gunship(w)
 	_clearing(w)
 	_trenches(w)
 	_vehicles(w)
@@ -370,12 +371,16 @@ func _research(w: Node3D) -> void:
 	_check(st["job_priority"] == PackedStringArray(["defence", "water", "food", "research", "repair"]), "default priority %s" % st["job_priority"])
 	var tree: Array = w.get_research_tree()
 	# 30 nodes after step 3f + heli_payload (air support, appended to the intel branch), + mortar_pit and
-	# howitzer (artillery, appended to the defence branch), + attack_helicopters (air wing, intel).
-	_check(tree.size() == 33 and tree[0]["id"] == "wall_t2" and tree[1]["requires"] == PackedStringArray(["wall_t2"]), "research tree %s" % [tree.slice(0, 2)])
+	# howitzer (artillery, appended to the defence branch), + attack_helicopters (air wing, intel),
+	# + airfield and gunship (air wing part 2, intel).
+	_check(tree.size() == 35 and tree[0]["id"] == "wall_t2" and tree[1]["requires"] == PackedStringArray(["wall_t2"]), "research tree %s" % [tree.slice(0, 2)])
 	_check(tree[30]["id"] == "mortar_pit" and tree[30]["branch"] == "defence" and tree[30]["requires"] == PackedStringArray(["mg_drill"])
 			and tree[31]["id"] == "howitzer" and tree[31]["requires"] == PackedStringArray(["mortar_pit"]), "artillery nodes %s" % [tree.slice(30)])
 	_check(tree[32]["id"] == "attack_helicopters" and tree[32]["branch"] == "intel" and tree[32]["requires"] == PackedStringArray(["heli_payload"])
 			and "helipad" in tree[32]["unlocks"], "air wing node %s" % [tree.slice(32)])
+	_check(tree[33]["id"] == "airfield" and tree[33]["branch"] == "intel" and tree[33]["requires"] == PackedStringArray(["attack_helicopters"])
+			and "airstrip" in tree[33]["unlocks"] and tree[34]["id"] == "gunship" and tree[34]["branch"] == "intel"
+			and tree[34]["requires"] == PackedStringArray(["airfield"]) and "gunship" in tree[34]["unlocks"], "gunship nodes %s" % [tree.slice(33)])
 	_check(w.get_wall_tiers().size() == 7, "wall tiers")
 	var t2: Dictionary = w.preview_wall_line(cp + Vector2i(-6, 8), cp + Vector2i(6, 8), 2)
 	_check(not t2["valid"] and t2["reason"] == "ERR_NOT_RESEARCHED", "tier 2 locked %s" % t2)
@@ -636,8 +641,8 @@ func _detection(w: Node3D) -> void:
 	for id in ["aerostat", "drones", "minefields", "radar_range"]:
 		w.debug_complete_research(id)
 	var tree: Array = w.get_research_tree()
-	# 6 step 3e nodes + heli_payload (air support).
-	_check(tree.filter(func(n): return n["branch"] == "intel").size() == 8, "intel branch has 8 nodes")
+	# 6 step 3e nodes + heli_payload (air support) + attack_helicopters, airfield, gunship (air wing).
+	_check(tree.filter(func(n): return n["branch"] == "intel").size() == 10, "intel branch has 10 nodes")
 	# Sensor, drone station, radar tower, a generator and poles.
 	var gen := _find_free(w, "generator", 0, cp, 4)
 	_check(gen.x >= 0 and w.place("generator", gen, 0), "generator placed")
@@ -898,6 +903,154 @@ func _helipad(w: Node3D) -> void:
 		w.debug_advance(1.0)
 		_check(w.get_cell_info(pad)["heli"]["state"] == "returning", "returning %s" % w.get_cell_info(pad)["heli"])
 	print("air wing: arrived %d, kills %d, rockets %d, done %s" % [he["arrived"], kills, he["rockets"], he.get("done")])
+
+
+# ---------------------------------------------------------------- air wing part 2: airstrip + Spectre gunship
+
+const GUNSHIP_KEYS := ["cell", "state", "order", "x", "y", "alt", "yaw", "bank", "tx", "ty", "ammo", "ammo_max",
+	"station_left", "rearm", "kills"]
+
+
+## A spot for the 5×36 airstrip near `from` at rotation `rot` (a few rings of candidates, not every
+## cell: one can_place checks 180 cells) whose can_place reason is `want` ("" = valid).
+func _find_airstrip(w: Node3D, from: Vector2i, rot: int, want := "") -> Vector2i:
+	for r in range(10, 90, 4):
+		for d in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1), Vector2i(1, 1), Vector2i(-1, 1),
+				Vector2i(1, -1), Vector2i(-1, -1)]:
+			var sz: Vector2i = Vector2i(5, 36) if (rot / 2) % 2 == 0 else Vector2i(36, 5)
+			var c: Vector2i = from + d * r - sz / 2
+			var res: Dictionary = w.can_place("airstrip", c, rot)
+			if (want == "" and bool(res["valid"])) or (want != "" and str(res.get("reason", "")) == want):
+				return c
+	return Vector2i(-1, -1)
+
+
+func _gunship(w: Node3D) -> void:
+	if not w.has_method("request_gunship"):
+		print("gunship: skipped (this build has no request_gunship yet)")
+		return
+	var ge := {"arrived": 0, "fired": {}, "impacts": 0, "impact_kills": 0}
+	w.connect("gunship_arrived", func(_cell): ge["arrived"] += 1)
+	w.connect("gunship_fired", func(weapon, _x, _y): ge["fired"][weapon] = int(ge["fired"].get(weapon, 0)) + 1)
+	w.connect("gunship_impact", func(_weapon, _x, _y, kills):
+		ge["impacts"] += 1
+		ge["impact_kills"] += kills)
+	w.connect("gunship_done", func(cell, kills): ge["done"] = [cell, kills])
+	w.new_game(7272)
+	var st: Dictionary = w.get_state()
+	_check(st.has("gunship") and st["gunship"] is Dictionary and st["gunship"].is_empty() and st.has("airstrip_cells")
+			and st["airstrip_cells"].is_empty() and st.has("gunship_shells"), "gunship state keys")
+	var cp: Vector2i = w.get_command_post_cell()
+	var chk: Dictionary = w.can_request_gunship(cp)
+	_check(chk["reason"] == "ERR_NOT_RESEARCHED" and chk.get("requires", "") == "gunship", "gunship locked %s" % chk)
+	var lock: Dictionary = w.can_place("airstrip", cp + Vector2i(12, 0), 0)
+	_check(lock["reason"] == "ERR_NOT_RESEARCHED" and lock.get("requires", "") == "airfield", "airstrip locked %s" % lock)
+	_check(w.get_footprint("airstrip", 0) == Vector2i(5, 36) and w.get_footprint("airstrip", 2) == Vector2i(36, 5), "airstrip footprint")
+	w.debug_add_materials(5000)
+	w.debug_complete_research("airfield")
+	w.debug_complete_research("gunship")
+	_check(w.can_request_gunship(cp)["reason"] == "ERR_NOT_AIRSTRIP", "post is no airstrip")
+	var turned := _find_airstrip(w, cp, 2)
+	_check(turned.x >= 0 and (w.can_place("airstrip", turned, 2).get("cells", PackedVector2Array()) as PackedVector2Array).size() == 180,
+			"rotated airstrip fits (180 cells) at %s" % turned)
+	var at := _find_airstrip(w, cp, 0)
+	_check(at.x >= 0 and w.place("airstrip", at, 0), "airstrip placed at %s" % at)
+	if at.x < 0:
+		return
+	var strip := at + Vector2i(2, 20)  # any cell of the strip
+	_check(_find_airstrip(w, cp, 0, "ERR_LIMIT_REACHED").x >= 0, "second airstrip: ERR_LIMIT_REACHED")
+	st = w.get_state()
+	_check(Vector2i(at) in st["airstrip_cells"], "airstrip_cells lists the strip %s" % [st["airstrip_cells"]])
+	var info: Dictionary = w.get_cell_info(strip)
+	_check(info.get("structure", "") == "airstrip" and info.get("gunship", null) is Dictionary and info["gunship"].is_empty()
+			and int(info.get("jobs", 0)) == 2, "empty strip: gunship {} and 2 jobs %s" % info)
+	_check(w.can_gunship_order(strip, "orbit", 100.0, 100.0)["reason"] == "ERR_NO_GUNSHIP", "no gunship yet")
+	_check(w.can_gunship_order(strip, "dance", 0.0, 0.0)["reason"] == "ERR_UNKNOWN_ORDER", "unknown gunship order")
+	w.debug_add_cp(500.0)
+	var r: Dictionary = w.request_gunship(strip)
+	_check(r["ok"] and r["cost"] == 400 and r["eta"] > 0.0, "request_gunship %s" % r)
+	_check(w.can_request_gunship(strip)["reason"] == "ERR_PAD_TAKEN", "strip taken")
+	_check(w.can_gunship_order(strip, "orbit", 100.0, 100.0)["reason"] == "ERR_HELI_BUSY", "busy while inbound")
+	for i in 400:
+		w.debug_advance(0.5)
+		if ge["arrived"] > 0:
+			break
+	var g: Dictionary = w.get_cell_info(strip)["gunship"]
+	_check(ge["arrived"] == 1 and g.get("state", "") == "parked", "gunship parked %s" % g)
+	for k in GUNSHIP_KEYS:
+		_check(g.has(k), "gunship dict has %s" % k)
+	_check(g.get("ammo", {}) == {"g25": 1800, "g40": 120, "h105": 30} and g.get("ammo_max", {}) == g.get("ammo", {}),
+			"full ammo %s" % [g.get("ammo")])
+	_check(w.can_gunship_order(strip, "orbit", -5.0, -5.0)["reason"] == "ERR_OFF_MAP", "orbit off the map")
+	# A dense ring of walkers far around the base (they need minutes to reach it, so the base is still
+	# standing when the rearm is checked); orbit a point on it.
+	w.debug_spawn_zombies(300, 200.0, 206.0)
+	var bc: Vector2 = w.get_base_center()
+	var tx := bc.x + 203.0
+	var ty := bc.y
+	if float(w.get_state()["fuel"]) < 150.0:
+		_check(w.can_gunship_order(strip, "orbit", tx, ty)["reason"] == "ERR_NO_FUEL", "no fuel to take off")
+		print("gunship: fuel stock below 150 L, sortie skipped")
+		return
+	var fuel0 := float(w.get_state()["fuel"])
+	chk = w.can_gunship_order(strip, "orbit", tx, ty)
+	_check(chk["ok"] and chk["eta"] > 0.0, "orbit possible %s" % chk)
+	r = w.gunship_order(strip, "orbit", tx, ty)
+	_check(r["ok"], "gunship_order orbit %s" % r)
+	var loud := false
+	var shells := false
+	var kills := 0
+	var station := 0.0
+	var on_station := false
+	for i in 600:
+		w.debug_advance(0.5)
+		st = w.get_state()
+		for src in st["noise_sources"]:
+			loud = loud or str(src.get("kind", "")) == "gunship"
+		shells = shells or not (st["gunship_shells"] as Array).is_empty()
+		var gs: Dictionary = st["gunship"]
+		if not gs.is_empty():
+			kills = maxi(kills, int(gs.get("kills", 0)))
+			if str(gs.get("state", "")) == "on_station":
+				on_station = true
+				station = float(gs.get("station_left", 0.0))
+		if ge.has("done") or (kills > 0 and ge["fired"].size() >= 2 and on_station and station < 225.0):
+			break
+	_check(float(w.get_state()["fuel"]) <= fuel0 - 149.0, "take-off used 150 L fuel")
+	_check(on_station and station < 240.0, "on station, station time running (%.1f s left)" % station)
+	_check(ge["fired"].has("g25") and ge["impacts"] > 0 and kills > 0, "guns fired and killed (fired %s, kills %d)" % [ge["fired"], kills])
+	_check(shells, "gunship_shells while firing")
+	_check(loud, "gunship noise source while flying")
+	# Re-task in the air, then recall and wait for it to land.
+	g = w.get_cell_info(strip)["gunship"]
+	if g.get("state", "") in ["outbound", "on_station"]:
+		_check(w.gunship_order(strip, "orbit", bc.x - 203.0, bc.y)["ok"], "re-task orbit in the air")
+		_check(w.gunship_order(strip, "return", 0.0, 0.0)["ok"], "return")
+		w.debug_advance(1.0)
+		_check(w.get_cell_info(strip)["gunship"]["state"] == "returning", "returning %s" % w.get_cell_info(strip)["gunship"])
+	for i in 400:
+		if ge.has("done"):
+			break
+		w.debug_advance(0.5)
+	_check(ge.has("done") and Vector2i(ge["done"][0]) == Vector2i(at), "gunship_done on the strip %s" % [ge.get("done")])
+	g = w.get_cell_info(strip)["gunship"]
+	_check(g.get("state", "") in ["rearming", "parked"], "back on the strip %s" % g)
+	# The core takes the ammo from the stock at the end of the 90 s rearm (the timer waits while the
+	# ground crew is away, and supply drops add ammo meanwhile): compare the stock across the step
+	# in which the gunship turns "parked".
+	var before := int(w.get_state()["ammo"])
+	var after := before
+	for i in 300:
+		before = int(w.get_state()["ammo"])
+		w.debug_advance(1.0)
+		after = int(w.get_state()["ammo"])
+		g = w.get_cell_info(strip)["gunship"]
+		if g.get("state", "") == "parked":
+			break
+	var crew := int(w.get_cell_info(strip).get("jobs_filled", -1))
+	_check(g.get("state", "") == "parked" and (after < before or before == 0), "rearm done and took ammo (%d -> %d, crew %d, game over %s) %s"
+			% [before, after, crew, w.get_state()["game_over"], g])
+	print("gunship: arrived %d, fired %s, impacts %d, kills %d, done %s" % [ge["arrived"], ge["fired"], ge["impacts"], kills, ge.get("done")])
 
 
 # ---------------------------------------------------------------- forest clearing

@@ -50,6 +50,11 @@ signal fire_mission_done(kind: String, kills: int, x: float, y: float)  # x, y: 
 signal heli_arrived(cell: Vector2i)
 signal heli_order_done(cell: Vector2i, order: String, kills: int)
 signal heli_rocket(x: float, y: float, kills: int)
+# Air wing (airstrip, Spectre gunship).
+signal gunship_arrived(cell: Vector2i)
+signal gunship_fired(weapon: String, x: float, y: float)
+signal gunship_impact(weapon: String, x: float, y: float, kills: int)
+signal gunship_done(cell: Vector2i, kills: int)
 # Forest clearing.
 signal clearing_done(cells: int, materials: int)
 # Trenches.
@@ -67,14 +72,14 @@ const COSTS := {"wall": 5, "gate": 20, "mg_nest": 80, "generator": 60, "pole": 4
 	"motion_sensor": 15, "drone_station": 80, "radar_tower": 120,
 	"garage": 120, "heavy_hangar": 260, "vehicle_gate": 60, "supply_depot": 100, "radio_mast": 80,  # step 3f, balance pass 1
 	"mortar_pit": 120, "howitzer": 350,  # artillery
-	"helipad": 150}  # air wing
+	"helipad": 150, "airstrip": 500}  # air wing
 const MAX_HP := {"wall": 100.0, "gate": 150.0, "mg_nest": 200.0, "generator": 120.0, "pole": 40.0, "command_post": 1500.0,
 	"field": 60.0, "farmhouse": 200.0, "hand_pump": 80.0, "water_pump": 120.0, "warehouse": 300.0,
 	"water_tower": 200.0, "tent": 80.0, "windmill": 120.0, "battery": 100.0, "research_tent": 100.0, "barracks": 400.0, "ciws": 400.0,
 	"motion_sensor": 40.0, "drone_station": 150.0, "radar_tower": 200.0,
 	"garage": 300.0, "heavy_hangar": 600.0, "vehicle_gate": 450.0, "supply_depot": 250.0, "radio_mast": 120.0,  # step 3f, balance pass 1
 	"mortar_pit": 220.0, "howitzer": 400.0,  # artillery
-	"helipad": 300.0}  # air wing
+	"helipad": 300.0, "airstrip": 900.0}  # air wing
 ## Step 3a footprints (unrotated w x h). Rotation quarter = rotation / 2; odd quarters swap w and h.
 ## The anchor cell passed to place/can_place is the top-left of the rotated footprint.
 const SIZES := {"field": Vector2i(3, 3), "farmhouse": Vector2i(2, 2), "warehouse": Vector2i(3, 2),
@@ -82,11 +87,12 @@ const SIZES := {"field": Vector2i(3, 3), "farmhouse": Vector2i(2, 2), "warehouse
 	"barracks": Vector2i(3, 2), "drone_station": Vector2i(2, 2), "radar_tower": Vector2i(2, 2),
 	"garage": Vector2i(3, 4), "heavy_hangar": Vector2i(4, 5), "supply_depot": Vector2i(3, 3),  # step 3f, balance pass 1
 	"mortar_pit": Vector2i(2, 2), "howitzer": Vector2i(3, 3),  # artillery
-	"helipad": Vector2i(3, 3)}  # air wing
+	"helipad": Vector2i(3, 3), "airstrip": Vector2i(5, 36)}  # air wing
 const JOBS := {"field": 1, "farmhouse": 2, "hand_pump": 1, "water_pump": 1, "mg_nest": 1, "research_tent": 3,
-	"mortar_pit": 2, "howitzer": 3}
+	"mortar_pit": 2, "howitzer": 3, "airstrip": 2}
 const JOB_CATEGORY := {"field": "food", "farmhouse": "food", "hand_pump": "water", "water_pump": "water", "mg_nest": "defence",
-	"research_tent": "research", "command_post": "research", "mortar_pit": "defence", "howitzer": "defence"}
+	"research_tent": "research", "command_post": "research", "mortar_pit": "defence", "howitzer": "defence",
+	"airstrip": "defence"}
 const DEFAULT_PRIORITY := ["defence", "water", "food", "research", "repair"]
 ## Step 3b wall tiers (index = tier): max HP and cost per cell.
 const WALL_HP := [0.0, 100.0, 180.0, 260.0, 420.0, 600.0, 900.0, 1400.0]
@@ -130,6 +136,9 @@ const TREE := [
 	["howitzer", "defence", 70, 5, ["mortar_pit"], ["howitzer"]],
 	# Air wing: appended to the intel branch.
 	["attack_helicopters", "intel", 60, 4, ["heli_payload"], ["helipad", "attack_heli"]],
+	# Air wing part 2: airstrip and Spectre gunship (appended to the intel branch).
+	["airfield", "intel", 60, 4, ["attack_helicopters"], ["airstrip"]],
+	["gunship", "intel", 90, 6, ["airfield"], ["gunship"]],
 ]
 const SKILL_SPEED := [1.0, 1.5, 2.0]
 ## Stub-only box colours per wall tier (the real renderer draws a model per tier).
@@ -413,6 +422,8 @@ func get_cell_info(cell: Vector2i) -> Dictionary:
 			_arty_cell_info(anchor, s, out)
 		"helipad":
 			out.heli = _heli_dict(anchor) if _helis.has(anchor) else {}
+		"airstrip":
+			out.gunship = _gunship_dict() if not _gs.is_empty() and Vector2i(_gs.cell) == anchor else {}
 	if kind == "" and _mines.has(cell):
 		out.kind = "mine"
 		out.armed = bool(_mines[cell])
@@ -524,6 +535,8 @@ func can_place(kind: String, cell: Vector2i, rotation: int) -> Dictionary:
 	if kind == "vehicle_gate":
 		return _can_place_vgate(cell, rotation)
 	if kind == "helipad" and _arty_anchors_kind("helipad").size() >= HELIPAD_MAX:
+		return {"valid": false, "cost": cost, "reason": "ERR_LIMIT_REACHED"}
+	if kind == "airstrip" and _arty_anchors_kind("airstrip").size() >= AIRSTRIP_MAX:
 		return {"valid": false, "cost": cost, "reason": "ERR_LIMIT_REACHED"}
 	if SIZES.has(kind):
 		var cells := footprint(kind, cell, rotation)
@@ -763,6 +776,8 @@ func get_state() -> Dictionary:
 		sources.append({"kind": "artillery", "amount": 30.0 * _arty_noise})
 	if _helis_flying() > 0:
 		sources.append({"kind": "attack_heli", "amount": 40.0 * _helis_flying()})
+	if _gunship_flying() or _gs_noise > 0.0:
+		sources.append({"kind": "gunship", "amount": (25.0 if _gunship_flying() else 0.0) + 30.0 * _gs_noise})
 	var demand := _demand()
 	var night := _day
 	var horde := maxi(8, roundi((10.0 + 1.2 * _noise) * (1.0 + 0.35 * (night - 1))))
@@ -873,6 +888,9 @@ func get_state() -> Dictionary:
 		"helipads_built": _arty_anchors_kind("helipad").size(),
 		"helipad_cells": _arty_anchors_kind("helipad"),  # stub only (the UI uses it when a core sends it)
 		"helipad_max": HELIPAD_MAX,
+		"gunship": _gunship_dict(),
+		"airstrip_cells": _arty_anchors_kind("airstrip"),
+		"gunship_shells": _gunship_shells(),
 		# Step 3f.
 		"vehicles": _vehicles_alive(),
 		"vehicles_out": _vehicles_out(),
@@ -1248,6 +1266,10 @@ func _add_structure(kind: String, cell: Vector2i, rot: int, tier := 1) -> void:
 			size = Vector3(1, 0.25, 1)
 			col = Color("#6d7068")
 			y = 0.125
+		"airstrip":
+			size = Vector3(1, 0.08, 1)
+			col = Color("#34383a")
+			y = 0.04
 		"mortar_pit", "howitzer":
 			size = Vector3(1, 0.7 if kind == "mortar_pit" else 1.0, 1)
 			col = Color("#8a7a58") if kind == "mortar_pit" else Color("#6f6a4c")
@@ -1285,6 +1307,8 @@ func _add_structure(kind: String, cell: Vector2i, rot: int, tier := 1) -> void:
 		var ext := mx - mn
 		n.mesh.size = Vector3(ext.x - 0.2, size.y, ext.z - 0.2)
 		n.position = (mn + mx) * 0.5 + Vector3(0, y, 0)
+		if kind == "airstrip":
+			_airstrip_marks(n, ext)
 	var hp: float = WALL_HP[clampi(tier, 1, 7)] if kind == "wall" else float(MAX_HP.get(kind, 100.0))
 	_structures[cell] = {"kind": kind, "hp": hp * _rng.randf_range(0.6, 1.0), "max_hp": hp,
 			"rot": rot, "open": false, "powered": false, "node": n, "tier": tier}
@@ -2599,6 +2623,7 @@ func _reset_3e() -> void:
 	_reset_air()
 	_reset_arty()
 	_reset_helis()
+	_reset_gunship()
 	if _intel_root == null:
 		_intel_root = Node3D.new()
 		_intel_root.name = "Intel"
@@ -2666,6 +2691,8 @@ func _vision_sources() -> Array:
 		var h: Dictionary = _helis[a]
 		if str(h.state) in HELI_FLYING:
 			out.append([Vector3(float(h.x), 0.0, float(h.y)), HELI_VISION])
+	if not _gs.is_empty() and str(_gs.state) == "on_station":  # gunship: 150 m around the orbit centre
+		out.append([Vector3(float(_gs.tx), 0.0, float(_gs.ty)), GUNSHIP_VISION])
 	return out
 
 
@@ -3089,6 +3116,7 @@ func _tick_3e(dt: float) -> void:
 	_tick_air(dt)
 	_tick_arty(dt)
 	_tick_helis(dt)
+	_tick_gunship(dt)
 	_tick_mines()
 	for i in range(_contacts.size() - 1, -1, -1):
 		var c: Dictionary = _contacts[i]
@@ -4746,3 +4774,480 @@ func debug_heli(cell: Vector2i, state: String, rounds := HELI_ROUNDS, rockets :=
 		h.y = p.y
 		h.alt = 0.0
 		h.rearm = HELI_REARM_S * 0.4 if state == "rearming" else 0.0
+
+
+# Air wing: airstrip and Spectre gunship (contract docs/ARCHITECTURE.md "Air wing: airstrip and Spectre
+# gunship", part 1). One strip (5×36, max 1, 2 ground crew) holds one gunship requested for 400 CP;
+# it flies in from the nearest map edge at 90 m/s, lands and rolls to the apron. Order orbit (x, y):
+# circles left-handed at 140 m, 150 m up, for 240 s; three guns fire by themselves at walkers within
+# 110 m of the centre (25 mm at the nearest, 40 mm at groups of 5+, 105 mm at groups of 13+). Returns
+# when the time is up or every gun is empty, rearms 90 s on the strip with >= 1 ground crew.
+
+const AIRSTRIP_MAX := 1
+const AIRSTRIP_LEN := 72.0
+const GUNSHIP_CP := 400
+const GUNSHIP_SPEED := 90.0
+const GUNSHIP_ROLL_MS := 12.0
+const GUNSHIP_ALT := 150.0
+const GUNSHIP_CLIMB := 15.0
+const GUNSHIP_ORBIT_R := 140.0
+const GUNSHIP_ORBIT_MS := 60.0
+const GUNSHIP_STATION_S := 240.0
+const GUNSHIP_ZONE_R := 110.0
+const GUNSHIP_VISION := 150.0
+const GUNSHIP_REARM_S := 90.0
+const GUNSHIP_FUEL := 150.0
+const GUNSHIP_DRAW_ALT := 26.0  # stub only: drawn low enough to stay in the isometric view
+const GUNSHIP_FLYING := ["inbound", "outbound", "on_station", "returning"]
+## weapon -> [ammo per sortie, rounds per shot, reload s, others needed nearby, within m, flight s, scatter m, kill m, hurt m]
+const GUNSHIP_GUNS := {
+	"g25": [1800, 30, 1.2, 0, 0.0, 1.5, 2.0, 2.5, 5.0],
+	"g40": [120, 1, 1.0, 4, 8.0, 1.8, 2.0, 3.0, 6.0],
+	"h105": [30, 1, 6.0, 12, 15.0, 2.5, 3.0, 7.0, 15.0],
+}
+var _gs := {}            # {} or {cell, state, order, x, y, alt, yaw, bank, tx, ty, orbit, station, rearm, ammo, cd, kills, leg, node}
+var _gs_shells: Array = []   # {weapon, x, y, t, node}
+var _gs_noise := 0.0
+
+
+func _reset_gunship() -> void:
+	if is_instance_valid(_gs.get("node")):
+		(_gs.node as Node).queue_free()
+	_gs = {}
+	for sh in _gs_shells:
+		if is_instance_valid(sh.get("node")):
+			(sh.node as Node).queue_free()
+	_gs_shells.clear()
+	_gs_noise = 0.0
+
+
+## White centreline dashes and threshold bars on the stub's asphalt box (the C++ renderer draws the real strip).
+func _airstrip_marks(n: MeshInstance3D, ext: Vector3) -> void:
+	var along_z := ext.z >= ext.x
+	var length := maxf(ext.x, ext.z)
+	var k := -length * 0.5 + 6.0
+	while k < length * 0.5 - 6.0:
+		var d := _box_node(Vector3(0.25, 0.1, 3.0) if along_z else Vector3(3.0, 0.1, 0.25), Color("#d8d8d0"))
+		d.position = Vector3(0, 0.03, k) if along_z else Vector3(k, 0.03, 0)
+		n.add_child(d)
+		k += 6.0
+	for end in [-1.0, 1.0]:
+		for i in 4:
+			var o := -3.0 + i * 2.0
+			var b := _box_node(Vector3(0.6, 0.1, 2.5) if along_z else Vector3(2.5, 0.1, 0.6), Color("#d8d8d0"))
+			b.position = Vector3(o, 0.03, end * (length * 0.5 - 2.0)) if along_z else Vector3(end * (length * 0.5 - 2.0), 0.03, o)
+			n.add_child(b)
+
+
+## Strip anchor for any cell of the airstrip, or (-1, -1).
+func _strip_at(cell: Vector2i) -> Vector2i:
+	var a: Vector2i = _occ.get(cell, cell)
+	if str(_structures.get(a, {}).get("kind", "")) == "airstrip":
+		return a
+	return Vector2i(-1, -1)
+
+
+## Unit vector from the strip centre to its apron end (rotation 0: lower y), in ground metres.
+func _strip_dir(a: Vector2i) -> Vector2:
+	match (posmod(int(_structures.get(a, {}).get("rot", 0)), 8) / 2) % 4:
+		1: return Vector2(1, 0)
+		2: return Vector2(0, 1)
+		3: return Vector2(-1, 0)
+	return Vector2(0, -1)
+
+
+func _apron(a: Vector2i) -> Vector2:
+	return _arty_centre(a) + _strip_dir(a) * (AIRSTRIP_LEN * 0.5 - 9.0)
+
+
+## Touchdown point: the far end of the strip (the aircraft lands there and rolls to the apron).
+func _touchdown(a: Vector2i) -> Vector2:
+	return _arty_centre(a) - _strip_dir(a) * (AIRSTRIP_LEN * 0.5 - 4.0)
+
+
+func _gunship_flying() -> bool:
+	return not _gs.is_empty() and str(_gs.state) in GUNSHIP_FLYING and str(_gs.get("leg", "")) != "roll"
+
+
+func _gunship_ammo_max() -> Dictionary:
+	return {"g25": GUNSHIP_GUNS.g25[0], "g40": GUNSHIP_GUNS.g40[0], "h105": GUNSHIP_GUNS.h105[0]}
+
+
+func _gunship_dict() -> Dictionary:
+	if _gs.is_empty():
+		return {}
+	return {"cell": _gs.cell, "state": _gs.state, "order": _gs.order, "x": _gs.x, "y": _gs.y, "alt": _gs.alt,
+		"yaw": _gs.yaw, "bank": _gs.bank, "tx": _gs.tx, "ty": _gs.ty, "ammo": (_gs.ammo as Dictionary).duplicate(),
+		"ammo_max": _gunship_ammo_max(), "station_left": _gs.station if str(_gs.order) == "orbit" else 0.0,
+		"rearm": _gs.rearm, "kills": _gs.kills}
+
+
+func _gunship_shells() -> Array:
+	var out: Array = []
+	for sh in _gs_shells:
+		out.append({"weapon": sh.weapon, "x": sh.x, "y": sh.y, "t": sh.t})
+	return out
+
+
+func _gunship_eta_in(a: Vector2i) -> float:
+	var td := _touchdown(a)
+	var e := _air_entry(td.x, td.y)
+	return Vector2(td.x - e.x, td.y - e.z).length() / GUNSHIP_SPEED + (AIRSTRIP_LEN - 13.0) / GUNSHIP_ROLL_MS
+
+
+func can_request_gunship(cell: Vector2i) -> Dictionary:
+	var out := {"ok": false, "reason": "", "cost": GUNSHIP_CP, "eta": -1.0}
+	var a := _strip_at(cell)
+	if a.x >= 0:
+		out.eta = _gunship_eta_in(a)
+	if _game_over:
+		out.reason = "ERR_GAME_OVER"
+	elif not _done.has("gunship"):
+		out.reason = "ERR_NOT_RESEARCHED"
+		out.requires = "gunship"
+	elif a.x < 0:
+		out.reason = "ERR_NOT_AIRSTRIP"
+	elif not _gs.is_empty():
+		out.reason = "ERR_PAD_TAKEN"
+	elif _cpts < float(GUNSHIP_CP):
+		out.reason = "ERR_NO_CP"
+	out.ok = out.reason == ""
+	return out
+
+
+func request_gunship(cell: Vector2i) -> Dictionary:
+	var c := can_request_gunship(cell)
+	if not c.ok:
+		return c
+	_cpts -= float(GUNSHIP_CP)
+	var a := _strip_at(cell)
+	var td := _touchdown(a)
+	var e := _air_entry(td.x, td.y)
+	var node := _gunship_node()
+	_intel_root.add_child(node)
+	_gs = {"cell": a, "state": "inbound", "order": "", "x": e.x, "y": e.z, "alt": GUNSHIP_ALT * 0.5,
+		"yaw": atan2(-(td.x - e.x), -(td.y - e.z)), "bank": 0.0, "tx": 0.0, "ty": 0.0, "orbit": 0.0, "station": 0.0,
+		"rearm": 0.0, "ammo": _gunship_ammo_max(), "cd": {"g25": 0.0, "g40": 0.0, "h105": 0.0}, "kills": 0,
+		"leg": "approach", "node": node}
+	return c
+
+
+func can_gunship_order(cell: Vector2i, order: String, x: float, y: float) -> Dictionary:
+	var out := {"ok": false, "reason": "", "eta": -1.0}
+	var a := _strip_at(cell)
+	var have := not _gs.is_empty() and a.x >= 0 and Vector2i(_gs.cell) == a
+	var on_map := is_finite(x) and is_finite(y) and x >= 0.0 and y >= 0.0 and x <= MAP.x * CELL and y <= MAP.y * CELL
+	var st := str(_gs.get("state", "none")) if have else "none"
+	var air := st in ["outbound", "on_station", "returning"]
+	if have and order == "orbit" and on_map:
+		var d := Vector2(x, y).distance_to(Vector2(float(_gs.x), float(_gs.y)))
+		out.eta = maxf(0.0, d - GUNSHIP_ORBIT_R) / GUNSHIP_SPEED + (0.0 if air else GUNSHIP_ALT / GUNSHIP_CLIMB * 0.5)
+	if have and order == "return":
+		out.eta = Vector2(float(_gs.x), float(_gs.y)).distance_to(_touchdown(a)) / GUNSHIP_SPEED
+	if _game_over:
+		out.reason = "ERR_GAME_OVER"
+	elif not order in ["orbit", "return"]:
+		out.reason = "ERR_UNKNOWN_ORDER"
+	elif a.x < 0:
+		out.reason = "ERR_NOT_AIRSTRIP"
+	elif not have:
+		out.reason = "ERR_NO_GUNSHIP"
+	elif st in ["inbound", "rearming"]:
+		out.reason = "ERR_HELI_BUSY"
+	elif order == "orbit" and st == "parked" and float(_gs.rearm) > 0.0 and _workers_at(a) == 0:
+		out.reason = "ERR_NO_CREW"  # parked, rearm still pending, nobody to do it
+	elif order == "orbit" and not on_map:
+		out.reason = "ERR_OFF_MAP"
+	elif order == "orbit" and not air and _fuel < GUNSHIP_FUEL:
+		out.reason = "ERR_NO_FUEL"
+	out.ok = out.reason == ""
+	return out
+
+
+func gunship_order(cell: Vector2i, order: String, x: float, y: float) -> Dictionary:
+	var c := can_gunship_order(cell, order, x, y)
+	if not c.ok:
+		return c
+	if order == "return":
+		if str(_gs.state) in ["outbound", "on_station"]:
+			_gs.state = "returning"
+			_gs.leg = "approach"
+		return c
+	if str(_gs.state) == "parked":
+		_gs.kills = 0
+		_fuel -= GUNSHIP_FUEL
+		_gs.leg = "takeoff"
+	_gs.order = "orbit"
+	_gs.tx = x
+	_gs.ty = y
+	_gs.station = GUNSHIP_STATION_S
+	_gs.state = "outbound"
+	return c
+
+
+func _gunship_node() -> Node3D:
+	var n := Node3D.new()
+	var col := Color("#4a4f52")
+	n.add_child(_box_node(Vector3(2.4, 2.4, 18.0), col))
+	var wing := _box_node(Vector3(24.0, 0.35, 3.2), col)
+	wing.position = Vector3(0, 1.0, -1.0)
+	n.add_child(wing)
+	var tail := _box_node(Vector3(9.0, 0.3, 2.0), col)
+	tail.position = Vector3(0, 0.6, 8.0)
+	n.add_child(tail)
+	var fin := _box_node(Vector3(0.3, 3.6, 2.4), col)
+	fin.position = Vector3(0, 2.4, 8.0)
+	n.add_child(fin)
+	for ex in [-8.0, -4.5, 4.5, 8.0]:
+		var eng := _box_node(Vector3(1.0, 1.0, 2.6), Color("#3a3e40"))
+		eng.position = Vector3(ex, 0.6, -2.4)
+		n.add_child(eng)
+	for gz in [-3.0, 0.5, 3.5]:  # the three guns on the left side
+		var g := _box_node(Vector3(1.6, 0.25, 0.25), Color("#1d2320"))
+		g.position = Vector3(-1.8, -0.4, gz)
+		n.add_child(g)
+	return n
+
+
+## Moves the gunship towards (x, y) at `speed`; true when there.
+func _gs_fly(x: float, y: float, speed: float, dt: float) -> bool:
+	var d := Vector2(x - float(_gs.x), y - float(_gs.y))
+	var step := speed * dt
+	if d.length() > 0.01:
+		_gs.yaw = atan2(-d.x, -d.y)
+	if d.length() <= step:
+		_gs.x = x
+		_gs.y = y
+		return true
+	var m := d.normalized() * step
+	_gs.x = float(_gs.x) + m.x
+	_gs.y = float(_gs.y) + m.y
+	return false
+
+
+## Walker index for a gun's rule (nearest to the centre for the 25 mm; else the walker in the zone with
+## the most others around it, if that is at least the rule's count), or -1.
+func _gs_target(rule: Array, c: Vector2) -> int:
+	var best := -1
+	var best_v := INF
+	for i in _zombies.size():
+		var z: Vector3 = _zombies[i]
+		var dc := Vector2(z.x - c.x, z.z - c.y).length()
+		if dc > GUNSHIP_ZONE_R:
+			continue
+		if int(rule[3]) == 0:
+			if dc < best_v:
+				best_v = dc
+				best = i
+			continue
+		var n := 0
+		for j in _zombies.size():
+			if j != i and Vector2(_zombies[j].x - z.x, _zombies[j].z - z.z).length() <= float(rule[4]):
+				n += 1
+		if n >= int(rule[3]) and -n < best_v:
+			best_v = -n
+			best = i
+	return best
+
+
+func _gs_fire(dt: float) -> void:
+	var c := Vector2(float(_gs.tx), float(_gs.ty))
+	var ammo: Dictionary = _gs.ammo
+	var cd: Dictionary = _gs.cd
+	for w in GUNSHIP_GUNS:
+		var rule: Array = GUNSHIP_GUNS[w]
+		cd[w] = maxf(0.0, float(cd[w]) - dt)
+		if int(ammo[w]) <= 0 or float(cd[w]) > 0.0:
+			continue
+		var i := _gs_target(rule, c)
+		if i < 0:
+			cd[w] = 0.25  # look again in a moment (the group search is O(n²))
+			continue
+		var tp: Vector3 = _zombies[i]
+		ammo[w] = maxi(0, int(ammo[w]) - int(rule[1]))
+		cd[w] = float(rule[2])
+		gunship_fired.emit(w, float(_gs.x), float(_gs.y))
+		var sc := Vector2.from_angle(_rng.randf() * TAU) * _rng.randf() * float(rule[6])
+		var node := _box_node(Vector3.ONE * (0.6 if w == "g25" else (1.0 if w == "g40" else 1.8)), Color("#FFB45A"))
+		_intel_root.add_child(node)
+		_gs_shells.append({"weapon": w, "x": tp.x + sc.x, "y": tp.z + sc.y, "t": float(rule[5]), "flight": float(rule[5]),
+			"fx": float(_gs.x), "fy": float(_gs.y), "node": node})
+
+
+func _gs_impacts(dt: float) -> void:
+	for k in range(_gs_shells.size() - 1, -1, -1):
+		var sh: Dictionary = _gs_shells[k]
+		sh.t = float(sh.t) - dt
+		var f := clampf(1.0 - float(sh.t) / float(sh.flight), 0.0, 1.0)
+		if is_instance_valid(sh.node):
+			(sh.node as Node3D).position = Vector3(lerpf(float(sh.fx), float(sh.x), f),
+					lerpf(GUNSHIP_DRAW_ALT, 0.5, f), lerpf(float(sh.fy), float(sh.y), f))
+		if float(sh.t) > 0.0:
+			continue
+		var rule: Array = GUNSHIP_GUNS[sh.weapon]
+		var kills := 0
+		for i in range(_zombies.size() - 1, -1, -1):
+			var d := Vector2(_zombies[i].x - float(sh.x), _zombies[i].z - float(sh.y)).length()
+			if d <= float(rule[7]) or (d <= float(rule[8]) and _rng.randf() < 0.4):
+				_zombies.remove_at(i)
+				kills += 1
+		_killed += kills
+		if not _gs.is_empty():
+			_gs.kills = int(_gs.kills) + kills
+		if sh.weapon == "h105":
+			_gs_noise = minf(1.0, _gs_noise + 0.5)
+		gunship_impact.emit(str(sh.weapon), float(sh.x), float(sh.y), kills)
+		if is_instance_valid(sh.node):
+			(sh.node as Node).queue_free()
+		_gs_shells.remove_at(k)
+
+
+func _gs_lose() -> void:
+	if is_instance_valid(_gs.get("node")):
+		(_gs.node as Node).queue_free()
+	_gs = {}
+
+
+func _tick_gunship(dt: float) -> void:
+	_gs_noise = maxf(0.0, _gs_noise - dt / 20.0)
+	_gs_impacts(dt)
+	if _gs.is_empty():
+		return
+	var a: Vector2i = _gs.cell
+	var strip_ok := _structures.has(a) and str(_structures[a].kind) == "airstrip"
+	var st := str(_gs.state)
+	if not strip_ok:
+		_gs_lose()  # parked: destroyed with the strip; in the air: diverts to High Command
+		return
+	var td := _touchdown(a)
+	var ap := _apron(a)
+	match st:
+		"inbound", "returning":
+			if str(_gs.leg) == "roll":
+				_gs.alt = 0.0
+				_gs.bank = 0.0
+				if _gs_fly(ap.x, ap.y, GUNSHIP_ROLL_MS, dt):
+					var dir := _strip_dir(a)
+					_gs.yaw = atan2(dir.x, dir.y)  # nose down the strip
+					_gs.leg = ""
+					if st == "inbound":
+						_gs.state = "parked"
+						gunship_arrived.emit(a)
+					else:
+						_gs.order = ""
+						# Rearm (90 s) with ground crew; without, it waits parked (rearm pending).
+						var full: bool = _gs.ammo == _gunship_ammo_max()
+						_gs.rearm = 0.0 if full else GUNSHIP_REARM_S
+						_gs.state = "rearming" if not full and _workers_at(a) > 0 else "parked"
+						gunship_done.emit(a, int(_gs.kills))
+			else:
+				var dd := Vector2(td.x - float(_gs.x), td.y - float(_gs.y)).length()
+				_gs.alt = minf(GUNSHIP_ALT, dd * 0.12)
+				_gs.bank = 0.0
+				if _gs_fly(td.x, td.y, GUNSHIP_SPEED, dt):
+					_gs.leg = "roll"
+		"outbound":
+			if str(_gs.get("leg", "")) == "takeoff":
+				_gs.alt = 0.0
+				var far := _arty_centre(a) - _strip_dir(a) * (AIRSTRIP_LEN * 0.5)
+				if _gs_fly(far.x, far.y, GUNSHIP_ROLL_MS * 2.0, dt):
+					_gs.leg = ""
+			else:
+				_gs.alt = minf(GUNSHIP_ALT, float(_gs.alt) + GUNSHIP_CLIMB * dt)
+				var t := Vector2(float(_gs.tx), float(_gs.ty))
+				var to := t - Vector2(float(_gs.x), float(_gs.y))
+				if to.length() <= GUNSHIP_ORBIT_R + 2.0:
+					_gs.state = "on_station"
+					_gs.orbit = atan2(-to.y, -to.x)
+				else:
+					var aim := t - to.normalized() * GUNSHIP_ORBIT_R
+					_gs_fly(aim.x, aim.y, GUNSHIP_SPEED, dt)
+		"on_station":
+			_gs.alt = minf(GUNSHIP_ALT, float(_gs.alt) + GUNSHIP_CLIMB * dt)
+			_gs.bank = 0.35
+			# Left-handed: counter-clockwise seen from above (x east, y south), guns on the left at the centre.
+			_gs.orbit = float(_gs.orbit) - GUNSHIP_ORBIT_MS / GUNSHIP_ORBIT_R * dt
+			var nx := float(_gs.tx) + cos(float(_gs.orbit)) * GUNSHIP_ORBIT_R
+			var ny := float(_gs.ty) + sin(float(_gs.orbit)) * GUNSHIP_ORBIT_R
+			_gs.yaw = atan2(-(nx - float(_gs.x)), -(ny - float(_gs.y)))
+			_gs.x = nx
+			_gs.y = ny
+			_gs.station = maxf(0.0, float(_gs.station) - dt)
+			_gs_fire(dt)
+			var empty := int(_gs.ammo.g25) <= 0 and int(_gs.ammo.g40) <= 0 and int(_gs.ammo.h105) <= 0
+			if float(_gs.station) <= 0.0 or empty:
+				_gs.state = "returning"
+				_gs.leg = "approach"
+		"parked":
+			if float(_gs.rearm) > 0.0 and _workers_at(a) > 0:  # crew back: the pending rearm starts
+				_gs.state = "rearming"
+		"rearming":
+			if _workers_at(a) > 0:  # crew gone mid-rearm: the timer waits
+				_gs.rearm = maxf(0.0, float(_gs.rearm) - dt)
+			if float(_gs.rearm) <= 0.0:
+				# The ammo comes out of the stock at the end of the rearm (like the core).
+				var am: Dictionary = _gunship_ammo_max()
+				var used := (int(am.g25) - int(_gs.ammo.g25)) / 10 + (int(am.g40) - int(_gs.ammo.g40)) * 2 \
+						+ (int(am.h105) - int(_gs.ammo.h105)) * 6
+				_ammo = maxi(0, _ammo - used)
+				_gs.ammo = _gunship_ammo_max()
+				_gs.state = "parked"
+	var n: Node3D = _gs.node
+	var gc := world_to_cell(Vector3(float(_gs.x), 0.0, float(_gs.y)))
+	var gy: float = cell_to_world(gc).y if gc.x >= 0 else 0.0
+	n.position = Vector3(float(_gs.x), gy + 1.3 + minf(float(_gs.alt), GUNSHIP_DRAW_ALT), float(_gs.y))
+	n.rotation = Vector3(0.0, float(_gs.yaw), float(_gs.bank))
+
+
+## Stub only: puts the strip's gunship in `state` (requests one first), for screenshots.
+func debug_gunship(cell: Vector2i, state: String, ammo := {}) -> void:
+	var a := _strip_at(cell)
+	if a.x < 0:
+		return
+	if _gs.is_empty():
+		_done["gunship"] = true
+		_cpts += float(GUNSHIP_CP)
+		request_gunship(a)
+	var ap := _apron(a)
+	_gs.state = state
+	_gs.leg = ""
+	_gs.ammo = _gunship_ammo_max()
+	(_gs.ammo as Dictionary).merge(ammo, true)
+	if state in ["parked", "rearming"]:
+		_gs.x = ap.x
+		_gs.y = ap.y
+		_gs.alt = 0.0
+		var dir := _strip_dir(a)
+		_gs.yaw = atan2(dir.x, dir.y)
+		_gs.rearm = GUNSHIP_REARM_S * 0.6 if state == "rearming" else 0.0
+		if state == "rearming":
+			(_gs.ammo as Dictionary).merge({"g25": 600, "g40": 40, "h105": 8}, true)
+
+
+# Stub versions of the C++ debug helpers the smoke test uses (so its air wing sections run on the stub too).
+
+func debug_add_materials(n: int) -> void:
+	_materials += n
+
+
+func debug_add_cp(n: float) -> void:
+	_cpts += n
+
+
+## Advances `seconds` of game time in 0.1 s steps (game speed 1 while it runs).
+func debug_advance(seconds: float) -> void:
+	var keep := _time_scale
+	_time_scale = 1.0
+	var left := seconds
+	while left > 0.0:
+		_process(minf(0.1, left))
+		left -= 0.1
+	_time_scale = keep
+
+
+func debug_spawn_zombies(count: int, min_r: float, max_r: float) -> void:
+	var bc := get_base_center()
+	for i in count:
+		var a := _rng.randf() * TAU
+		var r := _rng.randf_range(min_r, max_r)
+		_zombies.append(Vector3(bc.x + cos(a) * r, 0.0, bc.y + sin(a) * r))

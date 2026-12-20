@@ -2756,12 +2756,14 @@ Core: `src/core/game_gunship.cpp`; numbers in `game.h` (`AIRSTRIP_*`, `GUNSHIP_*
   `ERR_GAME_OVER`, `ERR_NOT_RESEARCHED` (+ `requires`), `ERR_NOT_AIRSTRIP`, `ERR_PAD_TAKEN`, `ERR_NO_CP`.
 - `can_gunship_order(cell, order, x, y) -> {ok, reason, eta}` / `gunship_order(cell, order, x, y)`.
   Orders `orbit` / `return`. Reasons: `ERR_GAME_OVER`, `ERR_UNKNOWN_ORDER`, `ERR_NOT_AIRSTRIP`,
-  `ERR_NO_GUNSHIP`, `ERR_HELI_BUSY` (inbound or rearming), `ERR_OFF_MAP`, `ERR_NO_FUEL`, `ERR_NO_CREW`
-  (taking off for a new sortie needs a fuelled and rearmed aircraft; no crew blocks the rearm, not the order).
+  `ERR_NO_GUNSHIP`, `ERR_HELI_BUSY` (inbound, landing roll or rearming), `ERR_OFF_MAP`, `ERR_NO_FUEL`,
+  `ERR_NO_CREW` (only a parked gunship whose rearm is still pending and has no ground crew).
+  A re-task in the air keeps the remaining station time; a new sortie (or one returning) gets the full 240 s.
 - `get_state()["gunship"]`: `{}` or `{cell (strip origin), state, order, x, y, alt, yaw, bank, tx, ty,
   ammo: {g25, g40, h105}, ammo_max: {...}, station_left, rearm, kills}`. Also `airstrip_cells:
   Array[Vector2i]` and `gunship_shells: [{weapon, x, y, t}]` (in flight, for FX).
-- `get_cell_info` on the strip: `gunship` = the same dict or `{}`.
+- `get_cell_info` on the strip: `gunship` = the same dict or `{}`. Every structure also gets `rotation`
+  (0..3 as placed). Walkers on the strip wear it at `AIRSTRIP_WEAR_DPS` 0.1 HP/s each.
 - Signals: `gunship_arrived(cell)`, `gunship_fired(weapon, x, y)` (aircraft position, for muzzle FX),
   `gunship_impact(weapon, x, y, kills)`, `gunship_done(cell, kills)` (back on the strip after a sortie).
 

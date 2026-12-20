@@ -625,6 +625,9 @@ float Game::veh_cell_cost(int cell, int own, bool wide) const {
 		if (is_gate(s.kind)) {
 			return gate_cell_cost(s, cell, terrain.w, wide); // own gates open as the vehicle passes
 		}
+		if (s.kind == Kind::Airstrip) {
+			return 1.0f / ROAD_SPEED; // air wing: driven over like a road
+		}
 		return si == own ? 1.0f : -1.0f; // its own building (the bay)
 	}
 	if (!mines_.empty() && mines_[i] == 1) {
@@ -669,7 +672,7 @@ float Game::veh_speed_factor(const Vehicle &v, int cell) const {
 	}
 	const int32_t si = struct_at[static_cast<size_t>(cell)];
 	const int road = road_at(cell);
-	if (road == ROAD_ROAD || (si >= 0 && is_gate(structures[static_cast<size_t>(si)].kind))) {
+	if (road == ROAD_ROAD || (si >= 0 && (is_gate(structures[static_cast<size_t>(si)].kind) || structures[static_cast<size_t>(si)].kind == Kind::Airstrip))) {
 		return vi.speed_road;
 	}
 	if (road == ROAD_PATH) {
@@ -736,7 +739,8 @@ void Game::ensure_vehicle_grid() const {
 				const Structure &s = structures[static_cast<size_t>(si)];
 				const bool gate = is_gate(s.kind);
 				any_gate = any_gate || gate;
-				cost[i] = gate ? gate_cell_cost(s, static_cast<int>(i), W, g == 1) : -1.0f; // own gates open
+				// Own gates open; the airstrip is driven over like a road.
+				cost[i] = gate ? gate_cell_cost(s, static_cast<int>(i), W, g == 1) : (s.kind == Kind::Airstrip ? 1.0f / ROAD_SPEED : -1.0f);
 			} else {
 				// Own armed mines are avoided; dug trenches are closed to vehicles.
 				cost[i] = (!mines_.empty() && mines_[i] == 1) || (!trench_.empty() && trench_[i] == 2) ? -1.0f : veh_static_[i];

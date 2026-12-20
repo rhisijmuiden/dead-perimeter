@@ -49,6 +49,9 @@ const ResearchInfo NODES[RESEARCH_COUNT] = {
 	{ "howitzer", "defence", 70, 5.0f, R(Research::MortarPit), "howitzer" },
 	// Air wing: helipads and the attack helicopter.
 	{ "attack_helicopters", "intel", 60, 4.0f, R(Research::HeliPayload), "helipad,attack_heli" },
+	// Air wing: the airstrip, then the Spectre gunship on it.
+	{ "airfield", "intel", 60, 4.0f, R(Research::AttackHelicopters), "airstrip" },
+	{ "gunship", "intel", 90, 6.0f, R(Research::Airfield), "gunship" },
 };
 const ResearchInfo NO_NODE = { "", "", 0, 0.0f, -1, "" };
 
@@ -126,6 +129,8 @@ int research_for_kind(Kind k) {
 			return static_cast<int>(Research::Howitzer);
 		case Kind::Helipad:
 			return static_cast<int>(Research::AttackHelicopters);
+		case Kind::Airstrip:
+			return static_cast<int>(Research::Airfield);
 		default:
 			return -1;
 	}
