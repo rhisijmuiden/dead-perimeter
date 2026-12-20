@@ -2121,6 +2121,8 @@ func _on_preview_changed(info: Dictionary) -> void:
 		_tip_labels.tier.text = tr("TIP_TIER").format({"tier": tier, "name": tr(Catalog.tier_name_key(tier))})
 	if tool == "upgrade":
 		_tip_labels.name.text = tr("TIP_UPGRADE_TO").format({"tier": tier})
+	elif tool == "wall" and info.get("extend", false):
+		_tip_labels.name.text = tr("TIP_WALL_EXTEND").format({"tier": tier})
 	elif tool == "demolish" and str(info.get("structure", "")) == "command_post":
 		_tip_labels.name.text = tr("STRUCT_COMMAND_POST")
 	elif tool == "demolish" and str(info.get("structure", "")) != "":
@@ -2129,6 +2131,9 @@ func _on_preview_changed(info: Dictionary) -> void:
 		_tip_labels.name.text = tr(name_key)
 	var count: int = info.get("count", 1)
 	_tip_labels.count.text = tr("TIP_CELLS").format({"n": count}) if tool in Catalog.LINE_TOOLS and count > 1 else ""
+	if tool == "wall" and info.get("chain", false):
+		# Polyline: the next line starts where the last one ended.
+		_tip_labels.count.text = (_tip_labels.count.text + "  ·  " if _tip_labels.count.text != "" else "") + tr("TIP_WALL_CHAIN")
 	if info.has("size"):
 		var sz: Vector2i = info.size
 		_tip_labels.count.text = tr("TIP_SIZE").format({"w": sz.x, "h": sz.y})
