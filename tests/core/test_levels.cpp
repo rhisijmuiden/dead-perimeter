@@ -161,3 +161,33 @@ TEST_CASE("levels: upgrade all raises every windmill one level, lowest first, wh
 	CHECK(g.upgrade_all_buildings(Kind::Wall) == 0);
 	CHECK(g.upgrade_all_buildings(Kind::None) == 0);
 }
+
+TEST_CASE("levels: pole -> power pylon -> HV pylon spans further and rebuilds the grid") {
+	Game g;
+	g.new_game(42);
+	g.materials = 1000;
+	const CellPos p = free_cell(g, 8);
+	REQUIRE(g.place("pole", p, 0));
+	const Structure *s = g.structure_at(p);
+	REQUIRE(s);
+	CHECK(g.can_upgrade_building(p).required == "power_pylons");
+	g.complete_research_now("power_pylons");
+	REQUIRE(g.upgrade_building(p));
+	CHECK(s->level == 1);
+	CHECK(s->max_hp == doctest::Approx(POLE_LEVEL_HP[1]));
+	CHECK(g.can_upgrade_building(p).required == "hv_lines");
+	g.complete_research_now("hv_lines");
+	REQUIRE(g.upgrade_building(p));
+	CHECK(s->level == 2);
+	// The next step rebuilds the power nodes with the pylon's reach.
+	g.step(1.0f / 30.0f);
+	bool found = false;
+	for (size_t k = 0; k < g.power_nodes.size(); ++k) {
+		if (g.structures[static_cast<size_t>(g.power_node_struct[k])].x == p.x && g.structures[static_cast<size_t>(g.power_node_struct[k])].y == p.y) {
+			found = true;
+			CHECK(g.power_nodes[k].reach == doctest::Approx(POLE_LEVEL_REACH[2]));
+			CHECK(g.power_nodes[k].feed == doctest::Approx(POLE_LEVEL_FEED[2]));
+		}
+	}
+	CHECK(found);
+}

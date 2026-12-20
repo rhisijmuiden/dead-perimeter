@@ -1751,7 +1751,11 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 		case dp::Kind::Pole: {
 			{
 				MeshBuilder mb;
-				bld::pole(mb);
+				if (s.level > 0) {
+					bld::pylon(mb, s.level); // building levels: power pylon / HV pylon
+				} else {
+					bld::pole(mb);
+				}
 				add_built(root, mb, m_model_);
 			}
 			// Many poles: cheap lights. Short range, faded out with distance, at most POLE_LAMPS_MAX

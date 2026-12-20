@@ -48,6 +48,7 @@ void hand_pump(MeshBuilder &mb);
 void water_pump(MeshBuilder &mb);
 void farmhouse(MeshBuilder &mb, MeshBuilder &glass, float W, float H);
 void pole(MeshBuilder &mb);
+void pylon(MeshBuilder &mb, int level); // building levels: 1 power pylon, 2 HV pylon
 // Balance pass 1: fenced supply yard (W x H metres, gateway on +Z), loads varied by seed.
 void supply_depot(MeshBuilder &mb, float W, float H, uint32_t seed);
 // Balance pass 2: lattice radio mast with guy wires, loudspeakers and a beacon (1 cell, ~13 m).

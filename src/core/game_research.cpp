@@ -47,6 +47,9 @@ const ResearchInfo NODES[RESEARCH_COUNT] = {
 	// Building levels (power-grid pass): windmill upgrades in place.
 	{ "large_windmills", "economy", 25, 3.0f, -1, "" },
 	{ "wind_turbines", "economy", 50, 5.0f, R(Research::LargeWindmills), "", R(Research::BatteryBanks) },
+	// Pole upgrades: longer spans, fewer poles.
+	{ "power_pylons", "economy", 20, 2.0f, -1, "" },
+	{ "hv_lines", "economy", 40, 4.0f, R(Research::PowerPylons), "" },
 };
 const ResearchInfo NO_NODE = { "", "", 0, 0.0f, -1, "" };
 

@@ -128,6 +128,13 @@ constexpr float WINDMILL_LEVEL_KW[BUILDING_LEVEL_MAX + 1] = { WINDMILL_KW, 24.0f
 constexpr float WINDMILL_LEVEL_NOISE[BUILDING_LEVEL_MAX + 1] = { NOISE_WINDMILL, 3.0f, 4.0f };
 constexpr float WINDMILL_LEVEL_HP[BUILDING_LEVEL_MAX + 1] = { 120.0f, 200.0f, 320.0f };
 constexpr int WINDMILL_LEVEL_COST[BUILDING_LEVEL_MAX + 1] = { 0, 90, 180 }; // materials for reaching the level
+// Pole: 0 pole (12 m), 1 power pylon (24 m), 2 HV pylon (48 m between carriers, feeds consumers
+// within 24 m). Two carriers link within the longer of their reaches, so one pylon picks up the
+// small poles round it. Fewer poles for the same grid.
+constexpr float POLE_LEVEL_REACH[BUILDING_LEVEL_MAX + 1] = { 12.0f, 24.0f, 48.0f };
+constexpr float POLE_LEVEL_FEED[BUILDING_LEVEL_MAX + 1] = { 12.0f, 24.0f, 24.0f };
+constexpr float POLE_LEVEL_HP[BUILDING_LEVEL_MAX + 1] = { 40.0f, 90.0f, 200.0f };
+constexpr int POLE_LEVEL_COST[BUILDING_LEVEL_MAX + 1] = { 0, 20, 50 };
 
 // ---------------------------------------------------------------- step 3b research + wall tiers
 // Numbers from docs/ARCHITECTURE.md "Step 3b contract: research tree + wall tiers" (first pass).
@@ -532,6 +539,8 @@ enum class Research : uint8_t {
 	HeliPayload, // air support: decoy drop + bomb run (intel, after drones)
 	LargeWindmills, // building levels: windmill level 1
 	WindTurbines, // windmill level 2
+	PowerPylons, // pole level 1
+	HvLines, // pole level 2
 	Count
 };
 constexpr int RESEARCH_COUNT = static_cast<int>(Research::Count);
