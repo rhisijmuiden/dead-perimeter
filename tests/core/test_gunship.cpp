@@ -77,6 +77,7 @@ CellPos strip(Game &g) {
 // Requests the gunship for the strip and flies it in. Returns the strip's structure index.
 int ready_gunship(Game &g, CellPos at) {
 	g.cp = 1000.0f;
+	INFO(g.can_request_gunship(at).reason);
 	REQUIRE(g.request_gunship(at).ok);
 	const int si = g.struct_at[static_cast<size_t>(g.cell_index(at))];
 	for (int i = 0; i < 180 * 30 && g.gunship_of(si).mode != HeliMode::Parked; ++i) {
@@ -611,4 +612,180 @@ TEST_CASE("gunship: a re-task in the air keeps the remaining station time") {
 	const float left = gs.station;
 	REQUIRE(g.gunship_order(at, "orbit", base.x + 120.0f, base.y).ok);
 	CHECK(gs.station == doctest::Approx(left));
+}
+
+// ---------------------------------------------------------------- part 2: the gunner seat
+// docs/ARCHITECTURE.md "Air wing: Spectre gunner seat (part 2: thermal view, manual fire, sound)".
+
+namespace {
+
+// A gunship on station over (x, y) (requested first when the strip has none). Returns the strip's
+// structure index.
+int on_station(Game &g, CellPos at, float x, float y) {
+	const int si0 = g.struct_at[static_cast<size_t>(g.cell_index(at))];
+	const int si = g.gunship_of(si0).present() ? si0 : ready_gunship(g, at);
+	g.fuel = 1000.0f;
+	REQUIRE(g.gunship_order(at, "orbit", x, y).ok);
+	for (int i = 0; i < 120 * 30 && g.gunship_of(si).mode != HeliMode::OnStation; ++i) {
+		g.step(1.0f / 30.0f);
+		g.events.clear();
+	}
+	REQUIRE(g.gunship_of(si).mode == HeliMode::OnStation);
+	return si;
+}
+
+// Steps until gun w of the gunship is reloaded (at most 10 s).
+void reload(Game &g, int si, int w) {
+	for (int i = 0; i < 300 && g.gunship_of(si).cd[w] > 0.0f; ++i) {
+		g.step(1.0f / 30.0f);
+		g.events.clear();
+	}
+	REQUIRE(g.gunship_of(si).cd[w] <= 0.0f);
+}
+
+} // namespace
+
+TEST_CASE("gunship gunner: the seat only on station; no automatic fire while manned") {
+	Game g;
+	const Vec2 base = setup(g);
+	g.complete_research_now("gunship");
+	const CellPos at = strip(g);
+	CHECK_FALSE(g.gunship_gunner(at, true)); // no gunship yet
+	const int si = ready_gunship(g, at);
+	CHECK_FALSE(g.gunship_gunner(at, true)); // parked
+	CHECK_FALSE(g.gunship_of(si).gunner);
+	const float x = base.x + 260.0f, y = base.y;
+	on_station(g, at, x, y);
+	pack(g, x, y, 80, 12.0f);
+	REQUIRE(g.gunship_gunner(at, true));
+	CHECK(g.gunship_of(si).gunner);
+	const int ammo[3] = { g.gunship_of(si).ammo[0], g.gunship_of(si).ammo[1], g.gunship_of(si).ammo[2] };
+	const std::vector<GameEvent> evs = run(g, 15.0f);
+	CHECK(count(evs, GameEvent::GunshipFired) == 0);
+	for (int w = 0; w < GUNSHIP_GUNS; ++w) {
+		CHECK(g.gunship_of(si).ammo[w] == ammo[w]);
+	}
+	// Leaving the seat: the guns pick their own targets again.
+	REQUIRE(g.gunship_gunner(at, false));
+	CHECK_FALSE(g.gunship_of(si).gunner);
+	CHECK(count(run(g, 5.0f), GameEvent::GunshipFired) > 0);
+	CHECK_FALSE(g.gunship_gunner({ -3, -3 }, true));
+}
+
+TEST_CASE("gunship gunner: manned fire hits where aimed, reloads and uses ammo") {
+	Game g;
+	const Vec2 base = setup(g);
+	g.complete_research_now("gunship");
+	const CellPos at = strip(g);
+	const float x = base.x + 260.0f, y = base.y;
+	const int si = on_station(g, at, x, y);
+	// Two groups inside the zone: the automatic rule would pick the bigger one at the centre; the
+	// gunner aims at the small one off-centre.
+	pack(g, x, y, 60, 10.0f);
+	const float ax = x + 60.0f, ay = y - 40.0f;
+	pack(g, ax, ay, 6, 2.0f, 9000u);
+	REQUIRE(g.gunship_gunner(at, true));
+	const Gunship &gs = g.gunship_of(si);
+	for (int w = 0; w < GUNSHIP_GUNS; ++w) {
+		reload(g, si, w);
+	}
+	const int survivors0 = static_cast<int>(g.survivors.size());
+	const int h0 = gs.ammo[2];
+	const HeliCheck c = g.gunship_fire(at, "h105", ax, ay);
+	INFO(c.reason);
+	REQUIRE(c.ok);
+	CHECK(c.eta == doctest::Approx(gunship_gun(2).flight));
+	CHECK(gs.ammo[2] == h0 - 1);
+	CHECK(gs.cd[2] == doctest::Approx(gunship_gun(2).reload));
+	CHECK(g.gunship_fire(at, "h105", ax, ay).reason == "ERR_RELOADING");
+	REQUIRE(!g.gunship_shells().empty());
+	const GunshipShell &sh = g.gunship_shells().back();
+	CHECK(std::hypot(sh.x - ax, sh.y - ay) <= gunship_gun(2).scatter + 1e-3f);
+	std::vector<GameEvent> evs = run(g, 3.0f);
+	const GameEvent *imp = find(evs, GameEvent::GunshipImpact);
+	REQUIRE(imp != nullptr);
+	CHECK(imp->key == "h105");
+	CHECK(std::hypot(imp->f - ax, imp->g - ay) <= gunship_gun(2).scatter + 1e-3f);
+	CHECK(imp->a >= 4); // the small group is gone
+	int big = 0;
+	for (size_t k = 0; k < g.horde.capacity(); ++k) {
+		big += g.horde.alive[k] && std::hypot(g.horde.x[k] - x, g.horde.y[k] - y) <= 12.0f ? 1 : 0;
+	}
+	CHECK(big >= 55); // the big one is untouched (no automatic fire while manned)
+	CHECK(gs.kills >= imp->a);
+	CHECK(count(evs, GameEvent::SurvivorDied) == 0);
+	CHECK(static_cast<int>(g.survivors.size()) >= survivors0);
+	// g25: a burst of 30 per call.
+	const int g0 = gs.ammo[0];
+	REQUIRE(g.gunship_fire(at, "g25", x, y).ok);
+	CHECK(gs.ammo[0] == g0 - 30);
+	CHECK(gs.cd[0] == doctest::Approx(gunship_gun(0).reload));
+	// Out of ammo.
+	reload(g, si, 1);
+	g.gunship_of(si).ammo[1] = 0;
+	CHECK(g.gunship_fire(at, "g40", x, y).reason == "ERR_NO_AMMO");
+}
+
+TEST_CASE("gunship gunner: fire reasons in order") {
+	Game g;
+	const Vec2 base = setup(g);
+	g.complete_research_now("gunship");
+	const CellPos at = strip(g);
+	const float nan = std::numeric_limits<float>::quiet_NaN();
+	const float x = base.x + 260.0f, y = base.y;
+	CHECK(g.gunship_fire({ -5, 99999 }, "g40", x, y).reason == "ERR_NOT_AIRSTRIP");
+	CHECK(g.gunship_fire(at, "g40", x, y).reason == "ERR_NO_GUNSHIP");
+	const int si = on_station(g, at, x, y);
+	CHECK(g.gunship_fire(at, "g40", x, y).reason == "ERR_NOT_MANNED");
+	REQUIRE(g.gunship_gunner(at, true));
+	CHECK(g.gunship_fire(at, "nuke", nan, y).reason == "ERR_UNKNOWN_WEAPON");
+	CHECK(g.gunship_fire(at, "g40", nan, y).reason == "ERR_OFF_MAP");
+	CHECK(g.gunship_fire(at, "g40", -1.0f, y).reason == "ERR_OFF_MAP");
+	g.gunship_of(si).cd[1] = 0.5f;
+	g.gunship_of(si).ammo[1] = 0;
+	CHECK(g.gunship_fire(at, "g40", x - 200.0f, y).reason == "ERR_RELOADING");
+	g.gunship_of(si).cd[1] = 0.0f;
+	CHECK(g.gunship_fire(at, "g40", x - 200.0f, y).reason == "ERR_NO_AMMO");
+	g.gunship_of(si).ammo[1] = 10;
+	CHECK(g.gunship_fire(at, "g40", x - GUNSHIP_AIM_R - 1.0f, y).reason == "ERR_OUT_OF_RANGE");
+	CHECK(g.gunship_fire(at, "g40", x - GUNSHIP_AIM_R + 1.0f, y).ok); // farther than the zone, inside the aim radius
+	CHECK(g.gunship_of(si).ammo[1] == 9);
+}
+
+TEST_CASE("gunship gunner: the seat drops on return, at the end of the station and on landing") {
+	Game g;
+	const Vec2 base = setup(g);
+	g.complete_research_now("gunship");
+	const CellPos at = strip(g);
+	const float x = base.x + 260.0f, y = base.y;
+	const int si = on_station(g, at, x, y);
+	const Gunship &gs = g.gunship_of(si);
+	// Return order.
+	REQUIRE(g.gunship_gunner(at, true));
+	REQUIRE(g.gunship_order(at, "return", 0.0f, 0.0f).ok);
+	CHECK_FALSE(gs.gunner);
+	CHECK(g.gunship_fire(at, "g40", x, y).reason == "ERR_NOT_MANNED");
+	CHECK_FALSE(g.gunship_gunner(at, true)); // not on station
+	// Re-tasked back out: on station again, then the station time runs out.
+	REQUIRE(g.gunship_order(at, "orbit", x, y).ok);
+	for (int i = 0; i < 120 * 30 && gs.mode != HeliMode::OnStation; ++i) {
+		g.step(1.0f / 30.0f);
+		g.events.clear();
+	}
+	REQUIRE(gs.mode == HeliMode::OnStation);
+	REQUIRE(g.gunship_gunner(at, true));
+	g.gunship_of(si).station = 0.5f;
+	run(g, 1.0f);
+	CHECK(gs.mode == HeliMode::Returning);
+	CHECK_FALSE(gs.gunner);
+	// Home: still not manned after landing.
+	std::vector<GameEvent> evs;
+	for (int i = 0; i < 300 * 30 && !find(evs, GameEvent::GunshipDone); ++i) {
+		g.step(1.0f / 30.0f);
+		evs.insert(evs.end(), g.events.begin(), g.events.end());
+		g.events.clear();
+	}
+	REQUIRE(find(evs, GameEvent::GunshipDone) != nullptr);
+	CHECK_FALSE(gs.gunner);
+	CHECK(g.gunship_fire(at, "g40", x, y).reason == "ERR_NOT_MANNED");
 }

@@ -1,5 +1,6 @@
-// Air wing: the airstrip and its Spectre gunship (part 1: orbit + automatic fire). Contract:
-// docs/ARCHITECTURE.md "Air wing: airstrip and Spectre gunship (part 1: orbit + automatic fire)". One
+// Air wing: the airstrip and its Spectre gunship (part 1: orbit + automatic fire; part 2: the gunner
+// seat, manned fire). Contracts: docs/ARCHITECTURE.md "Air wing: airstrip and Spectre gunship (part 1:
+// orbit + automatic fire)" and "Air wing: Spectre gunner seat (part 2: ...)". One
 // airstrip holds one gunship, requisitioned from High Command for CP; it flies in from the map edge,
 // lands and parks on the apron. Orders: orbit an area (circle it left-handed, the three guns on the left
 // side fire on their own), return. Shells only hurt the dead; back on the strip the ground crew rearms
@@ -296,6 +297,7 @@ HeliCheck Game::gunship_order(CellPos cell, const std::string &order, float x, f
 			g.leg = 0;
 			g.leg_t = 0.0f;
 		}
+		g.gunner = false;
 		return c;
 	}
 	if (!g.flying()) {
@@ -316,6 +318,7 @@ HeliCheck Game::gunship_order(CellPos cell, const std::string &order, float x, f
 		g.station = GUNSHIP_STATION_S;
 	}
 	g.mode = HeliMode::Outbound;
+	g.gunner = false; // re-tasked: off station until it reaches the new orbit
 	return c;
 }
 
@@ -435,12 +438,38 @@ int Game::gunship_target(int weapon, float cx, float cy) const {
 	return -1;
 }
 
-// The three guns, each on its own reload; a shell lands after its flight time with scatter.
-void Game::gunship_fire(int strip, Gunship &g, float dt) {
+// One shot (g25: a burst) of gun `w` at (x, y): ammo, reload, a shell landing after its flight time
+// with scatter, and the muzzle event.
+void Game::gunship_shoot(int strip, Gunship &g, int w, float x, float y) {
+	const GunshipGunInfo &gi = GUNS[w];
+	g.ammo[w] -= std::min(gi.per_shot, g.ammo[w]);
+	g.cd[w] = gi.reload;
+	const float a = gunship_rng_.range(0.0f, 2.0f * PI), r = gi.scatter * std::sqrt(gunship_rng_.range(0.0f, 1.0f));
+	GunshipShell sh;
+	sh.strip = strip;
+	sh.weapon = w;
+	sh.ox = g.x;
+	sh.oy = g.y;
+	sh.oz = g.alt;
+	sh.x = x + std::cos(a) * r;
+	sh.y = y + std::sin(a) * r;
+	sh.t = sh.flight = gi.flight;
+	gunship_shells_.push_back(sh);
+	GameEvent e;
+	e.type = GameEvent::GunshipFired;
+	e.key = gi.id;
+	e.f = g.x;
+	e.g = g.y;
+	e.a = strip;
+	events.push_back(e);
+}
+
+// The three guns, each on its own reload, picking their own targets. A manned gunship only counts
+// the reloads down: the player fires (gunship_fire).
+void Game::gunship_auto_fire(int strip, Gunship &g, float dt) {
 	for (int w = 0; w < GUNSHIP_GUNS; ++w) {
-		const GunshipGunInfo &gi = GUNS[w];
 		g.cd[w] = std::max(0.0f, g.cd[w] - dt);
-		if (g.ammo[w] <= 0 || g.cd[w] > 0.0f) {
+		if (g.gunner || g.ammo[w] <= 0 || g.cd[w] > 0.0f) {
 			continue;
 		}
 		const int t = gunship_target(w, g.tx, g.ty);
@@ -448,27 +477,70 @@ void Game::gunship_fire(int strip, Gunship &g, float dt) {
 			g.cd[w] = NO_TARGET_RETRY_S;
 			continue;
 		}
-		g.ammo[w] -= std::min(gi.per_shot, g.ammo[w]);
-		g.cd[w] = gi.reload;
-		const float a = gunship_rng_.range(0.0f, 2.0f * PI), r = gi.scatter * std::sqrt(gunship_rng_.range(0.0f, 1.0f));
-		GunshipShell sh;
-		sh.strip = strip;
-		sh.weapon = w;
-		sh.ox = g.x;
-		sh.oy = g.y;
-		sh.oz = g.alt;
-		sh.x = horde.x[static_cast<size_t>(t)] + std::cos(a) * r;
-		sh.y = horde.y[static_cast<size_t>(t)] + std::sin(a) * r;
-		sh.t = sh.flight = gi.flight;
-		gunship_shells_.push_back(sh);
-		GameEvent e;
-		e.type = GameEvent::GunshipFired;
-		e.key = gi.id;
-		e.f = g.x;
-		e.g = g.y;
-		e.a = strip;
-		events.push_back(e);
+		gunship_shoot(strip, g, w, horde.x[static_cast<size_t>(t)], horde.y[static_cast<size_t>(t)]);
 	}
+}
+
+bool Game::gunship_gunner(CellPos cell, bool on) {
+	const int si = airstrip_index(cell);
+	if (si < 0 || !gunship_of(si).present()) {
+		return false;
+	}
+	Gunship &g = gunship_of(si);
+	if (!on) {
+		g.gunner = false;
+		return true;
+	}
+	if (game_over || g.mode != HeliMode::OnStation) {
+		return false;
+	}
+	if (!g.gunner) {
+		// Automatic fire leaves a short no-target retry on idle guns; the gunner should not see that
+		// as a reload. A real reload (a shot just fired) is kept.
+		for (int w = 0; w < GUNSHIP_GUNS; ++w) {
+			if (g.cd[w] <= NO_TARGET_RETRY_S) {
+				g.cd[w] = 0.0f;
+			}
+		}
+	}
+	g.gunner = true;
+	return true;
+}
+
+HeliCheck Game::gunship_fire(CellPos cell, const std::string &weapon, float x, float y) {
+	HeliCheck c;
+	const int si = airstrip_index(cell);
+	const int w = gunship_gun_from_id(weapon);
+	const float mw = static_cast<float>(terrain.w) * CELL, mh = static_cast<float>(terrain.h) * CELL;
+	if (w >= 0) {
+		c.eta = GUNS[w].flight;
+	}
+	Gunship *g = si >= 0 ? &gunship_of(si) : nullptr;
+	// TODO(DevPiet): the contract lists no ERR_GAME_OVER here; a game-over game no longer steps, and
+	// the DPWorld wrapper answers ERR_GAME_OVER before the game starts.
+	if (si < 0) {
+		c.reason = "ERR_NOT_AIRSTRIP";
+	} else if (!g->present()) {
+		c.reason = "ERR_NO_GUNSHIP";
+	} else if (!g->gunner || g->mode != HeliMode::OnStation) {
+		c.reason = "ERR_NOT_MANNED";
+	} else if (w < 0) {
+		c.reason = "ERR_UNKNOWN_WEAPON";
+	} else if (!(std::isfinite(x) && std::isfinite(y) && x >= 0.0f && y >= 0.0f && x <= mw && y <= mh)) {
+		c.reason = "ERR_OFF_MAP";
+	} else if (g->cd[w] > 0.0f) {
+		c.reason = "ERR_RELOADING";
+	} else if (g->ammo[w] <= 0) {
+		c.reason = "ERR_NO_AMMO";
+	} else if (dist2(x, y, g->tx, g->ty) > GUNSHIP_AIM_R * GUNSHIP_AIM_R) {
+		c.reason = "ERR_OUT_OF_RANGE";
+	} else {
+		c.ok = true;
+	}
+	if (c.ok) {
+		gunship_shoot(si, *g, w, x, y);
+	}
+	return c;
 }
 
 // Flight: inbound / returning fly to the final gate, a straight-in final, touchdown at the far end, roll
@@ -674,8 +746,11 @@ void Game::update_gunship(float dt) {
 				g.leg = 0;
 				g.leg_t = 0.0f;
 			} else {
-				gunship_fire(static_cast<int>(i), g, dt);
+				gunship_auto_fire(static_cast<int>(i), g, dt);
 			}
+		}
+		if (g.mode != HeliMode::OnStation) {
+			g.gunner = false; // station over, re-tasked, flying home or landed: the seat is dropped
 		}
 		if ((g.mode == HeliMode::Inbound || g.mode == HeliMode::Returning) && g.leg >= 4) {
 			const bool sortie = g.mode == HeliMode::Returning;

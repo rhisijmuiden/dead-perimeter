@@ -91,6 +91,9 @@ inline float mg_gunner_behind(bool on_wall) { return on_wall ? 0.5f : 0.54f; }
 constexpr float MG_BARREL_ABOVE_PIVOT = 0.15f;
 // Spectre gunship gun muzzles in the aircraft frame (nose -z, left -x, origin under the fuselage
 // centre): 25 mm, 40 mm, 105 mm. The model's barrels end here and the muzzle flash pops here.
+// Global shader parameter (float 0/1) read by the people, vehicle and fire materials: the gunner's
+// thermal view (DPWorld::set_thermal).
+inline constexpr const char *THERMAL_PARAM = "dp_thermal";
 inline constexpr float GUNSHIP_MUZZLE[3][3] = { { -2.45f, 1.5f, -4.2f }, { -2.95f, 1.72f, 2.9f }, { -3.85f, 1.7f, 4.0f } };
 inline float mg_deck_height(bool on_wall, int tier = 1) {
 	return on_wall ? std::max(MG_WALL_DECK, wall_top_height(tier) + 0.15f) : MG_TOWER_DECK;
@@ -263,6 +266,11 @@ public:
 	Dictionary can_gunship_order(const Vector2i &cell, const String &order, double x, double y) const;
 	Dictionary gunship_order(const Vector2i &cell, const String &order, double x, double y);
 	Dictionary gunship_dict(const dp::Structure &s) const;
+	// Gunner seat (part 2): take / leave the seat, manned fire, the gunner camera, thermal view.
+	bool gunship_gunner(const Vector2i &cell, bool on);
+	Dictionary gunship_fire(const Vector2i &cell, const String &weapon, double x, double y);
+	Dictionary gunship_view() const; // {pos, look} or {} when no gunship is in the air
+	void set_thermal(bool on);
 	PackedByteArray get_visibility() const; // vis_w x vis_h bytes, 1 = lit (4 m cells)
 	Vector2i get_visibility_size() const;
 	// Step 3f vehicles and roads
@@ -411,6 +419,7 @@ private:
 	// Simulation
 	dp::Game game_;
 	bool started_ = false;
+	bool thermal_ = false; // gunner thermal view (global shader parameter THERMAL_PARAM)
 	double time_scale_ = 1.0;
 	float anim_time_ = 0.0f;
 

@@ -423,6 +423,8 @@ constexpr int GUNSHIP_CP = 400;
 constexpr float GUNSHIP_SPEED = 90.0f, GUNSHIP_ALT = 150.0f, GUNSHIP_CLIMB = 12.0f; // m/s, m, m/s
 constexpr float GUNSHIP_ORBIT_R = 140.0f, GUNSHIP_ORBIT_MS = 60.0f, GUNSHIP_STATION_S = 240.0f;
 constexpr float GUNSHIP_ZONE_R = 110.0f, GUNSHIP_VISION = 150.0f;
+// Gunner seat (part 2): manned fire reaches this far from the orbit centre.
+constexpr float GUNSHIP_AIM_R = 160.0f;
 constexpr float GUNSHIP_FUEL = 150.0f, GUNSHIP_REARM_S = 90.0f;
 constexpr float GUNSHIP_BANK = 0.5236f; // 30 degrees, left wing down while on station
 // Landing: a straight-in final from GUNSHIP_FINAL_M out along the strip at GUNSHIP_FINAL_MS, touchdown at
@@ -1102,6 +1104,7 @@ struct Gunship {
 	float speed = 0.0f; // ground speed, m/s
 	int kills = 0; // this sortie
 	Vec2 from; // inbound: map-edge entry
+	bool gunner = false; // the player sits in the gunner seat (only on station): no automatic fire
 	bool present() const { return mode != HeliMode::None; }
 	bool flying() const { return mode == HeliMode::Inbound || mode == HeliMode::Outbound || mode == HeliMode::OnStation || mode == HeliMode::Returning; }
 };
@@ -1530,6 +1533,11 @@ public:
 	HeliCheck request_gunship(CellPos cell);
 	HeliCheck can_gunship_order(CellPos cell, const std::string &order, float x, float y) const;
 	HeliCheck gunship_order(CellPos cell, const std::string &order, float x, float y);
+	// Gunner seat (part 2): take (on) / leave (off) the seat; on only while on station. Returns
+	// whether the seat is now as asked (false: no gunship, not on station, game over).
+	bool gunship_gunner(CellPos cell, bool on);
+	// Manned fire of one gun ("g25" / "g40" / "h105") at a ground point; eta = shell flight time.
+	HeliCheck gunship_fire(CellPos cell, const std::string &weapon, float x, float y);
 	int airstrips_built() const;
 	// Structure indices of every built airstrip, in index order (cached on structures_version).
 	const std::vector<int> &airstrips() const;
@@ -1982,7 +1990,8 @@ private:
 	void reset_helis();
 	void reset_gunship();
 	void update_gunship(float dt);
-	void gunship_fire(int strip, Gunship &g, float dt);
+	void gunship_auto_fire(int strip, Gunship &g, float dt);
+	void gunship_shoot(int strip, Gunship &g, int weapon, float x, float y);
 	void gunship_fly(const Structure &s, Gunship &g, float dt);
 	int airstrip_index(CellPos cell) const; // structure index of the airstrip covering the cell, -1 none
 	// Live walkers within r of (x, y) (exact distance), not counting slot `skip`; stops counting at

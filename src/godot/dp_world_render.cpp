@@ -5636,7 +5636,7 @@ void fragment() {
 // mud splashed up from the ground to about the wheel arches, dust settled on upward faces, chipped
 // paint showing worn metal, faint vertical streaks. Lamps are vertex colours with alpha < 1
 // (0.5 headlamp, 0.25 tail lamp, 0.75 amber marker): they glow when INSTANCE_CUSTOM.x (lights on).
-// INSTANCE_CUSTOM: x lights 0/1, y wreck 0/1, z model origin height above the ground (m),
+// INSTANCE_CUSTOM: x lights 0/1 + 2 when the engine runs (thermal view: warm hull), y wreck 0/1, z model origin height above the ground (m),
 // w mud line (m above the ground).
 const char *VEHICLE_SHADER = R"(
 shader_type spatial;
@@ -5644,6 +5644,7 @@ uniform sampler2D noise_tex : filter_linear_mipmap, repeat_enable;
 #ifdef STATIC_MODEL
 uniform vec4 static_custom = vec4(0.0, 0.0, 0.0, 0.0);
 #endif
+global uniform float dp_thermal; // gunner thermal view: running vehicles warm
 varying vec3 v_lp;
 varying vec3 v_ln;
 varying vec4 v_c;
@@ -5696,7 +5697,7 @@ void fragment() {
 	vec3 em = vec3(0.0);
 	if (v_lamp < 0.95) {
 		// Lamps: glass when off, glowing when on (head white, tail red, marker amber).
-		float on = v_c.x * (1.0 - v_c.y);
+		float on = mod(v_c.x, 2.0) * (1.0 - v_c.y);
 		vec3 lc = v_lamp > 0.6 ? vec3(1.0, 0.55, 0.12) : (v_lamp > 0.35 ? vec3(1.0, 0.93, 0.8) : vec3(1.0, 0.08, 0.04));
 		float e = v_lamp > 0.6 ? 2.0 : (v_lamp > 0.35 ? 9.0 : 3.5);
 		c = mix(base, base * 0.6, mud * 0.5);
@@ -5704,10 +5705,12 @@ void fragment() {
 		rough = 0.15;
 		metal = 0.0;
 	}
+	// Thermal: a running engine warms the hull, most at the bottom (engine, wheels, exhaust).
+	float warm = step(1.5, v_c.x) * (1.0 - v_c.y) * (0.35 + 0.65 * (1.0 - smoothstep(0.4, 1.8, hy)));
 	ALBEDO = c;
 	ROUGHNESS = clamp(rough, 0.1, 1.0);
 	METALLIC = metal;
-	EMISSION = em;
+	EMISSION = mix(em, vec3(1.6 * warm), dp_thermal);
 }
 )";
 
@@ -6774,7 +6777,9 @@ void DPWorld::update_vehicle_visuals(float real_dt) {
 		const float tone = 0.94f + 0.1f * hash01(static_cast<uint32_t>(veh.id) * 2654435761u);
 		const Color col = alive ? Color(tone, tone, tone, 1.0f) : Color(0.42f, 0.4f, 0.38f, 1.0f);
 		const bool lit = alive && night && veh.lights && !(veh.in_bay && veh.state == dp::VehState::Parked);
-		const float lamps = lit ? 1.0f : 0.0f, wreck = alive ? 0.0f : 1.0f;
+		// Lamps channel: + 2 while the engine runs (the paint shader's thermal view warms the hull).
+		const bool running = alive && veh.state != dp::VehState::Parked;
+		const float lamps = (lit ? 1.0f : 0.0f) + (running ? 2.0f : 0.0f), wreck = alive ? 0.0f : 1.0f;
 		const float th_y = vehicle_turret_height(veh.kind);
 		float *p = pb[k] + nb[k]++ * veh_body_mm_[k].stride();
 		put_basis(p, th.basis, th.origin);

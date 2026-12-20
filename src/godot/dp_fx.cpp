@@ -77,6 +77,7 @@ const AABB FX_AABB(Vector3(-50, -50, -50), Vector3(dp::MAP_W *dp::CELL + 100, 20
 	"uniform vec3 wind = vec3(0.0);\n"                                                            \
 	"uniform vec3 ambient = vec3(1.0);\n"                                                         \
 	"uniform float density = 1.0;\n"                                                              \
+	"global uniform float dp_thermal; /* gunner thermal view: fire hot, smoke thin */\n"         \
 	"float loop_age(float t0, float period, float seed, float fire_end, out float env, out bool ok) {\n" \
 	"	float since = fx_time - t0;\n"                                                            \
 	"	float age = mod(since + seed * period, period);\n"                                        \
@@ -297,6 +298,12 @@ void fragment() {
 		a *= s;
 	}
 #endif
+	// Thermal view: whatever glows (fireball, flames, embers' light) reads hotter; soot and dust are
+	// thin in the infrared, so the gunner sees the fire and the dead through the smoke.
+	float thin = (ty == 1 || ty == 2 || ty == 7 || ty == 8 || ty == 9) ? 0.35 : 1.0;
+	col *= 1.0 + 1.5 * dp_thermal;
+	alb *= mix(1.0, thin, dp_thermal);
+	a *= mix(1.0, thin, dp_thermal);
 	NORMAL = nv;
 	ALBEDO = alb;
 	EMISSION = col;
@@ -391,6 +398,9 @@ void fragment() {
 	} else {
 		a = core * (1.0 - smoothstep(0.7, 1.0, f)) * v_col.a;
 		col = v_col.rgb * ambient * a;
+	}
+	if (ty < 2 || ty == 3) {
+		col *= 1.0 + 1.5 * dp_thermal; // sparks and embers: hot in the thermal view
 	}
 	ALBEDO = col;
 	ALPHA = clamp(a, 0.0, 1.0);

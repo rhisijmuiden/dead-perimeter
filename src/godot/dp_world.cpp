@@ -114,6 +114,10 @@ void DPWorld::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("request_gunship", "cell"), &DPWorld::request_gunship);
 	ClassDB::bind_method(D_METHOD("can_gunship_order", "cell", "order", "x", "y"), &DPWorld::can_gunship_order);
 	ClassDB::bind_method(D_METHOD("gunship_order", "cell", "order", "x", "y"), &DPWorld::gunship_order);
+	ClassDB::bind_method(D_METHOD("gunship_gunner", "cell", "on"), &DPWorld::gunship_gunner);
+	ClassDB::bind_method(D_METHOD("gunship_fire", "cell", "weapon", "x", "y"), &DPWorld::gunship_fire);
+	ClassDB::bind_method(D_METHOD("gunship_view"), &DPWorld::gunship_view);
+	ClassDB::bind_method(D_METHOD("set_thermal", "on"), &DPWorld::set_thermal);
 	ClassDB::bind_method(D_METHOD("can_place_mines", "from", "to"), &DPWorld::can_place_mines);
 	ClassDB::bind_method(D_METHOD("place_mines", "from", "to"), &DPWorld::place_mines);
 	ClassDB::bind_method(D_METHOD("can_rearm_mines", "from", "to"), &DPWorld::can_rearm_mines);
@@ -229,6 +233,17 @@ void DPWorld::_bind_methods() {
 String DPWorld::get_version() { return String(DP_VERSION); }
 
 void DPWorld::_ready() {
+	// Global shader parameter for the gunner's thermal view: must exist before any shader that reads
+	// it compiles (people, vehicles, fx). Not declared in project.godot: registered here, once per
+	// process (the RenderingServer outlives every DPWorld; global_shader_parameter_get_list is
+	// editor-only and errors at runtime).
+	RenderingServer *rs = RenderingServer::get_singleton();
+	static bool thermal_registered = false;
+	if (!thermal_registered) {
+		thermal_registered = true;
+		rs->global_shader_parameter_add(THERMAL_PARAM, RenderingServer::GLOBAL_VAR_TYPE_FLOAT, 0.0);
+	}
+	rs->global_shader_parameter_set(THERMAL_PARAM, thermal_ ? 1.0 : 0.0);
 	setup_environment();
 	build_materials();
 	set_process(true);
@@ -1931,7 +1946,57 @@ Dictionary DPWorld::gunship_dict(const dp::Structure &s) const {
 	d["station_left"] = static_cast<double>(g.orbit_order ? g.station : -1.0f);
 	d["rearm"] = static_cast<double>(g.mode == dp::HeliMode::Rearming || !g.rearmed ? std::max(0.0f, g.rearm) : 0.0f);
 	d["kills"] = g.kills;
+	d["gunner"] = g.gunner;
+	Dictionary reload;
+	for (int w = 0; w < dp::GUNSHIP_GUNS; ++w) {
+		reload[String(dp::gunship_gun(w).id)] = static_cast<double>(g.cd[w]);
+	}
+	d["reload"] = reload;
 	return d;
+}
+
+bool DPWorld::gunship_gunner(const Vector2i &cell, bool on) {
+	return started_ && game_.gunship_gunner(to_cell(cell), on);
+}
+
+Dictionary DPWorld::gunship_fire(const Vector2i &cell, const String &weapon, double x, double y) {
+	dp::HeliCheck c;
+	if (started_) {
+		c = game_.gunship_fire(to_cell(cell), short_id(weapon), static_cast<float>(x), static_cast<float>(y));
+	} else {
+		c.reason = "ERR_GAME_OVER";
+	}
+	return heli_check_dict(c);
+}
+
+// Gunner camera: at the left-side gun station of the drawn aircraft (same pose as
+// update_gunship_visual), looking at the orbit centre on the ground.
+Dictionary DPWorld::gunship_view() const {
+	Dictionary d;
+	const int si = started_ ? game_.gunship_strip() : -1;
+	if (si < 0) {
+		return d;
+	}
+	const dp::Gunship &g = game_.gunship_of(si);
+	if (!g.flying() || g.alt <= 0.0f) {
+		return d;
+	}
+	const float pitch = g.mode == dp::HeliMode::Outbound && g.alt < dp::GUNSHIP_ALT - 1.0f ? 0.12f : 0.0f;
+	const Basis bas = Basis(Vector3(0, 1, 0), g.yaw) * Basis(Vector3(1, 0, 0), pitch) * Basis(Vector3(0, 0, 1), g.bank);
+	Vector3 station;
+	for (int w = 0; w < dp::GUNSHIP_GUNS; ++w) {
+		station += Vector3(GUNSHIP_MUZZLE[w][0], GUNSHIP_MUZZLE[w][1], GUNSHIP_MUZZLE[w][2]) / static_cast<float>(dp::GUNSHIP_GUNS);
+	}
+	d["pos"] = Vector3(g.x, ground(g.x, g.y) + g.alt + 0.06f, g.y) + bas.xform(station);
+	d["look"] = Vector3(g.tx, ground(g.tx, g.ty), g.ty);
+	return d;
+}
+
+// Thermal render mode: the global shader parameter dp_thermal (registered in _ready) that the people,
+// vehicle and fire materials read. The GDScript post shader does the monochrome look.
+void DPWorld::set_thermal(bool on) {
+	thermal_ = on;
+	RenderingServer::get_singleton()->global_shader_parameter_set(THERMAL_PARAM, on ? 1.0 : 0.0);
 }
 
 Dictionary DPWorld::can_request_gunship(const Vector2i &cell) const {
