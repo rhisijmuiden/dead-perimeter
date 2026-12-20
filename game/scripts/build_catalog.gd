@@ -6,7 +6,7 @@ class_name BuildCatalog
 
 const CATEGORIES := [
 	# [id, name key, icon, tools in slot order]
-	["defence", "CAT_DEFENCE", "shield", ["wall", "gate", "mg_nest", "upgrade", "ciws"]],
+	["defence", "CAT_DEFENCE", "shield", ["wall", "gate", "mg_nest", "upgrade", "ciws", "searchlight"]],
 	["power", "CAT_POWER", "power", ["generator", "pole", "windmill", "battery"]],
 	["food", "CAT_FOOD_WATER", "food", ["field", "farmhouse", "hand_pump", "water_pump", "water_tower"]],
 	# Forest clearing: the seventh Base slot opens the clearing tools (mark / cancel), like the minefield tile.
@@ -45,6 +45,7 @@ const KINDS := {
 	# Balance pass 2: radio mast (+2 survivors a day while powered, noise 6, max 2).
 	"radio_mast": ["STRUCT_RADIO_MAST", "radio_mast", 80],
 	"ciws": ["STRUCT_CIWS", "ciws", 250],
+	"searchlight": ["STRUCT_SEARCHLIGHT", "searchlight", 30],
 	# Not a structure: the wall upgrade tool (drag along a wall, step 3b).
 	"upgrade": ["TOOL_UPGRADE", "upgrade", 0],
 	"command_post": ["STRUCT_COMMAND_POST", "flag", 0],
@@ -256,6 +257,9 @@ const CIWS_POWER_KW := 8
 
 ## Step 3e detection facts (contract values; the live answers come from DPWorld).
 const SENSOR_RADIUS_M := 18.0
+## Power-grid pass: stand-alone searchlight (game.h SEARCHLIGHT_REACH / _POOL_R, 2 kW at night).
+const SEARCHLIGHT_REACH_M := 26.0
+const SEARCHLIGHT_POOL_M := 11.0
 const DRONE_VISION_M := 35.0
 const DRONE_SPEED_MS := 18.0
 const DRONE_ENDURANCE_S := 240.0

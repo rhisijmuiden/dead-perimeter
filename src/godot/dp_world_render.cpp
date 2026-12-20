@@ -1421,7 +1421,7 @@ void DPWorld::rebuild_scaffolds() {
 				static const int DY[8] = { 0, 0, 1, -1, 1, -1, 1, -1 };
 				const int kk = pass * 4 + k;
 				const dp::Structure *n = game_.structure_at({ s.x + DX[kk], s.y + DY[kk] });
-				if (n && (n->kind == dp::Kind::Wall || n->kind == dp::Kind::Gate || is_vehicle_gate(n) || n->kind == dp::Kind::MgNest || (n->kind == dp::Kind::Ciws && n->on_wall) || (n->kind == dp::Kind::MotionSensor && n->on_wall))) {
+				if (n && (n->kind == dp::Kind::Wall || n->kind == dp::Kind::Gate || is_vehicle_gate(n) || n->kind == dp::Kind::MgNest || (n->kind == dp::Kind::Ciws && n->on_wall) || ((n->kind == dp::Kind::MotionSensor || n->kind == dp::Kind::Searchlight) && n->on_wall))) {
 					yaw = dp::yaw_of(static_cast<float>(DX[kk]), static_cast<float>(DY[kk]));
 					found = true;
 				}
@@ -2106,6 +2106,9 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 		case dp::Kind::RadarTower:
 			make_radar_visual(v, root, s);
 			break;
+		case dp::Kind::Searchlight: // power-grid pass (end of file)
+			make_searchlight_visual(v, root, s);
+			break;
 		case dp::Kind::Garage: // step 3f models (end of file)
 		case dp::Kind::HeavyHangar:
 			make_vehicle_bay_visual(v, root, s);
@@ -2375,6 +2378,9 @@ void DPWorld::update_structures(float real_dt) {
 				break;
 			case dp::Kind::RadarTower:
 				update_radar_visual(v, s, night);
+				break;
+			case dp::Kind::Searchlight:
+				update_searchlight_visual(v, s);
 				break;
 			case dp::Kind::DroneStation:
 				update_drone_station_visual(v, s);
@@ -8120,6 +8126,90 @@ void DPWorld::update_trench_visuals() {
 	trench_rim_mm_.count = nd;
 	trench_pit_mm_.end();
 	trench_rim_mm_.end();
+}
+
+// ---- Power-grid pass: stand-alone searchlight. Ground: a 5 m timber light tower (four splayed legs,
+// X-braces, a plank deck with a rail, ladder); wall: a steel post clamped on the wall top. The lamp
+// head (MG searchlight model, bigger) turns with s.dish and is pitched at its pool of light.
+void DPWorld::make_searchlight_visual(StructVisual &v, Node3D *root, const dp::Structure &s) {
+	MeshBuilder mb;
+	const bool ow = s.on_wall;
+	const float base = ow ? wall_top_height(s.tier) : 0.0f;
+	const float deck = ow ? base + 1.1f : 5.0f;
+	if (!ow) {
+		const float B = 0.85f, Tt = 0.55f;
+		for (int i = 0; i < 4; ++i) {
+			const float sx = (i & 1) ? 1.0f : -1.0f, sz = (i & 2) ? 1.0f : -1.0f;
+			abox(mb, Vector3(sx * B - 0.16f, -0.25f, sz * B - 0.16f), Vector3(sx * B + 0.16f, 0.1f, sz * B + 0.16f), K_CONCRETE);
+			tube(mb, Vector3(sx * B, 0.0f, sz * B), Vector3(sx * Tt, deck, sz * Tt), 0.07f, hex(0x6B5A44));
+		}
+		for (int b = 0; b < 2; ++b) {
+			const float y0 = 0.4f + b * 2.2f, y1 = y0 + 2.2f;
+			auto half = [&](float y) { return B + (Tt - B) * (y / deck); };
+			for (int side = 0; side < 4; ++side) {
+				const float a0 = side * dp::PI * 0.5f + dp::PI * 0.25f, a1 = a0 + dp::PI * 0.5f;
+				const float r0 = half(y0) * std::sqrt(2.0f), r1 = half(y1) * std::sqrt(2.0f);
+				tube(mb, Vector3(std::cos(a0) * r0, y0, std::sin(a0) * r0), Vector3(std::cos(a1) * r1, y1, std::sin(a1) * r1), 0.03f, K_GALV_DK);
+				tube(mb, Vector3(std::cos(a1) * r0, y0, std::sin(a1) * r0), Vector3(std::cos(a0) * r1, y1, std::sin(a0) * r1), 0.03f, K_GALV_DK);
+			}
+		}
+		abox(mb, Vector3(-0.8f, deck - 0.12f, -0.8f), Vector3(0.8f, deck, 0.8f), hex(0x5E4E3A)); // plank deck
+		for (int side = 0; side < 4; ++side) {
+			const float a0 = side * dp::PI * 0.5f + dp::PI * 0.25f, a1 = a0 + dp::PI * 0.5f;
+			const float R = 0.78f * std::sqrt(2.0f);
+			const Vector3 p0(std::cos(a0) * R, deck, std::sin(a0) * R), p1(std::cos(a1) * R, deck, std::sin(a1) * R);
+			tube(mb, p0, p0 + Vector3(0, 0.95f, 0), 0.025f, hex(0x6B5A44));
+			tube(mb, p0 + Vector3(0, 0.95f, 0), p1 + Vector3(0, 0.95f, 0), 0.022f, hex(0x6B5A44));
+		}
+		for (float y = 0.3f; y < deck; y += 0.4f) { // ladder rungs on the south face
+			tube(mb, Vector3(-0.2f, y, 0.95f - 0.05f * y), Vector3(0.2f, y, 0.95f - 0.05f * y), 0.015f, K_GALV);
+		}
+		abox(mb, Vector3(-0.2f, 1.0f, 0.65f), Vector3(0.2f, 1.45f, 0.85f), K_OLIVE); // switch box
+	} else {
+		abox(mb, Vector3(-0.2f, base - 0.3f, -0.2f), Vector3(0.2f, base + 0.06f, 0.2f), K_GALV_DK); // clamp collar
+		tube(mb, Vector3(0.0f, base - 0.3f, 0.21f), Vector3(0.0f, base - 1.2f, 0.24f), 0.016f, hex(0x2A2C2A)); // cable down
+	}
+	tube(mb, Vector3(0, ow ? base : deck, 0), Vector3(0, deck + 0.75f, 0), 0.06f, K_GALV); // lamp post
+	add_built(root, mb, m_model_);
+
+	Node3D *turret = memnew(Node3D);
+	turret->set_position(Vector3(0, deck + 0.85f, 0));
+	turret->set_rotation(Vector3(0, s.dish, 0));
+	root->add_child(turret);
+	v.turret = turret;
+	Node3D *lamp = memnew(Node3D);
+	const float h = deck + 0.85f;
+	lamp->set_rotation(Vector3(-std::atan2(h - 0.3f, dp::SEARCHLIGHT_REACH), 0, 0));
+	lamp->set_scale(Vector3(1.6f, 1.6f, 1.6f));
+	turret->add_child(lamp);
+	{
+		MeshBuilder lm;
+		bld::mg_lamp(lm);
+		add_built(lamp, lm, m_model_);
+	}
+	v.searchlight = memnew(SpotLight3D);
+	v.searchlight->set_color(C_SEARCH);
+	v.searchlight->set_param(Light3D::PARAM_RANGE, 62.0f);
+	v.searchlight->set_param(Light3D::PARAM_SPOT_ANGLE, BEAM_HALF_ANGLE + 8.0f);
+	v.searchlight->set_param(Light3D::PARAM_SPOT_ATTENUATION, 1.25f);
+	v.searchlight->set_param(Light3D::PARAM_ATTENUATION, 0.5f);
+	v.searchlight->set_param(Light3D::PARAM_ENERGY, 30.0f);
+	v.searchlight->set_param(Light3D::PARAM_VOLUMETRIC_FOG_ENERGY, 0.45f);
+	v.searchlight->set_param(Light3D::PARAM_SHADOW_BIAS, 0.04f);
+	v.searchlight->set_position(Vector3(0, 0, -0.4f));
+	v.searchlight->set_visible(false);
+	lamp->add_child(v.searchlight);
+	v.beam = add_mesh(lamp, beam_mesh_, Vector3(0, 0, -0.12f - BEAM_LENGTH * 0.5f), Vector3(-dp::PI * 0.5f, 0, 0));
+	v.beam->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+	v.beam->set_visible(false);
+}
+
+void DPWorld::update_searchlight_visual(StructVisual &v, const dp::Structure &s) {
+	v.turret->set_rotation(Vector3(0, s.dish, 0));
+	if (v.searchlight->is_visible() != s.running) {
+		v.searchlight->set_visible(s.running);
+		v.beam->set_visible(s.running);
+	}
 }
 
 } // namespace godot

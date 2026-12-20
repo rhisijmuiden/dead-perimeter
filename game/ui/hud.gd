@@ -876,7 +876,8 @@ func _build_selection_panel() -> void:
 	turret.add_child(auto_note)
 	var modes := UIKit.vbox(6)
 	var mhead := UIKit.hbox(8)
-	mhead.add_child(UIKit.label("SEL_FIRE_MODE", "HudCaption"))
+	var mode_head := UIKit.label("SEL_FIRE_MODE", "HudCaption")
+	mhead.add_child(mode_head)
 	modes.add_child(mhead)
 	var mgrid := GridContainer.new()
 	mgrid.columns = 2
@@ -981,7 +982,7 @@ func _build_selection_panel() -> void:
 			"hq": hq, "hq_prog": hq_prog, "hq_prog_lbl": hq_prog_lbl, "hq_prog_pct": hq_prog_pct, "hq_bar": hq_bar,
 			"hq_eta": hq_eta, "hq_btn": hq_btn, "hq_note": hq_note,
 			"turret": turret, "auto_btn": auto_btn, "auto_note": auto_note, "modes": modes, "mode_btns": mode_btns,
-			"mode_desc": mode_desc, "gauges": gauges, "gauge": gauge, "overheat": overheat}
+			"mode_desc": mode_desc, "mode_head": mode_head, "gauges": gauges, "gauge": gauge, "overheat": overheat}
 
 
 # =============================================================================
@@ -2277,7 +2278,7 @@ func _refresh_selection() -> void:
 	_sel.name.text = tr(Catalog.name_key(kind))
 	_sel.grid.text = tr("SEL_GRID").format({"x": cell.x, "y": cell.y})
 	var powered: bool = info.get("powered", false)
-	var needs_power := kind in ["mg_nest", "gate", "vehicle_gate", "pole", "water_pump", "barracks", "ciws", "motion_sensor",
+	var needs_power := kind in ["mg_nest", "gate", "vehicle_gate", "pole", "water_pump", "barracks", "ciws", "motion_sensor", "searchlight",
 			"drone_station", "radar_tower", "garage", "heavy_hangar", "radio_mast"]
 	if Catalog.is_gate(kind):
 		var open: bool = build.is_gate_open(cell, info)
@@ -2321,7 +2322,7 @@ func _refresh_selection() -> void:
 	if Catalog.is_gate(kind):
 		var open: bool = build.is_gate_open(cell, info)
 		_sel.gate.text = tr("SEL_CLOSE_GATE" if open else "SEL_OPEN_GATE") + "   G"
-	_sel.rotate.visible = kind == "mg_nest" and world.has_method("rotate_structure")
+	_sel.rotate.visible = kind in ["mg_nest", "searchlight"] and world.has_method("rotate_structure")
 	_sel.rotate.text = tr("SEL_ROTATE") + "   R"
 	_sel.demolish.visible = kind != "command_post"
 	_sel.demolish.text = tr("SEL_DEMOLISH")
@@ -2332,15 +2333,16 @@ func _refresh_selection() -> void:
 ## fire modes; the CIWS shows barrel heat and spin.
 func _refresh_turret_selection(kind: String, info: Dictionary) -> void:
 	var is_ciws := kind == "ciws"
+	var is_light := kind == "searchlight"
 	var is_mg := kind == "mg_nest" and world.has_method("upgrade_turret")
-	_sel.turret.visible = is_ciws or is_mg
+	_sel.turret.visible = is_ciws or is_mg or is_light
 	if not _sel.turret.visible:
 		return
 	var automatic := bool(info.get("automatic", false))
 	var powered := bool(info.get("powered", false))
 	_sel.auto_btn.visible = is_mg and not automatic
 	_sel.auto_note.visible = is_mg and not automatic
-	_sel.modes.visible = is_ciws or automatic
+	_sel.modes.visible = is_ciws or automatic or is_light
 	_sel.gauges.visible = is_ciws
 	if is_mg and not automatic:
 		var btn: Button = _sel.auto_btn
@@ -2382,12 +2384,28 @@ func _refresh_turret_selection(kind: String, info: Dictionary) -> void:
 		_sel.art.texture = UIKit.icon_texture("auto_turret", true)
 		_sel.note.text = tr("SEL_NOTE_AUTO_TURRET")
 	var mode := str(info.get("mode", "auto"))
+	# A searchlight uses the same four modes, but they switch a lamp, not a gun.
+	var sfx := "_LIGHT" if is_light else ""
+	_sel.mode_head.text = "SEL_LIGHT_MODE" if is_light else "SEL_FIRE_MODE"
 	for m in _sel.mode_btns:
 		var mb: Button = _sel.mode_btns[m]
-		mb.text = tr("MODE_" + m.to_upper())
+		mb.text = tr("MODE_" + m.to_upper() + sfx)
 		mb.set_pressed_no_signal(m == mode)
-		mb.tooltip_text = tr("MODE_" + m.to_upper() + "_DESC")
-	_sel.mode_desc.text = tr("MODE_" + mode.to_upper() + "_DESC")
+		mb.tooltip_text = tr("MODE_" + m.to_upper() + sfx + "_DESC")
+	_sel.mode_desc.text = tr("MODE_" + mode.to_upper() + sfx + "_DESC")
+	if is_light:
+		var night := bool(state.get("is_night", false))
+		_sel.mode_desc.add_theme_color_override(&"font_color", T.TEXT_MUTED)
+		if bool(info.get("lit", false)):
+			_sel.status.text = tr("SEL_LIGHT_ON")
+			_sel.status.add_theme_color_override(&"font_color", T.ACCENT)
+		elif night and not powered and mode != "hold":
+			_sel.status.text = tr("SEL_UNPOWERED")
+			_sel.status.add_theme_color_override(&"font_color", T.DANGER)
+		else:
+			_sel.status.text = tr("SEL_LIGHT_OFF" if night else "SEL_LIGHT_OFF_DAY")
+			_sel.status.add_theme_color_override(&"font_color", T.TEXT_MUTED)
+		return
 	_sel.mode_desc.add_theme_color_override(&"font_color", T.DANGER if mode == "hold" else T.TEXT_MUTED)
 	# Unpowered automatic turrets and CIWS do not fire: say so where the status sits.
 	if not powered:
@@ -2434,7 +2452,9 @@ func _on_turret_mode(mode: String) -> void:
 	var cell: Vector2i = _sel.cell
 	if cell.x >= 0 and world.has_method("set_turret_mode"):
 		world.call("set_turret_mode", cell, mode)
-		show_toast(tr("TOAST_TURRET_MODE").format({"mode": tr("MODE_" + mode.to_upper())}))
+		var light := str(_sel.info.get("structure", "")) == "searchlight"
+		show_toast(tr("TOAST_LIGHT_MODE" if light else "TOAST_TURRET_MODE").format(
+				{"mode": tr("MODE_" + mode.to_upper() + ("_LIGHT" if light else ""))}))
 	_refresh_selection()
 
 
