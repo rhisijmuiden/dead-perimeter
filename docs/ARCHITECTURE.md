@@ -2693,3 +2693,92 @@ numbers in `game.h` (`HELIPAD_*`, `AHELI_*`).
   dashed line from the pad), "Guard base", "Return".
 - Command panel section "Air wing": one row per pad with the same three orders.
 - HUD alerts: helicopter arrived, sortie done with kills. i18n EN + NL.
+
+## Air wing: airstrip and Spectre gunship (part 1: orbit + automatic fire)
+
+Playtest 2026-12-20 (Reinder): when the base grows, an own runway with a parked AC-130-style gunship
+("Spectre", design in the air units doc) that can be ordered to circle an area. Part 1 (this slice):
+airstrip, gunship requisition, orbit order with automatic fire from three guns, rearm. Part 2 (next
+slice): the player takes the gunner seat (thermal/IR view, aim and fire the three guns, sounds).
+Core: `src/core/game_gunship.cpp`; numbers in `game.h` (`AIRSTRIP_*`, `GUNSHIP_*`).
+
+### Airstrip (Roads tab, slot 7)
+
+- Kind `airstrip` (`Kind::Airstrip`, appended before `Count`): 5×36 cells (10 m × 72 m) at rotation 0
+  (long side along y; rotations 1/3 swap to 36×5), `AIRSTRIP_COST` 500 materials, `AIRSTRIP_HP` 900,
+  2 Defence jobs (ground crew: rearm needs at least 1 filled job). Max `AIRSTRIP_MAX` 1
+  (`ERR_LIMIT_REACHED`). Vehicles and walkers walk over it (does NOT block movement, like a road;
+  walkers can damage it like any structure they reach). Research `airfield`.
+- The gunship parks at the strip's "apron" end: the footprint end with the lower y at rotation 0
+  (rotated with the strip), nose pointing down the strip.
+- Destroying the strip loses a parked or rearming gunship; one in the air diverts to High Command
+  (gone, no refund).
+
+### Research (intel branch, appended after `attack_helicopters`)
+
+| node | branch | RP | hours | prereq | unlocks |
+|---|---|---|---|---|---|
+| `airfield` | intel | 60 | 4 | `attack_helicopters` | `airstrip` |
+| `gunship` | intel | 90 | 6 | `airfield` | `gunship` |
+
+### Gunship
+
+- Requisition: `GUNSHIP_CP` 400 CP, one per airstrip (`ERR_PAD_TAKEN` when it already has one). Flies in
+  from the nearest map edge (`air_entry`) at `GUNSHIP_SPEED` 90 m/s, approach + landing roll in ~8 s,
+  parks (states as the attack helicopter: `none`, `inbound`, `parked`, `rearming`, `outbound`,
+  `on_station`, `returning`).
+- Orders: `orbit` (x, y): flies there and circles left-handed (counter-clockwise seen from above, guns
+  on the left side point at the centre) at radius `GUNSHIP_ORBIT_R` 140 m, altitude `GUNSHIP_ALT`
+  150 m, `GUNSHIP_ORBIT_MS` 60 m/s, for `GUNSHIP_STATION_S` 240 s. `return`: flies home. Re-tasking in
+  the air works. Returns by itself when station time is over or all three guns are empty. Taking off
+  costs `GUNSHIP_FUEL` 150 L flat from the fuel stock (`ERR_NO_FUEL` when short).
+- Targets: walkers within `GUNSHIP_ZONE_R` 110 m of the orbit centre (it sees them: no fog check needed;
+  it also stamps visibility `GUNSHIP_VISION` 150 m around the orbit centre while on station). Only the
+  dead are hurt (no friendly fire, like artillery). Kills count towards the rating.
+- Guns (automatic in part 1), each with its own reload and ammo per sortie; impact after a flight time
+  with scatter, then a `walker_blast`:
+
+| weapon id | ammo/sortie | reload | target rule | flight | scatter | kill / hurt r | dmg |
+|---|---|---|---|---|---|---|---|
+| `g25` 25 mm Gatling | 1800 rounds, 30 per burst | 1.2 s | nearest walker to the centre | 1.5 s | 2 m | 2.5 / 5 m | 70 |
+| `g40` 40 mm Bofors | 120 | 1.0 s | walker with >= 4 others within 8 m | 1.8 s | 2 m | 3 / 6 m | 80 |
+| `h105` 105 mm howitzer | 30 | 6.0 s | walker with >= 12 others within 15 m | 2.5 s | 3 m | 7 / 15 m | 120 |
+
+  A gun with no valid target does not fire (g40/h105 fall back to nothing; g25 needs any walker).
+- Rearm on the strip: `GUNSHIP_REARM_S` 90 s, needs >= 1 ground crew; takes g25 used / 10 + g40 used × 2
+  + h105 used × 6 from the ammo stock (partly when short).
+- Noise: `NOISE_GUNSHIP` 25 while flying (high and far, quieter than a helicopter), source `"gunship"`;
+  every 105 mm impact adds +0.5 decaying over 20 s like artillery noise.
+
+### API (DPWorld)
+
+- `can_request_gunship(cell) -> {ok, reason, cost, eta}` / `request_gunship(cell)`. Reasons in order:
+  `ERR_GAME_OVER`, `ERR_NOT_RESEARCHED` (+ `requires`), `ERR_NOT_AIRSTRIP`, `ERR_PAD_TAKEN`, `ERR_NO_CP`.
+- `can_gunship_order(cell, order, x, y) -> {ok, reason, eta}` / `gunship_order(cell, order, x, y)`.
+  Orders `orbit` / `return`. Reasons: `ERR_GAME_OVER`, `ERR_UNKNOWN_ORDER`, `ERR_NOT_AIRSTRIP`,
+  `ERR_NO_GUNSHIP`, `ERR_HELI_BUSY` (inbound or rearming), `ERR_OFF_MAP`, `ERR_NO_FUEL`, `ERR_NO_CREW`
+  (taking off for a new sortie needs a fuelled and rearmed aircraft; no crew blocks the rearm, not the order).
+- `get_state()["gunship"]`: `{}` or `{cell (strip origin), state, order, x, y, alt, yaw, bank, tx, ty,
+  ammo: {g25, g40, h105}, ammo_max: {...}, station_left, rearm, kills}`. Also `airstrip_cells:
+  Array[Vector2i]` and `gunship_shells: [{weapon, x, y, t}]` (in flight, for FX).
+- `get_cell_info` on the strip: `gunship` = the same dict or `{}`.
+- Signals: `gunship_arrived(cell)`, `gunship_fired(weapon, x, y)` (aircraft position, for muzzle FX),
+  `gunship_impact(weapon, x, y, kills)`, `gunship_done(cell, kills)` (back on the strip after a sortie).
+
+### Render (C++)
+
+- Airstrip: asphalt strip with white edge lines, threshold bars and centreline dashes, a small
+  control shed + windsock at the apron end, edge lights lit at night.
+- Gunship: generic four-engine high-wing turboprop transport (C-130 proportions, ~30 m span drawn at
+  game scale ~22 m), dark grey, guns sticking out of the left side, spinning prop discs, banked into the
+  orbit (`bank`). Muzzle flashes on the left side, tracers / shell streaks from the aircraft to the
+  impact, explosions sized by weapon (g25 small sparkle bursts, g40 0.5, h105 2.0).
+
+### UI (DesignPiet)
+
+- Build bar Roads slot 7 (`airstrip`), locked behind `airfield`.
+- Selection panel of the strip: gunship state, three ammo bars (25 mm / 40 mm / 105 mm), station time,
+  rearm progress, crew, buttons "Request Spectre gunship (400 CP)" (locked behind `gunship`),
+  "Orbit area" (click tool: 140 m orbit ring + 110 m target zone, dashed line), "Return".
+- Command panel "Air wing" tab: a "Gunship" section with the same orders.
+- HUD alerts: gunship arrived, sortie done with kills. Noise source label. i18n EN + NL.
