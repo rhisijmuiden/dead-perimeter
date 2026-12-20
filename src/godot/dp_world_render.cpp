@@ -1795,10 +1795,11 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 			root->add_child(hinge);
 			{
 				MeshBuilder mb;
-				bld::gate_leaf(mb);
+				bld::gate_leaf(mb, s.tier);
 				add_built(hinge, mb, m_model_);
 			}
 			v.gate_hinge = hinge;
+			v.tier = s.tier;
 			break;
 		}
 		// ------------------------------------------------ step 3a economy buildings
@@ -2205,7 +2206,10 @@ void DPWorld::sync_visuals(float real_dt) {
 		// Vehicle gate posts follow the tier of the walls beside them.
 		for (size_t i = 0; i < visuals_.size() && i < game_.structures.size(); ++i) {
 			StructVisual &gv = visuals_[i];
-			if (gv.root && is_vehicle_gate(&game_.structures[i]) && gv.vg_tier != vehicle_gate_wall_tier(static_cast<int>(i))) {
+			const dp::Structure &gs = game_.structures[i];
+			const bool stale = (is_vehicle_gate(&gs) && gv.vg_tier != vehicle_gate_wall_tier(static_cast<int>(i)))
+					|| (gs.kind == dp::Kind::Gate && gv.kind == dp::Kind::Gate && gv.tier != gs.tier); // upgraded gate
+			if (gv.root && stale) {
 				gv.root->queue_free();
 				gv = make_visual(static_cast<int>(i));
 			}
@@ -7133,6 +7137,9 @@ const Color K_VG_TIMBER = hex(0x5A4630);
 int DPWorld::vehicle_gate_wall_tier(int index) const {
 	if (index < 0 || index >= static_cast<int>(game_.structures.size())) {
 		return 1;
+	}
+	if (game_.structures[static_cast<size_t>(index)].tier > 0) {
+		return std::clamp(static_cast<int>(game_.structures[static_cast<size_t>(index)].tier), 1, 7); // own tier (upgrades in place)
 	}
 	dp::CellPos lo, hi;
 	vgate_cells(game_, index, lo, hi);

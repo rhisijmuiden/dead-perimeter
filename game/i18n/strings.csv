@@ -444,6 +444,10 @@ SEL_TIER_VALUE,T{tier} · {hp} HP max,T{tier} · max. {hp} HP
 SEL_UPGRADING_TO,Upgrading to T{tier}: {p}%,Wordt verbeterd naar T{tier}: {p}%
 SEL_TIER_MAX,This is the strongest wall tier.,Dit is de sterkste muurtier.
 SEL_UPGRADE_SECTION,Upgrade section to T{tier},Sectie verbeteren naar T{tier}
+SEL_UPGRADE_GATE,Upgrade gate to T{tier},Poort verbeteren naar T{tier}
+SEL_UPGRADE_GATE_COST,"{cost} materials, paid now. A gate costs twice a wall cell; it stays usable while the crew works.","{cost} materiaal, nu betaald. Een poort kost het dubbele van een muurvak; hij blijft bruikbaar terwijl de ploeg werkt."
+SEL_UPGRADE_GATE_COST_SHORT,{cost} materials. Need {short} more.,{cost} materiaal. Je komt er {short} tekort.
+SEL_UPGRADE_GATE_NEEDS,Research {name} to upgrade this gate.,Onderzoek {name} om deze poort te verbeteren.
 SEL_UPGRADE_NEEDS,Research {name} to upgrade this wall.,Onderzoek {name} om deze muur te verbeteren.
 SEL_UPGRADE_ALL_QUEUED,The whole section is already being upgraded.,De hele sectie wordt al verbeterd.
 SEL_UPGRADE_COST,"{n} connected cells · {cost} materials, paid now.","{n} aaneengesloten vakken · {cost} materiaal, nu betaald."

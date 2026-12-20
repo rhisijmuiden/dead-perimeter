@@ -603,7 +603,7 @@ TEST_CASE("upgrade: cost difference paid at order, crew upgrades after repairs, 
 	const CellPos cp = g.command_post_cell();
 	const CellPos a{ cp.x - 3, cp.y - 12 }, b{ cp.x + 3, cp.y - 12 };
 	REQUIRE(g.build_wall_line(a, b) == 7);
-	REQUIRE(g.place("gate", { cp.x, cp.y - 12 }, 0)); // gates are skipped
+	REQUIRE(g.place("mg_nest", { cp.x, cp.y - 12 }, 0)); // wall mounts are skipped
 	WallPreview p = g.preview_upgrade(a, b, 3);
 	CHECK_FALSE(p.valid);
 	CHECK(p.reason == "ERR_NOT_RESEARCHED");
@@ -926,4 +926,49 @@ TEST_CASE("research: unlimited points test option keeps RP, CP and materials top
 	g.cp = 5.0f;
 	run(g, 0.1f);
 	CHECK(g.cp == doctest::Approx(5.0f));
+}
+
+TEST_CASE("gate tiers: a gate takes its wall's tier and upgrades in place at double the wall price") {
+	Game g;
+	g.new_game(42);
+	g.materials = 2000;
+	g.complete_research_now("wall_t3");
+	g.complete_research_now("wall_t4");
+	const CellPos cp = g.command_post_cell();
+	const CellPos a{ cp.x - 4, cp.y - 12 }, b{ cp.x + 4, cp.y - 12 };
+	REQUIRE(g.build_wall_line(a, b, 3) == 9);
+	const CellPos gc{ cp.x, cp.y - 12 };
+	REQUIRE(g.place("gate", gc, 0));
+	const Structure *gs = g.structure_at(gc);
+	REQUIRE(gs);
+	CHECK(gs->kind == Kind::Gate);
+	CHECK(gs->tier == 3);
+	const float hp3 = g.gate_max_hp(Kind::Gate, 3);
+	CHECK(gs->max_hp == doctest::Approx(hp3));
+	CHECK(hp3 > g.gate_max_hp(Kind::Gate, 1));
+	// Section preview on the gate = the gate alone, double the wall cost difference.
+	WallPreview p = g.preview_upgrade_section(gc, 4);
+	REQUIRE(p.valid);
+	REQUIRE(p.cells.size() == 1);
+	CHECK(p.cells[0] == gc);
+	CHECK(p.cost == (WALL_TIER_COST[4] - WALL_TIER_COST[3]) * GATE_UPGRADE_MULT);
+	// A line upgrade over the wall includes the gate once.
+	p = g.preview_upgrade(a, b, 4);
+	CHECK(p.cells.size() == 9);
+	CHECK(p.cost == 8 * (WALL_TIER_COST[4] - WALL_TIER_COST[3]) + (WALL_TIER_COST[4] - WALL_TIER_COST[3]) * GATE_UPGRADE_MULT);
+	// Order only the gate; the crew finishes it; HP rises by the max-HP step, damage kept.
+	g.structures[static_cast<size_t>(g.struct_at[static_cast<size_t>(g.cell_index(gc))])].hp = hp3 - 50.0f;
+	g.set_auto_repair(false); // keep the damage visible
+	const int m0 = g.materials;
+	REQUIRE(g.upgrade_section(gc, 4) == 1);
+	CHECK(g.materials == m0 - (WALL_TIER_COST[4] - WALL_TIER_COST[3]) * GATE_UPGRADE_MULT);
+	CHECK(g.upgrading() == 1);
+	run(g, day_hours(1.0f));
+	gs = g.structure_at(gc);
+	REQUIRE(gs);
+	CHECK(gs->kind == Kind::Gate);
+	CHECK(gs->tier == 4);
+	CHECK(gs->upgrade_to == 0);
+	CHECK(gs->max_hp == doctest::Approx(g.gate_max_hp(Kind::Gate, 4)));
+	CHECK(gs->hp == doctest::Approx(g.gate_max_hp(Kind::Gate, 4) - 50.0f));
 }

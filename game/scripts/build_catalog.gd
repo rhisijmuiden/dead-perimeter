@@ -136,6 +136,8 @@ const LINE_TOOLS := ["wall", "upgrade"]
 const SQUAD_TOOLS := ["man_wall", "guard"]
 ## Right-click quick order: the longest wall stretch (cells) a squad mans around the click.
 const QUICK_WALL_RUN := 12
+## Gate upgrades cost this many times a wall cell's tier step (core GATE_UPGRADE_MULT).
+const GATE_UPGRADE_MULT := 2
 ## Step 3e minefield tools: drag a rectangle (max MINE_MAX × MINE_MAX cells), in sub-tool order.
 const MINE_TOOLS := ["mines", "mines_rearm", "mines_clear"]
 ## Forest clearing tools: drag a rectangle (max CLEAR_MAX × CLEAR_MAX cells), in sub-tool order.

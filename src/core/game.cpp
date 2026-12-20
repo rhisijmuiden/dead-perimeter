@@ -411,8 +411,9 @@ int Game::add_structure(Kind k, CellPos c, int rotation) {
 	if (k == Kind::Wall) {
 		s.tier = 1; // build_wall_line sets the tier it builds at
 		s.max_hp = WALL_TIER_HP[1];
-	} else if (is_gate(k) && research_done(Research::ReinforcedGates)) {
-		s.max_hp *= REINFORCED_GATE_MULT;
+	} else if (is_gate(k)) {
+		s.tier = 1; // place() sets the tier of the wall it is set in
+		s.max_hp = gate_max_hp(k, 1);
 	}
 	s.hp = s.max_hp;
 	if (k == Kind::MgNest) {
@@ -846,18 +847,21 @@ bool Game::place(const std::string &kind_name, CellPos cell, int rotation) {
 		// A normal gate under it is replaced too and refunded like a demolish (half its cost).
 		const CellPos o = vehicle_gate_origin(cell, rotation);
 		const int ax = (normalize_rotation(rotation) / 2) % 2 == 0 ? 1 : 0;
-		int refund = 0;
+		int refund = 0, vtier = 1;
 		for (int i = 0; i < 3; ++i) {
 			const int32_t wi = struct_at[static_cast<size_t>(cell_index({ o.x + i * ax, o.y + i * (1 - ax) }))];
 			if (wi >= 0) {
 				if (structures[static_cast<size_t>(wi)].kind == Kind::Gate) {
 					refund += kind_info(Kind::Gate).cost / 2;
 				}
+				vtier = std::max(vtier, structures[static_cast<size_t>(wi)].tier);
 				remove_structure(wi, false);
 			}
 		}
 		add_materials_capped(refund);
 		Structure &vg = structures[static_cast<size_t>(add_structure(k, o, rotation))];
+		vg.tier = std::max(1, std::min(WALL_TIERS, vtier)); // as strong as the wall it cuts into
+		vg.max_hp = vg.hp = gate_max_hp(k, vg.tier);
 		vg.gate_yaw = ax ? yaw_of(1.0f, 0.0f) : yaw_of(0.0f, 1.0f); // the wall line runs along the gate
 		if (!clock.is_night()) {
 			construction_ = 1.0f;
@@ -876,6 +880,10 @@ bool Game::place(const std::string &kind_name, CellPos cell, int rotation) {
 			ciws_setup(s); // 240 degrees centred outward
 		}
 		soldiers_back_on_cell(cell_index(cell), on_cell); // an MG deck is still a walkway
+	}
+	if (k == Kind::Gate && wall_hp >= 0.0f) {
+		s.tier = std::max(1, std::min(WALL_TIERS, wall_tier)); // as strong as the wall it is set in
+		s.max_hp = s.hp = gate_max_hp(k, s.tier);
 	}
 	if (k == Kind::Gate) {
 		// Gate runs along the wall: look at neighbouring wall cells.
@@ -1950,7 +1958,7 @@ void Game::update_repair(float dt, float game_minutes) {
 			continue;
 		}
 		Structure &s = structures[static_cast<size_t>(idx)];
-		if (s.kind != Kind::Wall || s.upgrade_to <= s.tier) {
+		if (!(s.kind == Kind::Wall || is_gate(s.kind)) || s.upgrade_to <= s.tier) {
 			continue; // destroyed and rebuilt since the scan, or already done
 		}
 		++upgrading_now;
@@ -1961,7 +1969,7 @@ void Game::update_repair(float dt, float game_minutes) {
 		// Done: new tier, HP raised by the max-HP difference (damage kept).
 		const float old_max = s.max_hp;
 		s.tier = s.upgrade_to;
-		s.max_hp = WALL_TIER_HP[s.tier];
+		s.max_hp = is_gate(s.kind) ? gate_max_hp(s.kind, s.tier) : WALL_TIER_HP[s.tier];
 		s.hp = std::min(s.max_hp, s.hp + (s.max_hp - old_max));
 		s.upgrade_to = 0;
 		s.upgrade_min = 0.0f;
