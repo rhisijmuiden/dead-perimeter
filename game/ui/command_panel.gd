@@ -118,6 +118,16 @@ func _ready() -> void:
 	v.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_troops = v
 	outer.add_child(v)
+	# Everything but the orders scrolls, so the panel fits above the minimap on any screen.
+	_scroll = ScrollContainer.new()
+	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_scroll.follow_focus = true
+	v.add_child(_scroll)
+	var troops_v := v
+	v = UIKit.vbox(12)
+	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_scroll.add_child(v)
 	_vehicles = VehicleSection.new()
 	_vehicles.visible = false
 	_vehicles.open_research.connect(func(node: String) -> void: open_research.emit(node))
@@ -150,26 +160,20 @@ func _ready() -> void:
 	_squad_count.size_flags_vertical = Control.SIZE_SHRINK_END
 	shead.add_child(_squad_count)
 	v.add_child(shead)
-	_scroll = ScrollContainer.new()
-	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_scroll.follow_focus = true
 	_squad_box = UIKit.vbox(6)
 	_squad_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_squad_box.mouse_filter = Control.MOUSE_FILTER_PASS
-	_scroll.add_child(_squad_box)
-	v.add_child(_scroll)
+	v.add_child(_squad_box)
 	_empty = UIKit.label("CMD_NO_SQUADS", "BodyMuted")
 	_empty.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_empty.custom_minimum_size = Vector2(300, 0)
-	_empty.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	v.add_child(_empty)
 	_later = UIKit.label("CMD_UNAVAILABLE", "BodyMuted")
 	_later.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_later.custom_minimum_size = Vector2(300, 0)
 	_later.visible = false
 	v.add_child(_later)
-	v.add_child(_build_orders())
+	troops_v.add_child(_build_orders())
 	outer.size_flags_vertical = Control.SIZE_EXPAND_FILL
 
 
@@ -399,7 +403,7 @@ func refresh(s: Dictionary) -> void:
 	_later.visible = not has
 	_req_box.visible = has
 	if not has:
-		_scroll.visible = false
+		_squad_box.visible = false
 		_empty.visible = false
 		_orders.panel.visible = false
 		return
@@ -559,7 +563,7 @@ func _refresh_squads() -> void:
 	var list: Array = world.call("get_squads") if world.has_method("get_squads") else []
 	_squad_count.text = Settings.fmt_int(list.size())
 	_empty.visible = list.is_empty()
-	_scroll.visible = not list.is_empty()
+	_squad_box.visible = not list.is_empty()
 	var sig := ""
 	for sq in list:
 		sig += "%s|%s|%d;" % [sq.get("id", 0), sq.get("kind", ""), (sq.get("soldiers", []) as Array).size()]

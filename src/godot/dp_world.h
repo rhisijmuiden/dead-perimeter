@@ -2,6 +2,8 @@
 // Contract: docs/ARCHITECTURE.md.
 #pragma once
 
+#include <godot_cpp/classes/image.hpp>
+
 #include <godot_cpp/classes/cpu_particles3d.hpp>
 #include <godot_cpp/classes/directional_light3d.hpp>
 #include <godot_cpp/classes/environment.hpp>
@@ -205,6 +207,9 @@ public:
 	bool requisition(const String &id);
 	Array get_squads() const;
 	bool order_squad(int squad_id, const String &order, const Vector2i &from, const Vector2i &to);
+	// Minimap: one pixel per cell (terrain, hill shading, roads, buildings, walls), RGB8.
+	Ref<Image> get_minimap_image() const;
+	int get_minimap_version() const;
 	Array wall_run_at(const Vector2i &cell, int max_len) const;
 	Dictionary preview_squad_order(int squad_id, const String &order, const Vector2i &from, const Vector2i &to) const;
 	Dictionary can_upgrade_turret(const Vector2i &cell) const;
