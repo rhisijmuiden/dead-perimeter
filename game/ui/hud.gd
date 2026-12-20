@@ -16,6 +16,9 @@ const BasePanel := preload("res://ui/base_panel.gd")
 const PowerPanel := preload("res://ui/power_panel.gd")
 const ResearchPanel := preload("res://ui/research_panel.gd")
 const CommandPanel := preload("res://ui/command_panel.gd")
+const Minimap := preload("res://ui/minimap.gd")
+## Bottom-left overview map; the left panels and the selection panel end above it.
+const MINIMAP_BOTTOM := -24.0 - 232.0 - 12.0 - 16.0
 const IntelSelection := preload("res://ui/intel_selection.gd")
 const ContactsList := preload("res://ui/contacts_list.gd")
 const VehicleSelection := preload("res://ui/vehicle_selection.gd")
@@ -116,6 +119,7 @@ func _ready() -> void:
 	_build_noise_panel()
 	_build_alerts()
 	_build_contacts()
+	_build_minimap()
 	_build_selection_panel()
 	_build_build_bar()
 	_build_speed()
@@ -153,6 +157,7 @@ func setup(p_world: Node, p_build: Node, p_rig: Node3D) -> void:
 	build.category_changed.connect(_on_category_changed)
 	build.tier_changed.connect(func(_t: int) -> void: _refresh_tier_row())
 	build.squad_selected.connect(_on_squad_selected)
+	_minimap.setup(world, build, rig)
 	build.vehicle_selected.connect(_on_vehicle_selected)
 	_veh_sel.world = world
 	_veh_sel.build = build
@@ -639,6 +644,23 @@ func _build_alerts() -> void:
 
 
 # =============================================================================
+# Minimap (bottom left)
+# =============================================================================
+
+var _minimap: Control
+
+func _build_minimap() -> void:
+	var p := UIKit.plate()
+	p.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	p.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	p.offset_left = 24
+	p.offset_bottom = -24
+	add_child(p)
+	_minimap = Minimap.new()
+	p.add_child(_minimap)
+
+
+# =============================================================================
 # Selection panel (bottom left)
 # =============================================================================
 
@@ -646,7 +668,7 @@ func _build_selection_panel() -> void:
 	var p := UIKit.plate()
 	p.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
 	p.offset_left = 24
-	p.offset_bottom = -24
+	p.offset_bottom = MINIMAP_BOTTOM
 	p.offset_right = 24 + 380
 	p.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	p.visible = false
@@ -1344,7 +1366,7 @@ func _build_base_panel() -> void:
 	_base.offset_left = 24
 	_base.offset_right = 24 + 420
 	_base.offset_top = 84
-	_base.offset_bottom = -24
+	_base.offset_bottom = MINIMAP_BOTTOM
 	_base.visible = false
 	_base.closed.connect(close_base_panel)
 	_base.focus_cell.connect(func(cell: Vector2i) -> void:
@@ -1443,7 +1465,7 @@ func _build_command_panel() -> void:
 	_command.offset_left = 24
 	_command.offset_right = 24 + 440
 	_command.offset_top = 84
-	_command.offset_bottom = -24
+	_command.offset_bottom = MINIMAP_BOTTOM
 	_command.visible = false
 	_command.closed.connect(close_command_panel)
 	_command.open_research.connect(func(node: String) -> void: open_research_panel(false, node))

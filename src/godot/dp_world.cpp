@@ -85,6 +85,8 @@ void DPWorld::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("requisition", "id"), &DPWorld::requisition);
 	ClassDB::bind_method(D_METHOD("get_squads"), &DPWorld::get_squads);
 	ClassDB::bind_method(D_METHOD("order_squad", "squad_id", "order", "from", "to"), &DPWorld::order_squad, DEFVAL(Vector2i()), DEFVAL(Vector2i()));
+	ClassDB::bind_method(D_METHOD("get_minimap_image"), &DPWorld::get_minimap_image);
+	ClassDB::bind_method(D_METHOD("get_minimap_version"), &DPWorld::get_minimap_version);
 	ClassDB::bind_method(D_METHOD("wall_run_at", "cell", "max_len"), &DPWorld::wall_run_at);
 	ClassDB::bind_method(D_METHOD("preview_squad_order", "squad_id", "order", "from", "to"), &DPWorld::preview_squad_order, DEFVAL(Vector2i()),
 			DEFVAL(Vector2i()));
@@ -1962,6 +1964,78 @@ Dictionary DPWorld::preview_squad_order(int squad_id, const String &order, const
 	d["cells"] = packed(c.cells);
 	d["walkway"] = packed(c.walkway);
 	return d;
+}
+
+// Changes whenever the minimap image would: buildings, wall tiers, cleared forest.
+int DPWorld::get_minimap_version() const {
+	if (!started_) {
+		return 0;
+	}
+	return static_cast<int>((game_.structures_version * 2654435761u) ^ (game_.walls_tier_version * 40503u) ^ game_.clearing_version());
+}
+
+Ref<Image> DPWorld::get_minimap_image() const {
+	if (!started_) {
+		return Ref<Image>();
+	}
+	const dp::TerrainMap &t = game_.terrain;
+	const int w = t.w, h = t.h;
+	PackedByteArray bytes;
+	bytes.resize(static_cast<int64_t>(w) * h * 3);
+	uint8_t *p = bytes.ptrw();
+	// House style on a dark map: muted olive ground, deep forest, slate water, stone roads.
+	auto put = [&](int i, float r, float g, float b, float shade) {
+		p[i * 3 + 0] = static_cast<uint8_t>(std::clamp(r * shade, 0.0f, 1.0f) * 255.0f);
+		p[i * 3 + 1] = static_cast<uint8_t>(std::clamp(g * shade, 0.0f, 1.0f) * 255.0f);
+		p[i * 3 + 2] = static_cast<uint8_t>(std::clamp(b * shade, 0.0f, 1.0f) * 255.0f);
+	};
+	for (int y = 0; y < h; ++y) {
+		for (int x = 0; x < w; ++x) {
+			const int i = y * w + x;
+			// Hill shade, light from the north-west.
+			const float dzx = t.corner(x + 1, y) + t.corner(x + 1, y + 1) - t.corner(x, y) - t.corner(x, y + 1);
+			const float dzy = t.corner(x, y + 1) + t.corner(x + 1, y + 1) - t.corner(x, y) - t.corner(x + 1, y);
+			const float shade = std::clamp(1.0f - 0.18f * (dzx + dzy), 0.7f, 1.3f);
+			const int32_t si = game_.struct_at[static_cast<size_t>(i)];
+			if (si >= 0) {
+				const dp::Structure &st = game_.structures[static_cast<size_t>(si)];
+				if (st.kind == dp::Kind::Wall || dp::is_gate(st.kind)) {
+					const float k = 0.62f + 0.05f * static_cast<float>(st.tier); // higher tier, brighter line
+					put(i, 0.894f * k, 0.875f * k, 0.82f * k, 1.0f); // Bone
+				} else {
+					put(i, 0.42f, 0.45f, 0.44f, 1.0f);
+				}
+				continue;
+			}
+			switch (t.cells[static_cast<size_t>(i)]) {
+				case dp::Terrain::Water:
+					put(i, 0.11f, 0.22f, 0.29f, 1.0f);
+					break;
+				case dp::Terrain::Road:
+					put(i, 0.34f, 0.33f, 0.30f, shade);
+					break;
+				case dp::Terrain::House:
+					put(i, 0.38f, 0.32f, 0.27f, shade);
+					break;
+				case dp::Terrain::Sand:
+					put(i, 0.33f, 0.31f, 0.23f, shade);
+					break;
+				case dp::Terrain::Forest:
+					if (game_.clearing_at(i) != 2) {
+						put(i, 0.10f, 0.17f, 0.12f, shade);
+						break;
+					}
+					[[fallthrough]];
+				default:
+					put(i, 0.19f, 0.24f, 0.17f, shade);
+					break;
+			}
+			if (t.bridge[static_cast<size_t>(i)]) {
+				put(i, 0.40f, 0.37f, 0.32f, 1.0f);
+			}
+		}
+	}
+	return Image::create_from_data(w, h, false, Image::FORMAT_RGB8, bytes);
 }
 
 // Quick order: [from, to] of the straight walkway run at `cell` (max_len cells), [] when none.
