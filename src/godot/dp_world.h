@@ -237,6 +237,10 @@ public:
 	// Air support (scout heli payloads): kind "lure_drop" / "bomb_run", target in metres.
 	bool air_support(const String &kind, double x, double y);
 	Dictionary can_air_support(const String &kind, double x, double y) const; // {ok, reason, cost, eta}
+	// Artillery: kind "mortar" / "howitzer"; {ok, reason, guns, ammo, eta, min_m, max_m[, requires]}.
+	Dictionary fire_mission(const String &kind, double x, double y, int rounds);
+	Dictionary can_fire_mission(const String &kind, double x, double y, int rounds) const;
+	int cease_fire(const String &kind);
 	PackedByteArray get_visibility() const; // vis_w x vis_h bytes, 1 = lit (4 m cells)
 	Vector2i get_visibility_size() const;
 	// Step 3f vehicles and roads
@@ -343,6 +347,10 @@ private:
 		Ref<StandardMaterial3D> heat_mat;
 		float barrel_spin = 0.0f;
 		float ciws_pitch = 0.0f;
+		// Artillery: barrel node (recoil slides it back), rounds fired last seen, recoil 0..1.
+		Node3D *arty_barrel = nullptr;
+		int arty_fired = -1;
+		float arty_recoil = 0.0f;
 		int heat_state = -1;
 		// Step 3e: radar ground sweep wedge (turns with the dish, hidden when unpowered).
 		Node3D *sweep = nullptr;
@@ -575,6 +583,8 @@ private:
 	float soldier_muzzle_height(int tier, bool on_mg) const; // above the cell's ground
 	void make_ciws_visual(StructVisual &v, Node3D *root, const dp::Structure &s);
 	void update_ciws_visual(StructVisual &v, const dp::Structure &s, float real_dt);
+	void make_artillery_visual(StructVisual &v, Node3D *root, const dp::Structure &s);
+	void update_artillery_visual(StructVisual &v, const dp::Structure &s, float real_dt);
 	void update_auto_marker(StructVisual &v, const dp::Structure &s);
 	void build_troop_heli();
 	void update_troop_heli(float real_dt);

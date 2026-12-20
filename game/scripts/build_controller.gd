@@ -50,6 +50,11 @@ var highlight_point: Array = []
 ## Step 3f: the vehicle the order tools act on (-1 = none) and the last get_vehicles() answer.
 var selected_vehicle := -1
 var vehicles: Array = []
+## Artillery: rounds per gun for the next fire mission, per kind (the 1 / 3 / 6 picker).
+var arty_rounds := {"mortar": Catalog.ARTY_DEFAULT_ROUNDS, "howitzer": Catalog.ARTY_DEFAULT_ROUNDS}
+var _arty_cache := {}         # kind -> {"t": msec, "guns": Array} (arty_guns, refreshed twice a second)
+## Artillery: where the last fire mission of each kind was called (Vector3), for the alert's "Show".
+var arty_last_target := {}
 var _patrol_set := false      # the patrol tool has its first point
 var _patrol_a := Vector3.ZERO
 
@@ -366,6 +371,8 @@ func _on_primary_pressed() -> void:
 			_move_aerostat()
 		"air_lure", "air_bomb":
 			_call_air()
+		"arty_mortar", "arty_howitzer":
+			_call_arty()
 		"guard":
 			_order_guard()
 		"hq_bunker":
@@ -789,6 +796,10 @@ func _draw_preview() -> void:
 			var arp := air_preview(tool, _hover)
 			_draw_air_target(arp)
 			info.merge(arp)
+		"arty_mortar", "arty_howitzer":
+			var atp := arty_preview(tool, _hover)
+			_draw_arty_target(atp)
+			info.merge(atp)
 		"hq_bunker":
 			var at := hq_anchor_for(_hover)
 			var r: Dictionary = world.call("preview_hq", at)
@@ -829,6 +840,12 @@ func _draw_preview() -> void:
 				var mid := (c0 + c1) * 0.5
 				_disc(mid, radar_range(), _tint(valid, 0.06))
 				_band_ring(mid, radar_range(), _tint(valid, 0.9), 0.9, 128)
+			if Catalog.is_artillery(tool):
+				# What the gun will reach: the dead zone inside its minimum range and its maximum range.
+				var c0: Vector3 = world.call("cell_to_world", cells[0])
+				var c1: Vector3 = world.call("cell_to_world", cells[cells.size() - 1])
+				var a: Dictionary = Catalog.ARTILLERY[Catalog.ARTY_KINDS[tool]]
+				_draw_arty_rings((c0 + c1) * 0.5, float(a.min_m), float(a.max_m), _tint(valid, 0.9), false)
 			info.merge({"valid": valid, "cost": int(r.get("cost", 0)), "count": 1, "reason": str(r.get("reason", "")),
 					"size": Catalog.size_of(tool, rotation_step), "requires": str(r.get("requires", ""))})
 		_:
@@ -888,6 +905,19 @@ func _draw_selection() -> void:
 		var dr := drone_for(info.get("origin", selected))
 		if not dr.is_empty():
 			_draw_drone(dr, footprint_centre(info))
+	elif Catalog.is_artillery(kind) and not Catalog.ARTY_TOOLS.has(tool):
+		# Its reach, and the current fire mission's target (dashed line + impact ring).
+		var a: Dictionary = Catalog.ARTILLERY[Catalog.ARTY_KINDS[kind]]
+		var mid := footprint_centre(info)
+		var crewed := int(info.get("jobs_filled", 1)) > 0
+		_draw_arty_rings(mid, float(info.get("min_m", a.min_m)), float(info.get("max_m", a.max_m)),
+				Color(T.ACCENT if crewed else T.TEXT_MUTED, 0.9), false)
+		if int(info.get("rounds_left", 0)) > 0 and info.get("target") is Vector2:
+			var t: Vector2 = info.target
+			var tp := ground_point(t.x, t.y)
+			_route_dash(mid, tp, Color(T.DANGER, 0.9), 0.5, 3.0)
+			_disc(tp, float(a.hurt_m), Color(T.DANGER, 0.10))
+			_band_ring(tp, float(a.kill_m), Color(T.DANGER, 0.95), 0.5, 32)
 
 
 ## CIWS field of fire for the placement preview (step 3d: 360° as a tower, 240° centred
@@ -1931,6 +1961,129 @@ func _call_air() -> void:
 		set_tool("")
 	else:
 		action_result.emit({"ok": false, "key": "ERR_AIR_REFUSED"})
+
+
+# Artillery: fire missions ----------------------------------------------------------------
+
+## Starts (or stops) the fire mission click tool for an artillery kind ("mortar" / "howitzer").
+func start_arty_tool(kind: String) -> void:
+	var t: String = Catalog.ARTILLERY[kind].tool
+	set_tool("" if tool == t else t)
+
+
+## Sets the rounds per gun for the next fire mission of `kind` (clamped like the core, 1..12).
+func set_arty_rounds(kind: String, rounds: int) -> void:
+	arty_rounds[kind] = clampi(rounds, 1, 12)
+
+
+## The guns of `kind` that have crew: [{centre: Vector3, min_m, max_m, rounds_left}]. Read from
+## get_state()["artillery"]["pieces"] ({kind, x, y, cell, crew, rounds_left, aim_yaw}); an older core
+## without that list falls back to the crews (get_survivors().job_cell) + get_cell_info. Cached for 0.5 s.
+func arty_guns(kind: String) -> Array:
+	var now := Time.get_ticks_msec()
+	var c: Dictionary = _arty_cache.get(kind, {})
+	if not c.is_empty() and now - int(c.t) < 500:
+		return c.guns
+	var guns: Array = []
+	var a: Dictionary = Catalog.ARTILLERY[kind]
+	var art: Variant = world.call("get_state").get("artillery", {}) if world else {}
+	var kd: Dictionary = art.get(kind, {}) if art is Dictionary and art.get(kind, {}) is Dictionary else {}
+	var min_m := float(kd.get("min_m", a.min_m))
+	var max_m := float(kd.get("max_m", a.max_m))
+	if art is Dictionary and art.has("pieces"):
+		for pc in art.pieces:
+			if str(pc.get("kind", "")) == kind and int(pc.get("crew", 0)) > 0:
+				guns.append({"centre": ground_point(float(pc.get("x", 0.0)), float(pc.get("y", 0.0))), "min_m": min_m,
+					"max_m": max_m, "rounds_left": int(pc.get("rounds_left", 0))})
+	elif world and world.has_method("get_survivors"):
+		var seen := {}
+		var structure: String = a.structure
+		for sv in world.call("get_survivors"):
+			if str(sv.get("job_kind", "")) != structure:
+				continue
+			var info: Dictionary = world.call("get_cell_info", Vector2i(sv.get("job_cell", Vector2i(-1, -1))))
+			if str(info.get("structure", "")) != structure:
+				continue
+			var o: Vector2i = info.get("origin", sv.job_cell)
+			if seen.has(o):
+				continue
+			seen[o] = true
+			guns.append({"centre": footprint_centre(info), "min_m": float(info.get("min_m", min_m)),
+				"max_m": float(info.get("max_m", max_m)), "rounds_left": int(info.get("rounds_left", 0))})
+	_arty_cache[kind] = {"t": now, "guns": guns}
+	return guns
+
+
+## What a fire mission on the point under `cell` would do, from DPWorld.can_fire_mission():
+## ok / reason (already mapped to the artillery wording) / guns / ammo / eta, plus what the preview draws.
+func arty_preview(t: String, cell: Vector2i) -> Dictionary:
+	var kind: String = Catalog.ARTY_TOOLS.get(t, "mortar")
+	var rounds := int(arty_rounds.get(kind, Catalog.ARTY_DEFAULT_ROUNDS))
+	var p := _hover_point()
+	var r: Dictionary = {}
+	if cell.x < 0:
+		r = {"ok": false, "reason": "ERR_OFF_MAP"}
+	elif world.has_method("can_fire_mission"):
+		r = world.call("can_fire_mission", kind, p.x, p.z, rounds)
+	else:
+		r = {"ok": false, "reason": "ERR_ARTY_REFUSED"}
+	var a: Dictionary = Catalog.ARTILLERY[kind]
+	return {"valid": bool(r.get("ok", false)), "reason": Catalog.arty_reason(str(r.get("reason", ""))),
+		"requires": str(r.get("requires", "")), "cost": 0, "count": 1, "kind": kind, "rounds": rounds,
+		"guns": int(r.get("guns", 0)), "ammo": int(r.get("ammo", 0)), "eta": float(r.get("eta", -1.0)),
+		"min_m": float(r.get("min_m", a.min_m)), "max_m": float(r.get("max_m", a.max_m)), "point": p}
+
+
+## Range rings of a gun: the dead zone inside the minimum range (faint Flare) and the maximum range.
+## Bands get wider with the radius so a 300 m or 1100 m ring still reads when zoomed out.
+func _draw_arty_rings(centre: Vector3, min_m: float, max_m: float, col: Color, near: bool) -> void:
+	_disc(centre, min_m, Color(T.DANGER, 0.12 if near else 0.06))
+	_band_ring(centre, min_m, Color(T.DANGER, 0.95 if near else 0.6), maxf(0.6, min_m * 0.012), 96)
+	_band_ring(centre, max_m, col, maxf(0.8, max_m * 0.004), 256)
+
+
+## Every crewed gun of the kind with its rings; guns that would fire get a dashed line to the
+## target; the target gets the kill ring and the damage disc. Red when refused.
+func _draw_arty_target(ap: Dictionary) -> void:
+	var kind: String = ap.kind
+	var a: Dictionary = Catalog.ARTILLERY[kind]
+	var p: Vector3 = ap.point
+	var valid: bool = ap.valid
+	for g in arty_guns(kind):
+		var c: Vector3 = g.centre
+		var d := Vector2(p.x - c.x, p.z - c.z).length()
+		var near := _hover.x >= 0 and d < float(g.min_m)
+		var reach := _hover.x >= 0 and d >= float(g.min_m) and d <= float(g.max_m)
+		_draw_arty_rings(c, float(g.min_m), float(g.max_m), Color(T.ACCENT if reach else T.TEXT_MUTED, 0.9), near)
+		_ring(c, 1.6, Color(T.ACCENT if reach else T.TEXT_MUTED, 1.0), 16)
+		if reach:
+			_route_dash(c, p, _tint(valid, 0.9), 0.5, 3.0)
+	if _hover.x < 0:
+		return
+	_disc(p, float(a.hurt_m), _tint(valid, 0.14))
+	_band_ring(p, float(a.hurt_m), _tint(valid, 0.55), 0.35, 48)
+	_disc(p, float(a.kill_m), _tint(valid, 0.22))
+	_band_ring(p, float(a.kill_m), _tint(valid, 0.95), 0.5, 32)
+
+
+func _call_arty() -> void:
+	var ap := arty_preview(tool, _hover)
+	if not bool(ap.valid):
+		action_result.emit({"ok": false, "key": str(ap.reason), "requires": str(ap.requires)})
+		return
+	var p: Vector3 = ap.point
+	var res: Variant = world.call("fire_mission", ap.kind, p.x, p.z, int(ap.rounds))
+	var ok: bool = bool(res.get("ok", false)) if res is Dictionary else bool(res)
+	if ok:
+		var r: Dictionary = res if res is Dictionary else {}
+		action_result.emit({"ok": true, "key": "TOAST_ARTY_ORDERED", "kind": ap.kind,
+				"guns": int(r.get("guns", ap.guns)), "rounds": int(ap.rounds), "eta": float(r.get("eta", ap.eta))})
+		_arty_cache.erase(ap.kind)
+		arty_last_target[ap.kind] = p
+		set_tool("")
+	else:
+		var why := str(res.get("reason", "")) if res is Dictionary else ""
+		action_result.emit({"ok": false, "key": Catalog.arty_reason(why) if why != "" else "ERR_ARTY_REFUSED"})
 
 
 ## Selected drone station: the drone (ring + its 35 m view while flying) and a dashed line to

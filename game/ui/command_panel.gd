@@ -34,6 +34,7 @@ var _later: Label
 var _orders := {}          # order footer widgets
 var _aero := {}            # step 3e aerostat row widgets
 var _air := {}             # air support section widgets
+var _arty := {}            # artillery section widgets (kind -> row widgets, plus "panel")
 var _state := {}
 ## Step 3f: Troops / Vehicles tabs (the vehicle cards and list do not fit under the squads).
 var tab := "troops"
@@ -138,6 +139,7 @@ func _ready() -> void:
 	v.add_child(_build_flight())
 	v.add_child(_build_aerostat())
 	v.add_child(_build_air())
+	v.add_child(_build_arty())
 
 	v.add_child(HSeparator.new())
 
@@ -419,6 +421,7 @@ func refresh(s: Dictionary) -> void:
 	_refresh_flight(s)
 	_refresh_aerostat(s)
 	_refresh_air(s, cp)
+	_refresh_arty(s)
 	_refresh_squads()
 	_refresh_orders()
 
@@ -997,3 +1000,210 @@ func _refresh_air(s: Dictionary, cp: int) -> void:
 				best = d
 		dl.text = tr("CMD_AIR_DECOY").format({"s": maxi(1, ceili(float(best.get("t_left", 0.0)))),
 				"n": Settings.fmt_int(int(best.get("members", 0)))})
+
+
+# --- Artillery: fire missions ---------------------------------------------------------------
+
+## One row per gun kind: guns crewed / built and what they do, a rounds picker (1 / 3 / 6),
+## "Fire mission" (starts the click tool "arty_mortar" / "arty_howitzer") and "Cease fire".
+## Locked kinds say what to research (with a link), kinds without guns offer "Build".
+func _build_arty() -> Control:
+	var p := PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(T.BG, 0.55)
+	sb.border_color = T.LINE
+	sb.border_width_left = 1
+	sb.set_content_margin_all(8)
+	sb.content_margin_left = 10
+	p.add_theme_stylebox_override(&"panel", sb)
+	p.mouse_filter = Control.MOUSE_FILTER_PASS
+	var v := UIKit.vbox(8)
+	var h := UIKit.hbox(8)
+	var art := UIKit.icon("howitzer", 20, T.TEXT)
+	h.add_child(art)
+	var title := UIKit.label("CMD_ARTILLERY", "HudTitle")
+	h.add_child(title)
+	h.add_child(UIKit.spacer())
+	var status := UIKit.value_label("HudCaption")
+	status.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	h.add_child(status)
+	v.add_child(h)
+	_arty = {"panel": p, "sb": sb, "art": art, "title": title, "status": status, "rows": {}}
+	for kind in Catalog.ARTILLERY:
+		v.add_child(_arty_row(kind))
+	p.add_child(v)
+	p.visible = false
+	return p
+
+
+func _arty_row(kind: String) -> Control:
+	var a: Dictionary = Catalog.ARTILLERY[kind]
+	var box := UIKit.vbox(6)
+	var head := UIKit.hbox(8)
+	var icon := UIKit.icon(a.icon, 18, T.TEXT)
+	head.add_child(icon)
+	var name := UIKit.label(a.name, "HudStrong")
+	head.add_child(name)
+	head.add_child(UIKit.spacer())
+	var count := UIKit.value_label("HudCaption")
+	count.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	head.add_child(count)
+	box.add_child(head)
+
+	var ctl := UIKit.hbox(6)
+	var opts: Array = []
+	for n in Catalog.ARTY_ROUNDS:
+		opts.append([n, str(n)])
+	var rounds := UIKit.segmented(opts, Catalog.ARTY_DEFAULT_ROUNDS, func(n: Variant) -> void:
+		if build:
+			build.set_arty_rounds(kind, int(n)), false)
+	rounds.tooltip_text = "CMD_ARTY_ROUNDS_TIP"
+	for b in rounds.get_children():
+		(b as Button).auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+		(b as Button).custom_minimum_size = Vector2(34, 36)
+		(b as Button).alignment = HORIZONTAL_ALIGNMENT_CENTER
+		(b as Button).tooltip_text = "CMD_ARTY_ROUNDS_TIP"
+	ctl.add_child(rounds)
+	var fire := UIKit.button("", "ButtonPrimary", a.icon)
+	fire.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+	fire.toggle_mode = true
+	fire.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	fire.custom_minimum_size = Vector2(0, 36)
+	fire.pressed.connect(func() -> void:
+		if build:
+			build.start_arty_tool(kind))
+	ctl.add_child(fire)
+	var cease := UIKit.button("", "ButtonSeg", "pause")
+	cease.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+	cease.focus_mode = Control.FOCUS_NONE
+	cease.custom_minimum_size = Vector2(0, 36)
+	cease.pressed.connect(func() -> void:
+		if world and world.has_method("cease_fire"):
+			var n := int(world.call("cease_fire", kind))
+			var hud := get_parent()
+			if hud and hud.has_method("show_toast"):
+				hud.show_toast(tr("TOAST_ARTY_CEASE").format({"n": n}), T.TEXT)
+			refresh(world.call("get_state")))
+	ctl.add_child(cease)
+	box.add_child(ctl)
+
+	var why_row := UIKit.hbox(6)
+	var why_icon := UIKit.icon("lock", 13, T.TEXT_MUTED)
+	why_row.add_child(why_icon)
+	var why := UIKit.value_label("HudLabel", T.TEXT_MUTED)
+	why.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	why.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	why_row.add_child(why)
+	var link := UIKit.button("", "ButtonSeg", "research")
+	link.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+	link.focus_mode = Control.FOCUS_NONE
+	link.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	link.pressed.connect(func() -> void:
+		if link.get_meta("action", "") == "build":
+			if build:
+				build.set_tool(a.structure)
+			closed.emit()
+		else:
+			open_research.emit(a.research))
+	why_row.add_child(link)
+	box.add_child(why_row)
+	_arty.rows[kind] = {"box": box, "icon": icon, "name": name, "count": count, "ctl": ctl, "rounds": rounds,
+		"fire": fire, "cease": cease, "why_row": why_row, "why_icon": why_icon, "why": why, "link": link}
+	return box
+
+
+func _refresh_arty(s: Dictionary) -> void:
+	var p: Control = _arty.panel
+	p.visible = world.has_method("can_fire_mission")
+	if not p.visible:
+		return
+	var all: Dictionary = s.get("artillery", {}) if s.get("artillery", {}) is Dictionary else {}
+	var over := bool(s.get("game_over", false))
+	var any_ready := false
+	var any_firing := false
+	var all_locked := true
+	for kind in Catalog.ARTILLERY:
+		var a: Dictionary = Catalog.ARTILLERY[kind]
+		var w: Dictionary = _arty.rows[kind]
+		var st: Dictionary = all.get(kind, {}) if all.get(kind, {}) is Dictionary else {}
+		# Probing off the map: the core checks research before the point, so ERR_OFF_MAP = researched.
+		var probe: Dictionary = world.call("can_fire_mission", kind, -1.0, -1.0, 1)
+		var reason := str(probe.get("reason", ""))
+		var locked := reason == "ERR_NOT_RESEARCHED"
+		over = over or reason == "ERR_GAME_OVER"
+		all_locked = all_locked and locked
+		var guns := int(st.get("guns", 0))
+		var crewed := int(st.get("crewed", 0))
+		var firing := int(st.get("firing", 0))
+		var left := int(st.get("rounds_left", 0))
+		var count: Label = w.count
+		var ccol := T.TEXT_MUTED
+		if locked:
+			count.text = ""
+		elif firing > 0:
+			count.text = tr("CMD_ARTY_FIRING").format({"n": Settings.fmt_int(left)})
+			ccol = T.ACCENT
+			any_firing = true
+		elif guns > 0 and crewed == 0:
+			count.text = tr("CMD_ARTY_NO_CREW")
+			ccol = T.DANGER
+		elif guns > 0:
+			count.text = tr("CMD_ARTY_CREWED").format({"c": Settings.fmt_int(crewed), "g": Settings.fmt_int(guns)})
+			ccol = T.OK if crewed == guns else T.ACCENT
+			any_ready = true
+		else:
+			count.text = tr("CMD_ARTY_NONE_BUILT")
+		count.add_theme_color_override(&"font_color", ccol)
+		(w.icon as CanvasItem).modulate = Color(1, 1, 1, 0.45) if locked else Color.WHITE
+		(w.name as Label).add_theme_color_override(&"font_color", T.TEXT_MUTED if locked else T.TEXT)
+		(w.ctl as Control).visible = not locked
+		var rounds := int(build.arty_rounds.get(kind, Catalog.ARTY_DEFAULT_ROUNDS)) if build else Catalog.ARTY_DEFAULT_ROUNDS
+		UIKit.set_segmented(w.rounds, rounds)
+		var fire: Button = w.fire
+		fire.text = tr("CMD_ARTY_FIRE")
+		fire.tooltip_text = tr("CMD_ARTY_FIRE_TIP_KIND").format({"min": roundi(float(a.min_m)), "max": roundi(float(a.max_m)),
+				"a": int(a.ammo), "k": roundi(float(a.kill_m))})
+		fire.disabled = locked or over or crewed == 0 or not world.has_method("fire_mission")
+		fire.set_pressed_no_signal(build != null and build.tool == a.tool)
+		var cease: Button = w.cease
+		cease.text = tr("CMD_ARTY_CEASE")
+		cease.tooltip_text = tr("CMD_ARTY_CEASE_TIP").format({"name": tr(a.name)})
+		cease.disabled = firing == 0 or not world.has_method("cease_fire")
+		var why := ""
+		var col := T.TEXT_MUTED
+		var link: Button = w.link
+		link.visible = false
+		if locked:
+			why = tr("CMD_WHY_RESEARCH").format({"name": tr(Catalog.research_name_key(a.research))})
+			link.visible = true
+			link.text = tr("CMD_OPEN_RESEARCH")
+			link.icon = UIKit.icon_texture("research")
+			link.set_meta("action", "research")
+		elif guns == 0 and not over:
+			why = tr("CMD_ARTY_WHY_BUILD").format({"name": tr(Catalog.name_key(a.structure))})
+			link.visible = true
+			link.text = tr("CMD_ARTY_BUILD")
+			link.icon = UIKit.icon_texture(a.icon)
+			link.set_meta("action", "build")
+		elif guns > 0 and crewed == 0:
+			why = tr("CMD_ARTY_WHY_CREW").format({"n": int(a.crew)})
+			col = T.DANGER
+		w.why_row.visible = why != ""
+		(w.why as Label).text = why
+		(w.why as Label).add_theme_color_override(&"font_color", col)
+		(w.why_icon as CanvasItem).visible = locked
+	var status: Label = _arty.status
+	if all_locked or over:
+		status.text = ""
+	elif any_firing:
+		status.text = tr("CMD_ARTY_STATUS_FIRING")
+		status.add_theme_color_override(&"font_color", T.ACCENT)
+	elif any_ready:
+		status.text = tr("CMD_AIR_READY")
+		status.add_theme_color_override(&"font_color", T.OK)
+	else:
+		status.text = ""
+	(_arty.art as CanvasItem).modulate = Color(1, 1, 1, 0.45) if all_locked else Color.WHITE
+	_arty.title.add_theme_color_override(&"font_color", T.TEXT_MUTED if all_locked else T.TEXT)
+	(_arty.sb as StyleBoxFlat).border_color = T.ACCENT if any_firing or any_ready else T.LINE
+	(_arty.sb as StyleBoxFlat).border_width_left = 2 if any_firing or any_ready else 1

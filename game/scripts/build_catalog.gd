@@ -6,7 +6,8 @@ class_name BuildCatalog
 
 const CATEGORIES := [
 	# [id, name key, icon, tools in slot order]
-	["defence", "CAT_DEFENCE", "shield", ["wall", "gate", "mg_nest", "upgrade", "ciws"]],
+	# Artillery: mortar pit (slot 6) and howitzer (slot 7), locked behind their research.
+	["defence", "CAT_DEFENCE", "shield", ["wall", "gate", "mg_nest", "upgrade", "ciws", "mortar_pit", "howitzer"]],
 	["power", "CAT_POWER", "power", ["generator", "pole", "windmill", "battery"]],
 	["food", "CAT_FOOD_WATER", "food", ["field", "farmhouse", "hand_pump", "water_pump", "water_tower"]],
 	# Forest clearing: the seventh Base slot opens the clearing tools (mark / cancel), like the minefield tile.
@@ -45,6 +46,9 @@ const KINDS := {
 	# Balance pass 2: radio mast (+2 survivors a day while powered, noise 6, max 2).
 	"radio_mast": ["STRUCT_RADIO_MAST", "radio_mast", 80],
 	"ciws": ["STRUCT_CIWS", "ciws", 250],
+	# Artillery (fire missions from the command panel or the gun's selection).
+	"mortar_pit": ["STRUCT_MORTAR_PIT", "mortar", 120],
+	"howitzer": ["STRUCT_HOWITZER", "howitzer", 350],
 	# Not a structure: the wall upgrade tool (drag along a wall, step 3b).
 	"upgrade": ["TOOL_UPGRADE", "upgrade", 0],
 	"command_post": ["STRUCT_COMMAND_POST", "flag", 0],
@@ -73,6 +77,9 @@ const KINDS := {
 	# Air support: pick the drop point for the scout helicopter (started from the command panel).
 	"air_lure": ["TOOL_AIR_LURE", "noise", 0],
 	"air_bomb": ["TOOL_AIR_BOMB", "mines", 0],
+	# Artillery: pick the target of a fire mission (started from the command panel or a gun).
+	"arty_mortar": ["TOOL_ARTY_MORTAR", "mortar", 0],
+	"arty_howitzer": ["TOOL_ARTY_HOWITZER", "howitzer", 0],
 	# Step 3f: roads (drag a line; cost per cell) and the vehicle buildings.
 	"path": ["TOOL_PATH", "path", 1],
 	"road": ["TOOL_ROAD", "road", 3],
@@ -105,6 +112,7 @@ const SIZES := {
 	"water_tower": Vector2i(2, 2), "tent": Vector2i(2, 2), "research_tent": Vector2i(2, 2),
 	"barracks": Vector2i(3, 2), "drone_station": Vector2i(2, 2), "radar_tower": Vector2i(2, 2),
 	"garage": Vector2i(3, 4), "heavy_hangar": Vector2i(4, 5), "supply_depot": Vector2i(3, 3),
+	"mortar_pit": Vector2i(2, 2), "howitzer": Vector2i(3, 3),
 }
 
 ## Vehicle gate: cells along the wall line, centred on the anchor (contract: 3).
@@ -139,7 +147,7 @@ const CLEAR_TOOLS := ["clear_forest", "clear_forest_cancel"]
 ## Trench tools: drag a rectangle (max TRENCH_MAX × TRENCH_MAX cells), in sub-tool order. Right-drag cancels.
 const TRENCH_TOOLS := ["trench", "trench_cancel"]
 ## Step 3e click tools that pick a point on the map (not build tools; keep the selection).
-const POINT_TOOLS := ["drone_target", "aerostat_move", "air_lure", "air_bomb"]
+const POINT_TOOLS := ["drone_target", "aerostat_move", "air_lure", "air_bomb", "arty_mortar", "arty_howitzer"]
 ## Air support click tools -> the DPWorld.air_support() kind they order.
 const AIR_TOOLS := {"air_lure": "lure_drop", "air_bomb": "bomb_run"}
 ## Step 3f road tools: drag a snapped line like walls (no tiers, no rotation).
@@ -170,10 +178,16 @@ const BRANCHES := [
 	["defence", "BRANCH_DEFENCE", "mg_nest"],
 	["economy", "BRANCH_ECONOMY", "food"],
 	["intel", "BRANCH_INTEL", "radar"],
+	# Artillery: a sub-group of Defence in the research panel (stacked under its column).
+	["artillery", "BRANCH_ARTILLERY", "howitzer"],
 ]
 ## Branches drawn under another branch's column instead of in a column of their own (step 3e:
 ## a fourth column of cards does not fit 1920 px; Economy is short, Intel goes below it).
-const BRANCH_STACK := {"intel": "economy"}
+## Artillery: MG drill already has three children; a fourth lane made the tree wider than the
+## panel, so the two artillery nodes sit in their own group under Defence (MG drill as a chip).
+const BRANCH_STACK := {"intel": "economy", "artillery": "defence"}
+## Research panel only: nodes shown in a UI group of their own, whatever branch the core files them under.
+const RESEARCH_GROUP := {"mortar_pit": "artillery", "howitzer": "artillery"}
 
 ## Icon per research node (the tree itself comes from DPWorld.get_research_tree()).
 const RESEARCH_ICONS := {
@@ -186,6 +200,7 @@ const RESEARCH_ICONS := {
 	"motion_sensors": "motion_sensor", "minefields": "mines", "drones": "drone", "radar": "radar",
 	"radar_range": "radar", "aerostat": "aerostat", "heli_payload": "helicopter",
 	"motor_pool": "garage", "paved_roads": "road", "heavy_armour": "mbt",
+	"mortar_pit": "mortar", "howitzer": "howitzer",
 }
 ## Step 3f: the contract lets the core file the vehicle nodes under a "vehicles" branch; the UI
 ## shows them under construction (motor pool, paved roads) and defence (heavy armour).
@@ -194,7 +209,8 @@ const RESEARCH_BRANCH := {"motor_pool": "construction", "paved_roads": "construc
 ## kind in `unlocks` (the minefield tool is not a structure kind).
 const TOOL_RESEARCH := {"mines": "minefields", "mines_rearm": "minefields", "mines_clear": "minefields",
 	"motion_sensor": "motion_sensors", "drone_station": "drones", "radar_tower": "radar",
-	"road": "paved_roads", "garage": "motor_pool", "heavy_hangar": "heavy_armour", "vehicle_gate": "motor_pool"}
+	"road": "paved_roads", "garage": "motor_pool", "heavy_hangar": "heavy_armour", "vehicle_gate": "motor_pool",
+	"mortar_pit": "mortar_pit", "howitzer": "howitzer"}
 
 ## Step 3d requisitions (High Command, paid in CP): id -> [name key, icon, CP cost, soldiers,
 ## research node]. Live cost and availability come from DPWorld.get_requisitions().
@@ -280,6 +296,36 @@ const BOMB_MIN_BASE_M := 60.0
 const DECOY_MIN_BASE_M := 80.0
 const AIR_COOLDOWN_S := 60.0
 const SCOUT_SPEED_MS := 45.0
+## Artillery (fire missions; contract values, the live answers come from DPWorld.can_fire_mission()
+## and get_state()["artillery"]): order kind -> {tool, structure kind, button / name keys, icon,
+## research node, min / max range m, reload s (full crew), ammo per round, crew}.
+const ARTILLERY := {
+	"mortar": {"tool": "arty_mortar", "structure": "mortar_pit", "name": "ARTY_MORTAR", "icon": "mortar",
+		"research": "mortar_pit", "min_m": 30.0, "max_m": 300.0, "reload_s": 4.0, "ammo": 2, "crew": 2,
+		"kill_m": 4.0, "hurt_m": 9.0},
+	"howitzer": {"tool": "arty_howitzer", "structure": "howitzer", "name": "ARTY_HOWITZER", "icon": "howitzer",
+		"research": "howitzer", "min_m": 100.0, "max_m": 1100.0, "reload_s": 10.0, "ammo": 6, "crew": 3,
+		"kill_m": 8.0, "hurt_m": 18.0},
+}
+## Click tool -> fire mission kind.
+const ARTY_TOOLS := {"arty_mortar": "mortar", "arty_howitzer": "howitzer"}
+## Gun structure kind -> fire mission kind.
+const ARTY_KINDS := {"mortar_pit": "mortar", "howitzer": "howitzer"}
+## Rounds per gun the UI offers (the core clamps 1..12).
+const ARTY_ROUNDS := [1, 3, 6]
+const ARTY_DEFAULT_ROUNDS := 3
+
+
+static func is_artillery(kind: String) -> bool:
+	return ARTY_KINDS.has(kind)
+
+
+## i18n key for a can_fire_mission() reason. ERR_OUT_OF_RANGE already means "too far for the drone"
+## in the strings, so the artillery wording gets its own key; the other reasons are used as they are.
+static func arty_reason(reason: String) -> String:
+	return "ERR_ARTY_OUT_OF_RANGE" if reason == "ERR_OUT_OF_RANGE" else reason
+
+
 ## Drone states (get_drones().state) -> label key.
 const DRONE_STATES := {"docked": "DRONE_DOCKED", "charging": "DRONE_CHARGING", "outbound": "DRONE_OUTBOUND",
 	"on_station": "DRONE_ON_STATION", "returning": "DRONE_RETURNING"}
@@ -379,7 +425,7 @@ const JOB_CATEGORIES := {
 
 ## Job title per workplace kind (survivor list).
 const JOB_TITLES := {
-	"mg_nest": "JOB_GUNNER", "field": "JOB_FIELD_HAND", "farmhouse": "JOB_FARMER",
+	"mg_nest": "JOB_GUNNER", "mortar_pit": "JOB_GUN_CREW", "howitzer": "JOB_GUN_CREW", "field": "JOB_FIELD_HAND", "farmhouse": "JOB_FARMER",
 	"hand_pump": "JOB_WATER_CARRIER", "water_pump": "JOB_PUMP_OPERATOR", "repair": "JOB_BUILDER",
 	"research_tent": "JOB_RESEARCHER", "command_post": "JOB_RESEARCHER",
 }

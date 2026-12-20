@@ -99,6 +99,9 @@ void DPWorld::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_drone_auto_radar", "station_cell", "enabled"), &DPWorld::set_drone_auto_radar);
 	ClassDB::bind_method(D_METHOD("air_support", "kind", "x", "y"), &DPWorld::air_support);
 	ClassDB::bind_method(D_METHOD("can_air_support", "kind", "x", "y"), &DPWorld::can_air_support);
+	ClassDB::bind_method(D_METHOD("fire_mission", "kind", "x", "y", "rounds"), &DPWorld::fire_mission);
+	ClassDB::bind_method(D_METHOD("can_fire_mission", "kind", "x", "y", "rounds"), &DPWorld::can_fire_mission);
+	ClassDB::bind_method(D_METHOD("cease_fire", "kind"), &DPWorld::cease_fire);
 	ClassDB::bind_method(D_METHOD("can_place_mines", "from", "to"), &DPWorld::can_place_mines);
 	ClassDB::bind_method(D_METHOD("place_mines", "from", "to"), &DPWorld::place_mines);
 	ClassDB::bind_method(D_METHOD("can_rearm_mines", "from", "to"), &DPWorld::can_rearm_mines);
@@ -194,6 +197,9 @@ void DPWorld::_bind_methods() {
 	ADD_SIGNAL(MethodInfo("clearing_done", PropertyInfo(Variant::INT, "cells"), PropertyInfo(Variant::INT, "materials")));
 	// Trenches: the dig queue ran empty after digging `cells` cells.
 	ADD_SIGNAL(MethodInfo("trench_dug", PropertyInfo(Variant::INT, "cells")));
+	ADD_SIGNAL(MethodInfo("artillery_fired", PropertyInfo(Variant::STRING, "kind"), PropertyInfo(Variant::FLOAT, "x"), PropertyInfo(Variant::FLOAT, "y")));
+	ADD_SIGNAL(MethodInfo("artillery_impact", PropertyInfo(Variant::STRING, "kind"), PropertyInfo(Variant::INT, "kills"), PropertyInfo(Variant::FLOAT, "x"), PropertyInfo(Variant::FLOAT, "y")));
+	ADD_SIGNAL(MethodInfo("fire_mission_done", PropertyInfo(Variant::STRING, "kind"), PropertyInfo(Variant::INT, "kills"), PropertyInfo(Variant::FLOAT, "x"), PropertyInfo(Variant::FLOAT, "y")));
 	ADD_SIGNAL(MethodInfo("bomb_dropped", PropertyInfo(Variant::INT, "kills"), PropertyInfo(Variant::FLOAT, "x"), PropertyInfo(Variant::FLOAT, "y")));
 	// Step 3f
 	ADD_SIGNAL(MethodInfo("vehicle_arrived", PropertyInfo(Variant::INT, "vehicle_id")));
@@ -504,6 +510,15 @@ void DPWorld::drain_events() {
 				break;
 			case dp::GameEvent::BombBlast: // FX only (fx_event)
 				break;
+			case dp::GameEvent::ArtilleryFired:
+				emit_signal("artillery_fired", String(dp::arty_kind_id(e.kind)), static_cast<double>(e.f), static_cast<double>(e.g));
+				break;
+			case dp::GameEvent::ArtilleryImpact:
+				emit_signal("artillery_impact", String(dp::arty_kind_id(e.kind)), e.a, static_cast<double>(e.f), static_cast<double>(e.g));
+				break;
+			case dp::GameEvent::FireMissionDone:
+				emit_signal("fire_mission_done", String(dp::arty_kind_id(e.kind)), e.a, static_cast<double>(e.f), static_cast<double>(e.g));
+				break;
 			case dp::GameEvent::ClearingDone:
 				emit_signal("clearing_done", e.a, e.b);
 				break;
@@ -683,6 +698,15 @@ Dictionary DPWorld::get_cell_info(const Vector2i &cell) const {
 				d["mode"] = String(dp::turret_mode_name(s->mode));
 				d["alerted"] = s->auto_state == 1;
 			}
+		} else if (dp::is_artillery(s->kind)) {
+			d["aim_yaw"] = static_cast<double>(s->arty.yaw);
+			d["rounds_left"] = s->arty.rounds_left;
+			if (s->arty.rounds_left > 0) {
+				d["target"] = Vector2(s->arty.tx, s->arty.ty);
+			}
+			d["min_m"] = static_cast<double>(dp::Game::arty_min_m(s->kind));
+			d["max_m"] = static_cast<double>(dp::Game::arty_max_m(s->kind));
+			d["reload_s"] = static_cast<double>(dp::Game::arty_reload_s(s->kind, s->jobs_filled));
 		} else if (s->kind == dp::Kind::Ciws) {
 			d["automatic"] = true;
 			d["mode"] = String(dp::turret_mode_name(s->mode));
@@ -1284,6 +1308,54 @@ Dictionary DPWorld::get_state() const {
 	}
 	d["decoys"] = decoys;
 	d["air_support_cooldown"] = static_cast<double>(game_.air_support_cooldown());
+	// Artillery: per kind counts and ranges, every gun (pieces) and the shells in the air.
+	{
+		Dictionary art;
+		Array pieces;
+		for (const dp::Kind k : { dp::Kind::MortarPit, dp::Kind::Howitzer }) {
+			Dictionary kd;
+			int guns = 0, crewed = 0, firing = 0, left = 0;
+			for (const dp::Structure &s : game_.structures) {
+				if (s.kind != k) {
+					continue;
+				}
+				++guns;
+				crewed += s.jobs_filled > 0 ? 1 : 0;
+				firing += s.arty.rounds_left > 0 ? 1 : 0;
+				left += s.arty.rounds_left;
+				Dictionary pd;
+				pd["kind"] = String(dp::arty_kind_id(k));
+				const dp::Vec2 c = s.center();
+				pd["x"] = static_cast<double>(c.x);
+				pd["y"] = static_cast<double>(c.y);
+				pd["cell"] = to_v2i(s.cell());
+				pd["crew"] = s.jobs_filled;
+				pd["rounds_left"] = s.arty.rounds_left;
+				pd["aim_yaw"] = static_cast<double>(s.arty.yaw);
+				pieces.push_back(pd);
+			}
+			kd["guns"] = guns;
+			kd["crewed"] = crewed;
+			kd["firing"] = firing;
+			kd["rounds_left"] = left;
+			kd["min_m"] = static_cast<double>(dp::Game::arty_min_m(k));
+			kd["max_m"] = static_cast<double>(dp::Game::arty_max_m(k));
+			art[String(dp::arty_kind_id(k))] = kd;
+		}
+		art["pieces"] = pieces;
+		Array shells;
+		for (const dp::Shell &sh : game_.shells()) {
+			Dictionary sd2;
+			const float u = std::clamp(sh.t / std::max(0.01f, sh.flight), 0.0f, 1.0f);
+			sd2["x"] = static_cast<double>(sh.x0 + (sh.x1 - sh.x0) * u);
+			sd2["y"] = static_cast<double>(sh.y0 + (sh.y1 - sh.y0) * u);
+			sd2["h"] = static_cast<double>(4.0f * sh.apex * u * (1.0f - u));
+			sd2["kind"] = String(dp::arty_kind_id(sh.kind));
+			shells.push_back(sd2);
+		}
+		art["shells"] = shells;
+		d["artillery"] = art;
+	}
 	// Step 3f vehicles and roads
 	d["vehicles"] = game_.vehicle_count();
 	d["vehicles_out"] = started_ ? game_.vehicles_out() : 0;
@@ -1540,6 +1612,45 @@ Dictionary DPWorld::can_air_support(const String &kind, double x, double y) cons
 	}
 	return d;
 }
+
+namespace {
+Dictionary arty_dict(const dp::ArtyCheck &c) {
+	Dictionary d;
+	d["ok"] = c.ok;
+	d["reason"] = String(c.reason.c_str());
+	d["guns"] = c.guns;
+	d["ammo"] = c.ammo;
+	d["eta"] = static_cast<double>(c.eta);
+	d["min_m"] = static_cast<double>(c.min_m);
+	d["max_m"] = static_cast<double>(c.max_m);
+	if (!c.requires_node.empty()) {
+		d["requires"] = String(c.requires_node.c_str());
+	}
+	return d;
+}
+} // namespace
+
+Dictionary DPWorld::fire_mission(const String &kind, double x, double y, int rounds) {
+	dp::ArtyCheck c;
+	if (started_) {
+		c = game_.fire_mission(short_id(kind), static_cast<float>(x), static_cast<float>(y), rounds);
+	} else {
+		c.reason = "ERR_GAME_OVER";
+	}
+	return arty_dict(c);
+}
+
+Dictionary DPWorld::can_fire_mission(const String &kind, double x, double y, int rounds) const {
+	dp::ArtyCheck c;
+	if (started_) {
+		c = game_.can_fire_mission(short_id(kind), static_cast<float>(x), static_cast<float>(y), rounds);
+	} else {
+		c.reason = "ERR_GAME_OVER";
+	}
+	return arty_dict(c);
+}
+
+int DPWorld::cease_fire(const String &kind) { return started_ ? game_.cease_fire(short_id(kind)) : 0; }
 
 PackedByteArray DPWorld::get_visibility() const {
 	PackedByteArray out;

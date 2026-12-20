@@ -44,6 +44,9 @@ const ResearchInfo NODES[RESEARCH_COUNT] = {
 	{ "heavy_armour", "defence", 80, 5.0f, R(Research::MotorPool), "heavy_hangar,mbt", R(Research::WallT4) },
 	// Air support: scout helicopter payloads (decoy drop, bomb run), between drones and radar in cost.
 	{ "heli_payload", "intel", 45, 4.0f, R(Research::Drones), "lure_drop,bomb_run" },
+	// Artillery: short-range mortar pit, then the long-range howitzer.
+	{ "mortar_pit", "defence", 30, 3.0f, R(Research::MgDrill), "mortar_pit" },
+	{ "howitzer", "defence", 70, 5.0f, R(Research::MortarPit), "howitzer" },
 };
 const ResearchInfo NO_NODE = { "", "", 0, 0.0f, -1, "" };
 
@@ -115,6 +118,10 @@ int research_for_kind(Kind k) {
 			return static_cast<int>(Research::MotorPool);
 		case Kind::HeavyHangar:
 			return static_cast<int>(Research::HeavyArmour);
+		case Kind::MortarPit:
+			return static_cast<int>(Research::MortarPit);
+		case Kind::Howitzer:
+			return static_cast<int>(Research::Howitzer);
 		default:
 			return -1;
 	}

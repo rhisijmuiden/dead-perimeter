@@ -40,6 +40,9 @@ var _later: Label
 var _state := {}
 var _chip_width := 250
 var _max_rows := 1
+## Card size used by the layout: CARD, narrowed when the columns would not fit the panel
+## (artillery gave MG drill a fourth child, so Defence needs four lanes: nine lanes in all).
+var _card := CARD
 
 
 ## One branch column: cards placed on a lane/row grid, prerequisite lines drawn behind them.
@@ -217,6 +220,8 @@ func refresh(s: Dictionary) -> void:
 		var known := Catalog.BRANCHES.any(func(b: Array) -> bool: return b[0] == str(n.get("branch", "")))
 		if Catalog.RESEARCH_BRANCH.has(id) and not known:
 			n["branch"] = Catalog.RESEARCH_BRANCH[id]
+		if Catalog.RESEARCH_GROUP.has(id):
+			n["branch"] = Catalog.RESEARCH_GROUP[id]
 	_tree = tree
 	_by_id.clear()
 	for n in tree:
@@ -271,6 +276,30 @@ func _rebuild_if_needed() -> void:
 		c.queue_free()
 	_cards.clear()
 	_branch_boxes.clear()
+	_card = CARD
+	_build_columns()
+	# Too wide for the panel: narrow the cards so every column fits, and lay out again.
+	var lanes := 0
+	var width := 0.0
+	for wrap in _columns.get_children():
+		var l := int(wrap.get_meta("lanes", 1))
+		lanes += l
+		width += l * CARD.x + (l - 1) * LANE_GAP
+	width += maxi(0, _columns.get_child_count() - 1) * BRANCH_GAP
+	var avail := (size.x if size.x > 0.0 else get_viewport_rect().size.x - 48.0) - 20.0 \
+			- get_theme_stylebox(&"panel").get_minimum_size().x
+	var over := width - avail
+	if over > 0.5 and lanes > 0:
+		_card = Vector2(floorf(CARD.x - over / float(lanes)), CARD.y)
+		for c in _columns.get_children():
+			_columns.remove_child(c)
+			c.queue_free()
+		_cards.clear()
+		_branch_boxes.clear()
+		_build_columns()
+
+
+func _build_columns() -> void:
 	# Every column may use as many rows as the tallest prerequisite chain (construction: T2..T7),
 	# so childless root nodes fill holes instead of widening their column (step 3d added a third
 	# child to MG drill; four economy lanes plus three defence lanes no longer fit 1920 px).
@@ -297,9 +326,11 @@ func _rebuild_if_needed() -> void:
 			# Step 3e: Intel goes under Economy (a fourth column does not fit 1920 px).
 			var hc: VBoxContainer = cols[host]
 			hc.add_child(UIKit.margin(col, 0, ROW_GAP - 10, 0, 0))
+			hc.set_meta("lanes", maxi(int(hc.get_meta("lanes", 1)), int(col.get_meta("lanes", 1))))
 		else:
 			var wrap := UIKit.vbox(0)
 			wrap.add_child(col)
+			wrap.set_meta("lanes", int(col.get_meta("lanes", 1)))
 			_columns.add_child(wrap)
 			cols[b[0]] = wrap
 	# Nodes of an unknown branch (newer core): one extra column so nothing is hidden.
@@ -397,20 +428,21 @@ func _build_branch(b: Array, nodes: Array) -> Control:
 		rows = maxi(rows, spot.y + 1)
 	var area := Branch.new()
 	area.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	area.custom_minimum_size = Vector2(lanes * CARD.x + (lanes - 1) * LANE_GAP, rows * CARD.y + (rows - 1) * ROW_GAP)
+	area.custom_minimum_size = Vector2(lanes * _card.x + (lanes - 1) * LANE_GAP, rows * _card.y + (rows - 1) * ROW_GAP)
+	col.set_meta("lanes", lanes)
 	var rects := {}
 	for n in nodes:
 		var id := str(n.get("id", ""))
-		var pos := Vector2(int(lane[id]) * (CARD.x + LANE_GAP), int(depth[id]) * (CARD.y + ROW_GAP))
+		var pos := Vector2(int(lane[id]) * (_card.x + LANE_GAP), int(depth[id]) * (_card.y + ROW_GAP))
 		var ext: Array = []
 		for r in n.get("requires", []):
 			if not in_branch.has(str(r)):
 				ext.append(str(r))
 		var card := _build_card(n, ext)
 		card.position = pos
-		card.size = CARD
+		card.size = _card
 		area.add_child(card)
-		rects[id] = Rect2(pos, CARD)
+		rects[id] = Rect2(pos, _card)
 	for n in nodes:
 		var id := str(n.get("id", ""))
 		for r in n.get("requires", []):
@@ -471,7 +503,7 @@ func _build_card(n: Dictionary, ext: Array = []) -> Button:
 	var b := Button.new()
 	b.toggle_mode = false
 	b.focus_mode = Control.FOCUS_ALL
-	b.custom_minimum_size = CARD
+	b.custom_minimum_size = _card
 	b.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
 	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	b.pressed.connect(_on_card_pressed.bind(id))

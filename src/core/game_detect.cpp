@@ -116,6 +116,7 @@ void Game::reset_detect() {
 	any_roam_ = false;
 	roam_serial_ = 0;
 	reset_air(); // air support lures hold roam slots: reset with them
+	reset_artillery();
 }
 
 void Game::set_fog_of_war(bool on) {
@@ -145,6 +146,13 @@ void Game::update_detect(float dt) {
 		return;
 	}
 	update_air(dt); // air support: scout flight, drops, lures (before update_roaming: a new lure group is `fresh`)
+	if (game_over) {
+		return;
+	}
+	update_artillery(dt);
+	if (game_over) {
+		return;
+	}
 	update_roaming(dt);
 	update_drones(dt);
 	update_radar(dt);
@@ -1368,9 +1376,7 @@ void Game::update_mines(float dt) {
 // hurt_dmg (falling off linearly to 0 at hurt_r when `falloff`); soldiers on the ground the same (lost
 // within kill_r), survivors outside within kill_r die (`death_key`); own structures with a footprint cell
 // centre within struct_r take struct_dmg once. Counts the kills (add_kills) and returns them.
-int Game::blast_damage(float px, float py, float kill_r, float hurt_r, float hurt_dmg, bool falloff, float struct_r, float struct_dmg,
-		const char *death_key) {
-	const Vec2 p{ px, py };
+int Game::walker_blast(float px, float py, float kill_r, float hurt_r, float hurt_dmg, bool falloff) {
 	const float span = std::max(1e-3f, hurt_r - kill_r);
 	auto hurt_at = [&](float d) { return falloff ? hurt_dmg * clampf(1.0f - (d - kill_r) / span, 0.0f, 1.0f) : hurt_dmg; };
 	int kills = 0;
@@ -1380,7 +1386,7 @@ int Game::blast_damage(float px, float py, float kill_r, float hurt_r, float hur
 		if (!horde.alive[k]) {
 			return;
 		}
-		const float dx = horde.x[k] - p.x, dy = horde.y[k] - p.y;
+		const float dx = horde.x[k] - px, dy = horde.y[k] - py;
 		const float q = dx * dx + dy * dy;
 		if (q > hr2) {
 			return;
@@ -1396,13 +1402,22 @@ int Game::blast_damage(float px, float py, float kill_r, float hurt_r, float hur
 		}
 	};
 	if (horde_query_cheaper(hurt_r)) {
-		horde.query(p.x, p.y, hurt_r, hit);
+		horde.query(px, py, hurt_r, hit);
 	} else {
 		for (size_t k = 0; k < horde.capacity(); ++k) {
 			hit(static_cast<int>(k));
 		}
 	}
 	add_kills(kills);
+	return kills;
+}
+
+int Game::blast_damage(float px, float py, float kill_r, float hurt_r, float hurt_dmg, bool falloff, float struct_r, float struct_dmg,
+		const char *death_key) {
+	const Vec2 p{ px, py };
+	const float span = std::max(1e-3f, hurt_r - kill_r);
+	auto hurt_at = [&](float d) { return falloff ? hurt_dmg * clampf(1.0f - (d - kill_r) / span, 0.0f, 1.0f) : hurt_dmg; };
+	const int kills = walker_blast(px, py, kill_r, hurt_r, hurt_dmg, falloff);
 	const CellPos cc{ static_cast<int>(clampf(p.x / CELL, 0.0f, static_cast<float>(terrain.w - 1))),
 		static_cast<int>(clampf(p.y / CELL, 0.0f, static_cast<float>(terrain.h - 1))) };
 	// Own people: soldiers on the ground within hurt_r (lost within kill_r), survivors outside within
