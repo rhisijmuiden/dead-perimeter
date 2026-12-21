@@ -1334,6 +1334,7 @@ func _settings_file() -> void:
 	var evil := '[game]\nfog_of_war=Object(RefCounted,"script":Resource("user://x.gd"))\n'
 	_check(not S.load_text(evil), "settings: Object(...) refused")
 	_check(not S.load_text('[game]\nfog_of_war=Resource ("res://icon.svg")\n'), "settings: Resource (...) refused")
+	_check(not S.load_text('[game]\nfog_of_war=Object ;.\n(RefCounted)\n'), "settings: comment before ( refused")
 	_check(S.fog_of_war == true and S.locale == "nl", "settings: refused file changes nothing")
 	_check(S.load_text('[general]\nlocale=["x"]\n[game]\nfog_of_war="abc"\n[controls]\nedge_scroll=0\n'),
 			"settings: wrong types still load")
