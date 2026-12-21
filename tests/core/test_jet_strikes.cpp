@@ -3,6 +3,7 @@
 // damage, felled trees, structure damage, noise at the target, fuel-air bigger than the heavy run.
 #include "doctest.h"
 
+#include <algorithm>
 #include <cmath>
 #include <string>
 #include <vector>
@@ -397,4 +398,147 @@ TEST_CASE("jet strikes: new_game clears the sortie, bombs and cooldown") {
 	CHECK(g.jet_bombs().empty());
 	CHECK(g.jet_cooldown() == doctest::Approx(0.0f));
 	CHECK(g.jet_noise() == doctest::Approx(0.0f));
+}
+
+// DevPiet: jet_hits_own runs one pass over the people for every bomb point (the click tool asks it
+// per mouse move). Same answer as the per-point rule: a survivor outside within the hurt radius of
+// ANY impact point refuses the order, also one by the outer bombs only, and nothing else does.
+TEST_CASE("jet strikes: own people near any bomb point refuse, the one-pass check matches per point") {
+	Game g;
+	const Vec2 base = setup(g);
+	ready(g);
+	REQUIRE(!g.survivors.empty());
+	for (Survivor &s : g.survivors) {
+		s.inside = true;
+	}
+	const float mw = static_cast<float>(g.terrain.w) * CELL, mh = static_cast<float>(g.terrain.h) * CELL;
+	// Reference: the contract rule written out per impact point.
+	auto points = [&](const char *kind, float x, float y) {
+		const bool heavy = std::string(kind) == "heavy_bomb_run";
+		const int n = heavy ? HBOMB_COUNT : 1;
+		const Vec2 from = g.air_entry(x, y);
+		const float len = std::hypot(x - from.x, y - from.y);
+		const Vec2 dir{ (x - from.x) / len, (y - from.y) / len };
+		std::vector<Vec2> pts;
+		for (int k = 0; k < n; ++k) {
+			const float h = (static_cast<float>(k) - 0.5f * static_cast<float>(n - 1)) * HBOMB_SPACING_M;
+			pts.push_back(Vec2{ std::clamp(x + dir.x * h, 0.01f, mw - 0.01f), std::clamp(y + dir.y * h, 0.01f, mh - 0.01f) });
+		}
+		return pts;
+	};
+	const float x = base.x + 230.0f, y = base.y + 10.0f;
+	REQUIRE(g.can_air_support("heavy_bomb_run", x, y).ok);
+	Survivor &sv = g.survivors[0];
+	sv.inside = false;
+	// Beyond the outer (last) heavy bomb point along the flight line: inside its hurt radius only.
+	const std::vector<Vec2> hp = points("heavy_bomb_run", x, y);
+	const Vec2 last = hp.back();
+	const Vec2 dir{ (last.x - x) / std::hypot(last.x - x, last.y - y), (last.y - y) / std::hypot(last.x - x, last.y - y) };
+	sv.x = last.x + dir.x * (HBOMB_HURT_R - 1.0f);
+	sv.y = last.y + dir.y * (HBOMB_HURT_R - 1.0f);
+	CHECK(std::hypot(sv.x - x, sv.y - y) > HBOMB_HURT_R); // not near the target itself
+	CHECK(g.can_air_support("heavy_bomb_run", x, y).reason == "ERR_BOMB_HITS_OWN");
+	sv.x = last.x + dir.x * (HBOMB_HURT_R + 1.0f);
+	sv.y = last.y + dir.y * (HBOMB_HURT_R + 1.0f);
+	CHECK(g.can_air_support("heavy_bomb_run", x, y).ok);
+	// Sweep: one survivor on a grid round the target, both kinds, the answer as the per-point rule.
+	int refused = 0, checked = 0;
+	for (const char *kind : { "heavy_bomb_run", "fuel_air_bomb" }) {
+		const bool heavy = std::string(kind) == "heavy_bomb_run";
+		const float hr = heavy ? HBOMB_HURT_R : FAE_HURT_R;
+		const std::vector<Vec2> pts = points(kind, x, y);
+		for (float oy = -80.0f; oy <= 80.0f; oy += 7.0f) {
+			for (float ox = -80.0f; ox <= 80.0f; ox += 7.0f) {
+				sv.x = x + ox;
+				sv.y = y + oy;
+				bool want = false;
+				for (const Vec2 &p : pts) {
+					want = want || std::hypot(sv.x - p.x, sv.y - p.y) <= hr;
+				}
+				const AirCheck c = g.can_air_support(kind, x, y);
+				CHECK(c.ok == !want);
+				if (want) {
+					CHECK(c.reason == "ERR_BOMB_HITS_OWN");
+				}
+				refused += want ? 1 : 0;
+				++checked;
+			}
+		}
+	}
+	CHECK(refused > 50);
+	CHECK(refused < checked);
+}
+
+// DevPiet: the felled cells of a whole heavy run reach the caches once (one trees_version bump, one
+// clearing flush: one tree-chunk rebuild in the renderer), when the last bomb is down.
+TEST_CASE("jet strikes: a heavy run over forest flushes the felled trees once") {
+	Game g;
+	const Vec2 base = setup(g);
+	ready(g);
+	const float x = base.x + 260.0f, y = base.y;
+	const int cx = static_cast<int>(x / CELL), cy = static_cast<int>(y / CELL);
+	for (int oy = -25; oy <= 25; ++oy) {
+		for (int ox = -25; ox <= 25; ++ox) {
+			g.terrain.cells[static_cast<size_t>(g.terrain.idx(cx + ox, cy + oy))] = Terrain::Forest;
+		}
+	}
+	const uint32_t tv0 = g.trees_version, fl0 = g.clear_flushes();
+	REQUIRE(g.air_support("heavy_bomb_run", x, y));
+	int blasts = 0;
+	bool flushed_before_last = false;
+	for (int i = 0; i < 60 * 30 && g.jet_flight().phase > 0; ++i) {
+		g.step(1.0f / 30.0f);
+		for (const GameEvent &e : g.events) {
+			blasts += e.type == GameEvent::BombBlast ? 1 : 0;
+		}
+		g.events.clear();
+		if (blasts > 0 && blasts < HBOMB_COUNT && g.clear_flushes() != fl0) {
+			flushed_before_last = true;
+		}
+	}
+	CHECK(blasts == HBOMB_COUNT);
+	CHECK_FALSE(flushed_before_last);
+	CHECK(g.clear_flushes() - fl0 == 1u);
+	CHECK(g.trees_version - tv0 == 1u);
+	// Every felled cell is in the flushed list, once; every bomb point's centre cell is grass.
+	CHECK(g.cleared_flushed() == g.cleared_cells().size());
+	std::vector<int> cut = g.cleared_cells();
+	std::sort(cut.begin(), cut.end());
+	CHECK(std::adjacent_find(cut.begin(), cut.end()) == cut.end());
+	CHECK(cut.size() >= 4u * 40u);
+	for (const int c : cut) {
+		CHECK(g.terrain.cells[static_cast<size_t>(c)] == Terrain::Grass);
+		CHECK(g.clearing_at(c) == 2);
+	}
+}
+
+// DevPiet: a target on the map edge is its own entry point; the jet flies along that edge, so the
+// stick lies on the map instead of half of it piling up on the clamp (east / west edge).
+TEST_CASE("jet strikes: a heavy run on the map edge keeps its bombs apart") {
+	for (const bool east : { true, false }) {
+		Game g;
+		const Vec2 base = setup(g);
+		ready(g);
+		const float mw = static_cast<float>(g.terrain.w) * CELL;
+		const float x = east ? mw : 0.0f, y = base.y + 40.0f;
+		REQUIRE(g.can_air_support("heavy_bomb_run", x, y).ok);
+		REQUIRE(g.air_support("heavy_bomb_run", x, y));
+		std::vector<float> ys;
+		for (int i = 0; i < 60 * 30 && g.jet_flight().phase > 0; ++i) {
+			g.step(1.0f / 30.0f);
+			for (const GameEvent &e : g.events) {
+				if (e.type == GameEvent::BombBlast) {
+					ys.push_back(e.g);
+					CHECK(std::fabs(e.f - x) < 0.02f);
+				}
+			}
+			g.events.clear();
+		}
+		REQUIRE(ys.size() == static_cast<size_t>(HBOMB_COUNT));
+		std::sort(ys.begin(), ys.end());
+		for (size_t i = 1; i < ys.size(); ++i) {
+			CHECK(ys[i] - ys[i - 1] == doctest::Approx(HBOMB_SPACING_M).epsilon(0.01));
+		}
+		CHECK(g.jet_flight().phase == 0);
+	}
 }

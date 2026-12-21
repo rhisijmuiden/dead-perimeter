@@ -72,6 +72,8 @@ void Game::reset_air() {
 	jet_bombs_.clear();
 	jet_cooldown_ = 0.0f;
 	jet_noise_t_ = 0.0f;
+	jet_noise_at_ = Vec2();
+	jet_cut_.clear();
 }
 
 Vec2 Game::air_entry(float x, float y) const {
@@ -145,48 +147,72 @@ AirCheck Game::can_air_support(const std::string &kind, float x, float y) const 
 bool Game::bomb_hits_own(float x, float y) const {
 	const float mw = static_cast<float>(terrain.w) * CELL, mh = static_cast<float>(terrain.h) * CELL;
 	const Vec2 from = air_entry(x, y), t{ x, y };
-	for (int k = 0; k < 2; ++k) {
-		if (own_in_blast(bomb_point(from, t, k, mw, mh), BOMB_STRUCT_R, BOMB_HURT_R)) {
-			return true;
-		}
-	}
-	return false;
+	const Vec2 pts[2] = { bomb_point(from, t, 0, mw, mh), bomb_point(from, t, 1, mw, mh) };
+	return own_in_blasts(pts, 2, BOMB_STRUCT_R, BOMB_HURT_R);
 }
 
-// Anything of ours in one blast at p: an alive own structure with a footprint cell centre within
-// struct_r + half a cell diagonal, a soldier on the ground, a survivor outside or a vehicle out in the
-// field within hurt_r. Shared by bomb_run and the jet strikes.
-bool Game::own_in_blast(Vec2 p, float struct_r, float hurt_r) const {
+// Anything of ours in any of the n blasts at p[0..n): an alive own structure with a footprint cell
+// centre within struct_r + half a cell diagonal, a soldier on the ground, a survivor outside or a
+// vehicle out in the field within hurt_r. Shared by bomb_run and the jet strikes. The UI asks this per
+// mouse move while aiming, so it is one pass: the cells of the blasts' joint bounding box once, and
+// every person / vehicle once against that box (the exact per-point test only inside it).
+bool Game::own_in_blasts(const Vec2 *p, int n, float struct_r, float hurt_r) const {
+	if (n <= 0) {
+		return false;
+	}
 	const float sr = struct_r + CELL * 0.70710678f, hr = hurt_r;
+	float x0 = p[0].x, y0 = p[0].y, x1 = p[0].x, y1 = p[0].y;
+	for (int k = 1; k < n; ++k) {
+		x0 = std::min(x0, p[k].x);
+		y0 = std::min(y0, p[k].y);
+		x1 = std::max(x1, p[k].x);
+		y1 = std::max(y1, p[k].y);
+	}
+	// Structures: the cell window round each point (as a per-point scan would), merged into one box.
 	const int rc = static_cast<int>(std::ceil(sr / CELL)) + 1;
-	const int cx = static_cast<int>(p.x / CELL), cy = static_cast<int>(p.y / CELL);
-	for (int oy = -rc; oy <= rc; ++oy) {
-		for (int ox = -rc; ox <= rc; ++ox) {
-			const CellPos c{ cx + ox, cy + oy };
-			if (!in_bounds(c)) {
+	const int cx0 = std::max(0, static_cast<int>(x0 / CELL) - rc), cy0 = std::max(0, static_cast<int>(y0 / CELL) - rc);
+	const int cx1 = std::min(terrain.w - 1, static_cast<int>(x1 / CELL) + rc), cy1 = std::min(terrain.h - 1, static_cast<int>(y1 / CELL) + rc);
+	for (int cy = cy0; cy <= cy1; ++cy) {
+		for (int cx = cx0; cx <= cx1; ++cx) {
+			const int32_t si = struct_at[static_cast<size_t>(cell_index(CellPos{ cx, cy }))];
+			if (si < 0 || !structures[static_cast<size_t>(si)].alive()) {
 				continue;
 			}
-			const int32_t si = struct_at[static_cast<size_t>(cell_index(c))];
-			const Vec2 q = cell_center(c.x, c.y);
-			if (si >= 0 && structures[static_cast<size_t>(si)].alive() && std::hypot(q.x - p.x, q.y - p.y) <= sr) {
+			const Vec2 q = cell_center(cx, cy);
+			for (int k = 0; k < n; ++k) {
+				if (std::hypot(q.x - p[k].x, q.y - p[k].y) <= sr) {
+					return true;
+				}
+			}
+		}
+	}
+	// People and vehicles: a cheap box reject first, the exact distance test only near the blasts.
+	const float bx0 = x0 - hr, by0 = y0 - hr, bx1 = x1 + hr, by1 = y1 + hr;
+	auto hit = [&](float x, float y) {
+		if (x < bx0 || x > bx1 || y < by0 || y > by1) {
+			return false;
+		}
+		for (int k = 0; k < n; ++k) {
+			if (std::hypot(x - p[k].x, y - p[k].y) <= hr) {
 				return true;
 			}
 		}
-	}
+		return false;
+	};
 	for (const Squad &sq : squads_) {
 		for (const Soldier &so : sq.soldiers) {
-			if (!so.inside && !so.aboard && so.on_cell < 0 && std::hypot(so.x - p.x, so.y - p.y) <= hr) {
+			if (!so.inside && !so.aboard && so.on_cell < 0 && hit(so.x, so.y)) {
 				return true;
 			}
 		}
 	}
 	for (const Survivor &sv : survivors) {
-		if (!sv.inside && std::hypot(sv.x - p.x, sv.y - p.y) <= hr) {
+		if (!sv.inside && hit(sv.x, sv.y)) {
 			return true;
 		}
 	}
 	for (const Vehicle &v : vehicles_) {
-		if (v.alive() && !v.in_bay && std::hypot(v.x - p.x, v.y - p.y) <= hr) {
+		if (v.alive() && !v.in_bay && hit(v.x, v.y)) {
 			return true;
 		}
 	}

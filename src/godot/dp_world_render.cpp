@@ -7990,8 +7990,8 @@ void DPWorld::update_jet(float real_dt) {
 	if (jet_vis_.root->is_visible() != show) {
 		jet_vis_.root->set_visible(show);
 	}
-	const float g = ground(f.target.x, f.target.y);
 	if (show) {
+		const float g = ground(f.target.x, f.target.y);
 		// Level on the run in, nose up while it climbs out.
 		const float pitch = f.phase == 3 ? std::min(0.35f, f.out_t * 0.25f) : 0.0f;
 		const Basis bas = Basis(Vector3(0, 1, 0), f.yaw) * Basis(Vector3(1, 0, 0), pitch);
@@ -8007,8 +8007,13 @@ void DPWorld::update_jet(float real_dt) {
 			}
 		}
 	}
-	// Falling bombs, pitched nose-down along the flight line as they drop.
+	// Falling bombs, pitched nose-down along the flight line as they drop. None falling (no jet up,
+	// or before the release / after the last impact): the batch is sent once more to hide it, then
+	// left alone instead of re-uploading an empty buffer every frame.
 	const std::vector<dp::JetBomb> &bombs = game_.jet_bombs();
+	if (bombs.empty() && jet_bomb_mm_.visible == 0) {
+		return;
+	}
 	float *p = jet_bomb_mm_.begin(static_cast<int>(bombs.size()));
 	int k = 0;
 	for (const dp::JetBomb &b : bombs) {

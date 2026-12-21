@@ -2551,7 +2551,8 @@ numbers in `game.h` (`JET_*`, `HBOMB_*`, `FAE_*`).
 - One jet sortie at a time (`JetFlight`, own state, not the scout's): straight in from the nearest map
   edge (`air_entry`) at `JET_SPEED` 220 m/s, `JET_ALT` 120 m, releases over the target, climbs out the
   far side and leaves. Then `JET_COOLDOWN_S` 180 s. The release happens `JET_RELEASE_LEAD_M` before the
-  target so the bombs (`JET_FALL_S` 2.5 s, falling along the flight line) land on it.
+  target so the bombs (`JET_FALL_S` 2.5 s, falling along the flight line) land on it. A target on the
+  map edge is its own entry point: the jet then flies along that edge, so the whole stick stays on the map.
 - Noise: the pass is loud: `NOISE_JET` 60 for `JET_NOISE_S` 12 s around the target (an attractor like the
   bomb site, not base noise), so it also pulls the dead towards the strike.
 
@@ -2560,7 +2561,8 @@ numbers in `game.h` (`JET_*`, `HBOMB_*`, `FAE_*`).
 - `heavy_bomb_run`, `HBOMB_CP` 120 CP: four heavy bombs `HBOMB_SPACING_M` 14 m apart along the flight
   line, centred on the target, `HBOMB_GAP_S` 0.25 s apart. Each: kill `HBOMB_KILL_R` 16 m, damage to
   `HBOMB_HURT_R` 30 m (`HBOMB_HURT_DMG` 120, linear falloff), structures within `HBOMB_STRUCT_R` 14 m take
-  `HBOMB_STRUCT_DMG` 400; trees within 8 m are felled (cleared cells, as forest clearing). Refused
+  `HBOMB_STRUCT_DMG` 400; trees within 8 m are felled (cleared cells, as forest clearing; the cells of
+  a whole run reach the caches in one flush when its last bomb is down). Refused
   within `HBOMB_MIN_BASE_M` 120 m of the base (`ERR_TOO_CLOSE_TO_BASE`) and when own structures / people
   / vehicles are in any of the four blasts (`ERR_BOMB_HITS_OWN`, same rule as `bomb_run` with these radii).
 - `fuel_air_bomb`, `FAE_CP` 200 CP: one fuel-air bomb on the target: kill `FAE_KILL_R` 28 m, damage to

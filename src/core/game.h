@@ -1870,7 +1870,9 @@ private:
 	void update_jet(float dt);
 	void jet_blast(float x, float y);
 	int fell_trees(float x, float y, float r); // forest cells within r -> cleared (stumps); returns cells
-	bool own_in_blast(Vec2 p, float struct_r, float hurt_r) const;
+	void flush_jet_trees(); // this strike's felled cells -> trees_version / flow field, once
+	// Own structures / people / vehicles in any of n blasts (one pass; bomb_run and the jet strikes).
+	bool own_in_blasts(const Vec2 *p, int n, float struct_r, float hurt_r) const;
 	void add_lure(float x, float y, float life, float pull, bool decoy);
 	void lure_scan(Lure &l);
 	void end_lure(const Lure &l);
@@ -2251,6 +2253,7 @@ private:
 	float jet_cooldown_ = 0.0f;
 	float jet_noise_t_ = 0.0f;
 	Vec2 jet_noise_at_;
+	std::vector<int> jet_cut_; // cells felled by this strike, not yet in cleared_cells_ (flush_jet_trees)
 	std::vector<Lure> lures_;
 	int next_lure_id_ = 1;
 	size_t lure_attr_from_ = 0; // attractors_[lure_attr_from_..] are lure points (update_horde)

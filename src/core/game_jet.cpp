@@ -28,10 +28,15 @@ const JetSpec &spec(AirKind k) {
 	return k == AirKind::FuelAir ? FAE : HEAVY;
 }
 
-Vec2 unit(Vec2 from, Vec2 to) {
+// Flight direction from the entry point to the target. A target on the map edge is its own entry
+// point: the jet then flies along that edge, so the whole stick stays on the map (square to a west /
+// east edge, half of it would be clamped onto one point).
+Vec2 unit(Vec2 from, Vec2 to, float mw, float mh) {
 	const float dx = to.x - from.x, dy = to.y - from.y, len = std::hypot(dx, dy);
 	if (len < 1e-3f) {
-		return Vec2{ 1.0f, 0.0f }; // target on the map edge: any direction along it will do
+		const float dw = to.x, de = mw - to.x, dn = to.y, ds = mh - to.y; // same edge as air_entry
+		const float m = std::min(std::min(dw, de), std::min(dn, ds));
+		return (m == dw || m == de) ? Vec2{ 0.0f, 1.0f } : Vec2{ 1.0f, 0.0f };
 	}
 	return Vec2{ dx / len, dy / len };
 }
@@ -79,19 +84,18 @@ AirCheck Game::can_jet_strike(AirKind k, float x, float y) const {
 	return c;
 }
 
-// Same rule as bomb_hits_own, per impact point with this kind's radii.
-// TODO(DevPiet): the click tool calls can_air_support per mouse move; 4 points x (cells + every soldier,
-// survivor, vehicle) is fine now, one pass over the people against all points would be cheaper.
+// Same rule as bomb_hits_own with this kind's radii, over every impact point in one pass (the click
+// tool asks this while aiming).
 bool Game::jet_hits_own(AirKind k, float x, float y) const {
 	const JetSpec &s = spec(k);
 	const float mw = static_cast<float>(terrain.w) * CELL, mh = static_cast<float>(terrain.h) * CELL;
-	const Vec2 t{ x, y }, dir = unit(air_entry(x, y), t);
-	for (int i = 0; i < s.count; ++i) {
-		if (own_in_blast(jet_point(t, dir, i, s.count, s.spacing, mw, mh), s.struct_r, s.hurt_r)) {
-			return true;
-		}
+	const Vec2 t{ x, y }, dir = unit(air_entry(x, y), t, mw, mh);
+	Vec2 pts[HBOMB_COUNT];
+	const int n = std::min(s.count, HBOMB_COUNT);
+	for (int i = 0; i < n; ++i) {
+		pts[i] = jet_point(t, dir, i, s.count, s.spacing, mw, mh);
 	}
-	return false;
+	return own_in_blasts(pts, n, s.struct_r, s.hurt_r);
 }
 
 void Game::start_jet(AirKind k, float x, float y, float eta) {
@@ -100,7 +104,7 @@ void Game::start_jet(AirKind k, float x, float y, float eta) {
 	f.phase = 1;
 	f.from = air_entry(x, y);
 	f.target = Vec2{ x, y };
-	f.dir = unit(f.from, f.target);
+	f.dir = unit(f.from, f.target, static_cast<float>(terrain.w) * CELL, static_cast<float>(terrain.h) * CELL);
 	f.in_s = inbound_s(f.from, f.target);
 	f.count = spec(k).count;
 	f.x = f.from.x;
@@ -169,9 +173,11 @@ void Game::update_jet(float dt) {
 		jet_blast(p.x, p.y);
 		++f.landed;
 		if (game_over) {
+			flush_jet_trees();
 			return;
 		}
 		if (f.landed == f.count) {
+			flush_jet_trees();
 			// The site holds the survivors of the strike for a while, like a bomb run.
 			add_lure(f.target.x, f.target.y, BOMB_LURE_S, BOMB_PULL_M, false);
 			GameEvent e;
@@ -232,17 +238,27 @@ int Game::fell_trees(float x, float y, float r) {
 			if (clearing_[i] != 1) {
 				clearing_[i] = 2;
 			}
-			cleared_cells_.push_back(static_cast<int>(i));
+			jet_cut_.push_back(static_cast<int>(i)); // to cleared_cells_ at flush_jet_trees
 			++n;
 		}
 	}
-	if (n > 0) {
-		++clearing_version_;
-		// TODO(DevPiet): also flushes the crew's pending batch early, and 4 heavy bombs flush 4 times in
-		// one second (4 tree-chunk rebuilds in the renderer); one flush per strike would do.
-		flush_clearing(); // trees_version + flow field at once (a blast, not a crew)
-	}
 	return n;
+}
+
+// The cells felled by this strike's bombs reach the caches in one go (trees_version: one tree-chunk
+// rebuild in the renderer, the vehicle grid; the flow field through the batched HP-band rebuild)
+// when the last bomb is down, instead of once per bomb. Any crew cells waiting for their own flush
+// ride along (the same rebuild covers them).
+// Held apart from cleared_cells_ until then: the crew's own flush in update_clearing would otherwise
+// pick them up the next substep.
+void Game::flush_jet_trees() {
+	if (jet_cut_.empty()) {
+		return;
+	}
+	cleared_cells_.insert(cleared_cells_.end(), jet_cut_.begin(), jet_cut_.end());
+	jet_cut_.clear();
+	++clearing_version_;
+	flush_clearing();
 }
 
 } // namespace dp
