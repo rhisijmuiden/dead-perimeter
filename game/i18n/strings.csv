@@ -1371,3 +1371,37 @@ NOISE_SRC_GUNSHIP,Gunship,Gunship
 BRANCH_AIR,Air wing,Luchtmacht
 AUDIO_MASTER,Master volume,Hoofdvolume
 AUDIO_EFFECTS,Effects volume,Effectvolume
+GUNNER_TAKE_SEAT,Take the gunner seat,Neem de schuttersplaats
+GUNNER_TAKE_SEAT_TIP,"Look through the thermal sight and fire the guns yourself. Hotkey G with the strip selected.","Kijk door het warmtebeeld en bedien zelf de kanonnen. Sneltoets G met de baan geselecteerd."
+GUNNER_NOT_ON_STATION,You can take the seat while the gunship is orbiting.,Je kunt plaatsnemen zolang de gunship cirkelt.
+GUNNER_SEAT_ENDED,Out of the gunner seat: the gunship flies home.,Schuttersplaats verlaten: de gunship vliegt terug.
+GUNNER_TITLE,Spectre · gunner,Spectre · schutter
+GUNNER_MODE,Sensor,Sensor
+GUNNER_WHITE_HOT,WHT hot,WIT warm
+GUNNER_BLACK_HOT,BLK hot,ZWART warm
+GUNNER_ZOOM,Zoom,Zoom
+GUNNER_ALTITUDE,Altitude,Hoogte
+GUNNER_RANGE,Slant range,Schuine afstand
+GUNNER_STATION,Time on station,Tijd boven doel
+GUNNER_KILLS,Kills this sortie,Gedood deze vlucht
+GUNNER_COMPASS_N,N,N
+GUNNER_COMPASS_E,E,O
+GUNNER_COMPASS_S,S,Z
+GUNNER_COMPASS_W,W,W
+GUNNER_READY,Ready,Gereed
+GUNNER_RELOADING,Reload {s} s,Laden {s} s
+GUNNER_EMPTY,Empty,Leeg
+GUNNER_NO_AMMO,No rounds left for this gun.,Geen munitie meer voor dit kanon.
+GUNNER_AIM_LIMIT,Aim limit: outside the gun arc.,Richtgrens: buiten het schootsveld.
+GUNNER_PAUSED,Paused,Gepauzeerd
+GUNNER_KEY_LMB,LMB,LMB
+GUNNER_KEY_WHEEL,Wheel,Wiel
+GUNNER_KEY_T,T,T
+GUNNER_KEY_SPACE,Space,Spatie
+GUNNER_HELP_FIRE,Fire (hold to repeat),Vuren (houd vast)
+GUNNER_HELP_ZOOM,Zoom,Zoomen
+GUNNER_HELP_POLARITY,White / black hot,Wit / zwart warm
+GUNNER_HELP_PAUSE,Pause,Pauze
+GUNNER_LEAVE,Leave seat,Plaats verlaten
+GUNNER_LEAVE_TIP,Back to the base view. The guns fire by themselves again.,Terug naar het basisoverzicht. De kanonnen vuren weer zelf.
+GUNNER_LEAVE_KEYS,Esc or right-click · click while paused,Esc of rechtsklik · klik in pauze

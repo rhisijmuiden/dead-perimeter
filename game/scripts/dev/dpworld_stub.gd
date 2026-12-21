@@ -4879,7 +4879,8 @@ func _gunship_dict() -> Dictionary:
 	return {"cell": _gs.cell, "state": _gs.state, "order": _gs.order, "x": _gs.x, "y": _gs.y, "alt": _gs.alt,
 		"yaw": _gs.yaw, "bank": _gs.bank, "tx": _gs.tx, "ty": _gs.ty, "ammo": (_gs.ammo as Dictionary).duplicate(),
 		"ammo_max": _gunship_ammo_max(), "station_left": _gs.station if str(_gs.order) == "orbit" else 0.0,
-		"rearm": _gs.rearm, "kills": _gs.kills}
+		"rearm": _gs.rearm, "kills": _gs.kills, "gunner": bool(_gs.get("gunner", false)),
+		"reload": (_gs.cd as Dictionary).duplicate()}
 
 
 func _gunship_shells() -> Array:
@@ -5057,21 +5058,28 @@ func _gs_fire(dt: float) -> void:
 	for w in GUNSHIP_GUNS:
 		var rule: Array = GUNSHIP_GUNS[w]
 		cd[w] = maxf(0.0, float(cd[w]) - dt)
-		if int(ammo[w]) <= 0 or float(cd[w]) > 0.0:
+		if bool(_gs.get("gunner", false)) or int(ammo[w]) <= 0 or float(cd[w]) > 0.0:
 			continue
 		var i := _gs_target(rule, c)
 		if i < 0:
 			cd[w] = 0.25  # look again in a moment (the group search is O(n²))
 			continue
-		var tp: Vector3 = _zombies[i]
-		ammo[w] = maxi(0, int(ammo[w]) - int(rule[1]))
-		cd[w] = float(rule[2])
-		gunship_fired.emit(w, float(_gs.x), float(_gs.y))
-		var sc := Vector2.from_angle(_rng.randf() * TAU) * _rng.randf() * float(rule[6])
-		var node := _box_node(Vector3.ONE * (0.6 if w == "g25" else (1.0 if w == "g40" else 1.8)), Color("#FFB45A"))
-		_intel_root.add_child(node)
-		_gs_shells.append({"weapon": w, "x": tp.x + sc.x, "y": tp.z + sc.y, "t": float(rule[5]), "flight": float(rule[5]),
-			"fx": float(_gs.x), "fy": float(_gs.y), "node": node})
+		_gs_shoot(w, _zombies[i])
+
+
+## One shot (g25: a burst) of gun `w` at the ground point `tp`.
+func _gs_shoot(w: String, tp: Vector3) -> void:
+	var rule: Array = GUNSHIP_GUNS[w]
+	var ammo: Dictionary = _gs.ammo
+	var cd: Dictionary = _gs.cd
+	ammo[w] = maxi(0, int(ammo[w]) - int(rule[1]))
+	cd[w] = float(rule[2])
+	gunship_fired.emit(w, float(_gs.x), float(_gs.y))
+	var sc := Vector2.from_angle(_rng.randf() * TAU) * _rng.randf() * float(rule[6])
+	var node := _box_node(Vector3.ONE * (0.6 if w == "g25" else (1.0 if w == "g40" else 1.8)), Color("#FFB45A"))
+	_intel_root.add_child(node)
+	_gs_shells.append({"weapon": w, "x": tp.x + sc.x, "y": tp.z + sc.y, "t": float(rule[5]), "flight": float(rule[5]),
+		"fx": float(_gs.x), "fy": float(_gs.y), "node": node})
 
 
 func _gs_impacts(dt: float) -> void:
@@ -5121,6 +5129,8 @@ func _tick_gunship(dt: float) -> void:
 		return
 	var td := _touchdown(a)
 	var ap := _apron(a)
+	if st != "on_station":
+		_gs.gunner = false
 	match st:
 		"inbound", "returning":
 			if str(_gs.leg) == "roll":
@@ -5197,6 +5207,56 @@ func _tick_gunship(dt: float) -> void:
 	var gy: float = cell_to_world(gc).y if gc.x >= 0 else 0.0
 	n.position = Vector3(float(_gs.x), gy + 1.3 + minf(float(_gs.alt), GUNSHIP_DRAW_ALT), float(_gs.y))
 	n.rotation = Vector3(0.0, float(_gs.yaw), float(_gs.bank))
+
+
+# Gunner seat (part 2: manned fire, thermal view).
+
+const GUNSHIP_AIM_R := 160.0
+
+
+func gunship_gunner(cell: Vector2i, on: bool) -> bool:
+	var a := _strip_at(cell)
+	if _gs.is_empty() or a.x < 0 or Vector2i(_gs.cell) != a:
+		return false
+	if on and (_game_over or str(_gs.state) != "on_station"):
+		return false
+	_gs.gunner = on
+	return true
+
+
+func gunship_fire(cell: Vector2i, weapon: String, x: float, y: float) -> Dictionary:
+	var out := {"ok": false, "reason": "", "eta": float(GUNSHIP_GUNS[weapon][5]) if GUNSHIP_GUNS.has(weapon) else -1.0}
+	var a := _strip_at(cell)
+	if a.x < 0:
+		out.reason = "ERR_NOT_AIRSTRIP"
+	elif _gs.is_empty() or Vector2i(_gs.cell) != a:
+		out.reason = "ERR_NO_GUNSHIP"
+	elif not bool(_gs.get("gunner", false)) or str(_gs.state) != "on_station":
+		out.reason = "ERR_NOT_MANNED"
+	elif not GUNSHIP_GUNS.has(weapon):
+		out.reason = "ERR_UNKNOWN_WEAPON"
+	elif not (is_finite(x) and is_finite(y) and x >= 0.0 and y >= 0.0 and x <= MAP.x * CELL and y <= MAP.y * CELL):
+		out.reason = "ERR_OFF_MAP"
+	elif float(_gs.cd[weapon]) > 0.0:
+		out.reason = "ERR_RELOADING"
+	elif int(_gs.ammo[weapon]) <= 0:
+		out.reason = "ERR_NO_AMMO"
+	elif Vector2(x - float(_gs.tx), y - float(_gs.ty)).length() > GUNSHIP_AIM_R:
+		out.reason = "ERR_OUT_OF_RANGE"
+	else:
+		out.ok = true
+		_gs_shoot(weapon, Vector3(x, 0.0, y))
+	return out
+
+
+func gunship_view() -> Dictionary:
+	if not _gunship_flying() or float(_gs.alt) <= 0.0:
+		return {}
+	return {"pos": Vector3(float(_gs.x), float(_gs.alt), float(_gs.y)), "look": Vector3(float(_gs.tx), 0.0, float(_gs.ty))}
+
+
+func set_thermal(_on: bool) -> void:
+	pass  # the stub's boxes have no heat
 
 
 ## Stub only: puts the strip's gunship in `state` (requests one first), for screenshots.
