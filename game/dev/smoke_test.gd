@@ -367,8 +367,8 @@ func _research(w: Node3D) -> void:
 	_check(st["rp"] == 20.0 and st["cp"] == 20.0 and st["best_wall_tier"] == 1, "3b start state %s" % st)
 	_check(st["job_priority"] == PackedStringArray(["defence", "water", "food", "research", "repair"]), "default priority %s" % st["job_priority"])
 	var tree: Array = w.get_research_tree()
-	# 38 nodes: step 3f + heli_payload + large_windmills, wind_turbines, power_pylons, hv_lines, heavy_radar, phased_array, large_tents, prefab_huts (building levels).
-	_check(tree.size() == 38 and tree[0]["id"] == "wall_t2" and tree[1]["requires"] == PackedStringArray(["wall_t2"]), "research tree %s" % [tree.slice(0, 2)])
+	# 40 nodes: step 3f + heli_payload + large_windmills, wind_turbines, power_pylons, hv_lines, heavy_radar, phased_array, large_tents, prefab_huts (building levels) + jet_strikes, fuel_air_bomb.
+	_check(tree.size() == 40 and tree[0]["id"] == "wall_t2" and tree[1]["requires"] == PackedStringArray(["wall_t2"]), "research tree %s" % [tree.slice(0, 2)])
 	_check(w.get_wall_tiers().size() == 7, "wall tiers")
 	var t2: Dictionary = w.preview_wall_line(cp + Vector2i(-6, 8), cp + Vector2i(6, 8), 2)
 	_check(not t2["valid"] and t2["reason"] == "ERR_NOT_RESEARCHED", "tier 2 locked %s" % t2)
@@ -631,8 +631,8 @@ func _detection(w: Node3D) -> void:
 	for id in ["aerostat", "drones", "minefields", "radar_range"]:
 		w.debug_complete_research(id)
 	var tree: Array = w.get_research_tree()
-	# 6 step 3e nodes + heli_payload (air support) + heavy_radar, phased_array, large_tents, prefab_huts (building levels).
-	_check(tree.filter(func(n): return n["branch"] == "intel").size() == 9, "intel branch has 9 nodes")
+	# 6 step 3e nodes + heli_payload (air support) + heavy_radar, phased_array (building levels) + jet_strikes, fuel_air_bomb.
+	_check(tree.filter(func(n): return n["branch"] == "intel").size() == 11, "intel branch has 11 nodes")
 	# Sensor, drone station, radar tower, a generator and poles.
 	var gen := _find_free(w, "generator", 0, cp, 4)
 	_check(gen.x >= 0 and w.place("generator", gen, 0), "generator placed")

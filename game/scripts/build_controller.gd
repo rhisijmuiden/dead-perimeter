@@ -384,7 +384,7 @@ func _on_primary_pressed() -> void:
 			_send_drone()
 		"aerostat_move":
 			_move_aerostat()
-		"air_lure", "air_bomb":
+		"air_lure", "air_bomb", "air_heavy", "air_fae":
 			_call_air()
 		"guard":
 			_order_guard()
@@ -891,7 +891,7 @@ func _draw_preview() -> void:
 			var ap := aerostat_preview(_hover)
 			_draw_aerostat_target(ap)
 			info.merge(ap)
-		"air_lure", "air_bomb":
+		"air_lure", "air_bomb", "air_heavy", "air_fae":
 			var arp := air_preview(tool, _hover)
 			_draw_air_target(arp)
 			info.merge(arp)
@@ -2020,13 +2020,15 @@ func _move_aerostat() -> void:
 
 # Air support ------------------------------------------------------------------------------
 
-## Starts (or stops) the click tool for an air support kind ("lure_drop" / "bomb_run").
+## Starts (or stops) the click tool for an air support kind ("lure_drop" / "bomb_run" /
+## "heavy_bomb_run" / "fuel_air_bomb").
 func start_air_tool(kind: String) -> void:
 	var t: String = Catalog.AIR_SUPPORT[kind][0]
 	set_tool("" if tool == t else t)
 
 
-## Nearest map-edge point to (x, z): where the scout helicopter comes in (mirrors Game::air_entry).
+## Nearest map-edge point to (x, z): where the scout helicopter or the strike jet comes in
+## (mirrors Game::air_entry).
 func air_entry(p: Vector3) -> Vector3:
 	var size: Vector2i = world.call("get_map_size") if world and world.has_method("get_map_size") else Vector2i(384, 384)
 	var mw := float(size.x) * 2.0
@@ -2062,9 +2064,12 @@ func air_preview(t: String, cell: Vector2i) -> Dictionary:
 			cp = Vector3(bc.x, cp.y, bc.y)
 	var from := air_entry(p)
 	var dist := Vector2(p.x - from.x, p.z - from.z).length()
-	return {"valid": bool(r.get("ok", false)), "reason": str(r.get("reason", "")), "requires": str(r.get("requires", "")),
-		"cost": int(r.get("cost", Catalog.AIR_SUPPORT[kind][3])), "count": 1, "kind": kind, "distance": dist,
-		"eta": float(r.get("eta", dist / Catalog.SCOUT_SPEED_MS)), "from": from, "point": p, "base": cp}
+	var speed: float = Catalog.JET_SPEED_MS if Catalog.JET_STRIKES.has(kind) else Catalog.SCOUT_SPEED_MS
+	return {"valid": bool(r.get("ok", false)), "reason": Catalog.air_reason(kind, str(r.get("reason", ""))),
+		"requires": str(r.get("requires", "")),
+		"cost": int(r.get("cost", 0)) if int(r.get("cost", 0)) > 0 else int(Catalog.AIR_SUPPORT[kind][3]),
+		"count": 1, "kind": kind, "distance": dist,
+		"eta": float(r.get("eta", dist / speed)), "from": from, "point": p, "base": cp}
 
 
 ## Dashed flight line from the map edge; decoy: the 160 m pull ring; bomb: both kill rings and the
@@ -2084,6 +2089,9 @@ func _draw_air_target(ap: Dictionary) -> void:
 		_band_ring(p, Catalog.DECOY_PULL_M, _tint(valid, 0.95), 0.8, 128)
 		_ring(p, 1.5, _tint(valid, 1.0), 16)
 		return
+	if Catalog.JET_STRIKES.has(ap.kind):
+		_draw_jet_target(ap)
+		return
 	var too_close := str(ap.reason) == "ERR_TOO_CLOSE_TO_BASE"
 	_band_ring(ap.base, Catalog.BOMB_MIN_BASE_M, Color(T.DANGER, 0.95 if too_close else 0.45), 0.5, 96)
 	if too_close:
@@ -2096,17 +2104,104 @@ func _draw_air_target(ap: Dictionary) -> void:
 	_band_ring(p, Catalog.BOMB_HURT_M + Catalog.BOMB_SPACING_M * 0.5, _tint(valid, 0.4), 0.25)
 
 
+## Jet strike: the stick of heavy bombs (or the one fuel-air bomb) along the flight line, each kill
+## zone filled with its own ring, the damage reach as one outline round the whole stick, the impact
+## marks, and the no-go ring round the base (red while the point is inside it).
+func _draw_jet_target(ap: Dictionary) -> void:
+	var valid: bool = ap.valid
+	var p: Vector3 = ap.point
+	var js: Dictionary = Catalog.JET_STRIKES[ap.kind]
+	var min_base: float = js.min_base
+	var too_close := str(ap.reason) in ["ERR_HBOMB_TOO_CLOSE", "ERR_FAE_TOO_CLOSE", "ERR_TOO_CLOSE_TO_BASE"]
+	_band_ring(ap.base, min_base, Color(T.DANGER, 0.95 if too_close else 0.45), 0.6, 128)
+	if too_close:
+		_disc(ap.base, min_base, Color(T.DANGER, 0.08))
+	var dir := Vector3(p.x - ap.from.x, 0.0, p.z - ap.from.z)
+	dir = dir.normalized() if dir.length() > 0.01 else Vector3(0, 0, 1)
+	var n: int = js.n
+	var half: float = float(js.spacing) * (n - 1) * 0.5
+	var a: Vector3 = p - dir * half
+	var b: Vector3 = p + dir * half
+	# Damage reach first (faint), then the kill zones on top.
+	_capsule_fill(a, b, float(js.hurt), _tint(valid, 0.05))
+	_band_capsule(a, b, float(js.hurt), _tint(valid, 0.45), 0.3)
+	for i in n:
+		var c: Vector3 = a + dir * float(js.spacing) * i
+		_disc(c, float(js.kill), _tint(valid, 0.08 if n > 1 else 0.14))
+		_cross(c, 1.6, dir, _tint(valid, 1.0))
+	_band_capsule(a, b, float(js.kill), _tint(valid, 0.95), 0.45)
+
+
+## Flat X on the ground, turned to the flight line (a bomb's impact point).
+func _cross(c: Vector3, r: float, dir: Vector3, col: Color) -> void:
+	var side := Vector3(-dir.z, 0.0, dir.x)
+	var y := Vector3(0, 0.2, 0)
+	_mesh.surface_begin(Mesh.PRIMITIVE_LINES)
+	_mesh.surface_set_color(col)
+	for v in [c + y + (dir + side) * r * 0.7, c + y - (dir + side) * r * 0.7,
+			c + y + (dir - side) * r * 0.7, c + y - (dir - side) * r * 0.7]:
+		_mesh.surface_add_vertex(v)
+	_mesh.surface_end()
+
+
+## Outline of a capsule (every point within `radius` of the segment a-b): two half circles joined
+## by straight sides. a == b gives a circle.
+func _capsule_points(a: Vector3, b: Vector3, radius: float, seg := 36) -> Array:
+	var d := Vector3(b.x - a.x, 0.0, b.z - a.z)
+	var ang := atan2(d.z, d.x) if d.length() > 0.01 else 0.0
+	var pts: Array = []
+	for i in seg + 1:  # far end: -90 deg .. +90 deg round b
+		var t := ang - PI * 0.5 + PI * i / float(seg)
+		pts.append(Vector3(b.x + cos(t) * radius, 0.0, b.z + sin(t) * radius))
+	for i in seg + 1:  # near end: +90 deg .. +270 deg round a
+		var t := ang + PI * 0.5 + PI * i / float(seg)
+		pts.append(Vector3(a.x + cos(t) * radius, 0.0, a.z + sin(t) * radius))
+	return pts
+
+
+func _band_capsule(a: Vector3, b: Vector3, radius: float, col: Color, width := 0.35) -> void:
+	var outer := _capsule_points(a, b, radius + width * 0.5)
+	var inner := _capsule_points(a, b, radius - width * 0.5)
+	var y := Vector3(0, a.y + 0.16, 0)
+	_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+	_mesh.surface_set_color(col)
+	var m := outer.size()
+	for i in m:
+		var j := (i + 1) % m
+		for v in [inner[i], outer[i], outer[j], inner[i], outer[j], inner[j]]:
+			_mesh.surface_add_vertex((v as Vector3) + y)
+	_mesh.surface_end()
+
+
+func _capsule_fill(a: Vector3, b: Vector3, radius: float, col: Color) -> void:
+	var pts := _capsule_points(a, b, radius)
+	var c := Vector3((a.x + b.x) * 0.5, a.y + 0.13, (a.z + b.z) * 0.5)
+	var y := Vector3(0, a.y + 0.13, 0)
+	_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+	_mesh.surface_set_color(col)
+	var m := pts.size()
+	for i in m:
+		_mesh.surface_add_vertex(c)
+		_mesh.surface_add_vertex((pts[i] as Vector3) + y)
+		_mesh.surface_add_vertex((pts[(i + 1) % m] as Vector3) + y)
+	_mesh.surface_end()
+
+
 func _call_air() -> void:
 	var ap := air_preview(tool, _hover)
 	if not bool(ap.valid):
 		action_result.emit({"ok": false, "key": str(ap.reason), "requires": str(ap.requires)})
 		return
 	var p: Vector3 = ap.point
-	if world.call("air_support", ap.kind, p.x, p.z):
-		action_result.emit({"ok": true, "key": "TOAST_AIR_ORDERED", "eta": float(ap.eta), "cost": int(ap.cost)})
+	var jet := Catalog.JET_STRIKES.has(ap.kind)
+	# The core answers with the can_air_support dict (a bool in older builds / the stub).
+	var res: Variant = world.call("air_support", ap.kind, p.x, p.z)
+	if bool((res as Dictionary).get("ok", false)) if res is Dictionary else bool(res):
+		action_result.emit({"ok": true, "key": "TOAST_JET_ORDERED" if jet else "TOAST_AIR_ORDERED",
+				"eta": float(ap.eta), "cost": int(ap.cost)})
 		set_tool("")
 	else:
-		action_result.emit({"ok": false, "key": "ERR_AIR_REFUSED"})
+		action_result.emit({"ok": false, "key": Catalog.air_reason(ap.kind, "ERR_AIR_REFUSED")})
 
 
 ## Selected drone station: the drone (ring + its 35 m view while flying) and a dashed line to

@@ -252,7 +252,7 @@ public:
 	PackedInt32Array get_trenches() const;
 	int get_trench_version() const;
 	bool move_aerostat(double x, double y);
-	// Air support (scout heli payloads): kind "lure_drop" / "bomb_run", target in metres.
+	// Air support: kind "lure_drop" / "bomb_run" (scout heli), "heavy_bomb_run" / "fuel_air_bomb" (jet), target in metres.
 	bool air_support(const String &kind, double x, double y);
 	Dictionary can_air_support(const String &kind, double x, double y) const; // {ok, reason, cost, eta}
 	PackedByteArray get_visibility() const; // vis_w x vis_h bytes, 1 = lit (4 m cells)
@@ -602,6 +602,17 @@ private:
 	MMBatch decoy_mast_mm_, decoy_lamp_mm_;
 	void build_air_support();
 	void update_air_support(float real_dt);
+	// Jet strikes: one jet (swept wings, twin tail, grey; afterburner glow on the way out, contrails at
+	// altitude) and its falling bombs (batched).
+	struct JetVis {
+		Node3D *root = nullptr;
+		MeshInstance3D *burner = nullptr;
+		MeshInstance3D *trail[2] = {};
+	};
+	JetVis jet_vis_;
+	MMBatch jet_bomb_mm_;
+	void build_jet();
+	void update_jet(float real_dt);
 	// Forest clearing (dp_world_render.cpp, end of file).
 	void build_clearing();
 	void update_clearing_visuals();

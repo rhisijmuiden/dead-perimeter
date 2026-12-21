@@ -206,6 +206,9 @@ void DPWorld::_bind_methods() {
 	// Trenches: the dig queue ran empty after digging `cells` cells.
 	ADD_SIGNAL(MethodInfo("trench_dug", PropertyInfo(Variant::INT, "cells")));
 	ADD_SIGNAL(MethodInfo("bomb_dropped", PropertyInfo(Variant::INT, "kills"), PropertyInfo(Variant::FLOAT, "x"), PropertyInfo(Variant::FLOAT, "y")));
+	// Jet strikes: the last bomb of a run has gone off (kind "heavy_bomb_run" / "fuel_air_bomb").
+	ADD_SIGNAL(MethodInfo("jet_strike", PropertyInfo(Variant::STRING, "kind"), PropertyInfo(Variant::INT, "kills"), PropertyInfo(Variant::FLOAT, "x"),
+			PropertyInfo(Variant::FLOAT, "y")));
 	// Step 3f
 	ADD_SIGNAL(MethodInfo("vehicle_arrived", PropertyInfo(Variant::INT, "vehicle_id")));
 	ADD_SIGNAL(MethodInfo("vehicle_lost", PropertyInfo(Variant::INT, "vehicle_id"), PropertyInfo(Variant::STRING, "name")));
@@ -512,6 +515,9 @@ void DPWorld::drain_events() {
 				break;
 			case dp::GameEvent::BombRunDone:
 				emit_signal("bomb_dropped", e.a, static_cast<double>(e.f), static_cast<double>(e.g));
+				break;
+			case dp::GameEvent::JetStrikeDone:
+				emit_signal("jet_strike", String(e.key.c_str()), e.a, static_cast<double>(e.f), static_cast<double>(e.g));
 				break;
 			case dp::GameEvent::BombBlast: // FX only (fx_event)
 				break;
@@ -1440,6 +1446,29 @@ Dictionary DPWorld::get_state() const {
 	}
 	d["decoys"] = decoys;
 	d["air_support_cooldown"] = static_cast<double>(game_.air_support_cooldown());
+	// Jet strikes: own sortie (phase "idle" / "inbound" / "release" / "outbound"), cooldown, falling bombs.
+	const dp::JetFlight &jf = game_.jet_flight();
+	static const char *const JET_PHASES[4] = { "idle", "inbound", "release", "outbound" };
+	Dictionary jd;
+	jd["phase"] = String(JET_PHASES[std::clamp(jf.phase, 0, 3)]);
+	jd["kind"] = String(dp::air_kind_id(jf.kind));
+	jd["x"] = static_cast<double>(jf.x);
+	jd["y"] = static_cast<double>(jf.y);
+	jd["alt"] = static_cast<double>(jf.alt);
+	jd["yaw"] = static_cast<double>(jf.yaw);
+	jd["target"] = Vector2(jf.target.x, jf.target.y);
+	jd["eta_s"] = static_cast<double>(game_.jet_eta());
+	d["jet_flight"] = jd;
+	d["jet_cooldown"] = static_cast<double>(game_.jet_cooldown());
+	Array jb;
+	for (const dp::JetBomb &b : game_.jet_bombs()) {
+		Dictionary bd;
+		bd["x"] = static_cast<double>(b.x);
+		bd["y"] = static_cast<double>(b.y);
+		bd["alt"] = static_cast<double>(b.alt);
+		jb.push_back(bd);
+	}
+	d["jet_bombs"] = jb;
 	// Step 3f vehicles and roads
 	d["vehicles"] = game_.vehicle_count();
 	d["vehicles_out"] = started_ ? game_.vehicles_out() : 0;
@@ -1692,7 +1721,8 @@ Dictionary DPWorld::can_air_support(const String &kind, double x, double y) cons
 	d["cost"] = c.cost;
 	d["eta"] = static_cast<double>(c.eta);
 	if (c.reason == "ERR_NOT_RESEARCHED") {
-		d["requires"] = "heli_payload";
+		const dp::AirKind k = dp::air_kind_from_id(short_id(kind));
+		d["requires"] = k == dp::AirKind::HeavyBomb ? "jet_strikes" : (k == dp::AirKind::FuelAir ? "fuel_air_bomb" : "heli_payload");
 	}
 	return d;
 }

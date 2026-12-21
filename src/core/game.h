@@ -415,6 +415,36 @@ constexpr float DECOY_MIN_BASE_M = 80.0f;
 // group back to the flow field (they besiege the base again).
 constexpr float LURE_SIEGE_M = 60.0f;
 
+// ---------------------------------------------------------------- air support: jet strikes
+// docs/ARCHITECTURE.md "Air support: jet strikes (heavy bomb run, fuel-air bomb)". A fast jet from HQ,
+// its own sortie and cooldown (separate from the scout helicopter: both can be under way at once).
+// Straight in from the nearest map edge (air_entry), releases JET_RELEASE_LEAD_M before the target, the
+// bombs fall JET_FALL_S along the flight line onto their points, the jet climbs out the far side.
+constexpr float JET_SPEED = 220.0f; // m/s
+constexpr float JET_ALT = 120.0f; // metres above the target's ground on the run in
+constexpr float JET_COOLDOWN_S = 180.0f; // after the jet has left the map
+constexpr float JET_RELEASE_LEAD_M = 150.0f; // released this far before the target (high-drag bombs)
+constexpr float JET_FALL_S = 2.5f;
+constexpr float JET_CLIMB_MS = 35.0f; // climb rate on the way out (m/s)
+constexpr float JET_EXIT_M = 300.0f; // gone this far beyond the map edge (or after JET_OUT_MAX_S)
+constexpr float JET_OUT_MAX_S = 20.0f;
+// The pass is loud: an attractor at the target (lure point, never base noise) for JET_NOISE_S.
+constexpr float NOISE_JET = 60.0f, JET_NOISE_S = 12.0f;
+// heavy_bomb_run: HBOMB_COUNT bombs HBOMB_SPACING_M apart along the flight line, centred on the target.
+constexpr int HBOMB_CP = 120;
+constexpr int HBOMB_COUNT = 4;
+constexpr float HBOMB_SPACING_M = 14.0f, HBOMB_GAP_S = 0.25f;
+constexpr float HBOMB_KILL_R = 16.0f, HBOMB_HURT_R = 30.0f, HBOMB_HURT_DMG = 120.0f;
+constexpr float HBOMB_STRUCT_R = 14.0f, HBOMB_STRUCT_DMG = 400.0f;
+constexpr float HBOMB_TREE_R = 8.0f; // forest cells with a centre this close are felled (stumps)
+constexpr float HBOMB_MIN_BASE_M = 120.0f;
+// fuel_air_bomb: one big blast on the target.
+constexpr int FAE_CP = 200;
+constexpr float FAE_KILL_R = 28.0f, FAE_HURT_R = 50.0f, FAE_HURT_DMG = 150.0f;
+constexpr float FAE_STRUCT_R = 24.0f, FAE_STRUCT_DMG = 600.0f;
+constexpr float FAE_TREE_R = 20.0f;
+constexpr float FAE_MIN_BASE_M = 160.0f;
+
 // ---------------------------------------------------------------- forest clearing
 // Forest clearing (docs/ARCHITECTURE.md "Forest clearing"): drag a rectangle over forest, the repair
 // crew left over after repairs and upgrades fells it cell by cell by day.
@@ -566,6 +596,8 @@ enum class Research : uint8_t {
 	PhasedArray, // radar tower level 2
 	LargeTents, // tent level 1
 	PrefabHuts, // tent level 2
+	JetStrikes, // air support: jet heavy bomb run (intel, after heli_payload)
+	FuelAirBomb, // air support: jet fuel-air bomb (intel, after jet_strikes)
 	Count
 };
 constexpr int RESEARCH_COUNT = static_cast<int>(Research::Count);
@@ -831,13 +863,16 @@ struct MineBlast {
 	float x = 0.0f, y = 0.0f;
 	float t = 0.0f; // seconds since the blast
 	bool bomb = false; // air support bomb: no MINE_LURE_S attractor (its own lure holds the walkers)
+	float scale = 1.0f; // render size (dust): 1 mine / scout bomb, larger for jet bombs
 };
 
 // Air support (game_air.cpp). The scout flight reuses the supply flight model fields for the renderer:
 // phase 0 none, 1 inbound, 2 over the target (drops, turns), 3 outbound; `landing` = the target,
 // `crate` = true (never idles its rotor), alt = SUPPLY_CRUISE_ALT throughout.
-enum class AirKind : uint8_t { None, Lure, Bomb };
-const char *air_kind_id(AirKind k); // "" / "lure_drop" / "bomb_run"
+enum class AirKind : uint8_t { None, Lure, Bomb, HeavyBomb, FuelAir };
+// "" / "lure_drop" / "bomb_run" / "heavy_bomb_run" / "fuel_air_bomb"
+const char *air_kind_id(AirKind k);
+inline bool air_kind_is_jet(AirKind k) { return k == AirKind::HeavyBomb || k == AirKind::FuelAir; }
 AirKind air_kind_from_id(const std::string &id); // None when unknown
 struct ScoutFlight : SupplyFlight {
 	AirKind kind = AirKind::None;
@@ -855,6 +890,24 @@ struct Lure {
 	int slot = -1;
 	int members = 0; // walkers in its group at the last check
 	bool decoy = false;
+};
+// Jet strike (game_jet.cpp): one sortie at a time. phase 0 idle, 1 inbound, 2 release (bombs leaving
+// the racks), 3 outbound (climbing out; bombs may still be falling). `t` counts from the order.
+struct JetBomb {
+	Vec2 from, to; // release point and impact point (metres)
+	float t = 0.0f; // seconds since release (lands at JET_FALL_S)
+	float x = 0.0f, y = 0.0f, alt = 0.0f; // current position, height above the ground
+};
+struct JetFlight {
+	int phase = 0;
+	AirKind kind = AirKind::None;
+	float t = 0.0f;
+	float in_s = 0.0f; // order -> first release
+	Vec2 from, target, dir; // map-edge entry, target, unit flight direction
+	int released = 0, landed = 0, count = 0; // bombs
+	int kills = 0;
+	float x = 0.0f, y = 0.0f, alt = 0.0f, yaw = 0.0f;
+	float out_t = 0.0f; // seconds outbound
 };
 struct AirCheck {
 	bool ok = false;
@@ -1123,8 +1176,9 @@ struct GameEvent {
 		SurvivorTurnedAway, // balance pass 2: no free bed for an arrival
 		AirSupportInbound, // air support: key = kind ("lure_drop" / "bomb_run"), f = eta (game seconds)
 		DecoyDropped, // f = x, g = y (metres)
-		BombBlast, // one bomb (FX only): f = x, g = y, a = kills
+		BombBlast, // one bomb (FX only): f = x, g = y, a = kills, key = "" scout bomb or the jet kind
 		BombRunDone, // both bombs down: a = kills, f = x, g = y (the target)
+		JetStrikeDone, // jet strike: last bomb down: key = kind, a = kills, f = x, g = y (the target)
 		ClearingDone, // forest clearing queue empty: a = cells cleared, b = materials back (wood)
 		TrenchDug // trench queue empty: a = cells dug since it last ran empty
 	};
@@ -1357,6 +1411,13 @@ public:
 	bool air_support(const std::string &kind, float x, float y);
 	const ScoutFlight &scout_flight() const { return scout_; }
 	float air_support_cooldown() const { return air_cooldown_; } // seconds left after the last landing
+	// Jet strikes (game_jet.cpp): kinds "heavy_bomb_run" / "fuel_air_bomb" through can_air_support / air_support.
+	const JetFlight &jet_flight() const { return jet_; }
+	const std::vector<JetBomb> &jet_bombs() const { return jet_bombs_; } // falling
+	float jet_cooldown() const { return jet_cooldown_; }
+	float jet_eta() const; // game seconds to the first impact while inbound, else 0
+	float jet_noise() const { return jet_noise_t_ > 0.0f ? NOISE_JET : 0.0f; } // at the target (not base noise)
+	Vec2 jet_noise_at() const { return jet_noise_at_; }
 	float scout_eta() const; // inbound: game seconds to the drop, else 0
 	const std::vector<Lure> &lures() const { return lures_; } // decoys (decoy == true) and bomb sites
 	// Forest clearing (game_clearing.cpp): rectangle from..to, max CLEAR_RECT_MAX cells a side, any
@@ -1803,6 +1864,13 @@ private:
 	void scout_pose();
 	void scout_drop();
 	void drop_bomb(float x, float y);
+	AirCheck can_jet_strike(AirKind k, float x, float y) const;
+	bool jet_hits_own(AirKind k, float x, float y) const;
+	void start_jet(AirKind k, float x, float y, float eta);
+	void update_jet(float dt);
+	void jet_blast(float x, float y);
+	int fell_trees(float x, float y, float r); // forest cells within r -> cleared (stumps); returns cells
+	bool own_in_blast(Vec2 p, float struct_r, float hurt_r) const;
 	void add_lure(float x, float y, float life, float pull, bool decoy);
 	void lure_scan(Lure &l);
 	void end_lure(const Lure &l);
@@ -2178,6 +2246,11 @@ private:
 	// Air support
 	ScoutFlight scout_;
 	float air_cooldown_ = 0.0f;
+	JetFlight jet_;
+	std::vector<JetBomb> jet_bombs_;
+	float jet_cooldown_ = 0.0f;
+	float jet_noise_t_ = 0.0f;
+	Vec2 jet_noise_at_;
 	std::vector<Lure> lures_;
 	int next_lure_id_ = 1;
 	size_t lure_attr_from_ = 0; // attractors_[lure_attr_from_..] are lure points (update_horde)

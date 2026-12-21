@@ -56,6 +56,9 @@ const ResearchInfo NODES[RESEARCH_COUNT] = {
 	// Tent upgrades: more beds on the same spot.
 	{ "large_tents", "economy", 15, 2.0f, -1, "" },
 	{ "prefab_huts", "economy", 35, 3.0f, R(Research::LargeTents), "" },
+	// Air support: jet strikes (heavy bomb run, then the fuel-air bomb).
+	{ "jet_strikes", "intel", 60, 4.0f, R(Research::HeliPayload), "heavy_bomb_run" },
+	{ "fuel_air_bomb", "intel", 90, 6.0f, R(Research::JetStrikes), "fuel_air_bomb" },
 };
 const ResearchInfo NO_NODE = { "", "", 0, 0.0f, -1, "" };
 

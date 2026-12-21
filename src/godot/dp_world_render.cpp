@@ -5431,10 +5431,10 @@ void DPWorld::update_detect_visuals(float real_dt) {
 		const float g = ground(b.x, b.y);
 		for (int i = 0; i < per && kp < np; ++i) {
 			const float a = hash01(h + static_cast<uint32_t>(i) * 31u) * 6.2832f;
-			const float spread = 0.6f + 2.6f * hash01(h + static_cast<uint32_t>(i) * 31u + 1u);
-			const float rise = 0.8f + 2.8f * hash01(h + static_cast<uint32_t>(i) * 31u + 2u);
+			const float spread = (0.6f + 2.6f * hash01(h + static_cast<uint32_t>(i) * 31u + 1u)) * b.scale; // jet bombs: bigger
+			const float rise = (0.8f + 2.8f * hash01(h + static_cast<uint32_t>(i) * 31u + 2u)) * std::sqrt(b.scale);
 			const Vector3 at(b.x + std::cos(a) * spread * e, g + 0.6f + rise * e, b.y + std::sin(a) * spread * e);
-			const float sz = 1.4f + 3.2f * e * (0.7f + 0.6f * hash01(h + static_cast<uint32_t>(i) * 31u + 3u));
+			const float sz = (1.4f + 3.2f * e * (0.7f + 0.6f * hash01(h + static_cast<uint32_t>(i) * 31u + 3u))) * std::sqrt(b.scale);
 			float *q = pp + kp * dust_mm_.stride();
 			put_basis(q, bill.scaled_local(Vector3(sz, sz, sz)), at);
 			const float shade = 0.85f + 0.3f * hash01(h + static_cast<uint32_t>(i) * 31u + 4u);
@@ -7850,6 +7850,7 @@ void DPWorld::build_air_support() {
 	Ref<StandardMaterial3D> lamp = make_mat(K_DECOY_LAMP, 1.0f);
 	lamp->set_shading_mode(BaseMaterial3D::SHADING_MODE_UNSHADED);
 	decoy_lamp_mm_.init(content_, box(Vector3(0.2f, 0.2f, 0.2f), lamp), false, false, 4, true, false);
+	build_jet();
 }
 
 void DPWorld::update_air_support(float real_dt) {
@@ -7881,6 +7882,142 @@ void DPWorld::update_air_support(float real_dt) {
 	}
 	decoy_mast_mm_.end();
 	decoy_lamp_mm_.end();
+	update_jet(real_dt);
+}
+
+// ---- Jet strikes: a generic swept-wing ground-attack jet (~16 m, nose at -Z like the helicopters),
+// grey, twin tail; an orange afterburner glow on the way out, two contrails once it climbs; the bombs
+// it drops (olive, finned), pitched nose-down as they fall.
+
+namespace {
+
+// Flat swept panel (wing / stabiliser / fin) from a root chord to a tip chord, `th` thick.
+// root: (x, y, z_front, z_back) at the root; tip the same at the tip.
+void jet_panel(MeshBuilder &mb, const Vector4 &root, const Vector4 &tip, float th, const Color &c) {
+	const Vector3 k[8] = {
+		Vector3(root.x, root.y - th, root.z), Vector3(tip.x, tip.y - th, tip.z), Vector3(tip.x, tip.y - th, tip.w), Vector3(root.x, root.y - th, root.w),
+		Vector3(root.x, root.y + th, root.z), Vector3(tip.x, tip.y + th, tip.z), Vector3(tip.x, tip.y + th, tip.w), Vector3(root.x, root.y + th, root.w)
+	};
+	mb.hex(k, c, Vector2(), false);
+}
+
+// Vertical fin: root chord on the fuselage at (x, y), tip `h` higher and `cant` outwards.
+void jet_fin(MeshBuilder &mb, float x, float y, float zf, float zb, float h, float tzf, float tzb, float cant, const Color &c) {
+	const float t = 0.08f;
+	const Vector3 k[8] = {
+		Vector3(x - t, y, zf), Vector3(x - t + cant, y + h, tzf), Vector3(x - t + cant, y + h, tzb), Vector3(x - t, y, zb),
+		Vector3(x + t, y, zf), Vector3(x + t + cant, y + h, tzf), Vector3(x + t + cant, y + h, tzb), Vector3(x + t, y, zb)
+	};
+	mb.hex(k, c, Vector2(), false);
+}
+
+void build_jet_body(MeshBuilder &mb) {
+	const Color grey = hex(0x7D848A), dark = hex(0x4E5459), glass = hex(0x2A3440), metal = hex(0x3A3A3A);
+	const Vector2 u;
+	// Fuselage, nose cone, canopy, intakes, engine nozzles.
+	mb.limb(Vector3(0, 1.0f, 7.0f), Vector3(0, 1.0f, -5.5f), 0.75f, 0.7f, grey, u);
+	mb.limb(Vector3(0, 1.0f, -5.5f), Vector3(0, 0.95f, -8.5f), 0.7f, 0.12f, grey, u);
+	mb.limb(Vector3(0, 1.75f, -4.6f), Vector3(0, 1.65f, -2.4f), 0.36f, 0.3f, glass, u);
+	for (const float sx : { -1.0f, 1.0f }) {
+		mb.limb(Vector3(sx * 1.05f, 1.05f, -1.0f), Vector3(sx * 1.0f, 1.05f, 7.2f), 0.45f, 0.5f, dark, u); // engine pods
+		mb.limb(Vector3(sx * 1.0f, 1.05f, 7.2f), Vector3(sx * 1.0f, 1.05f, 7.7f), 0.42f, 0.36f, metal, u); // nozzles
+		// Swept wings (root chord -1.5..2.8 at the fuselage, tip 2.6..4.0 at 7 m span), slight dihedral.
+		jet_panel(mb, Vector4(sx * 0.7f, 0.95f, -1.5f, 2.8f), Vector4(sx * 7.0f, 1.25f, 2.6f, 4.0f), 0.1f, grey);
+		// Horizontal stabilisers.
+		jet_panel(mb, Vector4(sx * 0.7f, 1.0f, 5.4f, 7.4f), Vector4(sx * 3.4f, 1.0f, 7.0f, 8.0f), 0.07f, grey);
+		// Twin vertical tails, canted out.
+		jet_fin(mb, sx * 1.15f, 1.4f, 4.6f, 7.4f, 3.0f, 6.9f, 8.3f, sx * 0.45f, dark);
+		// Bomb pylons under the wings.
+		mb.block(Vector3(sx * 3.0f, 0.55f, 0.4f), Vector2(0.08f, 0.6f), Vector2(0.08f, 0.6f), 0.4f, Vector3(), metal, u);
+	}
+}
+
+void build_jet_bomb(MeshBuilder &mb) {
+	const Color olive = hex(0x55573A), fin = hex(0x3F412C);
+	const Vector2 u;
+	// Nose at -Z, ~2.6 m long, fins at the tail.
+	mb.limb(Vector3(0, 0, 1.0f), Vector3(0, 0, -0.9f), 0.22f, 0.22f, olive, u);
+	mb.limb(Vector3(0, 0, -0.9f), Vector3(0, 0, -1.4f), 0.22f, 0.05f, olive, u);
+	mb.limb(Vector3(0, 0, 1.0f), Vector3(0, 0, 1.25f), 0.22f, 0.12f, olive, u);
+	for (int i = 0; i < 4; ++i) {
+		const float a = static_cast<float>(i) * 1.5708f + 0.785f;
+		mb.limb(Vector3(0, 0, 1.0f), Vector3(std::cos(a) * 0.42f, std::sin(a) * 0.42f, 1.25f), 0.03f, 0.03f, fin, u);
+	}
+}
+
+} // namespace
+
+void DPWorld::build_jet() {
+	jet_vis_ = JetVis();
+	MeshBuilder body;
+	build_jet_body(body);
+	jet_vis_.root = memnew(Node3D);
+	jet_vis_.root->set_name("StrikeJet");
+	content_->add_child(jet_vis_.root);
+	add_mesh(jet_vis_.root, body.build(m_model_), Vector3());
+	Ref<StandardMaterial3D> glow = make_mat(Color(1.0f, 0.55f, 0.2f), 1.0f);
+	glow->set_shading_mode(BaseMaterial3D::SHADING_MODE_UNSHADED);
+	glow->set_transparency(BaseMaterial3D::TRANSPARENCY_ALPHA);
+	glow->set_albedo(Color(1.0f, 0.55f, 0.2f, 0.85f));
+	// Afterburner: one glow block over both nozzles (two cones of flame read the same at this range).
+	jet_vis_.burner = add_mesh(jet_vis_.root, box(Vector3(2.6f, 0.6f, 2.2f), glow), Vector3(0, 1.05f, 8.8f));
+	jet_vis_.burner->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+	jet_vis_.burner->set_visible(false);
+	Ref<StandardMaterial3D> trail = make_mat(Color(1, 1, 1), 1.0f);
+	trail->set_shading_mode(BaseMaterial3D::SHADING_MODE_UNSHADED);
+	trail->set_transparency(BaseMaterial3D::TRANSPARENCY_ALPHA);
+	trail->set_albedo(Color(0.95f, 0.96f, 1.0f, 0.35f));
+	constexpr float TRAIL_LEN = 160.0f;
+	for (int i = 0; i < 2; ++i) {
+		const float sx = i == 0 ? -1.0f : 1.0f;
+		jet_vis_.trail[i] = add_mesh(jet_vis_.root, box(Vector3(0.5f, 0.5f, TRAIL_LEN), trail), Vector3(sx * 7.0f, 1.25f, 4.0f + TRAIL_LEN * 0.5f));
+		jet_vis_.trail[i]->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+		jet_vis_.trail[i]->set_visible(false);
+	}
+	jet_vis_.root->set_visible(false);
+	MeshBuilder bomb;
+	build_jet_bomb(bomb);
+	jet_bomb_mm_.init(content_, bomb.build(m_model_), false, true, 4, true, false);
+}
+
+void DPWorld::update_jet(float real_dt) {
+	(void)real_dt;
+	if (!jet_vis_.root) {
+		return;
+	}
+	const dp::JetFlight &f = game_.jet_flight();
+	const bool show = f.phase > 0;
+	if (jet_vis_.root->is_visible() != show) {
+		jet_vis_.root->set_visible(show);
+	}
+	const float g = ground(f.target.x, f.target.y);
+	if (show) {
+		// Level on the run in, nose up while it climbs out.
+		const float pitch = f.phase == 3 ? std::min(0.35f, f.out_t * 0.25f) : 0.0f;
+		const Basis bas = Basis(Vector3(0, 1, 0), f.yaw) * Basis(Vector3(1, 0, 0), pitch);
+		jet_vis_.root->set_transform(Transform3D(bas, Vector3(f.x, g + f.alt, f.y)));
+		const bool burner = f.phase == 3;
+		if (jet_vis_.burner->is_visible() != burner) {
+			jet_vis_.burner->set_visible(burner);
+		}
+		const bool trails = f.alt > dp::JET_ALT + 40.0f; // contrails once it has climbed
+		for (MeshInstance3D *t : jet_vis_.trail) {
+			if (t->is_visible() != trails) {
+				t->set_visible(trails);
+			}
+		}
+	}
+	// Falling bombs, pitched nose-down along the flight line as they drop.
+	const std::vector<dp::JetBomb> &bombs = game_.jet_bombs();
+	float *p = jet_bomb_mm_.begin(static_cast<int>(bombs.size()));
+	int k = 0;
+	for (const dp::JetBomb &b : bombs) {
+		const float yaw = dp::yaw_of(b.to.x - b.from.x, b.to.y - b.from.y);
+		const float u = std::clamp(b.t / dp::JET_FALL_S, 0.0f, 1.0f);
+		const Basis bas = Basis(Vector3(0, 1, 0), yaw) * Basis(Vector3(1, 0, 0), -0.2f - 1.1f * u);
+		put_basis(p + k++ * jet_bomb_mm_.stride(), bas, Vector3(b.x, ground(b.to.x, b.to.y) + b.alt, b.y));
+	}
+	jet_bomb_mm_.end();
 }
 
 // ---------------------------------------------------------------- forest clearing

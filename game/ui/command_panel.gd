@@ -866,10 +866,12 @@ func _refresh_aerostat(s: Dictionary) -> void:
 		hint.add_theme_color_override(&"font_color", T.TEXT_MUTED)
 
 
-# --- Air support: decoy drop and bomb run ------------------------------------------------
+# --- Air support: scout helicopter (decoy, bomb run) and strike jet (heavy bombs, fuel-air) ---
 
-## Two buttons that start the drop-point click tools (build controller "air_lure" / "air_bomb"),
-## the scout's state (inbound, returning, cooldown) and the wailing decoy, or why it is locked.
+## One frame, two assets. Each asset has a caption row with its live status, a pair of order
+## buttons that start the target click tools (build controller "air_lure" / "air_bomb" /
+## "air_heavy" / "air_fae") and a lock line naming the research it waits for. The scout also
+## shows the wailing decoy. The jet block stays hidden until the core knows the jet orders.
 func _build_air() -> Control:
 	var p := PanelContainer.new()
 	var sb := StyleBoxFlat.new()
@@ -881,31 +883,62 @@ func _build_air() -> Control:
 	p.add_theme_stylebox_override(&"panel", sb)
 	p.mouse_filter = Control.MOUSE_FILTER_PASS
 	var v := UIKit.vbox(6)
-	var h := UIKit.hbox(8)
-	var art := UIKit.icon("helicopter", 20, T.TEXT)
-	h.add_child(art)
 	var title := UIKit.label("CMD_AIR_SUPPORT", "HudTitle")
-	h.add_child(title)
+	v.add_child(title)
+	var buttons := {}
+	var scout := _air_asset("CMD_AIR_SCOUT", "helicopter", Catalog.SCOUT_KINDS, buttons)
+	v.add_child(scout.box)
+	var decoy := UIKit.value_label("HudCaption", T.ACCENT)
+	decoy.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	decoy.custom_minimum_size = Vector2(300, 0)
+	scout.box.add_child(decoy)
+	var jet := _air_asset("CMD_AIR_JET", "jet", Catalog.JET_KINDS, buttons)
+	var rule := ColorRect.new()
+	rule.color = Color(T.LINE, 0.8)
+	rule.custom_minimum_size = Vector2(0, 1)
+	rule.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	jet.box.add_child(rule)
+	jet.box.move_child(rule, 0)
+	v.add_child(jet.box)
+	p.add_child(v)
+	p.visible = false
+	_air = {"panel": p, "sb": sb, "title": title, "buttons": buttons, "decoy": decoy,
+			"scout": scout, "jet": jet}
+	return p
+
+
+## Caption row (small icon, asset name, status on the right), the order buttons for `kinds`
+## (added to `buttons`), and the lock / shortfall line with a research link.
+func _air_asset(caption: String, icon_name: String, kinds: Array, buttons: Dictionary) -> Dictionary:
+	var box := UIKit.vbox(6)
+	var h := UIKit.hbox(6)
+	var ic := UIKit.icon(icon_name, 14, T.TEXT_MUTED)
+	h.add_child(ic)
+	var cap := UIKit.label(caption, "HudCaption")
+	cap.uppercase = true
+	h.add_child(cap)
 	h.add_child(UIKit.spacer())
 	var status := UIKit.value_label("HudCaption")
 	status.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	h.add_child(status)
-	v.add_child(h)
+	box.add_child(h)
 	var row := UIKit.hbox(8)
-	var buttons := {}
-	for kind in Catalog.AIR_SUPPORT:
+	for kind in kinds:
 		var meta: Array = Catalog.AIR_SUPPORT[kind]
 		var b := UIKit.button("", "ButtonPrimary", meta[2])
 		b.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
 		b.toggle_mode = true
+		b.clip_text = true
+		b.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.size_flags_stretch_ratio = 1.0
 		b.custom_minimum_size = Vector2(0, 36)
 		b.pressed.connect(func() -> void:
 			if build:
 				build.start_air_tool(kind))
 		row.add_child(b)
 		buttons[kind] = b
-	v.add_child(row)
+	box.add_child(row)
 	var why_row := UIKit.hbox(6)
 	var why_icon := UIKit.icon("lock", 13, T.TEXT_MUTED)
 	why_row.add_child(why_icon)
@@ -917,18 +950,20 @@ func _build_air() -> Control:
 	link.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
 	link.focus_mode = Control.FOCUS_NONE
 	link.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	link.pressed.connect(func() -> void: open_research.emit(Catalog.AIR_RESEARCH))
 	why_row.add_child(link)
-	v.add_child(why_row)
-	var decoy := UIKit.value_label("HudCaption", T.ACCENT)
-	decoy.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	decoy.custom_minimum_size = Vector2(300, 0)
-	v.add_child(decoy)
-	p.add_child(v)
-	p.visible = false
-	_air = {"panel": p, "sb": sb, "art": art, "title": title, "status": status, "buttons": buttons,
-			"why_row": why_row, "why_icon": why_icon, "why": why, "link": link, "decoy": decoy}
-	return p
+	box.add_child(why_row)
+	var a := {"box": box, "icon": ic, "cap": cap, "status": status, "why_row": why_row, "why_icon": why_icon,
+			"why": why, "link": link, "node": ""}
+	link.pressed.connect(func() -> void:
+		if str(a.node) != "":
+			open_research.emit(str(a.node)))
+	return a
+
+
+## Seconds as m:ss (the jet's rearm time runs to three minutes).
+static func _mmss(t: float) -> String:
+	var s := maxi(0, ceili(t))
+	return "%d:%02d" % [s / 60, s % 60]
 
 
 func _refresh_air(s: Dictionary, cp: int) -> void:
@@ -937,59 +972,17 @@ func _refresh_air(s: Dictionary, cp: int) -> void:
 	if not p.visible:
 		return
 	# Probing off the map: the core checks research before the point, so ERR_OFF_MAP = researched.
-	var probe: Dictionary = world.call("can_air_support", "lure_drop", -1.0, -1.0)
-	var locked := str(probe.get("reason", "")) == "ERR_NOT_RESEARCHED"
-	var over := str(probe.get("reason", "")) == "ERR_GAME_OVER"
-	var sf: Dictionary = s.get("scout_flight", {}) if s.get("scout_flight", {}) is Dictionary else {}
-	var phase := str(sf.get("phase", "idle"))
-	var cool := float(s.get("air_support_cooldown", 0.0))
-	var busy := phase != "idle" or cool > 0.0
-	var status: Label = _air.status
-	if locked or over:
-		status.text = ""
-	elif phase == "inbound":
-		status.text = tr("CMD_AIR_INBOUND").format({"s": maxi(1, ceili(float(sf.get("eta_s", 0.0))))})
-		status.add_theme_color_override(&"font_color", T.ACCENT)
-	elif phase != "idle":
-		status.text = tr("CMD_AIR_OUTBOUND")
-		status.add_theme_color_override(&"font_color", T.TEXT_MUTED)
-	elif cool > 0.0:
-		status.text = tr("CMD_AIR_COOLDOWN").format({"s": maxi(1, ceili(cool))})
-		status.add_theme_color_override(&"font_color", T.TEXT_MUTED)
-	else:
-		status.text = tr("CMD_AIR_READY")
-		status.add_theme_color_override(&"font_color", T.OK)
-	var min_short := 0
-	for kind in _air.buttons:
-		var b: Button = _air.buttons[kind]
-		var cost := int(Catalog.AIR_SUPPORT[kind][3])
-		var t: String = Catalog.AIR_SUPPORT[kind][0]
-		b.text = tr(Catalog.AIR_SUPPORT[kind][1]).format({"cost": cost})
-		b.tooltip_text = tr("CMD_AIR_LURE_TIP" if kind == "lure_drop" else "CMD_AIR_BOMB_TIP").format(
-				{"r": roundi(Catalog.DECOY_PULL_M), "min": roundi(Catalog.DECOY_S / 60.0),
-				"k": roundi(Catalog.BOMB_KILL_M), "base": roundi(Catalog.BOMB_MIN_BASE_M)})
-		b.disabled = locked or over or busy or cost > cp
-		b.set_pressed_no_signal(build != null and build.tool == t)
-		if cost > cp:
-			min_short = cost - cp if min_short == 0 else mini(min_short, cost - cp)
-	(_air.art as CanvasItem).modulate = Color(1, 1, 1, 0.45) if locked else Color.WHITE
+	var reasons := {}
+	for kind in Catalog.AIR_SUPPORT:
+		reasons[kind] = str((world.call("can_air_support", kind, -1.0, -1.0) as Dictionary).get("reason", ""))
+	var over := str(reasons.lure_drop) == "ERR_GAME_OVER"
+	var scout_ready := _refresh_air_scout(s, cp, reasons, over)
+	var jet_ready := _refresh_air_jet(s, cp, reasons, over)
+	var locked := str(reasons.lure_drop) == "ERR_NOT_RESEARCHED"
 	_air.title.add_theme_color_override(&"font_color", T.TEXT_MUTED if locked else T.TEXT)
-	var ready := not (locked or over or busy) and min_short == 0
+	var ready := scout_ready or jet_ready
 	(_air.sb as StyleBoxFlat).border_color = T.ACCENT if ready else T.LINE
 	(_air.sb as StyleBoxFlat).border_width_left = 2 if ready else 1
-	var why := ""
-	var col := T.TEXT_MUTED
-	if locked:
-		why = tr("CMD_WHY_RESEARCH").format({"name": tr(Catalog.research_name_key(Catalog.AIR_RESEARCH))})
-	elif not busy and not over and min_short > 0:
-		why = tr("CMD_WHY_CP").format({"n": Settings.fmt_int(min_short)})
-		col = T.DANGER
-	_air.why_row.visible = why != ""
-	_air.why.text = why
-	_air.why.add_theme_color_override(&"font_color", col)
-	_air.why_icon.visible = locked
-	_air.link.visible = locked
-	_air.link.text = tr("CMD_OPEN_RESEARCH")
 	# The decoy wailing longest (most walkers) stands for all of them.
 	var decoys: Array = s.get("decoys", []) if s.get("decoys", []) is Array else []
 	var dl: Label = _air.decoy
@@ -1001,3 +994,124 @@ func _refresh_air(s: Dictionary, cp: int) -> void:
 				best = d
 		dl.text = tr("CMD_AIR_DECOY").format({"s": maxi(1, ceili(float(best.get("t_left", 0.0)))),
 				"n": Settings.fmt_int(int(best.get("members", 0)))})
+
+
+## Order buttons of one asset: label with the price, tooltip, disabled / pressed state. A locked
+## order shows the padlock instead of its icon. Returns the CP shortfall of the cheapest order
+## that is short (0 when none is).
+func _air_buttons(kinds: Array, cp: int, reasons: Dictionary, blocked: bool) -> int:
+	var min_short := 0
+	for kind in kinds:
+		var b: Button = _air.buttons[kind]
+		var meta: Array = Catalog.AIR_SUPPORT[kind]
+		var cost := int(meta[3])
+		var t: String = meta[0]
+		var locked := str(reasons[kind]) == "ERR_NOT_RESEARCHED"
+		b.text = tr(meta[1]).format({"cost": cost})
+		b.icon = UIKit.icon_texture("lock" if locked else str(meta[2]))
+		b.tooltip_text = _air_tip(kind)
+		if locked:
+			var node: String = Catalog.JET_STRIKES[kind].research if Catalog.JET_STRIKES.has(kind) else Catalog.AIR_RESEARCH
+			b.tooltip_text += "\n\n" + tr("CMD_WHY_RESEARCH").format({"name": tr(Catalog.research_name_key(node))})
+		b.disabled = locked or blocked or cost > cp
+		b.set_pressed_no_signal(build != null and build.tool == t)
+		if not locked and cost > cp:
+			min_short = cost - cp if min_short == 0 else mini(min_short, cost - cp)
+	return min_short
+
+
+func _air_tip(kind: String) -> String:
+	match kind:
+		"lure_drop":
+			return tr("CMD_AIR_LURE_TIP").format({"r": roundi(Catalog.DECOY_PULL_M), "min": roundi(Catalog.DECOY_S / 60.0)})
+		"bomb_run":
+			return tr("CMD_AIR_BOMB_TIP").format({"k": roundi(Catalog.BOMB_KILL_M), "base": roundi(Catalog.BOMB_MIN_BASE_M)})
+	var js: Dictionary = Catalog.JET_STRIKES[kind]
+	return tr("CMD_AIR_HEAVY_TIP" if kind == "heavy_bomb_run" else "CMD_AIR_FAE_TIP").format(
+			{"n": int(js.n), "k": roundi(float(js.kill)), "h": roundi(float(js.hurt)), "base": roundi(float(js.min_base))})
+
+
+## Lock / shortfall line of one asset. `node` is the research to open ("" hides the link).
+func _air_why(a: Dictionary, why: String, node: String, col: Color) -> void:
+	a.why_row.visible = why != ""
+	a.why.text = why
+	a.why.add_theme_color_override(&"font_color", col)
+	a.why_icon.visible = node != ""
+	a.link.visible = node != ""
+	a.link.text = tr("CMD_OPEN_RESEARCH")
+	a.node = node
+
+
+func _air_status(a: Dictionary, text: String, col: Color) -> void:
+	a.status.text = text
+	a.status.add_theme_color_override(&"font_color", col)
+
+
+func _refresh_air_scout(s: Dictionary, cp: int, reasons: Dictionary, over: bool) -> bool:
+	var a: Dictionary = _air.scout
+	var locked := str(reasons.lure_drop) == "ERR_NOT_RESEARCHED"
+	var sf: Dictionary = s.get("scout_flight", {}) if s.get("scout_flight", {}) is Dictionary else {}
+	var phase := str(sf.get("phase", "idle"))
+	var cool := float(s.get("air_support_cooldown", 0.0))
+	var busy := phase != "idle" or cool > 0.0
+	if locked or over:
+		_air_status(a, "", T.TEXT_MUTED)
+	elif phase == "inbound":
+		_air_status(a, tr("CMD_AIR_INBOUND").format({"s": maxi(1, ceili(float(sf.get("eta_s", 0.0))))}), T.ACCENT)
+	elif phase != "idle":
+		_air_status(a, tr("CMD_AIR_OUTBOUND"), T.TEXT_MUTED)
+	elif cool > 0.0:
+		_air_status(a, tr("CMD_AIR_COOLDOWN").format({"s": maxi(1, ceili(cool))}), T.TEXT_MUTED)
+	else:
+		_air_status(a, tr("CMD_AIR_READY"), T.OK)
+	(a.icon as CanvasItem).modulate = T.TEXT_MUTED if locked else T.TEXT
+	var min_short := _air_buttons(Catalog.SCOUT_KINDS, cp, reasons, over or busy)
+	if locked:
+		_air_why(a, tr("CMD_WHY_RESEARCH").format({"name": tr(Catalog.research_name_key(Catalog.AIR_RESEARCH))}),
+				Catalog.AIR_RESEARCH, T.TEXT_MUTED)
+	elif not busy and not over and min_short > 0:
+		_air_why(a, tr("CMD_WHY_CP").format({"n": Settings.fmt_int(min_short)}), "", T.DANGER)
+	else:
+		_air_why(a, "", "", T.TEXT_MUTED)
+	return not (locked or over or busy) and min_short == 0
+
+
+## The jet: hidden while the core does not know its orders (ERR_UNKNOWN_ORDER). Status: ready,
+## inbound with ETA, bombs away, clearing out, rearming m:ss. Heavy bombs need jet_strikes,
+## fuel-air needs fuel_air_bomb on top: the lock line names the first missing node.
+func _refresh_air_jet(s: Dictionary, cp: int, reasons: Dictionary, over: bool) -> bool:
+	var a: Dictionary = _air.jet
+	a.box.visible = str(reasons.heavy_bomb_run) != "ERR_UNKNOWN_ORDER"
+	if not a.box.visible:
+		return false
+	var lock_heavy := str(reasons.heavy_bomb_run) == "ERR_NOT_RESEARCHED"
+	var lock_fae := str(reasons.fuel_air_bomb) == "ERR_NOT_RESEARCHED"
+	var jf: Dictionary = s.get("jet_flight", {}) if s.get("jet_flight", {}) is Dictionary else {}
+	var phase := str(jf.get("phase", "idle"))
+	var cool := float(s.get("jet_cooldown", 0.0))
+	var busy := phase != "idle" or cool > 0.0
+	if lock_heavy or over:
+		_air_status(a, "", T.TEXT_MUTED)
+	elif phase == "inbound":
+		_air_status(a, tr("CMD_JET_INBOUND").format({"s": maxi(1, ceili(float(jf.get("eta_s", 0.0))))}), T.ACCENT)
+	elif phase == "release":
+		_air_status(a, tr("CMD_JET_RELEASE"), T.DANGER)
+	elif phase != "idle":
+		_air_status(a, tr("CMD_JET_OUTBOUND"), T.TEXT_MUTED)
+	elif cool > 0.0:
+		_air_status(a, tr("CMD_JET_COOLDOWN").format({"t": _mmss(cool)}), T.TEXT_MUTED)
+	else:
+		_air_status(a, tr("CMD_AIR_READY"), T.OK)
+	(a.icon as CanvasItem).modulate = T.TEXT_MUTED if lock_heavy else T.TEXT
+	var min_short := _air_buttons(Catalog.JET_KINDS, cp, reasons, over or busy)
+	if lock_heavy:
+		_air_why(a, tr("CMD_WHY_RESEARCH").format({"name": tr(Catalog.research_name_key("jet_strikes"))}),
+				"jet_strikes", T.TEXT_MUTED)
+	elif not busy and not over and min_short > 0:
+		_air_why(a, tr("CMD_WHY_CP").format({"n": Settings.fmt_int(min_short)}), "", T.DANGER)
+	elif lock_fae:
+		_air_why(a, tr("CMD_JET_WHY_FAE").format({"name": tr(Catalog.research_name_key("fuel_air_bomb"))}),
+				"fuel_air_bomb", T.TEXT_MUTED)
+	else:
+		_air_why(a, "", "", T.TEXT_MUTED)
+	return not (lock_heavy or over or busy) and min_short == 0

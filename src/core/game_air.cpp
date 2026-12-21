@@ -37,6 +37,10 @@ const char *air_kind_id(AirKind k) {
 			return "lure_drop";
 		case AirKind::Bomb:
 			return "bomb_run";
+		case AirKind::HeavyBomb:
+			return "heavy_bomb_run";
+		case AirKind::FuelAir:
+			return "fuel_air_bomb";
 		default:
 			return "";
 	}
@@ -49,6 +53,12 @@ AirKind air_kind_from_id(const std::string &id) {
 	if (id == "bomb_run") {
 		return AirKind::Bomb;
 	}
+	if (id == "heavy_bomb_run") {
+		return AirKind::HeavyBomb;
+	}
+	if (id == "fuel_air_bomb") {
+		return AirKind::FuelAir;
+	}
 	return AirKind::None;
 }
 
@@ -58,6 +68,10 @@ void Game::reset_air() {
 	lures_.clear();
 	next_lure_id_ = 1;
 	lure_attr_from_ = 0;
+	jet_ = JetFlight();
+	jet_bombs_.clear();
+	jet_cooldown_ = 0.0f;
+	jet_noise_t_ = 0.0f;
 }
 
 Vec2 Game::air_entry(float x, float y) const {
@@ -86,8 +100,11 @@ Vec2 Game::roam_target(int slot) const {
 }
 
 AirCheck Game::can_air_support(const std::string &kind, float x, float y) const {
-	AirCheck c;
 	const AirKind k = air_kind_from_id(kind);
+	if (air_kind_is_jet(k)) {
+		return can_jet_strike(k, x, y); // game_jet.cpp
+	}
+	AirCheck c;
 	c.cost = k == AirKind::Bomb ? AIR_BOMB_CP : (k == AirKind::Lure ? AIR_LURE_CP : 0);
 	const float mw = static_cast<float>(terrain.w) * CELL, mh = static_cast<float>(terrain.h) * CELL;
 	const bool on_map = std::isfinite(x) && std::isfinite(y) && x >= 0.0f && y >= 0.0f && x <= mw && y <= mh;
@@ -128,40 +145,49 @@ AirCheck Game::can_air_support(const std::string &kind, float x, float y) const 
 bool Game::bomb_hits_own(float x, float y) const {
 	const float mw = static_cast<float>(terrain.w) * CELL, mh = static_cast<float>(terrain.h) * CELL;
 	const Vec2 from = air_entry(x, y), t{ x, y };
-	const float sr = BOMB_STRUCT_R + CELL * 0.70710678f, hr = BOMB_HURT_R;
 	for (int k = 0; k < 2; ++k) {
-		const Vec2 p = bomb_point(from, t, k, mw, mh);
-		const int rc = static_cast<int>(std::ceil(sr / CELL)) + 1;
-		const int cx = static_cast<int>(p.x / CELL), cy = static_cast<int>(p.y / CELL);
-		for (int oy = -rc; oy <= rc; ++oy) {
-			for (int ox = -rc; ox <= rc; ++ox) {
-				const CellPos c{ cx + ox, cy + oy };
-				if (!in_bounds(c)) {
-					continue;
-				}
-				const int32_t si = struct_at[static_cast<size_t>(cell_index(c))];
-				const Vec2 q = cell_center(c.x, c.y);
-				if (si >= 0 && structures[static_cast<size_t>(si)].alive() && std::hypot(q.x - p.x, q.y - p.y) <= sr) {
-					return true;
-				}
-			}
+		if (own_in_blast(bomb_point(from, t, k, mw, mh), BOMB_STRUCT_R, BOMB_HURT_R)) {
+			return true;
 		}
-		for (const Squad &sq : squads_) {
-			for (const Soldier &so : sq.soldiers) {
-				if (!so.inside && !so.aboard && so.on_cell < 0 && std::hypot(so.x - p.x, so.y - p.y) <= hr) {
-					return true;
-				}
+	}
+	return false;
+}
+
+// Anything of ours in one blast at p: an alive own structure with a footprint cell centre within
+// struct_r + half a cell diagonal, a soldier on the ground, a survivor outside or a vehicle out in the
+// field within hurt_r. Shared by bomb_run and the jet strikes.
+bool Game::own_in_blast(Vec2 p, float struct_r, float hurt_r) const {
+	const float sr = struct_r + CELL * 0.70710678f, hr = hurt_r;
+	const int rc = static_cast<int>(std::ceil(sr / CELL)) + 1;
+	const int cx = static_cast<int>(p.x / CELL), cy = static_cast<int>(p.y / CELL);
+	for (int oy = -rc; oy <= rc; ++oy) {
+		for (int ox = -rc; ox <= rc; ++ox) {
+			const CellPos c{ cx + ox, cy + oy };
+			if (!in_bounds(c)) {
+				continue;
 			}
-		}
-		for (const Survivor &sv : survivors) {
-			if (!sv.inside && std::hypot(sv.x - p.x, sv.y - p.y) <= hr) {
+			const int32_t si = struct_at[static_cast<size_t>(cell_index(c))];
+			const Vec2 q = cell_center(c.x, c.y);
+			if (si >= 0 && structures[static_cast<size_t>(si)].alive() && std::hypot(q.x - p.x, q.y - p.y) <= sr) {
 				return true;
 			}
 		}
-		for (const Vehicle &v : vehicles_) {
-			if (v.alive() && !v.in_bay && std::hypot(v.x - p.x, v.y - p.y) <= hr) {
+	}
+	for (const Squad &sq : squads_) {
+		for (const Soldier &so : sq.soldiers) {
+			if (!so.inside && !so.aboard && so.on_cell < 0 && std::hypot(so.x - p.x, so.y - p.y) <= hr) {
 				return true;
 			}
+		}
+	}
+	for (const Survivor &sv : survivors) {
+		if (!sv.inside && std::hypot(sv.x - p.x, sv.y - p.y) <= hr) {
+			return true;
+		}
+	}
+	for (const Vehicle &v : vehicles_) {
+		if (v.alive() && !v.in_bay && std::hypot(v.x - p.x, v.y - p.y) <= hr) {
+			return true;
 		}
 	}
 	return false;
@@ -173,6 +199,10 @@ bool Game::air_support(const std::string &kind, float x, float y) {
 		return false;
 	}
 	cp -= static_cast<float>(c.cost);
+	if (air_kind_is_jet(air_kind_from_id(kind))) {
+		start_jet(air_kind_from_id(kind), x, y, c.eta); // game_jet.cpp
+		return true;
+	}
 	ScoutFlight f;
 	f.kind = air_kind_from_id(kind);
 	f.phase = 1;
@@ -380,6 +410,10 @@ void Game::end_lure(const Lure &l) {
 
 void Game::update_air(float dt) {
 	air_cooldown_ = std::max(0.0f, air_cooldown_ - dt);
+	update_jet(dt); // game_jet.cpp: its own sortie, cooldown and falling bombs
+	if (game_over) {
+		return;
+	}
 	ScoutFlight &f = scout_;
 	if (f.phase > 0) {
 		f.t += dt;
