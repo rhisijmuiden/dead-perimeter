@@ -1369,3 +1369,5 @@ ERR_GUNSHIP_NO_CREW,No ground crew to rearm the gunship.,Geen grondpersoneel om 
 ERR_GUNSHIP_REFUSED,The gunship cannot fly there.,De gunship kan daar niet heen.
 NOISE_SRC_GUNSHIP,Gunship,Gunship
 BRANCH_AIR,Air wing,Luchtmacht
+AUDIO_MASTER,Master volume,Hoofdvolume
+AUDIO_EFFECTS,Effects volume,Effectvolume

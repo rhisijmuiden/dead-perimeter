@@ -70,6 +70,7 @@ func _run() -> void:
 	_trenches(w)
 	_vehicles(w)
 	_settings_file()
+	_settings_audio()
 	_signals.clear()
 	_destroyed.clear()
 	w.new_game(1234)
@@ -1304,6 +1305,19 @@ func _settings_file() -> void:
 	_check(S.load_text('[graphics]\nquality=3\n') and S.graphics_quality == 3, "settings: graphics quality reads")
 	_check(S.load_text('[graphics]\nquality=9\n') and S.graphics_quality == 3, "settings: graphics quality clamped")
 	_check(S.load_text('[graphics]\nquality="high"\n') and S.graphics_quality == 2, "settings: graphics quality falls back")
+	S.free()
+
+
+## Sound volumes: default 80 %, clamped to 0..100, wrong types fall back.
+func _settings_audio() -> void:
+	var S = load("res://autoload/settings.gd").new()
+	_check(S.load_text('[general]\nlocale="en"\n') and S.volume_master == 80 and S.volume_effects == 80,
+			"settings: volume default 80")
+	_check(S.load_text('[audio]\nmaster=35\neffects=0\n') and S.volume_master == 35 and S.volume_effects == 0,
+			"settings: volume reads")
+	_check(S.load_text('[audio]\nmaster=250\neffects=-4\n') and S.volume_master == 100 and S.volume_effects == 0,
+			"settings: volume clamped")
+	_check(S.load_text('[audio]\nmaster="loud"\n') and S.volume_master == 80, "settings: volume falls back")
 	S.free()
 
 
