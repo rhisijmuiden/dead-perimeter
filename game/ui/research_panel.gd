@@ -26,7 +26,8 @@ var _by_id := {}               # id -> node dict
 var _cards := {}               # id -> {button, name, cost, hours, state, bar, lock, x, tier}
 var _layout_sig := ""
 var _branch_boxes := {}        # branch id -> Branch
-var _columns: HBoxContainer
+var _scroll: ScrollContainer
+var _columns: HFlowContainer
 var _stats := {}
 var _queue_box: HBoxContainer
 var _queue_count: Label
@@ -63,6 +64,14 @@ class Branch extends Control:
 func _init() -> void:
 	theme_type_variation = "Plate"
 	mouse_filter = Control.MOUSE_FILTER_STOP
+
+
+## Godot hands wheel events nobody used on to the game, which would zoom the camera behind the
+## panel (at the end of the list, or over the header).
+func _gui_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.button_index in [MOUSE_BUTTON_WHEEL_UP,
+			MOUSE_BUTTON_WHEEL_DOWN, MOUSE_BUTTON_WHEEL_LEFT, MOUSE_BUTTON_WHEEL_RIGHT]:
+		accept_event()
 
 
 func _ready() -> void:
@@ -126,11 +135,19 @@ func _ready() -> void:
 	qplate.add_child(qrow)
 	v.add_child(qplate)
 
-	# Branch columns (filled when the tree arrives).
-	_columns = UIKit.hbox(BRANCH_GAP)
-	_columns.alignment = BoxContainer.ALIGNMENT_CENTER
-	_columns.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	v.add_child(_columns)
+	# Branch columns (filled when the tree arrives). Columns that do not fit side by side wrap
+	# to the next line and the tree scrolls, so header, queue and detail strip stay on screen
+	# however many nodes the core adds. Sideways scrolling is only for a branch that is wider
+	# than the panel by itself.
+	_scroll = ScrollContainer.new()
+	_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_scroll.follow_focus = true
+	v.add_child(_scroll)
+	_columns = HFlowContainer.new()
+	_columns.add_theme_constant_override(&"h_separation", BRANCH_GAP)
+	_columns.add_theme_constant_override(&"v_separation", BRANCH_GAP)
+	_columns.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_scroll.add_child(_columns)
 	_later = UIKit.label("RESEARCH_UNAVAILABLE", "BodyMuted")
 	_later.visible = false
 	v.add_child(_later)
@@ -222,7 +239,7 @@ func refresh(s: Dictionary) -> void:
 	for n in tree:
 		_by_id[str(n.get("id", ""))] = n
 	_later.visible = tree.is_empty()
-	_columns.visible = not tree.is_empty()
+	_scroll.visible = not tree.is_empty()
 	_rebuild_if_needed()
 	_refresh_stats(s)
 	_refresh_cards(s)
@@ -245,15 +262,26 @@ func focus_first() -> void:
 	if pick == "" and not _cards.is_empty():
 		pick = _cards.keys()[0]
 	if _cards.has(pick):
-		(_cards[pick].button as Button).grab_focus()
+		_focus_card(pick)
 
 
 ## Show this node in the detail strip (e.g. opened from a locked build tile).
 func show_node(id: String) -> void:
 	_detail_id = id
 	if _cards.has(id):
-		(_cards[id].button as Button).grab_focus()
+		_focus_card(id)
 	_refresh_detail()
+
+
+## Focus a card and bring it into view. follow_focus alone misses it when the panel has only
+## just opened: the cards have no place yet, so scroll again once the layout has settled.
+func _focus_card(id: String) -> void:
+	var card: Button = _cards[id].button
+	card.grab_focus()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	if is_instance_valid(card) and card.is_inside_tree() and card.has_focus():
+		_scroll.ensure_control_visible(card)
 
 
 # --- Layout -------------------------------------------------------------------
