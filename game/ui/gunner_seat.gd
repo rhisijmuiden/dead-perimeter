@@ -352,7 +352,7 @@ func _try_fire() -> void:
 
 func _process(delta: float) -> void:
 	var view := _view()
-	_sfx_call("engine", [view.get("pos") if not view.is_empty() else null])
+	_sfx_call("engine", [view.get("pos") if not view.is_empty() and not _paused() else null])  # silent while paused
 	if not active:
 		return
 	_gs = _gunship(strip)
