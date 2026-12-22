@@ -963,7 +963,7 @@ void DPFx::explosion(const Vector3 &pos, float size) {
 	if (!ready()) {
 		return;
 	}
-	const float s = std::clamp(size, 0.2f, 4.0f);
+	const float s = std::clamp(size, 0.2f, 6.0f); // up to the jet's fuel-air bomb (~5)
 	const float m = Q_SPAWN[quality_];
 	const float rs = std::sqrt(s);
 	const float g = ground(pos.x, pos.z);
@@ -1784,7 +1784,23 @@ void DPWorld::fx_event(const dp::GameEvent &e) {
 		return;
 	}
 	if (e.type == dp::GameEvent::BombBlast) { // air support: a bomb is a big mine blast
-		fx_.explosion(Vector3(e.f, ground(e.f, e.g), e.g), 2.0f + 0.05f * static_cast<float>(std::min(e.a, 10)));
+		const Vector3 p(e.f, ground(e.f, e.g), e.g);
+		if (e.key == "fuel_air_bomb") {
+			// Fuel-air: a slow rolling fireball, a second burst as the cloud lights, a pressure ring of dust.
+			fx_.explosion(p, 5.0f);
+			fx_.explosion(p + Vector3(0, 4.0f, 0), 3.5f);
+			for (int i = 0; i < 32; ++i) {
+				const float a = 6.2832f * static_cast<float>(i) / 32.0f;
+				const Vector3 d(std::cos(a), 0.0f, std::sin(a));
+				fx_.dust_trail(p + d * 6.0f + Vector3(0, 0.5f, 0), d * 22.0f, 4.0f, 0.8f);
+			}
+			fx_.scorch(p, 22.0f, 300.0f);
+		} else if (e.key == "heavy_bomb_run") {
+			fx_.explosion(p, 3.0f);
+			fx_.scorch(p, 9.0f, 300.0f);
+		} else {
+			fx_.explosion(p, 2.0f + 0.05f * static_cast<float>(std::min(e.a, 10)));
+		}
 		return;
 	}
 	if (e.type == dp::GameEvent::ArtilleryImpact) { // HE shell: mortar a mine-sized blast, howitzer a big one

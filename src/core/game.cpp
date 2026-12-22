@@ -1670,6 +1670,10 @@ void Game::update_horde(float dt) {
 	for (const Lure &l : lures_) {
 		attractors_.push_back(Vec2{ l.x, l.y });
 	}
+	// Jet strikes: the pass is loud at the target for JET_NOISE_S (a lure point too: never releases a roamer).
+	if (jet_noise_t_ > 0.0f) {
+		attractors_.push_back(jet_noise_at_);
+	}
 	build_attractor_grid();
 
 	const size_t cap = horde.capacity();

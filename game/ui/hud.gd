@@ -161,7 +161,7 @@ func setup(p_world: Node, p_build: Node, p_rig: Node3D) -> void:
 			"requisition_inbound", "squad_arrived", "soldier_lost", "turret_alert", "squad_promoted",
 			"sensor_alert", "mine_blast", "drone_report", "roaming_horde_spawned", "aerostat_arrived",
 			"vehicle_arrived", "vehicle_lost", "vehicle_order_done",
-			"air_support_inbound", "decoy_dropped", "bomb_dropped", "clearing_done", "trench_dug",
+			"air_support_inbound", "decoy_dropped", "bomb_dropped", "jet_strike", "clearing_done", "trench_dug",
 			"fire_mission_done", "heli_arrived", "heli_order_done", "gunship_arrived", "gunship_done"]:
 		if world.has_signal(sig):
 			world.connect(sig, Callable(self, "_on_" + sig))
@@ -2285,7 +2285,8 @@ func _on_action_result(r: Dictionary) -> void:
 				"TOAST_CLEARING_CANCELLED", "TOAST_TRENCH_ORDERED", "TOAST_TRENCH_CANCELLED"]:
 			show_toast(tr(key).format({"n": Settings.fmt_int(int(r.get("n", 0))),
 					"cost": Settings.fmt_int(int(r.get("cost", 0)))}), T.OK)
-		elif key in ["TOAST_DRONE_SENT", "TOAST_AEROSTAT_MOVING", "TOAST_AEROSTAT_LATER", "TOAST_AIR_ORDERED"]:
+		elif key in ["TOAST_DRONE_SENT", "TOAST_AEROSTAT_MOVING", "TOAST_AEROSTAT_LATER", "TOAST_AIR_ORDERED",
+				"TOAST_JET_ORDERED"]:
 			show_toast(tr(key).format({"s": Settings.fmt_int(maxi(1, roundi(float(r.get("eta", 0.0)))))}), T.OK)
 		elif key in ["TOAST_HELI_REQUESTED", "TOAST_HELI_ATTACK"]:
 			show_toast(tr(key).format({"s": Settings.fmt_int(maxi(1, roundi(float(r.get("eta", 0.0)))))}), T.OK)
@@ -3419,8 +3420,13 @@ func _on_roaming_horde_spawned() -> void:
 
 func _on_air_support_inbound(kind: String, eta_s: float) -> void:
 	var s := maxi(1, roundi(eta_s))
-	_alerts.push("info", "helicopter", ["ALERT_AIR_INBOUND_TITLE"],
-			["ALERT_AIR_INBOUND_BODY_BOMB" if kind == "bomb_run" else "ALERT_AIR_INBOUND_BODY_LURE", {"s": s}], [], [], 8.0)
+	if Catalog.JET_STRIKES.has(kind):  # strike jet: fast, so a short alert
+		_alerts.push("info", "jet", ["ALERT_JET_INBOUND_TITLE"],
+				["ALERT_JET_INBOUND_BODY_HEAVY" if kind == "heavy_bomb_run" else "ALERT_JET_INBOUND_BODY_FAE", {"s": s}],
+				[], [], 6.0)
+	else:
+		_alerts.push("info", "helicopter", ["ALERT_AIR_INBOUND_TITLE"],
+				["ALERT_AIR_INBOUND_BODY_BOMB" if kind == "bomb_run" else "ALERT_AIR_INBOUND_BODY_LURE", {"s": s}], [], [], 8.0)
 	if _command.visible:
 		_command.refresh(world.call("get_state"))
 
@@ -3530,6 +3536,20 @@ func _on_gunship_done(cell: Vector2i, kills: int) -> void:
 	var side: Array = [["ALERT_KILLED"], ["{n}", {"n": kills}]] if kills > 0 else []
 	_alerts.push("intel", "gunship", title, ["ALERT_GUNSHIP_DONE_BODY"], side,
 			[["ALERT_SHOW"], func() -> void: _show_strip(cell)], 10.0)
+
+
+## Strike jet: the last bomb of the run has gone off. Kills, where, and Show.
+func _on_jet_strike(kind: String, kills: int, x: float, y: float) -> void:
+	var p: Vector3 = build.ground_point(x, y) if build else Catalog.point_to_world(x, y)
+	var heavy := kind == "heavy_bomb_run"
+	var title: Array
+	if kills > 0:
+		title = ["ALERT_JET_HEAVY_TITLE" if heavy else "ALERT_JET_FAE_TITLE", {"n": kills}]
+	else:
+		title = ["ALERT_JET_HEAVY_TITLE_NONE" if heavy else "ALERT_JET_FAE_TITLE_NONE"]
+	_alerts.push("intel", "heavy_bomb" if heavy else "fuel_air", title,
+			["ALERT_JET_BODY", _where_args(p)], [["ALERT_KILLED"], ["{n}", {"n": kills}]],
+			[["ALERT_SHOW"], func() -> void: _focus_point(p)], 12.0)
 	if _command.visible:
 		_command.refresh(world.call("get_state"))
 
@@ -3784,7 +3804,7 @@ func _point_tip(tool: String, info: Dictionary) -> void:
 				"b": Settings.fmt_int(int(am.get("g40", Catalog.GUNSHIP_GUNS.g40.max))),
 				"c": Settings.fmt_int(int(am.get("h105", Catalog.GUNSHIP_GUNS.h105.max)))})
 	elif Catalog.AIR_TOOLS.has(tool):  # air support: flight time from the map edge and the CP price
-		_tip_labels.count.text = tr("TIP_AIR").format({"s": Settings.fmt_int(maxi(1, roundi(float(info.get("eta", 0.0))))),
+		_tip_labels.count.text = tr("TIP_JET" if Catalog.JET_STRIKES.has(Catalog.AIR_TOOLS[tool]) else "TIP_AIR").format({"s": Settings.fmt_int(maxi(1, roundi(float(info.get("eta", 0.0))))),
 				"cost": Settings.fmt_int(int(info.get("cost", 0)))})
 	else:
 		_tip_labels.count.text = tr("TIP_FLIGHT").format({"m": Settings.fmt_int(roundi(float(info.get("distance", 0.0)))),

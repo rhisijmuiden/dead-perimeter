@@ -91,6 +91,14 @@ var _cancel_from := Vector2i(-1, -1)
 var _mesh := ImmediateMesh.new()
 var _mi := MeshInstance3D.new()
 var _mat := StandardMaterial3D.new()
+## Unit circles by segment count (_unit_circle).
+var _circles := {}
+## Air support aiming: the last air_preview answer, for which kind and cell, and when (msec).
+const AIR_RECHECK_MS := 200
+var _air_pv := {}
+var _air_pv_kind := ""
+var _air_pv_cell := Vector2i(-1, -1)
+var _air_pv_ms := 0
 
 
 func _ready() -> void:
@@ -436,7 +444,7 @@ func _on_primary_pressed() -> void:
 			_send_drone()
 		"aerostat_move":
 			_move_aerostat()
-		"air_lure", "air_bomb":
+		"air_lure", "air_bomb", "air_heavy", "air_fae":
 			_call_air()
 		"arty_mortar", "arty_howitzer":
 			_call_arty()
@@ -960,7 +968,7 @@ func _draw_preview() -> void:
 			var ap := aerostat_preview(_hover)
 			_draw_aerostat_target(ap)
 			info.merge(ap)
-		"air_lure", "air_bomb":
+		"air_lure", "air_bomb", "air_heavy", "air_fae":
 			var arp := air_preview(tool, _hover)
 			_draw_air_target(arp)
 			info.merge(arp)
@@ -1180,16 +1188,29 @@ func _walkway_ticks(cells: Array) -> void:
 
 
 func _disc(centre: Vector3, radius: float, col: Color) -> void:
+	var u := _unit_circle(48)
 	_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
 	_mesh.surface_set_color(col)
 	var c := centre + Vector3(0, 0.13, 0)
 	for i in 48:
-		var a0 := TAU * i / 48.0
-		var a1 := TAU * (i + 1) / 48.0
 		_mesh.surface_add_vertex(c)
-		_mesh.surface_add_vertex(c + Vector3(cos(a0) * radius, 0, sin(a0) * radius))
-		_mesh.surface_add_vertex(c + Vector3(cos(a1) * radius, 0, sin(a1) * radius))
+		_mesh.surface_add_vertex(c + u[i] * radius)
+		_mesh.surface_add_vertex(c + u[i + 1] * radius)
 	_mesh.surface_end()
+
+
+## Unit directions round a circle (segments + 1 of them, the last = the first), per segment count,
+## worked out once: rings and discs are redrawn every frame while a tool is active.
+func _unit_circle(segments: int) -> PackedVector3Array:
+	if _circles.has(segments):
+		return _circles[segments]
+	var u := PackedVector3Array()
+	u.resize(segments + 1)
+	for i in segments + 1:
+		var a := TAU * i / float(segments)
+		u[i] = Vector3(cos(a), 0, sin(a))
+	_circles[segments] = u
+	return u
 
 
 static func _hq_cells(at: Vector2i) -> Array:
@@ -2126,13 +2147,15 @@ func _move_aerostat() -> void:
 
 # Air support ------------------------------------------------------------------------------
 
-## Starts (or stops) the click tool for an air support kind ("lure_drop" / "bomb_run").
+## Starts (or stops) the click tool for an air support kind ("lure_drop" / "bomb_run" /
+## "heavy_bomb_run" / "fuel_air_bomb").
 func start_air_tool(kind: String) -> void:
 	var t: String = Catalog.AIR_SUPPORT[kind][0]
 	set_tool("" if tool == t else t)
 
 
-## Nearest map-edge point to (x, z): where the scout helicopter comes in (mirrors Game::air_entry).
+## Nearest map-edge point to (x, z): where the scout helicopter or the strike jet comes in
+## (mirrors Game::air_entry).
 func air_entry(p: Vector3) -> Vector3:
 	var size: Vector2i = world.call("get_map_size") if world and world.has_method("get_map_size") else Vector2i(384, 384)
 	var mw := float(size.x) * 2.0
@@ -2149,9 +2172,16 @@ func air_entry(p: Vector3) -> Vector3:
 
 
 ## The order a click at `cell` would give, from DPWorld.can_air_support(): ok / reason / cost / eta,
-## plus what the preview draws (entry point, drop point, command post centre).
-func air_preview(t: String, cell: Vector2i) -> Dictionary:
+## plus what the preview draws (entry point, drop point, command post centre). The aiming preview
+## asks this every frame: the answer is kept while the aimed cell and kind stay the same, and asked
+## again at most every AIR_RECHECK_MS for what moves under a still cursor (people walking into the
+## blast, CP, the cooldown). A click passes `fresh` and always asks the core.
+func air_preview(t: String, cell: Vector2i, fresh := false) -> Dictionary:
 	var kind: String = Catalog.AIR_TOOLS.get(t, "lure_drop")
+	var now := Time.get_ticks_msec()
+	if not fresh and not _air_pv.is_empty() and kind == _air_pv_kind and cell == _air_pv_cell \
+			and now - _air_pv_ms < AIR_RECHECK_MS:
+		return _air_pv
 	var p := _hover_point()
 	var r: Dictionary = {}
 	if cell.x < 0:
@@ -2168,9 +2198,16 @@ func air_preview(t: String, cell: Vector2i) -> Dictionary:
 			cp = Vector3(bc.x, cp.y, bc.y)
 	var from := air_entry(p)
 	var dist := Vector2(p.x - from.x, p.z - from.z).length()
-	return {"valid": bool(r.get("ok", false)), "reason": str(r.get("reason", "")), "requires": str(r.get("requires", "")),
-		"cost": int(r.get("cost", Catalog.AIR_SUPPORT[kind][3])), "count": 1, "kind": kind, "distance": dist,
-		"eta": float(r.get("eta", dist / Catalog.SCOUT_SPEED_MS)), "from": from, "point": p, "base": cp}
+	var speed: float = Catalog.JET_SPEED_MS if Catalog.JET_STRIKES.has(kind) else Catalog.SCOUT_SPEED_MS
+	_air_pv = {"valid": bool(r.get("ok", false)), "reason": Catalog.air_reason(kind, str(r.get("reason", ""))),
+		"requires": str(r.get("requires", "")),
+		"cost": int(r.get("cost", 0)) if int(r.get("cost", 0)) > 0 else int(Catalog.AIR_SUPPORT[kind][3]),
+		"count": 1, "kind": kind, "distance": dist,
+		"eta": float(r.get("eta", dist / speed)), "from": from, "point": p, "base": cp}
+	_air_pv_kind = kind
+	_air_pv_cell = cell
+	_air_pv_ms = now
+	return _air_pv
 
 
 ## Dashed flight line from the map edge; decoy: the 160 m pull ring; bomb: both kill rings and the
@@ -2190,6 +2227,9 @@ func _draw_air_target(ap: Dictionary) -> void:
 		_band_ring(p, Catalog.DECOY_PULL_M, _tint(valid, 0.95), 0.8, 128)
 		_ring(p, 1.5, _tint(valid, 1.0), 16)
 		return
+	if Catalog.JET_STRIKES.has(ap.kind):
+		_draw_jet_target(ap)
+		return
 	var too_close := str(ap.reason) == "ERR_TOO_CLOSE_TO_BASE"
 	_band_ring(ap.base, Catalog.BOMB_MIN_BASE_M, Color(T.DANGER, 0.95 if too_close else 0.45), 0.5, 96)
 	if too_close:
@@ -2202,17 +2242,140 @@ func _draw_air_target(ap: Dictionary) -> void:
 	_band_ring(p, Catalog.BOMB_HURT_M + Catalog.BOMB_SPACING_M * 0.5, _tint(valid, 0.4), 0.25)
 
 
+## Jet strike: the stick of heavy bombs (or the one fuel-air bomb) along the flight line, each kill
+## zone filled with its own ring, the damage reach as one outline round the whole stick, the impact
+## marks, and the no-go ring round the base (red while the point is inside it). Drawn every frame
+## while aiming: the capsule outline directions are worked out once and shared by all three capsules,
+## and nothing here builds a temporary Array.
+func _draw_jet_target(ap: Dictionary) -> void:
+	var valid: bool = ap.valid
+	var p: Vector3 = ap.point
+	var js: Dictionary = Catalog.JET_STRIKES[ap.kind]
+	var min_base: float = js.min_base
+	var reason := str(ap.reason)
+	var too_close := reason == "ERR_HBOMB_TOO_CLOSE" or reason == "ERR_FAE_TOO_CLOSE" or reason == "ERR_TOO_CLOSE_TO_BASE"
+	_band_ring(ap.base, min_base, Color(T.DANGER, 0.95 if too_close else 0.45), 0.6, 128)
+	if too_close:
+		_disc(ap.base, min_base, Color(T.DANGER, 0.08))
+	var from: Vector3 = ap.from
+	var dir := Vector3(p.x - from.x, 0.0, p.z - from.z)
+	dir = dir.normalized() if dir.length() > 0.01 else Vector3(0, 0, 1)
+	var n: int = js.n
+	var spacing: float = js.spacing
+	var half: float = spacing * (n - 1) * 0.5
+	var a: Vector3 = p - dir * half
+	var b: Vector3 = p + dir * half
+	var dirs := _capsule_dirs(a, b)
+	var hurt: float = js.hurt
+	var kill: float = js.kill
+	# Damage reach first (faint), then the kill zones on top.
+	_capsule_fill(a, b, dirs, hurt, _tint(valid, 0.05))
+	_band_capsule(a, b, dirs, hurt, _tint(valid, 0.45), 0.3)
+	var fill := _tint(valid, 0.08 if n > 1 else 0.14)
+	var mark := _tint(valid, 1.0)
+	for i in n:
+		var c: Vector3 = a + dir * spacing * i
+		_disc(c, kill, fill)
+		_cross(c, 1.6, dir, mark)
+	_band_capsule(a, b, dirs, kill, _tint(valid, 0.95), 0.45)
+
+
+## Flat X on the ground, turned to the flight line (a bomb's impact point).
+func _cross(c: Vector3, r: float, dir: Vector3, col: Color) -> void:
+	var side := Vector3(-dir.z, 0.0, dir.x)
+	var m := c + Vector3(0, 0.2, 0)
+	var d0 := (dir + side) * r * 0.7
+	var d1 := (dir - side) * r * 0.7
+	_mesh.surface_begin(Mesh.PRIMITIVE_LINES)
+	_mesh.surface_set_color(col)
+	_mesh.surface_add_vertex(m + d0)
+	_mesh.surface_add_vertex(m - d0)
+	_mesh.surface_add_vertex(m + d1)
+	_mesh.surface_add_vertex(m - d1)
+	_mesh.surface_end()
+
+
+## Unit directions of a capsule outline round the segment a-b (every point within a radius of it):
+## the first seg + 1 go round b (-90 .. +90 deg off the a-b direction), the rest round a (+90 ..
+## +270 deg). Point i of a capsule of radius r: (b if i <= seg else a) + dirs[i] * r. a == b gives
+## a circle.
+func _capsule_dirs(a: Vector3, b: Vector3, seg := 36) -> PackedVector3Array:
+	var d := Vector3(b.x - a.x, 0.0, b.z - a.z)
+	var ang := atan2(d.z, d.x) if d.length() > 0.01 else 0.0
+	var dirs := PackedVector3Array()
+	dirs.resize(2 * (seg + 1))
+	for i in seg + 1:
+		var t := ang - PI * 0.5 + PI * i / float(seg)
+		dirs[i] = Vector3(cos(t), 0.0, sin(t))
+		var u := t + PI
+		dirs[seg + 1 + i] = Vector3(cos(u), 0.0, sin(u))
+	return dirs
+
+
+func _band_capsule(a: Vector3, b: Vector3, dirs: PackedVector3Array, radius: float, col: Color, width := 0.35) -> void:
+	var ri := radius - width * 0.5
+	var ro := radius + width * 0.5
+	var y := a.y + 0.16
+	var ea := Vector3(a.x, y, a.z)
+	var eb := Vector3(b.x, y, b.z)
+	var m := dirs.size()
+	var half := m >> 1  # the first half goes round b
+	_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+	_mesh.surface_set_color(col)
+	var e0 := eb
+	var d0 := dirs[0]
+	for i in m:
+		var j: int = i + 1 if i + 1 < m else 0
+		var e1: Vector3 = eb if j < half else ea
+		var d1 := dirs[j]
+		var i0 := e0 + d0 * ri
+		var o1 := e1 + d1 * ro
+		_mesh.surface_add_vertex(i0)
+		_mesh.surface_add_vertex(e0 + d0 * ro)
+		_mesh.surface_add_vertex(o1)
+		_mesh.surface_add_vertex(i0)
+		_mesh.surface_add_vertex(o1)
+		_mesh.surface_add_vertex(e1 + d1 * ri)
+		e0 = e1
+		d0 = d1
+	_mesh.surface_end()
+
+
+func _capsule_fill(a: Vector3, b: Vector3, dirs: PackedVector3Array, radius: float, col: Color) -> void:
+	var y := a.y + 0.13
+	var c := Vector3((a.x + b.x) * 0.5, y, (a.z + b.z) * 0.5)
+	var ea := Vector3(a.x, y, a.z)
+	var eb := Vector3(b.x, y, b.z)
+	var m := dirs.size()
+	var half := m >> 1  # the first half goes round b
+	_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+	_mesh.surface_set_color(col)
+	var p0 := eb + dirs[0] * radius
+	for i in m:
+		var j: int = i + 1 if i + 1 < m else 0
+		var p1: Vector3 = (eb if j < half else ea) + dirs[j] * radius
+		_mesh.surface_add_vertex(c)
+		_mesh.surface_add_vertex(p0)
+		_mesh.surface_add_vertex(p1)
+		p0 = p1
+	_mesh.surface_end()
+
+
 func _call_air() -> void:
-	var ap := air_preview(tool, _hover)
+	var ap := air_preview(tool, _hover, true)
 	if not bool(ap.valid):
 		action_result.emit({"ok": false, "key": str(ap.reason), "requires": str(ap.requires)})
 		return
 	var p: Vector3 = ap.point
-	if world.call("air_support", ap.kind, p.x, p.z):
-		action_result.emit({"ok": true, "key": "TOAST_AIR_ORDERED", "eta": float(ap.eta), "cost": int(ap.cost)})
+	var jet := Catalog.JET_STRIKES.has(ap.kind)
+	# The core answers with the can_air_support dict (a bool in older builds / the stub).
+	var res: Variant = world.call("air_support", ap.kind, p.x, p.z)
+	if bool((res as Dictionary).get("ok", false)) if res is Dictionary else bool(res):
+		action_result.emit({"ok": true, "key": "TOAST_JET_ORDERED" if jet else "TOAST_AIR_ORDERED",
+				"eta": float(ap.eta), "cost": int(ap.cost)})
 		set_tool("")
 	else:
-		action_result.emit({"ok": false, "key": "ERR_AIR_REFUSED"})
+		action_result.emit({"ok": false, "key": Catalog.air_reason(ap.kind, "ERR_AIR_REFUSED")})
 
 
 # Artillery: fire missions ----------------------------------------------------------------
@@ -2539,21 +2702,21 @@ func _draw_drone(d: Dictionary, home: Vector3) -> void:
 
 ## Ring as a flat band (a 1 px line strip disappears on sunlit grass at the default zoom).
 func _band_ring(centre: Vector3, radius: float, col: Color, width := 0.35, segments := 72) -> void:
+	var u := _unit_circle(segments)
+	var ri := radius - width * 0.5
+	var ro := radius + width * 0.5
+	var c := Vector3(centre.x, centre.y + 0.16, centre.z)
 	_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
 	_mesh.surface_set_color(col)
-	var y := centre.y + 0.16
 	for i in segments:
-		var a0 := TAU * i / float(segments)
-		var a1 := TAU * (i + 1) / float(segments)
-		var d0 := Vector3(cos(a0), 0, sin(a0))
-		var d1 := Vector3(cos(a1), 0, sin(a1))
-		var c := Vector3(centre.x, y, centre.z)
-		var i0 := c + d0 * (radius - width * 0.5)
-		var o0 := c + d0 * (radius + width * 0.5)
-		var i1 := c + d1 * (radius - width * 0.5)
-		var o1 := c + d1 * (radius + width * 0.5)
-		for v in [i0, o0, o1, i0, o1, i1]:
-			_mesh.surface_add_vertex(v)
+		var i0 := c + u[i] * ri
+		var o1 := c + u[i + 1] * ro
+		_mesh.surface_add_vertex(i0)
+		_mesh.surface_add_vertex(c + u[i] * ro)
+		_mesh.surface_add_vertex(o1)
+		_mesh.surface_add_vertex(i0)
+		_mesh.surface_add_vertex(o1)
+		_mesh.surface_add_vertex(c + u[i + 1] * ri)
 	_mesh.surface_end()
 
 

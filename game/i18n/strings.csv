@@ -1135,6 +1135,39 @@ ALERT_BOMB_TITLE,Bomb run: {n} killed,Bombardement: {n} gedood
 ALERT_BOMB_TITLE_NONE,Bomb run: nothing hit,Bombardement: niets geraakt
 ALERT_BOMB_BODY,{m} m {from} of the base. The blast holds the rest out there for a minute.,{m} m {from} van de basis. De klap houdt de rest daar een minuut vast.
 CONTACT_SRC_DECOY,Decoy,Lokaas
+RESEARCH_JET_STRIKES,Jet strikes,Luchtaanvallen met jets
+RESEARCH_JET_STRIKES_DESC,High Command lends us a strike jet: a heavy bomb run lays four big bombs in a line across the target (120 CP). Separate from the scout helicopter; long rearm after each sortie.,Het opperbevel leent ons een gevechtsjet: een zwaar bombardement legt vier grote bommen in een lijn over het doel (120 CP). Los van de verkenningsheli; na elke vlucht lang herbewapenen.
+RESEARCH_FUEL_AIR_BOMB,Fuel-air bomb,Vacuümbom
+RESEARCH_FUEL_AIR_BOMB_DESC,The strike jet carries one fuel-air bomb: a single fireball that flattens everything within 28 m and trees with it (200 CP). Needs 160 m clear of the base.,"De gevechtsjet draagt één vacuümbom: één vuurbal die alles binnen 28 m platlegt, bomen incluis (200 CP). Moet 160 m van de basis af."
+CMD_AIR_SCOUT,Scout helicopter,Verkenningsheli
+CMD_AIR_JET,Strike jet,Gevechtsjet
+CMD_AIR_HEAVY,Heavy bombs ({cost} CP),Zware bommen ({cost} CP)
+CMD_AIR_FAE,Fuel-air bomb ({cost} CP),Vacuümbom ({cost} CP)
+CMD_AIR_HEAVY_TIP,"Pick a spot at least {base} m from the base. The jet lays {n} heavy bombs in a line along its flight path: everything within {k} m of a bomb dies, damage out to {h} m. Fells trees. Your own structures are not spared.","Kies een plek minstens {base} m van de basis. De jet legt {n} zware bommen in een lijn langs zijn vliegroute: alles binnen {k} m van een bom sterft, schade tot {h} m. Velt bomen. Je eigen bouwwerken worden niet gespaard."
+CMD_AIR_FAE_TIP,"Pick a spot at least {base} m from the base. One fuel-air bomb: everything within {k} m dies, damage out to {h} m, trees flattened. The blast is loud and draws the dead to it. Your own structures are not spared.","Kies een plek minstens {base} m van de basis. Eén vacuümbom: alles binnen {k} m sterft, schade tot {h} m, bomen plat. De klap is luid en trekt de doden aan. Je eigen bouwwerken worden niet gespaard."
+CMD_JET_INBOUND,Jet inbound: {s} s,Jet onderweg: {s} s
+CMD_JET_RELEASE,Bombs away,Bommen los
+CMD_JET_OUTBOUND,Jet clearing the area,Jet vliegt weg
+CMD_JET_COOLDOWN,Rearming: {t},Herbewapenen: {t}
+CMD_JET_WHY_FAE,Fuel-air bomb: research {name} first.,Vacuümbom: onderzoek eerst {name}.
+TOOL_AIR_HEAVY,Heavy bomb run,Zwaar bombardement
+TOOL_AIR_FAE,Fuel-air bomb,Vacuümbom
+HINT_AIR_HEAVY,"Click the map, at least 120 m from the base: the jet lays four heavy bombs along its flight line. Everything within 16 m of a bomb dies. Right-click or Esc cancels.","Klik op de kaart, minstens 120 m van de basis: de jet legt vier zware bommen langs zijn vliegroute. Alles binnen 16 m van een bom sterft. Rechtsklik of Esc annuleert."
+HINT_AIR_FAE,"Click the map, at least 160 m from the base: one fuel-air bomb, everything within 28 m dies. Right-click or Esc cancels.","Klik op de kaart, minstens 160 m van de basis: één vacuümbom, alles binnen 28 m sterft. Rechtsklik of Esc annuleert."
+TIP_JET,Bombs away in {s} s · {cost} CP,Bommen los over {s} s · {cost} CP
+TOAST_JET_ORDERED,Strike jet inbound: {s} s,Gevechtsjet onderweg: {s} s
+ERR_JET_BUSY,The strike jet is not ready yet,De gevechtsjet is nog niet gereed
+ERR_JET_REFUSED,The strike jet cannot hit that spot,De gevechtsjet kan die plek niet raken
+ERR_HBOMB_TOO_CLOSE,Too close to the base: a heavy bomb run needs 120 m,Te dicht bij de basis: een zwaar bombardement minstens 120 m ervandaan
+ERR_FAE_TOO_CLOSE,Too close to the base: a fuel-air bomb needs 160 m,Te dicht bij de basis: een vacuümbom minstens 160 m ervandaan
+ALERT_JET_INBOUND_TITLE,Strike jet inbound,Gevechtsjet onderweg
+ALERT_JET_INBOUND_BODY_HEAVY,Four heavy bombs in {s} s.,Vier zware bommen over {s} s.
+ALERT_JET_INBOUND_BODY_FAE,Fuel-air bomb in {s} s.,Vacuümbom over {s} s.
+ALERT_JET_HEAVY_TITLE,Heavy bomb run: {n} dead,Zwaar bombardement: {n} dood
+ALERT_JET_HEAVY_TITLE_NONE,Heavy bomb run: nothing hit,Zwaar bombardement: niets geraakt
+ALERT_JET_FAE_TITLE,Fuel-air bomb: {n} dead,Vacuümbom: {n} dood
+ALERT_JET_FAE_TITLE_NONE,Fuel-air bomb: nothing hit,Vacuümbom: niets geraakt
+ALERT_JET_BODY,{m} m {from} of the base. The noise pulls the dead in; the survivors stay out there for a while.,{m} m {from} van de basis. Het lawaai trekt de doden aan; wie het overleeft blijft daar een tijdje hangen.
 TOOL_CLEAR_FOREST,Clear forest,Bos kappen
 TOOL_CLEAR_FOREST_CANCEL,Cancel,Annuleren
 HINT_CLEAR_FOREST,"Drag over forest (max 12×12) to mark it for felling. 2 materials a forest cell, 1 back as wood. Builders fell it by day; right-drag cancels.","Sleep over bos (max. 12×12) om het te markeren voor kap. 2 materialen per bosvak, 1 terug als hout. Bouwers kappen het overdag; rechts slepen annuleert."

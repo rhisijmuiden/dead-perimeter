@@ -91,6 +91,9 @@ const KINDS := {
 	"arty_howitzer": ["TOOL_ARTY_HOWITZER", "howitzer", 0],
 	# Air wing: pick the area the attack helicopter of a pad circles (started from the pad or the command panel).
 	"heli_attack": ["TOOL_HELI_ATTACK", "attack_heli", 0],
+	# Jet strikes: pick the target for the strike jet (started from the command panel).
+	"air_heavy": ["TOOL_AIR_HEAVY", "heavy_bomb", 0],
+	"air_fae": ["TOOL_AIR_FAE", "fuel_air", 0],
 	# Step 3f: roads (drag a line; cost per cell) and the vehicle buildings.
 	"path": ["TOOL_PATH", "path", 1],
 	"road": ["TOOL_ROAD", "road", 3],
@@ -168,9 +171,10 @@ const CLEAR_TOOLS := ["clear_forest", "clear_forest_cancel"]
 const TRENCH_TOOLS := ["trench", "trench_cancel"]
 ## Step 3e click tools that pick a point on the map (not build tools; keep the selection).
 const POINT_TOOLS := ["drone_target", "aerostat_move", "air_lure", "air_bomb", "arty_mortar", "arty_howitzer",
-	"heli_attack", "gunship_orbit"]
+	"heli_attack", "gunship_orbit", "air_heavy", "air_fae"]
 ## Air support click tools -> the DPWorld.air_support() kind they order.
-const AIR_TOOLS := {"air_lure": "lure_drop", "air_bomb": "bomb_run"}
+const AIR_TOOLS := {"air_lure": "lure_drop", "air_bomb": "bomb_run", "air_heavy": "heavy_bomb_run",
+	"air_fae": "fuel_air_bomb"}
 ## Step 3f road tools: drag a snapped line like walls (no tiers, no rotation).
 const ROAD_TOOLS := ["path", "road", "road_remove"]
 ## Step 3f vehicle order tools: click points on the map for the selected vehicle.
@@ -224,6 +228,7 @@ const RESEARCH_ICONS := {
 	"sniper_training": "sniper", "auto_turret": "auto_turret", "ciws": "ciws",
 	"motion_sensors": "motion_sensor", "minefields": "mines", "drones": "drone", "radar": "radar",
 	"radar_range": "radar", "aerostat": "aerostat", "heli_payload": "helicopter",
+	"jet_strikes": "jet", "fuel_air_bomb": "fuel_air",
 	"large_windmills": "windmill", "wind_turbines": "windmill", "power_pylons": "pole", "hv_lines": "pole", "heavy_radar": "radar", "phased_array": "radar", "large_tents": "tent", "prefab_huts": "tent",
 	"motor_pool": "garage", "paved_roads": "road", "heavy_armour": "mbt",
 	"mortar_pit": "mortar", "howitzer": "howitzer", "attack_helicopters": "attack_heli",
@@ -342,7 +347,12 @@ const CONTACT_SOURCES := {
 const AIR_SUPPORT := {
 	"lure_drop": ["air_lure", "CMD_AIR_LURE", "noise", 30],
 	"bomb_run": ["air_bomb", "CMD_AIR_BOMB", "mines", 50],
+	"heavy_bomb_run": ["air_heavy", "CMD_AIR_HEAVY", "heavy_bomb", 120],
+	"fuel_air_bomb": ["air_fae", "CMD_AIR_FAE", "fuel_air", 200],
 }
+## Flown by the scout helicopter / by the strike jet (separate flights and cooldowns).
+const SCOUT_KINDS := ["lure_drop", "bomb_run"]
+const JET_KINDS := ["heavy_bomb_run", "fuel_air_bomb"]
 const AIR_RESEARCH := "heli_payload"
 const DECOY_PULL_M := 160.0
 const DECOY_S := 180.0
@@ -462,6 +472,26 @@ static func gunship_reason(reason: String) -> String:
 	return reason
 
 
+## Jet strikes (research jet_strikes -> fuel_air_bomb; contract values for the aiming rings).
+## kind -> research node, bombs in the stick, spacing (m), kill radius, damage radius, no-go round the base.
+const JET_STRIKES := {
+	"heavy_bomb_run": {"research": "jet_strikes", "n": 4, "spacing": 14.0, "kill": 16.0, "hurt": 30.0, "min_base": 120.0},
+	"fuel_air_bomb": {"research": "fuel_air_bomb", "n": 1, "spacing": 0.0, "kill": 28.0, "hurt": 50.0, "min_base": 160.0},
+}
+const JET_SPEED_MS := 220.0
+const JET_COOLDOWN_S := 180.0
+## Shared air support reasons worded for the jet (the core uses one code for both flights).
+const JET_REASONS := {
+	"heavy_bomb_run": {"ERR_FLIGHT_BUSY": "ERR_JET_BUSY", "ERR_TOO_CLOSE_TO_BASE": "ERR_HBOMB_TOO_CLOSE",
+		"ERR_AIR_REFUSED": "ERR_JET_REFUSED"},
+	"fuel_air_bomb": {"ERR_FLIGHT_BUSY": "ERR_JET_BUSY", "ERR_TOO_CLOSE_TO_BASE": "ERR_FAE_TOO_CLOSE",
+		"ERR_AIR_REFUSED": "ERR_JET_REFUSED"},
+}
+
+
+## The reason key the UI shows for an air support answer (jet kinds reword the shared codes).
+static func air_reason(kind: String, reason: String) -> String:
+	return JET_REASONS.get(kind, {}).get(reason, reason)
 ## Drone states (get_drones().state) -> label key.
 const DRONE_STATES := {"docked": "DRONE_DOCKED", "charging": "DRONE_CHARGING", "outbound": "DRONE_OUTBOUND",
 	"on_station": "DRONE_ON_STATION", "returning": "DRONE_RETURNING"}
