@@ -63,6 +63,7 @@ func _run() -> void:
 	_defence(w)
 	_detection(w)
 	_air_support(w)
+	_artillery(w)
 	_clearing(w)
 	_trenches(w)
 	_vehicles(w)
@@ -368,8 +369,11 @@ func _research(w: Node3D) -> void:
 	_check(st["rp"] == 20.0 and st["cp"] == 20.0 and st["best_wall_tier"] == 1, "3b start state %s" % st)
 	_check(st["job_priority"] == PackedStringArray(["defence", "water", "food", "research", "repair"]), "default priority %s" % st["job_priority"])
 	var tree: Array = w.get_research_tree()
-	# 38 nodes: step 3f + heli_payload + large_windmills, wind_turbines, power_pylons, hv_lines, heavy_radar, phased_array, large_tents, prefab_huts (building levels).
-	_check(tree.size() == 38 and tree[0]["id"] == "wall_t2" and tree[1]["requires"] == PackedStringArray(["wall_t2"]), "research tree %s" % [tree.slice(0, 2)])
+	# 40 nodes: step 3f + heli_payload + 8 building-level nodes (large_windmills .. prefab_huts), + mortar_pit
+	# and howitzer (artillery, appended to the defence branch).
+	_check(tree.size() == 40 and tree[0]["id"] == "wall_t2" and tree[1]["requires"] == PackedStringArray(["wall_t2"]), "research tree %s" % [tree.slice(0, 2)])
+	_check(tree[38]["id"] == "mortar_pit" and tree[38]["branch"] == "defence" and tree[38]["requires"] == PackedStringArray(["mg_drill"])
+			and tree[39]["id"] == "howitzer" and tree[39]["requires"] == PackedStringArray(["mortar_pit"]), "artillery nodes %s" % [tree.slice(38)])
 	_check(w.get_wall_tiers().size() == 7, "wall tiers")
 	var t2: Dictionary = w.preview_wall_line(cp + Vector2i(-6, 8), cp + Vector2i(6, 8), 2)
 	_check(not t2["valid"] and t2["reason"] == "ERR_NOT_RESEARCHED", "tier 2 locked %s" % t2)
@@ -749,6 +753,82 @@ func _air_support(w: Node3D) -> void:
 	st = w.get_state()
 	_check(st["scout_flight"]["phase"] == "idle" and float(st["air_support_cooldown"]) > 0.0, "scout back, cooldown %s" % st["air_support_cooldown"])
 	print("air support: decoy %s, cooldown %.0f s, signals %s" % [st["decoys"], st["air_support_cooldown"], ae])
+
+
+# ---------------------------------------------------------------- part 5c: artillery (fire missions)
+
+const STATE_KEYS_ARTY := ["guns", "crewed", "firing", "rounds_left", "min_m", "max_m"]
+
+
+func _artillery(w: Node3D) -> void:
+	var ae := {"fired": 0, "impact": 0, "kills": 0}
+	w.connect("artillery_fired", func(_kind, _x, _y): ae["fired"] += 1)
+	w.connect("artillery_impact", func(_kind, kills, _x, _y):
+		ae["impact"] += 1
+		ae["kills"] += kills)
+	w.connect("fire_mission_done", func(kind, kills, x = 0.0, y = 0.0): ae["done"] = [kind, kills, x, y])
+	w.new_game(6161)
+	var st: Dictionary = w.get_state()
+	_check(st.has("artillery") and st["artillery"].has("shells") and st["artillery"].has("pieces"), "get_state() has artillery")
+	for kind in ["mortar", "howitzer"]:
+		for k in STATE_KEYS_ARTY:
+			_check(st["artillery"].get(kind, {}).has(k), "artillery.%s has %s" % [kind, k])
+	var cp: Vector2i = w.get_command_post_cell()
+	var chk: Dictionary = w.can_fire_mission("mortar", -1.0, -1.0, 1)
+	_check(chk["reason"] == "ERR_NOT_RESEARCHED" and chk.get("requires", "") == "mortar_pit", "mortar locked %s" % chk)
+	_check(w.can_fire_mission("rockets", -1.0, -1.0, 1)["reason"] == "ERR_UNKNOWN_ORDER", "unknown artillery kind")
+	_check(w.can_place("mortar_pit", cp + Vector2i(6, 0), 0)["reason"] == "ERR_NOT_RESEARCHED", "mortar pit locked")
+	w.debug_add_materials(5000)
+	w.debug_set_supply_line(false)  # count the rounds without the steady ammo flow
+	w.debug_complete_research("mortar_pit")
+	chk = w.can_fire_mission("mortar", -1.0, -1.0, 1)
+	_check(chk["reason"] == "ERR_OFF_MAP", "probe after research %s" % chk)
+	var cpw: Vector3 = w.cell_to_world(cp)
+	_check(w.can_fire_mission("mortar", cpw.x + 100.0, cpw.z, 1)["reason"] == "ERR_NO_GUNS", "no guns yet")
+	var at := _find_free(w, "mortar_pit", 0, cp, 4)
+	_check(at.x >= 0 and w.place("mortar_pit", at, 0), "mortar pit placed at %s" % at)
+	w.debug_advance(1.0)
+	var info: Dictionary = w.get_cell_info(at)
+	_check(info["structure"] == "mortar_pit" and info.get("jobs", 0) == 2, "mortar pit jobs %s" % info)
+	_check(info.get("jobs_filled", 0) > 0, "mortar pit crewed (%s of 2)" % info.get("jobs_filled", 0))
+	for k in ["aim_yaw", "rounds_left", "min_m", "max_m", "reload_s"]:
+		_check(info.has(k), "mortar cell info has %s" % k)
+	st = w.get_state()
+	_check(st["artillery"]["mortar"]["guns"] == 1 and st["artillery"]["mortar"]["crewed"] == 1, "artillery state %s" % st["artillery"]["mortar"])
+	# Gun centre (2x2 footprint) and a target 150 m east of it, still on the map.
+	var gun: Vector3 = (w.cell_to_world(info.get("origin", at)) + w.cell_to_world(info.get("origin", at) + Vector2i(1, 1))) * 0.5
+	var tx := gun.x + 150.0
+	var ty := gun.z
+	_check(w.can_fire_mission("mortar", gun.x + 10.0, ty, 1)["reason"] == "ERR_TOO_CLOSE", "inside the minimum range")
+	_check(w.can_fire_mission("mortar", gun.x + 340.0, ty, 1)["reason"] == "ERR_OUT_OF_RANGE", "beyond the maximum range")
+	# Fog of war: nobody sees 150 m out on day 1 (no radar, drone or aerostat).
+	chk = w.can_fire_mission("mortar", tx, ty, 3)
+	_check(chk["reason"] == "ERR_NOT_SPOTTED" and chk["guns"] == 1, "unspotted target refused %s" % chk)
+	_check(not w.fire_mission("mortar", tx, ty, 3)["ok"], "fire_mission refused while unspotted")
+	w.set_fog_of_war(false)  # contract: with fog of war off everything is seen
+	chk = w.can_fire_mission("mortar", tx, ty, 3)
+	_check(chk["ok"] and chk["guns"] == 1 and chk["ammo"] == 6 and chk["eta"] > 0.0 and chk["min_m"] == 30.0 and chk["max_m"] == 300.0,
+			"fire mission possible %s" % chk)
+	var ammo0: int = w.get_state()["ammo"]
+	var r: Dictionary = w.fire_mission("mortar", tx, ty, 3)
+	_check(r["ok"], "fire_mission mortar %s" % r)
+	for i in 60:
+		w.debug_advance(0.5)
+		if ae.has("done"):
+			break
+	st = w.get_state()
+	_check(ae["fired"] == 3 and ae["impact"] == 3, "3 rounds fired and landed %s" % ae)
+	_check(ae.get("done", [""])[0] == "mortar", "fire_mission_done %s" % ae)
+	_check(ammo0 - int(st["ammo"]) >= 6, "ammo paid per round (%d -> %d)" % [ammo0, st["ammo"]])
+	_check(st["artillery"]["mortar"]["firing"] == 0 and st["artillery"]["shells"].is_empty(), "mission over %s" % st["artillery"])
+	# Cease fire stops a running mission.
+	_check(w.fire_mission("mortar", tx, ty, 6)["ok"], "second fire mission")
+	w.debug_advance(1.0)
+	_check(w.cease_fire("mortar") == 1 and w.get_state()["artillery"]["mortar"]["firing"] == 0, "cease_fire")
+	w.debug_advance(10.0)
+	w.set_fog_of_war(true)
+	w.debug_set_supply_line(true)
+	print("artillery: %d fired, %d impacts, %d kills, done %s, ammo %d -> %d" % [ae["fired"], ae["impact"], ae["kills"], ae.get("done"), ammo0, st["ammo"]])
 
 
 # ---------------------------------------------------------------- forest clearing

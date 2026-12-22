@@ -56,6 +56,9 @@ const ResearchInfo NODES[RESEARCH_COUNT] = {
 	// Tent upgrades: more beds on the same spot.
 	{ "large_tents", "economy", 15, 2.0f, -1, "" },
 	{ "prefab_huts", "economy", 35, 3.0f, R(Research::LargeTents), "" },
+	// Artillery: short-range mortar pit, then the long-range howitzer.
+	{ "mortar_pit", "defence", 30, 3.0f, R(Research::MgDrill), "mortar_pit" },
+	{ "howitzer", "defence", 70, 5.0f, R(Research::MortarPit), "howitzer" },
 };
 const ResearchInfo NO_NODE = { "", "", 0, 0.0f, -1, "" };
 
@@ -129,6 +132,10 @@ int research_for_kind(Kind k) {
 			return static_cast<int>(Research::MotorPool);
 		case Kind::HeavyHangar:
 			return static_cast<int>(Research::HeavyArmour);
+		case Kind::MortarPit:
+			return static_cast<int>(Research::MortarPit);
+		case Kind::Howitzer:
+			return static_cast<int>(Research::Howitzer);
 		default:
 			return -1;
 	}

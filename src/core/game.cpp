@@ -72,6 +72,10 @@ KindInfo kind_info(Kind k) {
 			return { RADIO_COST, 120.0f, "radio_mast" };
 		case Kind::Stairs: // timber steps up to a walkway, walked over like a field
 			return { STAIRS_COST, 80.0f, "wall_stairs" };
+		case Kind::MortarPit: // artillery: sandbagged pit, crew 2
+			return { MORTAR_COST, MORTAR_HP, "mortar_pit", 2, 2, 2, JobCat::Defence };
+		case Kind::Howitzer: // artillery: bermed gun position, crew 3
+			return { HOWITZER_COST, HOWITZER_HP, "howitzer", 3, 3, 3, JobCat::Defence };
 		default:
 			return { 0, 0.0f, "" };
 	}
@@ -183,6 +187,8 @@ bool blocks_movement(Kind k, const Structure &s) {
 		case Kind::HeavyHangar:
 		case Kind::SupplyDepot: // balance pass 1
 		case Kind::RadioMast: // balance pass 2
+		case Kind::MortarPit: // artillery
+		case Kind::Howitzer:
 			return true;
 		case Kind::MotionSensor: // a post on open ground is walked past; on a wall it is the wall
 		case Kind::Searchlight: // the same for a searchlight's light tower
@@ -227,6 +233,8 @@ bool has_hp_cost(Kind k) {
 		case Kind::HeavyHangar:
 		case Kind::SupplyDepot:
 		case Kind::RadioMast:
+		case Kind::MortarPit:
+		case Kind::Howitzer:
 			return true;
 		default:
 			return false;
@@ -430,6 +438,8 @@ int Game::add_structure(Kind k, CellPos c, int rotation) {
 		s.mg.reset(p.x, p.y, rotation_to_yaw(s.rotation));
 	} else if (k == Kind::Ciws) {
 		ciws_setup(s);
+	} else if (is_artillery(k)) {
+		s.arty.yaw = rotation_to_yaw(s.rotation);
 	} else if (k == Kind::DroneStation) {
 		const Vec2 p = s.center(); // step 3e: the drone sits on its pad
 		s.drone.x = p.x;
@@ -2247,8 +2257,9 @@ void Game::substep(float dt) {
 	const float radio = noise_radio(); // balance pass 2
 	const float clearing = noise_clearing();
 	const float trenching = noise_trench();
+	const float artillery = arty_noise();
 	float target = 0.0f;
-	for (const float a : { gen, mg, wind, heli, build, rifles, ciws, drones, mines, vehs, tank_gun, radio, clearing, trenching }) {
+	for (const float a : { gen, mg, wind, heli, build, rifles, ciws, drones, mines, vehs, tank_gun, radio, clearing, trenching, artillery }) {
 		if (a > 0.0f) {
 			target += a;
 		}
@@ -2325,6 +2336,10 @@ std::vector<NoiseSourceInfo> Game::noise_sources() const {
 	const float trenching = noise_trench();
 	if (trenching > 0.0f) {
 		out.push_back({ "trenching", trenching });
+	}
+	const float artillery = arty_noise();
+	if (artillery > 0.0f) {
+		out.push_back({ "artillery", artillery });
 	}
 	return out;
 }

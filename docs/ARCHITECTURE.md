@@ -2533,3 +2533,90 @@ in, stay stuck until the cell is full of them (alive or dead), then the rest cli
 - A walker killed and its slot reused by a spawn in the same substep before `drain_kills` counts as a body
   crossing (one extra unit of fill at most).
 - Walkers do not path around trenches at all, also not when a cell next to it would be equally short.
+
+## Artillery: mortar pit and howitzer (fire missions)
+
+Playtest 2026-12-20: Reinder misses artillery that fires at short and long range. Design source:
+`docs/units/artillery.md` (branch `units/artillery`), compressed to the 768 m map. This slice: two
+fixed guns, player-called HE fire missions on spotted targets. Not yet: Overwatch (auto-fire),
+illumination / incendiary / airburst rounds, mobile guns, MLRS, trees broken by shells. Core:
+`src/core/game_artillery.cpp`; numbers in `game.h` (`ARTY_*`, `MORTAR_*`, `HOWITZER_*`).
+
+### Buildings (Defence tab, slots 6 and 7)
+
+| kind | footprint | cost | HP | crew (Defence jobs) | research | range | reload (full / 2 / 1 crew) | ammo per round |
+|---|---|---|---|---|---|---|---|---|
+| `mortar_pit` | 2×2 | 120 | 220 | 2 | `mortar_pit` | 30–300 m | 4 / 4 / 6 s | 2 |
+| `howitzer` | 3×3 | 350 | 400 | 3 | `howitzer` | 100–1100 m (whole map) | 10 / 13 / 18 s | 6 |
+
+- Kind enum: `MortarPit`, `Howitzer` appended before `Count`. Ground only (never on a wall), blocks
+  movement like other buildings, flow cost follows HP.
+- Crew: survivors fill the Defence job slots like an MG tower gunner. No crew = the gun cannot fire.
+- The gun turns (yaw) towards its target before every round: mortar 120°/s, howitzer 30°/s; it fires
+  when within 3° of the target bearing. The barrel always points where the shell goes.
+
+### Research (defence branch, appended to the enum)
+
+| node | branch | RP | hours | prereq | unlocks |
+|---|---|---|---|---|---|
+| `mortar_pit` | defence | 30 | 3 | `mg_drill` | `mortar_pit` |
+| `howitzer` | defence | 70 | 5 | `mortar_pit` | `howitzer` |
+
+### Fire mission
+
+- Order: kind `mortar` or `howitzer`, target (x, y) in metres, `rounds` per gun (clamped 1..12; the UI
+  offers 1 / 3 / 6). Every alive gun of that kind with crew and the target within its min..max range
+  joins and replaces any mission it had. Ammo is paid per round when it is fired (not at order).
+- **No spotter, no shot**: the target point must be seen (`point_seen`, fog of war) or lie within the
+  ring of a current contact (`contact_radius(count)` + 10 m). With fog of war off everything is seen.
+- Each round: flight time mortar `3 + d / 100` s, howitzer `5 + d / 250` s (d = gun to target). Impact
+  point scatters uniformly in a disc of radius mortar `2 m + 3 % of d`, howitzer `3 m + 2 % of d`.
+- Impact (HE): mortar kill 4 m, damage 90 falling off to 0 at 9 m; howitzer kill 8 m, damage 120 to
+  0 at 18 m. Kills count towards the rating (`add_kills`). **Own people, vehicles and structures are
+  never hit** (GDD: friendly fire only for heavy artillery / MLRS, later).
+- Noise: every round fired adds to an artillery noise value (mortar +0.15, howitzer +0.35, max 1, decays
+  to 0 in 20 s); noise source `"artillery"` = 30 × that value. Impacts are not attractors.
+- A mission ends when its rounds are fired, the gun loses its crew or is destroyed, ammo runs out
+  (`OutOfAmmo` as usual), or `cease_fire`. Shells already in the air still land.
+
+### API (DPWorld)
+
+- `can_fire_mission(kind, x, y, rounds) -> {ok, reason, guns, ammo, eta, min_m, max_m}`: `guns` = guns
+  that would fire, `ammo` = total ammo for the mission (guns × rounds × per round), `eta` = flight time of
+  the first round from the nearest joining gun (s, -1 when none). Check order: `ERR_GAME_OVER`,
+  `ERR_UNKNOWN_ORDER`, `ERR_NOT_RESEARCHED` (+ `requires`), `ERR_OFF_MAP`, `ERR_NO_GUNS` (none built),
+  `ERR_NO_CREW` (none crewed), `ERR_TOO_CLOSE` (inside every crewed gun's minimum range),
+  `ERR_OUT_OF_RANGE` (beyond every crewed gun's maximum range), `ERR_NOT_SPOTTED`, `ERR_NO_AMMO`
+  (ammo < one round). `can_fire_mission(kind, -1, -1, 1)` with `ERR_NOT_RESEARCHED` is the lock probe.
+- `fire_mission(kind, x, y, rounds) -> Dictionary` (same dict; `ok` true when ordered).
+- `cease_fire(kind) -> int` guns stopped (kind `""` = all).
+- `get_state()["artillery"]`: `{mortar: {guns, crewed, firing, rounds_left, min_m, max_m}, howitzer: {...},
+  pieces: [{kind, x, y, cell, crew, rounds_left, aim_yaw}], shells: [{x, y, h, kind}]}` (pieces: every gun,
+  x/y = footprint centre; shells in flight: plan position, height above ground for a high arc).
+- UI note: `ERR_OUT_OF_RANGE` already had a drone text, so the UI shows `ERR_ARTY_OUT_OF_RANGE` for it.
+- `get_cell_info` on a gun: `aim_yaw`, `rounds_left`, `target` (Vector2, metres; only while firing),
+  `min_m`, `max_m`, `reload_s`, plus the usual `jobs_filled` / `jobs`.
+- Signals: `artillery_fired(kind, x, y)` (one per round, at the gun: x, y = gun centre),
+  `artillery_impact(kind, kills, x, y)` (one per round), `fire_mission_done(kind, kills, x, y)` (all rounds
+  of a mission from all guns of that order have landed; kills = total, x/y = the ordered target; not sent
+  for a mission that was replaced or ceased before its first round).
+
+### Render (C++)
+
+- Mortar pit: round sandbag ring 3.6 m, ammo crates, a tube on a bipod + baseplate that yaws to
+  `aim_yaw` at a steep fixed 60° elevation. Howitzer: earth berm square with an opening at the back,
+  split-trail gun on two wheels; the barrel elevates with range (15° near .. 45° far), recoils on each
+  round. Both: muzzle flash + light + dust ring through `DPFx` on `artillery_fired`; impact = the bomb
+  explosion (mortar size 1.2, howitzer 2.2).
+
+### UI (DesignPiet)
+
+- Build bar Defence slots 6 (`mortar_pit`) and 7 (`howitzer`), locked behind their research.
+- Command panel section "Artillery": per kind a row with gun count (crewed / built), a rounds picker
+  (1 / 3 / 6), "Fire mission" button (starts the click tool) and "Cease fire". Click tool: min/max
+  range rings around each crewed gun of the kind, red when the cursor is refused, tooltip with the
+  reason, guns, ammo and ETA; left click orders, right click / Esc cancels.
+- Selection panel of a gun: crew, range, reload, current mission (rounds left), "Fire mission" and
+  "Cease fire" buttons.
+- HUD alerts: mission ordered (toast), mission done with kills ("Show" jumps to the target).
+- Research icons: `mortar_pit` and `howitzer`. i18n EN + NL.

@@ -426,6 +426,28 @@ constexpr float DECOY_MIN_BASE_M = 80.0f;
 // group back to the flow field (they besiege the base again).
 constexpr float LURE_SIEGE_M = 60.0f;
 
+// ---------------------------------------------------------------- artillery (fire missions)
+// docs/ARCHITECTURE.md "Artillery: mortar pit and howitzer". Crewed guns fire HE rounds on a spotted
+// point; the shells never hurt anything of ours (friendly fire is for heavy artillery, later).
+constexpr int MORTAR_COST = 120, HOWITZER_COST = 350;
+constexpr float MORTAR_HP = 220.0f, HOWITZER_HP = 400.0f;
+constexpr float MORTAR_MIN_M = 30.0f, MORTAR_MAX_M = 300.0f;
+constexpr float HOWITZER_MIN_M = 100.0f, HOWITZER_MAX_M = 1100.0f;
+constexpr float MORTAR_RELOAD_S[3] = { 6.0f, 4.0f, 4.0f }; // by crew 1 / 2 / 3+
+constexpr float HOWITZER_RELOAD_S[3] = { 18.0f, 13.0f, 10.0f };
+constexpr int MORTAR_AMMO = 2, HOWITZER_AMMO = 6; // per round
+constexpr float MORTAR_TURN = 120.0f * DEG, HOWITZER_TURN = 30.0f * DEG; // rad/s
+constexpr float ARTY_AIM_TOL = 3.0f * DEG; // fires when this close to the bearing
+// Flight time: base + d / speed. Scatter: impact uniform in a disc of base + frac * d.
+constexpr float MORTAR_FLIGHT_S = 3.0f, MORTAR_FLIGHT_MS = 100.0f, HOWITZER_FLIGHT_S = 5.0f, HOWITZER_FLIGHT_MS = 250.0f;
+constexpr float MORTAR_SCATTER_M = 2.0f, MORTAR_SCATTER_F = 0.03f, HOWITZER_SCATTER_M = 3.0f, HOWITZER_SCATTER_F = 0.02f;
+constexpr float MORTAR_KILL_R = 4.0f, MORTAR_HURT_R = 9.0f, MORTAR_HURT_DMG = 90.0f;
+constexpr float HOWITZER_KILL_R = 8.0f, HOWITZER_HURT_R = 18.0f, HOWITZER_HURT_DMG = 120.0f;
+constexpr int ARTY_MAX_ROUNDS = 12; // per gun per mission
+constexpr float ARTY_SPOT_MARGIN_M = 10.0f; // a target this far outside a contact ring still counts as spotted
+// Noise: each round adds to a 0..1 value that decays to 0 in ARTY_NOISE_S; source = NOISE_ARTILLERY x value.
+constexpr float NOISE_ARTILLERY = 30.0f, ARTY_NOISE_MORTAR = 0.15f, ARTY_NOISE_HOWITZER = 0.35f, ARTY_NOISE_S = 20.0f;
+
 // ---------------------------------------------------------------- forest clearing
 // Forest clearing (docs/ARCHITECTURE.md "Forest clearing"): drag a rectangle over forest, the repair
 // crew left over after repairs and upgrades fells it cell by cell by day.
@@ -580,6 +602,8 @@ enum class Research : uint8_t {
 	PhasedArray, // radar tower level 2
 	LargeTents, // tent level 1
 	PrefabHuts, // tent level 2
+	MortarPit, // artillery: mortar pit (defence, after mg_drill)
+	Howitzer, // artillery: howitzer emplacement (defence, after mortar_pit)
 	Count
 };
 constexpr int RESEARCH_COUNT = static_cast<int>(Research::Count);
@@ -1033,6 +1057,37 @@ struct MoraleReason {
 	float amount;
 };
 
+// Artillery gun state (mortar pit / howitzer). mission 0 = none.
+struct ArtyState {
+	float yaw = 0.0f; // barrel bearing (yaw convention)
+	int mission = 0;
+	int rounds_left = 0;
+	float tx = 0.0f, ty = 0.0f; // target, metres
+	float reload = 0.0f; // seconds until the next round may go
+	float flash = 0.0f; // seconds of muzzle flash left (render)
+	int fired = 0; // rounds fired over the gun's life (render: recoil on change)
+};
+// A shell in the air: from the gun to its (scattered) impact point.
+struct Shell {
+	Kind kind = Kind::None; // MortarPit / Howitzer
+	int mission = 0;
+	float x0 = 0.0f, y0 = 0.0f, x1 = 0.0f, y1 = 0.0f;
+	float t = 0.0f, flight = 1.0f;
+	float apex = 0.0f; // arc height, metres
+};
+struct ArtyCheck {
+	bool ok = false;
+	std::string reason;
+	std::string requires_node; // ERR_NOT_RESEARCHED
+	int guns = 0;
+	int ammo = 0;
+	float eta = -1.0f;
+	float min_m = 0.0f, max_m = 0.0f;
+};
+const char *arty_kind_id(Kind k); // "mortar" / "howitzer" / ""
+Kind arty_kind_from_id(const std::string &id); // Kind::None when unknown
+inline bool is_artillery(Kind k) { return k == Kind::MortarPit || k == Kind::Howitzer; }
+
 struct Structure {
 	Kind kind = Kind::None;
 	int x = 0, y = 0, w = 1, h = 1;
@@ -1094,6 +1149,8 @@ struct Structure {
 	// Step 3f: a vehicle holds this gate open (seconds left); veh_opened = it was closed before.
 	float veh_hold = 0.0f;
 	bool veh_opened = false;
+	// Artillery: gun state (mortar pit / howitzer).
+	ArtyState arty;
 
 	bool alive() const { return kind != Kind::None; }
 	CellPos cell() const { return CellPos{ x, y }; }
@@ -1149,7 +1206,10 @@ struct GameEvent {
 		BombBlast, // one bomb (FX only): f = x, g = y, a = kills
 		BombRunDone, // both bombs down: a = kills, f = x, g = y (the target)
 		ClearingDone, // forest clearing queue empty: a = cells cleared, b = materials back (wood)
-		TrenchDug // trench queue empty: a = cells dug since it last ran empty
+		TrenchDug, // trench queue empty: a = cells dug since it last ran empty
+		ArtilleryFired, // kind = gun kind, f = x, g = y (gun centre), a = structure index
+		ArtilleryImpact, // kind = gun kind, a = kills, f = x, g = y
+		FireMissionDone // kind = gun kind, a = kills, f = x, g = y (the target)
 	};
 	Type type = DayStarted;
 	int a = 0, b = 0;
@@ -1384,6 +1444,17 @@ public:
 	float air_support_cooldown() const { return air_cooldown_; } // seconds left after the last landing
 	float scout_eta() const; // inbound: game seconds to the drop, else 0
 	const std::vector<Lure> &lures() const { return lures_; } // decoys (decoy == true) and bomb sites
+	// Artillery (game_artillery.cpp): kind "mortar" / "howitzer", target (x, y) in metres, rounds per gun.
+	ArtyCheck can_fire_mission(const std::string &kind, float x, float y, int rounds) const;
+	ArtyCheck fire_mission(const std::string &kind, float x, float y, int rounds);
+	int cease_fire(const std::string &kind); // "" = all kinds; guns stopped
+	const std::vector<Shell> &shells() const { return shells_; }
+	bool target_spotted(float x, float y) const; // seen, or inside a contact ring (+ margin)
+	float arty_noise() const { return NOISE_ARTILLERY * arty_noise_; }
+	static float arty_min_m(Kind k) { return k == Kind::Howitzer ? HOWITZER_MIN_M : MORTAR_MIN_M; }
+	static float arty_max_m(Kind k) { return k == Kind::Howitzer ? HOWITZER_MAX_M : MORTAR_MAX_M; }
+	static float arty_reload_s(Kind k, int crew);
+	static float arty_flight_s(Kind k, float d);
 	// Forest clearing (game_clearing.cpp): rectangle from..to, max CLEAR_RECT_MAX cells a side, any
 	// order, clipped to the map. Only forest cells without a mark or a mine count and pay CLEAR_COST.
 	ClearCheck can_mark_clearing(CellPos from, CellPos to) const;
@@ -1849,6 +1920,11 @@ private:
 	// Air support (game_air.cpp).
 	void reset_air();
 	void update_air(float dt);
+	// Artillery (game_artillery.cpp).
+	void reset_artillery();
+	void update_artillery(float dt);
+	void shell_impact(const Shell &sh);
+	const std::vector<int> &arty_guns(); // structure indices of every gun (cached on structures_version)
 	void scout_pose();
 	void scout_drop();
 	void drop_bomb(float x, float y);
@@ -1862,6 +1938,9 @@ private:
 	void detonate(int cell);
 	int blast_damage(float px, float py, float kill_r, float hurt_r, float hurt_dmg, bool falloff, float struct_r, float struct_dmg,
 			const char *death_key);
+	// Walkers only: dead within kill_r, hurt_dmg (falling off to 0 at hurt_r when falloff) out to
+	// hurt_r. Counts the kills (add_kills) and returns them. Shared by blast_damage and artillery.
+	int walker_blast(float px, float py, float kill_r, float hurt_r, float hurt_dmg, bool falloff);
 	void add_contact(ContactSource src, float x, float y, int count, bool roaming = false);
 	void add_drone_alert(float x, float y, int kind);
 	void drone_takes_alerts(Structure &s);
@@ -2239,6 +2318,21 @@ private:
 	// Air support
 	ScoutFlight scout_;
 	float air_cooldown_ = 0.0f;
+	// Artillery.
+	std::vector<Shell> shells_;
+	float arty_noise_ = 0.0f; // 0..1
+	int next_mission_ = 1;
+	struct MissionTally {
+		int id = 0;
+		Kind kind = Kind::None;
+		float x = 0.0f, y = 0.0f;
+		int kills = 0;
+		int fired = 0; // rounds fired for it (no done report when none were)
+	};
+	std::vector<MissionTally> missions_;
+	std::vector<int> arty_idx_; // arty_guns(): structure indices of the guns
+	uint32_t arty_idx_ver_ = ~0u; // structures_version arty_idx_ was built for (~0u = stale)
+	Rng arty_rng_; // own stream: scatter rolls do not shift the others
 	std::vector<Lure> lures_;
 	int next_lure_id_ = 1;
 	size_t lure_attr_from_ = 0; // attractors_[lure_attr_from_..] are lure points (update_horde)

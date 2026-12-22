@@ -42,6 +42,10 @@ signal aerostat_arrived()
 signal air_support_inbound(kind: String, eta_s: float)
 signal decoy_dropped(x: float, y: float)
 signal bomb_dropped(kills: int, x: float, y: float)
+# Artillery (fire missions).
+signal artillery_fired(kind: String, x: float, y: float)
+signal artillery_impact(kind: String, kills: int, x: float, y: float)
+signal fire_mission_done(kind: String, kills: int, x: float, y: float)  # x, y: the target (C++ adds them)
 # Forest clearing.
 signal clearing_done(cells: int, materials: int)
 # Trenches.
@@ -57,21 +61,25 @@ const COSTS := {"wall": 5, "gate": 20, "mg_nest": 80, "generator": 60, "pole": 4
 	"field": 15, "farmhouse": 60, "hand_pump": 20, "water_pump": 50, "warehouse": 80,
 	"water_tower": 60, "tent": 25, "windmill": 70, "battery": 60, "research_tent": 40, "barracks": 120, "ciws": 250,
 	"motion_sensor": 15, "drone_station": 80, "radar_tower": 120,
-	"garage": 120, "heavy_hangar": 260, "vehicle_gate": 60, "supply_depot": 100, "radio_mast": 80, "wall_stairs": 15}  # step 3f, balance pass 1
+	"garage": 120, "heavy_hangar": 260, "vehicle_gate": 60, "supply_depot": 100, "radio_mast": 80, "wall_stairs": 15,  # step 3f, balance pass 1
+	"mortar_pit": 120, "howitzer": 350}  # artillery
 const MAX_HP := {"wall": 100.0, "gate": 150.0, "mg_nest": 200.0, "generator": 120.0, "pole": 40.0, "command_post": 1500.0,
 	"field": 60.0, "farmhouse": 200.0, "hand_pump": 80.0, "water_pump": 120.0, "warehouse": 300.0,
 	"water_tower": 200.0, "tent": 80.0, "windmill": 120.0, "battery": 100.0, "research_tent": 100.0, "barracks": 400.0, "ciws": 400.0,
 	"motion_sensor": 40.0, "drone_station": 150.0, "radar_tower": 200.0,
-	"garage": 300.0, "heavy_hangar": 600.0, "vehicle_gate": 450.0, "supply_depot": 250.0, "radio_mast": 120.0, "wall_stairs": 80.0}  # step 3f, balance pass 1
+	"garage": 300.0, "heavy_hangar": 600.0, "vehicle_gate": 450.0, "supply_depot": 250.0, "radio_mast": 120.0, "wall_stairs": 80.0,  # step 3f, balance pass 1
+	"mortar_pit": 220.0, "howitzer": 400.0}  # artillery
 ## Step 3a footprints (unrotated w x h). Rotation quarter = rotation / 2; odd quarters swap w and h.
 ## The anchor cell passed to place/can_place is the top-left of the rotated footprint.
 const SIZES := {"field": Vector2i(3, 3), "farmhouse": Vector2i(2, 2), "warehouse": Vector2i(3, 2),
 	"water_tower": Vector2i(2, 2), "tent": Vector2i(2, 2), "research_tent": Vector2i(2, 2),
 	"barracks": Vector2i(3, 2), "drone_station": Vector2i(2, 2), "radar_tower": Vector2i(2, 2),
-	"garage": Vector2i(3, 4), "heavy_hangar": Vector2i(4, 5), "supply_depot": Vector2i(3, 3)}  # step 3f, balance pass 1
-const JOBS := {"field": 1, "farmhouse": 2, "hand_pump": 1, "water_pump": 1, "mg_nest": 1, "research_tent": 3}
+	"garage": Vector2i(3, 4), "heavy_hangar": Vector2i(4, 5), "supply_depot": Vector2i(3, 3),  # step 3f, balance pass 1
+	"mortar_pit": Vector2i(2, 2), "howitzer": Vector2i(3, 3)}  # artillery
+const JOBS := {"field": 1, "farmhouse": 2, "hand_pump": 1, "water_pump": 1, "mg_nest": 1, "research_tent": 3,
+	"mortar_pit": 2, "howitzer": 3}
 const JOB_CATEGORY := {"field": "food", "farmhouse": "food", "hand_pump": "water", "water_pump": "water", "mg_nest": "defence",
-	"research_tent": "research", "command_post": "research"}
+	"research_tent": "research", "command_post": "research", "mortar_pit": "defence", "howitzer": "defence"}
 const DEFAULT_PRIORITY := ["defence", "water", "food", "research", "repair"]
 ## Step 3b wall tiers (index = tier): max HP and cost per cell.
 const WALL_HP := [0.0, 100.0, 180.0, 260.0, 420.0, 600.0, 900.0, 1400.0]
@@ -110,6 +118,9 @@ const TREE := [
 	["motor_pool", "vehicles", 30, 3, [], ["garage", "vehicle_gate", "patrol_4x4", "mrap", "apc"]],
 	["paved_roads", "vehicles", 20, 2, ["motor_pool"], ["road"]],
 	["heavy_armour", "vehicles", 80, 5, ["motor_pool", "wall_t4"], ["heavy_hangar", "mbt"]],
+	# Artillery: appended to the defence branch (end of the enum).
+	["mortar_pit", "defence", 30, 3, ["mg_drill"], ["mortar_pit"]],
+	["howitzer", "defence", 70, 5, ["mortar_pit"], ["howitzer"]],
 ]
 const SKILL_SPEED := [1.0, 1.5, 2.0]
 ## Stub-only box colours per wall tier (the real renderer draws a model per tier).
@@ -389,6 +400,8 @@ func get_cell_info(cell: Vector2i) -> Dictionary:
 		"radar_tower":
 			out.radar_range_m = _radar_range()
 			out.dish_angle = fmod(Time.get_ticks_msec() / 1000.0 * TAU / 4.0, TAU)
+		"mortar_pit", "howitzer":
+			_arty_cell_info(anchor, s, out)
 	if kind == "" and _mines.has(cell):
 		out.kind = "mine"
 		out.armed = bool(_mines[cell])
@@ -733,6 +746,8 @@ func get_state() -> Dictionary:
 		sources.append({"kind": "clearing", "amount": 4.0 * _clear_working()})
 	if _trench_working() > 0:
 		sources.append({"kind": "trenching", "amount": 2.0 * _trench_working()})
+	if _arty_noise > 0.0:
+		sources.append({"kind": "artillery", "amount": 30.0 * _arty_noise})
 	var demand := _demand()
 	var night := _day
 	var horde := maxi(8, roundi((10.0 + 1.2 * _noise) * (1.0 + 0.35 * (night - 1))))
@@ -835,6 +850,8 @@ func get_state() -> Dictionary:
 		"scout_flight": _scout_state(),
 		"decoys": _decoy_state(),
 		"air_support_cooldown": _air_cool,
+		# Artillery.
+		"artillery": _arty_state(),
 		# Step 3f.
 		"vehicles": _vehicles_alive(),
 		"vehicles_out": _vehicles_out(),
@@ -1206,6 +1223,10 @@ func _add_structure(kind: String, cell: Vector2i, rot: int, tier := 1) -> void:
 			size = Vector3(1, 9.0, 1)
 			col = Color("#7d8a90")
 			y = 4.5
+		"mortar_pit", "howitzer":
+			size = Vector3(1, 0.7 if kind == "mortar_pit" else 1.0, 1)
+			col = Color("#8a7a58") if kind == "mortar_pit" else Color("#6f6a4c")
+			y = size.y * 0.5
 	var n := _box_node(size, col)
 	n.position = cell_to_world(cell) + Vector3(0, y, 0)
 	_structure_root.add_child(n)
@@ -1252,6 +1273,17 @@ func _add_structure(kind: String, cell: Vector2i, rot: int, tier := 1) -> void:
 		n.add_child(head)
 	if kind == "drone_station":
 		_add_drone(cell)
+	if kind in ARTY_STRUCT:
+		# Stub gun: a barrel on a yaw pivot that turns to aim_yaw (the core renders the real models).
+		var pivot := Node3D.new()
+		pivot.name = "Gun"
+		pivot.position = Vector3(0, size.y * 0.5 + 0.3, 0)
+		var long := 2.0 if kind == "mortar_pit" else 4.5
+		var barrel := _box_node(Vector3(0.3, 0.3, long), Color("#2b2f2c"))
+		barrel.position = Vector3(0, long * 0.35, -long * 0.35)
+		barrel.rotation.x = deg_to_rad(45.0)
+		pivot.add_child(barrel)
+		n.add_child(pivot)
 	if kind == "radar_tower":
 		var dish := _box_node(Vector3(3.2, 1.6, 0.25), Color("#d6d9d2"))
 		dish.position = Vector3(0, 4.8, 0)
@@ -2540,6 +2572,7 @@ func _reset_3e() -> void:
 		(_aerostat.node as Node).queue_free()
 	_aerostat = {}
 	_reset_air()
+	_reset_arty()
 	if _intel_root == null:
 		_intel_root = Node3D.new()
 		_intel_root.name = "Intel"
@@ -3024,6 +3057,7 @@ func _tick_3e(dt: float) -> void:
 	_tick_drones(dt)
 	_tick_aerostat(dt)
 	_tick_air(dt)
+	_tick_arty(dt)
 	_tick_mines()
 	for i in range(_contacts.size() - 1, -1, -1):
 		var c: Dictionary = _contacts[i]
@@ -4080,3 +4114,281 @@ func _trench_emptied() -> void:
 	if _trench_done > 0:
 		trench_dug.emit(_trench_done)
 	_trench_done = 0
+
+
+# Artillery (mortar pit, howitzer): simple stand-ins for can_fire_mission / fire_mission / cease_fire --
+# Contract numbers from docs/ARCHITECTURE.md "Artillery". Shells fly straight in plan, kill the
+# walkers within the kill radius and half of those out to the damage radius. Never hits own things.
+
+const ARTY_STRUCT := {"mortar_pit": "mortar", "howitzer": "howitzer"}
+const ARTY := {
+	"mortar": {"structure": "mortar_pit", "min": 30.0, "max": 300.0, "reload": [6.0, 4.0, 4.0], "ammo": 2,
+		"kill": 4.0, "hurt": 9.0, "turn": 120.0, "research": "mortar_pit"},
+	"howitzer": {"structure": "howitzer", "min": 100.0, "max": 1100.0, "reload": [18.0, 13.0, 10.0], "ammo": 6,
+		"kill": 8.0, "hurt": 18.0, "turn": 30.0, "research": "howitzer"},
+}
+var _arty_guns := {}       # anchor -> {kind, yaw, target: Vector2, rounds_left, reload_t, mission}
+var _arty_shells: Array = []   # {kind, from: Vector2, to: Vector2, t, flight, mission, node}
+var _arty_missions := {}   # id -> {kind, kills}
+var _arty_next := 1
+var _arty_noise := 0.0
+
+
+func _reset_arty() -> void:
+	for sh in _arty_shells:
+		if is_instance_valid(sh.get("node")):
+			(sh.node as Node).queue_free()
+	_arty_shells.clear()
+	_arty_guns.clear()
+	_arty_missions.clear()
+	_arty_noise = 0.0
+
+
+func _arty_gun(anchor: Vector2i) -> Dictionary:
+	if not _arty_guns.has(anchor):
+		_arty_guns[anchor] = {"yaw": 0.0, "target": Vector2.ZERO, "rounds_left": 0, "reload_t": 0.0, "mission": 0}
+	return _arty_guns[anchor]
+
+
+## Gun centre on the ground (metres) of the gun at `anchor`.
+func _arty_centre(anchor: Vector2i) -> Vector2:
+	var s: Dictionary = _structures.get(anchor, {})
+	var sz := get_footprint(str(s.get("kind", "mortar_pit")), int(s.get("rot", 0)))
+	return Vector2(anchor.x * CELL + sz.x * CELL * 0.5, anchor.y * CELL + sz.y * CELL * 0.5)
+
+
+func _arty_anchors(kind: String) -> Array:
+	var out: Array = []
+	for a in _structures:
+		if ARTY_STRUCT.get(str(_structures[a].kind), "") == kind:
+			out.append(a)
+	return out
+
+
+func _arty_reload(kind: String, crew: int) -> float:
+	var r: Array = ARTY[kind].reload
+	return float(r[clampi(crew, 1, 3) - 1]) if kind == "howitzer" else (float(r[0]) if crew <= 1 else float(r[2]))
+
+
+func _arty_flight(kind: String, d: float) -> float:
+	return 3.0 + d / 100.0 if kind == "mortar" else 5.0 + d / 250.0
+
+
+## Fog of war: is the point seen (a vision source) or inside a current contact's ring?
+func _point_seen(x: float, y: float) -> bool:
+	if not _fog:
+		return true
+	for v in _vision_sources():
+		var p: Vector3 = v[0]
+		if Vector2(x - p.x, y - p.z).length() <= float(v[1]):
+			return true
+	for c in _contacts:
+		var r := 6.0 + 2.0 * sqrt(float(c.count_est)) + 10.0  # stub stand-in for contact_radius(count) + 10 m
+		if Vector2(x - float(c.x), y - float(c.y)).length() <= r:
+			return true
+	return false
+
+
+func can_fire_mission(kind: String, x: float, y: float, rounds: int) -> Dictionary:
+	var out := {"ok": false, "reason": "", "guns": 0, "ammo": 0, "eta": -1.0, "min_m": 0.0, "max_m": 0.0}
+	if ARTY.has(kind):
+		out.min_m = ARTY[kind].min
+		out.max_m = ARTY[kind].max
+	rounds = clampi(rounds, 1, 12)
+	var on_map := is_finite(x) and is_finite(y) and x >= 0.0 and y >= 0.0 and x <= MAP.x * CELL and y <= MAP.y * CELL
+	if _game_over:
+		out.reason = "ERR_GAME_OVER"
+	elif not ARTY.has(kind):
+		out.reason = "ERR_UNKNOWN_ORDER"
+	elif not _done.has(ARTY[kind].research):
+		out.reason = "ERR_NOT_RESEARCHED"
+		out.requires = ARTY[kind].research
+	elif not on_map:
+		out.reason = "ERR_OFF_MAP"
+	if out.reason != "":
+		return out
+	var built := _arty_anchors(kind)
+	var crewed: Array = built.filter(func(a): return _workers_at(a) > 0)
+	var p := Vector2(x, y)
+	var joining: Array = crewed.filter(func(a):
+		var d := _arty_centre(a).distance_to(p)
+		return d >= float(ARTY[kind].min) and d <= float(ARTY[kind].max))
+	if built.is_empty():
+		out.reason = "ERR_NO_GUNS"
+	elif crewed.is_empty():
+		out.reason = "ERR_NO_CREW"
+	elif joining.is_empty():
+		var near := crewed.all(func(a): return _arty_centre(a).distance_to(p) < float(ARTY[kind].min))
+		out.reason = "ERR_TOO_CLOSE" if near else "ERR_OUT_OF_RANGE"
+	if not joining.is_empty():
+		var best := INF
+		for a in joining:
+			best = minf(best, _arty_centre(a).distance_to(p))
+		out.eta = _arty_flight(kind, best)
+		out.guns = joining.size()
+		out.ammo = joining.size() * rounds * int(ARTY[kind].ammo)
+	if out.reason == "" and not _point_seen(x, y):
+		out.reason = "ERR_NOT_SPOTTED"
+	elif out.reason == "" and _ammo < int(ARTY[kind].ammo):
+		out.reason = "ERR_NO_AMMO"
+	out.ok = out.reason == ""
+	return out
+
+
+func fire_mission(kind: String, x: float, y: float, rounds: int) -> Dictionary:
+	var c := can_fire_mission(kind, x, y, rounds)
+	if not c.ok:
+		return c
+	var id := _arty_next
+	_arty_next += 1
+	_arty_missions[id] = {"kind": kind, "kills": 0, "x": x, "y": y}
+	var p := Vector2(x, y)
+	for a in _arty_anchors(kind):
+		var d := _arty_centre(a).distance_to(p)
+		if _workers_at(a) > 0 and d >= float(ARTY[kind].min) and d <= float(ARTY[kind].max):
+			var g := _arty_gun(a)
+			g.target = p
+			g.rounds_left = clampi(rounds, 1, 12)
+			g.mission = id
+	return c
+
+
+func cease_fire(kind: String) -> int:
+	var n := 0
+	for a in _arty_guns:
+		var g: Dictionary = _arty_guns[a]
+		var k := str(ARTY_STRUCT.get(str(_structures.get(a, {}).get("kind", "")), ""))
+		if int(g.rounds_left) > 0 and (kind == "" or kind == k):
+			g.rounds_left = 0
+			n += 1
+	return n
+
+
+func _arty_cell_info(anchor: Vector2i, s: Dictionary, out: Dictionary) -> void:
+	var kind: String = ARTY_STRUCT[str(s.kind)]
+	var g := _arty_gun(anchor)
+	out.aim_yaw = float(g.yaw)
+	out.rounds_left = int(g.rounds_left)
+	if int(g.rounds_left) > 0:
+		out.target = g.target
+	out.min_m = float(ARTY[kind].min)
+	out.max_m = float(ARTY[kind].max)
+	out.reload_s = _arty_reload(kind, maxi(1, _workers_at(anchor)))
+
+
+func _arty_state() -> Dictionary:
+	var out := {}
+	for kind in ARTY:
+		var built := _arty_anchors(kind)
+		var crewed := 0
+		var firing := 0
+		var left := 0
+		for a in built:
+			crewed += 1 if _workers_at(a) > 0 else 0
+			var g := _arty_gun(a)
+			if int(g.rounds_left) > 0:
+				firing += 1
+				left += int(g.rounds_left)
+		out[kind] = {"guns": built.size(), "crewed": crewed, "firing": firing, "rounds_left": left,
+			"min_m": ARTY[kind].min, "max_m": ARTY[kind].max}
+	var pieces: Array = []
+	for a in _structures:
+		var k := str(ARTY_STRUCT.get(str(_structures[a].kind), ""))
+		if k != "":
+			var g := _arty_gun(a)
+			var c := _arty_centre(a)
+			pieces.append({"kind": k, "x": c.x, "y": c.y, "cell": a, "crew": _workers_at(a),
+				"rounds_left": int(g.rounds_left), "aim_yaw": float(g.yaw)})
+	out.pieces = pieces
+	var shells: Array = []
+	for sh in _arty_shells:
+		var u := clampf(float(sh.t) / float(sh.flight), 0.0, 1.0)
+		var p: Vector2 = (sh.from as Vector2).lerp(sh.to, u)
+		shells.append({"x": p.x, "y": p.y, "h": 4.0 * u * (1.0 - u) * float(sh.flight) * 12.0, "kind": sh.kind})
+	out.shells = shells
+	return out
+
+
+func _tick_arty(dt: float) -> void:
+	_arty_noise = maxf(0.0, _arty_noise - dt / 20.0)
+	for a in _arty_guns.keys():
+		if not _structures.has(a):
+			_arty_guns.erase(a)
+			continue
+		var g: Dictionary = _arty_guns[a]
+		var kind: String = ARTY_STRUCT.get(str(_structures[a].kind), "")
+		if kind == "" or int(g.rounds_left) <= 0:
+			continue
+		var crew := _workers_at(a)
+		if crew == 0:
+			g.rounds_left = 0  # lost its crew: the mission ends
+			continue
+		var c := _arty_centre(a)
+		var t: Vector2 = g.target
+		var want := atan2(-(t.x - c.x), -(t.y - c.y))
+		var step := deg_to_rad(float(ARTY[kind].turn)) * dt
+		g.yaw = float(g.yaw) + clampf(wrapf(want - float(g.yaw), -PI, PI), -step, step)
+		var node: Node3D = _structures[a].node
+		var pivot := node.get_node_or_null("Gun") as Node3D
+		if pivot:
+			pivot.rotation.y = float(g.yaw)
+		g.reload_t = maxf(0.0, float(g.reload_t) - dt)
+		if float(g.reload_t) > 0.0 or absf(wrapf(want - float(g.yaw), -PI, PI)) > deg_to_rad(3.0):
+			continue
+		var per := int(ARTY[kind].ammo)
+		if _ammo < per:
+			g.rounds_left = 0
+			if not _ammo_warned:
+				_ammo_warned = true
+				out_of_ammo.emit()
+			continue
+		_ammo -= per
+		g.rounds_left = int(g.rounds_left) - 1
+		g.reload_t = _arty_reload(kind, crew)
+		var d := c.distance_to(t)
+		var scatter := (2.0 + 0.03 * d) if kind == "mortar" else (3.0 + 0.02 * d)
+		var to := t + Vector2.from_angle(_rng.randf() * TAU) * sqrt(_rng.randf()) * scatter
+		var shell := _box_node(Vector3(0.5, 0.5, 0.5), Color("#ffe7a3"))
+		_intel_root.add_child(shell)
+		_arty_shells.append({"kind": kind, "from": c, "to": to, "t": 0.0, "flight": _arty_flight(kind, d),
+			"mission": int(g.mission), "node": shell})
+		_arty_noise = minf(1.0, _arty_noise + (0.15 if kind == "mortar" else 0.35))
+		artillery_fired.emit(kind, c.x, c.y)
+	for i in range(_arty_shells.size() - 1, -1, -1):
+		var sh: Dictionary = _arty_shells[i]
+		sh.t = float(sh.t) + dt
+		var u := clampf(float(sh.t) / float(sh.flight), 0.0, 1.0)
+		var p: Vector2 = (sh.from as Vector2).lerp(sh.to, u)
+		if is_instance_valid(sh.get("node")):
+			(sh.node as Node3D).position = Vector3(p.x, 4.0 * u * (1.0 - u) * float(sh.flight) * 12.0, p.y)
+		if u < 1.0:
+			continue
+		if is_instance_valid(sh.get("node")):
+			(sh.node as Node).queue_free()
+		_arty_shells.remove_at(i)
+		var kind: String = sh.kind
+		var to: Vector2 = sh.to
+		var kills := 0
+		for j in range(_zombies.size() - 1, -1, -1):
+			var dz := Vector2(_zombies[j].x - to.x, _zombies[j].z - to.y).length()
+			if dz <= float(ARTY[kind].kill) or (dz <= float(ARTY[kind].hurt) and _rng.randf() < 0.5):
+				_zombies.remove_at(j)
+				kills += 1
+		_killed += kills
+		artillery_impact.emit(kind, kills, to.x, to.y)
+		var m: Dictionary = _arty_missions.get(int(sh.mission), {})
+		if not m.is_empty():
+			m.kills = int(m.kills) + kills
+	# Missions whose rounds are all fired and landed.
+	for id in _arty_missions.keys():
+		var busy := false
+		for a in _arty_guns:
+			if int(_arty_guns[a].mission) == id and int(_arty_guns[a].rounds_left) > 0:
+				busy = true
+		for sh in _arty_shells:
+			if int(sh.mission) == id:
+				busy = true
+		if not busy:
+			var m: Dictionary = _arty_missions[id]
+			_arty_missions.erase(id)
+			fire_mission_done.emit(str(m.kind), int(m.kills), float(m.x), float(m.y))

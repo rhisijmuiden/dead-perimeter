@@ -1771,6 +1771,23 @@ void DPWorld::fx_event(const dp::GameEvent &e) {
 		fx_.explosion(Vector3(e.f, ground(e.f, e.g), e.g), 2.0f + 0.05f * static_cast<float>(std::min(e.a, 10)));
 		return;
 	}
+	if (e.type == dp::GameEvent::ArtilleryImpact) { // HE shell: mortar a mine-sized blast, howitzer a big one
+		const bool how = e.kind == dp::Kind::Howitzer;
+		fx_.explosion(Vector3(e.f, ground(e.f, e.g), e.g), (how ? 2.2f : 1.2f) + 0.03f * static_cast<float>(std::min(e.a, 10)));
+		return;
+	}
+	if (e.type == dp::GameEvent::ArtilleryFired) { // muzzle blast: light pop + dust ring round the gun
+		const bool how = e.kind == dp::Kind::Howitzer;
+		const Vector3 p(e.f, ground(e.f, e.g), e.g);
+		fx_.muzzle_light(p + Vector3(0, how ? 2.0f : 1.2f, 0), how ? 2.5f : 1.2f);
+		const int n = how ? 10 : 5;
+		for (int i = 0; i < n; ++i) {
+			const float a = 2.0f * dp::PI * static_cast<float>(i) / static_cast<float>(n);
+			const Vector3 dir(std::cos(a), 0.0f, std::sin(a));
+			fx_.dust_trail(p + dir * (how ? 2.0f : 1.0f) + Vector3(0, 0.2f, 0), dir * (how ? 6.0f : 3.0f), how ? 1.6f : 0.8f, 0.5f);
+		}
+		return;
+	}
 	if (e.type == dp::GameEvent::VehicleLost) { // step 3f: the wreck blows up and burns ~60 s
 		if (const dp::Vehicle *v = game_.vehicle(e.a)) {
 			const bool heavy = v->kind == dp::VehicleKind::Mbt || v->kind == dp::VehicleKind::Apc;

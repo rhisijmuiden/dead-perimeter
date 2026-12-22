@@ -2141,6 +2141,10 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 		case dp::Kind::Ciws:
 			make_ciws_visual(v, root, s); // step 3d models (end of file)
 			break;
+		case dp::Kind::MortarPit: // artillery (end of file)
+		case dp::Kind::Howitzer:
+			make_artillery_visual(v, root, s);
+			break;
 		case dp::Kind::MotionSensor: // step 3e models (end of file)
 			make_sensor_visual(v, root, s);
 			break;
@@ -2419,6 +2423,10 @@ void DPWorld::update_structures(float real_dt) {
 				break;
 			case dp::Kind::Ciws:
 				update_ciws_visual(v, s, real_dt);
+				break;
+			case dp::Kind::MortarPit:
+			case dp::Kind::Howitzer:
+				update_artillery_visual(v, s, real_dt);
 				break;
 			case dp::Kind::MotionSensor:
 				update_sensor_visual(v, s);
@@ -8182,6 +8190,166 @@ void DPWorld::update_trench_visuals() {
 	trench_rim_mm_.count = nd;
 	trench_pit_mm_.end();
 	trench_rim_mm_.end();
+}
+
+// ---------------------------------------------------------------- artillery (mortar pit, howitzer)
+
+namespace {
+
+// Barrel elevation for a target `d` metres out: a mortar lobs high (80 deg close .. 45 deg at max
+// range), a howitzer climbs with range (5 .. 45 deg). Radians, positive = muzzle up.
+float arty_pitch(dp::Kind k, float d) {
+	const float u = std::clamp((d - dp::Game::arty_min_m(k)) / std::max(1.0f, dp::Game::arty_max_m(k) - dp::Game::arty_min_m(k)), 0.0f, 1.0f);
+	return k == dp::Kind::Howitzer ? (5.0f + 40.0f * std::sqrt(u)) * dp::DEG : (80.0f - 35.0f * u) * dp::DEG;
+}
+
+} // namespace
+
+void DPWorld::make_artillery_visual(StructVisual &v, Node3D *root, const dp::Structure &s) {
+	const bool how = s.kind == dp::Kind::Howitzer;
+	const uint32_t seed = static_cast<uint32_t>(s.x) * 73856093u ^ static_cast<uint32_t>(s.y) * 19349663u;
+	const float front = dp::rotation_to_yaw(s.rotation); // the gun's rest bearing
+	const float back = dp::wrap_angle(front + dp::PI); // bearing of the open side (behind the gun)
+	{
+		MeshBuilder mb;
+		if (!how) {
+			// Mortar pit: an octagon of sandbags (3 rows) with a gap at the back, a dug floor, ammo
+			// crates against the inner wall.
+			const float r = 1.65f;
+			for (int i = 0; i < 8; ++i) {
+				const float a0 = back + (static_cast<float>(i) + 0.5f) * dp::PI / 4.0f, a1 = a0 + dp::PI / 4.0f;
+				if (i == 7) {
+					continue; // the entrance (straddles `back`)
+				}
+				const Vector3 p0(-std::sin(a0) * r, 0, -std::cos(a0) * r), p1(-std::sin(a1) * r, 0, -std::cos(a1) * r);
+				sandbag_wall(mb, p0, p1, 3, seed + static_cast<uint32_t>(i) * 131u);
+			}
+			disc(mb, Vector3(0, 0.02f, 0), 1.45f, 12, hex(0x4A4232));
+			for (int c = 0; c < 2; ++c) {
+				const float a = back + (c ? 1.9f : -1.9f);
+				const Vector3 b(-std::sin(a) * 1.1f, 0.02f, -std::cos(a) * 1.1f);
+				ybox(mb, b, Vector2(0.28f, 0.17f), Vector2(0.28f, 0.17f), 0.22f, a, hex(0x4C5132));
+				ybox(mb, b + Vector3(0, 0.22f, 0), Vector2(0.27f, 0.16f), Vector2(0.27f, 0.16f), 0.2f, a + 0.1f, hex(0x565B3A));
+			}
+		} else {
+			// Howitzer position: a packed-earth berm all round a 5 m square with an entrance in the
+			// back, a pad of planks under the gun, stacked shell crates by the entrance. Low enough
+			// (0.9 m) for the barrel to clear it at any bearing.
+			const float hx = 2.7f, bw = 0.55f, bh = 0.9f;
+			const float cs = std::cos(front), sn = std::sin(front);
+			auto P = [&](float x, float z) { return Vector3(x * cs + z * sn, 0, -x * sn + z * cs); };
+			// Local frame (turned by `front`): -Z = front, +Z = back (entrance).
+			ybox(mb, P(0, -hx), Vector2(hx + bw, bw), Vector2(hx + bw * 0.3f, bw * 0.3f), bh, front, K_BERM); // front
+			for (int sd = 0; sd < 2; ++sd) {
+				const float x = sd ? hx : -hx;
+				ybox(mb, P(x, 0), Vector2(bw, hx - bw), Vector2(bw * 0.3f, hx - bw), bh, front, K_BERM); // sides
+				const float xb = sd ? (hx + 1.0f) * 0.5f + 0.1f : -(hx + 1.0f) * 0.5f - 0.1f; // back, either side of the entrance
+				ybox(mb, P(xb, hx), Vector2((hx - 1.0f) * 0.5f + bw, bw), Vector2((hx - 1.0f) * 0.5f + bw * 0.3f, bw * 0.3f), bh, front, K_BERM);
+			}
+			disc(mb, Vector3(0, 0.03f, 0), 2.2f, 10, hex(0x4E4535), front);
+			for (int c = 0; c < 3; ++c) {
+				ybox(mb, P(1.9f, 2.0f) + Vector3(0, c * 0.24f, 0), Vector2(0.4f, 0.2f), Vector2(0.4f, 0.2f), 0.24f, front + c * 0.15f, hex(0x4C5132));
+			}
+			for (int b = 0; b < 4; ++b) { // spent brass by the trail
+				const Vector3 q = P(-1.6f + b * 0.18f, 1.7f + hash01(seed + b) * 0.4f);
+				tube(mb, q + Vector3(0, 0.08f, 0), q + Vector3(0.05f, 0.08f, 0.55f), 0.075f, hex(0xA88A3C));
+			}
+		}
+		add_built(root, mb, m_model_);
+	}
+	Node3D *turret = memnew(Node3D);
+	turret->set_position(Vector3(0, how ? 0.0f : 0.05f, 0));
+	turret->set_rotation(Vector3(0, s.arty.yaw, 0));
+	root->add_child(turret);
+	v.turret = turret;
+	Node3D *elev = memnew(Node3D);
+	Node3D *barrel = memnew(Node3D);
+	float tip = 0.0f;
+	if (!how) {
+		// Mortar: baseplate, tube from the plate up the elevation, bipod to the tube's middle.
+		add_mesh(turret, cylinder(0.32f, 0.36f, 0.06f, m_dark_metal_, 10), Vector3(0, 0.03f, 0.1f));
+		elev->set_position(Vector3(0, 0.08f, 0.1f));
+		turret->add_child(elev);
+		elev->add_child(barrel);
+		const float L = 1.3f;
+		tip = L;
+		add_mesh(barrel, cylinder(0.055f, 0.06f, L, m_olive_, 10), Vector3(0, 0, -L * 0.5f), Vector3(dp::PI * 0.5f, 0, 0));
+		add_mesh(barrel, cylinder(0.075f, 0.075f, 0.08f, m_dark_metal_, 10), Vector3(0, 0, -L + 0.04f), Vector3(dp::PI * 0.5f, 0, 0));
+		for (int sd = 0; sd < 2; ++sd) { // bipod legs (fixed: close enough at every elevation)
+			add_mesh(turret, cylinder(0.02f, 0.02f, 0.75f, m_steel_, 5), Vector3(sd ? 0.16f : -0.16f, 0.34f, -0.18f), Vector3(-0.2f, 0, sd ? 0.25f : -0.25f));
+		}
+	} else {
+		// Howitzer: split trails, two wheels on an axle, shield, cradle + recuperator, long barrel
+		// with a muzzle brake. The barrel node slides back on recoil.
+		for (int sd = 0; sd < 2; ++sd) {
+			const float x = sd ? 0.35f : -0.35f;
+			add_mesh(turret, box(Vector3(0.14f, 0.14f, 2.0f), m_olive_), Vector3(x * 1.6f, 0.25f, 1.1f), Vector3(0.15f, sd ? -0.22f : 0.22f, 0));
+			add_mesh(turret, box(Vector3(0.4f, 0.3f, 0.06f), m_steel_), Vector3(x * 2.7f, 0.12f, 2.05f)); // spade
+			add_mesh(turret, cylinder(0.48f, 0.48f, 0.22f, m_dark_metal_, 14), Vector3(sd ? 0.95f : -0.95f, 0.48f, 0), Vector3(0, 0, dp::PI * 0.5f));
+			add_mesh(turret, cylinder(0.2f, 0.2f, 0.24f, m_olive_, 10), Vector3(sd ? 0.95f : -0.95f, 0.48f, 0), Vector3(0, 0, dp::PI * 0.5f));
+		}
+		add_mesh(turret, cylinder(0.07f, 0.07f, 1.9f, m_steel_, 8), Vector3(0, 0.48f, 0), Vector3(0, 0, dp::PI * 0.5f)); // axle
+		add_mesh(turret, box(Vector3(0.7f, 0.35f, 0.9f), m_olive_), Vector3(0, 0.75f, 0.1f)); // carriage
+		add_mesh(turret, box(Vector3(1.8f, 0.9f, 0.05f), m_olive_), Vector3(0, 1.15f, -0.45f), Vector3(-0.12f, 0, 0)); // shield
+		elev->set_position(Vector3(0, 1.1f, 0.15f));
+		turret->add_child(elev);
+		add_mesh(elev, box(Vector3(0.42f, 0.36f, 1.5f), m_olive_), Vector3(0, -0.05f, -0.1f)); // cradle
+		elev->add_child(barrel);
+		const float L = 4.3f;
+		tip = L - 0.6f;
+		add_mesh(barrel, cylinder(0.085f, 0.11f, L, m_olive_, 12), Vector3(0, 0.08f, 0.6f - L * 0.5f), Vector3(dp::PI * 0.5f, 0, 0));
+		add_mesh(barrel, cylinder(0.065f, 0.065f, 1.6f, m_steel_, 8), Vector3(0, -0.12f, -0.3f), Vector3(dp::PI * 0.5f, 0, 0)); // recuperator
+		add_mesh(barrel, box(Vector3(0.3f, 0.2f, 0.38f), m_dark_metal_), Vector3(0, 0.08f, 0.6f - L + 0.12f)); // muzzle brake
+		add_mesh(barrel, box(Vector3(0.36f, 0.34f, 0.5f), m_steel_), Vector3(0, 0.08f, 0.75f)); // breech
+	}
+	v.ciws_elev = elev;
+	v.arty_barrel = barrel;
+	const float flash_z = how ? -(tip) - 0.2f : -tip - 0.05f;
+	v.flash_mesh = add_mesh(barrel, flash_mesh_, Vector3(0, how ? 0.08f : 0.0f, flash_z));
+	v.flash_mesh->set_scale(how ? Vector3(2.4f, 2.4f, 1.6f) : Vector3(1.2f, 1.2f, 0.9f));
+	v.flash_mesh->set_visible(false);
+	v.flash_mesh->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+	v.flash_light = memnew(OmniLight3D);
+	v.flash_light->set_color(C_MUZZLE);
+	v.flash_light->set_param(Light3D::PARAM_RANGE, how ? 22.0f : 10.0f);
+	v.flash_light->set_param(Light3D::PARAM_ENERGY, how ? 8.0f : 4.0f);
+	v.flash_light->set_shadow(false);
+	v.flash_light->set_visible(false);
+	v.flash_light->set_position(Vector3(0, 0.1f, flash_z - 0.4f));
+	barrel->add_child(v.flash_light);
+	v.arty_fired = s.arty.fired;
+	v.ciws_pitch = arty_pitch(s.kind, how ? 400.0f : 120.0f);
+	update_artillery_visual(v, s, 0.0f);
+}
+
+void DPWorld::update_artillery_visual(StructVisual &v, const dp::Structure &s, float real_dt) {
+	if (!v.turret || !v.ciws_elev || !v.arty_barrel) {
+		return;
+	}
+	const bool how = s.kind == dp::Kind::Howitzer;
+	const float sim = real_dt * static_cast<float>(time_scale_);
+	v.turret->set_rotation(Vector3(0, s.arty.yaw, 0));
+	if (s.arty.rounds_left > 0) {
+		const dp::Vec2 c = s.center();
+		const float want = arty_pitch(s.kind, std::hypot(s.arty.tx - c.x, s.arty.ty - c.y));
+		v.ciws_pitch += (want - v.ciws_pitch) * std::min(1.0f, sim * (how ? 1.5f : 4.0f));
+	}
+	v.ciws_elev->set_rotation(Vector3(v.ciws_pitch, 0, 0));
+	if (s.arty.fired != v.arty_fired) {
+		v.arty_fired = s.arty.fired;
+		v.arty_recoil = 1.0f;
+		const uint32_t h = static_cast<uint32_t>(s.x * 7919 + s.y) ^ static_cast<uint32_t>(anim_time_ * 1000.0f);
+		v.flash_mesh->set_rotation(Vector3(0, 0, hash01(h) * dp::PI));
+	}
+	v.arty_recoil = std::max(0.0f, v.arty_recoil - sim * (how ? 1.2f : 4.0f));
+	// Recoil: a hard kick back, a slow run-out (howitzer); the mortar tube barely moves.
+	const float kick = v.arty_recoil * v.arty_recoil * (how ? 0.7f : 0.06f);
+	v.arty_barrel->set_position(Vector3(0, 0, kick));
+	const bool flash = s.arty.flash > 0.0f;
+	if (v.flash_mesh->is_visible() != flash) {
+		v.flash_mesh->set_visible(flash);
+		v.flash_light->set_visible(flash);
+	}
 }
 
 // ---- Power-grid pass: stand-alone searchlight. Ground: a 5 m timber light tower (four splayed legs,

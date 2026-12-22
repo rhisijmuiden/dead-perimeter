@@ -899,6 +899,7 @@ ERR_STEEP,Too steep for a road: vehicles cannot drive here.,Te steil voor een we
 ERR_BLOCKS_EXIT,"This would block a garage or hangar door: keep the two cells in front of the doors clear (roads are fine).","Dit blokkeert de deur van een garage of hangar: houd de twee vakken voor de deuren vrij (wegen mogen wel)."
 _BLOCK_STEP_3F_UI,Step 3f UI strings (DesignPiet) start here,Stap 3f UI-teksten (DesignPiet) beginnen hier
 CAT_ROADS,Roads,Wegen
+CAT_FIRE_SUPPORT,Fire support,Vuursteun
 TOOL_PATH,Gravel path,Grindpad
 TOOL_ROAD,Road,Weg
 TOOL_ROAD_REMOVE,Remove road,Weg weghalen
@@ -1183,6 +1184,69 @@ ALERT_TRENCH_DUG_BODY,The dead that walk in stay stuck until {fill} fill a cell.
 NOISE_SRC_TRENCHING,Digging,Graafwerk
 BASE_WORKERS_DIGGING,· {left} trench cells to dig,· {left} loopgraafvakken te graven
 BASE_WORKERS_DIGGING_ONLY,{n} on the crew (repairs first) · {left} trench cells to dig,{n} in de ploeg (eerst reparaties) · {left} loopgraafvakken te graven
+STRUCT_MORTAR_PIT,Mortar pit,Mortierput
+STRUCT_HOWITZER,Howitzer,Houwitserstelling
+HINT_MORTAR_PIT,"Artillery for close range: 30–300 m, 2×2, crew of 2. Fires on spotted targets only. Call fire missions from the Command panel (C).","Artillerie voor dichtbij: 30–300 m, 2×2, bemanning van 2. Vuurt alleen op gespotte doelen. Geef vuuropdrachten vanuit het Commandopaneel (C)."
+HINT_HOWITZER,"Heavy artillery: 100–1100 m (the whole map), 3×3, crew of 3. Big blasts, 6 ammo a round. Call fire missions from the Command panel (C).","Zware artillerie: 100–1100 m (de hele kaart), 3×3, bemanning van 3. Grote inslagen, 6 munitie per granaat. Geef vuuropdrachten vanuit het Commandopaneel (C)."
+RESEARCH_MORTAR_PIT,Mortar pit,Mortierput
+RESEARCH_MORTAR_PIT_DESC,A sandbagged mortar for fire missions at 30–300 m. Kills within 4 m of each impact. Needs a spotter: the target must be seen.,Een mortier achter zandzakken voor vuuropdrachten op 30–300 m. Doodt alles binnen 4 m van elke inslag. Heeft een waarnemer nodig: het doel moet gezien worden.
+RESEARCH_HOWITZER,Howitzer,Houwitser
+RESEARCH_HOWITZER_DESC,"A dug-in field gun that reaches the whole map (100–1100 m). Kills within 8 m of each impact, but costs 6 ammo a round.","Een ingegraven veldkanon dat de hele kaart haalt (100–1100 m). Doodt alles binnen 8 m van elke inslag, maar kost 6 munitie per granaat."
+TOOL_ARTY_MORTAR,Fire mission: mortars,Vuuropdracht: mortieren
+TOOL_ARTY_HOWITZER,Fire mission: howitzers,Vuuropdracht: houwitsers
+HINT_ARTY_MORTAR,Click a spotted target within range of a crewed mortar. Every mortar in range fires. Right-click or Esc cancels.,Klik op een gespot doel binnen bereik van een bemande mortier. Elke mortier binnen bereik vuurt. Rechtsklik of Esc annuleert.
+HINT_ARTY_HOWITZER,Click a spotted target within range of a crewed howitzer. Every howitzer in range fires. Right-click or Esc cancels.,Klik op een gespot doel binnen bereik van een bemande houwitser. Elke houwitser binnen bereik vuurt. Rechtsklik of Esc annuleert.
+ARTY_MORTAR,Mortars,Mortieren
+ARTY_HOWITZER,Howitzers,Houwitsers
+CMD_ARTILLERY,Artillery,Artillerie
+CMD_ARTY_ROUNDS,Rounds per gun,Granaten per stuk
+CMD_ARTY_ROUNDS_TIP,Rounds each gun fires on the next fire mission.,Aantal granaten dat elk stuk bij de volgende vuuropdracht afvuurt.
+CMD_ARTY_FIRE,Fire mission,Vuuropdracht
+CMD_ARTY_FIRE_TIP,Pick a target on the map. Every crewed gun of this type in range fires.,Kies een doel op de kaart. Elk bemand stuk van dit type binnen bereik vuurt.
+CMD_ARTY_FIRE_TIP_KIND,Pick a spotted target {min}–{max} m from a crewed gun. Every gun in range fires; each round costs {a} ammo and kills within {k} m.,Kies een gespot doel op {min}–{max} m van een bemand stuk. Elk stuk binnen bereik vuurt; elke granaat kost {a} munitie en doodt binnen {k} m.
+CMD_ARTY_CEASE,Cease fire,Staakt het vuren
+CMD_ARTY_CEASE_TIP,Stops all {name}. Shells in the air still land.,Stopt alle {name}. Granaten in de lucht komen nog neer.
+CMD_ARTY_FIRING,Firing · {n} rounds left,Vuurt · nog {n} granaten
+CMD_ARTY_NO_CREW,No crew,Geen bemanning
+CMD_ARTY_CREWED,{c} / {g} crewed,{c} / {g} bemand
+CMD_ARTY_NONE_BUILT,None built,Niet gebouwd
+CMD_ARTY_WHY_BUILD,"Build a {name} first (Build bar, Defence).","Bouw eerst een {name} (bouwbalk, Verdediging)."
+CMD_ARTY_BUILD,Build,Bouwen
+CMD_ARTY_WHY_CREW,Each gun needs a crew of {n}. Free survivors or put Defence higher in the job priority.,Elk stuk heeft {n} man bemanning nodig. Maak overlevenden vrij of zet Verdediging hoger in de werkprioriteit.
+CMD_ARTY_STATUS_FIRING,Firing,Vuurt
+SEL_ARTY_RANGE,Range,Bereik
+SEL_ARTY_RANGE_VALUE,{min}–{max} m,{min}–{max} m
+SEL_ARTY_RELOAD,Reload,Herladen
+SEL_ARTY_RELOAD_VALUE,{s} s,{s} s
+SEL_ARTY_RELOAD_SHORT,{s} s (short of crew),{s} s (te weinig bemanning)
+SEL_ARTY_MISSION,Fire mission,Vuuropdracht
+SEL_ARTY_ROUNDS_LEFT,{n} rounds left,Nog {n} granaten
+SEL_ARTY_NO_MISSION,None,Geen
+SEL_ARTY_NO_CREW,No crew,Geen bemanning
+SEL_ARTY_FIRING,Firing,Vuurt
+SEL_ARTY_READY,Ready,Gereed
+SEL_ARTY_NO_CREW_NOTE,Needs a crew of {n} before it can fire. Crews come from the Defence jobs.,Heeft {n} man bemanning nodig om te kunnen vuren. De bemanning komt uit de Verdedigingstaken.
+SEL_ARTY_HINT_AIM,Click a target on the map. Right-click or Esc cancels.,Klik op een doel op de kaart. Rechtsklik of Esc annuleert.
+SEL_ARTY_FACTS,Fire missions go to every crewed gun of this type in range. Each round kills within {k} m and costs {a} ammo.,Vuuropdrachten gaan naar elk bemand stuk van dit type binnen bereik. Elke granaat doodt binnen {k} m en kost {a} munitie.
+TOAST_ARTY_ORDERED,"{name}: fire mission, {g} firing, {r} per gun. First impact in {s} s.","{name}: vuuropdracht, {g} vuren, {r} per stuk. Eerste inslag over {s} s."
+TOAST_ARTY_CEASE,Cease fire: {n} stopped.,Staakt het vuren: {n} gestopt.
+TIP_ARTY,{g} firing × {r} · {a} ammo · impact in {s} s,{g} vuren × {r} · {a} munitie · inslag over {s} s
+TIP_ARTY_RANGE,Range {min}–{max} m · {r} per gun,Bereik {min}–{max} m · {r} per stuk
+TIP_ARTY_SHORT_AMMO,not enough ammo for every round,niet genoeg munitie voor alle granaten
+ALERT_ARTY_TITLE,{name}: {n} killed,{name}: {n} gedood
+ALERT_ARTY_TITLE_NONE,{name}: nothing hit,{name}: niets geraakt
+ALERT_ARTY_BODY,"Fire mission done, {m} m {from} of the base.","Vuuropdracht klaar, {m} m {from} van de basis."
+ALERT_ARTY_BODY_NOWHERE,Fire mission done.,Vuuropdracht klaar.
+ERR_NO_GUNS,No guns of this type built yet,Nog geen stukken van dit type gebouwd
+ERR_NO_CREW,No gun of this type has a crew,Geen enkel stuk van dit type is bemand
+ERR_TOO_CLOSE,Too close: inside the guns' minimum range,Te dichtbij: binnen het minimale bereik van de stukken
+ERR_ARTY_OUT_OF_RANGE,Out of range of every crewed gun,Buiten bereik van elk bemand stuk
+ERR_NOT_SPOTTED,"Not spotted: nobody sees this spot. Use a drone, radar or the aerostat","Niet gespot: niemand ziet deze plek. Gebruik een drone, radar of de ballon"
+ERR_NO_AMMO,Not enough ammo for a round,Niet genoeg munitie voor een granaat
+ERR_ARTY_REFUSED,The guns cannot fire there,De stukken kunnen daar niet op vuren
+JOB_GUN_CREW,Gun crew,Stukbemanning
+NOISE_SRC_ARTILLERY,Artillery,Artillerie
+BRANCH_ARTILLERY,Artillery,Artillerie
 MINIMAP_TIP,"Click or drag: look there. Right-click: send the selected squad, vehicle or drone there.","Klik of sleep: kijk daar. Rechtsklik: stuur de geselecteerde groep, het voertuig of de drone daarheen."
 LEVEL_WINDMILL_1,Large windmill,Grote windmolen
 LEVEL_WINDMILL_2,Wind turbine,Windturbine

@@ -24,13 +24,19 @@ const LevelSelection := preload("res://ui/level_selection.gd")
 const ContactsList := preload("res://ui/contacts_list.gd")
 const VehicleSelection := preload("res://ui/vehicle_selection.gd")
 const VehicleSection := preload("res://ui/vehicle_section.gd")
+const ArtillerySelection := preload("res://ui/artillery_selection.gd")
 const Catalog := preload("res://scripts/build_catalog.gd")
 
 ## Power draw of consumer kinds, for the tile caption (contract values).
 const POWER_USE := {"water_pump": 3, "barracks": 2, "ciws": 8, "motion_sensor": 0.2}
 const LOW_FUEL := 60.0
 const LOW_AMMO := 400
-const TILE_W := 124
+## 118 (was 124) plus BAR_SHIFT: the eight-slot bar must clear the left panels (selection panel 24..404,
+## command panel 24..464) and the speed plate on the right; before, it covered the selection panel's
+## lowest rows (artillery: rounds and Cease fire were under it).
+const TILE_W := 118
+## The build bar sits this far right of the screen centre, centred between the left panels and the speed plate.
+const BAR_SHIFT := 92
 const TILE_SLOTS := 8  # Base has eight tools since trenches (seven since forest clearing, Roads six)
 
 var world: Node
@@ -112,6 +118,7 @@ var _blast_n := 0
 var _blast_kills := 0
 # Step 3f: vehicles.
 var _veh_sel: VBoxContainer       # vehicle_selection.gd (garage / hangar bays) in the selection panel
+var _arty_sel: VBoxContainer      # artillery_selection.gd (mortar pit / howitzer) in the selection panel
 var _veh_seen := {}               # vehicle id -> {name, kind, pos, fuel_ok} from the last poll
 
 
@@ -150,7 +157,8 @@ func setup(p_world: Node, p_build: Node, p_rig: Node3D) -> void:
 			"requisition_inbound", "squad_arrived", "soldier_lost", "turret_alert", "squad_promoted",
 			"sensor_alert", "mine_blast", "drone_report", "roaming_horde_spawned", "aerostat_arrived",
 			"vehicle_arrived", "vehicle_lost", "vehicle_order_done",
-			"air_support_inbound", "decoy_dropped", "bomb_dropped", "clearing_done", "trench_dug"]:
+			"air_support_inbound", "decoy_dropped", "bomb_dropped", "clearing_done", "trench_dug",
+			"fire_mission_done"]:
 		if world.has_signal(sig):
 			world.connect(sig, Callable(self, "_on_" + sig))
 	build.tool_changed.connect(_on_tool_changed)
@@ -174,6 +182,9 @@ func setup(p_world: Node, p_build: Node, p_rig: Node3D) -> void:
 	_intel_sel.world = world
 	_intel_sel.build = build
 	_intel_sel.hud = self
+	_arty_sel.world = world
+	_arty_sel.build = build
+	_arty_sel.hud = self
 	_level_sel.world = world
 	_level_sel.hud = self
 	_on_category_changed(build.category)
@@ -959,6 +970,11 @@ func _build_selection_panel() -> void:
 	_intel_sel.visible = false
 	v.add_child(_intel_sel)
 
+	# Artillery: mortar pit / howitzer (range, reload, fire mission).
+	_arty_sel = ArtillerySelection.new()
+	_arty_sel.visible = false
+	v.add_child(_arty_sel)
+
 	# Vehicle buildings (step 3f): garage / heavy hangar bays.
 	_veh_sel = VehicleSelection.new()
 	_veh_sel.visible = false
@@ -1017,6 +1033,8 @@ func _build_build_bar() -> void:
 	p.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	p.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	p.offset_bottom = -24
+	p.offset_left = BAR_SHIFT
+	p.offset_right = BAR_SHIFT
 	add_child(p)
 	_build_plate = p
 	var v := UIKit.vbox(10)
@@ -1998,6 +2016,7 @@ func _noise_icon(kind: String) -> String:
 		"radio_mast": return "radio_mast"
 		"clearing": return "clear_forest"
 		"trenching": return "trench"
+		"artillery": return "howitzer"
 	return "noise"
 
 
@@ -2246,6 +2265,11 @@ func _on_action_result(r: Dictionary) -> void:
 					"cost": Settings.fmt_int(int(r.get("cost", 0)))}), T.OK)
 		elif key in ["TOAST_DRONE_SENT", "TOAST_AEROSTAT_MOVING", "TOAST_AEROSTAT_LATER", "TOAST_AIR_ORDERED"]:
 			show_toast(tr(key).format({"s": Settings.fmt_int(maxi(1, roundi(float(r.get("eta", 0.0)))))}), T.OK)
+		elif key == "TOAST_ARTY_ORDERED":
+			var ak := str(r.get("kind", "mortar"))
+			show_toast(tr(key).format({"name": tr(Catalog.ARTILLERY.get(ak, Catalog.ARTILLERY.mortar).name),
+					"g": Settings.fmt_int(int(r.get("guns", 1))), "r": Settings.fmt_int(int(r.get("rounds", 1))),
+					"s": Settings.fmt_int(maxi(1, roundi(float(r.get("eta", 0.0)))))}), T.OK)
 		elif key in ["TOAST_ROAD_LAID", "TOAST_PATH_LAID", "TOAST_ROAD_REMOVED"]:
 			show_toast(tr(key).format({"n": Settings.fmt_int(int(r.get("n", 0))),
 					"cost": Settings.fmt_int(int(r.get("cost", 0)))}), T.OK)
@@ -2335,6 +2359,7 @@ func _refresh_selection() -> void:
 	var unmanned := _refresh_jobs(kind, info)
 	_refresh_turret_selection(kind, info)
 	_intel_sel.refresh(kind, cell, info, state, _sel.status)
+	_arty_sel.refresh(kind, info, state, _sel.status)
 	var level_name: String = _level_sel.refresh(kind, cell, info, state)
 	if level_name != "":
 		_sel.name.text = tr(level_name)
@@ -3383,6 +3408,45 @@ func _on_bomb_dropped(kills: int, x: float, y: float) -> void:
 			[["ALERT_SHOW"], func() -> void: _focus_point(p)], 10.0)
 
 
+# Artillery: fire mission done -------------------------------------------------------------
+
+## The core sends the mission's target (x, y in metres) too; without it "Show" goes to where the last
+## mission of this kind was called.
+func _on_fire_mission_done(kind: String, kills: int, x := NAN, y := NAN) -> void:
+	var a: Dictionary = Catalog.ARTILLERY.get(kind, Catalog.ARTILLERY.mortar)
+	var title: Array = ["ALERT_ARTY_TITLE", {"name": [a.name], "n": kills}] if kills > 0 \
+			else ["ALERT_ARTY_TITLE_NONE", {"name": [a.name]}]
+	var side: Array = [["ALERT_KILLED"], ["{n}", {"n": kills}]]
+	var at: Variant = build.arty_last_target.get(kind) if build else null
+	if is_finite(x) and is_finite(y):
+		at = build.ground_point(x, y) if build else Catalog.point_to_world(x, y)
+	if at is Vector3:
+		var p: Vector3 = at
+		_alerts.push("intel", a.icon, title, ["ALERT_ARTY_BODY", _where_args(p)], side,
+				[["ALERT_SHOW"], func() -> void: _focus_point(p)], 10.0)
+	else:
+		_alerts.push("intel", a.icon, title, ["ALERT_ARTY_BODY_NOWHERE"], side, [], 10.0)
+	if _command.visible:
+		_command.refresh(world.call("get_state"))
+
+
+## Cursor tip line for the fire mission tool: "2 guns × 3 rounds · 12 ammo · impact in 6 s", or the
+## range when no gun would fire.
+func _arty_tip(info: Dictionary) -> void:
+	var guns := int(info.get("guns", 0))
+	if guns > 0:
+		_tip_labels.count.text = tr("TIP_ARTY").format({"g": Settings.fmt_int(guns),
+				"r": Settings.fmt_int(int(info.get("rounds", 1))), "a": Settings.fmt_int(int(info.get("ammo", 0))),
+				"s": Settings.fmt_int(maxi(1, roundi(float(info.get("eta", 0.0)))))})
+	else:
+		_tip_labels.count.text = tr("TIP_ARTY_RANGE").format({"min": Settings.fmt_int(roundi(float(info.get("min_m", 0.0)))),
+				"max": Settings.fmt_int(roundi(float(info.get("max_m", 0.0)))), "r": Settings.fmt_int(int(info.get("rounds", 1)))})
+	var ammo := int(info.get("ammo", 0))
+	_tip_labels.cost_row.visible = false
+	if ammo > int(state.get("ammo", ammo)):
+		_tip_labels.count.text += "  ·  " + tr("TIP_ARTY_SHORT_AMMO")
+
+
 func _on_aerostat_arrived() -> void:
 	_alerts.push("info", "aerostat", ["ALERT_AEROSTAT_TITLE"], ["ALERT_AEROSTAT_BODY"], [],
 			[["ALERT_MOVE"], func() -> void:
@@ -3613,7 +3677,9 @@ func _point_tip(tool: String, info: Dictionary) -> void:
 	_tip_labels.keys.visible = false
 	_tip_labels.name.text = tr(Catalog.name_key(tool))
 	var valid: bool = info.get("valid", false)
-	if Catalog.AIR_TOOLS.has(tool):  # air support: flight time from the map edge and the CP price
+	if Catalog.ARTY_TOOLS.has(tool):  # artillery: guns that would fire, rounds, ammo and time to impact
+		_arty_tip(info)
+	elif Catalog.AIR_TOOLS.has(tool):  # air support: flight time from the map edge and the CP price
 		_tip_labels.count.text = tr("TIP_AIR").format({"s": Settings.fmt_int(maxi(1, roundi(float(info.get("eta", 0.0))))),
 				"cost": Settings.fmt_int(int(info.get("cost", 0)))})
 	else:

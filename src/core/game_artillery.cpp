@@ -1,0 +1,320 @@
+// Artillery: mortar pits and howitzers fire HE missions on a spotted point. Contract:
+// docs/ARCHITECTURE.md "Artillery: mortar pit and howitzer (fire missions)". The player calls every
+// mission; a gun turns to the bearing, fires a round per reload while it has crew and ammo, and the
+// shell lands after its flight time, scattered around the target. Shells only hurt the dead.
+#include "game.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace dp {
+
+const char *arty_kind_id(Kind k) {
+	switch (k) {
+		case Kind::MortarPit:
+			return "mortar";
+		case Kind::Howitzer:
+			return "howitzer";
+		default:
+			return "";
+	}
+}
+
+Kind arty_kind_from_id(const std::string &id) {
+	if (id == "mortar" || id == "mortar_pit") {
+		return Kind::MortarPit;
+	}
+	if (id == "howitzer") {
+		return Kind::Howitzer;
+	}
+	return Kind::None;
+}
+
+float Game::arty_reload_s(Kind k, int crew) {
+	const int i = std::clamp(crew, 1, 3) - 1;
+	return k == Kind::Howitzer ? HOWITZER_RELOAD_S[i] : MORTAR_RELOAD_S[i];
+}
+
+float Game::arty_flight_s(Kind k, float d) {
+	return k == Kind::Howitzer ? HOWITZER_FLIGHT_S + d / HOWITZER_FLIGHT_MS : MORTAR_FLIGHT_S + d / MORTAR_FLIGHT_MS;
+}
+
+void Game::reset_artillery() {
+	shells_.clear();
+	arty_noise_ = 0.0f;
+	next_mission_ = 1;
+	missions_.clear();
+	arty_idx_.clear();
+	arty_idx_ver_ = ~0u;
+	arty_rng_ = Rng(seed * 0xA24BAED4963EE407ull + 707u);
+}
+
+bool Game::target_spotted(float x, float y) const {
+	if (point_seen(x, y)) {
+		return true;
+	}
+	for (const Contact &c : contacts_) {
+		const float r = contact_radius(c.count) + ARTY_SPOT_MARGIN_M;
+		const float dx = c.x - x, dy = c.y - y;
+		if (dx * dx + dy * dy <= r * r) {
+			return true;
+		}
+	}
+	return false;
+}
+
+ArtyCheck Game::can_fire_mission(const std::string &kind, float x, float y, int rounds) const {
+	ArtyCheck c;
+	const Kind k = arty_kind_from_id(kind);
+	rounds = std::clamp(rounds, 1, ARTY_MAX_ROUNDS);
+	const float mw = static_cast<float>(terrain.w) * CELL, mh = static_cast<float>(terrain.h) * CELL;
+	const bool on_map = std::isfinite(x) && std::isfinite(y) && x >= 0.0f && y >= 0.0f && x <= mw && y <= mh;
+	if (k != Kind::None) {
+		c.min_m = arty_min_m(k);
+		c.max_m = arty_max_m(k);
+	}
+	int built = 0, crewed = 0, too_close = 0;
+	float nearest = 1e30f;
+	if (k != Kind::None && on_map) {
+		for (const Structure &s : structures) {
+			if (s.kind != k) {
+				continue;
+			}
+			++built;
+			if (s.jobs_filled <= 0) {
+				continue;
+			}
+			++crewed;
+			const Vec2 g = s.center();
+			const float d = std::hypot(x - g.x, y - g.y);
+			if (d < c.min_m) {
+				++too_close;
+			} else if (d <= c.max_m) {
+				++c.guns;
+				nearest = std::min(nearest, d);
+			}
+		}
+	}
+	const int per = k == Kind::Howitzer ? HOWITZER_AMMO : MORTAR_AMMO;
+	c.ammo = c.guns * rounds * per;
+	if (c.guns > 0) {
+		c.eta = arty_flight_s(k, nearest);
+	}
+	const int node = k == Kind::Howitzer ? static_cast<int>(Research::Howitzer) : static_cast<int>(Research::MortarPit);
+	if (game_over) {
+		c.reason = "ERR_GAME_OVER";
+	} else if (k == Kind::None) {
+		c.reason = "ERR_UNKNOWN_ORDER";
+	} else if (!research_done(static_cast<Research>(node))) {
+		c.reason = "ERR_NOT_RESEARCHED";
+		c.requires_node = research_info(node).id;
+	} else if (!on_map) {
+		c.reason = "ERR_OFF_MAP";
+	} else if (built == 0) {
+		c.reason = "ERR_NO_GUNS";
+	} else if (crewed == 0) {
+		c.reason = "ERR_NO_CREW";
+	} else if (c.guns == 0) {
+		c.reason = too_close > 0 ? "ERR_TOO_CLOSE" : "ERR_OUT_OF_RANGE";
+	} else if (!target_spotted(x, y)) {
+		c.reason = "ERR_NOT_SPOTTED";
+	} else if (ammo < per) {
+		c.reason = "ERR_NO_AMMO";
+	} else {
+		c.ok = true;
+	}
+	return c;
+}
+
+ArtyCheck Game::fire_mission(const std::string &kind, float x, float y, int rounds) {
+	ArtyCheck c = can_fire_mission(kind, x, y, rounds);
+	if (!c.ok) {
+		return c;
+	}
+	const Kind k = arty_kind_from_id(kind);
+	rounds = std::clamp(rounds, 1, ARTY_MAX_ROUNDS);
+	const int id = next_mission_++;
+	MissionTally m;
+	m.id = id;
+	m.kind = k;
+	m.x = x;
+	m.y = y;
+	missions_.push_back(m);
+	for (Structure &s : structures) {
+		if (s.kind != k || s.jobs_filled <= 0) {
+			continue;
+		}
+		const Vec2 g = s.center();
+		const float d = std::hypot(x - g.x, y - g.y);
+		if (d < c.min_m || d > c.max_m) {
+			continue;
+		}
+		s.arty.mission = id;
+		s.arty.rounds_left = rounds;
+		s.arty.tx = x;
+		s.arty.ty = y;
+	}
+	return c;
+}
+
+int Game::cease_fire(const std::string &kind) {
+	const Kind k = arty_kind_from_id(kind);
+	if (!kind.empty() && k == Kind::None) {
+		return 0;
+	}
+	int n = 0;
+	for (Structure &s : structures) {
+		if (is_artillery(s.kind) && (kind.empty() || s.kind == k) && s.arty.rounds_left > 0) {
+			s.arty.rounds_left = 0;
+			++n;
+		}
+	}
+	return n;
+}
+
+// Structure indices of every gun, rebuilt when structures were added or removed (update_artillery
+// runs every substep; walking all structures for a handful of guns is the bulk of its cost).
+const std::vector<int> &Game::arty_guns() {
+	if (arty_idx_ver_ != structures_version || (!arty_idx_.empty() && static_cast<size_t>(arty_idx_.back()) >= structures.size())) {
+		arty_idx_ver_ = structures_version;
+		arty_idx_.clear();
+		for (size_t i = 0; i < structures.size(); ++i) {
+			if (is_artillery(structures[i].kind)) {
+				arty_idx_.push_back(static_cast<int>(i));
+			}
+		}
+	}
+	return arty_idx_;
+}
+
+void Game::shell_impact(const Shell &sh) {
+	const bool how = sh.kind == Kind::Howitzer;
+	const int kills = how ? walker_blast(sh.x1, sh.y1, HOWITZER_KILL_R, HOWITZER_HURT_R, HOWITZER_HURT_DMG, true)
+						  : walker_blast(sh.x1, sh.y1, MORTAR_KILL_R, MORTAR_HURT_R, MORTAR_HURT_DMG, true);
+	GameEvent e;
+	e.type = GameEvent::ArtilleryImpact;
+	e.kind = sh.kind;
+	e.a = kills;
+	e.f = sh.x1;
+	e.g = sh.y1;
+	events.push_back(e);
+	for (MissionTally &m : missions_) {
+		if (m.id == sh.mission) {
+			m.kills += kills;
+			break;
+		}
+	}
+}
+
+void Game::update_artillery(float dt) {
+	arty_noise_ = std::max(0.0f, arty_noise_ - dt / ARTY_NOISE_S);
+	const float mw = static_cast<float>(terrain.w) * CELL, mh = static_cast<float>(terrain.h) * CELL;
+	const std::vector<int> &guns = arty_guns();
+	for (const int i : guns) {
+		Structure &s = structures[static_cast<size_t>(i)];
+		if (!is_artillery(s.kind)) {
+			continue; // removed since the list was built (a stale list only ever misses a new gun)
+		}
+		ArtyState &a = s.arty;
+		a.flash = std::max(0.0f, a.flash - dt);
+		a.reload = std::max(0.0f, a.reload - dt);
+		if (a.rounds_left <= 0) {
+			continue;
+		}
+		if (s.jobs_filled <= 0) {
+			a.rounds_left = 0; // the crew left: the mission is over for this gun
+			continue;
+		}
+		const bool how = s.kind == Kind::Howitzer;
+		const Vec2 g = s.center();
+		const float want = yaw_of(a.tx - g.x, a.ty - g.y);
+		const float diff = wrap_angle(want - a.yaw);
+		const float step = (how ? HOWITZER_TURN : MORTAR_TURN) * dt;
+		a.yaw = std::fabs(diff) <= step ? want : wrap_angle(a.yaw + (diff > 0.0f ? step : -step));
+		if (std::fabs(wrap_angle(want - a.yaw)) > ARTY_AIM_TOL || a.reload > 0.0f) {
+			continue;
+		}
+		const int per = how ? HOWITZER_AMMO : MORTAR_AMMO;
+		if (ammo < per) {
+			a.rounds_left = 0; // out of ammo: OutOfAmmo comes from the usual check
+			continue;
+		}
+		ammo -= per;
+		--a.rounds_left;
+		++a.fired;
+		a.reload = arty_reload_s(s.kind, s.jobs_filled);
+		a.flash = 0.12f;
+		arty_noise_ = std::min(1.0f, arty_noise_ + (how ? ARTY_NOISE_HOWITZER : ARTY_NOISE_MORTAR));
+		const float d = std::hypot(a.tx - g.x, a.ty - g.y);
+		const float sr = how ? HOWITZER_SCATTER_M + HOWITZER_SCATTER_F * d : MORTAR_SCATTER_M + MORTAR_SCATTER_F * d;
+		const float ang = arty_rng_.range(-PI, PI), rr = sr * std::sqrt(arty_rng_.uniform());
+		Shell sh;
+		sh.kind = s.kind;
+		sh.mission = a.mission;
+		sh.x0 = g.x;
+		sh.y0 = g.y;
+		sh.x1 = clampf(a.tx + std::cos(ang) * rr, 0.01f, mw - 0.01f);
+		sh.y1 = clampf(a.ty + std::sin(ang) * rr, 0.01f, mh - 0.01f);
+		sh.flight = arty_flight_s(s.kind, d);
+		sh.apex = how ? 40.0f + d * 0.12f : 25.0f + d * 0.25f;
+		shells_.push_back(sh);
+		for (MissionTally &m : missions_) {
+			if (m.id == a.mission) {
+				++m.fired;
+				break;
+			}
+		}
+		GameEvent e;
+		e.type = GameEvent::ArtilleryFired;
+		e.kind = s.kind;
+		e.a = i;
+		e.f = g.x;
+		e.g = g.y;
+		events.push_back(e);
+	}
+	for (size_t i = 0; i < shells_.size();) {
+		Shell &sh = shells_[i];
+		sh.t += dt;
+		if (sh.t < sh.flight) {
+			++i;
+			continue;
+		}
+		const Shell done = sh;
+		shells_.erase(shells_.begin() + static_cast<std::ptrdiff_t>(i));
+		shell_impact(done);
+		if (game_over) {
+			return;
+		}
+	}
+	// A mission is done when no gun still has rounds for it and none of its shells is in the air.
+	for (size_t m = 0; m < missions_.size();) {
+		const MissionTally &t = missions_[m];
+		bool live = false;
+		for (const int i : guns) {
+			const Structure &s = structures[static_cast<size_t>(i)];
+			if (is_artillery(s.kind) && s.arty.mission == t.id && s.arty.rounds_left > 0) {
+				live = true;
+				break;
+			}
+		}
+		for (size_t k = 0; !live && k < shells_.size(); ++k) {
+			live = shells_[k].mission == t.id;
+		}
+		if (live) {
+			++m;
+			continue;
+		}
+		if (t.fired > 0) { // a mission replaced (or ceased) before its first round leaves no report
+			GameEvent e;
+			e.type = GameEvent::FireMissionDone;
+			e.kind = t.kind;
+			e.a = t.kills;
+			e.f = t.x;
+			e.g = t.y;
+			events.push_back(e);
+		}
+		missions_.erase(missions_.begin() + static_cast<std::ptrdiff_t>(m));
+	}
+}
+
+} // namespace dp
