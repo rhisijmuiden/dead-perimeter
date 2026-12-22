@@ -495,7 +495,9 @@ func _hq(w: Node3D) -> void:
 		var sec: Dictionary = w.preview_upgrade_section(start, 2)
 		print("loop upgrade: %d cells, cost %d (section: %d cells)" % [loop["cells"].size(), loop["cost"], sec["cells"].size()])
 		_check(loop["valid"] and loop["cells"].size() > sec["cells"].size(), "loop goes through the gate %s" % [loop["cells"].size()])
-		_check(loop["cost"] == ceili(loop["cells"].size() * 3 * 0.9), "loop 10 %% cheaper (%d)" % loop["cost"])
+		# The two gates come along at double price: (cells - 2) x 3 + 2 x 6 = (cells + 2) x 3.
+		_check(loop["cost"] == ceili((loop["cells"].size() + 2) * 3 * 0.9), "loop 10 %% cheaper, gates included (%d)" % loop["cost"])
+		_check(w.get_cell_info(Vector2i(x0 + 6, y0)).get("tier", 0) == 1, "gate reports its tier")
 		var m0: int = w.get_state()["materials"]
 		_check(w.upgrade_loop(start, 2) == loop["cells"].size(), "upgrade_loop ordered")
 		_check(w.get_state()["materials"] == m0 - loop["cost"] and w.get_state()["upgrading"] == loop["cells"].size(), "loop paid and queued")

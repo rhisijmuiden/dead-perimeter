@@ -29,7 +29,8 @@ void mg_lamp(MeshBuilder &mb);
 // Gate: posts, motor, lamp, kerb (root frame, gate across local Z) and the swinging leaf (hinge
 // frame, leaf along -Z from the hinge).
 void gate_frame(MeshBuilder &mb);
-void gate_leaf(MeshBuilder &mb);
+// tier = the gate's wall tier: 1-2 bar gate, 3-4 full steel sheet, 5-6 armoured plate, 7 blast door.
+void gate_leaf(MeshBuilder &mb, int tier = 1);
 
 // Map house: walls, gable roof with overhang, door, framed windows, chimney, gutters, plinth,
 // a few props; `glass` gets the window panes (dark, glossy material). wx/wz footprint metres.

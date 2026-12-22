@@ -177,6 +177,10 @@ constexpr float MG_DRILL_BONUS = 0.10f; // hit chance +10 points
 constexpr float SEARCHLIGHT_MULT = 2.0f, SEARCHLIGHT_OPTICS_MULT = 2.5f;
 constexpr float FAST_TRAVERSE_RATE = 140.0f * DEG; // MG yaw speed per second (was MG_YAW_RATE)
 constexpr float REINFORCED_GATE_MULT = 2.0f;
+// Gate tiers (Reinder 2026-12-20): gates take the tier of the wall they are set in and upgrade in
+// place like walls. HP scales with the wall tier HP; an upgrade costs GATE_UPGRADE_MULT x the wall
+// cost difference per gate cell.
+constexpr int GATE_UPGRADE_MULT = 2;
 constexpr float IRRIGATION_BONUS = 0.25f; // fields +25 % food (adds to the farmhouse boost)
 constexpr float LARGE_STORAGE_MULT = 1.5f; // warehouse capacities +50 %
 // Wall tiers (index = tier, 0 unused).
@@ -1886,6 +1890,12 @@ private:
 	int resolve_tier(int tier) const;
 	void line_cells(CellPos from, CellPos to, std::vector<CellPos> &out) const;
 	WallPreview upgrade_preview(const std::vector<CellPos> &cand, int tier, bool loop_discount = false) const;
+	// Materials to take structure s (wall or gate) from its tier to `tier`.
+	int upgrade_diff(const Structure &s, int tier) const;
+public:
+	// Max HP of a gate of kind k at wall tier `tier` (reinforced gates research included).
+	float gate_max_hp(Kind k, int tier) const;
+private:
 	int order_upgrades(const WallPreview &p, bool loop_discount = false);
 	void upgrade_removed(int idx);
 	float mg_yaw_rate() const;
