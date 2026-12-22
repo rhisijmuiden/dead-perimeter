@@ -2988,3 +2988,20 @@ consumers past the limit went dark without a word, served in build order, so the
   | no turbines, 42 | 8.2 → 0 | 426 → 324 L | 0 |
   | no turbines, 7 | 0 → 0 | 455 → 344 L | 0 |
   | no turbines, 1234 | 60.1 (day 5) → 0 | 444 → 346 L | 0 |
+
+## Balance pass 8: water (2026-12-22)
+
+A day 1-10 probe (seeds 42/7/1234, base growing to ~57 people) found no water shortage at all: one
+hand pump (48 water a day) carries about 32 people, and the electric pump (6 an hour, 144 a day)
+overflows the 100 water store by 110-164 a day. Its 3 kW draw ran around the clock even while its
+output was thrown away, which made it the first thing to push a grid short at night. The water
+numbers stay as they are; only the waste goes:
+
+- **A full store stops the electric pumps**: once water reaches the cap, `water_pumps_idle()` turns
+  on: water pumps make nothing and draw 0 kW (`need_of`). They start again when the stock drops
+  below `WATER_PUMP_RESTART` (90 %) of the cap, so they do not flick on and off every step.
+- Hand pumps are people carrying buckets, not machines: they keep working (excess lost as before).
+- Cell info `pump_idle` on a water pump; `get_state().water_pumps_idle`. HUD: the pump's
+  production line reads `SEL_PUMP_IDLE` ("Store full: stopped, no power used") while idle; the
+  build hint says so too.
+- Tests: `tests/core/test_water_balance.cpp`.

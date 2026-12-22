@@ -767,6 +767,9 @@ Dictionary DPWorld::get_cell_info(const Vector2i &cell) const {
 			case dp::Kind::Windmill:
 			case dp::Kind::Generator:
 				d["production"] = static_cast<double>(s->production);
+				if (s->kind == dp::Kind::WaterPump) {
+					d["pump_idle"] = game_.water_pumps_idle(); // balance pass 8: store full, pump stopped
+				}
 				break;
 			default:
 				break;
@@ -1321,6 +1324,7 @@ Dictionary DPWorld::get_state() const {
 	d["ammo"] = game_.ammo;
 	d["power_produced"] = static_cast<double>(game_.power_produced());
 	d["power_demand"] = static_cast<double>(game_.power_demand());
+	d["water_pumps_idle"] = game_.water_pumps_idle(); // balance pass 8
 	d["power_unfed"] = game_.power_unfed(); // balance pass 7: consumers a short grid left dark
 	d["walls_breached"] = game_.walls_breached;
 	d["repairing"] = game_.repairing();

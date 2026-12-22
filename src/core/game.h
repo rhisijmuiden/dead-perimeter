@@ -104,6 +104,10 @@ constexpr float FARMHOUSE_RANGE = 8.0f; // metres, footprint edge to edge
 constexpr float HAND_PUMP_WATER_H = 2.0f;
 constexpr float WATER_PUMP_WATER_H = 6.0f;
 constexpr float WATER_PUMP_KW = 3.0f;
+// Balance pass 8 (water): electric water pumps stop (no water, no power draw) once the water store is
+// full, and start again when it drops below WATER_PUMP_RESTART of the cap (hand pumps are people, not
+// machines: they keep carrying).
+constexpr float WATER_PUMP_RESTART = 0.9f;
 constexpr float FIELD_TRAMPLE_DPS = 0.5f; // HP/s per walker standing in a field
 // Housing.
 constexpr int TENT_HOUSING = 4;
@@ -2005,6 +2009,7 @@ public:
 	float power_demand() const { return power_demand_; }
 	// Balance pass 7: consumers on a grid that could not feed them this step.
 	int power_unfed() const { return power_unfed_; }
+	bool water_pumps_idle() const { return water_pumps_idle_; } // balance pass 8: store full, electric pumps stopped
 	CellPos command_post_cell() const { return cp_cell_; }
 	// Survivor paths. Cells survivors may walk on: open ground, fields and own gates (open or
 	// closed); not water, houses or any other structure.
@@ -2455,6 +2460,7 @@ private:
 	bool out_of_fuel_sent_ = false;
 	// Balance pass 7: power-short alert (see POWER_SHORT_DELAY_H).
 	bool power_short_sent_ = false; // already fired in this day / night
+	bool water_pumps_idle_ = false; // balance pass 8: water store full, electric pumps off until < WATER_PUMP_RESTART
 	bool power_short_night_ = false; // the phase power_short_sent_ belongs to
 	float power_short_hours_ = 0.0f; // game hours some consumer has gone unfed in a row
 	int power_unfed_ = 0; // consumers short of power this step (connected, needing power, not served)

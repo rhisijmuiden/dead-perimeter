@@ -566,6 +566,13 @@ void Game::update_economy(float dt, float game_hours) {
 	const bool night = clock.is_night();
 	const float ws = work_speed();
 	float food_prod = 0.0f, water_prod = 0.0f, irrigation = 0.0f;
+	// Balance pass 8: a full water store stops the electric pumps (hysteresis to WATER_PUMP_RESTART).
+	const float wcap = water_cap();
+	if (water >= wcap - 0.01f) {
+		water_pumps_idle_ = true;
+	} else if (water < WATER_PUMP_RESTART * wcap) {
+		water_pumps_idle_ = false;
+	}
 	if (farm_boost_version_ != structures_version || farm_boost_.size() != structures.size()) {
 		refresh_farm_boost();
 	}
@@ -579,7 +586,7 @@ void Game::update_economy(float dt, float game_hours) {
 				water_prod += s.production;
 				break;
 			case Kind::WaterPump:
-				s.production = s.powered ? WATER_PUMP_WATER_H * staff : 0.0f;
+				s.production = s.powered && !water_pumps_idle_ ? WATER_PUMP_WATER_H * staff : 0.0f;
 				water_prod += s.production;
 				break;
 			case Kind::Farmhouse:
