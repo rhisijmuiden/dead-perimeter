@@ -332,7 +332,7 @@ RESEARCH_WALL_T5_DESC,"Tier 5 walls: welded steel panels between I-beam posts. 6
 RESEARCH_WALL_T6,Concrete T-walls,Betonnen T-muren
 RESEARCH_WALL_T6_DESC,"Tier 6 walls: concrete T-wall blocks with a scaffold walkway. 900 HP, 40 materials a cell.","Muren van tier 6: betonnen T-muurblokken met een steigerpad. 900 HP, 40 materiaal per vak."
 RESEARCH_WALL_T7,Reinforced concrete,Gewapend beton
-RESEARCH_WALL_T7_DESC,"Tier 7 walls: a tall poured wall with a parapet and a wide walkway. 1,400 HP, 60 materials a cell.","Muren van tier 7: een hoge gestorte muur met borstwering en een breed looppad. 1.400 HP, 60 materiaal per vak."
+RESEARCH_WALL_T7_DESC,"Tier 7 walls: a tall poured wall with a parapet and a wide walkway. 1,400 HP, 60 materials a cell. The dead do a tenth of their damage to it and go looking for gates and weaker walls instead.","Muren van tier 7: een hoge gestorte muur met borstwering en een breed looppad. 1.400 HP, 60 materiaal per vak. De doden doen er een tiende van hun schade op en gaan op zoek naar poorten en zwakkere muren."
 RESEARCH_REINFORCED_GATES,Reinforced gates,Versterkte poorten
 RESEARCH_REINFORCED_GATES_DESC,"Gates get twice the HP, including the gates you already have.","Poorten krijgen dubbel zoveel HP, ook de poorten die er al staan."
 RESEARCH_MG_DRILL,MG drill,MG-training
@@ -363,7 +363,7 @@ SEL_NOTE_WALL_T3,"Chain-link with razor wire. You can see through it, and so can
 SEL_NOTE_WALL_T4,A solid log palisade with a walkway behind it.,Een dichte palissade van boomstammen met een looppad erachter.
 SEL_NOTE_WALL_T5,"Welded steel panels. Strong, with gaps you can see through.","Gelaste stalen panelen. Sterk, met kieren waar je doorheen kijkt."
 SEL_NOTE_WALL_T6,Concrete T-wall blocks with a scaffold walkway.,Betonnen T-muurblokken met een steigerpad.
-SEL_NOTE_WALL_T7,Poured reinforced concrete with a parapet. The strongest wall you can build.,Gestort gewapend beton met borstwering. De sterkste muur die je kunt bouwen.
+SEL_NOTE_WALL_T7,"Poured reinforced concrete with a parapet. The dead barely scratch it, so they walk round to the gates and weaker walls.","Gestort gewapend beton met borstwering. De doden krijgen er nauwelijks vat op, dus lopen ze om naar de poorten en zwakkere muren."
 BRANCH_CONSTRUCTION,Construction,Bouw
 BRANCH_DEFENCE,Defence,Verdediging
 BRANCH_ECONOMY,Economy,Economie

@@ -972,3 +972,54 @@ TEST_CASE("gate tiers: a gate takes its wall's tier and upgrades in place at dou
 	CHECK(gs->max_hp == doctest::Approx(g.gate_max_hp(Kind::Gate, 4)));
 	CHECK(gs->hp == doctest::Approx(g.gate_max_hp(Kind::Gate, 4) - 50.0f));
 }
+
+namespace {
+// First structure the dead run into when following the flow field from `start`.
+const Structure *first_struct_on_flow(Game &g, CellPos start) {
+	int c = g.cell_index(start);
+	for (int guard = 0; guard < 4000 && c >= 0; ++guard) {
+		const int32_t si = g.struct_at[static_cast<size_t>(c)];
+		if (si >= 0) {
+			return &g.structures[static_cast<size_t>(si)];
+		}
+		c = g.flow.next(c);
+	}
+	return nullptr;
+}
+
+void tier_ring(Game &g, CellPos c0, int n, int tier) {
+	const CellPos c1{ c0.x + n - 1, c0.y + n - 1 };
+	g.build_wall_line(c0, { c1.x, c0.y }, tier);
+	g.build_wall_line({ c1.x, c0.y }, c1, tier);
+	g.build_wall_line(c1, { c0.x, c1.y }, tier);
+	g.build_wall_line({ c0.x, c1.y }, c0, tier);
+}
+} // namespace
+
+TEST_CASE("tier 7: practically unbreakable, the dead go round to the gate") {
+	Game g;
+	g.new_game(42);
+	g.materials = 20000;
+	g.complete_research_now("wall_t7");
+	const CellPos cp = g.command_post_cell();
+	const CellPos c0{ cp.x - 10, cp.y - 10 };
+	const int n = 21;
+	tier_ring(g, c0, n, 7);
+	// The gate sits in the south side; the dead come from the north.
+	const CellPos gate{ cp.x, c0.y + n - 1 };
+	REQUIRE(g.place("gate", gate, 0));
+	REQUIRE(g.structure_at(gate)->tier == 7);
+	g.rebuild_flow();
+	const CellPos north{ cp.x, c0.y - 12 };
+	const Structure *hit = first_struct_on_flow(g, north);
+	REQUIRE(hit);
+	CHECK(hit->kind == Kind::Gate);
+	// A weaker stretch is a weak spot too: a T4 piece in the north wall draws them there instead.
+	REQUIRE(g.demolish({ cp.x + 3, c0.y }));
+	REQUIRE(g.build_wall_line({ cp.x + 3, c0.y }, { cp.x + 3, c0.y }, 4) == 1);
+	g.rebuild_flow();
+	hit = first_struct_on_flow(g, north);
+	REQUIRE(hit);
+	CHECK(hit->kind == Kind::Wall);
+	CHECK(hit->tier == 4);
+}
