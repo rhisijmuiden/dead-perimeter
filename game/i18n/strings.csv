@@ -1313,3 +1313,135 @@ TOAST_LIGHT_MODE,Searchlight: {mode},Zoeklicht: {mode}
 STRUCT_WALL_STAIRS,Wall stairs,Muurtrap
 ERR_STAIRS_NEED_WALKWAY,"Stairs go on open ground right against a wall with a walkway (tier 4, 6, 7 or an MG tower on the wall).","Een trap komt op open grond direct tegen een muur met looppad (tier 4, 6, 7 of een MG-toren op de muur)."
 ERR_NO_STAIRS,No way up: build wall stairs against the inside of this wall.,Geen weg naar boven: bouw een muurtrap tegen de binnenkant van deze muur.
+STRUCT_HELIPAD,Helipad,Helipad
+HINT_HELIPAD,"Landing pad for one attack helicopter, 3×3, max 4. Request the helicopter (150 CP) from the pad or the Command panel (C).","Landingsplatform voor één gevechtshelikopter, 3×3, max. 4. Vraag de helikopter (150 CP) aan via het platform of het Commandopaneel (C)."
+RESEARCH_ATTACK_HELICOPTERS,Attack helicopters,Gevechtshelikopters
+RESEARCH_ATTACK_HELICOPTERS_DESC,"Helipads and an attack helicopter from High Command (150 CP a pad). It circles an area or the base with a 30 mm chain gun and 8 rockets, then flies home to rearm.",Helipads en een gevechtshelikopter van het opperbevel (150 CP per platform). Hij cirkelt boven een gebied of de basis met een 30mm-kanon en 8 raketten en vliegt daarna terug om te herbewapenen.
+TOOL_HELI_ATTACK,Attack area,Gebied aanvallen
+HINT_HELI_ATTACK,Click an area on the map: the attack helicopter circles it and fires at the dead in reach. Right-click or Esc cancels.,Klik op een gebied op de kaart: de gevechtshelikopter cirkelt erboven en vuurt op de doden binnen bereik. Rechtsklik of Esc annuleert.
+HELI_STATE_NONE,No helicopter,Geen helikopter
+HELI_STATE_INBOUND,Inbound,Aanvliegend
+HELI_STATE_PARKED,Ready,Gereed
+HELI_STATE_REARMING,Rearming,Herbewapenen
+HELI_STATE_OUTBOUND,Flying out,Vliegt uit
+HELI_STATE_ON_STATION,On station,Boven het doel
+HELI_STATE_GUARDING,Guarding the base,Bewaakt de basis
+HELI_STATE_RETURNING,Returning,Keert terug
+HELI_REQUEST,Request attack helicopter ({cp} CP),Gevechtshelikopter aanvragen ({cp} CP)
+HELI_REQUEST_TIP,High Command flies one in from the nearest map edge and lands it on this pad.,Het opperbevel vliegt er een in vanaf de dichtstbijzijnde kaartrand en zet hem op dit platform.
+HELI_REQUEST_TIP_ETA,High Command flies one in from the nearest map edge. On the pad in about {s} s.,Het opperbevel vliegt er een in vanaf de dichtstbijzijnde kaartrand. Over ongeveer {s} s op het platform.
+HELI_ORDER_ATTACK,Attack area,Gebied aanvallen
+HELI_ORDER_ATTACK_TIP,Pick an area on the map. The helicopter circles it ({r} m) for {s} s and fires at the dead within {g} m.,Kies een gebied op de kaart. De helikopter cirkelt erboven ({r} m) gedurende {s} s en vuurt op de doden binnen {g} m.
+HELI_ORDER_GUARD,Guard base,Basis bewaken
+HELI_ORDER_GUARD_TIP,"Circles the base ({r} m) and fires at the dead that come close, until you recall it or the gun is empty.","Cirkelt boven de basis ({r} m) en vuurt op de doden die naderen, tot je hem terugroept of het kanon leeg is."
+HELI_ORDER_RETURN,Return,Terugkeren
+HELI_ORDER_RETURN_TIP,Flies back to its pad and rearms.,Vliegt terug naar zijn platform en wordt herbewapend.
+SEL_HELI_STATE,Helicopter,Helikopter
+SEL_HELI_ROUNDS,30 mm rounds,30mm-patronen
+SEL_HELI_ROCKETS,Rockets,Raketten
+SEL_HELI_STATION,Station time,Tijd boven het doel
+SEL_HELI_STATION_LEFT,{s} s left,nog {s} s
+SEL_HELI_STATION_GUARD,Until recalled,Tot terugroepen
+SEL_HELI_REARM,Ready in,Gereed over
+SEL_HELI_REARM_LEFT,{s} s,{s} s
+SEL_HELI_INBOUND_LEFT,Lands in {s} s,Landt over {s} s
+SEL_HELI_KILLS,Kills,Gedood
+SEL_HELI_NOTE_NONE,No helicopter on this pad yet. High Command sends one for {cp} CP.,Nog geen helikopter op dit platform. Het opperbevel stuurt er een voor {cp} CP.
+SEL_HELI_NOTE_LOCKED,Research Attack helicopters to request a helicopter for this pad.,Onderzoek Gevechtshelikopters om een helikopter voor dit platform aan te vragen.
+SEL_HELI_HINT_AIM,Click an area on the map. Right-click or Esc cancels.,Klik op een gebied op de kaart. Rechtsklik of Esc annuleert.
+SEL_HELI_FACTS,"Hits only the dead. Flies home by itself when its station time is over or the gun is empty; rearming takes ammo, flying takes fuel.","Raakt alleen de doden. Vliegt vanzelf terug als de tijd boven het doel om is of het kanon leeg is; herbewapenen kost munitie, vliegen kost brandstof."
+CMD_HELI_PAD,Helipad {n},Helipad {n}
+CMD_HELI_AIRBORNE,{n} in the air,{n} in de lucht
+CMD_HELI_PADS,{n} / {max} pads,{n} / {max} platforms
+CMD_HELI_WHY_BUILD,"Build a helipad first (Build bar, Defence, 8).","Bouw eerst een helipad (bouwbalk, Verdediging, 8)."
+CMD_HELI_SHOW_TIP,Show this pad on the map.,Toon dit platform op de kaart.
+TOAST_HELI_REQUESTED,Attack helicopter requested: on the pad in {s} s.,Gevechtshelikopter aangevraagd: over {s} s op het platform.
+TOAST_HELI_ATTACK,Attack helicopter on its way: over the area in {s} s.,Gevechtshelikopter onderweg: over {s} s boven het gebied.
+TOAST_HELI_GUARD,Attack helicopter guards the base.,Gevechtshelikopter bewaakt de basis.
+TOAST_HELI_RETURN,Attack helicopter returns to its pad.,Gevechtshelikopter keert terug naar zijn platform.
+TIP_HELI,Over the area in {s} s · circles {r} m · gun {g} m,Over {s} s boven het gebied · cirkel {r} m · kanon {g} m
+TIP_HELI_AMMO,{r} rounds · {k} rockets,{r} patronen · {k} raketten
+ALERT_HELI_ARRIVED_TITLE,Attack helicopter on the pad,Gevechtshelikopter geland
+ALERT_HELI_ARRIVED_BODY,Armed and fuelled: attack an area or guard the base.,Bewapend en getankt: val een gebied aan of bewaak de basis.
+ALERT_HELI_DONE_TITLE,Attack helicopter: {n} killed,Gevechtshelikopter: {n} gedood
+ALERT_HELI_DONE_TITLE_NONE,Attack helicopter: nothing hit,Gevechtshelikopter: niets geraakt
+ALERT_HELI_DONE_BODY_ATTACK,Back on its pad after the attack. Rearming.,Terug op zijn platform na de aanval. Wordt herbewapend.
+ALERT_HELI_DONE_BODY_GUARD,Back on its pad after guarding the base. Rearming.,Terug op zijn platform na het bewaken van de basis. Wordt herbewapend.
+ERR_NOT_HELIPAD,Not a helipad.,Geen helipad.
+ERR_PAD_TAKEN,This pad already has a helicopter.,Dit platform heeft al een helikopter.
+ERR_NO_HELI,No helicopter on this pad.,Geen helikopter op dit platform.
+ERR_HELI_BUSY,The helicopter is landing or rearming.,De helikopter landt of wordt herbewapend.
+ERR_HELI_NO_FUEL,No fuel to take off.,Geen brandstof om op te stijgen.
+ERR_HELI_REFUSED,The helicopter cannot fly there.,De helikopter kan daar niet heen.
+NOISE_SRC_ATTACK_HELI,Attack helicopter,Gevechtshelikopter
+SEL_HELI_ETA,Arrival,Aankomst
+CMD_TAB_AIR,Air wing,Luchtmacht
+CMD_TAB_AIR_N,Air wing ({n}),Luchtmacht ({n})
+CMD_HELIPADS,Helipads,Helipads
+STRUCT_AIRSTRIP,Airstrip,Landingsbaan
+HINT_AIRSTRIP,"Runway for the Spectre gunship, 5×36 (72 m), max 1, 2 ground crew. Walkers and vehicles cross it like a road. R turns it; the chevron marks the apron where the gunship parks.","Landingsbaan voor de Spectre-gunship, 5×36 (72 m), max. 1, 2 man grondpersoneel. Lopers en voertuigen steken hem over als een weg. R draait hem; de punthaak wijst het platform aan waar de gunship parkeert."
+SEL_NOTE_AIRSTRIP,"Keep the strip inside the walls: if it is destroyed, the gunship on it is lost.","Houd de baan binnen de muren: wordt hij vernield, dan gaat de gunship erop verloren."
+RESEARCH_AIRFIELD,Airfield,Vliegveld
+RESEARCH_AIRFIELD_DESC,"An airstrip big enough for a four-engine transport: 5×36 cells, 500 materials, with a ground crew of two to refuel and rearm.","Een landingsbaan groot genoeg voor een viermotorig transportvliegtuig: 5×36 vakken, 500 materialen, met twee man grondpersoneel om te tanken en te herbewapenen."
+RESEARCH_GUNSHIP,Spectre gunship,Spectre-gunship
+RESEARCH_GUNSHIP_DESC,"High Command lends you an AC-130-style gunship (400 CP). It circles an area 150 m up and its 25 mm, 40 mm and 105 mm guns fire at the dead by themselves.","Het opperbevel leent je een gunship in AC-130-stijl (400 CP). Hij cirkelt op 150 m hoogte boven een gebied en zijn 25mm-, 40mm- en 105mm-kanonnen vuren zelf op de doden."
+JOB_GROUND_CREW,Ground crew,Grondpersoneel
+TOOL_GUNSHIP_ORBIT,Orbit area,Gebied omcirkelen
+HINT_GUNSHIP_ORBIT,Click an area on the map: the gunship circles it and its guns fire at the dead in the zone. Right-click or Esc cancels.,Klik op een gebied op de kaart: de gunship cirkelt erboven en zijn kanonnen vuren op de doden in de zone. Rechtsklik of Esc annuleert.
+GUNSHIP_STATE_NONE,No gunship,Geen gunship
+GUNSHIP_STATE_INBOUND,Landing,Landt
+GUNSHIP_STATE_PARKED,Ready on the apron,Gereed op het platform
+GUNSHIP_STATE_REARMING,Rearming,Herbewapenen
+GUNSHIP_STATE_OUTBOUND,Flying out,Vliegt uit
+GUNSHIP_STATE_ON_STATION,Orbiting · firing,Cirkelt · vuurt
+GUNSHIP_STATE_RETURNING,Returning,Keert terug
+GUNSHIP_REQUEST,Request Spectre gunship ({cp} CP),Spectre-gunship aanvragen ({cp} CP)
+GUNSHIP_REQUEST_TIP,High Command flies one in from the nearest map edge; it lands and rolls to the apron.,Het opperbevel vliegt er een in vanaf de dichtstbijzijnde kaartrand; hij landt en taxiet naar het platform.
+GUNSHIP_REQUEST_TIP_ETA,High Command flies one in from the nearest map edge. On the apron in about {s} s.,Het opperbevel vliegt er een in vanaf de dichtstbijzijnde kaartrand. Over ongeveer {s} s op het platform.
+GUNSHIP_ORDER_ORBIT,Orbit area,Gebied omcirkelen
+GUNSHIP_ORDER_ORBIT_TIP,Pick an area on the map. The gunship circles it ({r} m) for {s} s and fires at the dead within {z} m of the centre. Taking off uses {f} L fuel.,Kies een gebied op de kaart. De gunship cirkelt erboven ({r} m) gedurende {s} s en vuurt op de doden binnen {z} m van het midden. Opstijgen kost {f} L brandstof.
+GUNSHIP_ORDER_RETURN_TIP,"Flies back to the strip, lands and rearms.","Vliegt terug naar de baan, landt en wordt herbewapend."
+GUNSHIP_RETURN_ON_STRIP,It is on the strip already.,Hij staat al op de baan.
+GUN_G25,Gatling,Gatling
+GUN_G40,Bofors,Bofors
+GUN_H105,Howitzer,Houwitser
+GUN_G25_SHORT,25 mm,25 mm
+GUN_G40_SHORT,40 mm,40 mm
+GUN_H105_SHORT,105 mm,105 mm
+GUN_G25_RULE,"Bursts of 30 rounds at the walker nearest the centre, every 1.2 s.","Vuurstoten van 30 patronen op de loper die het dichtst bij het midden is, elke 1,2 s."
+GUN_G40_RULE,One shell a second at a group of 5 or more.,Eén granaat per seconde op een groep van 5 of meer.
+GUN_H105_RULE,One shell every 6 s at a crowd of 13 or more. Loud.,Eén granaat per 6 s op een menigte van 13 of meer. Luid.
+SEL_GUNSHIP_STATE,Gunship,Gunship
+SEL_GUNSHIP_GUNS,Guns · rounds left,Kanonnen · munitie over
+SEL_GUNSHIP_CREW,Ground crew,Grondpersoneel
+SEL_GUNSHIP_CREW_TIP,Rearming needs at least one of the two ground crew.,Herbewapenen heeft minstens één van de twee man grondpersoneel nodig.
+SEL_GUNSHIP_REARM_WAIT,Waiting for crew,Wacht op personeel
+SEL_GUNSHIP_ORBIT_IN,Orbiting in {s} s,Over {s} s boven het doel
+SEL_GUNSHIP_LANDS_IN,Lands in {s} s,Landt over {s} s
+SEL_GUNSHIP_NOTE_NONE,No gunship on this strip yet. High Command sends one for {cp} CP.,Nog geen gunship op deze baan. Het opperbevel stuurt er een voor {cp} CP.
+SEL_GUNSHIP_NOTE_LOCKED,Research Spectre gunship to request one for this strip.,Onderzoek Spectre-gunship om er een voor deze baan aan te vragen.
+SEL_GUNSHIP_NOTE_NO_CREW,No ground crew on the strip: the gunship cannot rearm. Free up a survivor or raise Defence in the job priorities.,Geen grondpersoneel op de baan: de gunship kan niet herbewapenen. Maak een overlevende vrij of zet Verdediging hoger in de taakprioriteit.
+SEL_GUNSHIP_HINT_AIM,Click an area on the map. Right-click or Esc cancels.,Klik op een gebied op de kaart. Rechtsklik of Esc annuleert.
+SEL_GUNSHIP_FACTS,"Hits only the dead. Flies home by itself when its station time is over or every gun is empty; rearming takes ammo, every take-off 150 L fuel.","Raakt alleen de doden. Vliegt vanzelf terug als de tijd boven het doel om is of alle kanonnen leeg zijn; herbewapenen kost munitie, elke start 150 L brandstof."
+CMD_GUNSHIP,Spectre gunship,Spectre-gunship
+CMD_GUNSHIP_SHOW_TIP,Show the airstrip on the map.,Toon de landingsbaan op de kaart.
+CMD_GUNSHIP_WHY_BUILD,"Build an airstrip first (Build bar, Roads, 7).","Bouw eerst een landingsbaan (bouwbalk, Wegen, 7)."
+TOAST_GUNSHIP_REQUESTED,Spectre gunship requested: on the strip in {s} s.,Spectre-gunship aangevraagd: over {s} s op de baan.
+TOAST_GUNSHIP_ORBIT,Gunship on its way: orbiting the area in {s} s.,Gunship onderweg: over {s} s boven het gebied.
+TOAST_GUNSHIP_RETURN,Gunship returns to the strip.,Gunship keert terug naar de baan.
+TIP_GUNSHIP,Orbiting in {s} s · circle {r} m · zone {z} m,Over {s} s boven het doel · cirkel {r} m · zone {z} m
+TIP_GUNSHIP_AMMO,25 mm {a} · 40 mm {b} · 105 mm {c},25 mm {a} · 40 mm {b} · 105 mm {c}
+ALERT_GUNSHIP_ARRIVED_TITLE,Spectre gunship on the strip,Spectre-gunship geland
+ALERT_GUNSHIP_ARRIVED_BODY,Armed and fuelled: order it to orbit an area.,Bewapend en getankt: laat hem boven een gebied cirkelen.
+ALERT_GUNSHIP_DONE_TITLE,Gunship: {n} killed,Gunship: {n} gedood
+ALERT_GUNSHIP_DONE_TITLE_NONE,Gunship: nothing hit,Gunship: niets geraakt
+ALERT_GUNSHIP_DONE_BODY,Back on the strip after its orbit. Rearming.,Terug op de baan na zijn rondes. Wordt herbewapend.
+ERR_NOT_AIRSTRIP,Not an airstrip.,Geen landingsbaan.
+ERR_NO_GUNSHIP,No gunship on this strip.,Geen gunship op deze baan.
+ERR_STRIP_TAKEN,This strip already has a gunship.,Deze baan heeft al een gunship.
+ERR_GUNSHIP_BUSY,The gunship is landing or rearming.,De gunship landt of wordt herbewapend.
+ERR_GUNSHIP_NO_FUEL,Not enough fuel to take off (150 L).,Niet genoeg brandstof om op te stijgen (150 L).
+ERR_GUNSHIP_NO_CREW,No ground crew to rearm the gunship.,Geen grondpersoneel om de gunship te herbewapenen.
+ERR_GUNSHIP_REFUSED,The gunship cannot fly there.,De gunship kan daar niet heen.
+NOISE_SRC_GUNSHIP,Gunship,Gunship
+BRANCH_AIR,Air wing,Luchtmacht

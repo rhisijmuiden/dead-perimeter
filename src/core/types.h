@@ -58,6 +58,10 @@ enum class Kind : uint8_t {
 	// Artillery (docs/ARCHITECTURE.md "Artillery"): short-range mortar pit, long-range howitzer.
 	MortarPit,
 	Howitzer,
+	// Air wing: helipad (holds one attack helicopter).
+	Helipad,
+	// Air wing: airstrip (holds the Spectre gunship; walked and driven over like a road).
+	Airstrip,
 	Count
 };
 

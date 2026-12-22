@@ -27,13 +27,15 @@ struct ShotEvent {
 	// Step 3d: who fired. 0 MG tower (turret = structure index), 1 CIWS (structure index), 2 soldier
 	// (turret = squad id, tier = wall tier of the cell the soldier stands on, 0 on the ground).
 	// Step 3f: 3 vehicle (turret = vehicle id, tier = weapon: 0 .50 cal, 1 30 mm, 2 120 mm, 3 coax).
-	enum Source : uint8_t { Mg = 0, Ciws = 1, Soldier = 2, Vehicle = 3 };
+	// Air wing: 4 attack helicopter chain gun (turret = helipad structure index, oz = muzzle height).
+	enum Source : uint8_t { Mg = 0, Ciws = 1, Soldier = 2, Vehicle = 3, Heli = 4 };
 	uint8_t source = Mg;
 	int tier = 0;
 	bool on_mg = false; // soldier on a wall-mounted MG deck (render: deck height)
 	int turret = -1; // structure id
 	float ox = 0.0f, oy = 0.0f; // muzzle position (metres)
 	float yaw = 0.0f; // barrel yaw at the moment of firing
+	float oz = 0.0f; // Heli: muzzle height above the ground under it
 	float length = MG_RANGE; // tracer travel distance
 	bool tracer = false;
 	bool hit = false;

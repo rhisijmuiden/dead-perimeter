@@ -708,6 +708,15 @@ void DPWorld::build_materials() {
 	m_lamp_glow_->set_feature(BaseMaterial3D::FEATURE_EMISSION, true);
 	m_lamp_glow_->set_emission(C_SODIUM);
 	m_lamp_glow_->set_emission_energy_multiplier(2.6f);
+	// Air wing: runway edge lights (night) and gunship shell streaks.
+	m_strip_light_ = make_mat(hex(0xFFE7A8), 0.5f);
+	m_strip_light_->set_flag(BaseMaterial3D::FLAG_ALBEDO_FROM_VERTEX_COLOR, true);
+	m_strip_light_->set_shading_mode(BaseMaterial3D::SHADING_MODE_UNSHADED);
+	m_strip_light_->set_albedo(Color(1, 1, 1));
+	m_shell_streak_ = make_mat(hex(0xFFC870), 0.5f);
+	m_shell_streak_->set_shading_mode(BaseMaterial3D::SHADING_MODE_UNSHADED);
+	m_shell_streak_->set_transparency(BaseMaterial3D::TRANSPARENCY_ALPHA);
+	m_shell_streak_->set_albedo(Color(1.0f, 0.8f, 0.45f, 0.85f));
 	// Step 3c models: merged meshes with sRGB vertex colours (same palette as the flat materials).
 	m_model_ = make_mat(Color(1, 1, 1), 0.92f);
 	m_model_->set_flag(BaseMaterial3D::FLAG_ALBEDO_FROM_VERTEX_COLOR, true);
@@ -802,6 +811,8 @@ void DPWorld::build_static_world() {
 	build_soldiers(); // step 3d models (end of file)
 	build_troop_heli();
 	build_air_support(); // air support (end of file)
+	build_attack_helis(); // air wing (end of file)
+	build_gunship(); // air wing: Spectre gunship (end of file)
 	build_detect(); // step 3e models (end of file)
 	build_vehicles(); // step 3f models (end of file)
 	build_clearing(); // forest clearing (end of file)
@@ -2145,6 +2156,12 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 		case dp::Kind::Howitzer:
 			make_artillery_visual(v, root, s);
 			break;
+		case dp::Kind::Helipad: // air wing (end of file)
+			make_helipad_visual(v, root, s);
+			break;
+		case dp::Kind::Airstrip: // air wing (end of file)
+			make_airstrip_visual(v, root, s);
+			break;
 		case dp::Kind::MotionSensor: // step 3e models (end of file)
 			make_sensor_visual(v, root, s);
 			break;
@@ -2254,6 +2271,12 @@ void DPWorld::sync_visuals(float real_dt) {
 	update_supply_heli(real_dt);
 	update_troop_heli(real_dt);
 	update_air_support(real_dt); // air support: scout helicopter, decoy beacons
+	update_attack_helis(real_dt); // air wing: attack helicopters
+	{
+		const uint64_t g0 = Time::get_singleton()->get_ticks_usec();
+		update_gunship_visual(real_dt); // air wing: Spectre gunship
+		stat_gunship_usec_ = Time::get_singleton()->get_ticks_usec() - g0;
+	}
 	update_detect_visuals(real_dt); // step 3e
 	update_clearing_visuals(); // forest clearing: stakes on marked cells, stumps on felled ones
 	update_trench_visuals(); // trenches: string outlines on marked cells, pits on dug ones
@@ -2408,6 +2431,12 @@ void DPWorld::update_structures(float real_dt) {
 				}
 				break;
 			}
+			case dp::Kind::Helipad:
+			case dp::Kind::Airstrip:
+				if (v.glow && v.glow->is_visible() != night) {
+					v.glow->set_visible(night);
+				}
+				break;
 			case dp::Kind::ResearchTent: {
 				if (v.glow->is_visible() != night) {
 					v.glow->set_visible(night);
@@ -5685,7 +5714,7 @@ void fragment() {
 // mud splashed up from the ground to about the wheel arches, dust settled on upward faces, chipped
 // paint showing worn metal, faint vertical streaks. Lamps are vertex colours with alpha < 1
 // (0.5 headlamp, 0.25 tail lamp, 0.75 amber marker): they glow when INSTANCE_CUSTOM.x (lights on).
-// INSTANCE_CUSTOM: x lights 0/1, y wreck 0/1, z model origin height above the ground (m),
+// INSTANCE_CUSTOM: x lights 0/1 + 2 when the engine runs (thermal view: warm hull), y wreck 0/1, z model origin height above the ground (m),
 // w mud line (m above the ground).
 const char *VEHICLE_SHADER = R"(
 shader_type spatial;
@@ -5693,6 +5722,7 @@ uniform sampler2D noise_tex : filter_linear_mipmap, repeat_enable;
 #ifdef STATIC_MODEL
 uniform vec4 static_custom = vec4(0.0, 0.0, 0.0, 0.0);
 #endif
+global uniform float dp_thermal; // gunner thermal view: running vehicles warm
 varying vec3 v_lp;
 varying vec3 v_ln;
 varying vec4 v_c;
@@ -5745,7 +5775,7 @@ void fragment() {
 	vec3 em = vec3(0.0);
 	if (v_lamp < 0.95) {
 		// Lamps: glass when off, glowing when on (head white, tail red, marker amber).
-		float on = v_c.x * (1.0 - v_c.y);
+		float on = mod(v_c.x, 2.0) * (1.0 - v_c.y);
 		vec3 lc = v_lamp > 0.6 ? vec3(1.0, 0.55, 0.12) : (v_lamp > 0.35 ? vec3(1.0, 0.93, 0.8) : vec3(1.0, 0.08, 0.04));
 		float e = v_lamp > 0.6 ? 2.0 : (v_lamp > 0.35 ? 9.0 : 3.5);
 		c = mix(base, base * 0.6, mud * 0.5);
@@ -5753,10 +5783,12 @@ void fragment() {
 		rough = 0.15;
 		metal = 0.0;
 	}
+	// Thermal: a running engine warms the hull, most at the bottom (engine, wheels, exhaust).
+	float warm = step(1.5, v_c.x) * (1.0 - v_c.y) * (0.35 + 0.65 * (1.0 - smoothstep(0.4, 1.8, hy)));
 	ALBEDO = c;
 	ROUGHNESS = clamp(rough, 0.1, 1.0);
 	METALLIC = metal;
-	EMISSION = em;
+	EMISSION = mix(em, vec3(1.6 * warm), dp_thermal);
 }
 )";
 
@@ -6823,7 +6855,9 @@ void DPWorld::update_vehicle_visuals(float real_dt) {
 		const float tone = 0.94f + 0.1f * hash01(static_cast<uint32_t>(veh.id) * 2654435761u);
 		const Color col = alive ? Color(tone, tone, tone, 1.0f) : Color(0.42f, 0.4f, 0.38f, 1.0f);
 		const bool lit = alive && night && veh.lights && !(veh.in_bay && veh.state == dp::VehState::Parked);
-		const float lamps = lit ? 1.0f : 0.0f, wreck = alive ? 0.0f : 1.0f;
+		// Lamps channel: + 2 while the engine runs (the paint shader's thermal view warms the hull).
+		const bool running = alive && veh.state != dp::VehState::Parked;
+		const float lamps = (lit ? 1.0f : 0.0f) + (running ? 2.0f : 0.0f), wreck = alive ? 0.0f : 1.0f;
 		const float th_y = vehicle_turret_height(veh.kind);
 		float *p = pb[k] + nb[k]++ * veh_body_mm_[k].stride();
 		put_basis(p, th.basis, th.origin);
@@ -7467,7 +7501,7 @@ void build_heli_body(MeshBuilder &mb, MeshBuilder &lights, MeshBuilder &cabin) {
 		{ 8.0f, 0.15f, 2.36f, 2.66f, 0.5f },
 		{ 8.45f, 0.1f, 2.42f, 2.62f, 0.5f },
 	};
-	loft(mb, boom, 4, [&](int seg, int e) -> Color { return e == 0 ? BELLY : D; }, false, true);
+	loft(mb, boom, 4, [&](int, int e) -> Color { return e == 0 ? BELLY : D; }, false, true);
 	{
 		const Vector3 f[8] = { Vector3(-0.07f, 2.5f, 7.3f), Vector3(0.07f, 2.5f, 7.3f), Vector3(0.07f, 2.5f, 8.35f), Vector3(-0.07f, 2.5f, 8.35f),
 			Vector3(-0.05f, 4.05f, 8.1f), Vector3(0.05f, 4.05f, 8.1f), Vector3(0.05f, 4.05f, 8.65f), Vector3(-0.05f, 4.05f, 8.65f) };
@@ -7694,7 +7728,7 @@ void DPWorld::make_heli(HeliVis &h, const char *name) {
 	h.root->set_visible(false);
 }
 
-bool DPWorld::update_heli(HeliVis &h, const dp::SupplyFlight &f, int wash_slot, float real_dt, float beacon_phase) {
+bool DPWorld::update_heli(HeliVis &h, const dp::SupplyFlight &f, int wash_slot, float real_dt, float beacon_phase, bool shut_down) {
 	const bool show = f.phase > 0;
 	if (h.root->is_visible() != show) {
 		h.root->set_visible(show);
@@ -7731,7 +7765,9 @@ bool DPWorld::update_heli(HeliVis &h, const dp::SupplyFlight &f, int wash_slot, 
 	h.root->set_transform(Transform3D(bas, pos));
 	// Rotor speed: full in flight and in a hover, ground idle while unloading, back up before lift-off.
 	const bool idle = f.phase == 2 && !f.crate && f.t > 2.5f && f.t < dp::SUPPLY_LEG_S - 4.0f;
-	h.rpm += ((idle ? 0.3f : 1.0f) - h.rpm) * std::min(1.0f, sim * 0.9f);
+	// Attack helicopters parked on their pad shut down: the rotor winds down to a stop (no wash).
+	const float want = shut_down ? 0.0f : (idle ? 0.3f : 1.0f);
+	h.rpm += (want - h.rpm) * std::min(1.0f, sim * (shut_down ? 0.35f : 0.9f));
 	const float omega = 26.0f * h.rpm; // rad/s at the rotor
 	h.spin = std::fmod(h.spin + sim * omega, 2.0f * dp::PI);
 	h.tail_spin = std::fmod(h.tail_spin + sim * omega * 4.6f, 2.0f * dp::PI);
@@ -8433,6 +8469,688 @@ void DPWorld::update_searchlight_visual(StructVisual &v, const dp::Structure &s)
 	if (v.searchlight->is_visible() != s.running) {
 		v.searchlight->set_visible(s.running);
 		v.beam->set_visible(s.running);
+	}
+}
+
+// ---------------------------------------------------------------- air wing (helipads, attack helicopters)
+
+void DPWorld::make_helipad_visual(StructVisual &v, Node3D *root, const dp::Structure &s) {
+	// A 5.6 m concrete slab with a painted circle and H, four corner lights (lit at night), a windsock.
+	(void)s;
+	MeshBuilder mb;
+	abox(mb, Vector3(-2.8f, 0.0f, -2.8f), Vector3(2.8f, 0.14f, 2.8f), K_PAD);
+	ring(mb, Vector3(0, 0.145f, 0), 2.0f, 2.25f, 32, K_MARK);
+	abox(mb, Vector3(-0.85f, 0.14f, -1.0f), Vector3(-0.55f, 0.15f, 1.0f), K_MARK); // H
+	abox(mb, Vector3(0.55f, 0.14f, -1.0f), Vector3(0.85f, 0.15f, 1.0f), K_MARK);
+	abox(mb, Vector3(-0.55f, 0.14f, -0.15f), Vector3(0.55f, 0.15f, 0.15f), K_MARK);
+	for (int c = 0; c < 4; ++c) {
+		const float x = (c & 1) ? 2.6f : -2.6f, z = (c & 2) ? 2.6f : -2.6f;
+		abox(mb, Vector3(x - 0.08f, 0.14f, z - 0.08f), Vector3(x + 0.08f, 0.3f, z + 0.08f), K_STEEL);
+	}
+	tube(mb, Vector3(2.75f, 0.14f, -2.75f), Vector3(2.75f, 2.6f, -2.75f), 0.04f, K_STEEL); // windsock mast
+	add_built(root, mb, m_model_);
+	Node3D *glow = memnew(Node3D);
+	root->add_child(glow);
+	for (int c = 0; c < 4; ++c) {
+		const float x = (c & 1) ? 2.6f : -2.6f, z = (c & 2) ? 2.6f : -2.6f;
+		add_mesh(glow, box(Vector3(0.14f, 0.08f, 0.14f), m_red_light_), Vector3(x, 0.34f, z))->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+	}
+	glow->set_visible(false);
+	v.glow = glow;
+	add_mesh(root, cylinder(0.12f, 0.2f, 0.9f, make_mat(hex(0xE0782E), 0.8f), 8), Vector3(2.75f, 2.4f, -2.3f), Vector3(dp::PI * 0.5f, 0, 0)); // windsock
+}
+
+void DPWorld::build_attack_helis() {
+	for (int i = 0; i < dp::HELIPAD_MAX; ++i) {
+		make_heli(attack_vis_[i], "AttackHelicopter");
+		// Stub wings with a rocket pod each and a chin gun.
+		for (int sd = 0; sd < 2; ++sd) {
+			const float x = sd ? 1.0f : -1.0f;
+			add_mesh(attack_vis_[i].root, box(Vector3(1.3f, 0.08f, 0.55f), m_olive_), Vector3(x, 1.25f, 0.2f));
+			add_mesh(attack_vis_[i].root, cylinder(0.2f, 0.2f, 1.2f, m_dark_metal_, 8), Vector3(x * 1.45f, 1.05f, 0.1f), Vector3(dp::PI * 0.5f, 0, 0));
+		}
+		add_mesh(attack_vis_[i].root, cylinder(0.05f, 0.05f, 1.1f, m_dark_metal_, 6), Vector3(0, 0.45f, -2.9f), Vector3(dp::PI * 0.5f, 0, 0));
+		attack_vis_pad_[i] = -1;
+	}
+}
+
+void DPWorld::update_attack_helis(float real_dt) {
+	bool used[dp::HELIPAD_MAX] = {};
+	// Keep each helicopter on the slot it had; free slots whose pad is gone.
+	for (int i = 0; i < dp::HELIPAD_MAX; ++i) {
+		const int p = attack_vis_pad_[i];
+		if (p < 0 || static_cast<size_t>(p) >= game_.structures.size() || game_.structures[static_cast<size_t>(p)].kind != dp::Kind::Helipad ||
+				!game_.heli_of(p).present()) {
+			attack_vis_pad_[i] = -1;
+		}
+	}
+	for (const int pi : game_.heli_pads()) { // cached pad indices: no walk over every structure per frame
+		const size_t si = static_cast<size_t>(pi);
+		const dp::Structure &s = game_.structures[si];
+		if (s.kind != dp::Kind::Helipad || !game_.heli_of(s).present()) {
+			continue;
+		}
+		int slot = -1;
+		for (int i = 0; i < dp::HELIPAD_MAX && slot < 0; ++i) {
+			slot = attack_vis_pad_[i] == static_cast<int>(si) ? i : -1;
+		}
+		for (int i = 0; i < dp::HELIPAD_MAX && slot < 0; ++i) {
+			if (attack_vis_pad_[i] < 0) {
+				slot = i;
+				attack_vis_pad_[i] = static_cast<int>(si);
+				attack_vis_[i].has_prev = false;
+			}
+		}
+		if (slot < 0) {
+			continue;
+		}
+		used[slot] = true;
+		const dp::AttackHeli &h = game_.heli_of(s);
+		dp::SupplyFlight f;
+		const dp::Vec2 c = s.center();
+		f.landing = c;
+		f.x = h.x;
+		f.y = h.y;
+		f.yaw = h.yaw;
+		// Height is drawn above the pad's ground: lift it by the local ground difference in flight.
+		f.alt = h.alt + (h.flying() ? ground(h.x, h.y) - ground(c.x, c.y) : 0.0f) + 0.14f;
+		f.phase = h.flying() ? 1 : 2;
+		f.crate = false;
+		f.t = h.flying() ? 0.0f : 5.0f; // on the pad: ground idle
+		// Parked or rearming: engines off. Inbound/outbound/returning/on station: rotor up.
+		const bool off = h.mode == dp::HeliMode::Parked || h.mode == dp::HeliMode::Rearming;
+		update_heli(attack_vis_[slot], f, -1, real_dt, 0.15f * static_cast<float>(slot), off);
+	}
+	for (int i = 0; i < dp::HELIPAD_MAX; ++i) {
+		if (!used[i]) {
+			dp::SupplyFlight none;
+			update_heli(attack_vis_[i], none, -1, real_dt, 0.0f);
+		}
+	}
+}
+
+// ---------------------------------------------------------------- air wing (airstrip, Spectre gunship)
+
+void DPWorld::make_airstrip_visual(StructVisual &v, Node3D *root, const dp::Structure &s) {
+	// Asphalt runway (10 m x 72 m) following the ground, white edge lines, threshold bars, centreline
+	// dashes; a control shed and a windsock at the apron end (local -z); edge lights lit at night.
+	const int q = (s.rotation / 2) % 4; // apron end: 0 north, 1 east, 2 south, 3 west (core strip_axis)
+	const float yaw = dp::rotation_to_yaw(q * 2);
+	const float W = static_cast<float>(q % 2 == 0 ? s.w : s.h) * dp::CELL; // across
+	const float L = static_cast<float>(q % 2 == 0 ? s.h : s.w) * dp::CELL; // along
+	const float hx = W * 0.5f, hz = L * 0.5f;
+	const dp::Vec2 c = s.center();
+	const float base = ground(c.x, c.y);
+	const float cs = std::cos(yaw), sn = std::sin(yaw);
+	// Ground height under a local point (the shell node turns by yaw about the root).
+	constexpr int NZ = 19;
+	float hl[NZ], hr[NZ];
+	for (int i = 0; i < NZ; ++i) {
+		const float z = -hz + L * static_cast<float>(i) / static_cast<float>(NZ - 1);
+		for (int sd = 0; sd < 2; ++sd) {
+			const float x = sd ? hx : -hx;
+			const float wx = c.x + x * cs + z * sn, wy = c.y - x * sn + z * cs;
+			(sd ? hr : hl)[i] = ground(wx, wy) - base;
+		}
+	}
+	auto H = [&](float x, float z) {
+		const float f = std::clamp((z + hz) / L * static_cast<float>(NZ - 1), 0.0f, static_cast<float>(NZ - 1) - 1e-3f);
+		const int i = static_cast<int>(f);
+		const float t = f - static_cast<float>(i), u = std::clamp((x + hx) / W, 0.0f, 1.0f);
+		const float l = hl[i] + (hl[i + 1] - hl[i]) * t, r = hr[i] + (hr[i + 1] - hr[i]) * t;
+		return l + (r - l) * u;
+	};
+	const Color ASPHALT = hex(0x2F3133), ASPHALT_LT = hex(0x37393B);
+	Node3D *shell = memnew(Node3D);
+	shell->set_rotation(Vector3(0, yaw, 0));
+	root->add_child(shell);
+	MeshBuilder mb;
+	const Vector3 below(0, -50.0f, 0);
+	for (int i = 0; i + 1 < NZ; ++i) {
+		const float z0 = -hz + L * static_cast<float>(i) / static_cast<float>(NZ - 1), z1 = -hz + L * static_cast<float>(i + 1) / static_cast<float>(NZ - 1);
+		const Vector3 a(-hx, hl[i] + 0.06f, z0), b(hx, hr[i] + 0.06f, z0), cc(hx, hr[i + 1] + 0.06f, z1), d(-hx, hl[i + 1] + 0.06f, z1);
+		mb.quad(a, b, cc, d, (a + cc) * 0.5f + below, (i & 1) ? ASPHALT : ASPHALT_LT, Vector2());
+		// Shoulders down into the ground.
+		mb.quad(a, d, d - Vector3(0, 0.5f, 0), a - Vector3(0, 0.5f, 0), Vector3(0, a.y, (z0 + z1) * 0.5f), K_CONCRETE_DK, Vector2());
+		mb.quad(b, cc, cc - Vector3(0, 0.5f, 0), b - Vector3(0, 0.5f, 0), Vector3(0, b.y, (z0 + z1) * 0.5f), K_CONCRETE_DK, Vector2());
+	}
+	for (int e = 0; e < 2; ++e) { // end caps
+		const float z = e ? hz : -hz, y0 = H(-hx, z) + 0.06f, y1 = H(hx, z) + 0.06f;
+		mb.quad(Vector3(-hx, y0, z), Vector3(hx, y1, z), Vector3(hx, y1 - 0.5f, z), Vector3(-hx, y0 - 0.5f, z), Vector3(0, y0, 0), K_CONCRETE_DK, Vector2());
+	}
+	// Painted markings: flat quads just above the asphalt, corners on the ground heights.
+	auto paint = [&](float x0, float z0, float x1, float z1) {
+		const Vector3 a(x0, H(x0, z0) + 0.075f, z0), b(x1, H(x1, z0) + 0.075f, z0), cc(x1, H(x1, z1) + 0.075f, z1), d(x0, H(x0, z1) + 0.075f, z1);
+		mb.quad(a, b, cc, d, (a + cc) * 0.5f + below, K_MARK, Vector2());
+	};
+	for (int i = 0; i + 1 < NZ; ++i) { // edge lines (per segment so they follow the ground)
+		const float z0 = -hz + L * static_cast<float>(i) / static_cast<float>(NZ - 1) + 0.4f * (i == 0), z1 = -hz + L * static_cast<float>(i + 1) / static_cast<float>(NZ - 1) - 0.4f * (i + 2 == NZ);
+		paint(-hx + 0.35f, z0, -hx + 0.6f, z1);
+		paint(hx - 0.6f, z0, hx - 0.35f, z1);
+	}
+	for (int e = 0; e < 2; ++e) { // threshold bars at both ends
+		const float zs = e ? hz - 4.0f : -hz + 1.0f;
+		for (int b = 0; b < 6; ++b) {
+			const float x0 = -hx + 1.0f + static_cast<float>(b) * 1.35f + (b >= 3 ? 0.4f : 0.0f);
+			paint(x0, zs, x0 + 0.8f, zs + 3.0f);
+		}
+	}
+	for (float z = -hz + 14.0f; z < hz - 8.0f; z += 6.0f) { // centreline dashes
+		paint(-0.15f, z, 0.15f, z + 3.0f);
+	}
+	// Control shed beside the apron end and a windsock mast on the other side.
+	const float sy = H(hx - 1.0f, -hz + 1.2f);
+	abox(mb, Vector3(hx - 1.9f, sy, -hz + 0.2f), Vector3(hx - 0.1f, sy + 2.4f, -hz + 2.4f), K_TIN);
+	abox(mb, Vector3(hx - 2.0f, sy + 2.4f, -hz + 0.1f), Vector3(hx, sy + 2.55f, -hz + 2.5f), K_STEEL); // roof
+	abox(mb, Vector3(hx - 1.5f, sy + 1.3f, -hz + 2.4f), Vector3(hx - 0.5f, sy + 1.9f, -hz + 2.43f), K_GLASS); // window
+	abox(mb, Vector3(hx - 2.0f, sy, -hz + 0.6f), Vector3(hx - 1.93f, sy + 2.0f, -hz + 1.4f), K_TIMBER); // door
+	const float wy = H(-hx + 0.5f, -hz + 1.0f);
+	tube(mb, Vector3(-hx + 0.5f, wy, -hz + 1.0f), Vector3(-hx + 0.5f, wy + 3.4f, -hz + 1.0f), 0.05f, K_STEEL);
+	// Edge light posts every 8 m on both sides.
+	MeshBuilder lights;
+	for (float z = -hz + 2.0f; z <= hz - 1.0f; z += 8.0f) {
+		for (int sd = 0; sd < 2; ++sd) {
+			const float x = sd ? hx - 0.15f : -hx + 0.15f, y = H(x, z) + 0.06f;
+			abox(mb, Vector3(x - 0.06f, y, z - 0.06f), Vector3(x + 0.06f, y + 0.25f, z + 0.06f), K_STEEL);
+			abox(lights, Vector3(x - 0.09f, y + 0.25f, z - 0.09f), Vector3(x + 0.09f, y + 0.4f, z + 0.09f), hex(0xFFE7A8));
+		}
+	}
+	for (int e = 0; e < 2; ++e) { // threshold lights: green at the far end, red at the apron end
+		const float z = e ? hz - 0.3f : -hz + 0.3f;
+		for (int b = 0; b < 5; ++b) {
+			const float x = -hx + 1.5f + static_cast<float>(b) * 1.75f, y = H(x, z) + 0.06f;
+			abox(lights, Vector3(x - 0.1f, y, z - 0.08f), Vector3(x + 0.1f, y + 0.14f, z + 0.08f), e ? hex(0x52FF7A) : hex(0xFF4A3A));
+		}
+	}
+	add_built(shell, mb, m_model_);
+	Node3D *glow = memnew(Node3D);
+	shell->add_child(glow);
+	if (MeshInstance3D *mi = add_built(glow, lights, m_strip_light_)) {
+		mi->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+	}
+	glow->set_visible(false);
+	v.glow = glow;
+	add_mesh(shell, cylinder(0.14f, 0.24f, 1.1f, make_mat(hex(0xE0782E), 0.8f), 8), Vector3(-hx + 0.5f, wy + 3.15f, -hz + 1.6f), Vector3(dp::PI * 0.5f, 0, 0)); // windsock
+}
+
+namespace {
+
+const float GUNSHIP_PROP_X[4] = { -8.2f, -4.3f, 4.3f, 8.2f };
+constexpr float GUNSHIP_PROP_Y = 2.88f, GUNSHIP_PROP_Z = -3.05f;
+
+// Gunship loft section: a rounded ring of n sides around (x, mid height) at z, half width w, bottom y0,
+// top y1; flat > 0 squares off the lower half (cargo floor, flat belly). The heli loft() above is
+// eight-sided and centred on x = 0, so the gunship has its own for the off-centre nacelles.
+struct GsRing {
+	float x, z, w, y0, y1, flat;
+};
+
+// Point k sits at angle (2k + 1) pi / n from the top, turning towards +x; edge e (points e, e + 1)
+// faces 2 (e + 1) pi / n, so with 12 sides edge 5 is the belly and edge 11 the roof.
+void gs_ring(const GsRing &r, int n, Vector3 *out) {
+	const float cy = 0.5f * (r.y0 + r.y1), hh = 0.5f * (r.y1 - r.y0);
+	for (int k = 0; k < n; ++k) {
+		const float th = dp::PI * static_cast<float>(2 * k + 1) / static_cast<float>(n);
+		const float s = std::sin(th), c = std::cos(th);
+		const float p = c < 0.0f ? 1.0f / (1.0f + r.flat) : 1.0f;
+		out[k] = Vector3(r.x + r.w * std::copysign(std::pow(std::fabs(s), p), s), cy + hh * std::copysign(std::pow(std::fabs(c), p), c), r.z);
+	}
+}
+
+bool gs_edge_down(int e, int n) { return std::cos(2.0f * dp::PI * static_cast<float>(e + 1) / static_cast<float>(n)) < -0.6f; }
+
+// Lofted shell through the rings (n <= 16 sides); colour per (segment, edge).
+template <typename ColFn>
+void gs_loft(MeshBuilder &mb, const GsRing *rings, int count, int n, ColFn col, bool cap_front, bool cap_back) {
+	Vector3 a[16], b[16];
+	for (int i = 0; i + 1 < count; ++i) {
+		const GsRing &r0 = rings[i], &r1 = rings[i + 1];
+		gs_ring(r0, n, a);
+		gs_ring(r1, n, b);
+		const Vector3 centre(0.5f * (r0.x + r1.x), 0.25f * (r0.y0 + r0.y1 + r1.y0 + r1.y1), 0.5f * (r0.z + r1.z));
+		for (int e = 0; e < n; ++e) {
+			const int f = (e + 1) % n;
+			mb.quad(a[e], a[f], b[f], b[e], centre, col(i, e), Vector2());
+		}
+	}
+	for (int end = 0; end < 2; ++end) {
+		if ((end == 0 && !cap_front) || (end == 1 && !cap_back)) {
+			continue;
+		}
+		const GsRing &r = rings[end == 0 ? 0 : count - 1];
+		gs_ring(r, n, a);
+		const Vector3 c(r.x, 0.5f * (r.y0 + r.y1), r.z);
+		const Vector3 inside = c + Vector3(0, 0, end == 0 ? 1.0f : -1.0f);
+		for (int e = 0; e < n; ++e) {
+			mb.tri(c, a[e], a[(e + 1) % n], inside, col(end == 0 ? 0 : count - 2, e), Vector2());
+		}
+	}
+}
+
+// Round rod from a to b (radius r0 at a, r1 at b, n sides), both ends capped.
+void gs_rod(MeshBuilder &mb, const Vector3 &a, const Vector3 &b, float r0, float r1, int n, const Color &col) {
+	const Vector3 d = (b - a).normalized();
+	const Vector3 u = (std::fabs(d.y) < 0.9f ? d.cross(Vector3(0, 1, 0)) : d.cross(Vector3(1, 0, 0))).normalized();
+	const Vector3 v = d.cross(u);
+	const Vector3 mid = (a + b) * 0.5f;
+	for (int k = 0; k < n; ++k) {
+		const float t0 = 2.0f * dp::PI * static_cast<float>(k) / static_cast<float>(n), t1 = 2.0f * dp::PI * static_cast<float>(k + 1) / static_cast<float>(n);
+		const Vector3 o0 = u * std::cos(t0) + v * std::sin(t0), o1 = u * std::cos(t1) + v * std::sin(t1);
+		mb.quad(a + o0 * r0, a + o1 * r0, b + o1 * r1, b + o0 * r1, mid, col, Vector2());
+		mb.tri(a, a + o0 * r0, a + o1 * r0, a + d * 0.01f, col, Vector2());
+		mb.tri(b, b + o0 * r1, b + o1 * r1, b - d * 0.01f, col, Vector2());
+	}
+}
+
+// Flying surface section: leading edge, chord (to the trailing edge) and thickness (to the upper or
+// right side) vectors. Six points: LE, upper 25 % and 70 %, TE, lower 70 % and 25 %.
+struct Foil {
+	Vector3 le, chord, thick;
+};
+
+void foil_points(const Foil &f, bool cambered, Vector3 p[6]) {
+	static const float FC[6] = { 0.0f, 0.25f, 0.7f, 1.0f, 0.7f, 0.25f };
+	static const float FT_CAMBER[6] = { 0.0f, 0.62f, 0.36f, 0.03f, -0.14f, -0.38f };
+	static const float FT_SYM[6] = { 0.0f, 0.5f, 0.3f, 0.0f, -0.3f, -0.5f };
+	const float *ft = cambered ? FT_CAMBER : FT_SYM;
+	for (int i = 0; i < 6; ++i) {
+		p[i] = f.le + f.chord * FC[i] + f.thick * ft[i];
+	}
+}
+
+// Surface through the sections, tip (last section) capped; colour per (segment, face): face 0-1 upper
+// front, 2 upper control surface, 3 lower control surface, 4-5 lower front.
+template <typename ColFn>
+void foil_loft(MeshBuilder &mb, const Foil *s, int n, bool cambered, ColFn col) {
+	Vector3 a[6], b[6];
+	for (int i = 0; i + 1 < n; ++i) {
+		foil_points(s[i], cambered, a);
+		foil_points(s[i + 1], cambered, b);
+		Vector3 centre;
+		for (int k = 0; k < 6; ++k) {
+			centre += a[k] + b[k];
+		}
+		centre /= 12.0f;
+		for (int e = 0; e < 6; ++e) {
+			const int f = (e + 1) % 6;
+			mb.quad(a[e], a[f], b[f], b[e], centre, col(i, e), Vector2());
+		}
+	}
+	foil_points(s[n - 1], cambered, a);
+	Vector3 c;
+	for (const Vector3 &p : a) {
+		c += p;
+	}
+	c /= 6.0f;
+	const Vector3 inward = (s[n - 2].le - s[n - 1].le).normalized() * 0.05f;
+	for (int e = 0; e < 6; ++e) {
+		mb.tri(c, a[e], a[(e + 1) % 6], c + inward, col(n - 2, e < 3 ? 0 : 5), Vector2());
+	}
+}
+
+// Generic four-engine high-wing turboprop gunship (C-130 proportions at game scale: ~22 m span,
+// ~17 m long), dark grey with a lighter belly, nose at -z, guns out of the left side (-x). Origin on
+// the ground under the fuselage centre. ~2,300 triangles.
+void build_gunship_body(MeshBuilder &mb) {
+	const Color G = hex(0x3B3F43), GD = hex(0x2C2F32), GU = hex(0x4B5055), RAD = hex(0x26282B), CTRL = hex(0x34383C);
+	auto panel = [&](const Color &c, int seg, int e, uint32_t salt) { return vary(c, salt + static_cast<uint32_t>(seg * 17 + e * 5), 0.035f); };
+	// ---- Fuselage: blunt radome nose, cockpit, long parallel cabin, upswept rear with the ramp, tail cone.
+	static const GsRing body[] = {
+		{ 0.0f, -8.25f, 0.28f, 1.58f, 1.98f, 0.0f }, // radome tip
+		{ 0.0f, -8.05f, 0.66f, 1.22f, 2.36f, 0.1f },
+		{ 0.0f, -7.65f, 0.98f, 0.96f, 2.68f, 0.2f }, // radome joint
+		{ 0.0f, -7.05f, 1.22f, 0.8f, 2.98f, 0.35f }, // windscreen
+		{ 0.0f, -6.35f, 1.36f, 0.72f, 3.12f, 0.45f },
+		{ 0.0f, -5.6f, 1.4f, 0.7f, 3.15f, 0.5f },
+		{ 0.0f, -3.6f, 1.4f, 0.7f, 3.15f, 0.5f },
+		{ 0.0f, -1.6f, 1.4f, 0.7f, 3.15f, 0.5f },
+		{ 0.0f, 0.4f, 1.4f, 0.7f, 3.15f, 0.5f },
+		{ 0.0f, 2.0f, 1.4f, 0.7f, 3.15f, 0.5f },
+		{ 0.0f, 3.3f, 1.4f, 0.78f, 3.15f, 0.5f }, // ramp hinge, the rear sweeps up from here
+		{ 0.0f, 5.0f, 1.18f, 1.55f, 3.2f, 0.45f },
+		{ 0.0f, 6.7f, 0.8f, 2.35f, 3.3f, 0.35f },
+		{ 0.0f, 8.0f, 0.42f, 2.85f, 3.38f, 0.2f },
+		{ 0.0f, 8.6f, 0.16f, 3.05f, 3.32f, 0.0f }, // tail cone
+	};
+	constexpr int NB = static_cast<int>(sizeof(body) / sizeof(body[0]));
+	static constexpr int RAMP = 10, FN = 12; // static: MSVC will not use a local constexpr inside a capture-less lambda
+	gs_loft(mb, body, NB, FN, [&](int seg, int e) -> Color {
+		if (seg <= 1) {
+			return RAD;
+		}
+		// Window band: windscreen across the nose top, side windows wrapping round.
+		if ((seg == 2 && (e >= 9 || e <= 1)) || (seg == 3 && (e == 9 || e == 1))) {
+			return K_GLASS;
+		}
+		if (gs_edge_down(e, FN)) {
+			return panel(GU, seg, e, seg >= RAMP ? 71u : 31u);
+		}
+		return panel(G, seg, e, 11u);
+	}, true, true);
+	// Cargo ramp outline under the upswept rear and the windscreen frame, slightly proud of the skin.
+	{
+		auto proud = [](const GsRing &r, int k) {
+			Vector3 p[FN];
+			gs_ring(r, FN, p);
+			const Vector3 c(r.x, 0.5f * (r.y0 + r.y1), r.z);
+			return c + (p[k] - c) * 1.015f;
+		};
+		for (int i = RAMP; i + 1 < NB - 1; ++i) {
+			for (const int k : { 4, 7 }) {
+				tube(mb, proud(body[i], k), proud(body[i + 1], k), 0.022f, K_DARK);
+			}
+		}
+		for (int k = 4; k < 7; ++k) {
+			tube(mb, proud(body[RAMP], k), proud(body[RAMP], k + 1), 0.022f, K_DARK);
+		}
+		for (const int k : { 0, 11, 9, 2 }) { // windscreen posts
+			tube(mb, proud(body[2], k), proud(body[3], k), 0.02f, GD);
+		}
+		tube(mb, proud(body[3], 9), proud(body[4], 9), 0.02f, GD);
+		tube(mb, proud(body[3], 2), proud(body[4], 2), 0.02f, GD);
+	}
+	// Sensor turret under the left side of the nose.
+	{
+		static const GsRing ball[] = {
+			{ -0.85f, -6.55f, 0.08f, 0.62f, 0.78f, 0.0f },
+			{ -0.85f, -6.42f, 0.24f, 0.46f, 0.92f, 0.0f },
+			{ -0.85f, -6.12f, 0.24f, 0.46f, 0.92f, 0.0f },
+			{ -0.85f, -5.98f, 0.08f, 0.62f, 0.78f, 0.0f },
+		};
+		gs_loft(mb, ball, 4, 8, [&](int seg, int e) -> Color { return seg == 0 && e >= 2 && e <= 4 ? K_GLASS : GD; }, true, true);
+	}
+	// Landing gear sponsons: long bulges low on both sides, main wheels in tandem underneath.
+	for (int sd = -1; sd <= 1; sd += 2) {
+		const float x = 1.28f * static_cast<float>(sd);
+		const GsRing sp[] = {
+			{ x, -2.2f, 0.25f, 0.7f, 1.3f, 0.3f },
+			{ x, -1.6f, 0.56f, 0.46f, 1.58f, 0.6f },
+			{ x, 1.8f, 0.56f, 0.46f, 1.58f, 0.6f },
+			{ x, 2.6f, 0.25f, 0.72f, 1.3f, 0.3f },
+		};
+		gs_loft(mb, sp, 4, 10, [&](int seg, int e) -> Color { return gs_edge_down(e, 10) ? panel(GU, seg, e, 53u) : panel(G, seg, e, 59u); }, true, true);
+		for (const float z : { -0.35f, 0.85f }) {
+			const float wx = 1.52f * static_cast<float>(sd);
+			gs_rod(mb, Vector3(wx - 0.17f, 0.42f, z), Vector3(wx + 0.17f, 0.42f, z), 0.42f, 0.42f, 8, K_DARK);
+			gs_rod(mb, Vector3(wx + 0.17f * static_cast<float>(sd), 0.42f, z), Vector3(wx + 0.19f * static_cast<float>(sd), 0.42f, z), 0.2f, 0.2f, 6, K_STEEL);
+		}
+	}
+	// Nose gear: strut and twin wheels.
+	gs_rod(mb, Vector3(0, 0.3f, -6.72f), Vector3(0, 0.95f, -6.62f), 0.06f, 0.06f, 6, K_STEEL);
+	for (int sd = -1; sd <= 1; sd += 2) {
+		const float x = 0.16f * static_cast<float>(sd);
+		gs_rod(mb, Vector3(x - 0.08f, 0.3f, -6.72f), Vector3(x + 0.08f, 0.3f, -6.72f), 0.3f, 0.3f, 8, K_DARK);
+	}
+	// ---- Wing-root fairing: the hump on the cabin roof the wing sits in.
+	{
+		static const GsRing hump[] = {
+			{ 0.0f, -2.75f, 0.45f, 2.95f, 3.28f, 0.0f },
+			{ 0.0f, -1.8f, 1.0f, 2.85f, 3.74f, 0.0f },
+			{ 0.0f, 1.4f, 1.0f, 2.85f, 3.74f, 0.0f },
+			{ 0.0f, 3.0f, 0.4f, 2.95f, 3.3f, 0.0f },
+		};
+		gs_loft(mb, hump, 4, 10, [&](int seg, int e) -> Color { return panel(G, seg, e, 97u); }, true, true);
+	}
+	// ---- High wing: constant chord centre section out past the inboard engines, tapered outer panels,
+	// slight dihedral; flaps inboard and ailerons outboard in a slightly different tone.
+	auto wing_y = [](float ax) { return 3.42f + std::max(0.0f, ax - 1.0f) * 0.026f; };
+	for (int sd = -1; sd <= 1; sd += 2) {
+		const float s = static_cast<float>(sd);
+		const Foil w[] = {
+			{ Vector3(0.0f, wing_y(0.0f), -1.45f), Vector3(0, 0, 2.6f), Vector3(0, 0.36f, 0) },
+			{ Vector3(5.6f * s, wing_y(5.6f), -1.38f), Vector3(0, -0.01f, 2.5f), Vector3(0, 0.3f, 0) },
+			{ Vector3(11.0f * s, wing_y(11.0f), -0.75f), Vector3(0, -0.02f, 1.2f), Vector3(0, 0.13f, 0) },
+		};
+		foil_loft(mb, w, 3, true, [&](int seg, int e) -> Color {
+			if (e == 2 || e == 3) {
+				return seg == 0 ? CTRL : vary(CTRL, 5u, 0.03f);
+			}
+			return e >= 4 ? panel(GU, seg, e, 113u) : panel(G, seg, e, 127u);
+		});
+	}
+	// ---- Four engine nacelles under and ahead of the wing, with chin intakes, exhausts and spinners.
+	for (int i = 0; i < 4; ++i) {
+		const float x = GUNSHIP_PROP_X[i], wy = wing_y(std::fabs(x)) - 0.03f;
+		const GsRing nac[] = {
+			{ x, GUNSHIP_PROP_Z + 0.17f, 0.3f, 2.6f, 3.16f, 0.0f },
+			{ x, -2.55f, 0.43f, 2.36f, 3.32f, 0.3f },
+			{ x, -1.5f, 0.47f, 2.3f, wy, 0.4f },
+			{ x, 0.9f, 0.41f, 2.45f, wy, 0.4f },
+			{ x, 2.3f, 0.13f, 2.98f, wy - 0.12f, 0.0f },
+		};
+		gs_loft(mb, nac, 5, 8, [&](int seg, int e) -> Color {
+			if (seg == 0) {
+				return GD;
+			}
+			return gs_edge_down(e, 8) ? panel(GU, seg, e, 151u + static_cast<uint32_t>(i)) : panel(G, seg, e, 163u + static_cast<uint32_t>(i));
+		}, true, true);
+		abox(mb, Vector3(x - 0.17f, 2.3f, -2.72f), Vector3(x + 0.17f, 2.46f, -2.5f), K_DARK, true); // chin intake
+		const float out = x < 0.0f ? -1.0f : 1.0f;
+		gs_rod(mb, Vector3(x - 0.36f * out, 3.02f, -0.6f), Vector3(x - 0.44f * out, 2.98f, 0.55f), 0.09f, 0.1f, 6, K_DARK); // exhaust
+		static const float SPIN[4][2] = { { 0.17f, 0.3f }, { 0.0f, 0.28f }, { -0.26f, 0.2f }, { -0.5f, 0.05f } }; // z offset, radius
+		GsRing sp[4];
+		for (int k = 0; k < 4; ++k) {
+			sp[k] = { x, GUNSHIP_PROP_Z + SPIN[k][0], SPIN[k][1], GUNSHIP_PROP_Y - SPIN[k][1], GUNSHIP_PROP_Y + SPIN[k][1], 0.0f };
+		}
+		gs_loft(mb, sp, 4, 8, [&](int, int) -> Color { return K_STEEL; }, false, true);
+	}
+	// ---- Tail: tall fin with the rudder hinge line, dorsal fillet, tapered horizontal stabilisers with elevators.
+	{
+		const Foil fin[] = {
+			{ Vector3(0, 3.15f, 4.4f), Vector3(0, 0, 4.2f), Vector3(0.3f, 0, 0) },
+			{ Vector3(0, 5.3f, 6.15f), Vector3(0, 0, 2.62f), Vector3(0.2f, 0, 0) },
+			{ Vector3(0, 7.35f, 7.3f), Vector3(0, 0, 1.55f), Vector3(0.1f, 0, 0) },
+		};
+		foil_loft(mb, fin, 3, false, [&](int seg, int e) -> Color { return e == 2 || e == 3 ? CTRL : panel(G, seg, e, 181u); });
+		for (int sd = -1; sd <= 1; sd += 2) {
+			for (int i = 0; i < 2; ++i) {
+				const Vector3 a = fin[i].le + fin[i].chord * 0.7f + fin[i].thick * (0.31f * static_cast<float>(sd));
+				const Vector3 b = fin[i + 1].le + fin[i + 1].chord * 0.7f + fin[i + 1].thick * (0.31f * static_cast<float>(sd));
+				tube(mb, a, b, 0.018f, K_DARK);
+			}
+		}
+		const Vector3 df[8] = { Vector3(-0.05f, 3.12f, 2.8f), Vector3(0.05f, 3.12f, 2.8f), Vector3(0.12f, 3.12f, 4.6f), Vector3(-0.12f, 3.12f, 4.6f),
+			Vector3(-0.03f, 3.24f, 2.8f), Vector3(0.03f, 3.24f, 2.8f), Vector3(0.08f, 3.7f, 4.6f), Vector3(-0.08f, 3.7f, 4.6f) };
+		mb.hex(df, G, Vector2(), true); // dorsal fillet
+		for (int sd = -1; sd <= 1; sd += 2) {
+			const float s = static_cast<float>(sd);
+			const Foil st[] = {
+				{ Vector3(0.0f, 3.3f, 6.45f), Vector3(0, 0, 2.05f), Vector3(0, 0.2f, 0) },
+				{ Vector3(4.5f * s, 3.34f, 7.45f), Vector3(0, 0, 0.95f), Vector3(0, 0.08f, 0) },
+			};
+			foil_loft(mb, st, 2, false, [&](int seg, int e) -> Color {
+				if (e == 2 || e == 3) {
+					return CTRL;
+				}
+				return e >= 4 ? panel(GU, seg, e, 199u) : panel(G, seg, e, 211u);
+			});
+		}
+	}
+	// ---- Guns out of the left side: 25 mm Gatling forward of the wing, 40 mm Bofors and the big 105 mm
+	// howitzer aft of it. Barrels end at GUNSHIP_MUZZLE, where the muzzle flash pops (fx_event).
+	auto muzzle = [](int w) { return Vector3(GUNSHIP_MUZZLE[w][0], GUNSHIP_MUZZLE[w][1], GUNSHIP_MUZZLE[w][2]); };
+	{
+		const Vector3 m = muzzle(0), root(-1.32f, m.y + 0.1f, m.z), d = (m - root).normalized();
+		abox(mb, Vector3(-1.5f, m.y - 0.2f, m.z - 0.28f), Vector3(-1.3f, m.y + 0.26f, m.z + 0.28f), GD, true); // gun port fairing
+		for (int k = 0; k < 3; ++k) { // barrel cluster
+			const float a = 2.0f * dp::PI * static_cast<float>(k) / 3.0f;
+			const Vector3 o(0, std::cos(a) * 0.055f, std::sin(a) * 0.055f);
+			gs_rod(mb, root + o, m + o, 0.025f, 0.025f, 4, K_DARK);
+		}
+		gs_rod(mb, root + d * 0.2f, root + d * 0.45f, 0.1f, 0.1f, 6, K_DARK); // breech housing
+		gs_rod(mb, m - d * 0.18f, m - d * 0.1f, 0.09f, 0.09f, 6, K_DARK); // muzzle clamp
+	}
+	{
+		const Vector3 m = muzzle(1), root(-1.34f, m.y + 0.15f, m.z), d = (m - root).normalized();
+		abox(mb, Vector3(-1.48f, m.y - 0.22f, m.z - 0.3f), Vector3(-1.3f, m.y + 0.36f, m.z + 0.3f), GD, true);
+		gs_rod(mb, root, m - d * 0.28f, 0.07f, 0.06f, 6, K_DARK);
+		gs_rod(mb, m - d * 0.28f, m, 0.1f, 0.1f, 6, K_DARK); // flash hider
+	}
+	{
+		const Vector3 m = muzzle(2), root(-1.3f, m.y + 0.2f, m.z), d = (m - root).normalized();
+		const Vector3 mant[8] = { Vector3(-1.2f, m.y - 0.35f, m.z - 0.5f), Vector3(-1.2f, m.y - 0.35f, m.z + 0.5f), Vector3(-1.2f, m.y + 0.65f, m.z + 0.5f), Vector3(-1.2f, m.y + 0.65f, m.z - 0.5f),
+			Vector3(-1.62f, m.y - 0.2f, m.z - 0.36f), Vector3(-1.62f, m.y - 0.2f, m.z + 0.36f), Vector3(-1.62f, m.y + 0.52f, m.z + 0.36f), Vector3(-1.62f, m.y + 0.52f, m.z - 0.36f) };
+		mb.hex(mant, GD, Vector2(), true); // mantlet
+		gs_rod(mb, root - d * 0.1f, m - d * 0.38f, 0.15f, 0.12f, 8, K_DARK);
+		gs_rod(mb, m - d * 0.38f, m, 0.2f, 0.2f, 8, K_DARK); // muzzle brake
+		gs_rod(mb, m - d * 0.26f, m - d * 0.12f, 0.215f, 0.215f, 8, K_STEEL);
+	}
+}
+
+// Four paddle blades with a little twist, spun about z (the spinner is part of the body, so it stays
+// when the blades give way to the blurred disc).
+void build_prop_blades(MeshBuilder &mb) {
+	const Vector3 Z(0, 0, 1);
+	for (int i = 0; i < 4; ++i) {
+		const float a = 0.5f * dp::PI * static_cast<float>(i);
+		const Vector3 d(std::cos(a), std::sin(a), 0), s(-std::sin(a), std::cos(a), 0);
+		auto sec = [&](float r, float chord, float pitch, float th, Vector3 *k) {
+			const Vector3 cd = s * std::cos(pitch) + Z * std::sin(pitch), nd = Z * std::cos(pitch) - s * std::sin(pitch), c = d * r;
+			k[0] = c - cd * (chord * 0.5f) - nd * th;
+			k[1] = c + cd * (chord * 0.5f) - nd * th;
+			k[2] = c + cd * (chord * 0.5f) + nd * th;
+			k[3] = c - cd * (chord * 0.5f) + nd * th;
+		};
+		Vector3 k[8];
+		sec(0.18f, 0.2f, 0.9f, 0.04f, k);
+		sec(0.75f, 0.3f, 0.6f, 0.03f, k + 4);
+		mb.hex(k, K_DARK, Vector2(), true);
+		sec(0.75f, 0.3f, 0.6f, 0.03f, k);
+		sec(1.62f, 0.17f, 0.3f, 0.015f, k + 4);
+		mb.hex(k, K_DARK, Vector2(), true);
+	}
+}
+
+} // namespace
+
+void DPWorld::build_gunship() {
+	GunshipVis &g = gunship_vis_;
+	g = GunshipVis();
+	g.root = memnew(Node3D);
+	g.root->set_name("Gunship");
+	content_->add_child(g.root);
+	{
+		MeshBuilder mb;
+		build_gunship_body(mb);
+		add_built(g.root, mb, m_model_);
+	}
+	MeshBuilder blades;
+	build_prop_blades(blades);
+	const Ref<ArrayMesh> blade_mesh = blades.build(m_model_);
+	if (rotor_shader_.is_valid()) {
+		g.disc_mat.instantiate();
+		g.disc_mat->set_shader(rotor_shader_);
+		g.disc_mat->set_shader_parameter("blades", 4.0f);
+		g.disc_mat->set_shader_parameter("hub", 0.12f);
+		g.disc_mat->set_render_priority(7);
+	}
+	Ref<PlaneMesh> pm;
+	pm.instantiate();
+	pm->set_size(Vector2(3.4f, 3.4f));
+	pm->set_orientation(PlaneMesh::FACE_Z);
+	if (g.disc_mat.is_valid()) {
+		pm->set_material(g.disc_mat);
+	}
+	for (int i = 0; i < 4; ++i) {
+		const Vector3 at(GUNSHIP_PROP_X[i], GUNSHIP_PROP_Y, GUNSHIP_PROP_Z);
+		g.prop[i] = memnew(Node3D);
+		g.prop[i]->set_position(at);
+		g.root->add_child(g.prop[i]);
+		add_mesh(g.prop[i], blade_mesh, Vector3());
+		if (g.disc_mat.is_valid()) {
+			g.disc[i] = add_mesh(g.root, pm, at + Vector3(0, 0, -0.1f));
+			g.disc[i]->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+			g.disc[i]->set_custom_aabb(AABB(Vector3(-1.7f, -1.7f, -0.5f), Vector3(3.4f, 3.4f, 1.0f)));
+			g.disc[i]->set_visible(false);
+		}
+	}
+	g.root->set_visible(false);
+	const Ref<BoxMesh> streak = box(Vector3(0.14f, 0.14f, 1.0f), m_shell_streak_);
+	for (MeshInstance3D *&m : g.streak) {
+		m = add_mesh(content_, streak, Vector3());
+		m->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+		m->set_visible(false);
+	}
+}
+
+void DPWorld::update_gunship_visual(float real_dt) {
+	GunshipVis &v = gunship_vis_;
+	if (!v.root) {
+		return;
+	}
+	const int si = game_.gunship_strip();
+	const dp::Gunship *g = si >= 0 ? &game_.gunship_of(si) : nullptr;
+	const bool show = g != nullptr;
+	if (v.root->is_visible() != show) {
+		v.root->set_visible(show);
+	}
+	if (show) {
+		const float sim = real_dt * static_cast<float>(time_scale_);
+		// Strip surface is drawn 0.06 m above the ground; the climb-out pitches the nose up a little.
+		const Vector3 pos(g->x, ground(g->x, g->y) + g->alt + 0.06f, g->y);
+		const float pitch = g->mode == dp::HeliMode::Outbound && g->alt > 0.0f && g->alt < dp::GUNSHIP_ALT - 1.0f ? 0.12f : 0.0f;
+		const Basis bas = Basis(Vector3(0, 1, 0), g->yaw) * Basis(Vector3(1, 0, 0), pitch) * Basis(Vector3(0, 0, 1), g->bank);
+		v.root->set_transform(Transform3D(bas, pos));
+		// Engines: off on the apron, running otherwise; blades while slow, a soft disc at speed.
+		const bool running = g->flying();
+		v.rpm += ((running ? 1.0f : 0.0f) - v.rpm) * std::min(1.0f, sim * (running ? 0.8f : 0.3f));
+		const float omega = 60.0f * v.rpm;
+		v.spin = std::fmod(v.spin + sim * omega, 2.0f * dp::PI);
+		v.ghost = std::fmod(v.ghost + real_dt * 1.7f, 2.0f * dp::PI);
+		const bool blades = v.disc_mat.is_null() || (v.rpm < 0.3f && omega * std::max(sim, 1.0f / 60.0f) < 0.5f);
+		if (blades != v.blades_shown) {
+			v.blades_shown = blades;
+			for (int i = 0; i < 4; ++i) {
+				v.prop[i]->set_visible(blades);
+				if (v.disc[i]) {
+					v.disc[i]->set_visible(!blades);
+				}
+			}
+		}
+		if (blades) {
+			for (int i = 0; i < 4; ++i) {
+				v.prop[i]->set_rotation(Vector3(0, 0, v.spin + 0.4f * static_cast<float>(i)));
+			}
+		} else if (v.disc_mat.is_valid()) {
+			v.disc_mat->set_shader_parameter(sn_spin_, v.ghost);
+			const float strength = std::clamp(v.rpm, 0.2f, 1.0f);
+			if (std::fabs(strength - v.sent_strength) > 0.01f) {
+				v.sent_strength = strength;
+				v.disc_mat->set_shader_parameter(sn_strength_, strength);
+			}
+		}
+	}
+	// Shells in the air: a streak from where it was fired to where it lands.
+	const std::vector<dp::GunshipShell> &shells = game_.gunship_shells();
+	const size_t n = std::min(shells.size(), static_cast<size_t>(12));
+	for (size_t i = 0; i < 12; ++i) {
+		MeshInstance3D *m = v.streak[i];
+		if (i >= n) {
+			if (m->is_visible()) {
+				m->set_visible(false);
+			}
+			continue;
+		}
+		const dp::GunshipShell &sh = shells[shells.size() - 1 - i]; // newest first
+		const Vector3 from(sh.ox, ground(sh.ox, sh.oy) + sh.oz, sh.oy), to(sh.x, ground(sh.x, sh.y), sh.y);
+		const float u = std::clamp(1.0f - sh.t / std::max(0.01f, sh.flight), 0.0f, 1.0f);
+		const Vector3 span = to - from;
+		const float len = span.length();
+		if (len < 1.0f) {
+			m->set_visible(false);
+			continue;
+		}
+		const Vector3 dir = span / len;
+		const float streak = sh.weapon == 2 ? 14.0f : (sh.weapon == 1 ? 9.0f : 6.0f);
+		const float thick = sh.weapon == 2 ? 2.2f : (sh.weapon == 1 ? 1.4f : 0.8f);
+		const Vector3 head = from + span * u;
+		const Vector3 up = std::fabs(dir.y) > 0.95f ? Vector3(1, 0, 0) : Vector3(0, 1, 0);
+		Basis b = Basis::looking_at(dir, up);
+		b.scale_local(Vector3(thick, thick, streak));
+		m->set_transform(Transform3D(b, head - dir * (streak * 0.5f)));
+		if (!m->is_visible()) {
+			m->set_visible(true);
+		}
 	}
 }
 
