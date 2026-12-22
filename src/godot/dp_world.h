@@ -91,6 +91,12 @@ constexpr float MG_GRIP_BEHIND = 0.37f;
 constexpr float MG_GRIP_ABOVE = 0.05f;
 inline float mg_gunner_behind(bool on_wall) { return on_wall ? 0.5f : 0.54f; }
 constexpr float MG_BARREL_ABOVE_PIVOT = 0.15f;
+// Spectre gunship gun muzzles in the aircraft frame (nose -z, left -x, origin under the fuselage
+// centre): 25 mm, 40 mm, 105 mm. The model's barrels end here and the muzzle flash pops here.
+// Global shader parameter (float 0/1) read by the people, vehicle and fire materials: the gunner's
+// thermal view (DPWorld::set_thermal).
+inline constexpr const char *THERMAL_PARAM = "dp_thermal";
+inline constexpr float GUNSHIP_MUZZLE[3][3] = { { -2.45f, 1.5f, -4.2f }, { -2.95f, 1.72f, 2.9f }, { -3.85f, 1.7f, 4.0f } };
 inline float mg_deck_height(bool on_wall, int tier = 1) {
 	return on_wall ? std::max(MG_WALL_DECK, wall_top_height(tier) + 0.15f) : MG_TOWER_DECK;
 }
@@ -255,6 +261,27 @@ public:
 	// Air support: kind "lure_drop" / "bomb_run" (scout heli), "heavy_bomb_run" / "fuel_air_bomb" (jet), target in metres.
 	bool air_support(const String &kind, double x, double y);
 	Dictionary can_air_support(const String &kind, double x, double y) const; // {ok, reason, cost, eta}
+	// Artillery: kind "mortar" / "howitzer"; {ok, reason, guns, ammo, eta, min_m, max_m[, requires]}.
+	Dictionary fire_mission(const String &kind, double x, double y, int rounds);
+	Dictionary can_fire_mission(const String &kind, double x, double y, int rounds) const;
+	int cease_fire(const String &kind);
+	// Air wing: helipads and attack helicopters (`cell` = any cell of the pad).
+	Dictionary can_request_heli(const Vector2i &cell) const;
+	Dictionary request_heli(const Vector2i &cell);
+	Dictionary can_heli_order(const Vector2i &cell, const String &order, double x, double y) const;
+	Dictionary heli_order(const Vector2i &cell, const String &order, double x, double y);
+	Dictionary heli_dict(const dp::Structure &s) const;
+	// Air wing: airstrip and Spectre gunship (`cell` = any cell of the strip).
+	Dictionary can_request_gunship(const Vector2i &cell) const;
+	Dictionary request_gunship(const Vector2i &cell);
+	Dictionary can_gunship_order(const Vector2i &cell, const String &order, double x, double y) const;
+	Dictionary gunship_order(const Vector2i &cell, const String &order, double x, double y);
+	Dictionary gunship_dict(const dp::Structure &s) const;
+	// Gunner seat (part 2): take / leave the seat, manned fire, the gunner camera, thermal view.
+	bool gunship_gunner(const Vector2i &cell, bool on);
+	Dictionary gunship_fire(const Vector2i &cell, const String &weapon, double x, double y);
+	Dictionary gunship_view() const; // {pos, look} or {} when no gunship is in the air
+	void set_thermal(bool on);
 	PackedByteArray get_visibility() const; // vis_w x vis_h bytes, 1 = lit (4 m cells)
 	Vector2i get_visibility_size() const;
 	// Step 3f vehicles and roads
@@ -362,6 +389,10 @@ private:
 		Ref<StandardMaterial3D> heat_mat;
 		float barrel_spin = 0.0f;
 		float ciws_pitch = 0.0f;
+		// Artillery: barrel node (recoil slides it back), rounds fired last seen, recoil 0..1.
+		Node3D *arty_barrel = nullptr;
+		int arty_fired = -1;
+		float arty_recoil = 0.0f;
 		int heat_state = -1;
 		// Step 3e: radar ground sweep wedge (turns with the dish, hidden when unpowered).
 		Node3D *sweep = nullptr;
@@ -400,6 +431,7 @@ private:
 	// Simulation
 	dp::Game game_;
 	bool started_ = false;
+	bool thermal_ = false; // gunner thermal view (global shader parameter THERMAL_PARAM)
 	double time_scale_ = 1.0;
 	float anim_time_ = 0.0f;
 
@@ -457,6 +489,27 @@ private:
 		float sent_strength = -1.0f;
 	};
 	HeliVis supply_vis_, troop_vis_, scout_vis_; // scout: air support flight (no rotor wash: it stays at cruise height)
+	// Air wing: one attack helicopter visual per slot, bound to a helipad structure index (-1 free).
+	HeliVis attack_vis_[dp::HELIPAD_MAX];
+	int attack_vis_pad_[dp::HELIPAD_MAX] = { -1, -1, -1, -1 };
+	void build_attack_helis();
+	void update_attack_helis(float real_dt);
+	void make_helipad_visual(StructVisual &v, Node3D *root, const dp::Structure &s);
+	// Air wing: the airstrip and the gunship (one at most; built once, posed per frame from the core).
+	struct GunshipVis {
+		Node3D *root = nullptr;
+		Node3D *prop[4] = {}; // blades, spun about Z
+		MeshInstance3D *disc[4] = {};
+		Ref<ShaderMaterial> disc_mat;
+		MeshInstance3D *streak[12] = {}; // shells in the air
+		float spin = 0.0f, ghost = 0.0f, rpm = 0.0f, sent_strength = -1.0f;
+		bool blades_shown = true;
+	};
+	GunshipVis gunship_vis_;
+	Ref<StandardMaterial3D> m_strip_light_, m_shell_streak_;
+	void build_gunship();
+	void update_gunship_visual(float real_dt);
+	void make_airstrip_visual(StructVisual &v, Node3D *root, const dp::Structure &s);
 	MeshInstance3D *heli_crate_ = nullptr;
 	Ref<ArrayMesh> heli_body_mesh_, heli_lights_mesh_, heli_blades_mesh_, heli_tail_mesh_, heli_cabin_mesh_, heli_slider_mesh_;
 	Ref<Shader> rotor_shader_;
@@ -464,7 +517,7 @@ private:
 	Ref<StandardMaterial3D> m_heli_lights_, m_heli_cabin_, m_rope_;
 	void make_heli(HeliVis &h, const char *name);
 	// Shared per-frame pose, rotors, lights and rotor wash; returns false while hidden.
-	bool update_heli(HeliVis &h, const dp::SupplyFlight &f, int wash_slot, float real_dt, float beacon_phase);
+	bool update_heli(HeliVis &h, const dp::SupplyFlight &f, int wash_slot, float real_dt, float beacon_phase, bool shut_down = false);
 	std::vector<StructVisual> visuals_;
 	std::vector<Tracer> tracers_;
 	std::vector<float> walk_prev_, walk_rate_; // per horde slot: last phase, smoothed phase rate
@@ -487,6 +540,7 @@ private:
 	void rebuild_scaffolds();
 	// Dev counters (debug_render_stats).
 	uint64_t stat_sync_usec_ = 0;
+	uint64_t stat_gunship_usec_ = 0; // last frame: update_gunship_visual (airstrip gunship + shell streaks)
 	uint64_t stat_fx_usec_ = 0, stat_drain_usec_ = 0; // last frame: update_fx, drain_events (sim events -> FX, tracers)
 	uint64_t stat_worn_usec_ = 0, stat_worn_updates_ = 0; // last / count of worn-ground refreshes
 	uint32_t stat_wall_rebuilds_ = 0, stat_wall_color_updates_ = 0, stat_pole_lamps_ = 0;
@@ -594,6 +648,8 @@ private:
 	float soldier_muzzle_height(int tier, bool on_mg) const; // above the cell's ground
 	void make_ciws_visual(StructVisual &v, Node3D *root, const dp::Structure &s);
 	void update_ciws_visual(StructVisual &v, const dp::Structure &s, float real_dt);
+	void make_artillery_visual(StructVisual &v, Node3D *root, const dp::Structure &s);
+	void update_artillery_visual(StructVisual &v, const dp::Structure &s, float real_dt);
 	void update_auto_marker(StructVisual &v, const dp::Structure &s);
 	void build_troop_heli();
 	void update_troop_heli(float real_dt);

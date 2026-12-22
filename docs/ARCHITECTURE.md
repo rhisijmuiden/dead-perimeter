@@ -593,6 +593,8 @@ canvas) with a table, lamp glow at night, antenna.
 - **Research panel** (hotkey `T`, top-bar button with RP count): the three branches as columns of node cards
   (icon, name, RP, hours, state), lines to prerequisites, click = queue (with prerequisites), right-click/×  =
   dequeue. Queue strip with progress bars, researcher count and speed; a clear "waiting for RP" state.
+  Columns that do not fit side by side wrap to the next line and the tree scrolls (wheel, scroll bar, focus);
+  header, queue and detail strip stay in place.
 - Top bar: RP and CP counters (with the dawn gains as a toast via `points_earned`).
 - **Wall tool:** tier chips (only researched tiers enabled, locked ones show the lock and node name) and the cost
   per cell; drawn preview uses the tier colour. **Upgrade tool** in the Defence category: drag along a wall,
@@ -2532,6 +2534,308 @@ in, stay stuck until the cell is full of them (alive or dead), then the rest cli
   crossing (one extra unit of fill at most).
 - Walkers do not path around trenches at all, also not when a cell next to it would be equally short.
 
+## Artillery: mortar pit and howitzer (fire missions)
+
+Playtest 2026-12-20: Reinder misses artillery that fires at short and long range. Design source:
+`docs/units/artillery.md` (branch `units/artillery`), compressed to the 768 m map. This slice: two
+fixed guns, player-called HE fire missions on spotted targets. Not yet: Overwatch (auto-fire),
+illumination / incendiary / airburst rounds, mobile guns, MLRS, trees broken by shells. Core:
+`src/core/game_artillery.cpp`; numbers in `game.h` (`ARTY_*`, `MORTAR_*`, `HOWITZER_*`).
+
+### Buildings (Defence tab, slots 6 and 7)
+
+| kind | footprint | cost | HP | crew (Defence jobs) | research | range | reload (full / 2 / 1 crew) | ammo per round |
+|---|---|---|---|---|---|---|---|---|
+| `mortar_pit` | 2×2 | 120 | 220 | 2 | `mortar_pit` | 30–300 m | 4 / 4 / 6 s | 2 |
+| `howitzer` | 3×3 | 350 | 400 | 3 | `howitzer` | 100–1100 m (whole map) | 10 / 13 / 18 s | 6 |
+
+- Kind enum: `MortarPit`, `Howitzer` appended before `Count`. Ground only (never on a wall), blocks
+  movement like other buildings, flow cost follows HP.
+- Crew: survivors fill the Defence job slots like an MG tower gunner. No crew = the gun cannot fire.
+- The gun turns (yaw) towards its target before every round: mortar 120°/s, howitzer 30°/s; it fires
+  when within 3° of the target bearing. The barrel always points where the shell goes.
+
+### Research (defence branch, appended to the enum)
+
+| node | branch | RP | hours | prereq | unlocks |
+|---|---|---|---|---|---|
+| `mortar_pit` | defence | 30 | 3 | `mg_drill` | `mortar_pit` |
+| `howitzer` | defence | 70 | 5 | `mortar_pit` | `howitzer` |
+
+### Fire mission
+
+- Order: kind `mortar` or `howitzer`, target (x, y) in metres, `rounds` per gun (clamped 1..12; the UI
+  offers 1 / 3 / 6). Every alive gun of that kind with crew and the target within its min..max range
+  joins and replaces any mission it had. Ammo is paid per round when it is fired (not at order).
+- **No spotter, no shot**: the target point must be seen (`point_seen`, fog of war) or lie within the
+  ring of a current contact (`contact_radius(count)` + 10 m). With fog of war off everything is seen.
+- Each round: flight time mortar `3 + d / 100` s, howitzer `5 + d / 250` s (d = gun to target). Impact
+  point scatters uniformly in a disc of radius mortar `2 m + 3 % of d`, howitzer `3 m + 2 % of d`.
+- Impact (HE): mortar kill 4 m, damage 90 falling off to 0 at 9 m; howitzer kill 8 m, damage 120 to
+  0 at 18 m. Kills count towards the rating (`add_kills`). **Own people, vehicles and structures are
+  never hit** (GDD: friendly fire only for heavy artillery / MLRS, later).
+- Noise: every round fired adds to an artillery noise value (mortar +0.15, howitzer +0.35, max 1, decays
+  to 0 in 20 s); noise source `"artillery"` = 30 × that value. Impacts are not attractors.
+- A mission ends when its rounds are fired, the gun loses its crew or is destroyed, ammo runs out
+  (`OutOfAmmo` as usual), or `cease_fire`. Shells already in the air still land.
+
+### API (DPWorld)
+
+- `can_fire_mission(kind, x, y, rounds) -> {ok, reason, guns, ammo, eta, min_m, max_m}`: `guns` = guns
+  that would fire, `ammo` = total ammo for the mission (guns × rounds × per round), `eta` = flight time of
+  the first round from the nearest joining gun (s, -1 when none). Check order: `ERR_GAME_OVER`,
+  `ERR_UNKNOWN_ORDER`, `ERR_NOT_RESEARCHED` (+ `requires`), `ERR_OFF_MAP`, `ERR_NO_GUNS` (none built),
+  `ERR_NO_CREW` (none crewed), `ERR_TOO_CLOSE` (inside every crewed gun's minimum range),
+  `ERR_OUT_OF_RANGE` (beyond every crewed gun's maximum range), `ERR_NOT_SPOTTED`, `ERR_NO_AMMO`
+  (ammo < one round). `can_fire_mission(kind, -1, -1, 1)` with `ERR_NOT_RESEARCHED` is the lock probe.
+- `fire_mission(kind, x, y, rounds) -> Dictionary` (same dict; `ok` true when ordered).
+- `cease_fire(kind) -> int` guns stopped (kind `""` = all).
+- `get_state()["artillery"]`: `{mortar: {guns, crewed, firing, rounds_left, min_m, max_m}, howitzer: {...},
+  pieces: [{kind, x, y, cell, crew, rounds_left, aim_yaw}], shells: [{x, y, h, kind}]}` (pieces: every gun,
+  x/y = footprint centre; shells in flight: plan position, height above ground for a high arc).
+- UI note: `ERR_OUT_OF_RANGE` already had a drone text, so the UI shows `ERR_ARTY_OUT_OF_RANGE` for it.
+- `get_cell_info` on a gun: `aim_yaw`, `rounds_left`, `target` (Vector2, metres; only while firing),
+  `min_m`, `max_m`, `reload_s`, plus the usual `jobs_filled` / `jobs`.
+- Signals: `artillery_fired(kind, x, y)` (one per round, at the gun: x, y = gun centre),
+  `artillery_impact(kind, kills, x, y)` (one per round), `fire_mission_done(kind, kills, x, y)` (all rounds
+  of a mission from all guns of that order have landed; kills = total, x/y = the ordered target; not sent
+  for a mission that was replaced or ceased before its first round).
+
+### Render (C++)
+
+- Mortar pit: round sandbag ring 3.6 m, ammo crates, a tube on a bipod + baseplate that yaws to
+  `aim_yaw` at a steep fixed 60° elevation. Howitzer: earth berm square with an opening at the back,
+  split-trail gun on two wheels; the barrel elevates with range (15° near .. 45° far), recoils on each
+  round. Both: muzzle flash + light + dust ring through `DPFx` on `artillery_fired`; impact = the bomb
+  explosion (mortar size 1.2, howitzer 2.2).
+
+### UI (DesignPiet)
+
+- Build bar Defence slots 6 (`mortar_pit`) and 7 (`howitzer`), locked behind their research.
+- Command panel section "Artillery": per kind a row with gun count (crewed / built), a rounds picker
+  (1 / 3 / 6), "Fire mission" button (starts the click tool) and "Cease fire". Click tool: min/max
+  range rings around each crewed gun of the kind, red when the cursor is refused, tooltip with the
+  reason, guns, ammo and ETA; left click orders, right click / Esc cancels.
+- Selection panel of a gun: crew, range, reload, current mission (rounds left), "Fire mission" and
+  "Cease fire" buttons.
+- HUD alerts: mission ordered (toast), mission done with kills ("Show" jumps to the target).
+- Research icons: `mortar_pit` and `howitzer`. i18n EN + NL.
+
+## Air wing: helipads and attack helicopters
+
+Playtest 2026-12-20 (Reinder): more troops and air units, starting with the helipad. Design source:
+the air units doc (`docs/units/air.md`, "Hornet" attack helicopter), kept small. This slice: a
+buildable helipad that holds one attack helicopter requisitioned from High Command, with two orders
+(attack an area, guard the base) and automatic return + rearm. Not yet: transport / heavy-lift
+helicopters, hangars, pilots with names, crashes, incendiary rockets. Core: `src/core/game_heli.cpp`;
+numbers in `game.h` (`HELIPAD_*`, `AHELI_*`).
+
+### Helipad (Defence tab, slot 8)
+
+- Kind `helipad` (`Kind::Helipad`, appended before `Count`): 3×3, 150 materials, 300 HP, no crew, no power.
+  Max `HELIPAD_MAX` 4 (`ERR_LIMIT_REACHED`). Blocks movement like other buildings. Research
+  `attack_helicopters`.
+- A helipad holds at most one attack helicopter. Destroying the pad loses its helicopter, also one in
+  the air (keep pads inside the walls).
+
+### Research
+
+| node | branch | RP | hours | prereq | unlocks |
+|---|---|---|---|---|---|
+| `attack_helicopters` | intel | 60 | 4 | `heli_payload` | `helipad,attack_heli` |
+
+### Attack helicopter
+
+- Requisition per pad: `AHELI_CP` 150 CP. Flies in from the nearest map edge (`air_entry`) at
+  `AHELI_SPEED` 40 m/s, lands on the pad (state `inbound` -> `parked`).
+- States: `none`, `inbound`, `parked`, `rearming`, `outbound`, `on_station`, `returning`.
+- Orders: `attack` (x, y): flies there and circles it (radius `AHELI_ORBIT_R` 45 m, `AHELI_ORBIT_MS`
+  18 m/s, altitude `AHELI_ALT` 30 m) for `AHELI_STATION_S` 120 s; `guard`: circles the base centre
+  (`cp_center`, radius 70 m) until recalled; `return`: flies home. Any order also works while in the
+  air (re-tasks it). It returns by itself when the station time is over or the gun is empty.
+- Weapons (only the dead are hurt, like artillery): 30 mm chain gun at the nearest walker within
+  `AHELI_GUN_RANGE` 70 m of the helicopter's ground point, one round every 0.2 s, hit chance 0.75, a hit
+  is a small blast (kill 1.5 m, hurt 3 m, 60 dmg); `AHELI_ROUNDS` 300 per sortie. Rockets: `AHELI_ROCKETS`
+  8 per sortie, one every 4 s at a walker that has at least 6 others within 8 m, in gun range; lands 1 s
+  later, kill 3 m, hurt 7 m, 90 dmg. Kills count towards the rating.
+- Rearm on the pad: `AHELI_REARM_S` 30 s; takes rounds used + 5 per rocket used from the ammo stock
+  (partly when the stock is short). Fuel: `AHELI_FUEL_PER_S` 0.5 L per second in the air from the fuel
+  stock; it cannot take off with no fuel (`ERR_NO_FUEL`).
+- Noise: `NOISE_HELICOPTER` (40) per attack helicopter in the air, source `"attack_heli"`. It lights
+  the fog of war `AHELI_VISION` 80 m around itself while flying (the dead show, so artillery can fire).
+
+### API (DPWorld)
+
+- `can_request_heli(cell) -> {ok, reason, cost, eta}` / `request_heli(cell)` (same dict). Reasons in
+  order: `ERR_GAME_OVER`, `ERR_NOT_RESEARCHED` (+ `requires`), `ERR_NOT_HELIPAD`, `ERR_PAD_TAKEN`,
+  `ERR_NO_CP`. `cell` = any cell of the pad.
+- `can_heli_order(cell, order, x, y) -> {ok, reason, eta}` / `heli_order(cell, order, x, y)` (same
+  dict). Orders `attack` / `guard` / `return` (x, y ignored except for `attack`). Reasons: `ERR_GAME_OVER`,
+  `ERR_UNKNOWN_ORDER`, `ERR_NOT_HELIPAD`, `ERR_NO_HELI`, `ERR_HELI_BUSY` (inbound or rearming),
+  `ERR_OFF_MAP` (attack), `ERR_NO_FUEL` (taking off).
+- `get_state()["attack_helis"]`: `[{cell (pad origin), state, order, x, y, alt, yaw, rounds, rockets,
+  rearm, station_left, tx, ty, kills}]`, one per pad that has a helicopter. Also `helipads_built`
+  (built helipad structures; `helipads` stays the 3c bunker roof pad), `helipad_cells: Array[Vector2i]`
+  (origin of every built pad, empty or not) and `helipad_max`.
+- `get_cell_info` on a pad: `heli` = the same dict or `{}` when empty.
+- Signals: `heli_arrived(cell)`, `heli_order_done(cell, order, kills)` (back on the pad after an
+  attack/guard sortie), `heli_rocket(x, y, kills)` (FX + alert-free).
+
+### Render (C++)
+
+- Pad: concrete slab with a painted white circle + H, corner lights (lit at night), windsock.
+- Helicopter: the shared heli body with stub wings, two rocket pods and a chin gun; pose and rotor through
+  `update_heli`. Gun: tracers (`ShotEvent::Heli`) from the chin; rocket: smoke trail + explosion.
+
+### UI (DesignPiet)
+
+- Build bar Defence slot 8 (`helipad`).
+- Selection panel of a pad: helicopter state, rounds / rockets bars, station time, buttons
+  "Request attack helicopter (150 CP)", "Attack area" (click tool: target ring 45 m + 70 m gun reach,
+  dashed line from the pad), "Guard base", "Return".
+- Command panel section "Air wing": one row per pad with the same three orders.
+- HUD alerts: helicopter arrived, sortie done with kills. i18n EN + NL.
+
+## Air wing: airstrip and Spectre gunship (part 1: orbit + automatic fire)
+
+Playtest 2026-12-20 (Reinder): when the base grows, an own runway with a parked AC-130-style gunship
+("Spectre", design in the air units doc) that can be ordered to circle an area. Part 1 (this slice):
+airstrip, gunship requisition, orbit order with automatic fire from three guns, rearm. Part 2 (next
+slice): the player takes the gunner seat (thermal/IR view, aim and fire the three guns, sounds).
+Core: `src/core/game_gunship.cpp`; numbers in `game.h` (`AIRSTRIP_*`, `GUNSHIP_*`).
+
+### Airstrip (Roads tab, slot 7)
+
+- Kind `airstrip` (`Kind::Airstrip`, appended before `Count`): 5×36 cells (10 m × 72 m) at rotation 0
+  (long side along y; rotations 1/3 swap to 36×5), `AIRSTRIP_COST` 500 materials, `AIRSTRIP_HP` 900,
+  2 Defence jobs (ground crew: rearm needs at least 1 filled job). Max `AIRSTRIP_MAX` 1
+  (`ERR_LIMIT_REACHED`). Vehicles and walkers walk over it (does NOT block movement, like a road;
+  walkers can damage it like any structure they reach). Research `airfield`.
+- The gunship parks at the strip's "apron" end: the footprint end with the lower y at rotation 0
+  (rotated with the strip), nose pointing down the strip.
+- Destroying the strip loses a parked or rearming gunship; one in the air diverts to High Command
+  (gone, no refund).
+
+### Research (intel branch, appended after `attack_helicopters`)
+
+| node | branch | RP | hours | prereq | unlocks |
+|---|---|---|---|---|---|
+| `airfield` | intel | 60 | 4 | `attack_helicopters` | `airstrip` |
+| `gunship` | intel | 90 | 6 | `airfield` | `gunship` |
+
+### Gunship
+
+- Requisition: `GUNSHIP_CP` 400 CP, one per airstrip (`ERR_PAD_TAKEN` when it already has one). Flies in
+  from the nearest map edge (`air_entry`) at `GUNSHIP_SPEED` 90 m/s, approach + landing roll in ~8 s,
+  parks (states as the attack helicopter: `none`, `inbound`, `parked`, `rearming`, `outbound`,
+  `on_station`, `returning`).
+- Orders: `orbit` (x, y): flies there and circles left-handed (counter-clockwise seen from above, guns
+  on the left side point at the centre) at radius `GUNSHIP_ORBIT_R` 140 m, altitude `GUNSHIP_ALT`
+  150 m, `GUNSHIP_ORBIT_MS` 60 m/s, for `GUNSHIP_STATION_S` 240 s. `return`: flies home. Re-tasking in
+  the air works. Returns by itself when station time is over or all three guns are empty. Taking off
+  costs `GUNSHIP_FUEL` 150 L flat from the fuel stock (`ERR_NO_FUEL` when short).
+- Targets: walkers within `GUNSHIP_ZONE_R` 110 m of the orbit centre (it sees them: no fog check needed;
+  it also stamps visibility `GUNSHIP_VISION` 150 m around the orbit centre while on station). Only the
+  dead are hurt (no friendly fire, like artillery). Kills count towards the rating.
+- Guns (automatic in part 1), each with its own reload and ammo per sortie; impact after a flight time
+  with scatter, then a `walker_blast`:
+
+| weapon id | ammo/sortie | reload | target rule | flight | scatter | kill / hurt r | dmg |
+|---|---|---|---|---|---|---|---|
+| `g25` 25 mm Gatling | 1800 rounds, 30 per burst | 1.2 s | nearest walker to the centre | 1.5 s | 2 m | 2.5 / 5 m | 70 |
+| `g40` 40 mm Bofors | 120 | 1.0 s | walker with >= 4 others within 8 m | 1.8 s | 2 m | 3 / 6 m | 80 |
+| `h105` 105 mm howitzer | 30 | 6.0 s | walker with >= 12 others within 15 m | 2.5 s | 3 m | 7 / 15 m | 120 |
+
+  A gun with no valid target does not fire (g40/h105 fall back to nothing; g25 needs any walker).
+- Rearm on the strip: `GUNSHIP_REARM_S` 90 s, needs >= 1 ground crew; takes g25 used / 10 + g40 used × 2
+  + h105 used × 6 from the ammo stock (partly when short).
+- Noise: `NOISE_GUNSHIP` 25 while flying (high and far, quieter than a helicopter), source `"gunship"`;
+  every 105 mm impact adds +0.5 decaying over 20 s like artillery noise.
+
+### API (DPWorld)
+
+- `can_request_gunship(cell) -> {ok, reason, cost, eta}` / `request_gunship(cell)`. Reasons in order:
+  `ERR_GAME_OVER`, `ERR_NOT_RESEARCHED` (+ `requires`), `ERR_NOT_AIRSTRIP`, `ERR_PAD_TAKEN`, `ERR_NO_CP`.
+- `can_gunship_order(cell, order, x, y) -> {ok, reason, eta}` / `gunship_order(cell, order, x, y)`.
+  Orders `orbit` / `return`. Reasons: `ERR_GAME_OVER`, `ERR_UNKNOWN_ORDER`, `ERR_NOT_AIRSTRIP`,
+  `ERR_NO_GUNSHIP`, `ERR_HELI_BUSY` (inbound, landing roll or rearming), `ERR_OFF_MAP`, `ERR_NO_FUEL`,
+  `ERR_NO_CREW` (only a parked gunship whose rearm is still pending and has no ground crew).
+  A re-task in the air keeps the remaining station time; a new sortie (or one returning) gets the full 240 s.
+- `get_state()["gunship"]`: `{}` or `{cell (strip origin), state, order, x, y, alt, yaw, bank, tx, ty,
+  ammo: {g25, g40, h105}, ammo_max: {...}, station_left, rearm, kills}`. Also `airstrip_cells:
+  Array[Vector2i]` and `gunship_shells: [{weapon, x, y, t}]` (in flight, for FX).
+- `get_cell_info` on the strip: `gunship` = the same dict or `{}`. Every structure also gets `rotation`
+  (0..3 as placed). Walkers on the strip wear it at `AIRSTRIP_WEAR_DPS` 0.1 HP/s each.
+- Signals: `gunship_arrived(cell)`, `gunship_fired(weapon, x, y)` (aircraft position, for muzzle FX),
+  `gunship_impact(weapon, x, y, kills)`, `gunship_done(cell, kills)` (back on the strip after a sortie).
+
+### Render (C++)
+
+- Airstrip: asphalt strip with white edge lines, threshold bars and centreline dashes, a small
+  control shed + windsock at the apron end, edge lights lit at night.
+- Gunship: generic four-engine high-wing turboprop transport (C-130 proportions, ~30 m span drawn at
+  game scale ~22 m), dark grey, guns sticking out of the left side, spinning prop discs, banked into the
+  orbit (`bank`). Muzzle flashes on the left side, tracers / shell streaks from the aircraft to the
+  impact, explosions sized by weapon (g25 small sparkle bursts, g40 0.5, h105 2.0).
+
+### UI (DesignPiet)
+
+- Build bar Roads slot 7 (`airstrip`), locked behind `airfield`.
+- Selection panel of the strip: gunship state, three ammo bars (25 mm / 40 mm / 105 mm), station time,
+  rearm progress, crew, buttons "Request Spectre gunship (400 CP)" (locked behind `gunship`),
+  "Orbit area" (click tool: 140 m orbit ring + 110 m target zone, dashed line), "Return".
+- Command panel "Air wing" tab: a "Gunship" section with the same orders.
+- HUD alerts: gunship arrived, sortie done with kills. Noise source label. i18n EN + NL.
+
+## Air wing: Spectre gunner seat (part 2: thermal view, manual fire, sound)
+
+Playtest 2026-12-20 (Reinder): sit in the gunship as the gunner (minigun / Gatling / cannon) with an
+IR / thermal optic view over the map, with sounds. Builds on part 1. This slice also adds the game's
+first sound (there is no audio system yet): a small `Sfx` autoload with original, procedurally made
+sounds (no downloaded assets).
+
+### Core (game_gunship.cpp)
+
+- `gunship_gunner(cell, on) -> bool`: the player takes (on) or leaves (off) the gunner seat. Only
+  while the gunship is `on_station`. While manned, automatic fire stops (all three guns); leaving the
+  seat, the gunship landing, or the station ending (it flies home) drops the seat (`gunner` false).
+- `gunship_fire(cell, weapon, x, y) -> {ok, reason, eta}`: manned fire at a ground point. Reasons:
+  `ERR_NOT_AIRSTRIP`, `ERR_NO_GUNSHIP`, `ERR_NOT_MANNED`, `ERR_UNKNOWN_WEAPON`, `ERR_OFF_MAP`,
+  `ERR_RELOADING` (that gun's reload, same as part 1), `ERR_NO_AMMO`, `ERR_OUT_OF_RANGE` (more than
+  `GUNSHIP_AIM_R` 160 m from the orbit centre). Same flight time, scatter, blast and ammo use as part 1;
+  manned g25 fires a burst of 30 per call like the automatic one. No friendly fire. The hit goes where
+  aimed (no target rule).
+- State: the gunship dict gains `gunner` (bool) and `reload: {g25, g40, h105}` (seconds left).
+
+### DPWorld (C++)
+
+- Bindings for the two calls; `gunship_fired` / `gunship_impact` signals as in part 1.
+- `set_thermal(on)`: thermal render mode. Sets a global shader parameter `dp_thermal` (0/1) that the
+  walker, soldier, vehicle and fire materials read: walkers and soldiers glow hot (white), vehicles
+  with running engines and fires warm, everything else in grey levels by its albedo. The
+  GDScript post shader (below) does the monochrome look; the C++ side only makes the hot things hot.
+- `gunship_view() -> {pos: Vector3, look: Vector3}`: the camera position (on the left of the aircraft,
+  at the gun station) and the orbit centre on the ground, for the gunner camera.
+
+### Gunner mode (GDScript, DesignPiet)
+
+- Entry: "Take the gunner seat" button on the airstrip panel and the Air wing gunship row (enabled
+  while `on_station`), hotkey G while the strip is selected. Exit: Esc / right-click menu / button.
+- Camera: a separate Camera3D at `gunship_view().pos` looking at the aim point, orbiting with the
+  aircraft; mouse moves the aim point within `GUNSHIP_AIM_R`; wheel zooms (FOV 30 -> 6 degrees, three
+  steps per weapon feel like the real optics). Left click fires the selected weapon; keys 1/2/3 select
+  25 mm / 40 mm / 105 mm; T toggles white-hot / black-hot.
+- Post shader on a full-screen `ColorRect` (screen texture): monochrome, contrast, slight bloom on
+  hot spots, sensor noise, vignette, scanline. White-hot by default.
+- HUD overlay (house style, but military optics look): crosshair per weapon (25 mm small cross,
+  40 mm bracket, 105 mm large reticle with range ticks), weapon list with ammo + reload bar, zoom
+  level, mode (WHT/BLK), compass heading, altitude 150 m, slant range to aim point, station time left,
+  kills this sortie. Hit markers when impacts land. EN + NL labels.
+- Sound (`Sfx` autoload, `game/audio/`): engine drone loop (four turboprops, quieter outside gunner
+  mode, positional near the aircraft), 25 mm burst (fast "brrt"), 40 mm thump, 105 mm boom with a
+  long tail, distant impact rumble, optics click on zoom / weapon switch. Sounds are generated by a
+  script committed in `tools/make_sfx.py` (numpy + wave, deterministic seed) into `game/audio/*.wav`.
+  A volume setting (Master / Effects) in the settings menu; default 80 %.
 ## Air support: jet strikes (heavy bomb run, fuel-air bomb)
 
 Playtest 2026-12-20 (Reinder): heavier bombs and airstrikes. Builds on "Air support" above: two new

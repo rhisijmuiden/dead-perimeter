@@ -721,10 +721,11 @@ TEST_CASE("upgrade loop: connected through gates and wall MGs, 10 % cheaper, ord
 	const WallPreview sec = g.preview_upgrade_section(start, 2);
 	const WallPreview p = g.preview_upgrade_loop(start, 2);
 	CHECK(sec.cells.size() < p.cells.size());
-	CHECK(p.cells.size() == static_cast<size_t>(walls - 2));
+	CHECK(p.cells.size() == static_cast<size_t>(walls - 1)); // walls minus gate + MG, plus the gate itself
 	CHECK(p.valid);
 	CHECK(p.tier == 2);
-	const int sum = static_cast<int>(p.cells.size()) * (WALL_TIER_COST[2] - WALL_TIER_COST[1]);
+	const int step = WALL_TIER_COST[2] - WALL_TIER_COST[1];
+	const int sum = (walls - 2) * step + step * GATE_UPGRADE_MULT; // the gate costs double
 	CHECK(p.cost == (sum * 9 + 9) / 10); // ceil(0.9 x sum)
 	CHECK(p.cost < sum);
 	// Starts at the cell and runs along the wall: consecutive cells touch (one jump over the gate/MG).

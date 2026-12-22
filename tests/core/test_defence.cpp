@@ -99,6 +99,16 @@ void add_barracks(Game &g, int n = 1) {
 	REQUIRE(placed == n);
 }
 
+// Stairs on `c` (beside a walkway wall), the only way up. Places them once; true when they stand.
+bool add_stairs(Game &g, CellPos c) {
+	const Structure *s = g.structure_at(c);
+	if (s && s->kind == Kind::Stairs) {
+		return true;
+	}
+	g.complete_research_now("wall_t4");
+	return g.place("wall_stairs", c, 0);
+}
+
 int spawn_frozen(Game &g, float x, float y, float hp = ZOMBIE_HP) {
 	const int z = g.horde.spawn(x, y, 0.0f, 7u);
 	g.horde.hp[static_cast<size_t>(z)] = hp;
@@ -259,6 +269,11 @@ TEST_CASE("orders: man_wall needs a walkway (ERR_NO_WALKWAY), guard, return, bad
 			REQUIRE(g.demolish({ x, a.y }));
 		}
 		REQUIRE(g.build_wall_line(a, b, t) == 11);
+		if (WALL_TIER_WALKWAY[t] && !g.structure_at({ cp.x, cp.y - 7 })) {
+			c = g.check_order(id, "man_wall", a, b);
+			CHECK(c.reason == "ERR_NO_STAIRS"); // a walkway, but no way up yet
+			REQUIRE(add_stairs(g, { cp.x, cp.y - 7 }));
+		}
 		c = g.check_order(id, "man_wall", a, b);
 		CHECK(c.valid == WALL_TIER_WALKWAY[t]);
 		CHECK(c.walkway.size() == (WALL_TIER_WALKWAY[t] ? 11u : 0u));
@@ -271,6 +286,7 @@ TEST_CASE("orders: man_wall needs a walkway (ERR_NO_WALKWAY), guard, return, bad
 	const CellPos m0{ cp.x - 5, cp.y + 10 }, m1{ cp.x - 1, cp.y + 10 };
 	REQUIRE(g.build_wall_line(m0, m1, 1) == 5);
 	REQUIRE(g.place("mg_nest", { cp.x - 3, cp.y + 10 }, 4));
+	REQUIRE(add_stairs(g, { cp.x - 3, cp.y + 9 }));
 	c = g.check_order(id, "man_wall", m0, m1);
 	CHECK(c.valid);
 	CHECK(c.walkway.size() == 1);
@@ -311,6 +327,7 @@ TEST_CASE("quick order: wall_run_at finds the straight walkway run under a click
 	CHECK(t == b);
 	// The run is a valid man_wall order.
 	const int id = g.debug_spawn_squad(SquadKind::Rifle, (cp.x + 0.5f) * CELL, (cp.y + 5.5f) * CELL);
+	REQUIRE(add_stairs(g, { cp.x, cp.y - 7 }));
 	CHECK(g.check_order(id, "man_wall", f, t).valid);
 	// Open ground and low walls (no walkway) give nothing.
 	CHECK_FALSE(g.wall_run_at({ cp.x, cp.y + 12 }, 12, f, t));
@@ -326,12 +343,79 @@ TEST_CASE("quick order: wall_run_at finds the straight walkway run under a click
 	CHECK(t == v1);
 }
 
+TEST_CASE("stairs: the only way up and down; soldiers walk the wall from the stairs to their stretch") {
+	Game g;
+	const CellPos cp = setup(g);
+	g.complete_research_now("wall_t4");
+	const CellPos a{ cp.x - 10, cp.y - 8 }, b{ cp.x + 10, cp.y - 8 };
+	REQUIRE(g.build_wall_line(a, b, 4) == 21);
+	// Placement: beside a walkway only, free ground, not on the wall.
+	CHECK(g.can_place("wall_stairs", { cp.x, cp.y - 5 }, 0).reason == "ERR_STAIRS_NEED_WALKWAY");
+	CHECK_FALSE(g.can_place("wall_stairs", { cp.x, cp.y - 8 }, 0).valid);
+	const int id = g.debug_spawn_squad(SquadKind::Rifle, (cp.x + 0.5f) * CELL, (cp.y + 5.5f) * CELL);
+	CHECK(g.check_order(id, "man_wall", a, b).reason == "ERR_NO_STAIRS");
+	// Stairs at the west end: everyone goes up there, then along the wall.
+	const CellPos sc{ a.x + 1, a.y + 1 };
+	REQUIRE(add_stairs(g, sc));
+	const int top = g.cell_index({ a.x + 1, a.y });
+	REQUIRE(g.order_squad(id, "man_wall", a, b));
+	std::vector<int> prev(4, -1);
+	std::vector<bool> up(4, false);
+	for (int i = 0; i < 60 * 30; ++i) {
+		g.step(1.0f / 30.0f);
+		g.horde.clear();
+		g.events.clear();
+		const Squad *q = g.squad(id);
+		REQUIRE(q);
+		for (size_t k = 0; k < q->soldiers.size(); ++k) {
+			const Soldier &so = q->soldiers[k];
+			if (prev[k] < 0 && so.on_cell >= 0) {
+				CHECK(so.on_cell == top); // first walkway cell: the top of the stairs
+				up[k] = true;
+			}
+			prev[k] = so.on_cell;
+		}
+	}
+	const Squad *q = g.squad(id);
+	for (size_t k = 0; k < q->soldiers.size(); ++k) {
+		CHECK(up[k]);
+		CHECK(q->soldiers[k].on_cell >= 0);
+		CHECK(q->soldiers[k].at_post);
+	}
+	// The east-most soldier really walked to the far end.
+	CHECK(q->soldiers.back().x > (cp.x + 4) * CELL);
+	// Return: down the same stairs (last walkway cell before the ground is the top of the stairs).
+	REQUIRE(g.order_squad(id, "return", { 0, 0 }, { 0, 0 }));
+	std::vector<int> last(4, -1);
+	for (int i = 0; i < 40 * 30; ++i) {
+		g.step(1.0f / 30.0f);
+		g.horde.clear();
+		g.events.clear();
+		const Squad *r = g.squad(id);
+		for (size_t k = 0; k < r->soldiers.size(); ++k) {
+			const Soldier &so = r->soldiers[k];
+			if (prev[k] >= 0 && so.on_cell < 0) {
+				last[k] = prev[k];
+			}
+			prev[k] = so.on_cell;
+		}
+	}
+	for (size_t k = 0; k < 4; ++k) {
+		CHECK(last[k] == top);
+		CHECK(g.squad(id)->soldiers[k].on_cell < 0);
+	}
+	// Without the stairs the wall cannot be manned.
+	REQUIRE(g.demolish(sc));
+	CHECK(g.check_order(id, "man_wall", a, b).reason == "ERR_NO_STAIRS");
+}
+
 TEST_CASE("patrol: soldiers climb onto the walkway, spread over the section and stay on walkway cells") {
 	Game g;
 	const CellPos cp = setup(g);
 	g.complete_research_now("wall_t4");
 	const CellPos a{ cp.x - 8, cp.y - 8 }, b{ cp.x + 8, cp.y - 8 };
 	REQUIRE(g.build_wall_line(a, b, 4) == 17);
+	REQUIRE(add_stairs(g, { cp.x, cp.y - 7 }));
 	const int id = g.debug_spawn_squad(SquadKind::Rifle, (cp.x + 0.5f) * CELL, (cp.y + 5.5f) * CELL);
 	REQUIRE(g.order_squad(id, "man_wall", a, b));
 	run(g, 40.0f);
@@ -462,6 +546,7 @@ TEST_CASE("rifles: walkway gives range +15 % and fires over solid walls") {
 	g.complete_research_now("wall_t4");
 	const CellPos a{ cp.x - 3, cp.y - 8 }, b{ cp.x + 3, cp.y - 8 };
 	REQUIRE(g.build_wall_line(a, b, 4) == 7);
+	REQUIRE(add_stairs(g, { cp.x, cp.y - 7 }));
 	const int id = g.debug_spawn_squad(SquadKind::Rifle, (cp.x + 0.5f) * CELL, (cp.y + 5.5f) * CELL);
 	REQUIRE(g.order_squad(id, "man_wall", a, b));
 	run(g, 30.0f);
@@ -573,6 +658,7 @@ TEST_CASE("losses: soldiers on a wall are safe from bites, but fall with a destr
 	g.complete_research_now("wall_t4");
 	const CellPos a{ cp.x - 3, cp.y - 8 }, b{ cp.x + 3, cp.y - 8 };
 	REQUIRE(g.build_wall_line(a, b, 4) == 7);
+	REQUIRE(add_stairs(g, { cp.x, cp.y - 7 }));
 	const int id = g.debug_spawn_squad(SquadKind::Rifle, (cp.x + 0.5f) * CELL, (cp.y + 5.5f) * CELL);
 	REQUIRE(g.order_squad(id, "man_wall", a, b));
 	run(g, 30.0f);
@@ -844,7 +930,7 @@ TEST_CASE("research: sniper_training, auto_turret, ciws nodes") {
 	CHECK(research_info(cw).prereq2 == static_cast<int>(Research::WallT6));
 	CHECK(std::string(research_info(cw).unlocks) == "ciws");
 	CHECK(research_for_kind(Kind::Ciws) == cw);
-	CHECK(RESEARCH_COUNT == 40); // step 3e: + 6 intel nodes; step 3f: + 3 vehicle nodes; air support: + heli_payload; jet strikes: + 2
+	CHECK(RESEARCH_COUNT == 45); // step 3e: + 6 intel nodes; step 3f: + 3 vehicle nodes; air support: + heli_payload; building levels: + 8; artillery: + mortar_pit, howitzer; air wing: + attack_helicopters, airfield, gunship; jet strikes: + jet_strikes, fuel_air_bomb
 	Game g;
 	g.new_game(42);
 	g.rp = 1000.0f;
@@ -940,6 +1026,7 @@ TEST_CASE("patrol: a wall upgrade that takes the walkway away re-spreads the squ
 	g.complete_research_now("wall_t5");
 	const CellPos a{ cp.x - 3, cp.y - 8 }, b{ cp.x + 3, cp.y - 8 };
 	REQUIRE(g.build_wall_line(a, b, 4) == 7);
+	REQUIRE(add_stairs(g, { cp.x, cp.y - 7 }));
 	const int id = g.debug_spawn_squad(SquadKind::Rifle, (cp.x + 0.5f) * CELL, (cp.y + 5.5f) * CELL);
 	REQUIRE(g.order_squad(id, "man_wall", a, b));
 	run(g, 30.0f);
@@ -965,6 +1052,7 @@ TEST_CASE("patrol: a wall upgrade that adds walkway cells to the line spreads th
 	const CellPos a{ cp.x - 6, cp.y - 8 }, m{ cp.x - 4, cp.y - 8 }, m1{ cp.x - 3, cp.y - 8 }, b{ cp.x + 6, cp.y - 8 };
 	REQUIRE(g.build_wall_line(a, m, 4) == 3);
 	REQUIRE(g.build_wall_line(m1, b, 1) == 10);
+	REQUIRE(add_stairs(g, { cp.x - 5, cp.y - 7 }));
 	const int id = g.debug_spawn_squad(SquadKind::Rifle, (cp.x + 0.5f) * CELL, (cp.y + 5.5f) * CELL);
 	REQUIRE(g.order_squad(id, "man_wall", a, b));
 	run(g, 1.0f);
@@ -1007,6 +1095,7 @@ TEST_CASE("patrol: an MG put on (or demolished from) a manned wall cell keeps th
 	g.complete_research_now("ciws");
 	const CellPos a{ cp.x - 3, cp.y - 8 }, b{ cp.x + 3, cp.y - 8 };
 	REQUIRE(g.build_wall_line(a, b, 4) == 7);
+	REQUIRE(add_stairs(g, { cp.x, cp.y - 7 }));
 	const int id = g.debug_spawn_squad(SquadKind::Rifle, (cp.x + 0.5f) * CELL, (cp.y + 5.5f) * CELL);
 	REQUIRE(g.order_squad(id, "man_wall", a, b));
 	run(g, 30.0f);
@@ -1078,6 +1167,7 @@ void build_ring(Game &g, CellPos cp, int r) {
 	REQUIRE(g.build_wall_line({ cp.x + r, cp.y - r + 1 }, { cp.x + r, cp.y + r }, 4) > 0);
 	REQUIRE(g.build_wall_line({ cp.x + r - 1, cp.y + r }, { cp.x - r, cp.y + r }, 4) > 0);
 	REQUIRE(g.build_wall_line({ cp.x - r, cp.y + r - 1 }, { cp.x - r, cp.y - r + 1 }, 4) > 0);
+	REQUIRE(add_stairs(g, { cp.x - 3, cp.y - r + 1 })); // inside, against the north wall
 }
 
 int cell_of(const Game &g, float x, float y) {
@@ -1140,6 +1230,7 @@ TEST_CASE("orders: a squad outside a closed ring is cut off; outside guard point
 	const CellPos cp = setup(g);
 	build_ring(g, cp, 6);
 	REQUIRE(g.build_wall_line({ cp.x - 4, cp.y - 12 }, { cp.x + 4, cp.y - 12 }, 4) == 9); // outside the ring
+	REQUIRE(add_stairs(g, { cp.x, cp.y - 11 })); // stairs, but between the walls: outside the ring
 	const int out = g.debug_spawn_squad(SquadKind::Rifle, (cp.x + 0.5f) * CELL, (cp.y + 10.5f) * CELL);
 	const int in = g.debug_spawn_squad(SquadKind::Rifle, (cp.x + 0.5f) * CELL, (cp.y + 3.5f) * CELL);
 	run(g, 0.1f);
@@ -1197,4 +1288,37 @@ TEST_CASE("patrol: soldiers never leave the base side through a gate on the way 
 	}
 	// Survivors still walk through own gates (friendly field unchanged).
 	CHECK(g.survivor_walkable(g.cell_index({ cp.x - 5, cp.y - 6 })));
+}
+
+TEST_CASE("wall guns sit on a sponson outside the wall and sweep along it") {
+	Game g;
+	g.new_game(42);
+	g.materials = 5000;
+	g.complete_research_now("wall_t4");
+	const CellPos cp = g.command_post_cell();
+	const CellPos a{ cp.x - 10, cp.y - 10 }, b{ cp.x + 10, cp.y - 10 };
+	REQUIRE(g.build_wall_line(a, b, 4) == 21);
+	const CellPos cell{ cp.x, cp.y - 10 };
+	REQUIRE(g.place("mg_nest", cell, 0));
+	const Structure *s = g.structure_at(cell);
+	REQUIRE(s);
+	REQUIRE(s->on_wall);
+	// The wall runs east-west north of the post: the sponson points north (away from the post).
+	CHECK(s->mount_ox == doctest::Approx(0.0f));
+	CHECK(s->mount_oy == doctest::Approx(-WALL_SPONSON_OUT));
+	const Vec2 c = cell_center(cell.x, cell.y);
+	CHECK(s->mg.y == doctest::Approx(c.y - WALL_SPONSON_OUT));
+	// A walker at the foot of the wall 9 cells along it (outside) is in the arc both ways.
+	const Vec2 east = cell_center(cell.x + 9, cell.y - 1), west = cell_center(cell.x - 9, cell.y - 1);
+	CHECK(s->mg.in_arc(east.x, east.y));
+	CHECK(s->mg.in_arc(west.x, west.y));
+	// Inside the base, behind the gun: not in the arc.
+	const Vec2 inside = cell_center(cell.x, cell.y + 6);
+	CHECK_FALSE(s->mg.in_arc(inside.x, inside.y));
+	// R moves it to the inner face.
+	REQUIRE(g.rotate_structure(cell, 2));
+	s = g.structure_at(cell);
+	CHECK(s->mount_in);
+	CHECK(s->mount_oy == doctest::Approx(WALL_SPONSON_OUT));
+	CHECK(s->mg.in_arc(inside.x, inside.y));
 }

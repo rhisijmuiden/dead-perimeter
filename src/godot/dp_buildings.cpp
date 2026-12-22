@@ -147,6 +147,28 @@ void ground_ao(MeshBuilder &mb, float y0, float y1, float k) {
 }
 
 // ------------------------------------------------------------------ MG tower
+void sponson(MeshBuilder &mb, const Vector3 &to, float y) {
+	const Vector3 flat(to.x, 0.0f, to.z);
+	const float len = flat.length();
+	if (len < 0.1f) {
+		return;
+	}
+	const Vector3 dir = flat / len, side = Vector3(-dir.z, 0.0f, dir.x) * 0.45f, up(0, 1, 0);
+	const Vector3 p = -side + Vector3(0, y, 0);
+	face(mb, p, flat, side * 2.0f, up, C_STEEL); // deck plate, top
+	face(mb, p - Vector3(0, 0.06f, 0), side * 2.0f, flat, -up, C_DARK); // underside
+	for (float sg : { -1.0f, 1.0f }) {
+		const Vector3 e = side * sg;
+		beam(mb, e + Vector3(0, y - 0.03f, 0), e + flat + Vector3(0, y - 0.03f, 0), 0.05f, C_DARK); // stringer
+		beam(mb, e + Vector3(0, y + 0.95f, 0), e + flat * 0.62f + Vector3(0, y + 0.95f, 0), 0.025f, C_STEEL); // hand rail
+		for (float t : { 0.0f, 0.31f, 0.62f }) {
+			beam(mb, e + flat * t + Vector3(0, y, 0), e + flat * t + Vector3(0, y + 0.95f, 0), 0.022f, C_STEEL);
+		}
+		// Strut from the wall face, well below the deck, out to under the stand.
+		beam(mb, e + flat * 0.62f + Vector3(0, y - 1.5f, 0), e + flat * 0.08f + Vector3(0, y - 0.06f, 0), 0.04f, C_STEEL);
+	}
+}
+
 void mg_tower(MeshBuilder &mb, bool ow, float deck, float leg, float base, float piv, uint32_t seed) {
 	const Color leg_c = ow ? C_STEEL : C_TIMBER;
 	const float lw = ow ? 0.05f : 0.08f;
@@ -281,8 +303,36 @@ void gate_frame(MeshBuilder &mb) {
 	abox(mb, Vector3(-0.2f, -0.1f, -0.84f), Vector3(0.2f, 0.04f, 0.84f), C_CONC_LT);
 }
 
-void gate_leaf(MeshBuilder &mb) {
+void gate_leaf(MeshBuilder &mb, int tier) {
 	const float L = 1.76f, y0 = 0.18f, y1 = 1.75f;
+	if (tier >= 3) {
+		// Upgraded gates: the bars are closed with steel sheet, then plate, then a blast door.
+		const float th = tier >= 7 ? 0.09f : (tier >= 5 ? 0.06f : 0.025f);
+		const float top = tier >= 5 ? 2.25f : y1 + 0.12f;
+		const Color plate = tier >= 7 ? hx(0x7C7A73) : (tier >= 5 ? hx(0x4A4F45) : C_OLIVE);
+		abox(mb, Vector3(-th, y0 - 0.06f, -L + 0.02f), Vector3(th, top, -0.03f), vary(plate, 11u + static_cast<uint32_t>(tier), 0.05f), true);
+		// Horizontal ribs on both faces (more on heavier tiers), hinges, a sign plate.
+		const int ribs = tier >= 5 ? 4 : 2;
+		for (int i = 0; i < ribs; ++i) {
+			const float y = y0 + (top - y0) * (static_cast<float>(i) + 0.5f) / static_cast<float>(ribs);
+			abox(mb, Vector3(-th - 0.035f, y - 0.05f, -L + 0.05f), Vector3(th + 0.035f, y + 0.05f, -0.06f), C_DARK);
+		}
+		abox(mb, Vector3(-th - 0.02f, y0 - 0.06f, -L + 0.02f), Vector3(th + 0.02f, top, -L + 0.12f), C_DARK); // lock stile
+		for (float y : { 0.4f, top - 0.35f }) {
+			abox(mb, Vector3(-th - 0.06f, y - 0.07f, -0.08f), Vector3(th + 0.06f, y + 0.07f, 0.04f), C_DARK);
+		}
+		if (tier >= 7) { // hazard band along the foot of the blast door
+			for (int k = 0; k < 8; ++k) {
+				const float z0 = -0.08f - (L - 0.16f) * static_cast<float>(k) / 8.0f, z1 = z0 - (L - 0.16f) / 8.0f;
+				const Color c = k % 2 == 0 ? hx(0xF2A33A) : hx(0x15191C);
+				face(mb, Vector3(th + 0.002f, y0, z0), Vector3(0, 0, z1 - z0), Vector3(0, 0.16f, 0), Vector3(1, 0, 0), c);
+				face(mb, Vector3(-th - 0.002f, y0, z1), Vector3(0, 0, z0 - z1), Vector3(0, 0.16f, 0), Vector3(-1, 0, 0), c);
+			}
+		}
+		face(mb, Vector3(th + 0.003f, 1.1f, -1.15f), Vector3(0, 0, 0.36f), Vector3(0, 0.24f, 0), Vector3(1, 0, 0), hx(0xD9D3C2));
+		face(mb, Vector3(-th - 0.003f, 1.1f, -0.79f), Vector3(0, 0, -0.36f), Vector3(0, 0.24f, 0), Vector3(-1, 0, 0), hx(0xD9D3C2));
+		return;
+	}
 	// Frame: rails and stiles (box section), a diagonal brace.
 	beam(mb, Vector3(0, y0, -0.02f), Vector3(0, y0, -L), 0.04f, C_OLIVE);
 	beam(mb, Vector3(0, y1, -0.02f), Vector3(0, y1, -L), 0.04f, C_OLIVE);

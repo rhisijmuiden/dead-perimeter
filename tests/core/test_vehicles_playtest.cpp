@@ -1154,3 +1154,56 @@ TEST_CASE("order retry: eight vehicles ordered out of their bays at once all get
 		}
 	}
 }
+
+TEST_CASE("tanks drive straight through forest and flatten it; a 4x4 goes round") {
+	Game g;
+	const CellPos cp = setupp(g);
+	// A forest belt north of the post, 40 cells long and 6 deep, with a way round at both ends.
+	const int y0 = cp.y - 26, y1 = cp.y - 21;
+	for (int y = y0; y <= y1; ++y) {
+		for (int x = cp.x - 20; x <= cp.x + 20; ++x) {
+			g.terrain.cells[static_cast<size_t>(g.terrain.idx(x, y))] = Terrain::Forest;
+		}
+	}
+	++g.trees_version;
+	g.rebuild_flow();
+	const Vec2 from{ (cp.x + 0.5f) * CELL, (y1 + 5.5f) * CELL }, to{ (cp.x + 0.5f) * CELL, (y0 - 6.5f) * CELL };
+	auto forest_left = [&]() {
+		int n = 0;
+		for (int y = y0; y <= y1; ++y) {
+			for (int x = cp.x - 2; x <= cp.x + 2; ++x) {
+				n += g.terrain.cells[static_cast<size_t>(g.terrain.idx(x, y))] == Terrain::Forest ? 1 : 0;
+			}
+		}
+		return n;
+	};
+	// The 4x4 routes round the belt (forest costs it double) and fells nothing.
+	const int car = g.debug_spawn_vehicle(VehicleKind::Patrol4x4, from.x, from.y);
+	REQUIRE(car >= 0);
+	REQUIRE(g.order_vehicle(car, "move", to, to));
+	runp(g, 60.0f);
+	CHECK(forest_left() == 30);
+	// The tank goes straight through and leaves a lane of stumps.
+	const int tank = g.debug_spawn_vehicle(VehicleKind::Mbt, from.x + 0.5f, from.y);
+	REQUIRE(tank >= 0);
+	REQUIRE(g.order_vehicle(tank, "move", to, to));
+	const uint32_t tv0 = g.trees_version;
+	float max_dx = 0.0f;
+	for (int i = 0; i < 90 * 30; ++i) {
+		g.step(1.0f / 30.0f);
+		g.horde.clear();
+		g.events.clear();
+		const Vehicle *v = g.vehicle(tank);
+		REQUIRE(v);
+		if (v->y < (y1 + 1) * CELL && v->y > y0 * CELL) {
+			max_dx = std::max(max_dx, std::fabs(v->x - from.x));
+		}
+	}
+	CHECK(max_dx < 4.0f * CELL); // through the belt, not round its end 20 cells away
+	CHECK(forest_left() <= 30 - 12); // a lane two cells wide (the hull is 3.6 m)
+	CHECK(g.trees_version > tv0); // flattened cells reach the caches (batched)
+	const int mid = g.terrain.idx(cp.x, (y0 + y1) / 2);
+	CHECK(g.clearing_at(mid) == 2); // stumps
+	const Vehicle *v = g.vehicle(tank);
+	CHECK(std::hypot(v->x - to.x, v->y - to.y) < 4.0f * CELL);
+}

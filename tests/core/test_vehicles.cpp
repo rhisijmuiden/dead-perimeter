@@ -115,7 +115,7 @@ float dist(const Vehicle &v, float x, float y) { return std::hypot(v.x - x, v.y 
 // ---------------------------------------------------------------- research + catalogue
 
 TEST_CASE("vehicles: research nodes, vehicle catalogue, building kinds") {
-	CHECK(RESEARCH_COUNT == 40); // air support: + heli_payload (appended after the vehicle nodes); jet strikes: + 2
+	CHECK(RESEARCH_COUNT == 45); // air support: + heli_payload (appended after the vehicle nodes); building levels: + 8; artillery: + 2; air wing: + attack_helicopters, airfield, gunship; jet strikes: + jet_strikes, fuel_air_bomb
 	const int mp = research_from_id("motor_pool"), pr = research_from_id("paved_roads"), ha = research_from_id("heavy_armour");
 	REQUIRE(mp >= 0);
 	REQUIRE(pr >= 0);
