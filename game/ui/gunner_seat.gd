@@ -13,6 +13,7 @@ const Overlay := preload("res://ui/gunner_overlay.gd")
 const THERMAL := preload("res://ui/thermal_optics.gdshader")
 
 const AIM_R := 160.0             # core GUNSHIP_AIM_R
+const DARK_LAYER := 1 << 19      # render layer the optic does not see: local lights move there
 const ZOOM_FOV := [30.0, 14.0, 6.0]
 const ZOOM_X := [1, 2, 5]
 const WEAPONS := ["g25", "g40", "h105"]
@@ -43,6 +44,8 @@ var _mat: ShaderMaterial
 var _w := {}                     # HUD labels
 var _rows := {}                  # weapon -> {plate, sb, name, ammo, bar, state}
 var _saved := {}
+var _lights := {}                # Light3D -> its own render layers, while seated
+var _light_scan := 0.0
 
 
 func setup(p_world: Node3D, p_build: Node3D, p_hud: Control, p_rig: Node3D) -> void:
@@ -162,6 +165,7 @@ func enter(p_strip: Vector2i) -> void:
 	_overlay.marks.clear()
 	_camera.environment = _optic_environment()
 	_camera.make_current()
+	_dim_lights()
 	if world.has_method("set_thermal"):
 		world.call("set_thermal", true)
 	_layer.visible = true
@@ -184,6 +188,7 @@ func leave(toast_key := "") -> void:
 	_sfx_call("set_gunner_mode", [false])
 	_layer.visible = false
 	_camera.environment = null
+	_restore_lights()
 	if is_instance_valid(rig) and rig.camera != null:
 		rig.camera.make_current()
 		rig.set_process(true)
@@ -223,6 +228,24 @@ func _optic_environment() -> Environment:
 	e.tonemap_mode = Environment.TONE_MAPPER_LINEAR
 	e.tonemap_exposure = 1.0
 	return e
+
+
+## A thermal sensor does not see lamp light: searchlight, pole and building lamps, flares and muzzle
+## flashes are moved to a render layer the optic camera skips (the light shafts go dark in their
+## shader, on dp_thermal). The base view is untouched; leave() puts every light back.
+func _dim_lights() -> void:
+	_light_scan = 0.5
+	for n in world.find_children("*", "Light3D", true, false):
+		if not (n is DirectionalLight3D) and not _lights.has(n):
+			_lights[n] = (n as Light3D).layers
+			(n as Light3D).layers = DARK_LAYER
+
+
+func _restore_lights() -> void:
+	for l in _lights:
+		if is_instance_valid(l):
+			(l as Light3D).layers = _lights[l]
+	_lights.clear()
 
 
 # --- Input ------------------------------------------------------------------
@@ -373,6 +396,9 @@ func _process(delta: float) -> void:
 		m.age = float(m.age) + delta
 	_overlay.marks = _overlay.marks.filter(func(m: Dictionary) -> bool: return m.age < Overlay.MARK_S)
 	_limit_t = maxf(0.0, _limit_t - delta)
+	_light_scan -= delta
+	if _light_scan <= 0.0:
+		_dim_lights()  # lamps built (or first lit) while seated
 	if _firing:
 		_try_fire()
 	_update(delta)
@@ -463,6 +489,7 @@ func _make_nodes() -> void:
 	_camera.name = "GunnerCamera"
 	_camera.near = 4.0      # the aircraft's own guns and wing stay out of the picture
 	_camera.far = 1500.0
+	_camera.cull_mask = 0xFFFFF & ~DARK_LAYER
 	add_child(_camera)
 
 	_layer = CanvasLayer.new()
