@@ -154,7 +154,7 @@ func setup(p_world: Node, p_build: Node, p_rig: Node3D) -> void:
 	world = p_world
 	build = p_build
 	rig = p_rig
-	for sig in ["day_started", "night_started", "wall_breached", "structure_destroyed", "out_of_ammo", "out_of_fuel",
+	for sig in ["day_started", "night_started", "wall_breached", "structure_destroyed", "out_of_ammo", "out_of_fuel", "power_short",
 			"survivor_arrived", "survivor_left", "survivor_died", "shortage", "survivor_turned_away",
 			"research_started", "research_completed", "points_earned", "researcher_promoted",
 			"hq_completed", "supply_inbound", "supply_delivered", "supply_rating_up",
@@ -2952,6 +2952,18 @@ func _on_out_of_ammo() -> void:
 
 func _on_out_of_fuel() -> void:
 	_alerts.push("danger", "fuel", ["ALERT_NO_FUEL_TITLE"], ["ALERT_NO_FUEL_BODY"], [], [], 12.0)
+
+
+## Balance pass 7: a grid could not feed every consumer (the core sends this once per day / night). Defences are
+## fed first, so dark defences mean the grid is badly short. The action shows the power grid and panel.
+func _on_power_short(count: int, defences: int, _kind: String) -> void:
+	var body: Array = ["ALERT_POWER_SHORT_BODY", {"n": count}]
+	if defences > 0 and count > 1:
+		body = ["ALERT_POWER_SHORT_BODY_DEF", {"n": count, "d": defences}]
+	elif count == 1:
+		body = ["ALERT_POWER_SHORT_BODY_ONE"]
+	_alerts.push("danger" if defences > 0 else "intel", "generator", ["ALERT_POWER_SHORT_TITLE"], body, [],
+			[["HUD_POWER_GRID"], func() -> void: build.power_overlay = true], 12.0)
 
 
 func _on_survivor_arrived(p_name: String) -> void:

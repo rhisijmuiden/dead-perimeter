@@ -11,6 +11,8 @@ signal wall_breached(cell: Vector2i)
 signal structure_destroyed(kind: String, cell: Vector2i)
 signal out_of_ammo()
 signal out_of_fuel()
+# Balance pass 7: a grid could not feed every consumer (once per day / night).
+signal power_short(count: int, defences: int, kind: String)
 signal game_over(reason_key: String)
 # Step 3a (base economy).
 signal survivor_arrived(name: String)
@@ -796,8 +798,9 @@ func get_state() -> Dictionary:
 		"materials": _materials,
 		"fuel": _fuel,
 		"ammo": _ammo,
-		# Capacity online: 20 kW per generator while there is fuel (contract balance pass).
-		"power_produced": 20.0 * _cells_of("generator").size() if _fuel > 0.0 else 0.0,
+		# Capacity online: 30 kW per generator while there is fuel (balance pass 7, was 20).
+		"power_produced": 30.0 * _cells_of("generator").size() if _fuel > 0.0 else 0.0,
+		"power_unfed": _power_unfed(),
 		"power_demand": demand,
 		"battery": _battery,
 		"battery_capacity": 40.0 * _cells_of("battery").size(),
@@ -929,6 +932,9 @@ func _process(delta: float) -> void:
 		_spawn_horde(horde)
 		_apply_lighting()
 		night_started.emit(_day, horde)
+		# Balance pass 7: the core checks every step; the stub only looks at dusk.
+		if _power_unfed() > 0:
+			power_short.emit(_power_unfed(), 0, "")
 	elif _is_night and m >= DAY_START_MIN and m < NIGHT_START_MIN:
 		_is_night = false
 		var night_no := _day
@@ -1568,11 +1574,18 @@ func _demand() -> float:
 	return d
 
 
+## Rough stand-in for the core's unfed consumers: none while capacity covers the demand.
+func _power_unfed() -> int:
+	if _fuel <= 0.0 or _cells_of("generator").is_empty():
+		return 0
+	return 1 if _demand() > 30.0 * _cells_of("generator").size() + 8.0 * pow(_wind, 1.5) * _cells_of("windmill").size() else 0
+
+
 func _power_sources() -> Array:
 	var wind_kw := 8.0 * pow(_wind, 1.5) * _cells_of("windmill").size()
 	return [
 		{"kind": "windmill", "count": _cells_of("windmill").size(), "kw": wind_kw},
-		{"kind": "generator", "count": _cells_of("generator").size(), "running": _gens_running, "kw": 20.0 * _gens_running},
+		{"kind": "generator", "count": _cells_of("generator").size(), "running": _gens_running, "kw": 30.0 * _gens_running},
 		{"kind": "battery", "count": _cells_of("battery").size(), "kw": _battery_kw},
 	]
 
@@ -1612,8 +1625,8 @@ func _tick_economy(hours: float, minutes: float) -> void:
 	_gens_running = 0
 	var low := cap <= 0.0 or _battery / cap < _gen_threshold
 	if deficit > 0.0 and low and not (_quiet_nights and _is_night) and _fuel > 0.0:
-		_gens_running = mini(_cells_of("generator").size(), ceili(deficit / 20.0))
-	var net := wind_kw + 20.0 * _gens_running - _demand()
+		_gens_running = mini(_cells_of("generator").size(), ceili(deficit / 30.0))
+	var net := wind_kw + 30.0 * _gens_running - _demand()
 	var before := _battery
 	_battery = clampf(_battery + (net * 0.9 if net > 0.0 else net / 0.9) * hours, 0.0, cap)
 	_battery_kw = (before - _battery) / hours if hours > 0.0 else 0.0

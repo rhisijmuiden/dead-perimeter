@@ -28,7 +28,10 @@ constexpr float ZOMBIE_JOG = 2.4f;
 constexpr float ZOMBIE_JOG_RADIUS = 25.0f;
 constexpr float ATTRACT_CELL = 4.0f; // attractor coverage grid (step 3e, see Game::attractor_near)
 constexpr float ZOMBIE_ATTACK_DPS = 1.5f; // per zombie, vs walls/gates/structures
-constexpr float GENERATOR_KW = 20.0f;
+// Balance pass 7 (power): 30 kW, was 20. A growing base passed one 20 kW generator's night load by
+// day 3 (six MG nest lights, searchlights, radar, pump, gates); 30 kW carries it and burns less fuel
+// overall (fewer hours with a second generator running). Fuel per running generator stays 4 L/h.
+constexpr float GENERATOR_KW = 30.0f;
 constexpr float GENERATOR_L_PER_HOUR = 4.0f;
 constexpr float SEARCHLIGHT_KW = 2.0f;
 // Power-grid pass: stand-alone searchlight (wall cell or light tower). At night, powered and not in
@@ -41,6 +44,11 @@ constexpr float SEARCHLIGHT_SWEEP = 0.5f, SEARCHLIGHT_SWEEP_S = 16.0f; // divide
 constexpr float SEARCHLIGHT_SOLDIER_MULT = 1.5f;
 constexpr float SEARCHLIGHT_ALERT_R = 50.0f;
 constexpr float GATE_MOTOR_KW = 1.0f;
+// Balance pass 7: a grid that cannot feed every consumer serves defences first (is_defence_consumer),
+// then the economy, each in structure order. The "power short" alert waits until a consumer has gone
+// unfed for POWER_SHORT_DELAY_H game hours in a row (no alert for a one-step blip) and fires at most
+// once per day and once per night.
+constexpr float POWER_SHORT_DELAY_H = 0.1f;
 constexpr float GATE_AUTO_RADIUS = 30.0f;
 constexpr float WALL_COST_PER_HP = 0.2f; // flow-field cost of a wall cell per HP
 // Flow-field cost uses HP rounded up to quarters of max HP, so damage only re-dirties the field
@@ -1357,6 +1365,25 @@ inline bool is_wall_mount(const Structure &s) {
 	return s.on_wall && (s.kind == Kind::MgNest || s.kind == Kind::Ciws || s.kind == Kind::MotionSensor || s.kind == Kind::Searchlight);
 }
 
+// Balance pass 7: power consumers a short grid feeds first. Everything that keeps the dead out or in
+// sight: MG towers (searchlight, automatic sensors), CIWS, searchlights, gates (motors), motion
+// sensors and the radar. Water pump, barracks lights, drone charging, garages, hangars and the radio
+// mast wait.
+inline bool is_defence_consumer(Kind k) {
+	switch (k) {
+		case Kind::MgNest:
+		case Kind::Ciws:
+		case Kind::Searchlight:
+		case Kind::Gate:
+		case Kind::VehicleGate:
+		case Kind::MotionSensor:
+		case Kind::RadarTower:
+			return true;
+		default:
+			return false;
+	}
+}
+
 struct GameEvent {
 	enum Type {
 		DayStarted,
@@ -1365,6 +1392,7 @@ struct GameEvent {
 		StructureDestroyed,
 		OutOfAmmo,
 		OutOfFuel,
+		PowerShort, // balance pass 7: a = unfed consumers, b = of which defences, kind = first unfed (a defence if any)
 		GameOver,
 		SurvivorArrived, // name
 		SurvivorLeft, // name, key = reason
@@ -1972,9 +2000,11 @@ public:
 	bool cell_buildable(CellPos c) const;
 	int next_horde_estimate() const;
 	std::vector<NoiseSourceInfo> noise_sources() const;
-	// Generator capacity online: 20 kW per connected generator while there is fuel (not the draw).
+	// Generator capacity online: GENERATOR_KW per connected generator while there is fuel (not the draw).
 	float power_produced() const { return power_produced_; }
 	float power_demand() const { return power_demand_; }
+	// Balance pass 7: consumers on a grid that could not feed them this step.
+	int power_unfed() const { return power_unfed_; }
 	CellPos command_post_cell() const { return cp_cell_; }
 	// Survivor paths. Cells survivors may walk on: open ground, fields and own gates (open or
 	// closed); not water, houses or any other structure.
@@ -2423,6 +2453,11 @@ private:
 	float power_wind_kw_ = 0.0f; // connected windmill output this step
 	bool out_of_ammo_sent_ = false;
 	bool out_of_fuel_sent_ = false;
+	// Balance pass 7: power-short alert (see POWER_SHORT_DELAY_H).
+	bool power_short_sent_ = false; // already fired in this day / night
+	bool power_short_night_ = false; // the phase power_short_sent_ belongs to
+	float power_short_hours_ = 0.0f; // game hours some consumer has gone unfed in a row
+	int power_unfed_ = 0; // consumers short of power this step (connected, needing power, not served)
 	float gate_scan_timer_ = 0.0f;
 	std::vector<float> wanderer_times_; // clock minutes at which a day wanderer appears
 	std::vector<Vec2> attractors_; // rebuilt each substep

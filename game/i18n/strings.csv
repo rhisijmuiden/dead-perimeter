@@ -135,7 +135,7 @@ TOAST_ROTATED,Field of fire turned.,Vuurveld gedraaid.
 SEL_NOTE_WALL,Crowd barriers with barbed wire. The dead go for the weakest section.,Dranghekken met prikkeldraad. De doden zoeken het zwakste stuk op.
 SEL_NOTE_GATE,Motor opens and closes it when powered. G works it by hand.,Met stroom gaat hij met een motor open en dicht. Met G bedien je hem met de hand.
 SEL_NOTE_MG_NEST,"Fires over your walls within its 120° arc. On a wall it is part of the line. R turns it for free. With power, the searchlight doubles its hit rate at night.",Vuurt over je muren binnen een boog van 120°. Op een muur hoort hij bij de linie. Met R draai je hem gratis. Met stroom verdubbelt het zoeklicht ’s nachts de trefkans.
-SEL_NOTE_GENERATOR,20 kW. Burns 4 L of fuel an hour while there is demand. Loud.,20 kW. Verbruikt 4 L brandstof per uur zolang er vraag is. Luid.
+SEL_NOTE_GENERATOR,30 kW. Burns 4 L of fuel an hour while there is demand. Loud.,30 kW. Verbruikt 4 L brandstof per uur zolang er vraag is. Luid.
 SEL_NOTE_POLE,Carries power to the next pole. Upgrade for longer spans and fewer poles.,Draagt stroom naar de volgende paal. Upgrade voor langere overspanning en minder palen.
 SEL_NOTE_COMMAND_POST,Lose this and the base falls.,"Valt deze, dan valt de basis."
 ALERT_DAWN_TITLE,Dawn. Day {n},Zonsopgang. Dag {n}
@@ -152,6 +152,10 @@ ALERT_NO_AMMO_TITLE,Out of ammo,Munitie op
 ALERT_NO_AMMO_BODY,MG towers have stopped firing.,De MG-torens vuren niet meer.
 ALERT_NO_FUEL_TITLE,Out of fuel,Brandstof op
 ALERT_NO_FUEL_BODY,Generators are down. No searchlights; gates work by hand only.,De generatoren liggen stil. Geen zoeklichten; poorten alleen met de hand.
+ALERT_POWER_SHORT_TITLE,Not enough power,Te weinig stroom
+ALERT_POWER_SHORT_BODY,"{n} buildings are dark. Build another generator, windmill or battery bank.","{n} gebouwen staan zonder stroom. Bouw nog een generator, windmolen of accubank."
+ALERT_POWER_SHORT_BODY_ONE,"A building is dark. Build another generator, windmill or battery bank.","Een gebouw staat zonder stroom. Bouw nog een generator, windmolen of accubank."
+ALERT_POWER_SHORT_BODY_DEF,"{n} buildings are dark, {d} of them defences. Build another generator, windmill or battery bank.","{n} gebouwen staan zonder stroom, waarvan {d} verdediging. Bouw nog een generator, windmolen of accubank."
 ALERT_NIGHT_TITLE_ONE,Horde of 1 walker inbound,Horde van 1 loper op komst
 HUD_WALKERS_UNIT_ONE,walker,loper
 ERR_CP_NO_DEMOLISH,The command post can't be demolished.,De commandopost kun je niet slopen.

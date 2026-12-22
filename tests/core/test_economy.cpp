@@ -797,14 +797,15 @@ TEST_CASE("power: generators charge batteries only while running anyway, with hy
 	CHECK_FALSE(gen.running);
 	CHECK(bat.charge == 0.0f);
 	// At night the searchlight needs power and the battery is empty: the generator runs and its spare
-	// 18 kW charges the battery (limit 20 kW, efficiency 0.9).
+	// capacity charges the battery, up to BATTERY_MAX_KW per battery (efficiency 0.9). So the generator
+	// gives the searchlight plus one battery's charge rate, capped by its own GENERATOR_KW.
 	g.skip_to_night();
 	run(g, 1.0f);
 	REQUIRE(g.clock.is_night());
 	CHECK(gen.running);
 	CHECK(bat.charge > 0.0f);
 	CHECK(g.battery_kw() < 0.0f);
-	CHECK(g.generator_kw() == doctest::Approx(GENERATOR_KW).epsilon(0.01));
+	CHECK(g.generator_kw() == doctest::Approx(std::min(GENERATOR_KW, SEARCHLIGHT_KW + BATTERY_MAX_KW)).epsilon(0.01));
 	// It keeps running past the threshold and stops once the battery is GEN_HYSTERESIS above it,
 	// without flipping on and off.
 	int flips = 0;

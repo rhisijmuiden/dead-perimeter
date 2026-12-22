@@ -90,6 +90,7 @@ game_over: bool
 | `wall_breached(cell: Vector2i)` | A wall/gate cell is destroyed. |
 | `structure_destroyed(kind: String, cell: Vector2i)` | Any structure lost. |
 | `out_of_ammo()` / `out_of_fuel()` | Once when stock hits 0. |
+| `power_short(count, defences, kind)` | Balance pass 7: a grid left consumers dark; at most once per day and once per night. |
 | `game_over(reason_key: String)` | The dead reach the generator/command post. `reason_key` is an i18n key. |
 
 ## Gameplay rules (prototype numbers, tune later)
@@ -102,7 +103,7 @@ game_over: bool
   the barrel is within 3° of the target. 10 rounds/s, tracer every 3rd round **along the barrel
   direction**. Hit chance 35 % (×2 at night if powered: searchlight). Each hit 34 damage
   (zombie 100 HP). Needs ammo; works without power but without the searchlight. Noise while firing.
-- **Power:** generator produces 20 kW, burns 4 L/in-game-hour while there is demand, emits high
+- **Power:** generator produces 30 kW (20 kW before balance pass 7), burns 4 L/in-game-hour while there is demand, emits high
   constant noise when running. Pole reach 12 m (6 cells); a consumer/pole is connected if within
   reach of a connected pole or the generator. Consumers: MG nest searchlight 2 kW (night only),
   gate motor 1 kW (gate only opens/closes automatically when powered; manual toggle always works).
@@ -177,8 +178,8 @@ Prototype numbers requested by ProjectPiet; these replace the values in "Gamepla
 - **Flow field and wall HP:** the path cost of a wall/gate/MG nest uses its HP rounded up to a quarter of max HP
   (4 bands), so the horde re-plans when a section drops a band, not on every hit (rebuilds still batched ≤ 3 s).
 - **Fuel load sharing:** the grid burns 4 L/in-game-hour per generator *needed* for the demand
-  (`ceil(demand / 20 kW)`), not per connected generator. One generator still burns 4 L/h whenever there is demand.
-- **`get_state().power_produced`** = generator capacity online: 20 kW per connected generator while there is
+  (`ceil(demand / GENERATOR_KW)`, 30 kW since balance pass 7), not per connected generator. One generator still burns 4 L/h whenever there is demand.
+- **`get_state().power_produced`** = generator capacity online: `GENERATOR_KW` (30 kW) per connected generator while there is
   fuel (was: power used). `power_demand` is still the draw.
 - **`get_cell_info`** adds `open: bool` (true for a gate whose commanded state is open; flips to false when
   auto-close shuts it).
@@ -2942,3 +2943,48 @@ Now fuel flows like ammo (pass 4):
 - The "out of fuel" alert re-arms only above 2 × `FUEL_RESTART_L` (20 L), so the restart batches do not
   repeat it while burn outpaces the line.
 - Tests that count fuel exactly call `set_supply_line(false)`.
+
+## Balance pass 7: power (2026-12-22)
+
+A growing base outgrew one 20 kW generator's night load by day 3 (six MG tower lights at 2 kW,
+searchlights, radar 4 kW, water pump 3 kW, gates; with a CIWS about 36 kW). On calm nights the
+consumers past the limit went dark without a word, served in build order, so the radar and the pump
+(built early) stayed lit while MG towers went dark.
+
+- **`GENERATOR_KW` 20 → 30.** Fuel stays `GENERATOR_L_PER_HOUR` 4 L/h per running generator (load
+  sharing `ceil(output / GENERATOR_KW)` as before). Fewer hours with a second generator burning, so the
+  probe's generator fuel drops (table below). Selection note, `power_produced` and the stub say 30 kW.
+- **Defences first.** A grid that cannot feed every consumer serves `is_defence_consumer` kinds first,
+  then the rest, each in structure order with the same first-fit rule (a big consumer that does not fit
+  is skipped, smaller ones after it can still be fed). Two passes over the structure list, no sort, no
+  allocation.
+  - Defence: MG tower (searchlight, automatic sensors), CIWS, searchlight, gate and vehicle gate
+    (motors), motion sensor, radar.
+  - Economy (waits): water pump, barracks lights, drone station (charging), garage, heavy hangar,
+    radio mast.
+- **"Power short" alert.** `GameEvent::PowerShort` (`a` = consumers left dark, `b` = of which
+  defences, `kind` = the first dark one, a defence if any) → `DPWorld` signal
+  `power_short(count: int, defences: int, kind: String)`. Counts only connected consumers that need
+  power now and were not served (an unconnected building is the grid overlay's job). Fires after a
+  consumer has gone unfed for `POWER_SHORT_DELAY_H` (0.1 game h) in a row, at most once per day and
+  once per night (re-armed at dusk and dawn), and not while the fuel is gone (the "out of fuel" alert
+  already says why), nor at night with "quiet nights" on (generators off by the player's rule). `get_state().power_unfed` gives the live count. HUD: `ALERT_POWER_SHORT_*`
+  ("Not enough power … Build another generator, windmill or battery bank.", danger when defences are
+  dark, intel otherwise) with a "Power grid" action that turns on the overlay and power panel. The
+  dev stub declares the signal and fires it at dusk when its demand passes its capacity.
+- Tests: `tests/core/test_power_balance.cpp` (30 kW carries 15 tower lights; a short grid lights every
+  tower and leaves the earlier-built pump dark; the alert waits for the delay, fires once per night,
+  stays quiet by day and fires again the next night; no alert with the fuel gone).
+  `test_economy.cpp` "generators charge batteries" now expects the generator to give the searchlight
+  plus one battery's `BATTERY_MAX_KW` charge rate, capped by `GENERATOR_KW`.
+- Probe (core sim, scripted base growing over days 1-10, horde cleared; not committed), unmet kWh
+  over the whole 06:00-06:00 cycle and generator litres burnt, 10-day totals, before → after:
+
+  | plan / seed | unmet kWh (worst day) | generator fuel, 10 days | power-short alerts |
+  |---|---|---|---|
+  | electric pump, 42 | 17.4 (day 5: 16.1) → 0 | 243 → 198 L | 0 |
+  | electric pump, 7 | 1.0 → 0 | 239 → 199 L | 0 |
+  | electric pump, 1234 | 103.3 (day 5: 90.3, MG towers dark) → 0.6 (day 5, no defence dark) | 249 → 220 L | 1 (day 5) |
+  | no turbines, 42 | 8.2 → 0 | 426 → 324 L | 0 |
+  | no turbines, 7 | 0 → 0 | 455 → 344 L | 0 |
+  | no turbines, 1234 | 60.1 (day 5) → 0 | 444 → 346 L | 0 |
