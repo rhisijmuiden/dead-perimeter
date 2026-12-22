@@ -561,6 +561,12 @@ func _defence(w: Node3D) -> void:
 		w.demolish(row + Vector2i(i, 0))
 	_check(w.build_wall_line(row, row + Vector2i(7, 0), 4) == 8, "tier 4 wall built")
 	pv = w.preview_squad_order(id, "man_wall", row, row + Vector2i(7, 0))
+	_check(not pv["valid"] and pv["reason"] == "ERR_NO_STAIRS", "no stairs yet %s" % pv)
+	var stairs := row + Vector2i(3, 1)
+	if not w.can_place("wall_stairs", stairs, 0)["valid"]:
+		stairs = row + Vector2i(3, -1)
+	_check(w.place("wall_stairs", stairs, 0), "wall stairs at %s %s" % [stairs, w.can_place("wall_stairs", stairs, 0)])
+	pv = w.preview_squad_order(id, "man_wall", row, row + Vector2i(7, 0))
 	_check(pv["valid"] and pv["walkway"].size() == 8, "walkway on tier 4 %s" % pv)
 	var run: Array = w.wall_run_at(row + Vector2i(3, 1), 12)
 	_check(run.size() == 2 and run[0] == row and run[1] == row + Vector2i(7, 0), "quick order wall run %s" % [run])
