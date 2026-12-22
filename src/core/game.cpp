@@ -292,6 +292,7 @@ void Game::new_game(uint64_t p_seed) {
 	rating_kills_ = 0;
 	materials_acc_ = 0.0f;
 	ammo_acc_ = 0.0f;
+	fuel_acc_ = 0.0f;
 	supply_line_on_ = true;
 	fuel = START_FUEL;
 	ammo = START_AMMO;
@@ -1370,7 +1371,9 @@ void Game::update_power(float game_hours) {
 			}
 		}
 	}
-	if (fuel > 0.0f) {
+	// Re-arm the "out of fuel" alert only once the stock is clearly back (balance pass 6: the supply
+	// line refills in FUEL_RESTART_L batches, so re-arming at any litre repeated the alert each batch).
+	if (fuel > 2.0f * FUEL_RESTART_L) {
 		out_of_fuel_sent_ = false;
 	}
 }
@@ -2110,6 +2113,7 @@ void Game::substep(float dt) {
 	}
 	if (supply_line_on_) {
 		ammo_income(dt); // balance pass 4 (the unlimited toggle does not cover ammo)
+		fuel_income(dt); // balance pass 6 (nor fuel)
 	}
 	// Walkers killed since the last substep (turrets, tests) leave bodies; done before anything can
 	// spawn into their freed slots.

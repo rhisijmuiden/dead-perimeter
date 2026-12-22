@@ -313,7 +313,7 @@ public:
 
 	// Dev helper (smoke test): run the simulation for `seconds` game seconds right now.
 	void debug_advance(double seconds);
-	void debug_set_supply_line(bool on); // tests: stop the steady materials/ammo income
+	void debug_set_supply_line(bool on); // tests: stop the steady materials/ammo/fuel income
 	// Dev helpers (game/dev/render_bench.gd): spawn `count` zombies on a ring around the command post,
 	// and render counters {sync_usec, wall_rebuilds, wall_color_updates, pole_lamps_lit}.
 	int debug_spawn_zombies(int count, double min_radius, double max_radius);

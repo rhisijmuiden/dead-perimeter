@@ -537,7 +537,9 @@ func _refresh_supply(s: Dictionary) -> void:
 	var food := float(s.get("survivors", 0)) * 1.5
 	var where := tr("TIP_SUPPLY_HELIPAD" if int(s.get("helipads", 0)) > 0 else "TIP_SUPPLY_LZ")
 	var args := {"time": str(sup.get("next", "10:00")), "h": mins / 60, "m": "%02d" % (mins % 60),
-			"food": Settings.fmt_float(food, 0 if is_equal_approx(food, roundf(food)) else 1), "where": where}
+			"food": Settings.fmt_float(food, 0 if is_equal_approx(food, roundf(food)) else 1), "where": where,
+			"ammo": Settings.fmt_int(int(s.get("supply_ammo_today", 600))),
+			"fuel": Settings.fmt_int(roundi(float(s.get("supply_fuel_today", 60.0))))}
 	if delivered:
 		chip.tooltip_text = tr("TIP_SUPPLY_DELIVERED")
 	elif inbound:
@@ -1815,7 +1817,10 @@ func _refresh_top_bar() -> void:
 	var mat_small := "" if unlimited or mat_rate <= 0.0 else "+" + Settings.fmt_int(roundi(mat_rate)) + tr("UNIT_PER_MIN")
 	_set_res(_res.materials, mat_txt, mat_small, false)
 	var fuel: float = s.get("fuel", 0.0)
-	_set_res(_res.fuel, Settings.fmt_int(roundi(fuel)), " " + tr("UNIT_LITRE"), fuel < LOW_FUEL)
+	# Balance pass 6: fuel also comes in steadily (" L +3/min").
+	var fuel_rate: float = s.get("fuel_per_min", 0.0)
+	var fuel_small := " " + tr("UNIT_LITRE") + ("" if fuel_rate <= 0.0 else " +" + _fmt_rate(fuel_rate) + tr("UNIT_PER_MIN"))
+	_set_res(_res.fuel, Settings.fmt_int(roundi(fuel)), fuel_small, fuel < LOW_FUEL)
 	var ammo: int = s.get("ammo", 0)
 	# Balance pass 4: ammo also comes in steadily ("+40/min").
 	var ammo_rate: float = s.get("ammo_per_min", 0.0)
@@ -1845,7 +1850,16 @@ func _refresh_top_bar() -> void:
 			"drop": Settings.fmt_int(int(s.get("supply_ammo_today", 600)))})
 	else:
 		_stock_tip(_res.ammo, "RES_AMMO", float(ammo), s.get("ammo_cap", null))
-	_stock_tip(_res.fuel, "RES_FUEL", fuel, s.get("fuel_cap", null))
+	if s.has("fuel_per_min"):
+		_res.fuel.wrap.tooltip_text = tr("TIP_FUEL_INCOME").format({
+			"v": Settings.fmt_int(roundi(fuel)), "cap": Settings.fmt_int(roundi(float(s.get("fuel_cap", 0.0)))),
+			"rate": _fmt_rate(fuel_rate), "line": _fmt_rate(float(s.get("fuel_line_per_min", 0.0))),
+			"rating": int(s.get("command_rating", 0)), "rating_max": int(s.get("command_rating_max", 20)),
+			"depots": int(s.get("supply_depots", 0)), "depots_max": int(s.get("supply_depots_max", 3)),
+			"dep": _fmt_rate(float(s.get("fuel_depots_per_min", 0.0))),
+			"drop": Settings.fmt_int(roundi(float(s.get("supply_fuel_today", 60.0))))})
+	else:
+		_stock_tip(_res.fuel, "RES_FUEL", fuel, s.get("fuel_cap", null))
 	_refresh_economy(s)
 	_refresh_points(s)
 	_refresh_supply(s)
@@ -1944,6 +1958,11 @@ static func _signed(v: float) -> String:
 	if v < -0.05:
 		return "−" + t
 	return Settings.fmt_float(0.0, 1)
+
+
+## Balance pass 6: litres a minute can be fractional (0.5 per rating level): "3" or "3.5".
+func _fmt_rate(v: float) -> String:
+	return Settings.fmt_int(roundi(v)) if is_equal_approx(v, roundf(v)) else Settings.fmt_float(v, 1)
 
 
 func _set_res(cell: Dictionary, value: String, small: String, warn: bool) -> void:
@@ -3024,12 +3043,13 @@ func _show_command_post() -> void:
 	build.select(cp)
 
 
-## Balance pass 1: the command rating rose, so the materials supply line runs faster.
+## Balance pass 1: the command rating rose, so the materials supply line runs faster (ammo: pass 4, fuel: pass 6).
 func _on_supply_rating_up(rating: int, reason_key: String) -> void:
 	var st: Dictionary = world.call("get_state")
 	_alerts.push("info", "materials", ["ALERT_RATING_UP_TITLE"], ["ALERT_RATING_UP_BODY", {"why": [reason_key],
 			"n": rating, "rate": Settings.fmt_int(roundi(float(st.get("materials_per_min", 0.0)))),
-			"ammo": Settings.fmt_int(roundi(float(st.get("ammo_per_min", 0.0))))}], [], [], 8.0)
+			"ammo": Settings.fmt_int(roundi(float(st.get("ammo_per_min", 0.0)))),
+			"fuel": _fmt_rate(float(st.get("fuel_per_min", 0.0)))}], [], [], 8.0)
 
 
 func _on_hq_completed() -> void:
@@ -3084,7 +3104,7 @@ func _refresh_supply_alert(sup: Variant) -> void:
 func _on_supply_delivered(food: float, ammo: int, fuel: float) -> void:
 	var st: Dictionary = world.call("get_state")
 	# Less than the contract amounts means storage was full: say so, or the numbers look wrong.
-	var full := food + 0.05 < float(st.get("survivors", 0)) * 1.5 or ammo < int(st.get("supply_ammo_today", 600)) or fuel + 0.05 < 40.0
+	var full := food + 0.05 < float(st.get("survivors", 0)) * 1.5 or ammo < int(st.get("supply_ammo_today", 600)) or fuel + 0.05 < float(st.get("supply_fuel_today", 60.0))
 	var f: Variant = roundi(food) if is_equal_approx(food, roundf(food)) else Settings.fmt_float(food, 1)
 	# Only what actually came in: "+0 L fuel" reads like a bug.
 	var parts := []

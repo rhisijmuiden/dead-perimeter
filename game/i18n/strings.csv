@@ -499,7 +499,7 @@ SEL_HQ_ETA,About {h}h {m}m left. High Command engineers build it; the post keeps
 TOAST_HQ_ORDERED,HQ bunker ordered. {n} materials paid.,HQ-bunker besteld. {n} materiaal betaald.
 HUD_SUPPLY_INBOUND,Inbound,Onderweg
 TIP_SUPPLY,Next supply flight at {time} (in {h}h {m}m).,Volgende bevoorradingsvlucht om {time} (over {h}u {m}m).
-TIP_SUPPLY_LOAD,"About {food} food, 600 ammo and 40 L fuel, as far as storage allows.","Ongeveer {food} voedsel, 600 munitie en 40 L brandstof, voor zover de opslag het toelaat."
+TIP_SUPPLY_LOAD,"About {food} food, {ammo} ammo and {fuel} L fuel, as far as storage allows.","Ongeveer {food} voedsel, {ammo} munitie en {fuel} L brandstof, voor zover de opslag het toelaat."
 TIP_SUPPLY_WHERE,It lands {where}. Loud: the rotors draw walkers.,Hij landt {where}. Luid: de rotors lokken lopers.
 ALERT_RESEARCH_DONE_UNLOCK_2,{a} and {b} can now be built.,{a} en {b} kun je nu bouwen.
 TIP_SUPPLY_INBOUND,The supply helicopter is inbound and lands {where}. Rotor noise +40: walkers nearby will come.,De bevoorradingshelikopter is onderweg en landt {where}. Rotorlawaai +40: lopers in de buurt komen eropaf.
@@ -1069,8 +1069,8 @@ VEH_BUILD_VEHICLE_GATE,Build vehicle gate,Bouw voertuigpoort
 VEH_GATE_ANY_TIP,Fits through any gate.,Past door elke poort.
 VEH_GATE_WIDE_TIP,Too wide for a gate: needs a vehicle gate (6 m).,Te breed voor een poort: heeft een voertuigpoort (6 m) nodig.
 STRUCT_SUPPLY_DEPOT,Supply depot,Bevoorradingsdepot
-HINT_SUPPLY_DEPOT,"3×3. Unloading yard for High Command's convoys: +20 materials and +15 rounds a minute. Max 3.","3×3. Losplaats voor de konvooien van het Hoofdkwartier: +20 materiaal en +15 patronen per minuut. Max. 3."
-SEL_NOTE_SUPPLY_DEPOT,"Convoys unload building loads and ammo here: +20 materials and +15 rounds a minute, day and night.","Konvooien laden hier bouwmateriaal en munitie uit: +20 materiaal en +15 patronen per minuut, dag en nacht."
+HINT_SUPPLY_DEPOT,"3×3. Unloading yard for High Command's convoys: +20 materials, +15 rounds and +2 L fuel a minute. Max 3.","3×3. Losplaats voor de konvooien van het Hoofdkwartier: +20 materiaal, +15 patronen en +2 L brandstof per minuut. Max. 3."
+SEL_NOTE_SUPPLY_DEPOT,"Convoys unload building loads, ammo and fuel here: +20 materials, +15 rounds and +2 L fuel a minute, day and night.","Konvooien laden hier bouwmateriaal, munitie en brandstof uit: +20 materiaal, +15 patronen en +2 L brandstof per minuut, dag en nacht."
 UNIT_PER_MIN,/min,/min
 TIP_MATERIALS_INCOME,"Materials: {v} of {cap} stored. +{rate} a minute, day and night.
 Supply line from High Command: +{line}/min (rating {rating} of {rating_max}).
@@ -1090,8 +1090,17 @@ Bevoorradingslijn van het Hoofdkwartier: +{line}/min (waardering {rating} van {r
 Bevoorradingsdepots ({depots} van {depots_max}): +{dep}/min.
 De helikopter van 10:00 brengt vandaag {drop} patronen; de lading groeit elke dag, net als de horde.
 Is de opslag vol, dan gaat de levering verloren: bouw een opslagloods."
+TIP_FUEL_INCOME,"Fuel: {v} of {cap} L stored. +{rate} L a minute, day and night.
+Supply line from High Command: +{line} L/min (rating {rating} of {rating_max}).
+Supply depots ({depots} of {depots_max}): +{dep} L/min.
+Today's 10:00 helicopter brings {drop} L; the drop grows every day.
+Generators, vehicles and the air wing burn it. A full store loses the delivery: build a warehouse.","Brandstof: {v} van {cap} L opgeslagen. +{rate} L per minuut, dag en nacht.
+Bevoorradingslijn van het Hoofdkwartier: +{line} L/min (waardering {rating} van {rating_max}).
+Bevoorradingsdepots ({depots} van {depots_max}): +{dep} L/min.
+De helikopter van 10:00 brengt vandaag {drop} L; de lading groeit elke dag.
+Generatoren, voertuigen en de luchtmacht verbruiken het. Is de opslag vol, dan gaat de levering verloren: bouw een opslagloods."
 ALERT_RATING_UP_TITLE,High Command is impressed,Het Hoofdkwartier is onder de indruk
-ALERT_RATING_UP_BODY,"{why}. Command rating {n}: the supply line now brings {rate} materials and {ammo} rounds a minute.","{why}. Commandowaardering {n}: de bevoorradingslijn brengt nu {rate} materiaal en {ammo} patronen per minuut."
+ALERT_RATING_UP_BODY,"{why}. Command rating {n}: the supply line now brings {rate} materials, {ammo} rounds and {fuel} L fuel a minute.","{why}. Commandowaardering {n}: de bevoorradingslijn brengt nu {rate} materiaal, {ammo} patronen en {fuel} L brandstof per minuut."
 RATING_NIGHT_HELD,Night held,Nacht standgehouden
 RATING_NO_BREACH,No breach all night,De hele nacht geen doorbraak
 RATING_KILLS,Kill tally reported,Aantal doden gemeld

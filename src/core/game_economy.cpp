@@ -423,6 +423,25 @@ void Game::ammo_income(float dt) {
 	}
 }
 
+void Game::fuel_income(float dt) {
+	// Balance pass 6: whole litres, lost at a full store. An empty stock waits for FUEL_RESTART_L, so the
+	// generators restart for a while instead of starting and stalling on every litre.
+	fuel_acc_ += fuel_per_min() * dt / 60.0f;
+	const float batch = fuel > 0.0f ? 1.0f : FUEL_RESTART_L;
+	if (fuel_acc_ < batch) {
+		return;
+	}
+	const float whole = std::floor(fuel_acc_);
+	fuel_acc_ -= whole;
+	const float cap = fuel_cap();
+	if (fuel < cap) {
+		if (fuel <= 0.0f) {
+			power_dirty_ = true; // generators are sources again
+		}
+		fuel = std::min(cap, fuel + whole);
+	}
+}
+
 // ---------------------------------------------------------------- balance pass 2: survivor flow
 
 int Game::radio_masts() const {
