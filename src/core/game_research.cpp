@@ -517,8 +517,9 @@ WallPreview Game::upgrade_preview(const std::vector<CellPos> &cand, int tier, bo
 			break;
 		}
 		const Structure *s = structure_at(c);
-		// Wall and gate cells of a lower tier that are not already ordered; MG towers and others skipped.
-		if (!s || !(s->kind == Kind::Wall || is_gate(s->kind)) || s->tier >= p.tier || s->upgrade_to > 0) {
+		// Wall and gate cells of a lower tier that are not already ordered, and wall-mounted MG towers /
+		// CIWS / sensors (the wall under them goes up with the rest, so the mount rises with it).
+		if (!s || !(s->kind == Kind::Wall || is_gate(s->kind) || is_wall_mount(*s)) || s->tier >= p.tier || s->upgrade_to > 0) {
 			continue;
 		}
 		if (is_gate(s->kind)) {
@@ -566,7 +567,7 @@ WallPreview Game::preview_upgrade_section(CellPos cell, int tier) const {
 	const Structure *s0 = structure_at(cell);
 	if (s0 && is_gate(s0->kind)) {
 		run.push_back(cell); // a gate is its own section
-	} else if (s0 && s0->kind == Kind::Wall) {
+	} else if (s0 && (s0->kind == Kind::Wall || is_wall_mount(*s0))) {
 		// Connected same-tier wall cells through `cell` (8-neighbour), breadth first, capped. Visited
 		// cells are marked in a map-sized scratch buffer (cleared again below), not searched in `run`.
 		const size_t cap = static_cast<size_t>(UPGRADE_SECTION_MAX);
@@ -588,7 +589,7 @@ WallPreview Game::preview_upgrade_section(CellPos cell, int tier) const {
 						continue;
 					}
 					const Structure *s = structure_at(n);
-					if (s && s->kind == Kind::Wall && s->tier == t0) {
+					if (s && (s->kind == Kind::Wall || is_wall_mount(*s)) && s->tier == t0) {
 						seen = 1;
 						run.push_back(n);
 					}
@@ -672,8 +673,8 @@ WallPreview Game::preview_upgrade_loop(CellPos cell, int tier) const {
 			seen = 1;
 			visited.push_back(c);
 			const Structure *s = structure_at(c);
-			if ((s->kind == Kind::Wall || is_gate(s->kind)) && s->tier < rt && s->upgrade_to == 0) {
-				run.push_back(c); // gates in the ring come along (upgrade_preview counts a wide gate once)
+			if ((s->kind == Kind::Wall || is_gate(s->kind) || is_wall_mount(*s)) && s->tier < rt && s->upgrade_to == 0) {
+				run.push_back(c); // gates and wall mounts in the ring come along (a wide gate counted once)
 			}
 			// Pushed last = popped first: orthogonal neighbours (east, south, west, north order).
 			for (const auto &d : NB) {

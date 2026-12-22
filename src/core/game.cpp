@@ -2015,7 +2015,7 @@ void Game::update_repair(float dt, float game_minutes) {
 			continue;
 		}
 		Structure &s = structures[static_cast<size_t>(idx)];
-		if (!(s.kind == Kind::Wall || is_gate(s.kind)) || s.upgrade_to <= s.tier) {
+		if (!(s.kind == Kind::Wall || is_gate(s.kind) || is_wall_mount(s)) || s.upgrade_to <= s.tier) {
 			continue; // destroyed and rebuilt since the scan, or already done
 		}
 		++upgrading_now;
@@ -2023,10 +2023,12 @@ void Game::update_repair(float dt, float game_minutes) {
 		if (s.upgrade_min + 1e-4f < UPGRADE_MIN_PER_TIER * static_cast<float>(s.upgrade_to)) {
 			continue;
 		}
-		// Done: new tier, HP raised by the max-HP difference (damage kept).
+		// Done: new tier, HP raised by the max-HP difference (damage kept). A wall mount keeps its own HP
+		// on top of the wall's: only the wall part changes.
 		const float old_max = s.max_hp;
+		const float own_hp = s.kind == Kind::Wall ? 0.0f : std::max(0.0f, old_max - WALL_TIER_HP[std::max(1, s.tier)]);
 		s.tier = s.upgrade_to;
-		s.max_hp = is_gate(s.kind) ? gate_max_hp(s.kind, s.tier) : WALL_TIER_HP[s.tier];
+		s.max_hp = is_gate(s.kind) ? gate_max_hp(s.kind, s.tier) : own_hp + WALL_TIER_HP[s.tier];
 		s.hp = std::min(s.max_hp, s.hp + (s.max_hp - old_max));
 		s.upgrade_to = 0;
 		s.upgrade_min = 0.0f;

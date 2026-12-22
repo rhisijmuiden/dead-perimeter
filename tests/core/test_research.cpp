@@ -596,14 +596,51 @@ TEST_CASE("wall tiers: an MG tower on a wall keeps the wall's tier, demolish lea
 	CHECK(w->hp == doctest::Approx(260.0f));
 }
 
+TEST_CASE("upgrade: a wall-mounted MG tower rises with the wall (line, section and whole wall)") {
+	Game g;
+	g.new_game(42);
+	g.materials = 5000;
+	g.complete_research_now("wall_t3");
+	g.complete_research_now("wall_t4");
+	const CellPos cp = g.command_post_cell();
+	const CellPos a{ cp.x - 2, cp.y - 10 }, b{ cp.x + 2, cp.y - 10 };
+	REQUIRE(g.build_wall_line(a, b, 3) == 5);
+	const CellPos c{ cp.x, cp.y - 10 };
+	REQUIRE(g.place("mg_nest", c, 0));
+	const_cast<Structure *>(g.structure_at(c))->hp -= 50.0f; // some damage, kept through the upgrade
+	const float hp0 = g.structure_at(c)->hp;
+	// Line: the MG cell is part of the order, priced like a wall cell.
+	WallPreview p = g.preview_upgrade(a, b, 4);
+	CHECK(p.valid);
+	CHECK(p.cells.size() == 5);
+	// Section through the MG cell finds the whole run too.
+	CHECK(g.preview_upgrade_section(c, 4).cells.size() == 5);
+	CHECK(g.preview_upgrade_loop(c, 4).cells.size() == 5);
+	g.set_auto_repair(false);
+	REQUIRE(g.upgrade_walls(a, b, 4) == 5);
+	CHECK(g.structure_at(c)->upgrade_to == 4);
+	run(g, day_hours(3.0f));
+	const Structure *mg = g.structure_at(c);
+	REQUIRE(mg != nullptr);
+	CHECK(mg->kind == Kind::MgNest);
+	CHECK(mg->on_wall);
+	CHECK(mg->tier == 4);
+	CHECK(mg->upgrade_to == 0);
+	CHECK(mg->max_hp == doctest::Approx(200.0f + WALL_TIER_HP[4]));
+	CHECK(mg->hp == doctest::Approx(hp0 + (WALL_TIER_HP[4] - WALL_TIER_HP[3])));
+	// Demolish leaves the upgraded wall behind.
+	REQUIRE(g.demolish(c));
+	CHECK(g.structure_at(c)->kind == Kind::Wall);
+	CHECK(g.structure_at(c)->tier == 4);
+}
+
 TEST_CASE("upgrade: cost difference paid at order, crew upgrades after repairs, damage kept") {
 	Game g;
 	g.new_game(42);
 	g.materials = 1000;
 	const CellPos cp = g.command_post_cell();
-	const CellPos a{ cp.x - 3, cp.y - 12 }, b{ cp.x + 3, cp.y - 12 };
-	REQUIRE(g.build_wall_line(a, b) == 7);
-	REQUIRE(g.place("mg_nest", { cp.x, cp.y - 12 }, 0)); // wall mounts are skipped
+	const CellPos a{ cp.x - 3, cp.y - 12 }, b{ cp.x + 2, cp.y - 12 };
+	REQUIRE(g.build_wall_line(a, b) == 6); // (wall mounts come along: see the MG test above)
 	WallPreview p = g.preview_upgrade(a, b, 3);
 	CHECK_FALSE(p.valid);
 	CHECK(p.reason == "ERR_NOT_RESEARCHED");
@@ -629,7 +666,7 @@ TEST_CASE("upgrade: cost difference paid at order, crew upgrades after repairs, 
 	run(g, 1.0f);
 	// 4 crew, 8 damaged cells: everyone repairs, nobody upgrades.
 	CHECK(g.repairing() == REPAIR_CREW_SLOTS);
-	for (int x = cp.x - 3; x <= cp.x + 3; ++x) {
+	for (int x = cp.x - 3; x <= cp.x + 2; ++x) {
 		const Structure *s = g.structure_at({ x, cp.y - 12 });
 		if (s->kind == Kind::Wall) {
 			CHECK(s->upgrade_min == doctest::Approx(0.0f));
