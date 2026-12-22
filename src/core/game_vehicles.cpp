@@ -1734,7 +1734,7 @@ void Game::vehicle_goal(Vehicle &v, float dt) {
 			return;
 		}
 		case VehOrder::Sortie: {
-			const bool low = static_cast<float>(ammo) < SORTIE_LOW * static_cast<float>(ammo_cap()) || fuel < SORTIE_LOW * fuel_cap();
+			const bool low = static_cast<float>(ammo) < SORTIE_LOW * static_cast<float>(ammo_cap()) || fuel < std::min(SORTIE_LOW * fuel_cap(), SORTIE_LOW_FUEL_MAX);
 			if (v.arrived) {
 				// Checked every 0.5 s (staggered by id): any walker within SORTIE_QUIET_R resets the timer.
 				const float before = v.quiet_t;

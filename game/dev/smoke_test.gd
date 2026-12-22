@@ -261,6 +261,11 @@ func _economy(w: Node3D) -> void:
 	var depot := _find_free(w, "supply_depot", 0, cp, 6)
 	_check(depot.x >= 0 and w.place("supply_depot", depot, 0), "place supply depot")
 	_check(float(w.get_state()["materials_per_min"]) == 80.0, "depot adds 20/min")
+	# Balance pass 6: fuel along the supply line too, the depot adds 2 L/min.
+	_check(float(st.get("fuel_per_min", 0.0)) == 3.0 and float(st.get("supply_fuel_today", 0.0)) == 60.0,
+			"fuel line 3 L/min, drop 60 L (%s, %s)" % [st.get("fuel_per_min"), st.get("supply_fuel_today")])
+	_check(float(w.get_state()["fuel_per_min"]) == 5.0, "depot adds 2 L/min fuel")
+	_check(float(w.get_cell_info(depot).get("fuel_per_min", 0.0)) == 2.0, "depot cell info fuel_per_min")
 	# defence 1 > water 2 > food 3 > repair 0: everyone has a job.
 	_check(w.get_cell_info(mg)["jobs_filled"] == 1, "MG tower manned")
 	_check(w.get_cell_info(field)["jobs_filled"] == 1, "field staffed")
@@ -1006,6 +1011,7 @@ func _gunship(w: Node3D) -> void:
 		_check(w.can_gunship_order(strip, "orbit", tx, ty)["reason"] == "ERR_NO_FUEL", "no fuel to take off")
 		print("gunship: fuel stock below 150 L, sortie skipped")
 		return
+	w.debug_set_supply_line(false) # balance pass 6: no steady fuel while counting the take-off litres
 	var fuel0 := float(w.get_state()["fuel"])
 	chk = w.can_gunship_order(strip, "orbit", tx, ty)
 	_check(chk["ok"] and chk["eta"] > 0.0, "orbit possible %s" % chk)
@@ -1031,6 +1037,7 @@ func _gunship(w: Node3D) -> void:
 		if ge.has("done") or (kills > 0 and ge["fired"].size() >= 2 and on_station and station < 225.0):
 			break
 	_check(float(w.get_state()["fuel"]) <= fuel0 - 149.0, "take-off used 150 L fuel")
+	w.debug_set_supply_line(true)
 	_check(on_station and station < 240.0, "on station, station time running (%.1f s left)" % station)
 	_check(ge["fired"].has("g25") and ge["impacts"] > 0 and kills > 0, "guns fired and killed (fired %s, kills %d)" % [ge["fired"], kills])
 	_check(shells, "gunship_shells while firing")

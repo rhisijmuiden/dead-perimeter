@@ -470,6 +470,7 @@ TEST_CASE("supply: 10:00 delivery, inbound signal at 09:30, amounts, noise windo
 			if (e.type == GameEvent::SupplyDelivered) {
 				++delivered;
 				CHECK(e.a == SUPPLY_AMMO + SUPPLY_AMMO_PER_DAY); // balance pass 4: day 2 brings more
+				CHECK(e.g == doctest::Approx(SUPPLY_FUEL + SUPPLY_FUEL_PER_DAY)); // balance pass 6: fuel too
 			}
 		}
 		g.events.clear();

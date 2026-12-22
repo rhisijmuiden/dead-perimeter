@@ -1113,6 +1113,7 @@ TEST_CASE("idle noise review: silent watch after 10 s holding; parked home is si
 	run(g, VEH_ENGINE_OFF_S + 1.0f, true);
 	CHECK_FALSE(g.vehicle_engine_on(*g.vehicle(id)));
 	CHECK(vehicle_noise(g) == 0.0f);
+	g.set_supply_line(false); // exact litres (balance pass 6: fuel flows in steadily)
 	const float fuel = g.fuel;
 	run(g, 20.0f, true);
 	CHECK(g.fuel == doctest::Approx(fuel)); // engine off: no idle fuel

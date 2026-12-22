@@ -222,6 +222,7 @@ TEST_CASE("power: fuel burn is shared, one generator still burns 4 L/h under dem
 	auto burn = [](int generators) {
 		Game g;
 		g.new_game(42);
+		g.set_supply_line(false); // exact litres (balance pass 6: fuel flows in steadily)
 		const CellPos cp = g.command_post_cell();
 		for (int i = 0; i < generators; ++i) {
 			REQUIRE(g.place("generator", { cp.x - 3 + i, cp.y + 4 }, 0));

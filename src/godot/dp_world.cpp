@@ -851,6 +851,7 @@ Dictionary DPWorld::get_cell_info(const Vector2i &cell) const {
 		} else if (s->kind == dp::Kind::SupplyDepot) {
 			d["materials_per_min"] = static_cast<double>(dp::DEPOT_PER_MIN); // balance pass 1
 			d["ammo_per_min"] = static_cast<double>(dp::AMMO_DEPOT_PER_MIN); // balance pass 4
+			d["fuel_per_min"] = static_cast<double>(dp::FUEL_DEPOT_PER_MIN); // balance pass 6
 		} else if (s->kind == dp::Kind::RadarTower) {
 			const float rr = game_.radar_range(*s); // building levels: per tower
 			d["radar_range_m"] = static_cast<double>(rr);
@@ -1366,6 +1367,10 @@ Dictionary DPWorld::get_state() const {
 	d["ammo_line_per_min"] = static_cast<double>(game_.ammo_line_per_min());
 	d["ammo_depots_per_min"] = static_cast<double>(game_.ammo_depots_per_min());
 	d["supply_ammo_today"] = game_.supply_ammo_today();
+	d["fuel_per_min"] = static_cast<double>(game_.fuel_per_min()); // balance pass 6
+	d["fuel_line_per_min"] = static_cast<double>(game_.fuel_line_per_min());
+	d["fuel_depots_per_min"] = static_cast<double>(game_.fuel_depots_per_min());
+	d["supply_fuel_today"] = static_cast<double>(game_.supply_fuel_today());
 	d["supply_depots"] = game_.supply_depots();
 	d["supply_depots_max"] = dp::DEPOT_MAX;
 	d["command_rating"] = game_.command_rating();
