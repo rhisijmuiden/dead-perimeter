@@ -1961,8 +1961,15 @@ void DPLook::rebuild_tree_chunks(const dp::Game &g, const std::vector<uint8_t> *
 		for (int oy = -n; oy <= n; ++oy) {
 			for (int ox = -n; ox <= n; ++ox) {
 				const int qx = cx + ox, qy = cy + oy;
-				if (qx < 0 || qy < 0 || qx >= tw || qy >= th || !rd[static_cast<size_t>(qy * tw + qx)]) {
+				if (qx < 0 || qy < 0 || qx >= tw || qy >= th) {
 					continue;
+				}
+				if (!rd[static_cast<size_t>(qy * tw + qx)]) {
+					// The airstrip is kept clear like a road: no crown over the asphalt.
+					const dp::Structure *st = g.structure_at(dp::CellPos{ qx, qy });
+					if (!st || st->kind != dp::Kind::Airstrip) {
+						continue;
+					}
 				}
 				const float ex = std::max({ qx * dp::CELL - x, 0.0f, x - (qx + 1) * dp::CELL });
 				const float ey = std::max({ qy * dp::CELL - y, 0.0f, y - (qy + 1) * dp::CELL });

@@ -77,6 +77,7 @@ const AABB FX_AABB(Vector3(-50, -50, -50), Vector3(dp::MAP_W *dp::CELL + 100, 20
 	"uniform vec3 wind = vec3(0.0);\n"                                                            \
 	"uniform vec3 ambient = vec3(1.0);\n"                                                         \
 	"uniform float density = 1.0;\n"                                                              \
+	"global uniform float dp_thermal; /* gunner thermal view: fire hot, smoke thin */\n"         \
 	"float loop_age(float t0, float period, float seed, float fire_end, out float env, out bool ok) {\n" \
 	"	float since = fx_time - t0;\n"                                                            \
 	"	float age = mod(since + seed * period, period);\n"                                        \
@@ -297,6 +298,12 @@ void fragment() {
 		a *= s;
 	}
 #endif
+	// Thermal view: whatever glows (fireball, flames, embers' light) reads hotter; soot and dust are
+	// thin in the infrared, so the gunner sees the fire and the dead through the smoke.
+	float thin = (ty == 1 || ty == 2 || ty == 7 || ty == 8 || ty == 9) ? 0.35 : 1.0;
+	col *= 1.0 + 1.5 * dp_thermal;
+	alb *= mix(1.0, thin, dp_thermal);
+	a *= mix(1.0, thin, dp_thermal);
 	NORMAL = nv;
 	ALBEDO = alb;
 	EMISSION = col;
@@ -391,6 +398,9 @@ void fragment() {
 	} else {
 		a = core * (1.0 - smoothstep(0.7, 1.0, f)) * v_col.a;
 		col = v_col.rgb * ambient * a;
+	}
+	if (ty < 2 || ty == 3) {
+		col *= 1.0 + 1.5 * dp_thermal; // sparks and embers: hot in the thermal view
 	}
 	ALBEDO = col;
 	ALPHA = clamp(a, 0.0, 1.0);
@@ -1723,6 +1733,12 @@ void DPWorld::fx_shot(const dp::ShotEvent &s) {
 	} else {
 		fx_.impact(Vector3(ex, ground(ex, ey) + 0.05f, ey), Vector3(0, 1, 0), DPFx::SURF_DIRT, delay);
 	}
+	// Air wing chin gun: 20 mm HE, small bursts where it lands, a light pop under the nose.
+	if (s.source == dp::ShotEvent::Heli) {
+		fx_.explosion(Vector3(ex, ground(ex, ey), ey), 0.3f);
+		fx_.muzzle_light(Vector3(s.ox, ground(s.ox, s.oy) + s.oz, s.oy) + fwd * 0.8f, 0.9f);
+		return;
+	}
 	// Step 3f vehicle guns: 120 mm HE bursts as a real explosion where the shell lands, 30 mm as
 	// a small one; .50 cal / coax only get the impacts above. A light pop at the muzzle.
 	if (s.source == dp::ShotEvent::Vehicle) {
@@ -1774,6 +1790,38 @@ void DPWorld::fx_event(const dp::GameEvent &e) {
 	if (e.type == dp::GameEvent::ArtilleryImpact) { // HE shell: mortar a mine-sized blast, howitzer a big one
 		const bool how = e.kind == dp::Kind::Howitzer;
 		fx_.explosion(Vector3(e.f, ground(e.f, e.g), e.g), (how ? 2.2f : 1.2f) + 0.03f * static_cast<float>(std::min(e.a, 10)));
+		return;
+	}
+	if (e.type == dp::GameEvent::HeliRocket) { // attack heli rocket: between a mortar and a howitzer shell
+		fx_.explosion(Vector3(e.f, ground(e.f, e.g), e.g), 1.1f + 0.03f * static_cast<float>(std::min(e.a, 10)));
+		return;
+	}
+	if (e.type == dp::GameEvent::GunshipImpact) { // gunship: g25 small sparkle bursts, g40 0.5, h105 2.0
+		const Vector3 p(e.f, ground(e.f, e.g), e.g);
+		const int w = dp::gunship_gun_from_id(e.key);
+		if (w == 0) {
+			fx_.explosion(p, 0.2f);
+			for (int i = 0; i < 4; ++i) { // the rest of the burst around the aim point
+				const float a = 1.7f * static_cast<float>(i) + e.f * 0.37f, r = 1.0f + 0.6f * static_cast<float>(i);
+				const float x = e.f + std::cos(a) * r, y = e.g + std::sin(a) * r;
+				fx_.impact(Vector3(x, ground(x, y) + 0.05f, y), Vector3(0, 1, 0), DPFx::SURF_DIRT, 0.04f * static_cast<float>(i + 1));
+			}
+		} else {
+			fx_.explosion(p, (w == 2 ? 2.0f : 0.5f) + 0.03f * static_cast<float>(std::min(e.a, 10)));
+		}
+		return;
+	}
+	if (e.type == dp::GameEvent::GunshipFired) { // gunship: a light pop at that gun's muzzle on the left side
+		const int w = dp::gunship_gun_from_id(e.key);
+		Vector3 p(e.f, ground(e.f, e.g) + dp::GUNSHIP_ALT, e.g);
+		if (e.a >= 0 && static_cast<size_t>(e.a) < game_.structures.size() && game_.structures[static_cast<size_t>(e.a)].kind == dp::Kind::Airstrip) {
+			const dp::Gunship &g = game_.gunship_of(e.a);
+			const int gi = std::clamp(w, 0, 2);
+			// Same pose as update_gunship_visual (no climb-out pitch: the guns only fire in the orbit).
+			const Basis bas = Basis(Vector3(0, 1, 0), g.yaw) * Basis(Vector3(0, 0, 1), g.bank);
+			p = Vector3(g.x, ground(g.x, g.y) + g.alt + 0.06f, g.y) + bas.xform(Vector3(GUNSHIP_MUZZLE[gi][0], GUNSHIP_MUZZLE[gi][1], GUNSHIP_MUZZLE[gi][2]));
+		}
+		fx_.muzzle_light(p, w == 2 ? 2.5f : (w == 1 ? 1.4f : 1.0f));
 		return;
 	}
 	if (e.type == dp::GameEvent::ArtilleryFired) { // muzzle blast: light pop + dust ring round the gun
