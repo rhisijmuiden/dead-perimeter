@@ -1577,6 +1577,10 @@ func _build_gunship() -> Control:
 	request.focus_mode = Control.FOCUS_NONE
 	request.custom_minimum_size = Vector2(0, 36)
 	v.add_child(request)
+	var seat := UIKit.button("GUNNER_TAKE_SEAT", "ButtonPrimary", "gunship")
+	seat.focus_mode = Control.FOCUS_NONE
+	seat.custom_minimum_size = Vector2(0, 36)
+	v.add_child(seat)
 	var ctl := UIKit.hbox(6)
 	var orbit := UIKit.button("", "ButtonPrimary", "gunship")
 	orbit.toggle_mode = true
@@ -1614,12 +1618,15 @@ func _build_gunship() -> Control:
 	p.visible = false
 	_gun = {"panel": p, "sb": sb, "art": art, "title": title, "show": show, "status": status, "guns": guns, "gw": gw,
 		"timer": timer, "tcap": tcap, "tval": tval, "request": request, "ctl": ctl, "orbit": orbit, "return": ret,
-		"why_row": why_row, "why_icon": why_icon, "why": why, "link": link, "strip": Vector2i(-1, -1)}
+		"why_row": why_row, "why_icon": why_icon, "why": why, "link": link, "strip": Vector2i(-1, -1), "seat": seat}
 	show.pressed.connect(func() -> void:
 		var st: Vector2i = _gun.strip
 		if world and st.x >= 0:
 			var info: Dictionary = world.call("get_cell_info", st)
 			focus_point.emit(build.footprint_centre(info) if build else world.call("cell_to_world", st)))
+	seat.pressed.connect(func() -> void:
+		if build:
+			build.gunner_requested.emit(_gun.strip))
 	request.pressed.connect(func() -> void:
 		if build:
 			build.request_gunship(_gun.strip)
@@ -1703,6 +1710,10 @@ func _refresh_gunship(s: Dictionary) -> void:
 	var ctl: Control = _gun.ctl
 	request.visible = has_strip and not present
 	ctl.visible = has_strip and present
+	var seat: Button = _gun.seat
+	seat.visible = ctl.visible and world.has_method("gunship_gunner")
+	seat.disabled = st != "on_station"
+	seat.tooltip_text = tr("GUNNER_TAKE_SEAT_TIP" if st == "on_station" else "GUNNER_NOT_ON_STATION")
 	var gun_locked := false
 	if request.visible:
 		var rq: Dictionary = world.call("can_request_gunship", strip)
