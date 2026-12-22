@@ -801,6 +801,7 @@ func get_state() -> Dictionary:
 		# Capacity online: 30 kW per generator while there is fuel (balance pass 7, was 20).
 		"power_produced": 30.0 * _cells_of("generator").size() if _fuel > 0.0 else 0.0,
 		"power_unfed": _power_unfed(),
+		"water_pumps_idle": false, # balance pass 8: the stub never fills its store
 		"power_demand": demand,
 		"battery": _battery,
 		"battery_capacity": 40.0 * _cells_of("battery").size(),

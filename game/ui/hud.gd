@@ -2655,6 +2655,8 @@ func _refresh_jobs(kind: String, info: Dictionary) -> bool:
 		var v := Settings.fmt_float(float(info.production), 1)
 		var key := "SEL_RATE_KW" if kind in ["windmill", "generator"] else ("SEL_RATE_WATER" if kind in ["hand_pump", "water_pump"] else "SEL_RATE_FOOD")
 		_sel.prod.text = tr(key).format({"v": v})
+		if kind == "water_pump" and info.get("pump_idle", false):
+			_sel.prod.text = tr("SEL_PUMP_IDLE")
 	var has_stored := info.has("stored") and kind in ["battery", "water_tower", "warehouse"]
 	_sel.stored_row.visible = has_stored
 	if has_stored:

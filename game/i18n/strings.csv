@@ -180,7 +180,7 @@ HINT_BATTERY,Stores 40 kWh of surplus power for when the wind drops.,Slaat 40 kW
 HINT_FIELD,3×3 plot. One worker grows food by day while there is water.,Perceel van 3×3. Eén werker verbouwt overdag voedsel zolang er water is.
 HINT_FARMHOUSE,Two workers. Fields within 8 m grow 25% more each.,Twee werkers. Akkers binnen 8 m leveren elk 25% meer op.
 HINT_HAND_PUMP,One worker pumps 2 water an hour. No power needed.,Eén werker pompt 2 water per uur. Geen stroom nodig.
-HINT_WATER_PUMP,One worker pumps 6 water an hour. Needs 3 kW.,Eén werker pompt 6 water per uur. Heeft 3 kW nodig.
+HINT_WATER_PUMP,"One worker pumps 6 water an hour. Needs 3 kW, but stops (no power) while the water store is full.","Eén werker pompt 6 water per uur. Heeft 3 kW nodig, maar staat stil (geen stroom) zolang de wateropslag vol is."
 HINT_WATER_TOWER,Stores 300 extra water.,Slaat 300 extra water op.
 HINT_TENT,Sleeps 4. People without a bed lose morale.,"Slaapplek voor 4. Wie geen bed heeft, verliest moreel."
 HINT_WAREHOUSE,"More room for materials, food, ammo and fuel. R turns it.","Meer ruimte voor materiaal, voedsel, munitie en brandstof. Met R draai je hem."
@@ -286,6 +286,7 @@ SEL_PRODUCTION,Output,Opbrengst
 SEL_STORED,Stored,Opgeslagen
 SEL_RATE_FOOD,{v} food an hour,{v} voedsel per uur
 SEL_RATE_WATER,{v} water an hour,{v} water per uur
+SEL_PUMP_IDLE,"Store full: stopped, no power used","Opslag vol: staat stil, geen stroom"
 SEL_RATE_KW,{v} kW,{v} kW
 SEL_STORED_KWH,{v} kWh,{v} kWh
 SEL_STORED_UNITS,{v},{v}

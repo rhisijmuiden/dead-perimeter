@@ -311,6 +311,7 @@ void Game::new_game(uint64_t p_seed) {
 	out_of_fuel_sent_ = false;
 	power_short_sent_ = false;
 	power_short_night_ = false;
+	water_pumps_idle_ = false;
 	power_short_hours_ = 0.0f;
 	power_unfed_ = 0;
 	wanderer_times_.clear();
@@ -1195,7 +1196,7 @@ void Game::update_power(float game_hours) {
 			case Kind::VehicleGate:
 				return GATE_MOTOR_KW;
 			case Kind::WaterPump:
-				return s.jobs_filled > 0 ? WATER_PUMP_KW : 0.0f; // only draws while staffed
+				return s.jobs_filled > 0 && !water_pumps_idle_ ? WATER_PUMP_KW : 0.0f; // only draws while staffed and the store is not full
 			case Kind::Barracks:
 				return night ? BARRACKS_KW : 0.0f; // lights
 			// Step 3e
