@@ -67,6 +67,7 @@ func _run() -> void:
 	_clearing(w)
 	_trenches(w)
 	_vehicles(w)
+	await _research_panel(w)
 	_settings_file()
 	_signals.clear()
 	_destroyed.clear()
@@ -498,7 +499,9 @@ func _hq(w: Node3D) -> void:
 		var sec: Dictionary = w.preview_upgrade_section(start, 2)
 		print("loop upgrade: %d cells, cost %d (section: %d cells)" % [loop["cells"].size(), loop["cost"], sec["cells"].size()])
 		_check(loop["valid"] and loop["cells"].size() > sec["cells"].size(), "loop goes through the gate %s" % [loop["cells"].size()])
-		_check(loop["cost"] == ceili(loop["cells"].size() * 3 * 0.9), "loop 10 %% cheaper (%d)" % loop["cost"])
+		# The two gates come along at double price: (cells - 2) x 3 + 2 x 6 = (cells + 2) x 3.
+		_check(loop["cost"] == ceili((loop["cells"].size() + 2) * 3 * 0.9), "loop 10 %% cheaper, gates included (%d)" % loop["cost"])
+		_check(w.get_cell_info(Vector2i(x0 + 6, y0)).get("tier", 0) == 1, "gate reports its tier")
 		var m0: int = w.get_state()["materials"]
 		_check(w.upgrade_loop(start, 2) == loop["cells"].size(), "upgrade_loop ordered")
 		_check(w.get_state()["materials"] == m0 - loop["cost"] and w.get_state()["upgrading"] == loop["cells"].size(), "loop paid and queued")
@@ -563,6 +566,12 @@ func _defence(w: Node3D) -> void:
 	for i in 8:
 		w.demolish(row + Vector2i(i, 0))
 	_check(w.build_wall_line(row, row + Vector2i(7, 0), 4) == 8, "tier 4 wall built")
+	pv = w.preview_squad_order(id, "man_wall", row, row + Vector2i(7, 0))
+	_check(not pv["valid"] and pv["reason"] == "ERR_NO_STAIRS", "no stairs yet %s" % pv)
+	var stairs := row + Vector2i(3, 1)
+	if not w.can_place("wall_stairs", stairs, 0)["valid"]:
+		stairs = row + Vector2i(3, -1)
+	_check(w.place("wall_stairs", stairs, 0), "wall stairs at %s %s" % [stairs, w.can_place("wall_stairs", stairs, 0)])
 	pv = w.preview_squad_order(id, "man_wall", row, row + Vector2i(7, 0))
 	_check(pv["valid"] and pv["walkway"].size() == 8, "walkway on tier 4 %s" % pv)
 	var run: Array = w.wall_run_at(row + Vector2i(3, 1), 12)
@@ -1057,6 +1066,41 @@ func _vehicles(w: Node3D) -> void:
 
 ## settings.cfg is parsed from text: constructor calls (ConfigFile would build Objects / load
 ## Resources, i.e. run a script named in the file) are refused, wrong types fall back to defaults.
+## The research panel keeps its size however long the tree is, and the wheel scrolls to its end.
+func _research_panel(w: Node3D) -> void:
+	w.new_game(778)
+	var box := Control.new()
+	box.size = Vector2(1872, 976)  # what the HUD gives the panel at 1920x1080
+	root.add_child(box)
+	var p: PanelContainer = load("res://ui/research_panel.gd").new()
+	p.world = w
+	p.set_anchors_preset(Control.PRESET_FULL_RECT)
+	box.add_child(p)
+	p.refresh(w.get_state())
+	p.show_node("phased_array")
+	for i in 4:
+		await process_frame
+	_check(p.size == box.size, "research panel fits its frame, got %s" % p.size)
+	var sc: ScrollContainer = p._scroll
+	var card: Control = p._cards["phased_array"].button
+	_check(sc.get_global_rect().encloses(card.get_global_rect()), "opening on a node scrolls to it")
+	sc.scroll_vertical = 0
+	var at := sc.get_global_rect().get_center()
+	for i in 60:
+		var e := InputEventMouseButton.new()
+		e.button_index = MOUSE_BUTTON_WHEEL_DOWN
+		e.pressed = true
+		e.position = at
+		e.global_position = at
+		root.push_input(e, true)
+	for i in 2:
+		await process_frame
+	var bar := sc.get_v_scroll_bar()
+	_check(sc.scroll_vertical > 0 and sc.scroll_vertical >= int(bar.max_value - bar.page) - 1,
+			"wheel scrolls the research tree to its end (%d)" % sc.scroll_vertical)
+	box.queue_free()
+
+
 func _settings_file() -> void:
 	var S = load("res://autoload/settings.gd").new()  # not in the tree: _ready() / user:// untouched
 	_check(not S.load_text(""), "settings: empty file ignored")

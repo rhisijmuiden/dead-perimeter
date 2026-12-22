@@ -2140,6 +2140,8 @@ func _on_preview_changed(info: Dictionary) -> void:
 		_tip_labels.tier.text = tr("TIP_TIER").format({"tier": tier, "name": tr(Catalog.tier_name_key(tier))})
 	if tool == "upgrade":
 		_tip_labels.name.text = tr("TIP_UPGRADE_TO").format({"tier": tier})
+	elif tool == "wall" and info.get("extend", false):
+		_tip_labels.name.text = tr("TIP_WALL_EXTEND").format({"tier": tier})
 	elif tool == "demolish" and str(info.get("structure", "")) == "command_post":
 		_tip_labels.name.text = tr("STRUCT_COMMAND_POST")
 	elif tool == "demolish" and str(info.get("structure", "")) != "":
@@ -2148,6 +2150,9 @@ func _on_preview_changed(info: Dictionary) -> void:
 		_tip_labels.name.text = tr(name_key)
 	var count: int = info.get("count", 1)
 	_tip_labels.count.text = tr("TIP_CELLS").format({"n": count}) if tool in Catalog.LINE_TOOLS and count > 1 else ""
+	if tool == "wall" and info.get("chain", false):
+		# Polyline: the next line starts where the last one ended.
+		_tip_labels.count.text = (_tip_labels.count.text + "  ·  " if _tip_labels.count.text != "" else "") + tr("TIP_WALL_CHAIN")
 	if info.has("size"):
 		var sz: Vector2i = info.size
 		_tip_labels.count.text = tr("TIP_SIZE").format({"w": sz.x, "h": sz.y})
@@ -2370,7 +2375,9 @@ func _refresh_selection() -> void:
 		var open: bool = build.is_gate_open(cell, info)
 		_sel.gate.text = tr("SEL_CLOSE_GATE" if open else "SEL_OPEN_GATE") + "   G"
 	_sel.rotate.visible = kind in ["mg_nest", "searchlight"] and world.has_method("rotate_structure")
-	_sel.rotate.text = tr("SEL_ROTATE") + "   R"
+	# A wall MG sits on a sponson outside the wall; R moves it to the other face.
+	var flip := kind == "mg_nest" and bool(info.get("on_wall", false))
+	_sel.rotate.text = tr("SEL_FLIP_SIDE" if flip else "SEL_ROTATE") + "   R"
 	_sel.demolish.visible = kind != "command_post"
 	_sel.demolish.text = tr("SEL_DEMOLISH")
 
@@ -2609,16 +2616,20 @@ func _refresh_jobs(kind: String, info: Dictionary) -> bool:
 
 ## Wall tier line, upgrade progress and the "Upgrade section to Tn" button (step 3b).
 func _refresh_wall_selection(kind: String, info: Dictionary) -> void:
-	var is_wall := kind == "wall" and info.has("tier")
+	# Gates carry a wall tier too and upgrade in place (one gate = its own section, double cost).
+	var gate := Catalog.is_gate(kind)
+	var is_wall := (kind == "wall" or gate) and info.has("tier")
 	_sel.wall.visible = is_wall
 	if not is_wall:
 		_highlight_section(false)
 		return
 	var tier := clampi(int(info.get("tier", 1)), 1, Catalog.MAX_TIER)
-	_sel.name.text = tr(Catalog.tier_name_key(tier))
-	_sel.note.text = tr("SEL_NOTE_WALL_T%d" % tier)
+	var full_hp := roundi(float(info.get("max_hp", 0.0))) if gate else Catalog.tier_hp(tier)
+	if not gate:
+		_sel.name.text = tr(Catalog.tier_name_key(tier))
+		_sel.note.text = tr("SEL_NOTE_WALL_T%d" % tier)
 	_sel.tier_sw.color = Catalog.tier_color(tier)
-	_sel.tier_val.text = tr("SEL_TIER_VALUE").format({"tier": tier, "hp": Settings.fmt_int(Catalog.tier_hp(tier))})
+	_sel.tier_val.text = tr("SEL_TIER_VALUE").format({"tier": tier, "hp": Settings.fmt_int(full_hp)})
 	var upgrading := bool(info.get("upgrading", false))
 	_sel.up_box.visible = upgrading
 	if upgrading:
@@ -2629,7 +2640,7 @@ func _refresh_wall_selection(kind: String, info: Dictionary) -> void:
 	# The best researched tier, unless the player picked a lower one on the tier chips.
 	var target: int = build.effective_tier()
 	var btn: Button = _sel.up_btn
-	var sec := _section_cells(_sel.cell, tier, best)
+	var sec: Array = [[_sel.cell, upgrading]] if gate else _section_cells(_sel.cell, tier, best)
 	var n := 0
 	for c in sec:
 		if not bool(c[1]):
@@ -2651,16 +2662,18 @@ func _refresh_wall_selection(kind: String, info: Dictionary) -> void:
 	elif target <= tier:
 		btn.visible = true
 		btn.disabled = true
-		btn.text = tr("SEL_UPGRADE_SECTION").format({"tier": tier + 1})
-		_sel.up_note.text = tr("SEL_UPGRADE_NEEDS").format({"name": tr(Catalog.research_name_key("wall_t%d" % (tier + 1)))})
+		btn.text = tr("SEL_UPGRADE_GATE" if gate else "SEL_UPGRADE_SECTION").format({"tier": tier + 1})
+		_sel.up_note.text = tr("SEL_UPGRADE_GATE_NEEDS" if gate else "SEL_UPGRADE_NEEDS").format({"name": tr(Catalog.research_name_key("wall_t%d" % (tier + 1)))})
 	else:
 		btn.visible = true
 		btn.disabled = n == 0 or cost > mats
-		btn.text = tr("SEL_UPGRADE_SECTION").format({"tier": target})
+		btn.text = tr("SEL_UPGRADE_GATE" if gate else "SEL_UPGRADE_SECTION").format({"tier": target})
 		if n == 0:
 			_sel.up_note.text = tr("SEL_UPGRADE_ALL_QUEUED")
 		else:
-			_sel.up_note.text = tr("SEL_UPGRADE_COST" if cost <= mats else "SEL_UPGRADE_COST_SHORT").format(
+			var key := "SEL_UPGRADE_GATE_COST" if gate else "SEL_UPGRADE_COST"
+			var short_key := "SEL_UPGRADE_GATE_COST_SHORT" if gate else "SEL_UPGRADE_COST_SHORT"
+			_sel.up_note.text = tr(key if cost <= mats else short_key).format(
 					{"n": n, "cost": Settings.fmt_int(cost), "short": Settings.fmt_int(cost - mats)})
 	var short: bool = btn.visible and target > tier and n > 0 and cost > mats
 	_sel.up_note.add_theme_color_override(&"font_color", T.DANGER if short else T.TEXT_MUTED)
@@ -2714,8 +2727,10 @@ func _loop_preview(cell: Vector2i, target: int) -> Dictionary:
 	for v in pv.get("cells", PackedVector2Array()):
 		var c := Vector2i(v)
 		cells.append(c)
-		var t := int(world.call("get_cell_info", c).get("tier", 1))
-		full += maxi(0, Catalog.tier_cost(target) - Catalog.tier_cost(t))
+		var ci: Dictionary = world.call("get_cell_info", c)
+		var t := int(ci.get("tier", 1))
+		var mult := Catalog.GATE_UPGRADE_MULT if Catalog.is_gate(str(ci.get("structure", ""))) else 1
+		full += maxi(0, Catalog.tier_cost(target) - Catalog.tier_cost(t)) * mult
 	_loop = {"cells": cells, "n": cells.size(), "cost": int(pv.get("cost", 0)), "full": full}
 	_loop_sig = sig
 	return _loop

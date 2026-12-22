@@ -69,6 +69,9 @@ var _patrol_a := Vector3.ZERO
 var gate_open := {}
 var _hover := Vector2i(-1, -1)
 var _drag_from := Vector2i(-1, -1)
+## Wall tool, after a line is built: the next line starts at its end (a polyline), so a wall is
+## drawn click by click. Right-click or Esc stops the chain; the tool stays.
+var _chain_from := Vector2i(-1, -1)
 ## Forest clearing: right-drag start with a clearing tool (cancels marked cells), -1 = none.
 var _cancel_from := Vector2i(-1, -1)
 var _mesh := ImmediateMesh.new()
@@ -100,6 +103,7 @@ func set_tool(t: String) -> void:
 		t = ""
 	tool = t
 	_drag_from = Vector2i(-1, -1)
+	_chain_from = Vector2i(-1, -1)
 	_cancel_from = Vector2i(-1, -1)
 	_patrol_set = false
 	if tool != "" and not (tool in Catalog.SQUAD_TOOLS):
@@ -262,6 +266,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			order_vehicle_to("move", _hover_point(), _hover_point())
 			get_viewport().set_input_as_handled()
 			return
+		if tool == "wall" and _chain_from.x >= 0:
+			_chain_from = Vector2i(-1, -1) # stop the chain, keep the wall tool
+			get_viewport().set_input_as_handled()
+			return
 		if tool != "":
 			set_tool("")
 		elif selected_squad >= 0:
@@ -308,6 +316,26 @@ func best_tier() -> int:
 
 
 ## The tier the wall / upgrade tool uses right now.
+## Tier of the wall (or gate) on a cell, 0 if there is none.
+func _wall_tier_at(c: Vector2i) -> int:
+	if c.x < 0:
+		return 0
+	var info: Dictionary = world.call("get_cell_info", c)
+	var what := str(info.get("structure", ""))
+	if what == "wall" or Catalog.is_gate(what):
+		return int(info.get("tier", 1))
+	return 0
+
+
+## Tier for a new wall line from `start`: a line drawn out of an existing wall continues that
+## wall's tier, unless a tier chip was picked by hand (then the chip wins).
+func line_tier(start: Vector2i) -> int:
+	var t := _wall_tier_at(start)
+	if wall_tier >= 1 or t <= 0:
+		return effective_tier()
+	return mini(t, best_tier())
+
+
 func effective_tier() -> int:
 	var best := best_tier()
 	return best if wall_tier < 1 else mini(wall_tier, best)
@@ -350,6 +378,9 @@ func is_gate_open(cell: Vector2i, info: Dictionary) -> bool:
 
 ## Returns true when Esc was consumed (a tool or selection was cancelled).
 func cancel() -> bool:
+	if _chain_from.x >= 0:
+		_chain_from = Vector2i(-1, -1) # first Esc only stops the wall chain
+		return true
 	if tool != "":
 		set_tool("")
 		return true
@@ -380,7 +411,9 @@ func _on_primary_pressed() -> void:
 	match tool:
 		"":
 			select(_hover)
-		"wall", "upgrade", "man_wall", "mines", "mines_rearm", "mines_clear", "path", "road", "road_remove", \
+		"wall":
+			_drag_from = _chain_from if _chain_from.x >= 0 else _hover
+		"upgrade", "man_wall", "mines", "mines_rearm", "mines_clear", "path", "road", "road_remove", \
 				"clear_forest", "clear_forest_cancel", "trench", "trench_cancel":
 			_drag_from = _hover
 		"veh_move", "veh_patrol", "veh_sortie", "veh_guard":
@@ -442,7 +475,7 @@ func _on_primary_released() -> void:
 	if not (tool in Catalog.LINE_TOOLS) or _drag_from.x < 0:
 		return
 	var to := _hover if _hover.x >= 0 else _drag_from
-	var tier := effective_tier()
+	var tier := effective_tier() if tool == "upgrade" else line_tier(_drag_from)
 	if tool == "upgrade":
 		var up: Dictionary = world.call("preview_upgrade", _drag_from, to, tier)
 		var n: int = world.call("upgrade_walls", _drag_from, to, tier)
@@ -458,6 +491,10 @@ func _on_primary_released() -> void:
 	var built: int = world.call("build_wall_line", _drag_from, to, tier)
 	if built > 0:
 		action_result.emit({"ok": true, "key": "TOAST_BUILT", "cost": int(p.get("cost", 0))})
+		var line := _snap_line(_drag_from, to)
+		_chain_from = line.back() if not line.is_empty() else to # keep drawing from the end
+	elif _drag_from == to and _chain_from.x >= 0:
+		_chain_from = Vector2i(-1, -1) # clicking the chain end again finishes the wall
 	else:
 		action_result.emit({"ok": false, "key": _wall_reason(p), "requires": "wall_t%d" % tier})
 	_drag_from = Vector2i(-1, -1)
@@ -817,9 +854,10 @@ func _draw_preview() -> void:
 			info.merge({"valid": valid, "cost": 0, "count": 1, "reason": why,
 					"squad": squad(selected_squad)})
 		"wall":
-			var from := _drag_from if _drag_from.x >= 0 else _hover
+			var start := _drag_from if _drag_from.x >= 0 else _chain_from
+			var from := start if start.x >= 0 else _hover
 			var to := _hover if _hover.x >= 0 else from
-			var tier := effective_tier()
+			var tier := line_tier(from)
 			var p: Dictionary = world.call("preview_wall_line", from, to, tier)
 			var cells: Array = []
 			for v in p.get("cells", PackedVector2Array()):
@@ -829,7 +867,9 @@ func _draw_preview() -> void:
 			_cells_fill(cells, Color(Catalog.tier_color(tier), 0.6) if valid else _tint(false))
 			info.merge({"valid": valid, "cost": int(p.get("cost", 0)), "count": cells.size(),
 					"reason": "" if valid else _wall_reason(p), "tier": int(p.get("tier", tier)),
-					"requires": "wall_t%d" % tier})
+					"requires": "wall_t%d" % tier, "extend": _wall_tier_at(from) > 0, "chain": _chain_from.x >= 0})
+			if _chain_from.x >= 0:
+				_cells_outline([_chain_from], Color(T.ACCENT, 0.95)) # where the next line starts
 		"upgrade":
 			var from := _drag_from if _drag_from.x >= 0 else _hover
 			var to := _hover if _hover.x >= 0 else from
@@ -1195,7 +1235,7 @@ static func _snap_line(a: Vector2i, b: Vector2i) -> Array:
 	elif absi(d.y) > 2 * absi(d.x):
 		d.x = 0
 	else:
-		var n := maxi(absi(d.x), absi(d.y))
+		var n := (absi(d.x) + absi(d.y)) / 2 # same 45° snap as the core's line_cells
 		d = Vector2i(signi(d.x) * n, signi(d.y) * n)
 	var steps := maxi(absi(d.x), absi(d.y))
 	var step := Vector2i(signi(d.x), signi(d.y))

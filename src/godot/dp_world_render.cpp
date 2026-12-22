@@ -1608,7 +1608,8 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 	Node3D *root = memnew(Node3D);
 	v.root = root;
 	const dp::Vec2 c = s.center(); // footprint centre (multi-cell structures)
-	root->set_position(world_pos(c.x, c.y));
+	// Wall guns stand on a sponson just outside the wall face (core mount offset).
+	root->set_position(world_pos(c.x + s.mount_ox, c.y + s.mount_oy));
 	content_->add_child(root);
 	if (is_vehicle_gate(&s)) { // step 3f (end of file); not a switch case: the kind may not exist
 		make_vehicle_gate_visual(v, root, index);
@@ -1623,12 +1624,16 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 			// Static parts are one merged model (dp_buildings.cpp); turret, gun and lamp stay nodes.
 			const bool ow = s.on_wall;
 			const float deck = mg_deck_height(ow, s.tier);
-			const float leg = mg_leg_offset(ow, s.tier); // leg offset from the cell centre
-			const float base = mg_leg_base(ow, s.tier); // tier 7: the stand sits on the wall top
+			const bool sp = ow && (s.mount_ox != 0.0f || s.mount_oy != 0.0f); // on a sponson: legs to the ground
+			const float leg = sp ? 0.55f : mg_leg_offset(ow, s.tier); // leg offset from the pivot
+			const float base = sp ? 0.0f : mg_leg_base(ow, s.tier); // tier 7: the stand sits on the wall top
 			const uint32_t seed = static_cast<uint32_t>(s.x) * 73856093u ^ static_cast<uint32_t>(s.y) * 19349663u;
 			{
 				MeshBuilder mb;
 				bld::mg_tower(mb, ow, deck, leg, base, MG_PIVOT_ABOVE_DECK, seed);
+				if (sp) {
+					bld::sponson(mb, Vector3(-s.mount_ox, 0, -s.mount_oy), deck - 0.1f);
+				}
 				if (!ow) {
 					bld::ground_ao(mb, 0.0f, 0.8f, 0.62f);
 				}
@@ -1795,10 +1800,11 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 			root->add_child(hinge);
 			{
 				MeshBuilder mb;
-				bld::gate_leaf(mb);
+				bld::gate_leaf(mb, s.tier);
 				add_built(hinge, mb, m_model_);
 			}
 			v.gate_hinge = hinge;
+			v.tier = s.tier;
 			break;
 		}
 		// ------------------------------------------------ step 3a economy buildings
@@ -1856,6 +1862,44 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 				MeshBuilder mb;
 				bld::warehouse(mb, W, H, s.w >= s.h);
 				add_built(root, mb, m_model_);
+			}
+			break;
+		}
+		case dp::Kind::Stairs: { // Reinder 2026-12-20: timber steps up to the walkway beside it
+			static const int N4[4][2] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
+			int dx = 0, dy = -1;
+			float top = 2.3f;
+			for (const auto &d : N4) {
+				const dp::Structure *n = game_.structure_at({ s.x + d[0], s.y + d[1] });
+				if (n && n->kind == dp::Kind::MgNest && n->on_wall) {
+					dx = d[0];
+					dy = d[1];
+					top = mg_deck_height(true, n->tier);
+					break;
+				}
+				if (n && n->kind == dp::Kind::Wall && walkway_height(n->tier) > 0.0f) {
+					dx = d[0];
+					dy = d[1];
+					top = walkway_height(n->tier);
+					break;
+				}
+			}
+			const int steps = std::max(4, static_cast<int>(std::ceil(top / 0.38f)));
+			const float run = dp::CELL / static_cast<float>(steps), width = 1.3f;
+			for (int i = 0; i < steps; ++i) {
+				const float h = top * static_cast<float>(i + 1) / static_cast<float>(steps);
+				const float along = -dp::CELL * 0.5f + (static_cast<float>(i) + 0.5f) * run;
+				const Vector3 size = dx != 0 ? Vector3(run, h, width) : Vector3(width, h, run);
+				add_mesh(root, box(size, m_wood_), Vector3(static_cast<float>(dx) * along, h * 0.5f, static_cast<float>(dy) * along));
+			}
+			// Hand rails on both sides, from the foot to the walkway.
+			const Vector3 side = dx != 0 ? Vector3(0, 0, width * 0.5f) : Vector3(width * 0.5f, 0, 0);
+			const float len = std::sqrt(dp::CELL * dp::CELL + top * top);
+			const float pitch = std::atan2(top, dp::CELL);
+			for (int k = -1; k <= 1; k += 2) {
+				Vector3 rot = dx != 0 ? Vector3(0, 0, static_cast<float>(dx) * pitch) : Vector3(-static_cast<float>(dy) * pitch, 0, 0);
+				const Vector3 size = dx != 0 ? Vector3(len, 0.08f, 0.08f) : Vector3(0.08f, 0.08f, len);
+				add_mesh(root, box(size, m_wood_), side * static_cast<float>(k) + Vector3(0, top * 0.5f + 0.9f, 0), rot);
 			}
 			break;
 		}
@@ -2171,7 +2215,10 @@ void DPWorld::sync_visuals(float real_dt) {
 		// Vehicle gate posts follow the tier of the walls beside them.
 		for (size_t i = 0; i < visuals_.size() && i < game_.structures.size(); ++i) {
 			StructVisual &gv = visuals_[i];
-			if (gv.root && is_vehicle_gate(&game_.structures[i]) && gv.vg_tier != vehicle_gate_wall_tier(static_cast<int>(i))) {
+			const dp::Structure &gs = game_.structures[i];
+			const bool stale = (is_vehicle_gate(&gs) && gv.vg_tier != vehicle_gate_wall_tier(static_cast<int>(i)))
+					|| (gs.kind == dp::Kind::Gate && gv.kind == dp::Kind::Gate && gv.tier != gs.tier); // upgraded gate
+			if (gv.root && stale) {
 				gv.root->queue_free();
 				gv = make_visual(static_cast<int>(i));
 			}
@@ -2568,7 +2615,7 @@ void DPWorld::update_survivors(float real_dt) {
 			const bool ow = job->on_wall;
 			const float behind = mg_gunner_behind(ow);
 			const dp::Vec2 d = dp::yaw_dir(job->mg.yaw);
-			const dp::Vec2 c = job->center();
+			const dp::Vec2 c{ job->mg.x, job->mg.y }; // the pivot (on a wall: out on the sponson)
 			x = c.x - d.x * behind;
 			y = c.y - d.y * behind;
 			lift = ground(c.x, c.y) - ground(x, y) + mg_deck_height(ow, job->tier);
@@ -3951,8 +3998,9 @@ void DPWorld::update_soldiers(float real_dt) {
 			// Walkway cell under the soldier, or the one it is climbing onto (lifted with progress).
 			int cell = so.on_cell;
 			float up = 1.0f;
-			if (cell < 0 && so.climbing && !q.walk_cells.empty()) {
-				cell = q.walk_cells[static_cast<size_t>(std::clamp(so.pi, 0, static_cast<int>(q.walk_cells.size()) - 1))];
+			if (cell < 0 && so.climbing && (so.climb_cell >= 0 || !q.walk_cells.empty())) {
+				// Up or down the stairs: lifted by the distance to the walkway cell they lead onto.
+				cell = so.climb_cell >= 0 ? so.climb_cell : q.walk_cells[static_cast<size_t>(std::clamp(so.pi, 0, static_cast<int>(q.walk_cells.size()) - 1))];
 				const dp::Vec2 p = dp::cell_center(cell % mw, cell / mw);
 				const float d = std::sqrt((p.x - so.x) * (p.x - so.x) + (p.y - so.y) * (p.y - so.y));
 				up = std::clamp(1.0f - d / (dp::CELL * 1.05f), 0.0f, 1.0f);
@@ -4204,7 +4252,7 @@ void DPWorld::make_ciws_visual(StructVisual &v, Node3D *root, const dp::Structur
 			add_mesh(root, box(Vector3(0.4f, 0.04f, 0.04f), m_steel_), Vector3(0, 0.45f + r * 0.32f, 0.73f));
 		}
 		drum_lo = ped;
-	} else if (s.tier >= 7) {
+	} else if (s.tier >= 7 && s.mount_ox == 0.0f && s.mount_oy == 0.0f) {
 		const float top = wall_top_height(s.tier);
 		add_mesh(root, box(Vector3(1.15f, 0.1f, 1.15f), m_steel_), Vector3(0, top + 0.05f, 0));
 		drum_lo = top + 0.1f;
@@ -4221,6 +4269,11 @@ void DPWorld::make_ciws_visual(StructVisual &v, Node3D *root, const dp::Structur
 		}
 		add_mesh(root, box(Vector3(1.4f, 0.12f, 1.4f), m_steel_), Vector3(0, deck - 0.06f, 0));
 		drum_lo = deck;
+		if (s.mount_ox != 0.0f || s.mount_oy != 0.0f) { // sponson out from the wall face
+			MeshBuilder mb;
+			bld::sponson(mb, Vector3(-s.mount_ox, 0, -s.mount_oy), deck - 0.06f);
+			add_built(root, mb, m_model_);
+		}
 	}
 	add_mesh(root, cylinder(0.48f, 0.55f, yaw_y - drum_lo, white, 14), Vector3(0, (yaw_y + drum_lo) * 0.5f, 0)); // base drum
 	Node3D *turret = memnew(Node3D);
@@ -4296,7 +4349,7 @@ void DPWorld::update_ciws_visual(StructVisual &v, const dp::Structure &s, float 
 	float want = v.ciws_pitch * 0.98f;
 	if (c.target >= 0 && static_cast<size_t>(c.target) < game_.horde.capacity() && game_.horde.alive[static_cast<size_t>(c.target)]) {
 		const size_t t = static_cast<size_t>(c.target);
-		const dp::Vec2 cc = dp::cell_center(s.x, s.y);
+		const dp::Vec2 cc{ c.x, c.y }; // the pivot (out on the sponson on a wall)
 		const float dx = game_.horde.x[t] - cc.x, dy = game_.horde.y[t] - cc.y;
 		const float dh = ground(game_.horde.x[t], game_.horde.y[t]) + 1.1f - (ground(cc.x, cc.y) + ciws_barrel_height(s.on_wall, s.tier));
 		want = std::clamp(std::atan2(dh, std::max(std::sqrt(dx * dx + dy * dy), 1.0f)), -0.6f, 0.3f);
@@ -7102,6 +7155,9 @@ const Color K_VG_TIMBER = hex(0x5A4630);
 int DPWorld::vehicle_gate_wall_tier(int index) const {
 	if (index < 0 || index >= static_cast<int>(game_.structures.size())) {
 		return 1;
+	}
+	if (game_.structures[static_cast<size_t>(index)].tier > 0) {
+		return std::clamp(static_cast<int>(game_.structures[static_cast<size_t>(index)].tier), 1, 7); // own tier (upgrades in place)
 	}
 	dp::CellPos lo, hi;
 	vgate_cells(game_, index, lo, hi);

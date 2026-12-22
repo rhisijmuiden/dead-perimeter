@@ -6,8 +6,7 @@ class_name BuildCatalog
 
 const CATEGORIES := [
 	# [id, name key, icon, tools in slot order]
-	# Artillery: mortar pit (slot 7) and howitzer (slot 8), locked behind their research.
-	["defence", "CAT_DEFENCE", "shield", ["wall", "gate", "mg_nest", "upgrade", "ciws", "searchlight", "mortar_pit", "howitzer"]],
+	["defence", "CAT_DEFENCE", "shield", ["wall", "gate", "mg_nest", "upgrade", "ciws", "searchlight", "wall_stairs"]],
 	["power", "CAT_POWER", "power", ["generator", "pole", "windmill", "battery"]],
 	["food", "CAT_FOOD_WATER", "food", ["field", "farmhouse", "hand_pump", "water_pump", "water_tower"]],
 	# Forest clearing: the seventh Base slot opens the clearing tools (mark / cancel), like the minefield tile.
@@ -21,6 +20,9 @@ const CATEGORIES := [
 	# sit next to the roads they need (ERR_NO_ROAD_ACCESS). The wide vehicle gate (playtest 3f)
 	# is the sixth slot: it belongs with the roads and garages, and tanks / APCs need it.
 	["roads", "CAT_ROADS", "road", ["path", "road", "road_remove", "garage", "heavy_hangar", "vehicle_gate"]],
+	# Artillery: Defence is full since wall stairs, so the guns get their own Fire support tab
+	# (mortar pit slot 1, howitzer slot 2), locked behind their research.
+	["fire_support", "CAT_FIRE_SUPPORT", "howitzer", ["mortar_pit", "howitzer"]],
 ]
 
 ## kind -> [name key, icon, fallback cost]
@@ -46,8 +48,12 @@ const KINDS := {
 	# Balance pass 2: radio mast (+2 survivors a day while powered, noise 6, max 2).
 	"radio_mast": ["STRUCT_RADIO_MAST", "radio_mast", 80],
 	"ciws": ["STRUCT_CIWS", "ciws", 250],
-	# Artillery: mortar pit (slot 7) and howitzer (slot 8), locked behind their research.
-	["defence", "CAT_DEFENCE", "shield", ["wall", "gate", "mg_nest", "upgrade", "ciws", "searchlight", "mortar_pit", "howitzer"]],
+	"searchlight": ["STRUCT_SEARCHLIGHT", "searchlight", 30],
+	# Reinder 2026-12-20: stairs against the inside of a walkway wall, the only way up for soldiers.
+	"wall_stairs": ["STRUCT_WALL_STAIRS", "stairs", 15],
+	# Artillery (fire missions from the command panel or the gun's selection).
+	"mortar_pit": ["STRUCT_MORTAR_PIT", "mortar", 120],
+	"howitzer": ["STRUCT_HOWITZER", "howitzer", 350],
 	# Not a structure: the wall upgrade tool (drag along a wall, step 3b).
 	"upgrade": ["TOOL_UPGRADE", "upgrade", 0],
 	"command_post": ["STRUCT_COMMAND_POST", "flag", 0],
@@ -140,6 +146,8 @@ const LINE_TOOLS := ["wall", "upgrade"]
 const SQUAD_TOOLS := ["man_wall", "guard"]
 ## Right-click quick order: the longest wall stretch (cells) a squad mans around the click.
 const QUICK_WALL_RUN := 12
+## Gate upgrades cost this many times a wall cell's tier step (core GATE_UPGRADE_MULT).
+const GATE_UPGRADE_MULT := 2
 ## Step 3e minefield tools: drag a rectangle (max MINE_MAX × MINE_MAX cells), in sub-tool order.
 const MINE_TOOLS := ["mines", "mines_rearm", "mines_clear"]
 ## Forest clearing tools: drag a rectangle (max CLEAR_MAX × CLEAR_MAX cells), in sub-tool order.

@@ -117,6 +117,8 @@ int research_for_kind(Kind k) {
 			return static_cast<int>(Research::SelfSufficiency);
 		case Kind::Barracks:
 			return static_cast<int>(Research::Barracks);
+		case Kind::Stairs: // the first walkway wall comes with tier 4
+			return static_cast<int>(Research::WallT4);
 		case Kind::Ciws:
 			return static_cast<int>(Research::Ciws);
 		case Kind::MotionSensor:
@@ -478,22 +480,48 @@ namespace {
 int loop_price(int sum) { return (sum * (100 - UPGRADE_LOOP_DISCOUNT_PCT) + 99) / 100; }
 } // namespace
 
+float Game::gate_max_hp(Kind k, int tier) const {
+	const int t = std::max(1, std::min(WALL_TIERS, tier));
+	float hp = kind_info(k).hp * (WALL_TIER_HP[t] / WALL_TIER_HP[1]);
+	if (research_done(Research::ReinforcedGates)) {
+		hp *= REINFORCED_GATE_MULT;
+	}
+	return hp;
+}
+
+int Game::upgrade_diff(const Structure &s, int tier) const {
+	const int d = WALL_TIER_COST[tier] - WALL_TIER_COST[std::max(1, s.tier)];
+	return is_gate(s.kind) ? d * GATE_UPGRADE_MULT * s.w * s.h : d;
+}
+
 WallPreview Game::upgrade_preview(const std::vector<CellPos> &cand, int tier, bool loop_discount) const {
 	WallPreview p;
 	p.tier = resolve_tier(tier);
 	p.valid = !game_over;
 	p.cells.reserve(cand.size());
+	int last_gate = -1; // a vehicle gate covers 3 cells: count it once
 	for (const CellPos &c : cand) {
 		if (!in_bounds(c)) {
 			break;
 		}
 		const Structure *s = structure_at(c);
-		// Wall cells of a lower tier that are not already ordered; gates, MG towers and others skipped.
-		if (!s || s->kind != Kind::Wall || s->tier >= p.tier || s->upgrade_to > 0) {
+		// Wall and gate cells of a lower tier that are not already ordered; MG towers and others skipped.
+		if (!s || !(s->kind == Kind::Wall || is_gate(s->kind)) || s->tier >= p.tier || s->upgrade_to > 0) {
 			continue;
 		}
+		if (is_gate(s->kind)) {
+			const int gi = struct_at[static_cast<size_t>(cell_index(c))];
+			bool dup = gi == last_gate;
+			for (const CellPos &o : p.cells) {
+				dup = dup || struct_at[static_cast<size_t>(cell_index(o))] == gi;
+			}
+			if (dup) {
+				continue;
+			}
+			last_gate = gi;
+		}
 		p.cells.push_back(c);
-		p.cost += WALL_TIER_COST[p.tier] - WALL_TIER_COST[std::max(1, s->tier)];
+		p.cost += upgrade_diff(*s, p.tier);
 	}
 	if (loop_discount) {
 		p.cost = loop_price(p.cost);
@@ -524,7 +552,9 @@ WallPreview Game::preview_upgrade(CellPos from, CellPos to, int tier) const {
 WallPreview Game::preview_upgrade_section(CellPos cell, int tier) const {
 	std::vector<CellPos> run;
 	const Structure *s0 = structure_at(cell);
-	if (s0 && s0->kind == Kind::Wall) {
+	if (s0 && is_gate(s0->kind)) {
+		run.push_back(cell); // a gate is its own section
+	} else if (s0 && s0->kind == Kind::Wall) {
 		// Connected same-tier wall cells through `cell` (8-neighbour), breadth first, capped. Visited
 		// cells are marked in a map-sized scratch buffer (cleared again below), not searched in `run`.
 		const size_t cap = static_cast<size_t>(UPGRADE_SECTION_MAX);
@@ -571,13 +601,13 @@ int Game::order_upgrades(const WallPreview &p, bool loop_discount) {
 	if (loop_discount) {
 		for (const CellPos &c : p.cells) {
 			const Structure &s = structures[static_cast<size_t>(struct_at[static_cast<size_t>(cell_index(c))])];
-			rest -= (WALL_TIER_COST[p.tier] - WALL_TIER_COST[std::max(1, s.tier)]) * (100 - UPGRADE_LOOP_DISCOUNT_PCT) / 100;
+			rest -= upgrade_diff(s, p.tier) * (100 - UPGRADE_LOOP_DISCOUNT_PCT) / 100;
 		}
 	}
 	for (const CellPos &c : p.cells) {
 		const int32_t idx = struct_at[static_cast<size_t>(cell_index(c))];
 		Structure &s = structures[static_cast<size_t>(idx)];
-		const int diff = WALL_TIER_COST[p.tier] - WALL_TIER_COST[std::max(1, s.tier)];
+		const int diff = upgrade_diff(s, p.tier);
 		s.upgrade_to = p.tier;
 		s.upgrade_min = 0.0f;
 		s.upgrade_paid = diff;
@@ -630,8 +660,8 @@ WallPreview Game::preview_upgrade_loop(CellPos cell, int tier) const {
 			seen = 1;
 			visited.push_back(c);
 			const Structure *s = structure_at(c);
-			if (s->kind == Kind::Wall && s->tier < rt && s->upgrade_to == 0) {
-				run.push_back(c);
+			if ((s->kind == Kind::Wall || is_gate(s->kind)) && s->tier < rt && s->upgrade_to == 0) {
+				run.push_back(c); // gates in the ring come along (upgrade_preview counts a wide gate once)
 			}
 			// Pushed last = popped first: orthogonal neighbours (east, south, west, north order).
 			for (const auto &d : NB) {

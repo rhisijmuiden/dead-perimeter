@@ -97,9 +97,9 @@ STRUCT_GENERATOR,Generator,Generator
 STRUCT_POLE,Power pole,Stroompaal
 STRUCT_COMMAND_POST,Command post,Commandopost
 TOOL_DEMOLISH,Demolish,Slopen
-HINT_WALL,Click and drag to draw a wall. Lines snap straight or to 45°. R picks the tier.,Klik en sleep om een muur te trekken. Lijnen lopen recht of onder 45°. Met R kies je de tier.
+HINT_WALL,"Drag to draw a wall, then click on to keep building (right-click stops). Start on a wall to extend it at its tier. R picks the tier.","Sleep om een muur te trekken, klik daarna verder om door te bouwen (rechtsklik stopt). Begin op een muur om hem in zijn tier te verlengen. Met R kies je de tier."
 HINT_GATE,Click a wall section to turn it into a gate.,Klik op een stuk muur om er een poort van te maken.
-HINT_MG_NEST,Click open ground or a wall. R turns the 120° field of fire.,Klik op open grond of een muur. Met R draai je het vuurveld van 120°.
+HINT_MG_NEST,"Click open ground or a wall. R turns the 120° field of fire. On a wall it hangs just outside and sweeps 200° along the wall.","Klik op open grond of een muur. Met R draai je het vuurveld van 120°. Op een muur hangt hij er net buiten en bestrijkt hij 200° langs de muur."
 HINT_GENERATOR,Powers everything its poles reach. Loud while it runs.,Levert stroom aan alles wat de palen bereiken. Luid zolang hij draait.
 HINT_POLE,Carries power 12 m. Place it within reach of a generator or pole.,Draagt stroom 12 m ver. Zet hem binnen bereik van een generator of paal.
 HINT_DEMOLISH,Click a structure to remove it. Half the materials come back.,Klik op een bouwwerk om het te slopen. De helft van het materiaal krijg je terug.
@@ -332,7 +332,7 @@ RESEARCH_WALL_T5_DESC,"Tier 5 walls: welded steel panels between I-beam posts. 6
 RESEARCH_WALL_T6,Concrete T-walls,Betonnen T-muren
 RESEARCH_WALL_T6_DESC,"Tier 6 walls: concrete T-wall blocks with a scaffold walkway. 900 HP, 40 materials a cell.","Muren van tier 6: betonnen T-muurblokken met een steigerpad. 900 HP, 40 materiaal per vak."
 RESEARCH_WALL_T7,Reinforced concrete,Gewapend beton
-RESEARCH_WALL_T7_DESC,"Tier 7 walls: a tall poured wall with a parapet and a wide walkway. 1,400 HP, 60 materials a cell.","Muren van tier 7: een hoge gestorte muur met borstwering en een breed looppad. 1.400 HP, 60 materiaal per vak."
+RESEARCH_WALL_T7_DESC,"Tier 7 walls: a tall poured wall with a parapet and a wide walkway. 1,400 HP, 60 materials a cell. The dead do a tenth of their damage to it and go looking for gates and weaker walls instead.","Muren van tier 7: een hoge gestorte muur met borstwering en een breed looppad. 1.400 HP, 60 materiaal per vak. De doden doen er een tiende van hun schade op en gaan op zoek naar poorten en zwakkere muren."
 RESEARCH_REINFORCED_GATES,Reinforced gates,Versterkte poorten
 RESEARCH_REINFORCED_GATES_DESC,"Gates get twice the HP, including the gates you already have.","Poorten krijgen dubbel zoveel HP, ook de poorten die er al staan."
 RESEARCH_MG_DRILL,MG drill,MG-training
@@ -363,7 +363,7 @@ SEL_NOTE_WALL_T3,"Chain-link with razor wire. You can see through it, and so can
 SEL_NOTE_WALL_T4,A solid log palisade with a walkway behind it.,Een dichte palissade van boomstammen met een looppad erachter.
 SEL_NOTE_WALL_T5,"Welded steel panels. Strong, with gaps you can see through.","Gelaste stalen panelen. Sterk, met kieren waar je doorheen kijkt."
 SEL_NOTE_WALL_T6,Concrete T-wall blocks with a scaffold walkway.,Betonnen T-muurblokken met een steigerpad.
-SEL_NOTE_WALL_T7,Poured reinforced concrete with a parapet. The strongest wall you can build.,Gestort gewapend beton met borstwering. De sterkste muur die je kunt bouwen.
+SEL_NOTE_WALL_T7,"Poured reinforced concrete with a parapet. The dead barely scratch it, so they walk round to the gates and weaker walls.","Gestort gewapend beton met borstwering. De doden krijgen er nauwelijks vat op, dus lopen ze om naar de poorten en zwakkere muren."
 BRANCH_CONSTRUCTION,Construction,Bouw
 BRANCH_DEFENCE,Defence,Verdediging
 BRANCH_ECONOMY,Economy,Economie
@@ -444,6 +444,13 @@ SEL_TIER_VALUE,T{tier} · {hp} HP max,T{tier} · max. {hp} HP
 SEL_UPGRADING_TO,Upgrading to T{tier}: {p}%,Wordt verbeterd naar T{tier}: {p}%
 SEL_TIER_MAX,This is the strongest wall tier.,Dit is de sterkste muurtier.
 SEL_UPGRADE_SECTION,Upgrade section to T{tier},Sectie verbeteren naar T{tier}
+TIP_WALL_EXTEND,Extend the T{tier} wall,T{tier}-muur verlengen
+TIP_WALL_CHAIN,Click to keep building · right-click to stop,Klik om door te bouwen · rechtsklik om te stoppen
+SEL_FLIP_SIDE,Other side of the wall,Andere kant van de muur
+SEL_UPGRADE_GATE,Upgrade gate to T{tier},Poort verbeteren naar T{tier}
+SEL_UPGRADE_GATE_COST,"{cost} materials, paid now. A gate costs twice a wall cell; it stays usable while the crew works.","{cost} materiaal, nu betaald. Een poort kost het dubbele van een muurvak; hij blijft bruikbaar terwijl de ploeg werkt."
+SEL_UPGRADE_GATE_COST_SHORT,{cost} materials. Need {short} more.,{cost} materiaal. Je komt er {short} tekort.
+SEL_UPGRADE_GATE_NEEDS,Research {name} to upgrade this gate.,Onderzoek {name} om deze poort te verbeteren.
 SEL_UPGRADE_NEEDS,Research {name} to upgrade this wall.,Onderzoek {name} om deze muur te verbeteren.
 SEL_UPGRADE_ALL_QUEUED,The whole section is already being upgraded.,De hele sectie wordt al verbeterd.
 SEL_UPGRADE_COST,"{n} connected cells · {cost} materials, paid now.","{n} aaneengesloten vakken · {cost} materiaal, nu betaald."
@@ -591,7 +598,7 @@ ORDER_MAN_WALL,Man wall,Muur bemannen
 ORDER_GUARD,Guard here,Hier bewaken
 ORDER_RETURN,Return,Terug
 CMD_HINT_PICK,"Right-click a wall with a walkway: the squad mans it. Right-click open ground: it guards there. Works on the minimap too. The buttons above do the same with a drag or click; Return sends it back to the barracks.","Rechtsklik op een muur met looppad: de groep bemant hem. Rechtsklik op open grond: de groep bewaakt die plek. Werkt ook op de minimap. De knoppen hierboven doen hetzelfde met slepen of klikken; Terug stuurt de groep naar de barakken."
-CMD_HINT_MAN_WALL,"Drag along a wall. Orange cells have a walkway (tier 4, 6, 7 or an MG tower on the wall); red cells are skipped. Right-click cancels.","Sleep langs een muur. Oranje vakken hebben een looppad (tier 4, 6, 7 of een MG-toren op de muur); rode vakken worden overgeslagen. Rechtsklik annuleert."
+CMD_HINT_MAN_WALL,"Drag along a wall. Orange cells have a walkway (tier 4, 6, 7 or an MG tower on the wall); red cells are skipped. Soldiers go up by wall stairs. Right-click cancels.","Sleep langs een muur. Oranje vakken hebben een looppad (tier 4, 6, 7 of een MG-toren op de muur); rode vakken worden overgeslagen. Soldaten gaan omhoog via een muurtrap. Rechtsklik annuleert."
 CMD_HINT_GUARD,Click open ground. The squad holds within 8 m of that spot. Right-click cancels.,Klik op open grond. De groep houdt stand binnen 8 m van die plek. Rechtsklik annuleert.
 TOOL_MAN_WALL,Man wall,Muur bemannen
 TOOL_GUARD,Guard here,Hier bewaken
@@ -892,6 +899,7 @@ ERR_STEEP,Too steep for a road: vehicles cannot drive here.,Te steil voor een we
 ERR_BLOCKS_EXIT,"This would block a garage or hangar door: keep the two cells in front of the doors clear (roads are fine).","Dit blokkeert de deur van een garage of hangar: houd de twee vakken voor de deuren vrij (wegen mogen wel)."
 _BLOCK_STEP_3F_UI,Step 3f UI strings (DesignPiet) start here,Stap 3f UI-teksten (DesignPiet) beginnen hier
 CAT_ROADS,Roads,Wegen
+CAT_FIRE_SUPPORT,Fire support,Vuursteun
 TOOL_PATH,Gravel path,Grindpad
 TOOL_ROAD,Road,Weg
 TOOL_ROAD_REMOVE,Remove road,Weg weghalen
@@ -917,7 +925,7 @@ RESEARCH_MOTOR_POOL_DESC,"Mechanics and a garage. High Command can then send a p
 RESEARCH_PAVED_ROADS,Paved roads,Verharde wegen
 RESEARCH_PAVED_ROADS_DESC,Asphalt instead of gravel: vehicles drive 1.7× faster on it.,Asfalt in plaats van grind: voertuigen rijden er 1.7× sneller.
 RESEARCH_HEAVY_ARMOUR,Heavy armour,Zwaar pantser
-RESEARCH_HEAVY_ARMOUR_DESC,A heavy hangar and a main battle tank. The tank crushes walkers and its gun clears crowds.,Een zware hangar en een gevechtstank. De tank verplettert lopers en zijn kanon ruimt groepen op.
+RESEARCH_HEAVY_ARMOUR_DESC,"A heavy hangar and a main battle tank. The tank crushes walkers, its gun clears crowds and it drives straight through forest, flattening the trees.","Een zware hangar en een gevechtstank. De tank verplettert lopers, zijn kanon ruimt groepen op en hij rijdt dwars door bos, de bomen gaan plat."
 CMD_TAB_TROOPS,Troops,Troepen
 CMD_TAB_VEHICLES,Vehicles,Voertuigen
 CMD_TAB_TROOPS_N,Troops ({n}),Troepen ({n})
@@ -1302,3 +1310,6 @@ MODE_LAST_LINE_LIGHT_DESC,Switches on only when a wall cell within 50 m is below
 MODE_HOLD_LIGHT_DESC,"Stays dark and uses no power. Draws nothing, shows nothing.","Blijft donker en gebruikt geen stroom. Trekt niets aan, laat niets zien."
 SEL_LIGHT_MODE,Light mode,Lichtstand
 TOAST_LIGHT_MODE,Searchlight: {mode},Zoeklicht: {mode}
+STRUCT_WALL_STAIRS,Wall stairs,Muurtrap
+ERR_STAIRS_NEED_WALKWAY,"Stairs go on open ground right against a wall with a walkway (tier 4, 6, 7 or an MG tower on the wall).","Een trap komt op open grond direct tegen een muur met looppad (tier 4, 6, 7 of een MG-toren op de muur)."
+ERR_NO_STAIRS,No way up: build wall stairs against the inside of this wall.,Geen weg naar boven: bouw een muurtrap tegen de binnenkant van deze muur.

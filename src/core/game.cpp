@@ -70,6 +70,8 @@ KindInfo kind_info(Kind k) {
 			return { DEPOT_COST, 250.0f, "supply_depot", 3, 3 };
 		case Kind::RadioMast: // balance pass 2: lattice mast, loudspeakers, beacon
 			return { RADIO_COST, 120.0f, "radio_mast" };
+		case Kind::Stairs: // timber steps up to a walkway, walked over like a field
+			return { STAIRS_COST, 80.0f, "wall_stairs" };
 		case Kind::MortarPit: // artillery: sandbagged pit, crew 2
 			return { MORTAR_COST, MORTAR_HP, "mortar_pit", 2, 2, 2, JobCat::Defence };
 		case Kind::Howitzer: // artillery: bermed gun position, crew 3
@@ -194,6 +196,15 @@ bool blocks_movement(Kind k, const Structure &s) {
 		default:
 			return false;
 	}
+}
+
+// Share of the dead's damage a structure takes (WALL_TIER_DEAD_DMG).
+float dead_damage_share(const Structure &s) {
+	// Walls and the MGs / CIWS / sensors set in them; not gates (the weak point by design).
+	if (s.kind == Kind::Wall || (is_wall_mount(s) && s.tier > 0)) {
+		return WALL_TIER_DEAD_DMG[std::max(1, std::min(WALL_TIERS, static_cast<int>(s.tier)))];
+	}
+	return 1.0f;
 }
 
 // Structures whose flow-field cost follows their HP band (walls and everything that blocks like one).
@@ -417,8 +428,9 @@ int Game::add_structure(Kind k, CellPos c, int rotation) {
 	if (k == Kind::Wall) {
 		s.tier = 1; // build_wall_line sets the tier it builds at
 		s.max_hp = WALL_TIER_HP[1];
-	} else if (is_gate(k) && research_done(Research::ReinforcedGates)) {
-		s.max_hp *= REINFORCED_GATE_MULT;
+	} else if (is_gate(k)) {
+		s.tier = 1; // place() sets the tier of the wall it is set in
+		s.max_hp = gate_max_hp(k, 1);
 	}
 	s.hp = s.max_hp;
 	if (k == Kind::MgNest) {
@@ -745,6 +757,10 @@ PlaceCheck Game::can_place(const std::string &kind_name, CellPos cell, int rotat
 				r.reason = "ERR_OCCUPIED";
 				return r;
 			}
+			if (k == Kind::Stairs && !s && !stairs_site(cell)) {
+				r.reason = "ERR_STAIRS_NEED_WALKWAY"; // against a tier 4, 6 or 7 wall (or an MG deck)
+				return r;
+			}
 			if (s && k == Kind::Ciws && s->tier < CIWS_MIN_WALL_TIER) {
 				r.reason = "ERR_WALL_TOO_LOW";
 				return r;
@@ -850,18 +866,21 @@ bool Game::place(const std::string &kind_name, CellPos cell, int rotation) {
 		// A normal gate under it is replaced too and refunded like a demolish (half its cost).
 		const CellPos o = vehicle_gate_origin(cell, rotation);
 		const int ax = (normalize_rotation(rotation) / 2) % 2 == 0 ? 1 : 0;
-		int refund = 0;
+		int refund = 0, vtier = 1;
 		for (int i = 0; i < 3; ++i) {
 			const int32_t wi = struct_at[static_cast<size_t>(cell_index({ o.x + i * ax, o.y + i * (1 - ax) }))];
 			if (wi >= 0) {
 				if (structures[static_cast<size_t>(wi)].kind == Kind::Gate) {
 					refund += kind_info(Kind::Gate).cost / 2;
 				}
+				vtier = std::max(vtier, structures[static_cast<size_t>(wi)].tier);
 				remove_structure(wi, false);
 			}
 		}
 		add_materials_capped(refund);
 		Structure &vg = structures[static_cast<size_t>(add_structure(k, o, rotation))];
+		vg.tier = std::max(1, std::min(WALL_TIERS, vtier)); // as strong as the wall it cuts into
+		vg.max_hp = vg.hp = gate_max_hp(k, vg.tier);
 		vg.gate_yaw = ax ? yaw_of(1.0f, 0.0f) : yaw_of(0.0f, 1.0f); // the wall line runs along the gate
 		if (!clock.is_night()) {
 			construction_ = 1.0f;
@@ -876,10 +895,12 @@ bool Game::place(const std::string &kind_name, CellPos cell, int rotation) {
 		s.tier = wall_tier; // the wall keeps its tier under the MG (and when the MG is demolished)
 		s.max_hp += wall_max;
 		s.hp += wall_hp;
-		if (k == Kind::Ciws) {
-			ciws_setup(s); // 240 degrees centred outward
-		}
+		mount_setup(s); // on a sponson outside the wall face, sweeping along the wall
 		soldiers_back_on_cell(cell_index(cell), on_cell); // an MG deck is still a walkway
+	}
+	if (k == Kind::Gate && wall_hp >= 0.0f) {
+		s.tier = std::max(1, std::min(WALL_TIERS, wall_tier)); // as strong as the wall it is set in
+		s.max_hp = s.hp = gate_max_hp(k, s.tier);
 	}
 	if (k == Kind::Gate) {
 		// Gate runs along the wall: look at neighbouring wall cells.
@@ -967,6 +988,12 @@ bool Game::rotate_structure(CellPos cell, int rotation) {
 		return true;
 	}
 	s.rotation = normalize_rotation(rotation);
+	if (s.on_wall) {
+		// A wall MG faces out from its sponson; R moves it to the other face of the wall.
+		s.mount_in = !s.mount_in;
+		mount_setup(s);
+		return true;
+	}
 	s.mg.yaw_center = rotation_to_yaw(s.rotation);
 	s.mg.target = -1;
 	s.mg.retarget_timer = 0.0f;
@@ -1004,7 +1031,7 @@ void Game::rebuild_flow() {
 	// Wall cost from the HP band (HP rounded up to a quarter of max), not the exact HP.
 	auto wall_cost = [](const Structure &s) {
 		const float banded = s.max_hp * static_cast<float>(hp_band(s.hp, s.max_hp)) / static_cast<float>(FLOW_HP_BANDS);
-		return 1.0f + banded * WALL_COST_PER_HP;
+		return 1.0f + banded * WALL_COST_PER_HP / dead_damage_share(s);
 	};
 	for (size_t i = 0; i < n; ++i) {
 		float c = terrain_cost(terrain.cells[i]);
@@ -1707,7 +1734,7 @@ void Game::update_horde(float dt) {
 			if (blocks_movement(s.kind, s) && d < 1.9f) {
 				horde.attacking[i] = 1;
 				horde.heading[i] = yaw_of(dx, dy);
-				damage_structure(si, ZOMBIE_ATTACK_DPS * dt);
+				damage_structure(si, ZOMBIE_ATTACK_DPS * dead_damage_share(s) * dt);
 				if (game_over) {
 					return;
 				}
@@ -1954,7 +1981,7 @@ void Game::update_repair(float dt, float game_minutes) {
 			continue;
 		}
 		Structure &s = structures[static_cast<size_t>(idx)];
-		if (s.kind != Kind::Wall || s.upgrade_to <= s.tier) {
+		if (!(s.kind == Kind::Wall || is_gate(s.kind)) || s.upgrade_to <= s.tier) {
 			continue; // destroyed and rebuilt since the scan, or already done
 		}
 		++upgrading_now;
@@ -1965,7 +1992,7 @@ void Game::update_repair(float dt, float game_minutes) {
 		// Done: new tier, HP raised by the max-HP difference (damage kept).
 		const float old_max = s.max_hp;
 		s.tier = s.upgrade_to;
-		s.max_hp = WALL_TIER_HP[s.tier];
+		s.max_hp = is_gate(s.kind) ? gate_max_hp(s.kind, s.tier) : WALL_TIER_HP[s.tier];
 		s.hp = std::min(s.max_hp, s.hp + (s.max_hp - old_max));
 		s.upgrade_to = 0;
 		s.upgrade_min = 0.0f;

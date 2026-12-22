@@ -812,7 +812,12 @@ Dictionary DPWorld::get_cell_info(const Vector2i &cell) const {
 			d["deck_height"] = static_cast<double>(s->kind == dp::Kind::MgNest ? mg_deck_height(true, t) : walkway_height(t));
 			d["top_height"] = static_cast<double>(wall_top_height(t)); // wall-mount build preview draws on top
 		}
-		if (s->kind == dp::Kind::Wall) {
+		const bool gate = s->kind == dp::Kind::Gate || s->kind == dp::Kind::VehicleGate;
+		if (gate) {
+			// Gates carry a wall tier of their own and upgrade in place like a wall section.
+			d["tier"] = std::max(1, std::min(dp::WALL_TIERS, s->tier));
+		}
+		if (s->kind == dp::Kind::Wall || gate) {
 			d["upgrading"] = s->upgrade_to > 0;
 			d["upgrade_to"] = s->upgrade_to;
 			d["upgrade_progress"] = s->upgrade_to > 0

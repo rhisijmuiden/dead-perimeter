@@ -177,12 +177,21 @@ constexpr float MG_DRILL_BONUS = 0.10f; // hit chance +10 points
 constexpr float SEARCHLIGHT_MULT = 2.0f, SEARCHLIGHT_OPTICS_MULT = 2.5f;
 constexpr float FAST_TRAVERSE_RATE = 140.0f * DEG; // MG yaw speed per second (was MG_YAW_RATE)
 constexpr float REINFORCED_GATE_MULT = 2.0f;
+// Gate tiers (Reinder 2026-12-20): gates take the tier of the wall they are set in and upgrade in
+// place like walls. HP scales with the wall tier HP; an upgrade costs GATE_UPGRADE_MULT x the wall
+// cost difference per gate cell.
+constexpr int GATE_UPGRADE_MULT = 2;
 constexpr float IRRIGATION_BONUS = 0.25f; // fields +25 % food (adds to the farmhouse boost)
 constexpr float LARGE_STORAGE_MULT = 1.5f; // warehouse capacities +50 %
 // Wall tiers (index = tier, 0 unused).
 constexpr int WALL_TIERS = 7;
 constexpr float WALL_TIER_HP[WALL_TIERS + 1] = { 0.0f, 100.0f, 180.0f, 260.0f, 420.0f, 600.0f, 900.0f, 1400.0f };
 constexpr int WALL_TIER_COST[WALL_TIERS + 1] = { 0, 5, 8, 12, 20, 26, 40, 60 };
+// Share of the dead's damage a wall of each tier takes (Reinder 2026-12-20: a tier-7 reinforced
+// concrete wall is practically unbreakable, so the dead go round looking for gates and weaker
+// walls). Gates are not covered: at any tier a gate stays the weak point of its wall. The
+// flow field prices a wall cell at HP / share, so the dead detour long before they dig in.
+constexpr float WALL_TIER_DEAD_DMG[WALL_TIERS + 1] = { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.1f };
 constexpr bool WALL_TIER_SOLID[WALL_TIERS + 1] = { false, false, false, false, true, false, true, true };
 constexpr bool WALL_TIER_WALKWAY[WALL_TIERS + 1] = { false, false, false, false, true, false, true, true };
 constexpr float UPGRADE_MIN_PER_TIER = 10.0f; // in-game minutes per crew member for a cell to tier t: 10 x t
@@ -259,6 +268,7 @@ constexpr float DECAL_LIFE = 120.0f;
 // ---------------------------------------------------------------- step 3d defence on the walls
 // Numbers from docs/ARCHITECTURE.md "Step 3d contract: defence on the walls" (first pass, tunable).
 // Requisitions (Command Points) and the troop helicopter.
+constexpr int STAIRS_COST = 15; // wall stairs (Reinder 2026-12-20), materials
 constexpr int REQ_RIFLE_COST = 40, REQ_RIFLE_SIZE = 4; // rifle_squad: CP, soldiers
 constexpr int REQ_SNIPER_COST = 60, REQ_SNIPER_SIZE = 2; // sniper_team (needs sniper_training)
 constexpr int REQ_QUEUE_MAX = 4; // orders not yet delivered, incl. the one in the air
@@ -295,6 +305,7 @@ constexpr float CIWS_SPIN_UP_S = 1.0f, CIWS_SPIN_DOWN_S = 2.0f;
 constexpr float CIWS_ROUNDS_PER_S = 50.0f, CIWS_DAMAGE = 30.0f, CIWS_HIT = 0.30f;
 constexpr float CIWS_OVERHEAT_S = 8.0f, CIWS_COOL_S = 5.0f;
 constexpr float CIWS_YAW_RATE = 180.0f * DEG, CIWS_ALIGN_TOL = 4.0f * DEG;
+constexpr float WALL_SPONSON_OUT = 1.3f; // metres from the wall cell centre to a wall gun's pivot
 constexpr float CIWS_WALL_HALF_ARC = 120.0f * DEG; // 240 degrees on a wall, centred outward
 constexpr int CIWS_MIN_WALL_TIER = 6;
 constexpr int CIWS_TRACER_EVERY = 5;
@@ -469,6 +480,9 @@ constexpr int ROAD_PATH = 1, ROAD_ROAD = 2;
 constexpr int PATH_COST = 1, ROAD_COST = 3; // materials per cell (path -> road: the difference)
 constexpr float PATH_SPEED = 1.3f, ROAD_SPEED = 1.7f; // speed factors (A* cost = 1 / factor)
 constexpr float SAND_SPEED = 0.9f, FOREST_SPEED = 0.5f;
+// Tanks drive straight through forest and flatten the trees (Reinder 2026-12-20): they keep this
+// share of their off-road speed there, and their routes price forest the same way.
+constexpr float TANK_FOREST_SPEED = 0.85f;
 constexpr float VEH_MAX_SLOPE_DEG = 25.0f; // steeper cells are impassable for vehicles
 constexpr int ROAD_LINE_MAX = 512; // cells per place_road / remove_road line
 // Vehicle buildings.
@@ -726,6 +740,11 @@ struct Soldier : PathAgent {
 	float gx = 0.0f, gy = 0.0f; // guard spot (metres)
 	int state = 0; // 0 moving, 1 patrol, 2 firing, 3 guard, 4 reserve (soldier_state_name)
 	bool aboard = false; // step 3f: inside an APC (hidden, safe, does not fire)
+	// Stairs: the walkway cell it climbs onto (or steps down from), -1 none. Render lifts by it.
+	int climb_cell = -1;
+	bool leaving = false; // walking to stairs to get off the wall (then down them)
+	std::vector<int32_t> wpath; // walkway cells still to walk along the wall (map indices)
+	size_t wpath_i = 0;
 };
 const char *soldier_state_name(int state);
 struct Squad {
@@ -1084,6 +1103,10 @@ struct Structure {
 	// and losing it breaches the wall.
 	MgTurret mg;
 	bool on_wall = false;
+	// Wall-mounted MG / CIWS: the gun sits on a sponson this far from the cell centre (metres),
+	// outside the wall face; mount_in = the player flipped it to the inner face (R on an MG).
+	float mount_ox = 0.0f, mount_oy = 0.0f;
+	bool mount_in = false;
 	// Generator
 	bool running = false;
 	// Auto repair: HP restored in the current repair run and materials already charged for it.
@@ -1307,6 +1330,8 @@ public:
 	// Quick order (right-click a wall): the straight walkway run through `at` (or through a walkway
 	// cell right next to it), at most `max_len` cells, centred on the click. False when none.
 	bool wall_run_at(CellPos at, int max_len, CellPos &from, CellPos &to) const;
+	// Stairs: a free ground cell right beside (4-neighbour) a walkway cell.
+	bool stairs_site(CellPos c) const;
 	bool upgrade_turret(CellPos cell); // MG tower -> automatic (research auto_turret, 60 materials)
 	// Building levels (windmill): the next level of the building on `cell` (cost, research, reason).
 	PlaceCheck can_upgrade_building(CellPos cell) const;
@@ -1555,7 +1580,9 @@ public:
 	// Routes never pass through buildings: `own` only applies to the goal check (callers pass -1; bays are
 	// entered and left by a straight leg from the apron).
 	// wide: see veh_cell_cost. avoid: cells that cost VEH_AVOID_PENALTY extra (a blocking vehicle), or null.
-	bool veh_route(float sx, float sy, int goal, int own, std::vector<int32_t> &route, bool wide = false, const std::vector<int32_t> *avoid = nullptr) const;
+	// tracked: a tank, which drives through forest (TANK_FOREST_SPEED) instead of around it.
+	bool veh_route(float sx, float sy, int goal, int own, std::vector<int32_t> &route, bool wide = false, const std::vector<int32_t> *avoid = nullptr,
+			bool tracked = false) const;
 	// Step 3f playtest: the apron cell of a bay (2 cells out in front of its door, -1 off the map) and whether
 	// a vehicle can drive out: the cells 1 and 2 in front of every bay door are drivable and the apron
 	// connects to the post or the map edge. For placement (s need not exist yet).
@@ -1784,6 +1811,23 @@ private:
 	void update_soldiers(float dt);
 	void update_soldier(Squad &q, Soldier &so, size_t k, float dt, bool night);
 	void layout_squad(Squad &q);
+	// Stairs (the only way onto a wall): walkway networks (8-connected walkway cells) and the stairs
+	// that serve them, rebuilt lazily with the structures, wall tiers and the soldier field.
+	struct StairsEntry {
+		int cell = -1; // the stairs' ground cell
+		int wall = -1; // the walkway cell they lead onto
+		int comp = -1; // its walkway network
+	};
+	void ensure_stairs() const;
+	int walk_comp(int cell) const; // walkway network of a cell, -1 none
+	// Nearest stairs entry (to x, y) serving the walkway network of `cell`, -1 none.
+	int nearest_stairs(int cell, float x, float y) const;
+	// Walkway cells from `from` to `to` along the wall (8-neighbours, both included), false if cut.
+	bool walkway_route(int from, int to, std::vector<int32_t> &out) const;
+	// Getting off the wall by the stairs; true while still on the way down (the soldier is busy).
+	bool soldier_descend(Soldier &so, float dt);
+	// Moves along so.wpath; true while cells are left.
+	bool soldier_walk_wpath(Soldier &so, float dt);
 	void assign_soldier_beds(std::vector<int> &room);
 	void soldier_target(Soldier &so, const Squad &q, float range, bool elevated);
 	void soldier_bites(float dt);
@@ -1798,6 +1842,11 @@ private:
 	void update_ciws(Structure &s, int idx, float dt);
 	bool turret_mode_allows(Structure &s, float range, float dt);
 	void ciws_setup(Structure &s);
+	// Unit normal of the wall through `c` pointing away from the command post (flip: the inner
+	// side). Corners and T-joins take the diagonal away from the post.
+	Vec2 wall_outward(CellPos c, bool flip) const;
+	// Puts a wall-mounted MG or CIWS on its sponson: pivot offset outward, arc centred on it.
+	void mount_setup(Structure &s);
 	// True when a hash query of this radius is cheaper than a linear scan over all slots (both give
 	// the same answer; the hash only while it is valid).
 	bool horde_query_cheaper(float radius) const;
@@ -1940,6 +1989,12 @@ private:
 	int resolve_tier(int tier) const;
 	void line_cells(CellPos from, CellPos to, std::vector<CellPos> &out) const;
 	WallPreview upgrade_preview(const std::vector<CellPos> &cand, int tier, bool loop_discount = false) const;
+	// Materials to take structure s (wall or gate) from its tier to `tier`.
+	int upgrade_diff(const Structure &s, int tier) const;
+public:
+	// Max HP of a gate of kind k at wall tier `tier` (reinforced gates research included).
+	float gate_max_hp(Kind k, int tier) const;
+private:
 	int order_upgrades(const WallPreview &p, bool loop_discount = false);
 	void upgrade_removed(int idx);
 	float mg_yaw_rate() const;
@@ -1992,6 +2047,8 @@ private:
 	std::vector<int> cleared_cells_;
 	size_t clear_flushed_ = 0; // cleared_cells_ already pushed to trees_version / the flow field
 	float clear_flush_timer_ = 0.0f;
+	bool tank_felled_ = false; // trees flattened by a tank wait for the timed flush (no rebuild per cell)
+	void tank_flatten(float x, float y); // forest under a tank at (x, y) metres -> grass with stumps
 	int clear_working_ = 0;
 	int clear_done_cells_ = 0, clear_done_wood_ = 0; // since the queue last ran empty (ClearingDone)
 	uint32_t clearing_version_ = 0, clear_flushes_ = 0;
@@ -2170,6 +2227,10 @@ private:
 	SupplyFlight troop_;
 	int troop_kind_ = -1;
 	std::vector<Squad> squads_;
+	mutable std::vector<StairsEntry> stairs_;
+	mutable std::vector<int32_t> walk_comp_;
+	mutable std::vector<uint8_t> walk_comp_ok_; // per network: stairs with their foot on the base side
+	mutable uint32_t stairs_ver_ = ~0u, stairs_tier_ver_ = ~0u, stairs_seq_ = ~0u;
 	int next_squad_id_ = 1;
 	int squad_numbers_[2] = { 0, 0 };
 	std::vector<uint8_t> zombie_hold_; // walkers biting a soldier (they stand still next substep)

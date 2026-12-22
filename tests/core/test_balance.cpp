@@ -313,7 +313,8 @@ TEST_CASE("MG tower on a wall: absorbs the wall, keeps blocking, breaches when l
 	CHECK(g.structure_at(cell)->kind == Kind::Wall);
 
 	// Destroyed on-wall MG counts as a breach: close the ring, weaken the MG, let a walker at it.
-	REQUIRE(g.place("mg_nest", cell, 4)); // facing inward so it does not shoot the walker
+	REQUIRE(g.place("mg_nest", cell, 4));
+	REQUIRE(g.rotate_structure(cell, 0)); // R on a wall MG: to the inner face, so it does not shoot the walker
 	g.build_wall_line(b, { b.x, cp.y + 4 });
 	g.build_wall_line({ b.x, cp.y + 4 }, { a.x, cp.y + 4 });
 	g.build_wall_line({ a.x, cp.y + 4 }, a);
