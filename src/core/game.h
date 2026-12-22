@@ -606,6 +606,7 @@ constexpr float VEH_RETARGET_S = 0.5f;
 constexpr float VEH_ALIGN_TOL = 5.0f * DEG;
 constexpr float SORTIE_QUIET_R = 60.0f, SORTIE_QUIET_S = 20.0f;
 constexpr float SORTIE_LOW = 0.1f; // ammo / fuel below 10 % of the cap: sortie ends
+constexpr float SORTIE_LOW_FUEL_MAX = 40.0f; // balance pass 6: the fuel cut-off never above 40 L (the 800 L cap would end sorties at 80 L)
 constexpr float GUARD_VEH_R = 15.0f;
 constexpr float SQUAD_LOAD_RANGE = 60.0f; // ERR_SQUAD_FAR beyond
 constexpr float BOARD_DIST = 3.5f; // a soldier this close to the APC climbs in

@@ -1371,7 +1371,9 @@ void Game::update_power(float game_hours) {
 			}
 		}
 	}
-	if (fuel > 0.0f) {
+	// Re-arm the "out of fuel" alert only once the stock is clearly back (balance pass 6: the supply
+	// line refills in FUEL_RESTART_L batches, so re-arming at any litre repeated the alert each batch).
+	if (fuel > 2.0f * FUEL_RESTART_L) {
 		out_of_fuel_sent_ = false;
 	}
 }

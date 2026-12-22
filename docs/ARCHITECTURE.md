@@ -317,7 +317,7 @@ Rotation is 0..7 like MG; footprints rotate in 90° steps (rotation/2). Footprin
 
 field 2 food (needs ≥1 water in stock; consumes 0.5 water/h), farmhouse 1 food, hand_pump 2 water, water_pump 6 water.
 Fields only produce by day. Storage caps: base (command post) 100 materials-equivalent each of food/water, 600 materials,
-4000 ammo, 400 fuel; warehouse +400 materials, +200 food, +3000 ammo, +300 fuel; water_tower +300 water. Excess is lost.
+6000 ammo, 800 fuel (see the balance passes below); warehouse +400 materials, +200 food, +3000 ammo, +300 fuel; water_tower +300 water. Excess is lost.
 
 ### Power upgrade
 
@@ -2937,4 +2937,8 @@ Now fuel flows like ammo (pass 4):
   night 3, rating from nights held): with a gunship sortie every other night the stock never drops
   below 160 L through night 11 (115 L without depots); with a gunship every night it runs dry on
   nights 3-5 (gunship grounded, generators stall), then recovers once the rating is ~12+.
+- Sortie fuel cut-off: `min(10 % of cap, SORTIE_LOW_FUEL_MAX 40 L)`, so the bigger store does not end
+  sorties at 80 L.
+- The "out of fuel" alert re-arms only above 2 × `FUEL_RESTART_L` (20 L), so the restart batches do not
+  repeat it while burn outpaces the line.
 - Tests that count fuel exactly call `set_supply_line(false)`.
