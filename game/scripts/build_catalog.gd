@@ -6,7 +6,7 @@ class_name BuildCatalog
 
 const CATEGORIES := [
 	# [id, name key, icon, tools in slot order]
-	["defence", "CAT_DEFENCE", "shield", ["wall", "gate", "mg_nest", "upgrade", "ciws", "searchlight"]],
+	["defence", "CAT_DEFENCE", "shield", ["wall", "gate", "mg_nest", "upgrade", "ciws", "searchlight", "wall_stairs"]],
 	["power", "CAT_POWER", "power", ["generator", "pole", "windmill", "battery"]],
 	["food", "CAT_FOOD_WATER", "food", ["field", "farmhouse", "hand_pump", "water_pump", "water_tower"]],
 	# Forest clearing: the seventh Base slot opens the clearing tools (mark / cancel), like the minefield tile.
@@ -46,6 +46,8 @@ const KINDS := {
 	"radio_mast": ["STRUCT_RADIO_MAST", "radio_mast", 80],
 	"ciws": ["STRUCT_CIWS", "ciws", 250],
 	"searchlight": ["STRUCT_SEARCHLIGHT", "searchlight", 30],
+	# Reinder 2026-12-20: stairs against the inside of a walkway wall, the only way up for soldiers.
+	"wall_stairs": ["STRUCT_WALL_STAIRS", "stairs", 15],
 	# Not a structure: the wall upgrade tool (drag along a wall, step 3b).
 	"upgrade": ["TOOL_UPGRADE", "upgrade", 0],
 	"command_post": ["STRUCT_COMMAND_POST", "flag", 0],

@@ -53,6 +53,8 @@ enum class Kind : uint8_t {
 	RadioMast,
 	// Power-grid pass: stand-alone searchlight, on a wall cell or on its own light tower.
 	Searchlight,
+	// Reinder 2026-12-20: stairs against the inside of a walkway wall, the only way up for soldiers.
+	Stairs,
 	Count
 };
 

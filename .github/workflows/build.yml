@@ -26,10 +26,15 @@ env:
   # Compile cache (SCons CacheDir, read by godot-cpp/SConstruct): only changed files are compiled again.
   SCONS_CACHE: ${{ github.workspace }}/.scons-cache
 
+# Runners: GitHub-hosted by default. Set the repository variables DP_RUNNER_WINDOWS and/or
+# DP_RUNNER_LINUX to a self-hosted runner label (e.g. dp-pc) to run those jobs there instead.
+# A self-hosted runner on a public repo must never run fork PRs unreviewed: keep
+# "Require approval for all external contributors" on (Settings > Actions > General).
 jobs:
   linux-tests:
     name: Core tests + extension (Linux)
-    runs-on: ubuntu-24.04
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository || vars.DP_RUNNER_LINUX == ''
+    runs-on: ${{ vars.DP_RUNNER_LINUX || 'ubuntu-24.04' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -70,7 +75,8 @@ jobs:
 
   windows:
     name: Windows build (${{ matrix.target }})
-    runs-on: windows-2025
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository || vars.DP_RUNNER_WINDOWS == ''
+    runs-on: ${{ vars.DP_RUNNER_WINDOWS || 'windows-2025' }}
     # debug and release side by side instead of one after the other
     strategy:
       matrix:
@@ -116,7 +122,7 @@ jobs:
   export:
     name: Export Windows game
     needs: [windows, linux-tests]
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.DP_RUNNER_LINUX || 'ubuntu-24.04' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:

@@ -259,6 +259,7 @@ constexpr float DECAL_LIFE = 120.0f;
 // ---------------------------------------------------------------- step 3d defence on the walls
 // Numbers from docs/ARCHITECTURE.md "Step 3d contract: defence on the walls" (first pass, tunable).
 // Requisitions (Command Points) and the troop helicopter.
+constexpr int STAIRS_COST = 15; // wall stairs (Reinder 2026-12-20), materials
 constexpr int REQ_RIFLE_COST = 40, REQ_RIFLE_SIZE = 4; // rifle_squad: CP, soldiers
 constexpr int REQ_SNIPER_COST = 60, REQ_SNIPER_SIZE = 2; // sniper_team (needs sniper_training)
 constexpr int REQ_QUEUE_MAX = 4; // orders not yet delivered, incl. the one in the air
@@ -702,6 +703,11 @@ struct Soldier : PathAgent {
 	float gx = 0.0f, gy = 0.0f; // guard spot (metres)
 	int state = 0; // 0 moving, 1 patrol, 2 firing, 3 guard, 4 reserve (soldier_state_name)
 	bool aboard = false; // step 3f: inside an APC (hidden, safe, does not fire)
+	// Stairs: the walkway cell it climbs onto (or steps down from), -1 none. Render lifts by it.
+	int climb_cell = -1;
+	bool leaving = false; // walking to stairs to get off the wall (then down them)
+	std::vector<int32_t> wpath; // walkway cells still to walk along the wall (map indices)
+	size_t wpath_i = 0;
 };
 const char *soldier_state_name(int state);
 struct Squad {
@@ -1247,6 +1253,8 @@ public:
 	// Quick order (right-click a wall): the straight walkway run through `at` (or through a walkway
 	// cell right next to it), at most `max_len` cells, centred on the click. False when none.
 	bool wall_run_at(CellPos at, int max_len, CellPos &from, CellPos &to) const;
+	// Stairs: a free ground cell right beside (4-neighbour) a walkway cell.
+	bool stairs_site(CellPos c) const;
 	bool upgrade_turret(CellPos cell); // MG tower -> automatic (research auto_turret, 60 materials)
 	// Building levels (windmill): the next level of the building on `cell` (cost, research, reason).
 	PlaceCheck can_upgrade_building(CellPos cell) const;
@@ -1713,6 +1721,23 @@ private:
 	void update_soldiers(float dt);
 	void update_soldier(Squad &q, Soldier &so, size_t k, float dt, bool night);
 	void layout_squad(Squad &q);
+	// Stairs (the only way onto a wall): walkway networks (8-connected walkway cells) and the stairs
+	// that serve them, rebuilt lazily with the structures, wall tiers and the soldier field.
+	struct StairsEntry {
+		int cell = -1; // the stairs' ground cell
+		int wall = -1; // the walkway cell they lead onto
+		int comp = -1; // its walkway network
+	};
+	void ensure_stairs() const;
+	int walk_comp(int cell) const; // walkway network of a cell, -1 none
+	// Nearest stairs entry (to x, y) serving the walkway network of `cell`, -1 none.
+	int nearest_stairs(int cell, float x, float y) const;
+	// Walkway cells from `from` to `to` along the wall (8-neighbours, both included), false if cut.
+	bool walkway_route(int from, int to, std::vector<int32_t> &out) const;
+	// Getting off the wall by the stairs; true while still on the way down (the soldier is busy).
+	bool soldier_descend(Soldier &so, float dt);
+	// Moves along so.wpath; true while cells are left.
+	bool soldier_walk_wpath(Soldier &so, float dt);
 	void assign_soldier_beds(std::vector<int> &room);
 	void soldier_target(Soldier &so, const Squad &q, float range, bool elevated);
 	void soldier_bites(float dt);
@@ -2091,6 +2116,10 @@ private:
 	SupplyFlight troop_;
 	int troop_kind_ = -1;
 	std::vector<Squad> squads_;
+	mutable std::vector<StairsEntry> stairs_;
+	mutable std::vector<int32_t> walk_comp_;
+	mutable std::vector<uint8_t> walk_comp_ok_; // per network: stairs with their foot on the base side
+	mutable uint32_t stairs_ver_ = ~0u, stairs_tier_ver_ = ~0u, stairs_seq_ = ~0u;
 	int next_squad_id_ = 1;
 	int squad_numbers_[2] = { 0, 0 };
 	std::vector<uint8_t> zombie_hold_; // walkers biting a soldier (they stand still next substep)

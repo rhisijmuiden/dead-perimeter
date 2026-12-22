@@ -114,6 +114,8 @@ int research_for_kind(Kind k) {
 			return static_cast<int>(Research::SelfSufficiency);
 		case Kind::Barracks:
 			return static_cast<int>(Research::Barracks);
+		case Kind::Stairs: // the first walkway wall comes with tier 4
+			return static_cast<int>(Research::WallT4);
 		case Kind::Ciws:
 			return static_cast<int>(Research::Ciws);
 		case Kind::MotionSensor:
