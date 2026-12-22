@@ -458,6 +458,9 @@ constexpr int ROAD_PATH = 1, ROAD_ROAD = 2;
 constexpr int PATH_COST = 1, ROAD_COST = 3; // materials per cell (path -> road: the difference)
 constexpr float PATH_SPEED = 1.3f, ROAD_SPEED = 1.7f; // speed factors (A* cost = 1 / factor)
 constexpr float SAND_SPEED = 0.9f, FOREST_SPEED = 0.5f;
+// Tanks drive straight through forest and flatten the trees (Reinder 2026-12-20): they keep this
+// share of their off-road speed there, and their routes price forest the same way.
+constexpr float TANK_FOREST_SPEED = 0.85f;
 constexpr float VEH_MAX_SLOPE_DEG = 25.0f; // steeper cells are impassable for vehicles
 constexpr int ROAD_LINE_MAX = 512; // cells per place_road / remove_road line
 // Vehicle buildings.
@@ -1506,7 +1509,9 @@ public:
 	// Routes never pass through buildings: `own` only applies to the goal check (callers pass -1; bays are
 	// entered and left by a straight leg from the apron).
 	// wide: see veh_cell_cost. avoid: cells that cost VEH_AVOID_PENALTY extra (a blocking vehicle), or null.
-	bool veh_route(float sx, float sy, int goal, int own, std::vector<int32_t> &route, bool wide = false, const std::vector<int32_t> *avoid = nullptr) const;
+	// tracked: a tank, which drives through forest (TANK_FOREST_SPEED) instead of around it.
+	bool veh_route(float sx, float sy, int goal, int own, std::vector<int32_t> &route, bool wide = false, const std::vector<int32_t> *avoid = nullptr,
+			bool tracked = false) const;
 	// Step 3f playtest: the apron cell of a bay (2 cells out in front of its door, -1 off the map) and whether
 	// a vehicle can drive out: the cells 1 and 2 in front of every bay door are drivable and the apron
 	// connects to the post or the map edge. For placement (s need not exist yet).
@@ -1963,6 +1968,8 @@ private:
 	std::vector<int> cleared_cells_;
 	size_t clear_flushed_ = 0; // cleared_cells_ already pushed to trees_version / the flow field
 	float clear_flush_timer_ = 0.0f;
+	bool tank_felled_ = false; // trees flattened by a tank wait for the timed flush (no rebuild per cell)
+	void tank_flatten(float x, float y); // forest under a tank at (x, y) metres -> grass with stumps
 	int clear_working_ = 0;
 	int clear_done_cells_ = 0, clear_done_wood_ = 0; // since the queue last ran empty (ClearingDone)
 	uint32_t clearing_version_ = 0, clear_flushes_ = 0;
