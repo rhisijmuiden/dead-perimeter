@@ -8813,7 +8813,7 @@ void build_gunship_body(MeshBuilder &mb) {
 		{ 0.0f, 8.6f, 0.16f, 3.05f, 3.32f, 0.0f }, // tail cone
 	};
 	constexpr int NB = static_cast<int>(sizeof(body) / sizeof(body[0]));
-	constexpr int RAMP = 10, FN = 12;
+	static constexpr int RAMP = 10, FN = 12; // static: MSVC will not use a local constexpr inside a capture-less lambda
 	gs_loft(mb, body, NB, FN, [&](int seg, int e) -> Color {
 		if (seg <= 1) {
 			return RAD;
