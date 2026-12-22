@@ -280,6 +280,7 @@ uniform int steps = 10;
 uniform float dust = 0.5;
 uniform sampler2D noise_tex : filter_linear_mipmap, repeat_enable;
 uniform sampler2D depth_tex : hint_depth_texture, filter_nearest;
+global uniform float dp_thermal; // gunner thermal view: light shafts carry no heat
 varying vec3 lamp_v;
 varying vec3 axis_v;
 varying float scale_v;
@@ -385,7 +386,7 @@ void fragment() {
 	float cs = clamp(so / max(L, 1e-4), 0.0, 1.0);
 	float crad = (r0 + (r1 - r0) * cs) * scale_v;
 	float cin = exp(-2.2 * dot(op, op) / max(crad * crad, 1e-6)) * step(-1.0, so) * step(so, L);
-	ALBEDO = col.rgb * energy * (1.0 - exp(-sum * 0.35)) * (1.0 - 0.8 * cin);
+	ALBEDO = col.rgb * energy * (1.0 - exp(-sum * 0.35)) * (1.0 - 0.8 * cin) * (1.0 - dp_thermal);
 }
 )";
 

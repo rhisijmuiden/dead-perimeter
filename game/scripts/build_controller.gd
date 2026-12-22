@@ -4,6 +4,8 @@ extends Node3D
 ## the contract in docs/ARCHITECTURE.md.
 
 signal tool_changed(tool: String)
+## "Take the gunner seat" on the airstrip panel / Air wing row (ui/gunner_seat.gd listens).
+signal gunner_requested(strip: Vector2i)
 ## Emitted when the open build category changes (index into BuildCatalog.CATEGORIES).
 signal category_changed(index: int)
 ## Emitted every frame a tool is active: {tool, valid, cost, reason, count, rotation}.

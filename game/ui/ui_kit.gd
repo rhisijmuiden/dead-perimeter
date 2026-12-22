@@ -129,6 +129,31 @@ static func set_segmented(box: HBoxContainer, value: Variant) -> void:
 			b.set_pressed_no_signal(b.get_meta("value") == value)
 
 
+## 0..100 % slider with its value next to it. Returns the HBox; refresh with set_percent().
+static func percent_slider(value: int, on_change: Callable) -> HBoxContainer:
+	var box := hbox(10)
+	var s := HSlider.new()
+	s.max_value = 100
+	s.step = 5
+	s.custom_minimum_size = Vector2(180, 0)
+	s.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	box.add_child(s)
+	var l := value_label("HudCaption")
+	l.custom_minimum_size = Vector2(44, 0)
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	box.add_child(l)
+	set_percent(box, value)
+	s.value_changed.connect(func(v: float) -> void:
+		l.text = "%d%%" % int(v)
+		on_change.call(int(v)))
+	return box
+
+
+static func set_percent(box: HBoxContainer, value: int) -> void:
+	(box.get_child(0) as HSlider).set_value_no_signal(value)
+	(box.get_child(1) as Label).text = "%d%%" % value
+
+
 ## Reduced-motion aware tween helper: jumps straight to the end state when motion is off.
 static func motion_ok() -> bool:
 	var s := Engine.get_main_loop() as SceneTree

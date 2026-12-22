@@ -71,6 +71,7 @@ func _run() -> void:
 	_vehicles(w)
 	await _research_panel(w)
 	_settings_file()
+	_settings_audio()
 	_signals.clear()
 	_destroyed.clear()
 	w.new_game(1234)
@@ -1034,6 +1035,7 @@ func _gunship(w: Node3D) -> void:
 	_check(ge["fired"].has("g25") and ge["impacts"] > 0 and kills > 0, "guns fired and killed (fired %s, kills %d)" % [ge["fired"], kills])
 	_check(shells, "gunship_shells while firing")
 	_check(loud, "gunship noise source while flying")
+	_gunner_seat(w, strip)
 	# Re-task in the air, then recall and wait for it to land.
 	g = w.get_cell_info(strip)["gunship"]
 	if g.get("state", "") in ["outbound", "on_station"]:
@@ -1064,6 +1066,41 @@ func _gunship(w: Node3D) -> void:
 	_check(g.get("state", "") == "parked" and (after < before or before == 0), "rearm done and took ammo (%d -> %d, crew %d, game over %s) %s"
 			% [before, after, crew, w.get_state()["game_over"], g])
 	print("gunship: arrived %d, fired %s, impacts %d, kills %d, done %s" % [ge["arrived"], ge["fired"], ge["impacts"], kills, ge.get("done")])
+
+
+## Gunner seat (part 2): manned fire stops the automatic guns, one shot costs ammo and lands, the
+## seat drops when the gunship is sent home.
+func _gunner_seat(w: Node3D, strip: Vector2i) -> void:
+	if not w.has_method("gunship_gunner"):
+		print("gunner seat: skipped (this build has no gunship_gunner yet)")
+		return
+	var g: Dictionary = w.get_cell_info(strip)["gunship"]
+	if g.get("state", "") != "on_station":
+		print("gunner seat: skipped (not on station)")
+		return
+	_check(w.gunship_fire(strip, "g40", float(g["tx"]), float(g["ty"]))["reason"] == "ERR_NOT_MANNED", "fire needs the seat")
+	_check(w.gunship_gunner(strip, true), "take the gunner seat")
+	w.debug_advance(8.0)  # reloads run out, automatic fire stays quiet
+	g = w.get_cell_info(strip)["gunship"]
+	_check(g.get("gunner", false) == true and g.has("reload"), "manned: gunner and reload keys %s" % g)
+	var view: Dictionary = w.gunship_view()
+	_check(view.has("pos") and view.has("look") and (view["pos"] as Vector3).y > 50.0, "gunship_view %s" % view)
+	var tx := float(g["tx"])
+	var ty := float(g["ty"])
+	var rounds := int(g["ammo"]["g40"])
+	w.debug_advance(2.0)
+	_check(int(w.get_cell_info(strip)["gunship"]["ammo"]["g40"]) == rounds, "manned: no automatic fire")
+	_check(w.gunship_fire(strip, "g99", tx, ty)["reason"] == "ERR_UNKNOWN_WEAPON", "unknown gun")
+	_check(w.gunship_fire(strip, "g40", tx + 200.0, ty)["reason"] in ["ERR_OUT_OF_RANGE", "ERR_OFF_MAP"], "aim limit")
+	var r: Dictionary = w.gunship_fire(strip, "g40", tx, ty)
+	_check(r["ok"] and float(r["eta"]) > 0.0, "manned shot %s" % r)
+	_check(int(w.get_cell_info(strip)["gunship"]["ammo"]["g40"]) == rounds - 1, "manned shot used one round")
+	_check(w.gunship_fire(strip, "g40", tx, ty)["reason"] == "ERR_RELOADING", "reloading")
+	w.set_thermal(true)
+	w.set_thermal(false)
+	_check(w.gunship_gunner(strip, false), "leave the gunner seat")
+	_check(w.get_cell_info(strip)["gunship"]["gunner"] == false, "seat empty")
+	print("gunner seat: ok")
 
 
 # ---------------------------------------------------------------- forest clearing
@@ -1345,6 +1382,7 @@ func _settings_file() -> void:
 	var evil := '[game]\nfog_of_war=Object(RefCounted,"script":Resource("user://x.gd"))\n'
 	_check(not S.load_text(evil), "settings: Object(...) refused")
 	_check(not S.load_text('[game]\nfog_of_war=Resource ("res://icon.svg")\n'), "settings: Resource (...) refused")
+	_check(not S.load_text('[game]\nfog_of_war=Object ;.\n(RefCounted)\n'), "settings: comment before ( refused")
 	_check(S.fog_of_war == true and S.locale == "nl", "settings: refused file changes nothing")
 	_check(S.load_text('[general]\nlocale=["x"]\n[game]\nfog_of_war="abc"\n[controls]\nedge_scroll=0\n'),
 			"settings: wrong types still load")
@@ -1352,6 +1390,19 @@ func _settings_file() -> void:
 	_check(S.load_text('[graphics]\nquality=3\n') and S.graphics_quality == 3, "settings: graphics quality reads")
 	_check(S.load_text('[graphics]\nquality=9\n') and S.graphics_quality == 3, "settings: graphics quality clamped")
 	_check(S.load_text('[graphics]\nquality="high"\n') and S.graphics_quality == 2, "settings: graphics quality falls back")
+	S.free()
+
+
+## Sound volumes: default 80 %, clamped to 0..100, wrong types fall back.
+func _settings_audio() -> void:
+	var S = load("res://autoload/settings.gd").new()
+	_check(S.load_text('[general]\nlocale="en"\n') and S.volume_master == 80 and S.volume_effects == 80,
+			"settings: volume default 80")
+	_check(S.load_text('[audio]\nmaster=35\neffects=0\n') and S.volume_master == 35 and S.volume_effects == 0,
+			"settings: volume reads")
+	_check(S.load_text('[audio]\nmaster=250\neffects=-4\n') and S.volume_master == 100 and S.volume_effects == 0,
+			"settings: volume clamped")
+	_check(S.load_text('[audio]\nmaster="loud"\n') and S.volume_master == 80, "settings: volume falls back")
 	S.free()
 
 

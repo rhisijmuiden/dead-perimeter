@@ -85,6 +85,14 @@ func _ready() -> void:
 		_refresh_now())
 	add_child(request)
 
+	var seat := UIKit.button("GUNNER_TAKE_SEAT", "ButtonPrimary", "gunship")
+	seat.focus_mode = Control.FOCUS_NONE
+	seat.custom_minimum_size = Vector2(0, 38)
+	seat.pressed.connect(func() -> void:
+		if build:
+			build.gunner_requested.emit(_strip))
+	add_child(seat)
+
 	# Orders: Orbit area (the main order, a click tool) wide, Return beside it.
 	var orders := UIKit.hbox(8)
 	var orbit := UIKit.button("", "ButtonPrimary", "gunship")
@@ -110,7 +118,7 @@ func _ready() -> void:
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	add_child(note)
 	_rows.merge({"guns": guns, "timer": timer, "tcap": tcap, "tval": tval, "tbar": tbar, "request": request,
-		"orders": orders, "orbit": orbit, "return": ret, "note": note})
+		"orders": orders, "orbit": orbit, "return": ret, "note": note, "seat": seat})
 
 
 func _bar(variation: String) -> ProgressBar:
@@ -271,6 +279,10 @@ func refresh(kind: String, cell: Vector2i, info: Dictionary, status: Label) -> b
 	var orders: Control = _rows.orders
 	request.visible = not present
 	orders.visible = present
+	var seat: Button = _rows.seat
+	seat.visible = present and world.has_method("gunship_gunner")
+	seat.disabled = st != "on_station"
+	seat.tooltip_text = tr("GUNNER_TAKE_SEAT_TIP" if st == "on_station" else "GUNNER_NOT_ON_STATION")
 	if not present:
 		var rq: Dictionary = world.call("can_request_gunship", _strip) if world.has_method("can_request_gunship") else \
 				{"ok": false, "reason": "ERR_GUNSHIP_REFUSED"}

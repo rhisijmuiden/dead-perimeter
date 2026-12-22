@@ -10,6 +10,8 @@ const GRAPHICS_OPTIONS := [[0, "GFX_LOW"], [1, "GFX_MEDIUM"], [2, "GFX_HIGH"], [
 
 var _lang: HBoxContainer
 var _gfx: HBoxContainer
+var _vol_master: HBoxContainer
+var _vol_effects: HBoxContainer
 
 
 func _ready() -> void:
@@ -44,9 +46,21 @@ func _ready() -> void:
 			func(v: int) -> void: Settings.set_graphics_quality(v))
 	gfx_row.add_child(_gfx)
 	body.add_child(gfx_row)
+	_vol_master = UIKit.percent_slider(Settings.volume_master,
+			func(v: int) -> void: Settings.set_volume_master(v))
+	_vol_effects = UIKit.percent_slider(Settings.volume_effects,
+			func(v: int) -> void: Settings.set_volume_effects(v))
+	for pair in [["AUDIO_MASTER", _vol_master], ["AUDIO_EFFECTS", _vol_effects]]:
+		var row := UIKit.hbox(12)
+		row.add_child(UIKit.label(pair[0], "HudCaption"))
+		row.add_child(UIKit.spacer())
+		row.add_child(pair[1])
+		body.add_child(row)
 	closed.connect(func() -> void: resume_requested.emit())
 
 
 func _on_open() -> void:
 	UIKit.set_segmented(_lang, Settings.locale)
 	UIKit.set_segmented(_gfx, Settings.graphics_quality)
+	UIKit.set_percent(_vol_master, Settings.volume_master)
+	UIKit.set_percent(_vol_effects, Settings.volume_effects)
