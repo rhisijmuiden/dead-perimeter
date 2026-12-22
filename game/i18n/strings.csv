@@ -97,9 +97,9 @@ STRUCT_GENERATOR,Generator,Generator
 STRUCT_POLE,Power pole,Stroompaal
 STRUCT_COMMAND_POST,Command post,Commandopost
 TOOL_DEMOLISH,Demolish,Slopen
-HINT_WALL,Click and drag to draw a wall. Lines snap straight or to 45°. R picks the tier.,Klik en sleep om een muur te trekken. Lijnen lopen recht of onder 45°. Met R kies je de tier.
+HINT_WALL,"Drag to draw a wall, then click on to keep building (right-click stops). Start on a wall to extend it at its tier. R picks the tier.","Sleep om een muur te trekken, klik daarna verder om door te bouwen (rechtsklik stopt). Begin op een muur om hem in zijn tier te verlengen. Met R kies je de tier."
 HINT_GATE,Click a wall section to turn it into a gate.,Klik op een stuk muur om er een poort van te maken.
-HINT_MG_NEST,Click open ground or a wall. R turns the 120° field of fire.,Klik op open grond of een muur. Met R draai je het vuurveld van 120°.
+HINT_MG_NEST,"Click open ground or a wall. R turns the 120° field of fire. On a wall it hangs just outside and sweeps 200° along the wall.","Klik op open grond of een muur. Met R draai je het vuurveld van 120°. Op een muur hangt hij er net buiten en bestrijkt hij 200° langs de muur."
 HINT_GENERATOR,Powers everything its poles reach. Loud while it runs.,Levert stroom aan alles wat de palen bereiken. Luid zolang hij draait.
 HINT_POLE,Carries power 12 m. Place it within reach of a generator or pole.,Draagt stroom 12 m ver. Zet hem binnen bereik van een generator of paal.
 HINT_DEMOLISH,Click a structure to remove it. Half the materials come back.,Klik op een bouwwerk om het te slopen. De helft van het materiaal krijg je terug.
@@ -136,7 +136,7 @@ SEL_NOTE_WALL,Crowd barriers with barbed wire. The dead go for the weakest secti
 SEL_NOTE_GATE,Motor opens and closes it when powered. G works it by hand.,Met stroom gaat hij met een motor open en dicht. Met G bedien je hem met de hand.
 SEL_NOTE_MG_NEST,"Fires over your walls within its 120° arc. On a wall it is part of the line. R turns it for free. With power, the searchlight doubles its hit rate at night.",Vuurt over je muren binnen een boog van 120°. Op een muur hoort hij bij de linie. Met R draai je hem gratis. Met stroom verdubbelt het zoeklicht ’s nachts de trefkans.
 SEL_NOTE_GENERATOR,20 kW. Burns 4 L of fuel an hour while there is demand. Loud.,20 kW. Verbruikt 4 L brandstof per uur zolang er vraag is. Luid.
-SEL_NOTE_POLE,Carries power 12 m.,Draagt stroom 12 m ver.
+SEL_NOTE_POLE,Carries power to the next pole. Upgrade for longer spans and fewer poles.,Draagt stroom naar de volgende paal. Upgrade voor langere overspanning en minder palen.
 SEL_NOTE_COMMAND_POST,Lose this and the base falls.,"Valt deze, dan valt de basis."
 ALERT_DAWN_TITLE,Dawn. Day {n},Zonsopgang. Dag {n}
 ALERT_DAWN_BODY,The dead fall back. Repair the walls and expand.,De doden trekken zich terug. Herstel de muren en breid uit.
@@ -180,14 +180,14 @@ HINT_WATER_PUMP,One worker pumps 6 water an hour. Needs 3 kW.,Eén werker pompt 
 HINT_WATER_TOWER,Stores 300 extra water.,Slaat 300 extra water op.
 HINT_TENT,Sleeps 4. People without a bed lose morale.,"Slaapplek voor 4. Wie geen bed heeft, verliest moreel."
 HINT_WAREHOUSE,"More room for materials, food, ammo and fuel. R turns it.","Meer ruimte voor materiaal, voedsel, munitie en brandstof. Met R draai je hem."
-SEL_NOTE_WINDMILL,Up to 8 kW in a strong wind. Low noise.,Tot 8 kW bij harde wind. Weinig geluid.
+SEL_NOTE_WINDMILL,Power from the wind. Low noise. Bigger levels give far more for little extra noise.,Stroom uit de wind. Weinig geluid. Grotere niveaus geven veel meer voor weinig extra geluid.
 SEL_NOTE_BATTERY,Charges from surplus power and covers shortfalls before a generator starts.,Laadt op met overschot en vangt tekorten op voordat een generator start.
 SEL_NOTE_FIELD,Grows food by day while there is water in stock. Walkers trample it.,Levert overdag voedsel zolang er water is. Lopers vertrappen het.
 SEL_NOTE_FARMHOUSE,Produces food and makes nearby fields 25% more productive.,Levert voedsel en maakt akkers in de buurt 25% productiever.
 SEL_NOTE_HAND_PUMP,Slow but needs no power.,"Langzaam, maar werkt zonder stroom."
 SEL_NOTE_WATER_PUMP,Fast groundwater pump. Stops without power.,Snelle grondwaterpomp. Stopt zonder stroom.
 SEL_NOTE_WATER_TOWER,Adds 300 to the water you can store.,Je kunt 300 water meer opslaan.
-SEL_NOTE_TENT,Beds for 4 survivors.,Bedden voor 4 overlevenden.
+SEL_NOTE_TENT,Beds for survivors. Upgrade for more beds on the same spot.,Bedden voor overlevenden. Upgrade voor meer bedden op dezelfde plek.
 SEL_NOTE_WAREHOUSE,"Adds 400 materials, 200 food, 3,000 ammo and 300 L fuel to storage.","Geeft 400 materiaal, 200 voedsel, 3.000 munitie en 300 L brandstof extra opslag."
 RES_FOOD,Food,Voedsel
 RES_WATER,Water,Water
@@ -332,7 +332,7 @@ RESEARCH_WALL_T5_DESC,"Tier 5 walls: welded steel panels between I-beam posts. 6
 RESEARCH_WALL_T6,Concrete T-walls,Betonnen T-muren
 RESEARCH_WALL_T6_DESC,"Tier 6 walls: concrete T-wall blocks with a scaffold walkway. 900 HP, 40 materials a cell.","Muren van tier 6: betonnen T-muurblokken met een steigerpad. 900 HP, 40 materiaal per vak."
 RESEARCH_WALL_T7,Reinforced concrete,Gewapend beton
-RESEARCH_WALL_T7_DESC,"Tier 7 walls: a tall poured wall with a parapet and a wide walkway. 1,400 HP, 60 materials a cell.","Muren van tier 7: een hoge gestorte muur met borstwering en een breed looppad. 1.400 HP, 60 materiaal per vak."
+RESEARCH_WALL_T7_DESC,"Tier 7 walls: a tall poured wall with a parapet and a wide walkway. 1,400 HP, 60 materials a cell. The dead do a tenth of their damage to it and go looking for gates and weaker walls instead.","Muren van tier 7: een hoge gestorte muur met borstwering en een breed looppad. 1.400 HP, 60 materiaal per vak. De doden doen er een tiende van hun schade op en gaan op zoek naar poorten en zwakkere muren."
 RESEARCH_REINFORCED_GATES,Reinforced gates,Versterkte poorten
 RESEARCH_REINFORCED_GATES_DESC,"Gates get twice the HP, including the gates you already have.","Poorten krijgen dubbel zoveel HP, ook de poorten die er al staan."
 RESEARCH_MG_DRILL,MG drill,MG-training
@@ -363,7 +363,7 @@ SEL_NOTE_WALL_T3,"Chain-link with razor wire. You can see through it, and so can
 SEL_NOTE_WALL_T4,A solid log palisade with a walkway behind it.,Een dichte palissade van boomstammen met een looppad erachter.
 SEL_NOTE_WALL_T5,"Welded steel panels. Strong, with gaps you can see through.","Gelaste stalen panelen. Sterk, met kieren waar je doorheen kijkt."
 SEL_NOTE_WALL_T6,Concrete T-wall blocks with a scaffold walkway.,Betonnen T-muurblokken met een steigerpad.
-SEL_NOTE_WALL_T7,Poured reinforced concrete with a parapet. The strongest wall you can build.,Gestort gewapend beton met borstwering. De sterkste muur die je kunt bouwen.
+SEL_NOTE_WALL_T7,"Poured reinforced concrete with a parapet. The dead barely scratch it, so they walk round to the gates and weaker walls.","Gestort gewapend beton met borstwering. De doden krijgen er nauwelijks vat op, dus lopen ze om naar de poorten en zwakkere muren."
 BRANCH_CONSTRUCTION,Construction,Bouw
 BRANCH_DEFENCE,Defence,Verdediging
 BRANCH_ECONOMY,Economy,Economie
@@ -444,6 +444,13 @@ SEL_TIER_VALUE,T{tier} · {hp} HP max,T{tier} · max. {hp} HP
 SEL_UPGRADING_TO,Upgrading to T{tier}: {p}%,Wordt verbeterd naar T{tier}: {p}%
 SEL_TIER_MAX,This is the strongest wall tier.,Dit is de sterkste muurtier.
 SEL_UPGRADE_SECTION,Upgrade section to T{tier},Sectie verbeteren naar T{tier}
+TIP_WALL_EXTEND,Extend the T{tier} wall,T{tier}-muur verlengen
+TIP_WALL_CHAIN,Click to keep building · right-click to stop,Klik om door te bouwen · rechtsklik om te stoppen
+SEL_FLIP_SIDE,Other side of the wall,Andere kant van de muur
+SEL_UPGRADE_GATE,Upgrade gate to T{tier},Poort verbeteren naar T{tier}
+SEL_UPGRADE_GATE_COST,"{cost} materials, paid now. A gate costs twice a wall cell; it stays usable while the crew works.","{cost} materiaal, nu betaald. Een poort kost het dubbele van een muurvak; hij blijft bruikbaar terwijl de ploeg werkt."
+SEL_UPGRADE_GATE_COST_SHORT,{cost} materials. Need {short} more.,{cost} materiaal. Je komt er {short} tekort.
+SEL_UPGRADE_GATE_NEEDS,Research {name} to upgrade this gate.,Onderzoek {name} om deze poort te verbeteren.
 SEL_UPGRADE_NEEDS,Research {name} to upgrade this wall.,Onderzoek {name} om deze muur te verbeteren.
 SEL_UPGRADE_ALL_QUEUED,The whole section is already being upgraded.,De hele sectie wordt al verbeterd.
 SEL_UPGRADE_COST,"{n} connected cells · {cost} materials, paid now.","{n} aaneengesloten vakken · {cost} materiaal, nu betaald."
@@ -590,8 +597,8 @@ CMD_ORDERS,Orders,Bevelen
 ORDER_MAN_WALL,Man wall,Muur bemannen
 ORDER_GUARD,Guard here,Hier bewaken
 ORDER_RETURN,Return,Terug
-CMD_HINT_PICK,Man wall: drag along a wall with a walkway. Guard here: click open ground. Return: back to the barracks.,Muur bemannen: sleep langs een muur met een looppad. Hier bewaken: klik op open grond. Terug: naar de barakken.
-CMD_HINT_MAN_WALL,"Drag along a wall. Orange cells have a walkway (tier 4, 6, 7 or an MG tower on the wall); red cells are skipped. Right-click cancels.","Sleep langs een muur. Oranje vakken hebben een looppad (tier 4, 6, 7 of een MG-toren op de muur); rode vakken worden overgeslagen. Rechtsklik annuleert."
+CMD_HINT_PICK,"Right-click a wall with a walkway: the squad mans it. Right-click open ground: it guards there. Works on the minimap too. The buttons above do the same with a drag or click; Return sends it back to the barracks.","Rechtsklik op een muur met looppad: de groep bemant hem. Rechtsklik op open grond: de groep bewaakt die plek. Werkt ook op de minimap. De knoppen hierboven doen hetzelfde met slepen of klikken; Terug stuurt de groep naar de barakken."
+CMD_HINT_MAN_WALL,"Drag along a wall. Orange cells have a walkway (tier 4, 6, 7 or an MG tower on the wall); red cells are skipped. Soldiers go up by wall stairs. Right-click cancels.","Sleep langs een muur. Oranje vakken hebben een looppad (tier 4, 6, 7 of een MG-toren op de muur); rode vakken worden overgeslagen. Soldaten gaan omhoog via een muurtrap. Rechtsklik annuleert."
 CMD_HINT_GUARD,Click open ground. The squad holds within 8 m of that spot. Right-click cancels.,Klik op open grond. De groep houdt stand binnen 8 m van die plek. Rechtsklik annuleert.
 TOOL_MAN_WALL,Man wall,Muur bemannen
 TOOL_GUARD,Guard here,Hier bewaken
@@ -599,6 +606,8 @@ HINT_MAN_WALL,Drag along a wall with a walkway to man it.,Sleep langs een muur m
 HINT_GUARD,Click open ground for the squad to hold.,Klik op open grond die de groep moet vasthouden.
 TIP_ORDER_MAN_WALL,{name}: man wall,{name}: muur bemannen
 TIP_ORDER_GUARD,{name}: guard here,{name}: hier bewaken
+TIP_QUICK_MAN_WALL,Right-click: {name} mans this wall,Rechtsklik: {name} bemant deze muur
+TIP_QUICK_GUARD,Right-click: {name} guards here,Rechtsklik: {name} bewaakt deze plek
 TIP_WALKWAY_CELLS,{n} walkway cells,{n} vakken met looppad
 TIP_WALKWAY_CELLS_ONE,1 walkway cell,1 vak met looppad
 TIP_WALKWAY_CELLS_SKIP,{n} walkway cells · {skip} skipped,{n} vakken met looppad · {skip} overgeslagen
@@ -728,7 +737,7 @@ SEL_RADAR_RANGE,Range,Bereik
 SEL_RADAR_CONTACTS,In range,Binnen bereik
 SEL_RADAR_SWEEP,Sweep,Rondgang
 SEL_METRES,{n} m,{n} m
-SEL_RADAR_RANGE_UP,{n} m (+50%),{n} m (+50%)
+SEL_RADAR_RANGE_UP,{n} m (+{p}%),{n} m (+{p}%)
 SEL_RADAR_CONTACTS_VALUE,{n} groups · ~{w},{n} groepen · ~{w}
 SEL_RADAR_CONTACTS_NONE,Nothing,Niets
 SEL_RADAR_SWEEP_VALUE,Every {s} s,Elke {s} s
@@ -890,6 +899,7 @@ ERR_STEEP,Too steep for a road: vehicles cannot drive here.,Te steil voor een we
 ERR_BLOCKS_EXIT,"This would block a garage or hangar door: keep the two cells in front of the doors clear (roads are fine).","Dit blokkeert de deur van een garage of hangar: houd de twee vakken voor de deuren vrij (wegen mogen wel)."
 _BLOCK_STEP_3F_UI,Step 3f UI strings (DesignPiet) start here,Stap 3f UI-teksten (DesignPiet) beginnen hier
 CAT_ROADS,Roads,Wegen
+CAT_FIRE_SUPPORT,Fire support,Vuursteun
 TOOL_PATH,Gravel path,Grindpad
 TOOL_ROAD,Road,Weg
 TOOL_ROAD_REMOVE,Remove road,Weg weghalen
@@ -915,7 +925,7 @@ RESEARCH_MOTOR_POOL_DESC,"Mechanics and a garage. High Command can then send a p
 RESEARCH_PAVED_ROADS,Paved roads,Verharde wegen
 RESEARCH_PAVED_ROADS_DESC,Asphalt instead of gravel: vehicles drive 1.7× faster on it.,Asfalt in plaats van grind: voertuigen rijden er 1.7× sneller.
 RESEARCH_HEAVY_ARMOUR,Heavy armour,Zwaar pantser
-RESEARCH_HEAVY_ARMOUR_DESC,A heavy hangar and a main battle tank. The tank crushes walkers and its gun clears crowds.,Een zware hangar en een gevechtstank. De tank verplettert lopers en zijn kanon ruimt groepen op.
+RESEARCH_HEAVY_ARMOUR_DESC,"A heavy hangar and a main battle tank. The tank crushes walkers, its gun clears crowds and it drives straight through forest, flattening the trees.","Een zware hangar en een gevechtstank. De tank verplettert lopers, zijn kanon ruimt groepen op en hij rijdt dwars door bos, de bomen gaan plat."
 CMD_TAB_TROOPS,Troops,Troepen
 CMD_TAB_VEHICLES,Vehicles,Voertuigen
 CMD_TAB_TROOPS_N,Troops ({n}),Troepen ({n})
@@ -993,7 +1003,7 @@ HINT_VEH_MOVE,Click the ground to drive there and hold. Right-click cancels.,Kli
 HINT_VEH_PATROL,Click two points: the vehicle drives between them.,Klik twee punten: het voertuig rijdt ertussen heen en weer.
 HINT_VEH_SORTIE,"Click a spot: it drives there, fights until it is quiet for 20 s, then comes back.","Klik een plek: het rijdt erheen, vecht tot het 20 s stil is en komt dan terug."
 HINT_VEH_GUARD,Click a spot to hold within 15 m and face threats.,Klik een plek om binnen 15 m stand te houden en naar dreiging te draaien.
-VEH_HINT_PICK,Pick an order. Right-click the ground to move there.,Kies een bevel. Rechtsklik op de grond om erheen te rijden.
+VEH_HINT_PICK,Pick an order. Right-click the ground or the minimap to move there.,Kies een bevel. Rechtsklik op de grond of de minimap om erheen te rijden.
 VEH_HINT_MOVE,Click the ground to drive there.,Klik op de grond om erheen te rijden.
 VEH_HINT_PATROL_1,Click the first patrol point.,Klik het eerste patrouillepunt.
 VEH_HINT_PATROL_2,Click the second patrol point.,Klik het tweede patrouillepunt.
@@ -1237,6 +1247,72 @@ ERR_ARTY_REFUSED,The guns cannot fire there,De stukken kunnen daar niet op vuren
 JOB_GUN_CREW,Gun crew,Stukbemanning
 NOISE_SRC_ARTILLERY,Artillery,Artillerie
 BRANCH_ARTILLERY,Artillery,Artillerie
+MINIMAP_TIP,"Click or drag: look there. Right-click: send the selected squad, vehicle or drone there.","Klik of sleep: kijk daar. Rechtsklik: stuur de geselecteerde groep, het voertuig of de drone daarheen."
+LEVEL_WINDMILL_1,Large windmill,Grote windmolen
+LEVEL_WINDMILL_2,Wind turbine,Windturbine
+RESEARCH_LARGE_WINDMILLS,Large windmills,Grote windmolens
+RESEARCH_LARGE_WINDMILLS_DESC,Upgrade a windmill in place to a large windmill: 24 kW instead of 8 kW in full wind.,Upgrade een windmolen ter plekke naar een grote windmolen: 24 kW in plaats van 8 kW bij volle wind.
+RESEARCH_WIND_TURBINES,Wind turbines,Windturbines
+RESEARCH_WIND_TURBINES_DESC,"Upgrade a large windmill to a wind turbine: 56 kW in full wind, seven small mills in one.","Upgrade een grote windmolen naar een windturbine: 56 kW bij volle wind, zeven kleine molens in één."
+SEL_LEVEL,Level,Niveau
+SEL_LEVEL_VALUE,{n} of {max},{n} van {max}
+SEL_LEVEL_STAT_KW,Full wind,Volle wind
+SEL_LEVEL_STAT_KW_VALUE,{v} kW,{v} kW
+SEL_LEVEL_ARROW,{a} → {b},{a} → {b}
+SEL_LEVEL_UPGRADE,Upgrade to {name},Upgrade naar {name}
+SEL_LEVEL_UPGRADE_ALL,Upgrade all ({n}) · {cost} materials,Alles upgraden ({n}) · {cost} materiaal
+SEL_LEVEL_UPGRADE_ALL_TIP,"Every building of this type goes up one level, lowest first, while materials last. {n} can go up.","Elk gebouw van dit type gaat één niveau omhoog, laagste eerst, zolang het materiaal strekt. {n} kunnen omhoog."
+SEL_LEVEL_LOCKED_TIP,Not researched yet. Click to open research.,Nog niet onderzocht. Klik om onderzoek te openen.
+SEL_LEVEL_NEEDS,Research {name} first. Click to open research.,Onderzoek eerst {name}. Klik om onderzoek te openen.
+SEL_LEVEL_COST,"{cost} materials. Upgraded in place, no crew needed.","{cost} materiaal. Ter plekke geüpgraded, geen ploeg nodig."
+SEL_LEVEL_COST_SHORT,{cost} materials. Need {short} more.,{cost} materiaal. Je komt er {short} tekort.
+SEL_LEVEL_TOP,Highest level.,Hoogste niveau.
+TOAST_LEVEL_UP,Upgraded. {n} materials used.,Geüpgraded. {n} materiaal gebruikt.
+TOAST_LEVEL_UP_ALL,{n} buildings upgraded. {cost} materials used.,{n} gebouwen geüpgraded. {cost} materiaal gebruikt.
+ERR_NO_LEVELS,This building has no upgrades.,Dit gebouw heeft geen upgrades.
+ERR_MAX_LEVEL,Already at the highest level.,Al op het hoogste niveau.
+LEVEL_POLE_1,Power pylon,Stroommast
+LEVEL_POLE_2,HV pylon,Hoogspanningsmast HV
+RESEARCH_POWER_PYLONS,Power pylons,Stroommasten
+RESEARCH_POWER_PYLONS_DESC,Upgrade a pole in place to a power pylon: 24 m spans instead of 12 m.,Upgrade een paal ter plekke naar een stroommast: overspanning 24 m in plaats van 12 m.
+RESEARCH_HV_LINES,High-voltage lines,Hoogspanningslijnen
+RESEARCH_HV_LINES_DESC,"Upgrade a power pylon to an HV pylon: 48 m spans between pylons, feeds buildings within 24 m.","Upgrade een stroommast naar een hoogspanningsmast: 48 m tussen masten, voedt gebouwen binnen 24 m."
+SEL_LEVEL_STAT_SPAN,Span,Overspanning
+SEL_LEVEL_STAT_M_VALUE,{v} m,{v} m
+LEVEL_RADAR_TOWER_1,Heavy radar,Zware radar
+LEVEL_RADAR_TOWER_2,Phased-array radar,Phased-array-radar
+RESEARCH_HEAVY_RADAR,Heavy radar,Zware radar
+RESEARCH_HEAVY_RADAR_DESC,"Upgrade a radar tower in place: range x1.5, sweep every 3 s, draws 8 kW.","Upgrade een radartoren ter plekke: bereik x1,5, elke 3 s een rondgang, trekt 8 kW."
+RESEARCH_PHASED_ARRAY,Phased-array radar,Phased-array-radar
+RESEARCH_PHASED_ARRAY_DESC,"Upgrade a heavy radar: range x2.2, sweep every 2 s, draws 12 kW.","Upgrade een zware radar: bereik x2,2, elke 2 s een rondgang, trekt 12 kW."
+SEL_LEVEL_STAT_RANGE,Range bonus,Bereikbonus
+SEL_LEVEL_STAT_PCT_VALUE,+{v}%,+{v}%
+LEVEL_TENT_1,Large tent,Grote tent
+LEVEL_TENT_2,Prefab hut,Woonunit
+RESEARCH_LARGE_TENTS,Large tents,Grote tenten
+RESEARCH_LARGE_TENTS_DESC,Upgrade a tent in place to a large tent: 8 beds instead of 4.,Upgrade een tent ter plekke naar een grote tent: 8 bedden in plaats van 4.
+RESEARCH_PREFAB_HUTS,Prefab huts,Woonunits
+RESEARCH_PREFAB_HUTS_DESC,"Upgrade a large tent to a prefab hut: 12 beds on the same spot, much sturdier.","Upgrade een grote tent naar een woonunit: 12 bedden op dezelfde plek, veel steviger."
+SEL_LEVEL_STAT_BEDS_VALUE,{v},{v}
+STRUCT_SEARCHLIGHT,Searchlight,Zoeklicht
+HINT_SEARCHLIGHT,"On open ground (own light tower) or on a wall. Lights a pool 26 m ahead at night and sweeps round its facing; R turns it. Needs 2 kW at night. The dead come to the light.","Op open grond (eigen lichtmast) of op een muur. Verlicht 's nachts een vlek 26 m voor zich en zwaait rond zijn richting; R draait hem. Heeft 's nachts 2 kW nodig. De doden komen op het licht af."
+SEL_NOTE_SEARCHLIGHT,"Lit at night only. Walkers in the pool are seen and soldiers hit them 50 % more often, but the light draws the dead. Dark without power.","Brandt alleen 's nachts. Lopers in de lichtvlek zijn zichtbaar en soldaten raken ze 50 % vaker, maar het licht trekt de doden aan. Donker zonder stroom."
+SEL_LIGHT_ON,Lit,Brandt
+SEL_LIGHT_OFF,Dark,Donker
+SEL_LIGHT_OFF_DAY,Off by day,Overdag uit
+MODE_AUTO_LIGHT,Always on,Altijd aan
+MODE_HORDE_ALERT_LIGHT,Horde alert,Horde-alarm
+MODE_LAST_LINE_LIGHT,Last line,Laatste linie
+MODE_HOLD_LIGHT,Dark,Donker
+MODE_AUTO_LIGHT_DESC,On all night. Lights up the ground and draws the dead.,De hele nacht aan. Verlicht de grond en trekt de doden aan.
+MODE_HORDE_ALERT_LIGHT_DESC,Switches on only when 15 or more walkers are within 50 m. Dark and drawing no power on calm nights.,Gaat alleen aan bij 15 of meer lopers binnen 50 m. Donker en zonder stroomverbruik in rustige nachten.
+MODE_LAST_LINE_LIGHT_DESC,Switches on only when a wall cell within 50 m is below 50 % HP.,Gaat alleen aan als een muurvak binnen 50 m onder 50 % HP zit.
+MODE_HOLD_LIGHT_DESC,"Stays dark and uses no power. Draws nothing, shows nothing.","Blijft donker en gebruikt geen stroom. Trekt niets aan, laat niets zien."
+SEL_LIGHT_MODE,Light mode,Lichtstand
+TOAST_LIGHT_MODE,Searchlight: {mode},Zoeklicht: {mode}
+STRUCT_WALL_STAIRS,Wall stairs,Muurtrap
+ERR_STAIRS_NEED_WALKWAY,"Stairs go on open ground right against a wall with a walkway (tier 4, 6, 7 or an MG tower on the wall).","Een trap komt op open grond direct tegen een muur met looppad (tier 4, 6, 7 of een MG-toren op de muur)."
+ERR_NO_STAIRS,No way up: build wall stairs against the inside of this wall.,Geen weg naar boven: bouw een muurtrap tegen de binnenkant van deze muur.
 STRUCT_HELIPAD,Helipad,Helipad
 HINT_HELIPAD,"Landing pad for one attack helicopter, 3×3, max 4. Request the helicopter (150 CP) from the pad or the Command panel (C).","Landingsplatform voor één gevechtshelikopter, 3×3, max. 4. Vraag de helikopter (150 CP) aan via het platform of het Commandopaneel (C)."
 RESEARCH_ATTACK_HELICOPTERS,Attack helicopters,Gevechtshelikopters

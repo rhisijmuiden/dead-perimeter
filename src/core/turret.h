@@ -12,6 +12,9 @@ namespace dp {
 
 constexpr float MG_RANGE = 40.0f;
 constexpr float MG_HALF_ARC = 60.0f * DEG;
+// On a wall the MG sits on a sponson just outside the wall face: it sweeps along the wall both
+// ways (Reinder 2026-12-20), 200 degrees centred outward.
+constexpr float MG_WALL_HALF_ARC = 100.0f * DEG;
 constexpr float MG_YAW_RATE = 90.0f * DEG; // per second
 constexpr float MG_ALIGN_TOL = 3.0f * DEG;
 constexpr float MG_ROUNDS_PER_S = 10.0f;
@@ -48,6 +51,7 @@ struct MgMods {
 struct MgTurret {
 	float x = 0.0f, y = 0.0f; // pivot position (metres)
 	float yaw_center = 0.0f;
+	float half_arc = MG_HALF_ARC; // MG_WALL_HALF_ARC on a wall sponson
 	float yaw = 0.0f; // current barrel yaw
 	int target = -1;
 	float retarget_timer = 0.0f;

@@ -176,3 +176,28 @@ TEST_CASE("power: grid-bucketed network matches the all-pairs reference exactly"
 	CHECK(far[2].connected);
 	CHECK_FALSE(far[1].connected);
 }
+
+TEST_CASE("power: per-carrier reach, pair links at the longer reach, consumers within the feed") {
+	std::vector<PowerNode> n(6);
+	n[0] = { 0.0f, 0.0f, PowerRole::Generator };
+	n[1] = { 10.0f, 0.0f, PowerRole::Pole }; // plain pole (call reach 12)
+	n[2] = { 50.0f, 0.0f, PowerRole::Pole }; // HV pylon: 40 m from the pole, links at its 48 m
+	n[2].reach = 48.0f;
+	n[2].feed = 24.0f;
+	n[3] = { 70.0f, 0.0f, PowerRole::Consumer }; // 20 m from the pylon: inside its feed
+	n[4] = { 50.0f, 30.0f, PowerRole::Consumer }; // 30 m: outside the feed
+	n[5] = { 95.0f, 0.0f, PowerRole::Pole }; // plain pole 45 m from the pylon: linked by the pylon's reach
+	compute_power(n);
+	CHECK(n[2].connected);
+	CHECK(n[3].connected);
+	CHECK(n[3].parent == 2);
+	CHECK_FALSE(n[4].connected);
+	CHECK(n[5].connected);
+	CHECK(n[5].grid == n[0].grid);
+	// Back to plain reach: the pylon is cut off.
+	n[2].reach = 0.0f;
+	n[2].feed = 0.0f;
+	compute_power(n);
+	CHECK_FALSE(n[2].connected);
+	CHECK_FALSE(n[3].connected);
+}

@@ -276,7 +276,7 @@ void Game::assign_jobs() {
 	std::vector<int> &room = bed_room_;
 	room.assign(structures.size(), 0);
 	for (size_t i = 0; i < structures.size(); ++i) {
-		room[i] = structures[i].kind == Kind::Tent ? TENT_HOUSING : (structures[i].kind == Kind::Barracks ? BARRACKS_HOUSING : 0);
+		room[i] = structures[i].kind == Kind::Tent ? tent_beds(structures[i].level) : (structures[i].kind == Kind::Barracks ? BARRACKS_HOUSING : 0);
 	}
 	assign_soldier_beds(room);
 	size_t si = 0;
@@ -300,7 +300,8 @@ Game::HousingParts Game::housing_parts() const {
 	HousingParts h;
 	h.post = housing_post();
 	for (const Structure &s : structures) {
-		h.tents += s.kind == Kind::Tent ? TENT_HOUSING : 0;
+		h.tents += s.kind == Kind::Tent ? tent_beds(s.level) : 0;
+		h.tent_count += s.kind == Kind::Tent ? 1 : 0;
 		h.barracks += s.kind == Kind::Barracks ? BARRACKS_HOUSING : 0;
 	}
 	return h;
@@ -860,7 +861,7 @@ bool Game::survivor_walkable(int cell) const {
 		return true;
 	}
 	const Kind k = structures[static_cast<size_t>(si)].kind;
-	return k == Kind::Field || k == Kind::Airstrip || is_gate(k); // own gates let survivors through, open or closed
+	return k == Kind::Field || k == Kind::Stairs || k == Kind::Airstrip || is_gate(k); // own gates let survivors through, open or closed; stairs and the airstrip are walked over
 }
 
 int Game::friendly_local(int cell) const {

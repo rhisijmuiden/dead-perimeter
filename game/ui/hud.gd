@@ -16,7 +16,11 @@ const BasePanel := preload("res://ui/base_panel.gd")
 const PowerPanel := preload("res://ui/power_panel.gd")
 const ResearchPanel := preload("res://ui/research_panel.gd")
 const CommandPanel := preload("res://ui/command_panel.gd")
+const Minimap := preload("res://ui/minimap.gd")
+## Bottom-left overview map; the left panels and the selection panel end above it.
+const MINIMAP_BOTTOM := -24.0 - 232.0 - 12.0 - 16.0
 const IntelSelection := preload("res://ui/intel_selection.gd")
+const LevelSelection := preload("res://ui/level_selection.gd")
 const ContactsList := preload("res://ui/contacts_list.gd")
 const VehicleSelection := preload("res://ui/vehicle_selection.gd")
 const VehicleSection := preload("res://ui/vehicle_section.gd")
@@ -65,6 +69,7 @@ var _toast_tween: Tween
 var _hint_label: Label
 var _overlay_btn: Button
 var _build_plate: PanelContainer
+var _build_shift := 0.0  # px the build bar is slid right to clear the selection panel
 var _repair_btn: Button
 var _repair_label: Label
 var _upgrade_label: Label
@@ -96,6 +101,7 @@ var _base_selecting := false  # true while the base panel's "show" selects a cel
 var _troop_alert_s := -1
 # Step 3e.
 var _intel_sel: VBoxContainer     # intel_selection.gd inside the selection panel
+var _level_sel: VBoxContainer     # level_selection.gd (building levels) inside the selection panel
 var _contacts: PanelContainer     # contacts_list.gd under the alerts
 var _mine_row: VBoxContainer      # lay / re-arm / clear switch over the build tiles
 var _mine_btns := {}
@@ -127,6 +133,7 @@ func _ready() -> void:
 	_build_noise_panel()
 	_build_alerts()
 	_build_contacts()
+	_build_minimap()
 	_build_selection_panel()
 	_build_build_bar()
 	_build_speed()
@@ -165,6 +172,7 @@ func setup(p_world: Node, p_build: Node, p_rig: Node3D) -> void:
 	build.category_changed.connect(_on_category_changed)
 	build.tier_changed.connect(func(_t: int) -> void: _refresh_tier_row())
 	build.squad_selected.connect(_on_squad_selected)
+	_minimap.setup(world, build, rig)
 	build.vehicle_selected.connect(_on_vehicle_selected)
 	_veh_sel.world = world
 	_veh_sel.build = build
@@ -181,6 +189,8 @@ func setup(p_world: Node, p_build: Node, p_rig: Node3D) -> void:
 	_arty_sel.world = world
 	_arty_sel.build = build
 	_arty_sel.hud = self
+	_level_sel.world = world
+	_level_sel.hud = self
 	_heli_sel.world = world
 	_heli_sel.build = build
 	_heli_sel.hud = self
@@ -660,6 +670,23 @@ func _build_alerts() -> void:
 
 
 # =============================================================================
+# Minimap (bottom left)
+# =============================================================================
+
+var _minimap: Control
+
+func _build_minimap() -> void:
+	var p := UIKit.plate()
+	p.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	p.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	p.offset_left = 24
+	p.offset_bottom = -24
+	add_child(p)
+	_minimap = Minimap.new()
+	p.add_child(_minimap)
+
+
+# =============================================================================
 # Selection panel (bottom left)
 # =============================================================================
 
@@ -667,7 +694,7 @@ func _build_selection_panel() -> void:
 	var p := UIKit.plate()
 	p.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
 	p.offset_left = 24
-	p.offset_bottom = -24
+	p.offset_bottom = MINIMAP_BOTTOM
 	p.offset_right = 24 + 380
 	p.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	p.visible = false
@@ -892,7 +919,8 @@ func _build_selection_panel() -> void:
 	turret.add_child(auto_note)
 	var modes := UIKit.vbox(6)
 	var mhead := UIKit.hbox(8)
-	mhead.add_child(UIKit.label("SEL_FIRE_MODE", "HudCaption"))
+	var mode_head := UIKit.label("SEL_FIRE_MODE", "HudCaption")
+	mhead.add_child(mode_head)
 	modes.add_child(mhead)
 	var mgrid := GridContainer.new()
 	mgrid.columns = 2
@@ -941,6 +969,11 @@ func _build_selection_panel() -> void:
 	gauges.add_child(overheat)
 	turret.add_child(gauges)
 	v.add_child(turret)
+
+	# Building levels (power-grid pass): windmill -> large windmill -> wind turbine.
+	_level_sel = LevelSelection.new()
+	_level_sel.visible = false
+	v.add_child(_level_sel)
 
 	# Detection structures (step 3e): drone station, radar tower, motion sensor.
 	_intel_sel = IntelSelection.new()
@@ -1007,7 +1040,7 @@ func _build_selection_panel() -> void:
 			"hq": hq, "hq_prog": hq_prog, "hq_prog_lbl": hq_prog_lbl, "hq_prog_pct": hq_prog_pct, "hq_bar": hq_bar,
 			"hq_eta": hq_eta, "hq_btn": hq_btn, "hq_note": hq_note,
 			"turret": turret, "auto_btn": auto_btn, "auto_note": auto_note, "modes": modes, "mode_btns": mode_btns,
-			"mode_desc": mode_desc, "gauges": gauges, "gauge": gauge, "overheat": overheat}
+			"mode_desc": mode_desc, "mode_head": mode_head, "gauges": gauges, "gauge": gauge, "overheat": overheat}
 
 
 # =============================================================================
@@ -1382,7 +1415,7 @@ func _build_base_panel() -> void:
 	_base.offset_left = 24
 	_base.offset_right = 24 + 420
 	_base.offset_top = 84
-	_base.offset_bottom = -24
+	_base.offset_bottom = MINIMAP_BOTTOM
 	_base.visible = false
 	_base.closed.connect(close_base_panel)
 	_base.focus_cell.connect(func(cell: Vector2i) -> void:
@@ -1481,7 +1514,7 @@ func _build_command_panel() -> void:
 	_command.offset_left = 24
 	_command.offset_right = 24 + 440
 	_command.offset_top = 84
-	_command.offset_bottom = -24
+	_command.offset_bottom = MINIMAP_BOTTOM
 	_command.visible = false
 	_command.closed.connect(close_command_panel)
 	_command.open_research.connect(func(node: String) -> void: open_research_panel(false, node))
@@ -1705,6 +1738,28 @@ func _on_poll() -> void:
 	_refresh_tier_row()
 	_refresh_contacts()
 	_watch_vehicles()
+	_keep_build_bar_clear()
+
+
+## The build bar sits bottom centre and the selection panel bottom left: at 1920 wide a wide
+## category reaches under the selection panel. Slide the bar right of the panel while both are
+## open (as far as the screen allows), back to centre otherwise.
+func _keep_build_bar_clear() -> void:
+	if not is_instance_valid(_build_plate):
+		return
+	var shift := 0.0
+	if _sel.panel.visible and _build_plate.visible:
+		var sr: Rect2 = _sel.panel.get_global_rect()
+		var bw := _build_plate.size.x
+		var vw := get_viewport_rect().size.x
+		var centred_left := (vw - bw) * 0.5
+		if sr.end.x + 12.0 > centred_left and sr.position.y < get_viewport_rect().size.y - 24.0:
+			shift = minf(sr.end.x + 12.0 - centred_left, maxf(0.0, vw - 24.0 - (centred_left + bw)))
+	var dx := shift - _build_shift
+	if absf(dx) > 0.5:
+		_build_plate.offset_left += dx
+		_build_plate.offset_right += dx
+		_build_shift = shift
 
 
 ## Research tree cache (step 3b): which build kinds are still locked and by which node.
@@ -2077,7 +2132,7 @@ func _on_tool_changed(tool: String) -> void:
 
 
 func _on_preview_changed(info: Dictionary) -> void:
-	if build.tool == "" or info.get("offmap", false):
+	if (build.tool == "" and not info.get("quick", false)) or info.get("offmap", false):
 		_tip.visible = false
 		return
 	var tool := str(info.get("tool", ""))
@@ -2107,6 +2162,8 @@ func _on_preview_changed(info: Dictionary) -> void:
 		_tip_labels.tier.text = tr("TIP_TIER").format({"tier": tier, "name": tr(Catalog.tier_name_key(tier))})
 	if tool == "upgrade":
 		_tip_labels.name.text = tr("TIP_UPGRADE_TO").format({"tier": tier})
+	elif tool == "wall" and info.get("extend", false):
+		_tip_labels.name.text = tr("TIP_WALL_EXTEND").format({"tier": tier})
 	elif tool == "demolish" and str(info.get("structure", "")) == "command_post":
 		_tip_labels.name.text = tr("STRUCT_COMMAND_POST")
 	elif tool == "demolish" and str(info.get("structure", "")) != "":
@@ -2115,6 +2172,9 @@ func _on_preview_changed(info: Dictionary) -> void:
 		_tip_labels.name.text = tr(name_key)
 	var count: int = info.get("count", 1)
 	_tip_labels.count.text = tr("TIP_CELLS").format({"n": count}) if tool in Catalog.LINE_TOOLS and count > 1 else ""
+	if tool == "wall" and info.get("chain", false):
+		# Polyline: the next line starts where the last one ended.
+		_tip_labels.count.text = (_tip_labels.count.text + "  ·  " if _tip_labels.count.text != "" else "") + tr("TIP_WALL_CHAIN")
 	if info.has("size"):
 		var sz: Vector2i = info.size
 		_tip_labels.count.text = tr("TIP_SIZE").format({"w": sz.x, "h": sz.y})
@@ -2151,7 +2211,8 @@ func _squad_tip(tool: String, info: Dictionary) -> void:
 	_tip_labels.tier_row.visible = false
 	_tip_labels.cost_row.visible = false
 	_tip_labels.keys.visible = false
-	_tip_labels.name.text = tr("TIP_ORDER_" + tool.to_upper()).format({"name": Catalog.squad_name(sq)})
+	var tip_key := ("TIP_QUICK_" if info.get("quick", false) else "TIP_ORDER_") + tool.to_upper()
+	_tip_labels.name.text = tr(tip_key).format({"name": Catalog.squad_name(sq)})
 	var n: int = info.get("count", 0)
 	var bad: int = info.get("bad", 0)
 	if tool == "man_wall" and n > 0:
@@ -2297,7 +2358,7 @@ func _refresh_selection() -> void:
 	_sel.name.text = tr(Catalog.name_key(kind))
 	_sel.grid.text = tr("SEL_GRID").format({"x": cell.x, "y": cell.y})
 	var powered: bool = info.get("powered", false)
-	var needs_power := kind in ["mg_nest", "gate", "vehicle_gate", "pole", "water_pump", "barracks", "ciws", "motion_sensor",
+	var needs_power := kind in ["mg_nest", "gate", "vehicle_gate", "pole", "water_pump", "barracks", "ciws", "motion_sensor", "searchlight",
 			"drone_station", "radar_tower", "garage", "heavy_hangar", "radio_mast"]
 	if Catalog.is_gate(kind):
 		var open: bool = build.is_gate_open(cell, info)
@@ -2328,6 +2389,9 @@ func _refresh_selection() -> void:
 	_refresh_turret_selection(kind, info)
 	_intel_sel.refresh(kind, cell, info, state, _sel.status)
 	_arty_sel.refresh(kind, info, state, _sel.status)
+	var level_name: String = _level_sel.refresh(kind, cell, info, state)
+	if level_name != "":
+		_sel.name.text = tr(level_name)
 	_heli_sel.refresh(kind, cell, info, _sel.status)
 	_gs_sel.refresh(kind, cell, info, _sel.status)
 	_veh_sel.refresh(kind, cell, info)
@@ -2341,8 +2405,10 @@ func _refresh_selection() -> void:
 	if Catalog.is_gate(kind):
 		var open: bool = build.is_gate_open(cell, info)
 		_sel.gate.text = tr("SEL_CLOSE_GATE" if open else "SEL_OPEN_GATE") + "   G"
-	_sel.rotate.visible = kind == "mg_nest" and world.has_method("rotate_structure")
-	_sel.rotate.text = tr("SEL_ROTATE") + "   R"
+	_sel.rotate.visible = kind in ["mg_nest", "searchlight"] and world.has_method("rotate_structure")
+	# A wall MG sits on a sponson outside the wall; R moves it to the other face.
+	var flip := kind == "mg_nest" and bool(info.get("on_wall", false))
+	_sel.rotate.text = tr("SEL_FLIP_SIDE" if flip else "SEL_ROTATE") + "   R"
 	_sel.demolish.visible = kind != "command_post"
 	_sel.demolish.text = tr("SEL_DEMOLISH")
 
@@ -2352,15 +2418,16 @@ func _refresh_selection() -> void:
 ## fire modes; the CIWS shows barrel heat and spin.
 func _refresh_turret_selection(kind: String, info: Dictionary) -> void:
 	var is_ciws := kind == "ciws"
+	var is_light := kind == "searchlight"
 	var is_mg := kind == "mg_nest" and world.has_method("upgrade_turret")
-	_sel.turret.visible = is_ciws or is_mg
+	_sel.turret.visible = is_ciws or is_mg or is_light
 	if not _sel.turret.visible:
 		return
 	var automatic := bool(info.get("automatic", false))
 	var powered := bool(info.get("powered", false))
 	_sel.auto_btn.visible = is_mg and not automatic
 	_sel.auto_note.visible = is_mg and not automatic
-	_sel.modes.visible = is_ciws or automatic
+	_sel.modes.visible = is_ciws or automatic or is_light
 	_sel.gauges.visible = is_ciws
 	if is_mg and not automatic:
 		var btn: Button = _sel.auto_btn
@@ -2402,12 +2469,28 @@ func _refresh_turret_selection(kind: String, info: Dictionary) -> void:
 		_sel.art.texture = UIKit.icon_texture("auto_turret", true)
 		_sel.note.text = tr("SEL_NOTE_AUTO_TURRET")
 	var mode := str(info.get("mode", "auto"))
+	# A searchlight uses the same four modes, but they switch a lamp, not a gun.
+	var sfx := "_LIGHT" if is_light else ""
+	_sel.mode_head.text = "SEL_LIGHT_MODE" if is_light else "SEL_FIRE_MODE"
 	for m in _sel.mode_btns:
 		var mb: Button = _sel.mode_btns[m]
-		mb.text = tr("MODE_" + m.to_upper())
+		mb.text = tr("MODE_" + m.to_upper() + sfx)
 		mb.set_pressed_no_signal(m == mode)
-		mb.tooltip_text = tr("MODE_" + m.to_upper() + "_DESC")
-	_sel.mode_desc.text = tr("MODE_" + mode.to_upper() + "_DESC")
+		mb.tooltip_text = tr("MODE_" + m.to_upper() + sfx + "_DESC")
+	_sel.mode_desc.text = tr("MODE_" + mode.to_upper() + sfx + "_DESC")
+	if is_light:
+		var night := bool(state.get("is_night", false))
+		_sel.mode_desc.add_theme_color_override(&"font_color", T.TEXT_MUTED)
+		if bool(info.get("lit", false)):
+			_sel.status.text = tr("SEL_LIGHT_ON")
+			_sel.status.add_theme_color_override(&"font_color", T.ACCENT)
+		elif night and not powered and mode != "hold":
+			_sel.status.text = tr("SEL_UNPOWERED")
+			_sel.status.add_theme_color_override(&"font_color", T.DANGER)
+		else:
+			_sel.status.text = tr("SEL_LIGHT_OFF" if night else "SEL_LIGHT_OFF_DAY")
+			_sel.status.add_theme_color_override(&"font_color", T.TEXT_MUTED)
+		return
 	_sel.mode_desc.add_theme_color_override(&"font_color", T.DANGER if mode == "hold" else T.TEXT_MUTED)
 	# Unpowered automatic turrets and CIWS do not fire: say so where the status sits.
 	if not powered:
@@ -2454,7 +2537,9 @@ func _on_turret_mode(mode: String) -> void:
 	var cell: Vector2i = _sel.cell
 	if cell.x >= 0 and world.has_method("set_turret_mode"):
 		world.call("set_turret_mode", cell, mode)
-		show_toast(tr("TOAST_TURRET_MODE").format({"mode": tr("MODE_" + mode.to_upper())}))
+		var light := str(_sel.info.get("structure", "")) == "searchlight"
+		show_toast(tr("TOAST_LIGHT_MODE" if light else "TOAST_TURRET_MODE").format(
+				{"mode": tr("MODE_" + mode.to_upper() + ("_LIGHT" if light else ""))}))
 	_refresh_selection()
 
 
@@ -2562,16 +2647,20 @@ func _refresh_jobs(kind: String, info: Dictionary) -> bool:
 
 ## Wall tier line, upgrade progress and the "Upgrade section to Tn" button (step 3b).
 func _refresh_wall_selection(kind: String, info: Dictionary) -> void:
-	var is_wall := kind == "wall" and info.has("tier")
+	# Gates carry a wall tier too and upgrade in place (one gate = its own section, double cost).
+	var gate := Catalog.is_gate(kind)
+	var is_wall := (kind == "wall" or gate) and info.has("tier")
 	_sel.wall.visible = is_wall
 	if not is_wall:
 		_highlight_section(false)
 		return
 	var tier := clampi(int(info.get("tier", 1)), 1, Catalog.MAX_TIER)
-	_sel.name.text = tr(Catalog.tier_name_key(tier))
-	_sel.note.text = tr("SEL_NOTE_WALL_T%d" % tier)
+	var full_hp := roundi(float(info.get("max_hp", 0.0))) if gate else Catalog.tier_hp(tier)
+	if not gate:
+		_sel.name.text = tr(Catalog.tier_name_key(tier))
+		_sel.note.text = tr("SEL_NOTE_WALL_T%d" % tier)
 	_sel.tier_sw.color = Catalog.tier_color(tier)
-	_sel.tier_val.text = tr("SEL_TIER_VALUE").format({"tier": tier, "hp": Settings.fmt_int(Catalog.tier_hp(tier))})
+	_sel.tier_val.text = tr("SEL_TIER_VALUE").format({"tier": tier, "hp": Settings.fmt_int(full_hp)})
 	var upgrading := bool(info.get("upgrading", false))
 	_sel.up_box.visible = upgrading
 	if upgrading:
@@ -2582,7 +2671,7 @@ func _refresh_wall_selection(kind: String, info: Dictionary) -> void:
 	# The best researched tier, unless the player picked a lower one on the tier chips.
 	var target: int = build.effective_tier()
 	var btn: Button = _sel.up_btn
-	var sec := _section_cells(_sel.cell, tier, best)
+	var sec: Array = [[_sel.cell, upgrading]] if gate else _section_cells(_sel.cell, tier, best)
 	var n := 0
 	for c in sec:
 		if not bool(c[1]):
@@ -2604,16 +2693,18 @@ func _refresh_wall_selection(kind: String, info: Dictionary) -> void:
 	elif target <= tier:
 		btn.visible = true
 		btn.disabled = true
-		btn.text = tr("SEL_UPGRADE_SECTION").format({"tier": tier + 1})
-		_sel.up_note.text = tr("SEL_UPGRADE_NEEDS").format({"name": tr(Catalog.research_name_key("wall_t%d" % (tier + 1)))})
+		btn.text = tr("SEL_UPGRADE_GATE" if gate else "SEL_UPGRADE_SECTION").format({"tier": tier + 1})
+		_sel.up_note.text = tr("SEL_UPGRADE_GATE_NEEDS" if gate else "SEL_UPGRADE_NEEDS").format({"name": tr(Catalog.research_name_key("wall_t%d" % (tier + 1)))})
 	else:
 		btn.visible = true
 		btn.disabled = n == 0 or cost > mats
-		btn.text = tr("SEL_UPGRADE_SECTION").format({"tier": target})
+		btn.text = tr("SEL_UPGRADE_GATE" if gate else "SEL_UPGRADE_SECTION").format({"tier": target})
 		if n == 0:
 			_sel.up_note.text = tr("SEL_UPGRADE_ALL_QUEUED")
 		else:
-			_sel.up_note.text = tr("SEL_UPGRADE_COST" if cost <= mats else "SEL_UPGRADE_COST_SHORT").format(
+			var key := "SEL_UPGRADE_GATE_COST" if gate else "SEL_UPGRADE_COST"
+			var short_key := "SEL_UPGRADE_GATE_COST_SHORT" if gate else "SEL_UPGRADE_COST_SHORT"
+			_sel.up_note.text = tr(key if cost <= mats else short_key).format(
 					{"n": n, "cost": Settings.fmt_int(cost), "short": Settings.fmt_int(cost - mats)})
 	var short: bool = btn.visible and target > tier and n > 0 and cost > mats
 	_sel.up_note.add_theme_color_override(&"font_color", T.DANGER if short else T.TEXT_MUTED)
@@ -2667,8 +2758,10 @@ func _loop_preview(cell: Vector2i, target: int) -> Dictionary:
 	for v in pv.get("cells", PackedVector2Array()):
 		var c := Vector2i(v)
 		cells.append(c)
-		var t := int(world.call("get_cell_info", c).get("tier", 1))
-		full += maxi(0, Catalog.tier_cost(target) - Catalog.tier_cost(t))
+		var ci: Dictionary = world.call("get_cell_info", c)
+		var t := int(ci.get("tier", 1))
+		var mult := Catalog.GATE_UPGRADE_MULT if Catalog.is_gate(str(ci.get("structure", ""))) else 1
+		full += maxi(0, Catalog.tier_cost(target) - Catalog.tier_cost(t)) * mult
 	_loop = {"cells": cells, "n": cells.size(), "cost": int(pv.get("cost", 0)), "full": full}
 	_loop_sig = sig
 	return _loop

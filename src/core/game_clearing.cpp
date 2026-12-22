@@ -242,7 +242,7 @@ void Game::update_clearing(float dt) {
 	// the batched HP-band rebuild) at most every CLEAR_FLUSH_S, and at once when the queue is done.
 	if (clear_flushed_ < cleared_cells_.size()) {
 		clear_flush_timer_ += dt;
-		if (clear_flush_timer_ >= CLEAR_FLUSH_S || clear_queue_.empty()) {
+		if (clear_flush_timer_ >= CLEAR_FLUSH_S || (clear_queue_.empty() && !tank_felled_)) {
 			flush_clearing();
 		}
 	}
@@ -264,7 +264,26 @@ void Game::finish_clearing(size_t job) {
 	}
 }
 
+void Game::tank_flatten(float x, float y) {
+	const int cx = static_cast<int>(std::floor(x / CELL)), cy = static_cast<int>(std::floor(y / CELL));
+	if (!terrain.in_bounds(cx, cy)) {
+		return;
+	}
+	const int c = cy * terrain.w + cx;
+	if (terrain.cells[static_cast<size_t>(c)] != Terrain::Forest) {
+		return;
+	}
+	terrain.clear_trees(cx, cy); // forest -> grass; a marked cell leaves the felling queue at the next scan
+	if (static_cast<size_t>(c) < clearing_.size() && clearing_[static_cast<size_t>(c)] == 0) {
+		clearing_[static_cast<size_t>(c)] = 2; // stumps, like a felled cell
+	}
+	cleared_cells_.push_back(c);
+	tank_felled_ = true;
+	++clearing_version_;
+}
+
 void Game::flush_clearing() {
+	tank_felled_ = false;
 	clear_flushed_ = cleared_cells_.size();
 	clear_flush_timer_ = 0.0f;
 	++trees_version;

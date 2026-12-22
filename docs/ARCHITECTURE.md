@@ -593,6 +593,8 @@ canvas) with a table, lamp glow at night, antenna.
 - **Research panel** (hotkey `T`, top-bar button with RP count): the three branches as columns of node cards
   (icon, name, RP, hours, state), lines to prerequisites, click = queue (with prerequisites), right-click/×  =
   dequeue. Queue strip with progress bars, researcher count and speed; a clear "waiting for RP" state.
+  Columns that do not fit side by side wrap to the next line and the tree scrolls (wheel, scroll bar, focus);
+  header, queue and detail strip stay in place.
 - Top bar: RP and CP counters (with the dawn gains as a toast via `points_earned`).
 - **Wall tool:** tier chips (only researched tiers enabled, locked ones show the lock and node name) and the cost
   per cell; drawn preview uses the tier colour. **Upgrade tool** in the Defence category: drag along a wall,

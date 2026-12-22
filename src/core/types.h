@@ -51,6 +51,10 @@ enum class Kind : uint8_t {
 	SupplyDepot,
 	// Balance pass 2: radio mast (survivor arrivals), max RADIO_MAX.
 	RadioMast,
+	// Power-grid pass: stand-alone searchlight, on a wall cell or on its own light tower.
+	Searchlight,
+	// Reinder 2026-12-20: stairs against the inside of a walkway wall, the only way up for soldiers.
+	Stairs,
 	// Artillery (docs/ARCHITECTURE.md "Artillery"): short-range mortar pit, long-range howitzer.
 	MortarPit,
 	Howitzer,
