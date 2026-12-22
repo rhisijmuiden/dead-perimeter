@@ -35,7 +35,13 @@ core_sources = Glob("src/core/*.cpp")
 godot_sources = Glob("src/godot/*.cpp")
 
 lib_name = "game/bin/libdeadperimeter{}{}".format(env["suffix"], env["SHLIBSUFFIX"])
-library = env.SharedLibrary(lib_name, source=core_sources + godot_sources)
+godot_objs = [env.SharedObject(s) for s in godot_sources]
+# Our Godot sources include godot-cpp's GENERATED headers (gen/include/...). SCons only sees that
+# dependency once the headers exist, so with generate_bindings=yes and -j4 a cached object hit elsewhere
+# could let src/godot/*.cpp compile before the bindings were written ("object.hpp: No such file",
+# CI 2026-12-22). One generated header is enough: the bindings builder writes all of them at once.
+env.Depends(godot_objs, env.File("godot-cpp/gen/include/godot_cpp/classes/object.hpp"))
+library = env.SharedLibrary(lib_name, source=core_sources + godot_objs)
 Default(library)
 
 # Pure C++ unit tests for src/core (no Godot needed).
