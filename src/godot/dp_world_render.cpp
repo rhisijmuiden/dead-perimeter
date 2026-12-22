@@ -1608,7 +1608,8 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 	Node3D *root = memnew(Node3D);
 	v.root = root;
 	const dp::Vec2 c = s.center(); // footprint centre (multi-cell structures)
-	root->set_position(world_pos(c.x, c.y));
+	// Wall guns stand on a sponson just outside the wall face (core mount offset).
+	root->set_position(world_pos(c.x + s.mount_ox, c.y + s.mount_oy));
 	content_->add_child(root);
 	if (is_vehicle_gate(&s)) { // step 3f (end of file); not a switch case: the kind may not exist
 		make_vehicle_gate_visual(v, root, index);
@@ -1623,12 +1624,16 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 			// Static parts are one merged model (dp_buildings.cpp); turret, gun and lamp stay nodes.
 			const bool ow = s.on_wall;
 			const float deck = mg_deck_height(ow, s.tier);
-			const float leg = mg_leg_offset(ow, s.tier); // leg offset from the cell centre
-			const float base = mg_leg_base(ow, s.tier); // tier 7: the stand sits on the wall top
+			const bool sp = ow && (s.mount_ox != 0.0f || s.mount_oy != 0.0f); // on a sponson: legs to the ground
+			const float leg = sp ? 0.55f : mg_leg_offset(ow, s.tier); // leg offset from the pivot
+			const float base = sp ? 0.0f : mg_leg_base(ow, s.tier); // tier 7: the stand sits on the wall top
 			const uint32_t seed = static_cast<uint32_t>(s.x) * 73856093u ^ static_cast<uint32_t>(s.y) * 19349663u;
 			{
 				MeshBuilder mb;
 				bld::mg_tower(mb, ow, deck, leg, base, MG_PIVOT_ABOVE_DECK, seed);
+				if (sp) {
+					bld::sponson(mb, Vector3(-s.mount_ox, 0, -s.mount_oy), deck - 0.1f);
+				}
 				if (!ow) {
 					bld::ground_ao(mb, 0.0f, 0.8f, 0.62f);
 				}
@@ -2602,7 +2607,7 @@ void DPWorld::update_survivors(float real_dt) {
 			const bool ow = job->on_wall;
 			const float behind = mg_gunner_behind(ow);
 			const dp::Vec2 d = dp::yaw_dir(job->mg.yaw);
-			const dp::Vec2 c = job->center();
+			const dp::Vec2 c{ job->mg.x, job->mg.y }; // the pivot (on a wall: out on the sponson)
 			x = c.x - d.x * behind;
 			y = c.y - d.y * behind;
 			lift = ground(c.x, c.y) - ground(x, y) + mg_deck_height(ow, job->tier);
@@ -4239,7 +4244,7 @@ void DPWorld::make_ciws_visual(StructVisual &v, Node3D *root, const dp::Structur
 			add_mesh(root, box(Vector3(0.4f, 0.04f, 0.04f), m_steel_), Vector3(0, 0.45f + r * 0.32f, 0.73f));
 		}
 		drum_lo = ped;
-	} else if (s.tier >= 7) {
+	} else if (s.tier >= 7 && s.mount_ox == 0.0f && s.mount_oy == 0.0f) {
 		const float top = wall_top_height(s.tier);
 		add_mesh(root, box(Vector3(1.15f, 0.1f, 1.15f), m_steel_), Vector3(0, top + 0.05f, 0));
 		drum_lo = top + 0.1f;
@@ -4256,6 +4261,11 @@ void DPWorld::make_ciws_visual(StructVisual &v, Node3D *root, const dp::Structur
 		}
 		add_mesh(root, box(Vector3(1.4f, 0.12f, 1.4f), m_steel_), Vector3(0, deck - 0.06f, 0));
 		drum_lo = deck;
+		if (s.mount_ox != 0.0f || s.mount_oy != 0.0f) { // sponson out from the wall face
+			MeshBuilder mb;
+			bld::sponson(mb, Vector3(-s.mount_ox, 0, -s.mount_oy), deck - 0.06f);
+			add_built(root, mb, m_model_);
+		}
 	}
 	add_mesh(root, cylinder(0.48f, 0.55f, yaw_y - drum_lo, white, 14), Vector3(0, (yaw_y + drum_lo) * 0.5f, 0)); // base drum
 	Node3D *turret = memnew(Node3D);
@@ -4331,7 +4341,7 @@ void DPWorld::update_ciws_visual(StructVisual &v, const dp::Structure &s, float 
 	float want = v.ciws_pitch * 0.98f;
 	if (c.target >= 0 && static_cast<size_t>(c.target) < game_.horde.capacity() && game_.horde.alive[static_cast<size_t>(c.target)]) {
 		const size_t t = static_cast<size_t>(c.target);
-		const dp::Vec2 cc = dp::cell_center(s.x, s.y);
+		const dp::Vec2 cc{ c.x, c.y }; // the pivot (out on the sponson on a wall)
 		const float dx = game_.horde.x[t] - cc.x, dy = game_.horde.y[t] - cc.y;
 		const float dh = ground(game_.horde.x[t], game_.horde.y[t]) + 1.1f - (ground(cc.x, cc.y) + ciws_barrel_height(s.on_wall, s.tier));
 		want = std::clamp(std::atan2(dh, std::max(std::sqrt(dx * dx + dy * dy), 1.0f)), -0.6f, 0.3f);

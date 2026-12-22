@@ -99,7 +99,7 @@ STRUCT_COMMAND_POST,Command post,Commandopost
 TOOL_DEMOLISH,Demolish,Slopen
 HINT_WALL,"Drag to draw a wall, then click on to keep building (right-click stops). Start on a wall to extend it at its tier. R picks the tier.","Sleep om een muur te trekken, klik daarna verder om door te bouwen (rechtsklik stopt). Begin op een muur om hem in zijn tier te verlengen. Met R kies je de tier."
 HINT_GATE,Click a wall section to turn it into a gate.,Klik op een stuk muur om er een poort van te maken.
-HINT_MG_NEST,Click open ground or a wall. R turns the 120° field of fire.,Klik op open grond of een muur. Met R draai je het vuurveld van 120°.
+HINT_MG_NEST,"Click open ground or a wall. R turns the 120° field of fire. On a wall it hangs just outside and sweeps 200° along the wall.","Klik op open grond of een muur. Met R draai je het vuurveld van 120°. Op een muur hangt hij er net buiten en bestrijkt hij 200° langs de muur."
 HINT_GENERATOR,Powers everything its poles reach. Loud while it runs.,Levert stroom aan alles wat de palen bereiken. Luid zolang hij draait.
 HINT_POLE,Carries power 12 m. Place it within reach of a generator or pole.,Draagt stroom 12 m ver. Zet hem binnen bereik van een generator of paal.
 HINT_DEMOLISH,Click a structure to remove it. Half the materials come back.,Klik op een bouwwerk om het te slopen. De helft van het materiaal krijg je terug.
@@ -446,6 +446,7 @@ SEL_TIER_MAX,This is the strongest wall tier.,Dit is de sterkste muurtier.
 SEL_UPGRADE_SECTION,Upgrade section to T{tier},Sectie verbeteren naar T{tier}
 TIP_WALL_EXTEND,Extend the T{tier} wall,T{tier}-muur verlengen
 TIP_WALL_CHAIN,Click to keep building · right-click to stop,Klik om door te bouwen · rechtsklik om te stoppen
+SEL_FLIP_SIDE,Other side of the wall,Andere kant van de muur
 SEL_UPGRADE_GATE,Upgrade gate to T{tier},Poort verbeteren naar T{tier}
 SEL_UPGRADE_GATE_COST,"{cost} materials, paid now. A gate costs twice a wall cell; it stays usable while the crew works.","{cost} materiaal, nu betaald. Een poort kost het dubbele van een muurvak; hij blijft bruikbaar terwijl de ploeg werkt."
 SEL_UPGRADE_GATE_COST_SHORT,{cost} materials. Need {short} more.,{cost} materiaal. Je komt er {short} tekort.

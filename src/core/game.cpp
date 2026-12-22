@@ -885,9 +885,7 @@ bool Game::place(const std::string &kind_name, CellPos cell, int rotation) {
 		s.tier = wall_tier; // the wall keeps its tier under the MG (and when the MG is demolished)
 		s.max_hp += wall_max;
 		s.hp += wall_hp;
-		if (k == Kind::Ciws) {
-			ciws_setup(s); // 240 degrees centred outward
-		}
+		mount_setup(s); // on a sponson outside the wall face, sweeping along the wall
 		soldiers_back_on_cell(cell_index(cell), on_cell); // an MG deck is still a walkway
 	}
 	if (k == Kind::Gate && wall_hp >= 0.0f) {
@@ -980,6 +978,12 @@ bool Game::rotate_structure(CellPos cell, int rotation) {
 		return true;
 	}
 	s.rotation = normalize_rotation(rotation);
+	if (s.on_wall) {
+		// A wall MG faces out from its sponson; R moves it to the other face of the wall.
+		s.mount_in = !s.mount_in;
+		mount_setup(s);
+		return true;
+	}
 	s.mg.yaw_center = rotation_to_yaw(s.rotation);
 	s.mg.target = -1;
 	s.mg.retarget_timer = 0.0f;

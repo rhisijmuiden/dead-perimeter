@@ -147,6 +147,28 @@ void ground_ao(MeshBuilder &mb, float y0, float y1, float k) {
 }
 
 // ------------------------------------------------------------------ MG tower
+void sponson(MeshBuilder &mb, const Vector3 &to, float y) {
+	const Vector3 flat(to.x, 0.0f, to.z);
+	const float len = flat.length();
+	if (len < 0.1f) {
+		return;
+	}
+	const Vector3 dir = flat / len, side = Vector3(-dir.z, 0.0f, dir.x) * 0.45f, up(0, 1, 0);
+	const Vector3 p = -side + Vector3(0, y, 0);
+	face(mb, p, flat, side * 2.0f, up, C_STEEL); // deck plate, top
+	face(mb, p - Vector3(0, 0.06f, 0), side * 2.0f, flat, -up, C_DARK); // underside
+	for (float sg : { -1.0f, 1.0f }) {
+		const Vector3 e = side * sg;
+		beam(mb, e + Vector3(0, y - 0.03f, 0), e + flat + Vector3(0, y - 0.03f, 0), 0.05f, C_DARK); // stringer
+		beam(mb, e + Vector3(0, y + 0.95f, 0), e + flat * 0.62f + Vector3(0, y + 0.95f, 0), 0.025f, C_STEEL); // hand rail
+		for (float t : { 0.0f, 0.31f, 0.62f }) {
+			beam(mb, e + flat * t + Vector3(0, y, 0), e + flat * t + Vector3(0, y + 0.95f, 0), 0.022f, C_STEEL);
+		}
+		// Strut from the wall face, well below the deck, out to under the stand.
+		beam(mb, e + flat * 0.62f + Vector3(0, y - 1.5f, 0), e + flat * 0.08f + Vector3(0, y - 0.06f, 0), 0.04f, C_STEEL);
+	}
+}
+
 void mg_tower(MeshBuilder &mb, bool ow, float deck, float leg, float base, float piv, uint32_t seed) {
 	const Color leg_c = ow ? C_STEEL : C_TIMBER;
 	const float lw = ow ? 0.05f : 0.08f;

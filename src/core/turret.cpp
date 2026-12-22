@@ -10,7 +10,7 @@ bool MgTurret::in_arc(float px, float py) const {
 	if (d2 > MG_RANGE * MG_RANGE || d2 < 0.01f) {
 		return false;
 	}
-	return std::fabs(wrap_angle(yaw_of(dx, dy) - yaw_center)) <= MG_HALF_ARC;
+	return std::fabs(wrap_angle(yaw_of(dx, dy) - yaw_center)) <= half_arc;
 }
 
 int MgTurret::pick_target(const Horde &horde) const {
@@ -72,10 +72,10 @@ MgTurret::Result MgTurret::update(float dt, Horde &horde, bool lit, int &ammo, R
 	yaw = std::fabs(diff) <= step ? want : wrap_angle(yaw + (diff > 0.0f ? step : -step));
 	// Never leave the arc.
 	const float off = wrap_angle(yaw - yaw_center);
-	if (off > MG_HALF_ARC) {
-		yaw = wrap_angle(yaw_center + MG_HALF_ARC);
-	} else if (off < -MG_HALF_ARC) {
-		yaw = wrap_angle(yaw_center - MG_HALF_ARC);
+	if (off > half_arc) {
+		yaw = wrap_angle(yaw_center + half_arc);
+	} else if (off < -half_arc) {
+		yaw = wrap_angle(yaw_center - half_arc);
 	}
 
 	const float aim_err = std::fabs(wrap_angle(want - yaw));

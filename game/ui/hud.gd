@@ -2350,7 +2350,9 @@ func _refresh_selection() -> void:
 		var open: bool = build.is_gate_open(cell, info)
 		_sel.gate.text = tr("SEL_CLOSE_GATE" if open else "SEL_OPEN_GATE") + "   G"
 	_sel.rotate.visible = kind in ["mg_nest", "searchlight"] and world.has_method("rotate_structure")
-	_sel.rotate.text = tr("SEL_ROTATE") + "   R"
+	# A wall MG sits on a sponson outside the wall; R moves it to the other face.
+	var flip := kind == "mg_nest" and bool(info.get("on_wall", false))
+	_sel.rotate.text = tr("SEL_FLIP_SIDE" if flip else "SEL_ROTATE") + "   R"
 	_sel.demolish.visible = kind != "command_post"
 	_sel.demolish.text = tr("SEL_DEMOLISH")
 
