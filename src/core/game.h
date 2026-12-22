@@ -31,6 +31,15 @@ constexpr float ZOMBIE_ATTACK_DPS = 1.5f; // per zombie, vs walls/gates/structur
 constexpr float GENERATOR_KW = 20.0f;
 constexpr float GENERATOR_L_PER_HOUR = 4.0f;
 constexpr float SEARCHLIGHT_KW = 2.0f;
+// Power-grid pass: stand-alone searchlight (wall cell or light tower). At night, powered and not in
+// hold, it lights a pool SEARCHLIGHT_REACH ahead that sweeps +-SEARCHLIGHT_SWEEP rad round its facing.
+// The pool is seen (fog of war), soldiers hit walkers in it x SEARCHLIGHT_SOLDIER_MULT, and it draws
+// the dead to it (light attracts: aim it at a killing ground). Horde alert: on only while at least
+// HORDE_ALERT_COUNT walkers are within SEARCHLIGHT_ALERT_R of the lamp.
+constexpr float SEARCHLIGHT_REACH = 26.0f, SEARCHLIGHT_POOL_R = 11.0f;
+constexpr float SEARCHLIGHT_SWEEP = 0.5f, SEARCHLIGHT_SWEEP_S = 16.0f; // divides 1440 min: no jump at midnight
+constexpr float SEARCHLIGHT_SOLDIER_MULT = 1.5f;
+constexpr float SEARCHLIGHT_ALERT_R = 50.0f;
 constexpr float GATE_MOTOR_KW = 1.0f;
 constexpr float GATE_AUTO_RADIUS = 30.0f;
 constexpr float WALL_COST_PER_HP = 0.2f; // flow-field cost of a wall cell per HP
@@ -119,6 +128,34 @@ constexpr float BATTERY_MAX_KW = 20.0f; // per battery: most it charges (grid si
 constexpr float GEN_HYSTERESIS = 0.15f;
 constexpr float GEN_THRESHOLD_DEFAULT = 0.1f;
 constexpr float NOISE_WINDMILL = 2.0f;
+// Building levels (power-grid pass): some buildings are upgraded in place from the selection panel,
+// one level at a time, paid in materials; every level needs its own research node.
+// Windmill: 0 windmill, 1 large windmill, 2 wind turbine. Bigger rotors give far more power for a
+// little more noise, so a CIWS (8 kW) no longer needs a whole wind park.
+constexpr int BUILDING_LEVEL_MAX = 2;
+constexpr float WINDMILL_LEVEL_KW[BUILDING_LEVEL_MAX + 1] = { WINDMILL_KW, 24.0f, 56.0f }; // x wind^1.5
+constexpr float WINDMILL_LEVEL_NOISE[BUILDING_LEVEL_MAX + 1] = { NOISE_WINDMILL, 3.0f, 4.0f };
+constexpr float WINDMILL_LEVEL_HP[BUILDING_LEVEL_MAX + 1] = { 120.0f, 200.0f, 320.0f };
+constexpr int WINDMILL_LEVEL_COST[BUILDING_LEVEL_MAX + 1] = { 0, 90, 180 }; // materials for reaching the level
+// Pole: 0 pole (12 m), 1 power pylon (24 m), 2 HV pylon (48 m between carriers, feeds consumers
+// within 24 m). Two carriers link within the longer of their reaches, so one pylon picks up the
+// small poles round it. Fewer poles for the same grid.
+constexpr float POLE_LEVEL_REACH[BUILDING_LEVEL_MAX + 1] = { 12.0f, 24.0f, 48.0f };
+constexpr float POLE_LEVEL_FEED[BUILDING_LEVEL_MAX + 1] = { 12.0f, 24.0f, 24.0f };
+constexpr float POLE_LEVEL_HP[BUILDING_LEVEL_MAX + 1] = { 40.0f, 90.0f, 200.0f };
+constexpr int POLE_LEVEL_COST[BUILDING_LEVEL_MAX + 1] = { 0, 20, 50 };
+// Radar tower: 0 radar, 1 heavy radar, 2 phased-array radar. Range x1 / x1.5 / x2.2 (on top of
+// radar_range research: 150/225 m -> up to 495 m), faster sweep (re-reports sooner), more power.
+constexpr float RADAR_LEVEL_RANGE[BUILDING_LEVEL_MAX + 1] = { 1.0f, 1.5f, 2.2f };
+constexpr float RADAR_LEVEL_SWEEP_S[BUILDING_LEVEL_MAX + 1] = { 4.0f, 3.0f, 2.0f };
+constexpr float RADAR_LEVEL_KW[BUILDING_LEVEL_MAX + 1] = { 4.0f, 8.0f, 12.0f };
+constexpr float RADAR_LEVEL_HP[BUILDING_LEVEL_MAX + 1] = { 200.0f, 320.0f, 450.0f };
+constexpr int RADAR_LEVEL_COST[BUILDING_LEVEL_MAX + 1] = { 0, 150, 300 };
+// Tent: 0 tent (4 beds), 1 large tent (8), 2 prefab hut (12) on the same 2x2 footprint.
+constexpr int TENT_LEVEL_BEDS[BUILDING_LEVEL_MAX + 1] = { 4, 8, 12 };
+constexpr float TENT_LEVEL_HP[BUILDING_LEVEL_MAX + 1] = { 80.0f, 140.0f, 300.0f };
+constexpr int TENT_LEVEL_COST[BUILDING_LEVEL_MAX + 1] = { 0, 40, 90 };
+inline int tent_beds(int level) { return TENT_LEVEL_BEDS[level < 0 ? 0 : (level > BUILDING_LEVEL_MAX ? BUILDING_LEVEL_MAX : level)]; }
 
 // ---------------------------------------------------------------- step 3b research + wall tiers
 // Numbers from docs/ARCHITECTURE.md "Step 3b contract: research tree + wall tiers" (first pass).
@@ -140,6 +177,10 @@ constexpr float MG_DRILL_BONUS = 0.10f; // hit chance +10 points
 constexpr float SEARCHLIGHT_MULT = 2.0f, SEARCHLIGHT_OPTICS_MULT = 2.5f;
 constexpr float FAST_TRAVERSE_RATE = 140.0f * DEG; // MG yaw speed per second (was MG_YAW_RATE)
 constexpr float REINFORCED_GATE_MULT = 2.0f;
+// Gate tiers (Reinder 2026-12-20): gates take the tier of the wall they are set in and upgrade in
+// place like walls. HP scales with the wall tier HP; an upgrade costs GATE_UPGRADE_MULT x the wall
+// cost difference per gate cell.
+constexpr int GATE_UPGRADE_MULT = 2;
 constexpr float IRRIGATION_BONUS = 0.25f; // fields +25 % food (adds to the farmhouse boost)
 constexpr float LARGE_STORAGE_MULT = 1.5f; // warehouse capacities +50 %
 // Wall tiers (index = tier, 0 unused).
@@ -222,6 +263,7 @@ constexpr float DECAL_LIFE = 120.0f;
 // ---------------------------------------------------------------- step 3d defence on the walls
 // Numbers from docs/ARCHITECTURE.md "Step 3d contract: defence on the walls" (first pass, tunable).
 // Requisitions (Command Points) and the troop helicopter.
+constexpr int STAIRS_COST = 15; // wall stairs (Reinder 2026-12-20), materials
 constexpr int REQ_RIFLE_COST = 40, REQ_RIFLE_SIZE = 4; // rifle_squad: CP, soldiers
 constexpr int REQ_SNIPER_COST = 60, REQ_SNIPER_SIZE = 2; // sniper_team (needs sniper_training)
 constexpr int REQ_QUEUE_MAX = 4; // orders not yet delivered, incl. the one in the air
@@ -521,6 +563,14 @@ enum class Research : uint8_t {
 	PavedRoads,
 	HeavyArmour,
 	HeliPayload, // air support: decoy drop + bomb run (intel, after drones)
+	LargeWindmills, // building levels: windmill level 1
+	WindTurbines, // windmill level 2
+	PowerPylons, // pole level 1
+	HvLines, // pole level 2
+	HeavyRadar, // radar tower level 1
+	PhasedArray, // radar tower level 2
+	LargeTents, // tent level 1
+	PrefabHuts, // tent level 2
 	Count
 };
 constexpr int RESEARCH_COUNT = static_cast<int>(Research::Count);
@@ -551,6 +601,12 @@ struct KindInfo {
 KindInfo kind_info(Kind k);
 Kind kind_from_name(const std::string &name);
 const char *terrain_name(Terrain t);
+// Building levels: highest level of a kind (0 = has no levels), research node and materials for
+// reaching `level` (1..max; -1 / 0 outside), max HP at a level.
+int building_max_level(Kind k);
+int building_level_research(Kind k, int level);
+int building_level_cost(Kind k, int level);
+float building_level_hp(Kind k, int level);
 const char *job_cat_name(JobCat c);
 JobCat job_cat_from_name(const std::string &name);
 // Footprint size for a kind at a rotation (0..7; 90 degree steps = rotation / 2).
@@ -651,6 +707,11 @@ struct Soldier : PathAgent {
 	float gx = 0.0f, gy = 0.0f; // guard spot (metres)
 	int state = 0; // 0 moving, 1 patrol, 2 firing, 3 guard, 4 reserve (soldier_state_name)
 	bool aboard = false; // step 3f: inside an APC (hidden, safe, does not fire)
+	// Stairs: the walkway cell it climbs onto (or steps down from), -1 none. Render lifts by it.
+	int climb_cell = -1;
+	bool leaving = false; // walking to stairs to get off the wall (then down them)
+	std::vector<int32_t> wpath; // walkway cells still to walk along the wall (map indices)
+	size_t wpath_i = 0;
 };
 const char *soldier_state_name(int state);
 struct Squad {
@@ -992,6 +1053,8 @@ struct Structure {
 	int tier = 0;
 	// Step 3c: command post stage (0 command post, 1 building the HQ bunker, 2 bunker).
 	int stage = 0;
+	// Building level (windmill: 0 windmill, 1 large, 2 turbine), see building_max_level().
+	int level = 0;
 	// Upgrade in place (walls): target tier (0 = not queued), in-game minutes worked, materials paid.
 	int upgrade_to = 0;
 	float upgrade_min = 0.0f;
@@ -1030,7 +1093,7 @@ struct Structure {
 // A sensor or turret mounted on a wall cell (MG tower, CIWS, step 3e motion sensor): it keeps
 // blocking the cell, counts as wall (tier, line of sight) and losing it breaches the wall.
 inline bool is_wall_mount(const Structure &s) {
-	return s.on_wall && (s.kind == Kind::MgNest || s.kind == Kind::Ciws || s.kind == Kind::MotionSensor);
+	return s.on_wall && (s.kind == Kind::MgNest || s.kind == Kind::Ciws || s.kind == Kind::MotionSensor || s.kind == Kind::Searchlight);
 }
 
 struct GameEvent {
@@ -1191,7 +1254,22 @@ public:
 	int free_beds() const; // housing - survivors - soldiers - soldiers ordered but not here yet
 	OrderCheck check_order(int squad_id, const std::string &order, CellPos from, CellPos to) const;
 	bool order_squad(int squad_id, const std::string &order, CellPos from, CellPos to);
+	// Quick order (right-click a wall): the straight walkway run through `at` (or through a walkway
+	// cell right next to it), at most `max_len` cells, centred on the click. False when none.
+	bool wall_run_at(CellPos at, int max_len, CellPos &from, CellPos &to) const;
+	// Stairs: a free ground cell right beside (4-neighbour) a walkway cell.
+	bool stairs_site(CellPos c) const;
 	bool upgrade_turret(CellPos cell); // MG tower -> automatic (research auto_turret, 60 materials)
+	// Building levels (windmill): the next level of the building on `cell` (cost, research, reason).
+	PlaceCheck can_upgrade_building(CellPos cell) const;
+	bool upgrade_building(CellPos cell);
+	// Every building of `kind` one level up (where researched), lowest level first, while materials
+	// last. preview: how many and what it costs; `upgradable`: how many could go up with enough materials.
+	struct LevelPreview {
+		int count = 0, cost = 0, upgradable = 0, upgradable_cost = 0;
+	};
+	LevelPreview preview_upgrade_all(Kind kind) const;
+	int upgrade_all_buildings(Kind kind);
 	PlaceCheck can_upgrade_turret(CellPos cell) const;
 	bool set_turret_mode(CellPos cell, const std::string &mode); // CIWS and automatic turrets
 	// Walkway / tower cell soldiers can man (wall tier 4/6/7, wall-mounted MG).
@@ -1249,6 +1327,10 @@ public:
 	bool set_drone_auto_radar(CellPos station, bool on);
 	int drones_flying() const;
 	float radar_range() const { return RADAR_RANGE * (research_done(Research::RadarRange) ? RADAR_RANGE_MULT : 1.0f); }
+	// Building levels: range of one radar tower at its level (radar_range() x level multiplier).
+	float radar_range(const Structure &s) const {
+		return radar_range() * RADAR_LEVEL_RANGE[s.level < 0 ? 0 : (s.level > BUILDING_LEVEL_MAX ? BUILDING_LEVEL_MAX : s.level)];
+	}
 	int radar_towers() const;
 	// Balance pass 1: steady materials income (see SUPPLY_LINE_PER_MIN).
 	int command_rating() const { return command_rating_; }
@@ -1504,6 +1586,7 @@ public:
 	int housing() const; // post/bunker + 4 per tent + 8 per barracks
 	struct HousingParts {
 		int post = 0, tents = 0, barracks = 0; // beds per part (get_state.housing)
+		int tent_count = 0; // tents of any level (building levels: beds per tent differ)
 	};
 	HousingParts housing_parts() const; // one pass over the structures; sum = housing()
 	int idle() const;
@@ -1642,6 +1725,23 @@ private:
 	void update_soldiers(float dt);
 	void update_soldier(Squad &q, Soldier &so, size_t k, float dt, bool night);
 	void layout_squad(Squad &q);
+	// Stairs (the only way onto a wall): walkway networks (8-connected walkway cells) and the stairs
+	// that serve them, rebuilt lazily with the structures, wall tiers and the soldier field.
+	struct StairsEntry {
+		int cell = -1; // the stairs' ground cell
+		int wall = -1; // the walkway cell they lead onto
+		int comp = -1; // its walkway network
+	};
+	void ensure_stairs() const;
+	int walk_comp(int cell) const; // walkway network of a cell, -1 none
+	// Nearest stairs entry (to x, y) serving the walkway network of `cell`, -1 none.
+	int nearest_stairs(int cell, float x, float y) const;
+	// Walkway cells from `from` to `to` along the wall (8-neighbours, both included), false if cut.
+	bool walkway_route(int from, int to, std::vector<int32_t> &out) const;
+	// Getting off the wall by the stairs; true while still on the way down (the soldier is busy).
+	bool soldier_descend(Soldier &so, float dt);
+	// Moves along so.wpath; true while cells are left.
+	bool soldier_walk_wpath(Soldier &so, float dt);
 	void assign_soldier_beds(std::vector<int> &room);
 	void soldier_target(Soldier &so, const Squad &q, float range, bool elevated);
 	void soldier_bites(float dt);
@@ -1711,6 +1811,16 @@ private:
 	void reset_detect();
 	void update_detect(float dt);
 	void update_sensors(float dt, bool scan);
+	// Power-grid pass: searchlights (game_lights.cpp): lit state, sweep, pools of light.
+	void update_searchlights(float dt);
+	std::vector<Vec2> light_pools_; // centres of the lit searchlight pools this step
+public:
+	// Centre of a searchlight's pool of light (where its beam meets the ground) in metres.
+	Vec2 searchlight_pool(const Structure &s) const;
+	// A point inside a lit searchlight pool (night only).
+	bool in_searchlight(float x, float y) const;
+	const std::vector<Vec2> &light_pools() const { return light_pools_; }
+private:
 	void update_drones(float dt);
 	void update_radar(float dt);
 	void update_aerostat(float dt);
@@ -1780,6 +1890,12 @@ private:
 	int resolve_tier(int tier) const;
 	void line_cells(CellPos from, CellPos to, std::vector<CellPos> &out) const;
 	WallPreview upgrade_preview(const std::vector<CellPos> &cand, int tier, bool loop_discount = false) const;
+	// Materials to take structure s (wall or gate) from its tier to `tier`.
+	int upgrade_diff(const Structure &s, int tier) const;
+public:
+	// Max HP of a gate of kind k at wall tier `tier` (reinforced gates research included).
+	float gate_max_hp(Kind k, int tier) const;
+private:
 	int order_upgrades(const WallPreview &p, bool loop_discount = false);
 	void upgrade_removed(int idx);
 	float mg_yaw_rate() const;
@@ -2010,6 +2126,10 @@ private:
 	SupplyFlight troop_;
 	int troop_kind_ = -1;
 	std::vector<Squad> squads_;
+	mutable std::vector<StairsEntry> stairs_;
+	mutable std::vector<int32_t> walk_comp_;
+	mutable std::vector<uint8_t> walk_comp_ok_; // per network: stairs with their foot on the base side
+	mutable uint32_t stairs_ver_ = ~0u, stairs_tier_ver_ = ~0u, stairs_seq_ = ~0u;
 	int next_squad_id_ = 1;
 	int squad_numbers_[2] = { 0, 0 };
 	std::vector<uint8_t> zombie_hold_; // walkers biting a soldier (they stand still next substep)

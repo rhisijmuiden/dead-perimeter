@@ -48,6 +48,9 @@ var squads: Array = []
 const SOLDIER_PICK_PX := 22.0
 ## Step 3e: the drone station the "Send drone" click tool sends from (its anchor cell).
 var drone_station := Vector2i(-1, -1)
+## Minimap: the map cell under the mouse while it is over the overview map (-1 = not over it).
+## It stands in for the ground ray, so previews, tips and point tools work from the map too.
+var map_hover := Vector2i(-1, -1)
 ## Step 3e: a ground point the HUD wants marked (hovered contact): [Vector3 centre, radius m], or [].
 var highlight_point: Array = []
 ## Step 3f: the vehicle the order tools act on (-1 = none) and the last get_vehicles() answer.
@@ -153,6 +156,8 @@ func select_squad(id: int) -> void:
 		tool_changed.emit(tool)
 	if id == selected_squad:
 		return
+	if id < 0:
+		preview_changed.emit({"tool": "", "offmap": true})  # drop a quick-order tip
 	selected_squad = id
 	squad_selected.emit(id)
 
@@ -241,6 +246,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			_cancel_from = _hover
 			get_viewport().set_input_as_handled()
 			return
+		# Right-click with a squad selected = quick order: a wall with a walkway is manned,
+		# open ground is guarded (the same orders as the panel buttons, no tool needed).
+		if tool == "" and selected_squad >= 0 and _hover.x >= 0:
+			quick_order_squad(_hover)
+			get_viewport().set_input_as_handled()
+			return
 		# Step 3f: right-click on the ground with a vehicle selected = Move there.
 		if tool == "" and selected_vehicle >= 0 and _hover.x >= 0:
 			order_vehicle_to("move", _hover_point(), _hover_point())
@@ -265,6 +276,12 @@ func rotate_selected(dir := 1) -> bool:
 	if selected.x < 0 or not world.has_method("rotate_structure"):
 		return false
 	var info: Dictionary = world.call("get_cell_info", selected)
+	if str(info.get("structure", "")) == "searchlight":
+		# Power-grid pass: the lamp sweeps round its facing; R turns that facing 45°.
+		var ok_l: bool = world.call("rotate_structure", selected, posmod(int(info.get("rotation", 0)) + dir, 8))
+		if ok_l:
+			action_result.emit({"ok": true, "key": "TOAST_ROTATED"})
+		return ok_l
 	if str(info.get("structure", "")) != "mg_nest":
 		return false
 	var arc: Dictionary = world.call("get_mg_arc", selected)
@@ -512,6 +529,76 @@ func _order_guard() -> void:
 		action_result.emit({"ok": false, "key": "ERR_NO_GROUND"})
 
 
+## Minimap left-click at `cell`: runs a point tool there (send drone, move aerostat, air
+## support, guard, vehicle orders). False when no such tool is on (the map then moves the camera).
+func minimap_primary(cell: Vector2i) -> bool:
+	if hud_blocking or not (tool in Catalog.POINT_TOOLS or tool == "guard" or tool in Catalog.VEHICLE_TOOLS):
+		return false
+	_hover = cell
+	_on_primary_pressed()
+	return true
+
+
+## Minimap right-click at `cell`: orders the selected unit there. A squad gets the quick order
+## (man the wall / guard), a vehicle drives there, a selected drone station sends its drone.
+## False when nothing selected can go there (the map then moves the camera).
+func minimap_secondary(cell: Vector2i) -> bool:
+	if hud_blocking or tool != "":
+		return false
+	_hover = cell
+	if selected_squad >= 0:
+		quick_order_squad(cell)
+		return true
+	if selected_vehicle >= 0:
+		order_vehicle_to("move", _hover_point(), _hover_point())
+		return true
+	if selected.x >= 0 and str(world.call("get_cell_info", selected).get("structure", "")) == "drone_station":
+		drone_station = world.call("get_cell_info", selected).get("origin", selected)
+		_send_drone()
+		return true
+	return false
+
+
+## Right-click quick order for the selected squad at `cell`: [from, to] of the wall stretch it
+## would man (QUICK_WALL_RUN cells around the click), or [] for "guard here".
+func quick_wall_run(cell: Vector2i) -> Array:
+	if cell.x < 0 or not world.has_method("wall_run_at"):
+		return []
+	var run: Array = world.call("wall_run_at", cell, Catalog.QUICK_WALL_RUN)
+	return run if run.size() == 2 else []
+
+
+## Right-click with a squad selected: man the wall under the cursor, or guard that spot.
+func quick_order_squad(cell: Vector2i) -> void:
+	var run := quick_wall_run(cell)
+	if run.size() == 2:
+		_order_man_wall(run[0], run[1])
+	else:
+		_order_guard()
+
+
+## Hover feedback for the quick order: the wall stretch (Sodium) or the guard ring, plus the
+## cursor tip that says what a right-click will do.
+func _draw_quick_order() -> void:
+	if _hover.x < 0:
+		preview_changed.emit({"tool": "", "offmap": true})
+		return
+	var sq := squad(selected_squad)
+	var run := quick_wall_run(_hover)
+	if run.size() == 2:
+		var p := man_wall_preview(run[0], run[1])
+		_cells_fill(p.ok, Color(T.ACCENT, 0.40), true, true)
+		_walkway_ticks(p.ok)
+		preview_changed.emit({"tool": "man_wall", "quick": true, "valid": p.reason == "", "cost": 0,
+				"count": p.ok.size(), "bad": 0, "reason": p.reason, "squad": sq})
+		return
+	var why := guard_reason(_hover)
+	var w: Vector3 = world.call("cell_to_world", _hover)
+	_ring(w, Catalog.GUARD_RADIUS * CELL_M, _tint(why == "", 0.6))
+	preview_changed.emit({"tool": "guard", "quick": true, "valid": why == "", "cost": 0, "count": 1,
+			"reason": why, "squad": sq})
+
+
 ## Squad id of the soldier under the screen point (nearest within SOLDIER_PICK_PX), or -1.
 ## Needs a `pos` per soldier in get_squads() (see the 3d contract gaps); without it soldiers
 ## cannot be clicked and the panel is the only way to pick a squad.
@@ -633,7 +720,9 @@ func _process(_delta: float) -> void:
 		return
 	_hover = Vector2i(-1, -1)
 	var vp := get_viewport()
-	if not hud_blocking and vp.gui_get_hovered_control() == null:
+	if map_hover.x >= 0 and not hud_blocking:
+		_hover = map_hover
+	elif not hud_blocking and vp.gui_get_hovered_control() == null:
 		var p = rig.ground_point(vp.get_mouse_position())
 		if p != null:
 			_hover = world.call("world_to_cell", p)
@@ -684,6 +773,11 @@ func _draw_preview() -> void:
 				and get_viewport().gui_get_hovered_control() == null else -1
 		if hs >= 0:
 			_draw_soldiers(squad(hs), Color(T.TEXT, 0.8))
+			if selected_squad >= 0:
+				preview_changed.emit({"tool": "", "offmap": true})
+			return
+		if selected_squad >= 0:
+			_draw_quick_order()
 			return
 		if _hover.x >= 0:
 			var info: Dictionary = world.call("get_cell_info", _hover)
@@ -860,6 +954,12 @@ func _draw_preview() -> void:
 				_draw_arc(world.call("get_mg_arc_preview", _hover, rotation_step), valid)
 			elif tool == "ciws":
 				_draw_arc(ciws_arc_preview(_hover), valid)
+			elif tool == "searchlight":
+				# Where its pool of light lands, straight ahead of its facing (it sweeps ±30° round it).
+				var w0: Vector3 = world.call("cell_to_world", _hover)
+				var pw := w0 + rotation_dir(rotation_step) * Catalog.SEARCHLIGHT_REACH_M
+				_disc(pw, Catalog.SEARCHLIGHT_POOL_M, _tint(valid, 0.16))
+				_band_ring(pw, Catalog.SEARCHLIGHT_POOL_M, _tint(valid, 0.95), 0.3)
 			elif tool == "motion_sensor":
 				# Its 18 m detection disc.
 				var w: Vector3 = world.call("cell_to_world", _hover)
@@ -883,6 +983,13 @@ func _draw_selection() -> void:
 		if arc.is_empty() and kind == "ciws":
 			arc = ciws_arc_preview(selected, true)
 		_draw_arc(arc, true)
+	elif kind == "searchlight":
+		var base: Vector3 = world.call("cell_to_world", selected)
+		var p: Vector2 = info.get("pool", Vector2(base.x, base.z))
+		var pw := Vector3(p.x, base.y, p.y)
+		var col := T.ACCENT if bool(info.get("lit", false)) else T.TEXT_MUTED
+		_disc(pw, Catalog.SEARCHLIGHT_POOL_M, Color(col, 0.10))
+		_band_ring(pw, Catalog.SEARCHLIGHT_POOL_M, Color(col, 0.95), 0.3)
 	elif kind == "motion_sensor":
 		var w: Vector3 = world.call("cell_to_world", selected)
 		var on := bool(info.get("sensor_active", info.get("powered", false)))

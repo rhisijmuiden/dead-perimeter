@@ -108,7 +108,7 @@ float dist_xy(float ax, float ay, float bx, float by) { return std::hypot(ax - b
 // ---------------------------------------------------------------- research + catalogue
 
 TEST_CASE("intel research branch: six nodes, prerequisites, unlocks") {
-	CHECK(RESEARCH_COUNT == 30); // step 3f: + 3 vehicle nodes; air support: + heli_payload (appended, intel)
+	CHECK(RESEARCH_COUNT == 38); // step 3f: + 3 vehicle nodes; air support: + heli_payload (appended, intel)
 	const char *ids[6] = { "motion_sensors", "minefields", "drones", "radar", "radar_range", "aerostat" };
 	const int costs[6] = { 20, 30, 35, 50, 40, 60 };
 	const float hours[6] = { 2, 3, 3, 4, 3, 5 };

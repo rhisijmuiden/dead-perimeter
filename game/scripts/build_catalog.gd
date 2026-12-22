@@ -6,7 +6,7 @@ class_name BuildCatalog
 
 const CATEGORIES := [
 	# [id, name key, icon, tools in slot order]
-	["defence", "CAT_DEFENCE", "shield", ["wall", "gate", "mg_nest", "upgrade", "ciws"]],
+	["defence", "CAT_DEFENCE", "shield", ["wall", "gate", "mg_nest", "upgrade", "ciws", "searchlight", "wall_stairs"]],
 	["power", "CAT_POWER", "power", ["generator", "pole", "windmill", "battery"]],
 	["food", "CAT_FOOD_WATER", "food", ["field", "farmhouse", "hand_pump", "water_pump", "water_tower"]],
 	# Forest clearing: the seventh Base slot opens the clearing tools (mark / cancel), like the minefield tile.
@@ -45,6 +45,9 @@ const KINDS := {
 	# Balance pass 2: radio mast (+2 survivors a day while powered, noise 6, max 2).
 	"radio_mast": ["STRUCT_RADIO_MAST", "radio_mast", 80],
 	"ciws": ["STRUCT_CIWS", "ciws", 250],
+	"searchlight": ["STRUCT_SEARCHLIGHT", "searchlight", 30],
+	# Reinder 2026-12-20: stairs against the inside of a walkway wall, the only way up for soldiers.
+	"wall_stairs": ["STRUCT_WALL_STAIRS", "stairs", 15],
 	# Not a structure: the wall upgrade tool (drag along a wall, step 3b).
 	"upgrade": ["TOOL_UPGRADE", "upgrade", 0],
 	"command_post": ["STRUCT_COMMAND_POST", "flag", 0],
@@ -131,6 +134,10 @@ static func vehicle_gate_cells(anchor: Vector2i, axis: String) -> Array:
 const LINE_TOOLS := ["wall", "upgrade"]
 ## Squad order tools (step 3d): not build tools, they order the selected squad.
 const SQUAD_TOOLS := ["man_wall", "guard"]
+## Right-click quick order: the longest wall stretch (cells) a squad mans around the click.
+const QUICK_WALL_RUN := 12
+## Gate upgrades cost this many times a wall cell's tier step (core GATE_UPGRADE_MULT).
+const GATE_UPGRADE_MULT := 2
 ## Step 3e minefield tools: drag a rectangle (max MINE_MAX × MINE_MAX cells), in sub-tool order.
 const MINE_TOOLS := ["mines", "mines_rearm", "mines_clear"]
 ## Forest clearing tools: drag a rectangle (max CLEAR_MAX × CLEAR_MAX cells), in sub-tool order.
@@ -185,6 +192,7 @@ const RESEARCH_ICONS := {
 	"sniper_training": "sniper", "auto_turret": "auto_turret", "ciws": "ciws",
 	"motion_sensors": "motion_sensor", "minefields": "mines", "drones": "drone", "radar": "radar",
 	"radar_range": "radar", "aerostat": "aerostat", "heli_payload": "helicopter",
+	"large_windmills": "windmill", "wind_turbines": "windmill", "power_pylons": "pole", "hv_lines": "pole", "heavy_radar": "radar", "phased_array": "radar", "large_tents": "tent", "prefab_huts": "tent",
 	"motor_pool": "garage", "paved_roads": "road", "heavy_armour": "mbt",
 }
 ## Step 3f: the contract lets the core file the vehicle nodes under a "vehicles" branch; the UI
@@ -217,6 +225,32 @@ const SQUAD_ORDERS := {
 ## Turret modes for automatic MG towers and the CIWS (set_turret_mode), in button order.
 const TURRET_MODES := ["auto", "horde_alert", "last_line", "hold"]
 ## MG tower → automatic turret (upgrade_turret): materials and power (contract values).
+## Building levels (power-grid pass, contract values; live cost/research come from
+## can_upgrade_building): kind -> one entry per level [name key, research node, materials, stat].
+## The stat is shown with LEVEL_STAT[kind] (windmill: peak kW at full wind).
+const LEVELS := {
+	"windmill": [["STRUCT_WINDMILL", "", 0, 8.0], ["LEVEL_WINDMILL_1", "large_windmills", 90, 24.0],
+			["LEVEL_WINDMILL_2", "wind_turbines", 180, 56.0]],
+	# Pole: stat = span to the next pole / pylon in metres (HV pylon feeds buildings within 24 m).
+	"pole": [["STRUCT_POLE", "", 0, 12.0], ["LEVEL_POLE_1", "power_pylons", 20, 24.0], ["LEVEL_POLE_2", "hv_lines", 50, 48.0]],
+	# Radar tower: stat = range bonus of the level in % (range and sweep show in the radar rows).
+	"radar_tower": [["STRUCT_RADAR_TOWER", "", 0, 0.0], ["LEVEL_RADAR_TOWER_1", "heavy_radar", 150, 50.0],
+			["LEVEL_RADAR_TOWER_2", "phased_array", 300, 120.0]],
+	# Tent: stat = beds.
+	"tent": [["STRUCT_TENT", "", 0, 4.0], ["LEVEL_TENT_1", "large_tents", 40, 8.0], ["LEVEL_TENT_2", "prefab_huts", 90, 12.0]],
+}
+const LEVEL_STAT := {"windmill": ["SEL_LEVEL_STAT_KW", "SEL_LEVEL_STAT_KW_VALUE"],
+	"pole": ["SEL_LEVEL_STAT_SPAN", "SEL_LEVEL_STAT_M_VALUE"],
+	"radar_tower": ["SEL_LEVEL_STAT_RANGE", "SEL_LEVEL_STAT_PCT_VALUE"],
+	"tent": ["SEL_BEDS", "SEL_LEVEL_STAT_BEDS_VALUE"]}
+
+## Name key of a building at its level (level 0 = the plain kind name).
+static func level_name_key(kind: String, level: int) -> String:
+	var lv: Array = LEVELS.get(kind, [])
+	if lv.is_empty():
+		return name_key(kind)
+	return str(lv[clampi(level, 0, lv.size() - 1)][0])
+
 const TURRET_UPGRADE_COST := 60
 const TURRET_POWER_KW := 1
 ## Guard radius in cells (order "guard").
@@ -227,6 +261,9 @@ const CIWS_POWER_KW := 8
 
 ## Step 3e detection facts (contract values; the live answers come from DPWorld).
 const SENSOR_RADIUS_M := 18.0
+## Power-grid pass: stand-alone searchlight (game.h SEARCHLIGHT_REACH / _POOL_R, 2 kW at night).
+const SEARCHLIGHT_REACH_M := 26.0
+const SEARCHLIGHT_POOL_M := 11.0
 const DRONE_VISION_M := 35.0
 const DRONE_SPEED_MS := 18.0
 const DRONE_ENDURANCE_S := 240.0

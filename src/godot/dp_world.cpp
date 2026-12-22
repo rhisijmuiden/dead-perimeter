@@ -85,10 +85,17 @@ void DPWorld::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("requisition", "id"), &DPWorld::requisition);
 	ClassDB::bind_method(D_METHOD("get_squads"), &DPWorld::get_squads);
 	ClassDB::bind_method(D_METHOD("order_squad", "squad_id", "order", "from", "to"), &DPWorld::order_squad, DEFVAL(Vector2i()), DEFVAL(Vector2i()));
+	ClassDB::bind_method(D_METHOD("get_minimap_image"), &DPWorld::get_minimap_image);
+	ClassDB::bind_method(D_METHOD("get_minimap_version"), &DPWorld::get_minimap_version);
+	ClassDB::bind_method(D_METHOD("wall_run_at", "cell", "max_len"), &DPWorld::wall_run_at);
 	ClassDB::bind_method(D_METHOD("preview_squad_order", "squad_id", "order", "from", "to"), &DPWorld::preview_squad_order, DEFVAL(Vector2i()),
 			DEFVAL(Vector2i()));
 	ClassDB::bind_method(D_METHOD("can_upgrade_turret", "cell"), &DPWorld::can_upgrade_turret);
 	ClassDB::bind_method(D_METHOD("upgrade_turret", "cell"), &DPWorld::upgrade_turret);
+	ClassDB::bind_method(D_METHOD("can_upgrade_building", "cell"), &DPWorld::can_upgrade_building);
+	ClassDB::bind_method(D_METHOD("upgrade_building", "cell"), &DPWorld::upgrade_building);
+	ClassDB::bind_method(D_METHOD("preview_upgrade_all", "kind"), &DPWorld::preview_upgrade_all);
+	ClassDB::bind_method(D_METHOD("upgrade_all_buildings", "kind"), &DPWorld::upgrade_all_buildings);
 	ClassDB::bind_method(D_METHOD("set_turret_mode", "cell", "mode"), &DPWorld::set_turret_mode);
 	ClassDB::bind_method(D_METHOD("get_ciws_arc_preview", "cell"), &DPWorld::get_ciws_arc_preview);
 	// Step 3e detection
@@ -607,7 +614,8 @@ Dictionary DPWorld::get_cell_info(const Vector2i &cell) const {
 	d["structure"] = s ? String(dp::kind_info(s->kind).name) : String();
 	d["hp"] = s ? static_cast<double>(s->hp) : 0.0;
 	d["max_hp"] = s ? static_cast<double>(s->max_hp) : 0.0;
-	d["powered"] = s ? s->powered || (s->kind == dp::Kind::Generator && s->running) : false;
+	// Poles carry power rather than draw it: "powered" = linked to a live grid.
+	d["powered"] = s ? s->powered || (s->kind == dp::Kind::Generator && s->running) || (s->kind == dp::Kind::Pole && s->connected) : false;
 	d["open"] = s && s->kind == dp::Kind::Gate && s->gate_open; // commanded state (auto-close flips it)
 	if (s && s->kind == dp::Kind::VehicleGate) {
 		// Step 3f playtest: vehicle gate (3 cells). open: how far open 0..1 (animated); gate_open: the
@@ -662,7 +670,7 @@ Dictionary DPWorld::get_cell_info(const Vector2i &cell) const {
 			d["progress"] = static_cast<double>(game_.hq_progress());
 			d["housing"] = game_.housing_post();
 		} else if (s->kind == dp::Kind::Tent) {
-			d["housing"] = dp::TENT_HOUSING;
+			d["housing"] = dp::tent_beds(s->level);
 		} else if (s->kind == dp::Kind::Barracks) {
 			d["housing"] = dp::BARRACKS_HOUSING;
 		}
@@ -680,6 +688,15 @@ Dictionary DPWorld::get_cell_info(const Vector2i &cell) const {
 		}
 		d["origin"] = to_v2i(s->cell());
 		d["size"] = Vector2i(s->w, s->h);
+		// Building levels: current level and the highest (0 = the kind has no levels).
+		d["max_level"] = dp::building_max_level(s->kind);
+		d["level"] = s->level;
+		if (s->kind == dp::Kind::Windmill) {
+			d["peak_kw"] = static_cast<double>(dp::WINDMILL_LEVEL_KW[std::clamp(s->level, 0, dp::BUILDING_LEVEL_MAX)]);
+		} else if (s->kind == dp::Kind::Pole) {
+			d["reach_m"] = static_cast<double>(dp::POLE_LEVEL_REACH[std::clamp(s->level, 0, dp::BUILDING_LEVEL_MAX)]);
+			d["feed_m"] = static_cast<double>(dp::POLE_LEVEL_FEED[std::clamp(s->level, 0, dp::BUILDING_LEVEL_MAX)]);
+		}
 		// Step 3d: automatic MG towers and the CIWS (mode, heat, spin).
 		if (s->kind == dp::Kind::MgNest) {
 			d["automatic"] = s->automatic;
@@ -728,19 +745,30 @@ Dictionary DPWorld::get_cell_info(const Vector2i &cell) const {
 			d["sensor_count"] = s->sensor_count;
 			d["range_m"] = static_cast<double>(dp::SENSOR_RANGE);
 			d["alerted"] = s->sensor_alert_t < 3.0f;
+		} else if (s->kind == dp::Kind::Searchlight) {
+			// Power-grid pass: lit now, mode, where its pool of light is (world metres, core space).
+			d["lit"] = s->running;
+			d["rotation"] = s->rotation;
+			d["mode"] = String(dp::turret_mode_name(s->mode));
+			const dp::Vec2 p = game_.searchlight_pool(*s);
+			d["pool"] = Vector2(p.x, p.y);
+			d["pool_r"] = static_cast<double>(dp::SEARCHLIGHT_POOL_R);
+			d["reach_m"] = static_cast<double>(dp::SEARCHLIGHT_REACH);
 		} else if (s->kind == dp::Kind::RadioMast) {
 			d["on_air"] = s->powered; // balance pass 2
 		} else if (s->kind == dp::Kind::SupplyDepot) {
 			d["materials_per_min"] = static_cast<double>(dp::DEPOT_PER_MIN); // balance pass 1
 			d["ammo_per_min"] = static_cast<double>(dp::AMMO_DEPOT_PER_MIN); // balance pass 4
 		} else if (s->kind == dp::Kind::RadarTower) {
-			d["radar_range_m"] = static_cast<double>(game_.radar_range());
+			const float rr = game_.radar_range(*s); // building levels: per tower
+			d["radar_range_m"] = static_cast<double>(rr);
+			d["sweep_s"] = static_cast<double>(dp::RADAR_LEVEL_SWEEP_S[std::clamp(s->level, 0, dp::BUILDING_LEVEL_MAX)]);
 			d["dish_angle"] = static_cast<double>(s->dish);
 			int in_range = 0;
 			const dp::Vec2 rc = s->center();
 			for (const dp::Contact &ct : game_.contacts()) {
 				const float dx = ct.x - rc.x, dy = ct.y - rc.y;
-				in_range += ct.source == dp::ContactSource::Radar && dx * dx + dy * dy <= game_.radar_range() * game_.radar_range() ? 1 : 0;
+				in_range += ct.source == dp::ContactSource::Radar && dx * dx + dy * dy <= rr * rr ? 1 : 0;
 			}
 			d["contacts_in_range"] = in_range;
 		} else if (s->kind == dp::Kind::DroneStation) {
@@ -760,7 +788,12 @@ Dictionary DPWorld::get_cell_info(const Vector2i &cell) const {
 			d["deck_height"] = static_cast<double>(s->kind == dp::Kind::MgNest ? mg_deck_height(true, t) : walkway_height(t));
 			d["top_height"] = static_cast<double>(wall_top_height(t)); // wall-mount build preview draws on top
 		}
-		if (s->kind == dp::Kind::Wall) {
+		const bool gate = s->kind == dp::Kind::Gate || s->kind == dp::Kind::VehicleGate;
+		if (gate) {
+			// Gates carry a wall tier of their own and upgrade in place like a wall section.
+			d["tier"] = std::max(1, std::min(dp::WALL_TIERS, s->tier));
+		}
+		if (s->kind == dp::Kind::Wall || gate) {
 			d["upgrading"] = s->upgrade_to > 0;
 			d["upgrade_to"] = s->upgrade_to;
 			d["upgrade_progress"] = s->upgrade_to > 0
@@ -935,7 +968,8 @@ Vector3 DPWorld::attach_point(int structure_index) const {
 	float lift = 1.5f;
 	switch (s.kind) {
 		case dp::Kind::Pole:
-			lift = 6.9f; // cross-arm insulators (bld::pole)
+			// Cross-arm insulators: bld::pole 6.9 m, power pylon 9.9 m, HV pylon strings 11.85 m.
+			lift = s.level <= 0 ? 6.9f : (s.level == 1 ? 9.9f : 11.85f);
 			break;
 		case dp::Kind::Generator:
 			lift = 1.7f;
@@ -1324,6 +1358,7 @@ Dictionary DPWorld::get_state() const {
 	Dictionary housing;
 	housing["post"] = hp.post;
 	housing["tents"] = hp.tents;
+	housing["tent_count"] = hp.tent_count;
 	housing["barracks"] = hp.barracks;
 	d["housing"] = housing;
 	// Step 3d defence
@@ -1963,6 +1998,89 @@ Dictionary DPWorld::preview_squad_order(int squad_id, const String &order, const
 	return d;
 }
 
+// Changes whenever the minimap image would: buildings, wall tiers, cleared forest.
+int DPWorld::get_minimap_version() const {
+	if (!started_) {
+		return 0;
+	}
+	return static_cast<int>((game_.structures_version * 2654435761u) ^ (game_.walls_tier_version * 40503u) ^ game_.clearing_version());
+}
+
+Ref<Image> DPWorld::get_minimap_image() const {
+	if (!started_) {
+		return Ref<Image>();
+	}
+	const dp::TerrainMap &t = game_.terrain;
+	const int w = t.w, h = t.h;
+	PackedByteArray bytes;
+	bytes.resize(static_cast<int64_t>(w) * h * 3);
+	uint8_t *p = bytes.ptrw();
+	// House style on a dark map: muted olive ground, deep forest, slate water, stone roads.
+	auto put = [&](int i, float r, float g, float b, float shade) {
+		p[i * 3 + 0] = static_cast<uint8_t>(std::clamp(r * shade, 0.0f, 1.0f) * 255.0f);
+		p[i * 3 + 1] = static_cast<uint8_t>(std::clamp(g * shade, 0.0f, 1.0f) * 255.0f);
+		p[i * 3 + 2] = static_cast<uint8_t>(std::clamp(b * shade, 0.0f, 1.0f) * 255.0f);
+	};
+	for (int y = 0; y < h; ++y) {
+		for (int x = 0; x < w; ++x) {
+			const int i = y * w + x;
+			// Hill shade, light from the north-west.
+			const float dzx = t.corner(x + 1, y) + t.corner(x + 1, y + 1) - t.corner(x, y) - t.corner(x, y + 1);
+			const float dzy = t.corner(x, y + 1) + t.corner(x + 1, y + 1) - t.corner(x, y) - t.corner(x + 1, y);
+			const float shade = std::clamp(1.0f - 0.18f * (dzx + dzy), 0.7f, 1.3f);
+			const int32_t si = game_.struct_at[static_cast<size_t>(i)];
+			if (si >= 0) {
+				const dp::Structure &st = game_.structures[static_cast<size_t>(si)];
+				if (st.kind == dp::Kind::Wall || dp::is_gate(st.kind)) {
+					const float k = 0.62f + 0.05f * static_cast<float>(st.tier); // higher tier, brighter line
+					put(i, 0.894f * k, 0.875f * k, 0.82f * k, 1.0f); // Bone
+				} else {
+					put(i, 0.42f, 0.45f, 0.44f, 1.0f);
+				}
+				continue;
+			}
+			switch (t.cells[static_cast<size_t>(i)]) {
+				case dp::Terrain::Water:
+					put(i, 0.11f, 0.22f, 0.29f, 1.0f);
+					break;
+				case dp::Terrain::Road:
+					put(i, 0.34f, 0.33f, 0.30f, shade);
+					break;
+				case dp::Terrain::House:
+					put(i, 0.38f, 0.32f, 0.27f, shade);
+					break;
+				case dp::Terrain::Sand:
+					put(i, 0.33f, 0.31f, 0.23f, shade);
+					break;
+				case dp::Terrain::Forest:
+					if (game_.clearing_at(i) != 2) {
+						put(i, 0.10f, 0.17f, 0.12f, shade);
+						break;
+					}
+					[[fallthrough]];
+				default:
+					put(i, 0.19f, 0.24f, 0.17f, shade);
+					break;
+			}
+			if (t.bridge[static_cast<size_t>(i)]) {
+				put(i, 0.40f, 0.37f, 0.32f, 1.0f);
+			}
+		}
+	}
+	return Image::create_from_data(w, h, false, Image::FORMAT_RGB8, bytes);
+}
+
+// Quick order: [from, to] of the straight walkway run at `cell` (max_len cells), [] when none.
+Array DPWorld::wall_run_at(const Vector2i &cell, int max_len) const {
+	Array a;
+	dp::CellPos f, t;
+	if (started_ && game_.wall_run_at(to_cell(cell), std::max(1, std::min(64, max_len)), f, t)) {
+		a.push_back(Vector2i(f.x, f.y));
+		a.push_back(Vector2i(t.x, t.y));
+	}
+	return a;
+}
+
 Dictionary DPWorld::can_upgrade_turret(const Vector2i &cell) const {
 	Dictionary d;
 	dp::PlaceCheck r;
@@ -1982,6 +2100,45 @@ Dictionary DPWorld::can_upgrade_turret(const Vector2i &cell) const {
 }
 
 bool DPWorld::upgrade_turret(const Vector2i &cell) { return started_ && game_.upgrade_turret(to_cell(cell)); }
+
+Dictionary DPWorld::can_upgrade_building(const Vector2i &cell) const {
+	Dictionary d;
+	dp::PlaceCheck r;
+	if (started_) {
+		r = game_.can_upgrade_building(to_cell(cell));
+	} else {
+		r.reason = "ERR_GAME_OVER";
+	}
+	d["valid"] = r.valid;
+	d["cost"] = r.cost;
+	d["reason"] = String(r.reason.c_str());
+	if (!r.required.empty()) {
+		d["requires"] = String(r.required.c_str());
+	}
+	return d;
+}
+
+bool DPWorld::upgrade_building(const Vector2i &cell) { return started_ && game_.upgrade_building(to_cell(cell)); }
+
+Dictionary DPWorld::preview_upgrade_all(const String &kind) const {
+	Dictionary d;
+	dp::Game::LevelPreview p;
+	if (started_ && kind.length() <= 32) {
+		p = game_.preview_upgrade_all(dp::kind_from_name(kind.utf8().get_data()));
+	}
+	d["count"] = p.count;
+	d["cost"] = p.cost;
+	d["upgradable"] = p.upgradable;
+	d["upgradable_cost"] = p.upgradable_cost;
+	return d;
+}
+
+int DPWorld::upgrade_all_buildings(const String &kind) {
+	if (!started_ || kind.length() > 32) {
+		return 0;
+	}
+	return game_.upgrade_all_buildings(dp::kind_from_name(kind.utf8().get_data()));
+}
 
 bool DPWorld::set_turret_mode(const Vector2i &cell, const String &mode) {
 	return started_ && mode.length() <= 16 && game_.set_turret_mode(to_cell(cell), std::string(mode.utf8().get_data()));

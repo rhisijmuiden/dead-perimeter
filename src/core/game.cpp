@@ -53,6 +53,8 @@ KindInfo kind_info(Kind k) {
 		// Step 3e
 		case Kind::MotionSensor:
 			return { 15, 40.0f, "motion_sensor" };
+		case Kind::Searchlight: // power-grid pass
+			return { 30, 80.0f, "searchlight" };
 		case Kind::DroneStation:
 			return { 80, 150.0f, "drone_station", 2, 2 };
 		case Kind::RadarTower:
@@ -68,6 +70,8 @@ KindInfo kind_info(Kind k) {
 			return { DEPOT_COST, 250.0f, "supply_depot", 3, 3 };
 		case Kind::RadioMast: // balance pass 2: lattice mast, loudspeakers, beacon
 			return { RADIO_COST, 120.0f, "radio_mast" };
+		case Kind::Stairs: // timber steps up to a walkway, walked over like a field
+			return { STAIRS_COST, 80.0f, "wall_stairs" };
 		default:
 			return { 0, 0.0f, "" };
 	}
@@ -181,6 +185,7 @@ bool blocks_movement(Kind k, const Structure &s) {
 		case Kind::RadioMast: // balance pass 2
 			return true;
 		case Kind::MotionSensor: // a post on open ground is walked past; on a wall it is the wall
+		case Kind::Searchlight: // the same for a searchlight's light tower
 			return s.on_wall;
 		default:
 			return false;
@@ -208,6 +213,7 @@ bool has_hp_cost(Kind k) {
 		case Kind::DroneStation:
 		case Kind::RadarTower:
 		case Kind::MotionSensor:
+		case Kind::Searchlight:
 		case Kind::Garage:
 		case Kind::HeavyHangar:
 		case Kind::SupplyDepot:
@@ -405,8 +411,9 @@ int Game::add_structure(Kind k, CellPos c, int rotation) {
 	if (k == Kind::Wall) {
 		s.tier = 1; // build_wall_line sets the tier it builds at
 		s.max_hp = WALL_TIER_HP[1];
-	} else if (is_gate(k) && research_done(Research::ReinforcedGates)) {
-		s.max_hp *= REINFORCED_GATE_MULT;
+	} else if (is_gate(k)) {
+		s.tier = 1; // place() sets the tier of the wall it is set in
+		s.max_hp = gate_max_hp(k, 1);
 	}
 	s.hp = s.max_hp;
 	if (k == Kind::MgNest) {
@@ -727,8 +734,12 @@ PlaceCheck Game::can_place(const std::string &kind_name, CellPos cell, int rotat
 			}
 			// An MG tower may be mounted on a wall cell (the wall stays part of it); a CIWS too, on a
 			// tier 6 or 7 wall only (step 3d); a motion sensor on any wall (step 3e).
-			if (s && !((k == Kind::MgNest || k == Kind::Ciws || k == Kind::MotionSensor) && s->kind == Kind::Wall)) {
+			if (s && !((k == Kind::MgNest || k == Kind::Ciws || k == Kind::MotionSensor || k == Kind::Searchlight) && s->kind == Kind::Wall)) {
 				r.reason = "ERR_OCCUPIED";
+				return r;
+			}
+			if (k == Kind::Stairs && !s && !stairs_site(cell)) {
+				r.reason = "ERR_STAIRS_NEED_WALKWAY"; // against a tier 4, 6 or 7 wall (or an MG deck)
 				return r;
 			}
 			if (s && k == Kind::Ciws && s->tier < CIWS_MIN_WALL_TIER) {
@@ -816,7 +827,7 @@ bool Game::place(const std::string &kind_name, CellPos cell, int rotation) {
 	float wall_hp = -1.0f, wall_max = 0.0f;
 	int wall_tier = 1;
 	std::vector<std::pair<size_t, size_t>> on_cell; // step 3d: soldiers on that wall cell
-	if (k == Kind::Gate || k == Kind::MgNest || k == Kind::Ciws || k == Kind::MotionSensor) {
+	if (k == Kind::Gate || k == Kind::MgNest || k == Kind::Ciws || k == Kind::MotionSensor || k == Kind::Searchlight) {
 		const int32_t wi = struct_at[static_cast<size_t>(cell_index(cell))];
 		if (wi >= 0) {
 			if (k != Kind::Gate) {
@@ -836,18 +847,21 @@ bool Game::place(const std::string &kind_name, CellPos cell, int rotation) {
 		// A normal gate under it is replaced too and refunded like a demolish (half its cost).
 		const CellPos o = vehicle_gate_origin(cell, rotation);
 		const int ax = (normalize_rotation(rotation) / 2) % 2 == 0 ? 1 : 0;
-		int refund = 0;
+		int refund = 0, vtier = 1;
 		for (int i = 0; i < 3; ++i) {
 			const int32_t wi = struct_at[static_cast<size_t>(cell_index({ o.x + i * ax, o.y + i * (1 - ax) }))];
 			if (wi >= 0) {
 				if (structures[static_cast<size_t>(wi)].kind == Kind::Gate) {
 					refund += kind_info(Kind::Gate).cost / 2;
 				}
+				vtier = std::max(vtier, structures[static_cast<size_t>(wi)].tier);
 				remove_structure(wi, false);
 			}
 		}
 		add_materials_capped(refund);
 		Structure &vg = structures[static_cast<size_t>(add_structure(k, o, rotation))];
+		vg.tier = std::max(1, std::min(WALL_TIERS, vtier)); // as strong as the wall it cuts into
+		vg.max_hp = vg.hp = gate_max_hp(k, vg.tier);
 		vg.gate_yaw = ax ? yaw_of(1.0f, 0.0f) : yaw_of(0.0f, 1.0f); // the wall line runs along the gate
 		if (!clock.is_night()) {
 			construction_ = 1.0f;
@@ -857,7 +871,7 @@ bool Game::place(const std::string &kind_name, CellPos cell, int rotation) {
 	}
 	const int idx = add_structure(k, cell, rotation);
 	Structure &s = structures[static_cast<size_t>(idx)];
-	if ((k == Kind::MgNest || k == Kind::Ciws || k == Kind::MotionSensor) && wall_hp >= 0.0f) {
+	if ((k == Kind::MgNest || k == Kind::Ciws || k == Kind::MotionSensor || k == Kind::Searchlight) && wall_hp >= 0.0f) {
 		s.on_wall = true;
 		s.tier = wall_tier; // the wall keeps its tier under the MG (and when the MG is demolished)
 		s.max_hp += wall_max;
@@ -866,6 +880,10 @@ bool Game::place(const std::string &kind_name, CellPos cell, int rotation) {
 			ciws_setup(s); // 240 degrees centred outward
 		}
 		soldiers_back_on_cell(cell_index(cell), on_cell); // an MG deck is still a walkway
+	}
+	if (k == Kind::Gate && wall_hp >= 0.0f) {
+		s.tier = std::max(1, std::min(WALL_TIERS, wall_tier)); // as strong as the wall it is set in
+		s.max_hp = s.hp = gate_max_hp(k, s.tier);
 	}
 	if (k == Kind::Gate) {
 		// Gate runs along the wall: look at neighbouring wall cells.
@@ -902,7 +920,12 @@ bool Game::demolish(CellPos cell) {
 		return false;
 	}
 	// Walls refund half of their current tier's cost.
-	const int refund = (s->kind == Kind::Wall ? WALL_TIER_COST[std::max(1, std::min(WALL_TIERS, s->tier))] : kind_info(s->kind).cost) / 2;
+	// Building levels: the materials paid for levels count too.
+	int paid = s->kind == Kind::Wall ? WALL_TIER_COST[std::max(1, std::min(WALL_TIERS, s->tier))] : kind_info(s->kind).cost;
+	for (int l = 1; l <= std::min(s->level, BUILDING_LEVEL_MAX); ++l) {
+		paid += building_level_cost(s->kind, l);
+	}
+	const int refund = paid / 2;
 	const bool restore_wall = wall_mount(*s);
 	const int restore_tier = std::max(1, std::min(WALL_TIERS, s->tier));
 	const CellPos origin = s->cell(); // any footprint cell demolishes the whole structure
@@ -939,10 +962,14 @@ bool Game::rotate_structure(CellPos cell, int rotation) {
 		return false;
 	}
 	const int32_t i = struct_at[static_cast<size_t>(cell_index(cell))];
-	if (i < 0 || structures[static_cast<size_t>(i)].kind != Kind::MgNest) {
+	if (i < 0 || (structures[static_cast<size_t>(i)].kind != Kind::MgNest && structures[static_cast<size_t>(i)].kind != Kind::Searchlight)) {
 		return false;
 	}
 	Structure &s = structures[static_cast<size_t>(i)];
+	if (s.kind == Kind::Searchlight) { // power-grid pass: the lamp sweeps round its new facing
+		s.rotation = normalize_rotation(rotation);
+		return true;
+	}
 	s.rotation = normalize_rotation(rotation);
 	s.mg.yaw_center = rotation_to_yaw(s.rotation);
 	s.mg.target = -1;
@@ -1055,9 +1082,12 @@ void Game::rebuild_power_nodes() {
 			n.source_active = true;
 		} else if (s.kind == Kind::Pole) {
 			n.role = PowerRole::Pole;
+			const int lvl = std::clamp(s.level, 0, BUILDING_LEVEL_MAX); // building levels: pylons
+			n.reach = POLE_LEVEL_REACH[lvl];
+			n.feed = POLE_LEVEL_FEED[lvl];
 		} else if (s.kind == Kind::MgNest || is_gate(s.kind) || s.kind == Kind::WaterPump || s.kind == Kind::Barracks || s.kind == Kind::Ciws ||
 				s.kind == Kind::MotionSensor || s.kind == Kind::DroneStation || s.kind == Kind::RadarTower || s.kind == Kind::Garage ||
-				s.kind == Kind::HeavyHangar || s.kind == Kind::RadioMast) {
+				s.kind == Kind::HeavyHangar || s.kind == Kind::RadioMast || s.kind == Kind::Searchlight) {
 			n.role = PowerRole::Consumer;
 		} else {
 			continue;
@@ -1122,14 +1152,17 @@ void Game::update_power(float game_hours) {
 				return SENSOR_KW;
 			case Kind::DroneStation: // only while the docked drone charges
 				return (s.drone.state == DroneMode::Charging || (s.drone.state == DroneMode::Docked && s.drone.battery < 1.0f)) ? DRONE_STATION_KW : 0.0f;
-			case Kind::RadarTower:
-				return RADAR_KW;
+			case Kind::RadarTower: // building levels: bigger radars draw more
+				return RADAR_LEVEL_KW[std::clamp(s.level, 0, BUILDING_LEVEL_MAX)];
 			case Kind::Garage: // step 3f
 				return GARAGE_KW;
 			case Kind::HeavyHangar:
 				return HANGAR_KW;
 			case Kind::RadioMast: // balance pass 2
 				return RADIO_KW;
+			case Kind::Searchlight: // power-grid pass: at night unless switched off
+				// A dark lamp (hold, or an alert mode with nothing to see) draws nothing.
+				return night && (s.mode == TurretMode::Auto || (s.mode != TurretMode::Hold && s.mode_ok)) ? SEARCHLIGHT_KW : 0.0f;
 			default:
 				return 0.0f;
 		}
@@ -1144,10 +1177,12 @@ void Game::update_power(float game_hours) {
 				g.gens += has_fuel ? 1 : 0;
 				g.was_running = g.was_running || s.running;
 				break;
-			case Kind::Windmill:
-				g.wind += wind_out;
-				s.production = wind_out;
+			case Kind::Windmill: { // building levels: bigger rotors, same wind curve
+				const float out = wind_out * WINDMILL_LEVEL_KW[std::clamp(s.level, 0, BUILDING_LEVEL_MAX)] / WINDMILL_KW;
+				g.wind += out;
+				s.production = out;
 				break;
+			}
 			case Kind::Battery:
 				g.e += s.charge;
 				g.cap += BATTERY_KWH;
@@ -1176,7 +1211,7 @@ void Game::update_power(float game_hours) {
 	for (Structure &s : structures) {
 		if (s.kind != Kind::MgNest && !is_gate(s.kind) && s.kind != Kind::WaterPump && s.kind != Kind::Barracks && s.kind != Kind::Ciws &&
 				s.kind != Kind::MotionSensor && s.kind != Kind::DroneStation && s.kind != Kind::RadarTower && s.kind != Kind::Garage &&
-				s.kind != Kind::HeavyHangar && s.kind != Kind::RadioMast) {
+				s.kind != Kind::HeavyHangar && s.kind != Kind::RadioMast && s.kind != Kind::Searchlight) {
 			continue;
 		}
 		const float need = need_of(s);
@@ -1560,6 +1595,10 @@ void Game::update_horde(float dt) {
 				(s.kind == Kind::Ciws && s.ciws.firing > 0.05f)) {
 			attractors_.push_back(cell_center(s.x, s.y));
 		}
+		// Power-grid pass: a lit searchlight draws them to its pool of light, not to the lamp.
+		if (s.kind == Kind::Searchlight && s.running) {
+			attractors_.push_back(searchlight_pool(s));
+		}
 	}
 	// Step 3d: the troop helicopter too.
 	if (troop_.phase > 0) {
@@ -1919,7 +1958,7 @@ void Game::update_repair(float dt, float game_minutes) {
 			continue;
 		}
 		Structure &s = structures[static_cast<size_t>(idx)];
-		if (!(s.kind == Kind::Wall || is_wall_mount(s)) || s.upgrade_to <= s.tier) {
+		if (!(s.kind == Kind::Wall || is_gate(s.kind) || is_wall_mount(s)) || s.upgrade_to <= s.tier) {
 			continue; // destroyed and rebuilt since the scan, or already done
 		}
 		++upgrading_now;
@@ -1932,7 +1971,7 @@ void Game::update_repair(float dt, float game_minutes) {
 		const float old_max = s.max_hp;
 		const float own_hp = s.kind == Kind::Wall ? 0.0f : std::max(0.0f, old_max - WALL_TIER_HP[std::max(1, s.tier)]);
 		s.tier = s.upgrade_to;
-		s.max_hp = own_hp + WALL_TIER_HP[s.tier];
+		s.max_hp = is_gate(s.kind) ? gate_max_hp(s.kind, s.tier) : own_hp + WALL_TIER_HP[s.tier];
 		s.hp = std::min(s.max_hp, s.hp + (s.max_hp - old_max));
 		s.upgrade_to = 0;
 		s.upgrade_min = 0.0f;
@@ -2216,7 +2255,7 @@ void Game::noise_parts(float &gen, float &mg, float &wind, float &heli, float &b
 		} else if (s.kind == Kind::MgNest) {
 			mg += NOISE_MG * s.mg.firing;
 		} else if (s.kind == Kind::Windmill && s.production > 0.0f) {
-			wind += NOISE_WINDMILL;
+			wind += WINDMILL_LEVEL_NOISE[std::clamp(s.level, 0, BUILDING_LEVEL_MAX)];
 		}
 	}
 }

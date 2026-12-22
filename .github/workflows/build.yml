@@ -18,10 +18,15 @@ env:
   GODOT_LINUX_SHA512: "3b56f9fe8f0ea24c9af9ed820d6f7897664aef4aa0fba5fa8cfc2ed6022782bba1a7a1ca69b940e680b0e942b3e154c651db1609c9eb9c96f31f2fad8352193b"
   GODOT_TEMPLATES_SHA512: "1a9f118018565249d83751c9278940b08c1c00bf5c02951a55741a122cefed497fe7178832ec3818b3887f7adab03b0e4f07b0526080325292d2a08679f7e307"
 
+# Runners: GitHub-hosted by default. Set the repository variables DP_RUNNER_WINDOWS and/or
+# DP_RUNNER_LINUX to a self-hosted runner label (e.g. dp-pc) to run those jobs there instead.
+# A self-hosted runner on a public repo must never run fork PRs unreviewed: keep
+# "Require approval for all external contributors" on (Settings > Actions > General).
 jobs:
   linux-tests:
     name: Core tests + extension (Linux)
-    runs-on: ubuntu-24.04
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository || vars.DP_RUNNER_LINUX == ''
+    runs-on: ${{ vars.DP_RUNNER_LINUX || 'ubuntu-24.04' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -46,7 +51,8 @@ jobs:
 
   windows:
     name: Windows build
-    runs-on: windows-2025
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository || vars.DP_RUNNER_WINDOWS == ''
+    runs-on: ${{ vars.DP_RUNNER_WINDOWS || 'windows-2025' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -73,7 +79,7 @@ jobs:
   export:
     name: Export Windows game
     needs: [windows, linux-tests]
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.DP_RUNNER_LINUX || 'ubuntu-24.04' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:

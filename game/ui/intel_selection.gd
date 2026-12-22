@@ -196,7 +196,8 @@ func _refresh_radar(info: Dictionary, status: Label) -> void:
 	var rv: Label = _rows.range
 	rv.text = tr("SEL_METRES").format({"n": Settings.fmt_int(roundi(r))})
 	if r > Catalog.RADAR_RANGE_M + 1.0:
-		rv.text = tr("SEL_RADAR_RANGE_UP").format({"n": Settings.fmt_int(roundi(r))})
+		rv.text = tr("SEL_RADAR_RANGE_UP").format({"n": Settings.fmt_int(roundi(r)),
+				"p": roundi((r / Catalog.RADAR_RANGE_M - 1.0) * 100.0)})
 	var centre: Vector3 = build.footprint_centre(info) if build else Vector3.ZERO
 	# Radar contacts within its range (the core counts them in contacts_in_range).
 	var n := 0
@@ -213,7 +214,7 @@ func _refresh_radar(info: Dictionary, status: Label) -> void:
 			else tr("SEL_RADAR_CONTACTS_NONE")
 	iv.add_theme_color_override(&"font_color", T.ACCENT if n > 0 else T.TEXT_MUTED)
 	var sv: Label = _rows.sweep
-	sv.text = tr("SEL_RADAR_SWEEP_VALUE").format({"s": Catalog.RADAR_SWEEP_S}) if on else tr("SEL_OFF")
+	sv.text = tr("SEL_RADAR_SWEEP_VALUE").format({"s": roundi(float(info.get("sweep_s", Catalog.RADAR_SWEEP_S)))}) if on else tr("SEL_OFF")
 	sv.add_theme_color_override(&"font_color", T.TEXT if on else T.TEXT_MUTED)
 	if not on:
 		status.text = tr("SEL_UNPOWERED_OFF")

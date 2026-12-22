@@ -2,6 +2,8 @@
 // Contract: docs/ARCHITECTURE.md.
 #pragma once
 
+#include <godot_cpp/classes/image.hpp>
+
 #include <godot_cpp/classes/cpu_particles3d.hpp>
 #include <godot_cpp/classes/directional_light3d.hpp>
 #include <godot_cpp/classes/environment.hpp>
@@ -205,9 +207,18 @@ public:
 	bool requisition(const String &id);
 	Array get_squads() const;
 	bool order_squad(int squad_id, const String &order, const Vector2i &from, const Vector2i &to);
+	// Minimap: one pixel per cell (terrain, hill shading, roads, buildings, walls), RGB8.
+	Ref<Image> get_minimap_image() const;
+	int get_minimap_version() const;
+	Array wall_run_at(const Vector2i &cell, int max_len) const;
 	Dictionary preview_squad_order(int squad_id, const String &order, const Vector2i &from, const Vector2i &to) const;
 	Dictionary can_upgrade_turret(const Vector2i &cell) const;
 	bool upgrade_turret(const Vector2i &cell);
+	// Building levels (windmill): next level of the building on `cell`; every building of a kind.
+	Dictionary can_upgrade_building(const Vector2i &cell) const;
+	bool upgrade_building(const Vector2i &cell);
+	Dictionary preview_upgrade_all(const String &kind) const;
+	int upgrade_all_buildings(const String &kind);
 	bool set_turret_mode(const Vector2i &cell, const String &mode);
 	Dictionary get_ciws_arc_preview(const Vector2i &cell) const;
 	// Step 3e detection
@@ -331,6 +342,7 @@ private:
 		Node3D *glow = nullptr; // research tent: lit doorway/windows and lantern (night)
 		// Step 3c
 		int stage = 0; // command post: 0 post, 1 building the bunker, 2 bunker (rebuilt on change)
+		int level = 0; // building level (windmill size; rebuilt on change)
 		Node3D *site_forms = nullptr; // command post stage 1: rising walls, scaled with progress
 		float site_progress = -1.0f;
 		Node3D *site_band = nullptr; // stage 1: formwork + rebar riding on top of the walls
@@ -638,6 +650,8 @@ private:
 	void build_detect();
 	void update_detect_visuals(float real_dt);
 	void make_sensor_visual(StructVisual &v, Node3D *root, const dp::Structure &s);
+	void make_searchlight_visual(StructVisual &v, Node3D *root, const dp::Structure &s); // power-grid pass
+	void update_searchlight_visual(StructVisual &v, const dp::Structure &s);
 	void make_drone_station_visual(StructVisual &v, Node3D *root, const dp::Structure &s);
 	void make_radar_visual(StructVisual &v, Node3D *root, const dp::Structure &s);
 	void update_sensor_visual(StructVisual &v, const dp::Structure &s);

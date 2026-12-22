@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <unordered_map>
 
 namespace dp {
 
@@ -419,7 +420,8 @@ bool Game::walkway_cell(int cell) const {
 	const Structure &s = structures[static_cast<size_t>(si)];
 	const int t = std::max(0, std::min(WALL_TIERS, s.tier));
 	// Step 3e: a motion sensor clamped on a walkway wall leaves the walkway usable.
-	return ((s.kind == Kind::Wall || (s.kind == Kind::MotionSensor && s.on_wall)) && WALL_TIER_WALKWAY[t]) || (s.kind == Kind::MgNest && s.on_wall);
+	return ((s.kind == Kind::Wall || ((s.kind == Kind::MotionSensor || s.kind == Kind::Searchlight) && s.on_wall)) && WALL_TIER_WALKWAY[t]) ||
+			(s.kind == Kind::MgNest && s.on_wall);
 }
 
 bool Game::solid_cell(int cell) const {
@@ -452,7 +454,8 @@ const uint8_t *Game::los_grid() const {
 					if (c < 0 || static_cast<size_t>(c) >= n || struct_at[static_cast<size_t>(c)] != static_cast<int32_t>(si)) {
 						continue;
 					}
-					los_grid_[static_cast<size_t>(c)] = solid_cell(c) ? 1 : ((s.kind == Kind::Wall || (s.kind == Kind::MotionSensor && s.on_wall)) && s.tier == 5 ? 2 : 0);
+					los_grid_[static_cast<size_t>(c)] =
+							solid_cell(c) ? 1 : ((s.kind == Kind::Wall || ((s.kind == Kind::MotionSensor || s.kind == Kind::Searchlight) && s.on_wall)) && s.tier == 5 ? 2 : 0);
 				}
 			}
 		}
@@ -557,7 +560,8 @@ OrderCheck Game::check_order(int squad_id, const std::string &order, CellPos fro
 	}
 	if (order == "man_wall") {
 		std::vector<CellPos> line;
-		bool any_walkway = false;
+		bool any_walkway = false, any_stairs = false;
+		ensure_stairs();
 		line_cells(from, to, line);
 		for (const CellPos &c : line) {
 			if (!in_bounds(c)) {
@@ -566,6 +570,9 @@ OrderCheck Game::check_order(int squad_id, const std::string &order, CellPos fro
 			r.cells.push_back(c);
 			if (walkway_cell(cell_index(c))) {
 				any_walkway = true;
+				for (const StairsEntry &e : stairs_) {
+					any_stairs = any_stairs || e.comp == walk_comp(cell_index(c));
+				}
 				if (walkway_reachable(cell_index(c))) {
 					r.walkway.push_back(c);
 				}
@@ -573,7 +580,7 @@ OrderCheck Game::check_order(int squad_id, const std::string &order, CellPos fro
 		}
 		if (r.walkway.empty()) {
 			// Walkway only on the far side of a closed ring (or none at all).
-			r.reason = any_walkway ? "ERR_UNREACHABLE" : "ERR_NO_WALKWAY";
+			r.reason = !any_walkway ? "ERR_NO_WALKWAY" : (any_stairs ? "ERR_UNREACHABLE" : "ERR_NO_STAIRS");
 			return r;
 		}
 		r.valid = true;
@@ -597,10 +604,234 @@ OrderCheck Game::check_order(int squad_id, const std::string &order, CellPos fro
 	return r;
 }
 
+bool Game::wall_run_at(CellPos at, int max_len, CellPos &from, CellPos &to) const {
+	if (!in_bounds(at) || max_len < 1) {
+		return false;
+	}
+	auto walk = [&](int x, int y) { return in_bounds(CellPos{ x, y }) && walkway_cell(cell_index(CellPos{ x, y })); };
+	// The clicked cell, else the nearest walkway cell around it (a click just beside the wall).
+	CellPos c = at;
+	if (!walk(c.x, c.y)) {
+		bool found = false;
+		for (int r = 1; r <= 1 && !found; ++r) {
+			for (int oy = -r; oy <= r && !found; ++oy) {
+				for (int ox = -r; ox <= r && !found; ++ox) {
+					if (walk(at.x + ox, at.y + oy)) {
+						c = CellPos{ at.x + ox, at.y + oy };
+						found = true;
+					}
+				}
+			}
+		}
+		if (!found) {
+			return false;
+		}
+	}
+	// Longest straight run through c over the four line directions (walls run in 8 directions).
+	static const int DIRS[4][2] = { { 1, 0 }, { 0, 1 }, { 1, 1 }, { 1, -1 } };
+	int best = -1, bfw = 0, bbw = 0, bd = 0;
+	for (int d = 0; d < 4; ++d) {
+		const int dx = DIRS[d][0], dy = DIRS[d][1];
+		int fw = 0, bw = 0;
+		while (fw < 256 && walk(c.x + (fw + 1) * dx, c.y + (fw + 1) * dy)) {
+			++fw;
+		}
+		while (bw < 256 && walk(c.x - (bw + 1) * dx, c.y - (bw + 1) * dy)) {
+			++bw;
+		}
+		if (fw + bw > best) {
+			best = fw + bw;
+			bfw = fw;
+			bbw = bw;
+			bd = d;
+		}
+	}
+	// Cap at max_len cells, centred on the click as far as the run allows.
+	while (bfw + bbw + 1 > max_len) {
+		if (bfw >= bbw) {
+			--bfw;
+		} else {
+			--bbw;
+		}
+	}
+	const int dx = DIRS[bd][0], dy = DIRS[bd][1];
+	from = CellPos{ c.x - bbw * dx, c.y - bbw * dy };
+	to = CellPos{ c.x + bfw * dx, c.y + bfw * dy };
+	return true;
+}
+
 // A walkway cell soldiers can climb onto from the base side (a base-side cell within reach of its
 // foot). The soldier field must be current.
 bool Game::walkway_reachable(int cell) const {
-	return soldier_ok_ && field_entry(soldier_, cell, path_entry_radius(cell)) >= 0;
+	// Reinder 2026-12-20: stairs are the only way up. A walkway cell counts when its network has
+	// stairs whose foot is on the base side.
+	const int c = walk_comp(cell);
+	return c >= 0 && static_cast<size_t>(c) < walk_comp_ok_.size() && walk_comp_ok_[static_cast<size_t>(c)] != 0;
+}
+
+bool Game::stairs_site(CellPos c) const {
+	if (!in_bounds(c) || struct_at[static_cast<size_t>(cell_index(c))] >= 0) {
+		return false;
+	}
+	static const int N4[4][2] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
+	for (const auto &d : N4) {
+		const CellPos n{ c.x + d[0], c.y + d[1] };
+		if (in_bounds(n) && walkway_cell(cell_index(n))) {
+			return true;
+		}
+	}
+	return false;
+}
+
+void Game::ensure_stairs() const {
+	Game *self = const_cast<Game *>(this); // lazily rebuilt caches (logically const)
+	self->ensure_soldier_field();
+	const size_t n = static_cast<size_t>(terrain.w) * static_cast<size_t>(terrain.h);
+	if (stairs_ver_ == structures_version && stairs_tier_ver_ == walls_tier_version && stairs_seq_ == soldier_seq_ && walk_comp_.size() == n) {
+		return;
+	}
+	stairs_ver_ = structures_version;
+	stairs_tier_ver_ = walls_tier_version;
+	stairs_seq_ = soldier_seq_;
+	walk_comp_.assign(n, -1);
+	walk_comp_ok_.clear();
+	stairs_.clear();
+	// Label walkway networks (8-connected) only around walls: start from every walkway cell.
+	std::vector<int32_t> stack;
+	int comps = 0;
+	for (size_t si = 0; si < structures.size(); ++si) {
+		const Structure &st = structures[si];
+		if (!st.alive() || !(st.kind == Kind::Wall || is_wall_mount(st))) {
+			continue;
+		}
+		const int c0 = cell_index({ st.x, st.y });
+		if (walk_comp_[static_cast<size_t>(c0)] >= 0 || !walkway_cell(c0)) {
+			continue;
+		}
+		walk_comp_[static_cast<size_t>(c0)] = comps;
+		stack.assign(1, c0);
+		while (!stack.empty()) {
+			const int c = stack.back();
+			stack.pop_back();
+			const int cx = c % terrain.w, cy = c / terrain.w;
+			for (int oy = -1; oy <= 1; ++oy) {
+				for (int ox = -1; ox <= 1; ++ox) {
+					if ((ox | oy) == 0 || !terrain.in_bounds(cx + ox, cy + oy)) {
+						continue;
+					}
+					const int nc = (cy + oy) * terrain.w + cx + ox;
+					if (walk_comp_[static_cast<size_t>(nc)] < 0 && walkway_cell(nc)) {
+						walk_comp_[static_cast<size_t>(nc)] = comps;
+						stack.push_back(nc);
+					}
+				}
+			}
+		}
+		++comps;
+	}
+	walk_comp_ok_.assign(static_cast<size_t>(comps), 0);
+	static const int N4[4][2] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
+	for (const Structure &st : structures) {
+		if (!st.alive() || st.kind != Kind::Stairs) {
+			continue;
+		}
+		const int sc = cell_index({ st.x, st.y });
+		const bool foot = soldier_ok_ && field_entry(soldier_, sc, 1) >= 0 && base_side(sc);
+		for (const auto &d : N4) {
+			const CellPos nc{ st.x + d[0], st.y + d[1] };
+			if (!in_bounds(nc)) {
+				continue;
+			}
+			const int wc = cell_index(nc);
+			const int comp = walk_comp_[static_cast<size_t>(wc)];
+			if (comp < 0) {
+				continue;
+			}
+			stairs_.push_back({ sc, wc, comp });
+			if (foot) {
+				walk_comp_ok_[static_cast<size_t>(comp)] = 1;
+			}
+		}
+	}
+}
+
+int Game::walk_comp(int cell) const {
+	if (cell < 0 || cell >= terrain.w * terrain.h) {
+		return -1;
+	}
+	ensure_stairs();
+	return walk_comp_[static_cast<size_t>(cell)];
+}
+
+int Game::nearest_stairs(int cell, float x, float y) const {
+	const int comp = walk_comp(cell);
+	if (comp < 0) {
+		return -1;
+	}
+	int best = -1;
+	float best_d = 0.0f;
+	for (size_t i = 0; i < stairs_.size(); ++i) {
+		const StairsEntry &e = stairs_[i];
+		if (e.comp != comp || !(soldier_ok_ && base_side(e.cell))) {
+			continue;
+		}
+		const Vec2 p = cell_center(e.cell % terrain.w, e.cell / terrain.w);
+		const float d = (p.x - x) * (p.x - x) + (p.y - y) * (p.y - y);
+		if (best < 0 || d < best_d) {
+			best = static_cast<int>(i);
+			best_d = d;
+		}
+	}
+	return best;
+}
+
+bool Game::walkway_route(int from, int to, std::vector<int32_t> &out) const {
+	out.clear();
+	if (from == to) {
+		out.push_back(to);
+		return true;
+	}
+	const int comp = walk_comp(from);
+	if (comp < 0 || walk_comp(to) != comp) {
+		return false;
+	}
+	// BFS over the network (small: one ring of wall), parents in a local map.
+	std::vector<int32_t> queue{ from };
+	std::unordered_map<int32_t, int32_t> parent{ { from, -1 } };
+	auto parent_of = [&](int c) -> int {
+		const auto it = parent.find(c);
+		return it == parent.end() ? -2 : it->second;
+	};
+	bool found = false;
+	for (size_t qi = 0; qi < queue.size() && !found; ++qi) {
+		const int c = queue[qi];
+		const int cx = c % terrain.w, cy = c / terrain.w;
+		// Straight neighbours first, so routes follow the wall instead of zig-zagging.
+		static const int N8[8][2] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 }, { 1, 1 }, { -1, -1 }, { 1, -1 }, { -1, 1 } };
+		for (const auto &d : N8) {
+			if (!terrain.in_bounds(cx + d[0], cy + d[1])) {
+				continue;
+			}
+			const int nc = (cy + d[1]) * terrain.w + cx + d[0];
+			if (walk_comp_[static_cast<size_t>(nc)] != comp || parent_of(nc) != -2) {
+				continue;
+			}
+			parent.emplace(nc, c);
+			queue.push_back(nc);
+			if (nc == to) {
+				found = true;
+				break;
+			}
+		}
+	}
+	if (!found) {
+		return false;
+	}
+	for (int c = to; c >= 0; c = parent_of(c)) {
+		out.push_back(c);
+	}
+	std::reverse(out.begin(), out.end());
+	return true;
 }
 
 bool Game::order_squad(int squad_id, const std::string &order, CellPos from, CellPos to) {
@@ -629,7 +860,13 @@ bool Game::order_squad(int squad_id, const std::string &order, CellPos from, Cel
 	}
 	for (Soldier &so : q->soldiers) {
 		so.target = -1;
-		so.climbing = false;
+		if (so.on_cell < 0) {
+			so.climbing = false; // half way up / down the stairs: start from the ground again
+			so.climb_cell = -1;
+			so.leaving = false;
+		}
+		so.wpath.clear();
+		so.wpath_i = 0;
 		so.at_post = false;
 		so.pause = 0.0f;
 	}
@@ -702,8 +939,7 @@ void Game::layout_squad(Squad &q) {
 		q.order = SquadOrder::Return;
 		q.order_cells.clear();
 		for (Soldier &so : q.soldiers) {
-			so.on_cell = -1;
-			so.climbing = false;
+			so.leaving = so.on_cell >= 0; // down the stairs, if any are left (soldier_descend)
 			so.at_post = false;
 		}
 		return;
@@ -733,16 +969,117 @@ void Game::layout_squad(Squad &q) {
 			}
 			if (j >= 0 && q.walk_run[static_cast<size_t>(j)] == r) {
 				so.pi = j;
+				so.wpath.clear();
+				so.wpath_i = 0;
+			} else if (walkway_route(so.on_cell, q.walk_cells[static_cast<size_t>(lo)], so.wpath)) {
+				so.wpath_i = 0; // along the wall to its new stretch
+				so.pi = lo;
 			} else {
-				so.on_cell = -1; // steps down and walks round
-				so.climbing = false;
+				so.leaving = true; // another wall: down the stairs and round
+				so.wpath.clear();
+				so.pi = lo;
 			}
 		}
-		if (so.on_cell < 0) {
+		if (so.on_cell < 0 && !so.leaving) {
 			so.pi = lo;
 			so.climbing = false;
+			so.climb_cell = -1;
 		}
 	}
+}
+
+bool Game::soldier_walk_wpath(Soldier &so, float dt) {
+	while (so.wpath_i < so.wpath.size()) {
+		const int c = so.wpath[so.wpath_i];
+		if (!walkway_cell(c)) {
+			so.wpath.clear(); // the wall under the route went: the layout sorts it out
+			so.wpath_i = 0;
+			return false;
+		}
+		const Vec2 p = cell_center(c % terrain.w, c / terrain.w);
+		const float dx = p.x - so.x, dy = p.y - so.y, d = std::sqrt(dx * dx + dy * dy);
+		const float step = SOLDIER_WALK * dt;
+		if (d <= step + 0.02f) {
+			so.x = p.x;
+			so.y = p.y;
+			so.on_cell = c;
+			++so.wpath_i;
+			continue;
+		}
+		so.x += dx / d * step;
+		so.y += dy / d * step;
+		so.heading = yaw_of(dx, dy);
+		so.anim += step * 2.6f;
+		if (d - step < CELL * 0.5f) {
+			so.on_cell = c;
+		}
+		return true;
+	}
+	so.wpath.clear();
+	so.wpath_i = 0;
+	return false;
+}
+
+bool Game::soldier_descend(Soldier &so, float dt) {
+	if (so.on_cell >= 0 && !so.climbing) {
+		// Along the wall to the nearest stairs of this network, then down them.
+		if (so.wpath.empty()) {
+			const int e = nearest_stairs(so.on_cell, so.x, so.y);
+			if (e < 0) {
+				so.on_cell = -1; // no stairs left: climbs down where it stands
+				so.leaving = false;
+				so.climb_cell = -1;
+				return false;
+			}
+			const StairsEntry st = stairs_[static_cast<size_t>(e)];
+			if (!walkway_route(so.on_cell, st.wall, so.wpath)) {
+				so.wpath.assign(1, st.wall);
+			}
+			so.wpath_i = 0;
+		}
+		if (soldier_walk_wpath(so, dt)) {
+			return true;
+		}
+		const int e = nearest_stairs(so.on_cell, so.x, so.y);
+		if (e < 0 || stairs_[static_cast<size_t>(e)].wall != so.on_cell) {
+			so.wpath.clear();
+			if (e >= 0) {
+				return true; // the stairs moved on (rebuilt): route again next step
+			}
+			so.on_cell = -1;
+			so.leaving = false;
+			return false;
+		}
+		so.climb_cell = so.on_cell;
+		so.on_cell = -1;
+		so.climbing = true; // stepping down onto the stairs
+		const Vec2 foot = cell_center(stairs_[static_cast<size_t>(e)].cell % terrain.w, stairs_[static_cast<size_t>(e)].cell / terrain.w);
+		so.tx = foot.x; // the foot of the stairs (the next order sets its own target)
+		so.ty = foot.y;
+		return true;
+	}
+	if (so.climbing && so.leaving) {
+		const float dx = so.tx - so.x, dy = so.ty - so.y, d = std::sqrt(dx * dx + dy * dy);
+		const float step = SOLDIER_WALK * dt;
+		if (d > step + 0.05f) {
+			so.x += dx / d * step;
+			so.y += dy / d * step;
+			so.heading = yaw_of(dx, dy);
+			so.anim += step * 2.6f;
+			return true;
+		}
+		so.x = so.tx;
+		so.y = so.ty;
+	}
+	so.climbing = false;
+	so.climb_cell = -1;
+	so.leaving = false;
+	so.wpath.clear();
+	so.wpath_i = 0;
+	so.path.clear();
+	so.path_i = 0;
+	so.path_tx = so.path_ty = -1.0f; // plan afresh from the foot of the stairs
+	return false;
 }
 
 // ---------------------------------------------------------------- soldiers
@@ -863,6 +1200,16 @@ void Game::update_soldier(Squad &q, Soldier &so, size_t k, float dt, bool night)
 		return !so.stuck && so.path_i >= so.path.size() && d <= 0.3f;
 	};
 	so.inside = false;
+	// Off the wall by the stairs first: any order but man_wall, or a stretch on another wall.
+	if ((q.order != SquadOrder::ManWall && (so.on_cell >= 0 || so.climbing)) || so.leaving) {
+		so.leaving = true;
+		if (soldier_descend(so, dt)) {
+			so.state = 0;
+			so.at_post = false;
+			so.target = -1;
+			return;
+		}
+	}
 	switch (q.order) {
 		case SquadOrder::Return: {
 			so.on_cell = -1;
@@ -899,17 +1246,28 @@ void Game::update_soldier(Squad &q, Soldier &so, size_t k, float dt, bool night)
 			so.hi = std::max(so.lo, std::min(m - 1, so.hi));
 			so.pi = std::max(0, std::min(m - 1, so.pi));
 			if (so.on_cell < 0 && !so.climbing) {
-				const int c = q.walk_cells[static_cast<size_t>(so.lo)];
-				const Vec2 p = cell_center(c % terrain.w, c / terrain.w);
+				// Up the stairs that serve the stretch (nearest to the soldier), then along the wall.
+				const int goal = q.walk_cells[static_cast<size_t>(so.lo)];
+				const int e = nearest_stairs(goal, so.x, so.y);
 				so.state = 0;
+				if (e < 0) {
+					break; // no stairs left: the next layout sends the squad back
+				}
+				const StairsEntry st = stairs_[static_cast<size_t>(e)];
+				const Vec2 p = cell_center(st.cell % terrain.w, st.cell / terrain.w);
 				if (go_to(p.x, p.y)) {
-					so.climbing = true; // at the foot of the wall: up the ladder
+					so.climbing = true; // at the foot of the stairs: up
+					so.climb_cell = st.wall;
 					so.pi = so.lo;
+					if (!walkway_route(st.wall, goal, so.wpath)) {
+						so.wpath.assign(1, goal);
+					}
+					so.wpath_i = 0;
 				}
 				break;
 			}
 			if (so.climbing) {
-				const int c = q.walk_cells[static_cast<size_t>(so.pi)];
+				const int c = so.climb_cell >= 0 ? so.climb_cell : q.walk_cells[static_cast<size_t>(so.pi)];
 				const Vec2 p = cell_center(c % terrain.w, c / terrain.w);
 				const float dx = p.x - so.x, dy = p.y - so.y, d = std::sqrt(dx * dx + dy * dy);
 				const float step = SOLDIER_WALK * dt;
@@ -918,6 +1276,7 @@ void Game::update_soldier(Squad &q, Soldier &so, size_t k, float dt, bool night)
 					so.y = p.y;
 					so.on_cell = c;
 					so.climbing = false;
+					so.climb_cell = -1;
 					so.path.clear();
 					so.path_i = 0;
 				} else {
@@ -926,6 +1285,11 @@ void Game::update_soldier(Squad &q, Soldier &so, size_t k, float dt, bool night)
 					so.heading = yaw_of(dx, dy);
 					so.anim += step * 2.6f;
 				}
+				so.state = 0;
+				break;
+			}
+			// On the wall, still walking from the stairs (or another stretch) to its own.
+			if (soldier_walk_wpath(so, dt)) {
 				so.state = 0;
 				break;
 			}
@@ -1022,6 +1386,9 @@ void Game::update_soldier(Squad &q, Soldier &so, size_t k, float dt, bool night)
 	float chance = (sniper ? SNIPER_HIT : RIFLE_HIT) + EXP_HIT_PER_LEVEL * static_cast<float>(q.experience) + (elevated ? WALKWAY_HIT_BONUS : 0.0f);
 	if (see_through) {
 		chance *= SEE_THROUGH_HIT_MULT;
+	}
+	if (!light_pools_.empty() && in_searchlight(horde.x[t], horde.y[t])) {
+		chance *= SEARCHLIGHT_SOLDIER_MULT; // power-grid pass: a walker caught in a searchlight
 	}
 	chance = clampf(chance, 0.0f, 1.0f);
 	const bool hit = defence_rng_.chance(chance);
@@ -1273,7 +1640,7 @@ bool Game::set_turret_mode(CellPos cell, const std::string &mode) {
 		return false;
 	}
 	const Structure *cs = structure_at(cell);
-	if (!cs || !(cs->kind == Kind::Ciws || (cs->kind == Kind::MgNest && cs->automatic))) {
+	if (!cs || !(cs->kind == Kind::Ciws || cs->kind == Kind::Searchlight || (cs->kind == Kind::MgNest && cs->automatic))) {
 		return false;
 	}
 	TurretMode m;

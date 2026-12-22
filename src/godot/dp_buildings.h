@@ -29,7 +29,8 @@ void mg_lamp(MeshBuilder &mb);
 // Gate: posts, motor, lamp, kerb (root frame, gate across local Z) and the swinging leaf (hinge
 // frame, leaf along -Z from the hinge).
 void gate_frame(MeshBuilder &mb);
-void gate_leaf(MeshBuilder &mb);
+// tier = the gate's wall tier: 1-2 bar gate, 3-4 full steel sheet, 5-6 armoured plate, 7 blast door.
+void gate_leaf(MeshBuilder &mb, int tier = 1);
 
 // Map house: walls, gable roof with overhang, door, framed windows, chimney, gutters, plinth,
 // a few props; `glass` gets the window panes (dark, glossy material). wx/wz footprint metres.
@@ -39,14 +40,17 @@ void generator(MeshBuilder &mb);
 void battery(MeshBuilder &mb);
 void windmill_mast(MeshBuilder &mb, float mast);
 void windmill_head(MeshBuilder &mb);
+void turbine_tower(MeshBuilder &mb, float mast); // building level 2 windmill
 void windmill_blade(MeshBuilder &mb);
 void warehouse(MeshBuilder &mb, float W, float H, bool long_x);
 void water_tower(MeshBuilder &mb);
-void tent(MeshBuilder &mb, float W, float H);
+void tent(MeshBuilder &mb, float W, float H, float ht = 1.9f); // ht 2.7: building level 1 large tent
+void prefab_hut(MeshBuilder &mb, float W, float H); // building level 2 tent
 void hand_pump(MeshBuilder &mb);
 void water_pump(MeshBuilder &mb);
 void farmhouse(MeshBuilder &mb, MeshBuilder &glass, float W, float H);
 void pole(MeshBuilder &mb);
+void pylon(MeshBuilder &mb, int level); // building levels: 1 power pylon, 2 HV pylon
 // Balance pass 1: fenced supply yard (W x H metres, gateway on +Z), loads varied by seed.
 void supply_depot(MeshBuilder &mb, float W, float H, uint32_t seed);
 // Balance pass 2: lattice radio mast with guy wires, loudspeakers and a beacon (1 cell, ~13 m).

@@ -1421,7 +1421,7 @@ void DPWorld::rebuild_scaffolds() {
 				static const int DY[8] = { 0, 0, 1, -1, 1, -1, 1, -1 };
 				const int kk = pass * 4 + k;
 				const dp::Structure *n = game_.structure_at({ s.x + DX[kk], s.y + DY[kk] });
-				if (n && (n->kind == dp::Kind::Wall || n->kind == dp::Kind::Gate || is_vehicle_gate(n) || n->kind == dp::Kind::MgNest || (n->kind == dp::Kind::Ciws && n->on_wall) || (n->kind == dp::Kind::MotionSensor && n->on_wall))) {
+				if (n && (n->kind == dp::Kind::Wall || n->kind == dp::Kind::Gate || is_vehicle_gate(n) || n->kind == dp::Kind::MgNest || (n->kind == dp::Kind::Ciws && n->on_wall) || ((n->kind == dp::Kind::MotionSensor || n->kind == dp::Kind::Searchlight) && n->on_wall))) {
 					yaw = dp::yaw_of(static_cast<float>(DX[kk]), static_cast<float>(DY[kk]));
 					found = true;
 				}
@@ -1601,6 +1601,7 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 	v.rot = s.rotation;
 	v.tier = s.on_wall ? s.tier : 0;
 	v.stage = s.stage;
+	v.level = s.level;
 	if (s.kind == dp::Kind::Wall || s.kind == dp::Kind::None) {
 		return v; // walls are batched
 	}
@@ -1750,7 +1751,11 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 		case dp::Kind::Pole: {
 			{
 				MeshBuilder mb;
-				bld::pole(mb);
+				if (s.level > 0) {
+					bld::pylon(mb, s.level); // building levels: power pylon / HV pylon
+				} else {
+					bld::pole(mb);
+				}
 				add_built(root, mb, m_model_);
 			}
 			// Many poles: cheap lights. Short range, faded out with distance, at most POLE_LAMPS_MAX
@@ -1790,10 +1795,11 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 			root->add_child(hinge);
 			{
 				MeshBuilder mb;
-				bld::gate_leaf(mb);
+				bld::gate_leaf(mb, s.tier);
 				add_built(hinge, mb, m_model_);
 			}
 			v.gate_hinge = hinge;
+			v.tier = s.tier;
 			break;
 		}
 		// ------------------------------------------------ step 3a economy buildings
@@ -1854,6 +1860,44 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 			}
 			break;
 		}
+		case dp::Kind::Stairs: { // Reinder 2026-12-20: timber steps up to the walkway beside it
+			static const int N4[4][2] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
+			int dx = 0, dy = -1;
+			float top = 2.3f;
+			for (const auto &d : N4) {
+				const dp::Structure *n = game_.structure_at({ s.x + d[0], s.y + d[1] });
+				if (n && n->kind == dp::Kind::MgNest && n->on_wall) {
+					dx = d[0];
+					dy = d[1];
+					top = mg_deck_height(true, n->tier);
+					break;
+				}
+				if (n && n->kind == dp::Kind::Wall && walkway_height(n->tier) > 0.0f) {
+					dx = d[0];
+					dy = d[1];
+					top = walkway_height(n->tier);
+					break;
+				}
+			}
+			const int steps = std::max(4, static_cast<int>(std::ceil(top / 0.38f)));
+			const float run = dp::CELL / static_cast<float>(steps), width = 1.3f;
+			for (int i = 0; i < steps; ++i) {
+				const float h = top * static_cast<float>(i + 1) / static_cast<float>(steps);
+				const float along = -dp::CELL * 0.5f + (static_cast<float>(i) + 0.5f) * run;
+				const Vector3 size = dx != 0 ? Vector3(run, h, width) : Vector3(width, h, run);
+				add_mesh(root, box(size, m_wood_), Vector3(static_cast<float>(dx) * along, h * 0.5f, static_cast<float>(dy) * along));
+			}
+			// Hand rails on both sides, from the foot to the walkway.
+			const Vector3 side = dx != 0 ? Vector3(0, 0, width * 0.5f) : Vector3(width * 0.5f, 0, 0);
+			const float len = std::sqrt(dp::CELL * dp::CELL + top * top);
+			const float pitch = std::atan2(top, dp::CELL);
+			for (int k = -1; k <= 1; k += 2) {
+				Vector3 rot = dx != 0 ? Vector3(0, 0, static_cast<float>(dx) * pitch) : Vector3(-static_cast<float>(dy) * pitch, 0, 0);
+				const Vector3 size = dx != 0 ? Vector3(len, 0.08f, 0.08f) : Vector3(0.08f, 0.08f, len);
+				add_mesh(root, box(size, m_wood_), side * static_cast<float>(k) + Vector3(0, top * 0.5f + 0.9f, 0), rot);
+			}
+			break;
+		}
 		case dp::Kind::RadioMast: { // balance pass 2
 			MeshBuilder mb;
 			bld::radio_mast(mb);
@@ -1879,7 +1923,11 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 			const float W = static_cast<float>(s.w) * dp::CELL, H = static_cast<float>(s.h) * dp::CELL;
 			{
 				MeshBuilder mb;
-				bld::tent(mb, W, H);
+				if (s.level >= 2) {
+					bld::prefab_hut(mb, W, H); // building levels: 12 beds
+				} else {
+					bld::tent(mb, W, H, s.level == 1 ? 2.7f : 1.9f); // large tent: 8 beds
+				}
 				add_built(root, mb, m_model_);
 			}
 			break;
@@ -2014,16 +2062,24 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 			break;
 		}
 		case dp::Kind::Windmill: {
-			// Lattice mast: four tapered legs with braces; nacelle on top turns into the wind and
-			// carries a three-blade rotor.
-			const float mast = 8.0f;
+			// Level 0/1: lattice mast (four tapered legs with braces), level 2: tubular wind-turbine
+			// tower. The nacelle on top turns into the wind and carries a three-blade rotor; bigger
+			// levels scale the head + rotor (blade 2.5 m -> 4 m -> 6.5 m).
+			const int lvl = std::clamp(s.level, 0, dp::BUILDING_LEVEL_MAX);
+			const float mast = lvl == 0 ? 8.0f : (lvl == 1 ? 13.0f : 20.0f);
+			const float head_scale = lvl == 0 ? 1.0f : (lvl == 1 ? 1.6f : 2.6f);
 			{
 				MeshBuilder mb;
-				bld::windmill_mast(mb, mast);
+				if (lvl < 2) {
+					bld::windmill_mast(mb, mast);
+				} else {
+					bld::turbine_tower(mb, mast);
+				}
 				add_built(root, mb, m_model_);
 			}
 			v.head = memnew(Node3D);
-			v.head->set_position(Vector3(0, mast + 0.2f, 0));
+			v.head->set_position(Vector3(0, mast + 0.2f * head_scale, 0));
+			v.head->set_scale(Vector3(head_scale, head_scale, head_scale));
 			root->add_child(v.head);
 			{
 				MeshBuilder mb;
@@ -2089,6 +2145,9 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 		case dp::Kind::RadarTower:
 			make_radar_visual(v, root, s);
 			break;
+		case dp::Kind::Searchlight: // power-grid pass (end of file)
+			make_searchlight_visual(v, root, s);
+			break;
 		case dp::Kind::Garage: // step 3f models (end of file)
 		case dp::Kind::HeavyHangar:
 			make_vehicle_bay_visual(v, root, s);
@@ -2111,7 +2170,7 @@ void DPWorld::rebuild_structure_visuals() {
 		const dp::Structure &s = game_.structures[i];
 		StructVisual &v = visuals_[i];
 		if (v.kind == s.kind && v.x == s.x && v.y == s.y && v.on_wall == s.on_wall && v.rot == s.rotation && v.tier == (s.on_wall ? s.tier : 0) &&
-				v.stage == s.stage) {
+				v.stage == s.stage && v.level == s.level) {
 			continue;
 		}
 		if (v.root) {
@@ -2150,7 +2209,10 @@ void DPWorld::sync_visuals(float real_dt) {
 		// Vehicle gate posts follow the tier of the walls beside them.
 		for (size_t i = 0; i < visuals_.size() && i < game_.structures.size(); ++i) {
 			StructVisual &gv = visuals_[i];
-			if (gv.root && is_vehicle_gate(&game_.structures[i]) && gv.vg_tier != vehicle_gate_wall_tier(static_cast<int>(i))) {
+			const dp::Structure &gs = game_.structures[i];
+			const bool stale = (is_vehicle_gate(&gs) && gv.vg_tier != vehicle_gate_wall_tier(static_cast<int>(i)))
+					|| (gs.kind == dp::Kind::Gate && gv.kind == dp::Kind::Gate && gv.tier != gs.tier); // upgraded gate
+			if (gv.root && stale) {
 				gv.root->queue_free();
 				gv = make_visual(static_cast<int>(i));
 			}
@@ -2361,6 +2423,9 @@ void DPWorld::update_structures(float real_dt) {
 				break;
 			case dp::Kind::RadarTower:
 				update_radar_visual(v, s, night);
+				break;
+			case dp::Kind::Searchlight:
+				update_searchlight_visual(v, s);
 				break;
 			case dp::Kind::DroneStation:
 				update_drone_station_visual(v, s);
@@ -3923,8 +3988,9 @@ void DPWorld::update_soldiers(float real_dt) {
 			// Walkway cell under the soldier, or the one it is climbing onto (lifted with progress).
 			int cell = so.on_cell;
 			float up = 1.0f;
-			if (cell < 0 && so.climbing && !q.walk_cells.empty()) {
-				cell = q.walk_cells[static_cast<size_t>(std::clamp(so.pi, 0, static_cast<int>(q.walk_cells.size()) - 1))];
+			if (cell < 0 && so.climbing && (so.climb_cell >= 0 || !q.walk_cells.empty())) {
+				// Up or down the stairs: lifted by the distance to the walkway cell they lead onto.
+				cell = so.climb_cell >= 0 ? so.climb_cell : q.walk_cells[static_cast<size_t>(std::clamp(so.pi, 0, static_cast<int>(q.walk_cells.size()) - 1))];
 				const dp::Vec2 p = dp::cell_center(cell % mw, cell / mw);
 				const float d = std::sqrt((p.x - so.x) * (p.x - so.x) + (p.y - so.y) * (p.y - so.y));
 				up = std::clamp(1.0f - d / (dp::CELL * 1.05f), 0.0f, 1.0f);
@@ -4867,7 +4933,6 @@ void DPWorld::update_drone_station_visual(StructVisual &v, const dp::Structure &
 }
 
 void DPWorld::make_radar_visual(StructVisual &v, Node3D *root, const dp::Structure &s) {
-	(void)s;
 	// Four-legged steel lattice tower (~12 m): concrete footings, girts, X-bracing, a caged ladder
 	// up the middle, railed platform, turntable; the reflector head turns (v.head, dish angle).
 	MeshBuilder mb;
@@ -4940,6 +5005,9 @@ void DPWorld::make_radar_visual(StructVisual &v, Node3D *root, const dp::Structu
 	// back truss, feed horn on a boom.
 	Node3D *head = memnew(Node3D);
 	head->set_position(Vector3(0, H + 0.5f, 0));
+	// Building levels: heavy radar / phased array carry a bigger reflector.
+	const float hs = s.level <= 0 ? 1.0f : (s.level == 1 ? 1.35f : 1.7f);
+	head->set_scale(Vector3(hs, hs, hs));
 	root->add_child(head);
 	v.head = head;
 	v.head_yaw = 1e9f;
@@ -7073,6 +7141,9 @@ int DPWorld::vehicle_gate_wall_tier(int index) const {
 	if (index < 0 || index >= static_cast<int>(game_.structures.size())) {
 		return 1;
 	}
+	if (game_.structures[static_cast<size_t>(index)].tier > 0) {
+		return std::clamp(static_cast<int>(game_.structures[static_cast<size_t>(index)].tier), 1, 7); // own tier (upgrades in place)
+	}
 	dp::CellPos lo, hi;
 	vgate_cells(game_, index, lo, hi);
 	const bool ax = hi.x - lo.x >= hi.y - lo.y;
@@ -8104,6 +8175,90 @@ void DPWorld::update_trench_visuals() {
 	trench_rim_mm_.count = nd;
 	trench_pit_mm_.end();
 	trench_rim_mm_.end();
+}
+
+// ---- Power-grid pass: stand-alone searchlight. Ground: a 5 m timber light tower (four splayed legs,
+// X-braces, a plank deck with a rail, ladder); wall: a steel post clamped on the wall top. The lamp
+// head (MG searchlight model, bigger) turns with s.dish and is pitched at its pool of light.
+void DPWorld::make_searchlight_visual(StructVisual &v, Node3D *root, const dp::Structure &s) {
+	MeshBuilder mb;
+	const bool ow = s.on_wall;
+	const float base = ow ? wall_top_height(s.tier) : 0.0f;
+	const float deck = ow ? base + 1.1f : 5.0f;
+	if (!ow) {
+		const float B = 0.85f, Tt = 0.55f;
+		for (int i = 0; i < 4; ++i) {
+			const float sx = (i & 1) ? 1.0f : -1.0f, sz = (i & 2) ? 1.0f : -1.0f;
+			abox(mb, Vector3(sx * B - 0.16f, -0.25f, sz * B - 0.16f), Vector3(sx * B + 0.16f, 0.1f, sz * B + 0.16f), K_CONCRETE);
+			tube(mb, Vector3(sx * B, 0.0f, sz * B), Vector3(sx * Tt, deck, sz * Tt), 0.07f, hex(0x6B5A44));
+		}
+		for (int b = 0; b < 2; ++b) {
+			const float y0 = 0.4f + b * 2.2f, y1 = y0 + 2.2f;
+			auto half = [&](float y) { return B + (Tt - B) * (y / deck); };
+			for (int side = 0; side < 4; ++side) {
+				const float a0 = side * dp::PI * 0.5f + dp::PI * 0.25f, a1 = a0 + dp::PI * 0.5f;
+				const float r0 = half(y0) * std::sqrt(2.0f), r1 = half(y1) * std::sqrt(2.0f);
+				tube(mb, Vector3(std::cos(a0) * r0, y0, std::sin(a0) * r0), Vector3(std::cos(a1) * r1, y1, std::sin(a1) * r1), 0.03f, K_GALV_DK);
+				tube(mb, Vector3(std::cos(a1) * r0, y0, std::sin(a1) * r0), Vector3(std::cos(a0) * r1, y1, std::sin(a0) * r1), 0.03f, K_GALV_DK);
+			}
+		}
+		abox(mb, Vector3(-0.8f, deck - 0.12f, -0.8f), Vector3(0.8f, deck, 0.8f), hex(0x5E4E3A)); // plank deck
+		for (int side = 0; side < 4; ++side) {
+			const float a0 = side * dp::PI * 0.5f + dp::PI * 0.25f, a1 = a0 + dp::PI * 0.5f;
+			const float R = 0.78f * std::sqrt(2.0f);
+			const Vector3 p0(std::cos(a0) * R, deck, std::sin(a0) * R), p1(std::cos(a1) * R, deck, std::sin(a1) * R);
+			tube(mb, p0, p0 + Vector3(0, 0.95f, 0), 0.025f, hex(0x6B5A44));
+			tube(mb, p0 + Vector3(0, 0.95f, 0), p1 + Vector3(0, 0.95f, 0), 0.022f, hex(0x6B5A44));
+		}
+		for (float y = 0.3f; y < deck; y += 0.4f) { // ladder rungs on the south face
+			tube(mb, Vector3(-0.2f, y, 0.95f - 0.05f * y), Vector3(0.2f, y, 0.95f - 0.05f * y), 0.015f, K_GALV);
+		}
+		abox(mb, Vector3(-0.2f, 1.0f, 0.65f), Vector3(0.2f, 1.45f, 0.85f), K_OLIVE); // switch box
+	} else {
+		abox(mb, Vector3(-0.2f, base - 0.3f, -0.2f), Vector3(0.2f, base + 0.06f, 0.2f), K_GALV_DK); // clamp collar
+		tube(mb, Vector3(0.0f, base - 0.3f, 0.21f), Vector3(0.0f, base - 1.2f, 0.24f), 0.016f, hex(0x2A2C2A)); // cable down
+	}
+	tube(mb, Vector3(0, ow ? base : deck, 0), Vector3(0, deck + 0.75f, 0), 0.06f, K_GALV); // lamp post
+	add_built(root, mb, m_model_);
+
+	Node3D *turret = memnew(Node3D);
+	turret->set_position(Vector3(0, deck + 0.85f, 0));
+	turret->set_rotation(Vector3(0, s.dish, 0));
+	root->add_child(turret);
+	v.turret = turret;
+	Node3D *lamp = memnew(Node3D);
+	const float h = deck + 0.85f;
+	lamp->set_rotation(Vector3(-std::atan2(h - 0.3f, dp::SEARCHLIGHT_REACH), 0, 0));
+	lamp->set_scale(Vector3(1.6f, 1.6f, 1.6f));
+	turret->add_child(lamp);
+	{
+		MeshBuilder lm;
+		bld::mg_lamp(lm);
+		add_built(lamp, lm, m_model_);
+	}
+	v.searchlight = memnew(SpotLight3D);
+	v.searchlight->set_color(C_SEARCH);
+	v.searchlight->set_param(Light3D::PARAM_RANGE, 62.0f);
+	v.searchlight->set_param(Light3D::PARAM_SPOT_ANGLE, BEAM_HALF_ANGLE + 8.0f);
+	v.searchlight->set_param(Light3D::PARAM_SPOT_ATTENUATION, 1.25f);
+	v.searchlight->set_param(Light3D::PARAM_ATTENUATION, 0.5f);
+	v.searchlight->set_param(Light3D::PARAM_ENERGY, 30.0f);
+	v.searchlight->set_param(Light3D::PARAM_VOLUMETRIC_FOG_ENERGY, 0.45f);
+	v.searchlight->set_param(Light3D::PARAM_SHADOW_BIAS, 0.04f);
+	v.searchlight->set_position(Vector3(0, 0, -0.4f));
+	v.searchlight->set_visible(false);
+	lamp->add_child(v.searchlight);
+	v.beam = add_mesh(lamp, beam_mesh_, Vector3(0, 0, -0.12f - BEAM_LENGTH * 0.5f), Vector3(-dp::PI * 0.5f, 0, 0));
+	v.beam->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+	v.beam->set_visible(false);
+}
+
+void DPWorld::update_searchlight_visual(StructVisual &v, const dp::Structure &s) {
+	v.turret->set_rotation(Vector3(0, s.dish, 0));
+	if (v.searchlight->is_visible() != s.running) {
+		v.searchlight->set_visible(s.running);
+		v.beam->set_visible(s.running);
+	}
 }
 
 } // namespace godot
