@@ -4,6 +4,7 @@ extends Node
 
 signal locale_changed(locale: String)
 signal graphics_quality_changed(quality: int)
+signal volume_changed
 
 const PATH := "user://settings.cfg"
 const LOCALES := ["en", "nl"]
@@ -25,6 +26,11 @@ var unlimited_points := false
 const GRAPHICS_DEFAULT := 2
 var graphics_quality := GRAPHICS_DEFAULT
 
+## Sound volume in percent (0..100); the Sfx autoload applies it to the audio buses.
+const VOLUME_DEFAULT := 80
+var volume_master := VOLUME_DEFAULT
+var volume_effects := VOLUME_DEFAULT
+
 ## Seed for the next game. -1 = pick a random one.
 var pending_seed := -1
 ## Seed of the game that is running, for "Restart".
@@ -43,15 +49,15 @@ func _ready() -> void:
 
 
 ## Reads settings from the text of a settings.cfg. Returns false (and changes nothing) for an
-## empty, unparsable or unsafe file. Unsafe = any constructor call (`Name(`): ConfigFile would build
-## the Objects / load the Resources a file names, so a hand-edited or shared settings.cfg could run
-## a script (`Object(RefCounted, "script": Resource(...))`). Ours only ever holds plain bools and
-## strings. Values of the wrong type fall back to the default instead of stopping _ready().
+## empty, unparsable or unsafe file. Unsafe = any "(" at all: ConfigFile would build the Objects /
+## load the Resources a constructor call names, so a hand-edited or shared settings.cfg could run a
+## script (`Object(RefCounted, "script": Resource(...))`). Matching `Name(` is not enough: the parser
+## skips `;` comments between the name and the parenthesis. Ours only ever holds plain bools, ints
+## and strings. Values of the wrong type fall back to the default instead of stopping _ready().
 func load_text(text: String) -> bool:
 	if text.strip_edges().is_empty():
 		return false
-	var ctor := RegEx.create_from_string("[A-Za-z_][A-Za-z0-9_]*\\s*\\(")
-	if ctor.search(text) != null:
+	if text.contains("("):
 		push_warning("settings.cfg ignored: it contains a constructor call")
 		return false
 	var cfg := ConfigFile.new()
@@ -65,6 +71,8 @@ func load_text(text: String) -> bool:
 	fog_of_war = _cfg_bool(cfg, "game", "fog_of_war", true)
 	unlimited_points = _cfg_bool(cfg, "game", "unlimited_points", false)
 	graphics_quality = _cfg_int(cfg, "graphics", "quality", GRAPHICS_DEFAULT, 0, 3)
+	volume_master = _cfg_int(cfg, "audio", "master", VOLUME_DEFAULT, 0, 100)
+	volume_effects = _cfg_int(cfg, "audio", "effects", VOLUME_DEFAULT, 0, 100)
 	return true
 
 
@@ -93,6 +101,24 @@ func set_graphics_quality(value: int) -> void:
 	graphics_quality_changed.emit(graphics_quality)
 
 
+func set_volume_master(value: int) -> void:
+	value = clampi(value, 0, 100)
+	if value == volume_master:
+		return
+	volume_master = value
+	save()
+	volume_changed.emit()
+
+
+func set_volume_effects(value: int) -> void:
+	value = clampi(value, 0, 100)
+	if value == volume_effects:
+		return
+	volume_effects = value
+	save()
+	volume_changed.emit()
+
+
 func set_locale(value: String) -> void:
 	if value not in LOCALES or value == locale:
 		return
@@ -109,6 +135,8 @@ func save() -> void:
 	_cfg.set_value("game", "fog_of_war", fog_of_war)
 	_cfg.set_value("game", "unlimited_points", unlimited_points)
 	_cfg.set_value("graphics", "quality", graphics_quality)
+	_cfg.set_value("audio", "master", volume_master)
+	_cfg.set_value("audio", "effects", volume_effects)
 	_cfg.save(PATH)
 
 

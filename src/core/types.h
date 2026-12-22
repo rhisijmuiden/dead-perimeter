@@ -55,6 +55,13 @@ enum class Kind : uint8_t {
 	Searchlight,
 	// Reinder 2026-12-20: stairs against the inside of a walkway wall, the only way up for soldiers.
 	Stairs,
+	// Artillery (docs/ARCHITECTURE.md "Artillery"): short-range mortar pit, long-range howitzer.
+	MortarPit,
+	Howitzer,
+	// Air wing: helipad (holds one attack helicopter).
+	Helipad,
+	// Air wing: airstrip (holds the Spectre gunship; walked and driven over like a road).
+	Airstrip,
 	Count
 };
 

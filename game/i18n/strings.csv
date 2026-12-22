@@ -97,9 +97,9 @@ STRUCT_GENERATOR,Generator,Generator
 STRUCT_POLE,Power pole,Stroompaal
 STRUCT_COMMAND_POST,Command post,Commandopost
 TOOL_DEMOLISH,Demolish,Slopen
-HINT_WALL,Click and drag to draw a wall. Lines snap straight or to 45°. R picks the tier.,Klik en sleep om een muur te trekken. Lijnen lopen recht of onder 45°. Met R kies je de tier.
+HINT_WALL,"Drag to draw a wall, then click on to keep building (right-click stops). Start on a wall to extend it at its tier. R picks the tier.","Sleep om een muur te trekken, klik daarna verder om door te bouwen (rechtsklik stopt). Begin op een muur om hem in zijn tier te verlengen. Met R kies je de tier."
 HINT_GATE,Click a wall section to turn it into a gate.,Klik op een stuk muur om er een poort van te maken.
-HINT_MG_NEST,Click open ground or a wall. R turns the 120° field of fire.,Klik op open grond of een muur. Met R draai je het vuurveld van 120°.
+HINT_MG_NEST,"Click open ground or a wall. R turns the 120° field of fire. On a wall it hangs just outside and sweeps 200° along the wall.","Klik op open grond of een muur. Met R draai je het vuurveld van 120°. Op een muur hangt hij er net buiten en bestrijkt hij 200° langs de muur."
 HINT_GENERATOR,Powers everything its poles reach. Loud while it runs.,Levert stroom aan alles wat de palen bereiken. Luid zolang hij draait.
 HINT_POLE,Carries power 12 m. Place it within reach of a generator or pole.,Draagt stroom 12 m ver. Zet hem binnen bereik van een generator of paal.
 HINT_DEMOLISH,Click a structure to remove it. Half the materials come back.,Klik op een bouwwerk om het te slopen. De helft van het materiaal krijg je terug.
@@ -332,7 +332,7 @@ RESEARCH_WALL_T5_DESC,"Tier 5 walls: welded steel panels between I-beam posts. 6
 RESEARCH_WALL_T6,Concrete T-walls,Betonnen T-muren
 RESEARCH_WALL_T6_DESC,"Tier 6 walls: concrete T-wall blocks with a scaffold walkway. 900 HP, 40 materials a cell.","Muren van tier 6: betonnen T-muurblokken met een steigerpad. 900 HP, 40 materiaal per vak."
 RESEARCH_WALL_T7,Reinforced concrete,Gewapend beton
-RESEARCH_WALL_T7_DESC,"Tier 7 walls: a tall poured wall with a parapet and a wide walkway. 1,400 HP, 60 materials a cell.","Muren van tier 7: een hoge gestorte muur met borstwering en een breed looppad. 1.400 HP, 60 materiaal per vak."
+RESEARCH_WALL_T7_DESC,"Tier 7 walls: a tall poured wall with a parapet and a wide walkway. 1,400 HP, 60 materials a cell. The dead do a tenth of their damage to it and go looking for gates and weaker walls instead.","Muren van tier 7: een hoge gestorte muur met borstwering en een breed looppad. 1.400 HP, 60 materiaal per vak. De doden doen er een tiende van hun schade op en gaan op zoek naar poorten en zwakkere muren."
 RESEARCH_REINFORCED_GATES,Reinforced gates,Versterkte poorten
 RESEARCH_REINFORCED_GATES_DESC,"Gates get twice the HP, including the gates you already have.","Poorten krijgen dubbel zoveel HP, ook de poorten die er al staan."
 RESEARCH_MG_DRILL,MG drill,MG-training
@@ -363,7 +363,7 @@ SEL_NOTE_WALL_T3,"Chain-link with razor wire. You can see through it, and so can
 SEL_NOTE_WALL_T4,A solid log palisade with a walkway behind it.,Een dichte palissade van boomstammen met een looppad erachter.
 SEL_NOTE_WALL_T5,"Welded steel panels. Strong, with gaps you can see through.","Gelaste stalen panelen. Sterk, met kieren waar je doorheen kijkt."
 SEL_NOTE_WALL_T6,Concrete T-wall blocks with a scaffold walkway.,Betonnen T-muurblokken met een steigerpad.
-SEL_NOTE_WALL_T7,Poured reinforced concrete with a parapet. The strongest wall you can build.,Gestort gewapend beton met borstwering. De sterkste muur die je kunt bouwen.
+SEL_NOTE_WALL_T7,"Poured reinforced concrete with a parapet. The dead barely scratch it, so they walk round to the gates and weaker walls.","Gestort gewapend beton met borstwering. De doden krijgen er nauwelijks vat op, dus lopen ze om naar de poorten en zwakkere muren."
 BRANCH_CONSTRUCTION,Construction,Bouw
 BRANCH_DEFENCE,Defence,Verdediging
 BRANCH_ECONOMY,Economy,Economie
@@ -444,6 +444,9 @@ SEL_TIER_VALUE,T{tier} · {hp} HP max,T{tier} · max. {hp} HP
 SEL_UPGRADING_TO,Upgrading to T{tier}: {p}%,Wordt verbeterd naar T{tier}: {p}%
 SEL_TIER_MAX,This is the strongest wall tier.,Dit is de sterkste muurtier.
 SEL_UPGRADE_SECTION,Upgrade section to T{tier},Sectie verbeteren naar T{tier}
+TIP_WALL_EXTEND,Extend the T{tier} wall,T{tier}-muur verlengen
+TIP_WALL_CHAIN,Click to keep building · right-click to stop,Klik om door te bouwen · rechtsklik om te stoppen
+SEL_FLIP_SIDE,Other side of the wall,Andere kant van de muur
 SEL_UPGRADE_GATE,Upgrade gate to T{tier},Poort verbeteren naar T{tier}
 SEL_UPGRADE_GATE_COST,"{cost} materials, paid now. A gate costs twice a wall cell; it stays usable while the crew works.","{cost} materiaal, nu betaald. Een poort kost het dubbele van een muurvak; hij blijft bruikbaar terwijl de ploeg werkt."
 SEL_UPGRADE_GATE_COST_SHORT,{cost} materials. Need {short} more.,{cost} materiaal. Je komt er {short} tekort.
@@ -896,6 +899,7 @@ ERR_STEEP,Too steep for a road: vehicles cannot drive here.,Te steil voor een we
 ERR_BLOCKS_EXIT,"This would block a garage or hangar door: keep the two cells in front of the doors clear (roads are fine).","Dit blokkeert de deur van een garage of hangar: houd de twee vakken voor de deuren vrij (wegen mogen wel)."
 _BLOCK_STEP_3F_UI,Step 3f UI strings (DesignPiet) start here,Stap 3f UI-teksten (DesignPiet) beginnen hier
 CAT_ROADS,Roads,Wegen
+CAT_FIRE_SUPPORT,Fire support,Vuursteun
 TOOL_PATH,Gravel path,Grindpad
 TOOL_ROAD,Road,Weg
 TOOL_ROAD_REMOVE,Remove road,Weg weghalen
@@ -921,7 +925,7 @@ RESEARCH_MOTOR_POOL_DESC,"Mechanics and a garage. High Command can then send a p
 RESEARCH_PAVED_ROADS,Paved roads,Verharde wegen
 RESEARCH_PAVED_ROADS_DESC,Asphalt instead of gravel: vehicles drive 1.7× faster on it.,Asfalt in plaats van grind: voertuigen rijden er 1.7× sneller.
 RESEARCH_HEAVY_ARMOUR,Heavy armour,Zwaar pantser
-RESEARCH_HEAVY_ARMOUR_DESC,A heavy hangar and a main battle tank. The tank crushes walkers and its gun clears crowds.,Een zware hangar en een gevechtstank. De tank verplettert lopers en zijn kanon ruimt groepen op.
+RESEARCH_HEAVY_ARMOUR_DESC,"A heavy hangar and a main battle tank. The tank crushes walkers, its gun clears crowds and it drives straight through forest, flattening the trees.","Een zware hangar en een gevechtstank. De tank verplettert lopers, zijn kanon ruimt groepen op en hij rijdt dwars door bos, de bomen gaan plat."
 CMD_TAB_TROOPS,Troops,Troepen
 CMD_TAB_VEHICLES,Vehicles,Voertuigen
 CMD_TAB_TROOPS_N,Troops ({n}),Troepen ({n})
@@ -1131,6 +1135,39 @@ ALERT_BOMB_TITLE,Bomb run: {n} killed,Bombardement: {n} gedood
 ALERT_BOMB_TITLE_NONE,Bomb run: nothing hit,Bombardement: niets geraakt
 ALERT_BOMB_BODY,{m} m {from} of the base. The blast holds the rest out there for a minute.,{m} m {from} van de basis. De klap houdt de rest daar een minuut vast.
 CONTACT_SRC_DECOY,Decoy,Lokaas
+RESEARCH_JET_STRIKES,Jet strikes,Luchtaanvallen met jets
+RESEARCH_JET_STRIKES_DESC,High Command lends us a strike jet: a heavy bomb run lays four big bombs in a line across the target (120 CP). Separate from the scout helicopter; long rearm after each sortie.,Het opperbevel leent ons een gevechtsjet: een zwaar bombardement legt vier grote bommen in een lijn over het doel (120 CP). Los van de verkenningsheli; na elke vlucht lang herbewapenen.
+RESEARCH_FUEL_AIR_BOMB,Fuel-air bomb,Vacuümbom
+RESEARCH_FUEL_AIR_BOMB_DESC,The strike jet carries one fuel-air bomb: a single fireball that flattens everything within 28 m and trees with it (200 CP). Needs 160 m clear of the base.,"De gevechtsjet draagt één vacuümbom: één vuurbal die alles binnen 28 m platlegt, bomen incluis (200 CP). Moet 160 m van de basis af."
+CMD_AIR_SCOUT,Scout helicopter,Verkenningsheli
+CMD_AIR_JET,Strike jet,Gevechtsjet
+CMD_AIR_HEAVY,Heavy bombs ({cost} CP),Zware bommen ({cost} CP)
+CMD_AIR_FAE,Fuel-air bomb ({cost} CP),Vacuümbom ({cost} CP)
+CMD_AIR_HEAVY_TIP,"Pick a spot at least {base} m from the base. The jet lays {n} heavy bombs in a line along its flight path: everything within {k} m of a bomb dies, damage out to {h} m. Fells trees. Your own structures are not spared.","Kies een plek minstens {base} m van de basis. De jet legt {n} zware bommen in een lijn langs zijn vliegroute: alles binnen {k} m van een bom sterft, schade tot {h} m. Velt bomen. Je eigen bouwwerken worden niet gespaard."
+CMD_AIR_FAE_TIP,"Pick a spot at least {base} m from the base. One fuel-air bomb: everything within {k} m dies, damage out to {h} m, trees flattened. The blast is loud and draws the dead to it. Your own structures are not spared.","Kies een plek minstens {base} m van de basis. Eén vacuümbom: alles binnen {k} m sterft, schade tot {h} m, bomen plat. De klap is luid en trekt de doden aan. Je eigen bouwwerken worden niet gespaard."
+CMD_JET_INBOUND,Jet inbound: {s} s,Jet onderweg: {s} s
+CMD_JET_RELEASE,Bombs away,Bommen los
+CMD_JET_OUTBOUND,Jet clearing the area,Jet vliegt weg
+CMD_JET_COOLDOWN,Rearming: {t},Herbewapenen: {t}
+CMD_JET_WHY_FAE,Fuel-air bomb: research {name} first.,Vacuümbom: onderzoek eerst {name}.
+TOOL_AIR_HEAVY,Heavy bomb run,Zwaar bombardement
+TOOL_AIR_FAE,Fuel-air bomb,Vacuümbom
+HINT_AIR_HEAVY,"Click the map, at least 120 m from the base: the jet lays four heavy bombs along its flight line. Everything within 16 m of a bomb dies. Right-click or Esc cancels.","Klik op de kaart, minstens 120 m van de basis: de jet legt vier zware bommen langs zijn vliegroute. Alles binnen 16 m van een bom sterft. Rechtsklik of Esc annuleert."
+HINT_AIR_FAE,"Click the map, at least 160 m from the base: one fuel-air bomb, everything within 28 m dies. Right-click or Esc cancels.","Klik op de kaart, minstens 160 m van de basis: één vacuümbom, alles binnen 28 m sterft. Rechtsklik of Esc annuleert."
+TIP_JET,Bombs away in {s} s · {cost} CP,Bommen los over {s} s · {cost} CP
+TOAST_JET_ORDERED,Strike jet inbound: {s} s,Gevechtsjet onderweg: {s} s
+ERR_JET_BUSY,The strike jet is not ready yet,De gevechtsjet is nog niet gereed
+ERR_JET_REFUSED,The strike jet cannot hit that spot,De gevechtsjet kan die plek niet raken
+ERR_HBOMB_TOO_CLOSE,Too close to the base: a heavy bomb run needs 120 m,Te dicht bij de basis: een zwaar bombardement minstens 120 m ervandaan
+ERR_FAE_TOO_CLOSE,Too close to the base: a fuel-air bomb needs 160 m,Te dicht bij de basis: een vacuümbom minstens 160 m ervandaan
+ALERT_JET_INBOUND_TITLE,Strike jet inbound,Gevechtsjet onderweg
+ALERT_JET_INBOUND_BODY_HEAVY,Four heavy bombs in {s} s.,Vier zware bommen over {s} s.
+ALERT_JET_INBOUND_BODY_FAE,Fuel-air bomb in {s} s.,Vacuümbom over {s} s.
+ALERT_JET_HEAVY_TITLE,Heavy bomb run: {n} dead,Zwaar bombardement: {n} dood
+ALERT_JET_HEAVY_TITLE_NONE,Heavy bomb run: nothing hit,Zwaar bombardement: niets geraakt
+ALERT_JET_FAE_TITLE,Fuel-air bomb: {n} dead,Vacuümbom: {n} dood
+ALERT_JET_FAE_TITLE_NONE,Fuel-air bomb: nothing hit,Vacuümbom: niets geraakt
+ALERT_JET_BODY,{m} m {from} of the base. The noise pulls the dead in; the survivors stay out there for a while.,{m} m {from} van de basis. Het lawaai trekt de doden aan; wie het overleeft blijft daar een tijdje hangen.
 TOOL_CLEAR_FOREST,Clear forest,Bos kappen
 TOOL_CLEAR_FOREST_CANCEL,Cancel,Annuleren
 HINT_CLEAR_FOREST,"Drag over forest (max 12×12) to mark it for felling. 2 materials a forest cell, 1 back as wood. Builders fell it by day; right-drag cancels.","Sleep over bos (max. 12×12) om het te markeren voor kap. 2 materialen per bosvak, 1 terug als hout. Bouwers kappen het overdag; rechts slepen annuleert."
@@ -1180,6 +1217,69 @@ ALERT_TRENCH_DUG_BODY,The dead that walk in stay stuck until {fill} fill a cell.
 NOISE_SRC_TRENCHING,Digging,Graafwerk
 BASE_WORKERS_DIGGING,· {left} trench cells to dig,· {left} loopgraafvakken te graven
 BASE_WORKERS_DIGGING_ONLY,{n} on the crew (repairs first) · {left} trench cells to dig,{n} in de ploeg (eerst reparaties) · {left} loopgraafvakken te graven
+STRUCT_MORTAR_PIT,Mortar pit,Mortierput
+STRUCT_HOWITZER,Howitzer,Houwitserstelling
+HINT_MORTAR_PIT,"Artillery for close range: 30–300 m, 2×2, crew of 2. Fires on spotted targets only. Call fire missions from the Command panel (C).","Artillerie voor dichtbij: 30–300 m, 2×2, bemanning van 2. Vuurt alleen op gespotte doelen. Geef vuuropdrachten vanuit het Commandopaneel (C)."
+HINT_HOWITZER,"Heavy artillery: 100–1100 m (the whole map), 3×3, crew of 3. Big blasts, 6 ammo a round. Call fire missions from the Command panel (C).","Zware artillerie: 100–1100 m (de hele kaart), 3×3, bemanning van 3. Grote inslagen, 6 munitie per granaat. Geef vuuropdrachten vanuit het Commandopaneel (C)."
+RESEARCH_MORTAR_PIT,Mortar pit,Mortierput
+RESEARCH_MORTAR_PIT_DESC,A sandbagged mortar for fire missions at 30–300 m. Kills within 4 m of each impact. Needs a spotter: the target must be seen.,Een mortier achter zandzakken voor vuuropdrachten op 30–300 m. Doodt alles binnen 4 m van elke inslag. Heeft een waarnemer nodig: het doel moet gezien worden.
+RESEARCH_HOWITZER,Howitzer,Houwitser
+RESEARCH_HOWITZER_DESC,"A dug-in field gun that reaches the whole map (100–1100 m). Kills within 8 m of each impact, but costs 6 ammo a round.","Een ingegraven veldkanon dat de hele kaart haalt (100–1100 m). Doodt alles binnen 8 m van elke inslag, maar kost 6 munitie per granaat."
+TOOL_ARTY_MORTAR,Fire mission: mortars,Vuuropdracht: mortieren
+TOOL_ARTY_HOWITZER,Fire mission: howitzers,Vuuropdracht: houwitsers
+HINT_ARTY_MORTAR,Click a spotted target within range of a crewed mortar. Every mortar in range fires. Right-click or Esc cancels.,Klik op een gespot doel binnen bereik van een bemande mortier. Elke mortier binnen bereik vuurt. Rechtsklik of Esc annuleert.
+HINT_ARTY_HOWITZER,Click a spotted target within range of a crewed howitzer. Every howitzer in range fires. Right-click or Esc cancels.,Klik op een gespot doel binnen bereik van een bemande houwitser. Elke houwitser binnen bereik vuurt. Rechtsklik of Esc annuleert.
+ARTY_MORTAR,Mortars,Mortieren
+ARTY_HOWITZER,Howitzers,Houwitsers
+CMD_ARTILLERY,Artillery,Artillerie
+CMD_ARTY_ROUNDS,Rounds per gun,Granaten per stuk
+CMD_ARTY_ROUNDS_TIP,Rounds each gun fires on the next fire mission.,Aantal granaten dat elk stuk bij de volgende vuuropdracht afvuurt.
+CMD_ARTY_FIRE,Fire mission,Vuuropdracht
+CMD_ARTY_FIRE_TIP,Pick a target on the map. Every crewed gun of this type in range fires.,Kies een doel op de kaart. Elk bemand stuk van dit type binnen bereik vuurt.
+CMD_ARTY_FIRE_TIP_KIND,Pick a spotted target {min}–{max} m from a crewed gun. Every gun in range fires; each round costs {a} ammo and kills within {k} m.,Kies een gespot doel op {min}–{max} m van een bemand stuk. Elk stuk binnen bereik vuurt; elke granaat kost {a} munitie en doodt binnen {k} m.
+CMD_ARTY_CEASE,Cease fire,Staakt het vuren
+CMD_ARTY_CEASE_TIP,Stops all {name}. Shells in the air still land.,Stopt alle {name}. Granaten in de lucht komen nog neer.
+CMD_ARTY_FIRING,Firing · {n} rounds left,Vuurt · nog {n} granaten
+CMD_ARTY_NO_CREW,No crew,Geen bemanning
+CMD_ARTY_CREWED,{c} / {g} crewed,{c} / {g} bemand
+CMD_ARTY_NONE_BUILT,None built,Niet gebouwd
+CMD_ARTY_WHY_BUILD,"Build a {name} first (Build bar, Defence).","Bouw eerst een {name} (bouwbalk, Verdediging)."
+CMD_ARTY_BUILD,Build,Bouwen
+CMD_ARTY_WHY_CREW,Each gun needs a crew of {n}. Free survivors or put Defence higher in the job priority.,Elk stuk heeft {n} man bemanning nodig. Maak overlevenden vrij of zet Verdediging hoger in de werkprioriteit.
+CMD_ARTY_STATUS_FIRING,Firing,Vuurt
+SEL_ARTY_RANGE,Range,Bereik
+SEL_ARTY_RANGE_VALUE,{min}–{max} m,{min}–{max} m
+SEL_ARTY_RELOAD,Reload,Herladen
+SEL_ARTY_RELOAD_VALUE,{s} s,{s} s
+SEL_ARTY_RELOAD_SHORT,{s} s (short of crew),{s} s (te weinig bemanning)
+SEL_ARTY_MISSION,Fire mission,Vuuropdracht
+SEL_ARTY_ROUNDS_LEFT,{n} rounds left,Nog {n} granaten
+SEL_ARTY_NO_MISSION,None,Geen
+SEL_ARTY_NO_CREW,No crew,Geen bemanning
+SEL_ARTY_FIRING,Firing,Vuurt
+SEL_ARTY_READY,Ready,Gereed
+SEL_ARTY_NO_CREW_NOTE,Needs a crew of {n} before it can fire. Crews come from the Defence jobs.,Heeft {n} man bemanning nodig om te kunnen vuren. De bemanning komt uit de Verdedigingstaken.
+SEL_ARTY_HINT_AIM,Click a target on the map. Right-click or Esc cancels.,Klik op een doel op de kaart. Rechtsklik of Esc annuleert.
+SEL_ARTY_FACTS,Fire missions go to every crewed gun of this type in range. Each round kills within {k} m and costs {a} ammo.,Vuuropdrachten gaan naar elk bemand stuk van dit type binnen bereik. Elke granaat doodt binnen {k} m en kost {a} munitie.
+TOAST_ARTY_ORDERED,"{name}: fire mission, {g} firing, {r} per gun. First impact in {s} s.","{name}: vuuropdracht, {g} vuren, {r} per stuk. Eerste inslag over {s} s."
+TOAST_ARTY_CEASE,Cease fire: {n} stopped.,Staakt het vuren: {n} gestopt.
+TIP_ARTY,{g} firing × {r} · {a} ammo · impact in {s} s,{g} vuren × {r} · {a} munitie · inslag over {s} s
+TIP_ARTY_RANGE,Range {min}–{max} m · {r} per gun,Bereik {min}–{max} m · {r} per stuk
+TIP_ARTY_SHORT_AMMO,not enough ammo for every round,niet genoeg munitie voor alle granaten
+ALERT_ARTY_TITLE,{name}: {n} killed,{name}: {n} gedood
+ALERT_ARTY_TITLE_NONE,{name}: nothing hit,{name}: niets geraakt
+ALERT_ARTY_BODY,"Fire mission done, {m} m {from} of the base.","Vuuropdracht klaar, {m} m {from} van de basis."
+ALERT_ARTY_BODY_NOWHERE,Fire mission done.,Vuuropdracht klaar.
+ERR_NO_GUNS,No guns of this type built yet,Nog geen stukken van dit type gebouwd
+ERR_NO_CREW,No gun of this type has a crew,Geen enkel stuk van dit type is bemand
+ERR_TOO_CLOSE,Too close: inside the guns' minimum range,Te dichtbij: binnen het minimale bereik van de stukken
+ERR_ARTY_OUT_OF_RANGE,Out of range of every crewed gun,Buiten bereik van elk bemand stuk
+ERR_NOT_SPOTTED,"Not spotted: nobody sees this spot. Use a drone, radar or the aerostat","Niet gespot: niemand ziet deze plek. Gebruik een drone, radar of de ballon"
+ERR_NO_AMMO,Not enough ammo for a round,Niet genoeg munitie voor een granaat
+ERR_ARTY_REFUSED,The guns cannot fire there,De stukken kunnen daar niet op vuren
+JOB_GUN_CREW,Gun crew,Stukbemanning
+NOISE_SRC_ARTILLERY,Artillery,Artillerie
+BRANCH_ARTILLERY,Artillery,Artillerie
 MINIMAP_TIP,"Click or drag: look there. Right-click: send the selected squad, vehicle or drone there.","Klik of sleep: kijk daar. Rechtsklik: stuur de geselecteerde groep, het voertuig of de drone daarheen."
 LEVEL_WINDMILL_1,Large windmill,Grote windmolen
 LEVEL_WINDMILL_2,Wind turbine,Windturbine
@@ -1246,3 +1346,171 @@ TOAST_LIGHT_MODE,Searchlight: {mode},Zoeklicht: {mode}
 STRUCT_WALL_STAIRS,Wall stairs,Muurtrap
 ERR_STAIRS_NEED_WALKWAY,"Stairs go on open ground right against a wall with a walkway (tier 4, 6, 7 or an MG tower on the wall).","Een trap komt op open grond direct tegen een muur met looppad (tier 4, 6, 7 of een MG-toren op de muur)."
 ERR_NO_STAIRS,No way up: build wall stairs against the inside of this wall.,Geen weg naar boven: bouw een muurtrap tegen de binnenkant van deze muur.
+STRUCT_HELIPAD,Helipad,Helipad
+HINT_HELIPAD,"Landing pad for one attack helicopter, 3×3, max 4. Request the helicopter (150 CP) from the pad or the Command panel (C).","Landingsplatform voor één gevechtshelikopter, 3×3, max. 4. Vraag de helikopter (150 CP) aan via het platform of het Commandopaneel (C)."
+RESEARCH_ATTACK_HELICOPTERS,Attack helicopters,Gevechtshelikopters
+RESEARCH_ATTACK_HELICOPTERS_DESC,"Helipads and an attack helicopter from High Command (150 CP a pad). It circles an area or the base with a 30 mm chain gun and 8 rockets, then flies home to rearm.",Helipads en een gevechtshelikopter van het opperbevel (150 CP per platform). Hij cirkelt boven een gebied of de basis met een 30mm-kanon en 8 raketten en vliegt daarna terug om te herbewapenen.
+TOOL_HELI_ATTACK,Attack area,Gebied aanvallen
+HINT_HELI_ATTACK,Click an area on the map: the attack helicopter circles it and fires at the dead in reach. Right-click or Esc cancels.,Klik op een gebied op de kaart: de gevechtshelikopter cirkelt erboven en vuurt op de doden binnen bereik. Rechtsklik of Esc annuleert.
+HELI_STATE_NONE,No helicopter,Geen helikopter
+HELI_STATE_INBOUND,Inbound,Aanvliegend
+HELI_STATE_PARKED,Ready,Gereed
+HELI_STATE_REARMING,Rearming,Herbewapenen
+HELI_STATE_OUTBOUND,Flying out,Vliegt uit
+HELI_STATE_ON_STATION,On station,Boven het doel
+HELI_STATE_GUARDING,Guarding the base,Bewaakt de basis
+HELI_STATE_RETURNING,Returning,Keert terug
+HELI_REQUEST,Request attack helicopter ({cp} CP),Gevechtshelikopter aanvragen ({cp} CP)
+HELI_REQUEST_TIP,High Command flies one in from the nearest map edge and lands it on this pad.,Het opperbevel vliegt er een in vanaf de dichtstbijzijnde kaartrand en zet hem op dit platform.
+HELI_REQUEST_TIP_ETA,High Command flies one in from the nearest map edge. On the pad in about {s} s.,Het opperbevel vliegt er een in vanaf de dichtstbijzijnde kaartrand. Over ongeveer {s} s op het platform.
+HELI_ORDER_ATTACK,Attack area,Gebied aanvallen
+HELI_ORDER_ATTACK_TIP,Pick an area on the map. The helicopter circles it ({r} m) for {s} s and fires at the dead within {g} m.,Kies een gebied op de kaart. De helikopter cirkelt erboven ({r} m) gedurende {s} s en vuurt op de doden binnen {g} m.
+HELI_ORDER_GUARD,Guard base,Basis bewaken
+HELI_ORDER_GUARD_TIP,"Circles the base ({r} m) and fires at the dead that come close, until you recall it or the gun is empty.","Cirkelt boven de basis ({r} m) en vuurt op de doden die naderen, tot je hem terugroept of het kanon leeg is."
+HELI_ORDER_RETURN,Return,Terugkeren
+HELI_ORDER_RETURN_TIP,Flies back to its pad and rearms.,Vliegt terug naar zijn platform en wordt herbewapend.
+SEL_HELI_STATE,Helicopter,Helikopter
+SEL_HELI_ROUNDS,30 mm rounds,30mm-patronen
+SEL_HELI_ROCKETS,Rockets,Raketten
+SEL_HELI_STATION,Station time,Tijd boven het doel
+SEL_HELI_STATION_LEFT,{s} s left,nog {s} s
+SEL_HELI_STATION_GUARD,Until recalled,Tot terugroepen
+SEL_HELI_REARM,Ready in,Gereed over
+SEL_HELI_REARM_LEFT,{s} s,{s} s
+SEL_HELI_INBOUND_LEFT,Lands in {s} s,Landt over {s} s
+SEL_HELI_KILLS,Kills,Gedood
+SEL_HELI_NOTE_NONE,No helicopter on this pad yet. High Command sends one for {cp} CP.,Nog geen helikopter op dit platform. Het opperbevel stuurt er een voor {cp} CP.
+SEL_HELI_NOTE_LOCKED,Research Attack helicopters to request a helicopter for this pad.,Onderzoek Gevechtshelikopters om een helikopter voor dit platform aan te vragen.
+SEL_HELI_HINT_AIM,Click an area on the map. Right-click or Esc cancels.,Klik op een gebied op de kaart. Rechtsklik of Esc annuleert.
+SEL_HELI_FACTS,"Hits only the dead. Flies home by itself when its station time is over or the gun is empty; rearming takes ammo, flying takes fuel.","Raakt alleen de doden. Vliegt vanzelf terug als de tijd boven het doel om is of het kanon leeg is; herbewapenen kost munitie, vliegen kost brandstof."
+CMD_HELI_PAD,Helipad {n},Helipad {n}
+CMD_HELI_AIRBORNE,{n} in the air,{n} in de lucht
+CMD_HELI_PADS,{n} / {max} pads,{n} / {max} platforms
+CMD_HELI_WHY_BUILD,"Build a helipad first (Build bar, Defence, 8).","Bouw eerst een helipad (bouwbalk, Verdediging, 8)."
+CMD_HELI_SHOW_TIP,Show this pad on the map.,Toon dit platform op de kaart.
+TOAST_HELI_REQUESTED,Attack helicopter requested: on the pad in {s} s.,Gevechtshelikopter aangevraagd: over {s} s op het platform.
+TOAST_HELI_ATTACK,Attack helicopter on its way: over the area in {s} s.,Gevechtshelikopter onderweg: over {s} s boven het gebied.
+TOAST_HELI_GUARD,Attack helicopter guards the base.,Gevechtshelikopter bewaakt de basis.
+TOAST_HELI_RETURN,Attack helicopter returns to its pad.,Gevechtshelikopter keert terug naar zijn platform.
+TIP_HELI,Over the area in {s} s · circles {r} m · gun {g} m,Over {s} s boven het gebied · cirkel {r} m · kanon {g} m
+TIP_HELI_AMMO,{r} rounds · {k} rockets,{r} patronen · {k} raketten
+ALERT_HELI_ARRIVED_TITLE,Attack helicopter on the pad,Gevechtshelikopter geland
+ALERT_HELI_ARRIVED_BODY,Armed and fuelled: attack an area or guard the base.,Bewapend en getankt: val een gebied aan of bewaak de basis.
+ALERT_HELI_DONE_TITLE,Attack helicopter: {n} killed,Gevechtshelikopter: {n} gedood
+ALERT_HELI_DONE_TITLE_NONE,Attack helicopter: nothing hit,Gevechtshelikopter: niets geraakt
+ALERT_HELI_DONE_BODY_ATTACK,Back on its pad after the attack. Rearming.,Terug op zijn platform na de aanval. Wordt herbewapend.
+ALERT_HELI_DONE_BODY_GUARD,Back on its pad after guarding the base. Rearming.,Terug op zijn platform na het bewaken van de basis. Wordt herbewapend.
+ERR_NOT_HELIPAD,Not a helipad.,Geen helipad.
+ERR_PAD_TAKEN,This pad already has a helicopter.,Dit platform heeft al een helikopter.
+ERR_NO_HELI,No helicopter on this pad.,Geen helikopter op dit platform.
+ERR_HELI_BUSY,The helicopter is landing or rearming.,De helikopter landt of wordt herbewapend.
+ERR_HELI_NO_FUEL,No fuel to take off.,Geen brandstof om op te stijgen.
+ERR_HELI_REFUSED,The helicopter cannot fly there.,De helikopter kan daar niet heen.
+NOISE_SRC_ATTACK_HELI,Attack helicopter,Gevechtshelikopter
+SEL_HELI_ETA,Arrival,Aankomst
+CMD_TAB_AIR,Air wing,Luchtmacht
+CMD_TAB_AIR_N,Air wing ({n}),Luchtmacht ({n})
+CMD_HELIPADS,Helipads,Helipads
+STRUCT_AIRSTRIP,Airstrip,Landingsbaan
+HINT_AIRSTRIP,"Runway for the Spectre gunship, 5×36 (72 m), max 1, 2 ground crew. Walkers and vehicles cross it like a road. R turns it; the chevron marks the apron where the gunship parks.","Landingsbaan voor de Spectre-gunship, 5×36 (72 m), max. 1, 2 man grondpersoneel. Lopers en voertuigen steken hem over als een weg. R draait hem; de punthaak wijst het platform aan waar de gunship parkeert."
+SEL_NOTE_AIRSTRIP,"Keep the strip inside the walls: if it is destroyed, the gunship on it is lost.","Houd de baan binnen de muren: wordt hij vernield, dan gaat de gunship erop verloren."
+RESEARCH_AIRFIELD,Airfield,Vliegveld
+RESEARCH_AIRFIELD_DESC,"An airstrip big enough for a four-engine transport: 5×36 cells, 500 materials, with a ground crew of two to refuel and rearm.","Een landingsbaan groot genoeg voor een viermotorig transportvliegtuig: 5×36 vakken, 500 materialen, met twee man grondpersoneel om te tanken en te herbewapenen."
+RESEARCH_GUNSHIP,Spectre gunship,Spectre-gunship
+RESEARCH_GUNSHIP_DESC,"High Command lends you an AC-130-style gunship (400 CP). It circles an area 150 m up and its 25 mm, 40 mm and 105 mm guns fire at the dead by themselves.","Het opperbevel leent je een gunship in AC-130-stijl (400 CP). Hij cirkelt op 150 m hoogte boven een gebied en zijn 25mm-, 40mm- en 105mm-kanonnen vuren zelf op de doden."
+JOB_GROUND_CREW,Ground crew,Grondpersoneel
+TOOL_GUNSHIP_ORBIT,Orbit area,Gebied omcirkelen
+HINT_GUNSHIP_ORBIT,Click an area on the map: the gunship circles it and its guns fire at the dead in the zone. Right-click or Esc cancels.,Klik op een gebied op de kaart: de gunship cirkelt erboven en zijn kanonnen vuren op de doden in de zone. Rechtsklik of Esc annuleert.
+GUNSHIP_STATE_NONE,No gunship,Geen gunship
+GUNSHIP_STATE_INBOUND,Landing,Landt
+GUNSHIP_STATE_PARKED,Ready on the apron,Gereed op het platform
+GUNSHIP_STATE_REARMING,Rearming,Herbewapenen
+GUNSHIP_STATE_OUTBOUND,Flying out,Vliegt uit
+GUNSHIP_STATE_ON_STATION,Orbiting · firing,Cirkelt · vuurt
+GUNSHIP_STATE_RETURNING,Returning,Keert terug
+GUNSHIP_REQUEST,Request Spectre gunship ({cp} CP),Spectre-gunship aanvragen ({cp} CP)
+GUNSHIP_REQUEST_TIP,High Command flies one in from the nearest map edge; it lands and rolls to the apron.,Het opperbevel vliegt er een in vanaf de dichtstbijzijnde kaartrand; hij landt en taxiet naar het platform.
+GUNSHIP_REQUEST_TIP_ETA,High Command flies one in from the nearest map edge. On the apron in about {s} s.,Het opperbevel vliegt er een in vanaf de dichtstbijzijnde kaartrand. Over ongeveer {s} s op het platform.
+GUNSHIP_ORDER_ORBIT,Orbit area,Gebied omcirkelen
+GUNSHIP_ORDER_ORBIT_TIP,Pick an area on the map. The gunship circles it ({r} m) for {s} s and fires at the dead within {z} m of the centre. Taking off uses {f} L fuel.,Kies een gebied op de kaart. De gunship cirkelt erboven ({r} m) gedurende {s} s en vuurt op de doden binnen {z} m van het midden. Opstijgen kost {f} L brandstof.
+GUNSHIP_ORDER_RETURN_TIP,"Flies back to the strip, lands and rearms.","Vliegt terug naar de baan, landt en wordt herbewapend."
+GUNSHIP_RETURN_ON_STRIP,It is on the strip already.,Hij staat al op de baan.
+GUN_G25,Gatling,Gatling
+GUN_G40,Bofors,Bofors
+GUN_H105,Howitzer,Houwitser
+GUN_G25_SHORT,25 mm,25 mm
+GUN_G40_SHORT,40 mm,40 mm
+GUN_H105_SHORT,105 mm,105 mm
+GUN_G25_RULE,"Bursts of 30 rounds at the walker nearest the centre, every 1.2 s.","Vuurstoten van 30 patronen op de loper die het dichtst bij het midden is, elke 1,2 s."
+GUN_G40_RULE,One shell a second at a group of 5 or more.,Eén granaat per seconde op een groep van 5 of meer.
+GUN_H105_RULE,One shell every 6 s at a crowd of 13 or more. Loud.,Eén granaat per 6 s op een menigte van 13 of meer. Luid.
+SEL_GUNSHIP_STATE,Gunship,Gunship
+SEL_GUNSHIP_GUNS,Guns · rounds left,Kanonnen · munitie over
+SEL_GUNSHIP_CREW,Ground crew,Grondpersoneel
+SEL_GUNSHIP_CREW_TIP,Rearming needs at least one of the two ground crew.,Herbewapenen heeft minstens één van de twee man grondpersoneel nodig.
+SEL_GUNSHIP_REARM_WAIT,Waiting for crew,Wacht op personeel
+SEL_GUNSHIP_ORBIT_IN,Orbiting in {s} s,Over {s} s boven het doel
+SEL_GUNSHIP_LANDS_IN,Lands in {s} s,Landt over {s} s
+SEL_GUNSHIP_NOTE_NONE,No gunship on this strip yet. High Command sends one for {cp} CP.,Nog geen gunship op deze baan. Het opperbevel stuurt er een voor {cp} CP.
+SEL_GUNSHIP_NOTE_LOCKED,Research Spectre gunship to request one for this strip.,Onderzoek Spectre-gunship om er een voor deze baan aan te vragen.
+SEL_GUNSHIP_NOTE_NO_CREW,No ground crew on the strip: the gunship cannot rearm. Free up a survivor or raise Defence in the job priorities.,Geen grondpersoneel op de baan: de gunship kan niet herbewapenen. Maak een overlevende vrij of zet Verdediging hoger in de taakprioriteit.
+SEL_GUNSHIP_HINT_AIM,Click an area on the map. Right-click or Esc cancels.,Klik op een gebied op de kaart. Rechtsklik of Esc annuleert.
+SEL_GUNSHIP_FACTS,"Hits only the dead. Flies home by itself when its station time is over or every gun is empty; rearming takes ammo, every take-off 150 L fuel.","Raakt alleen de doden. Vliegt vanzelf terug als de tijd boven het doel om is of alle kanonnen leeg zijn; herbewapenen kost munitie, elke start 150 L brandstof."
+CMD_GUNSHIP,Spectre gunship,Spectre-gunship
+CMD_GUNSHIP_SHOW_TIP,Show the airstrip on the map.,Toon de landingsbaan op de kaart.
+CMD_GUNSHIP_WHY_BUILD,"Build an airstrip first (Build bar, Roads, 7).","Bouw eerst een landingsbaan (bouwbalk, Wegen, 7)."
+TOAST_GUNSHIP_REQUESTED,Spectre gunship requested: on the strip in {s} s.,Spectre-gunship aangevraagd: over {s} s op de baan.
+TOAST_GUNSHIP_ORBIT,Gunship on its way: orbiting the area in {s} s.,Gunship onderweg: over {s} s boven het gebied.
+TOAST_GUNSHIP_RETURN,Gunship returns to the strip.,Gunship keert terug naar de baan.
+TIP_GUNSHIP,Orbiting in {s} s · circle {r} m · zone {z} m,Over {s} s boven het doel · cirkel {r} m · zone {z} m
+TIP_GUNSHIP_AMMO,25 mm {a} · 40 mm {b} · 105 mm {c},25 mm {a} · 40 mm {b} · 105 mm {c}
+ALERT_GUNSHIP_ARRIVED_TITLE,Spectre gunship on the strip,Spectre-gunship geland
+ALERT_GUNSHIP_ARRIVED_BODY,Armed and fuelled: order it to orbit an area.,Bewapend en getankt: laat hem boven een gebied cirkelen.
+ALERT_GUNSHIP_DONE_TITLE,Gunship: {n} killed,Gunship: {n} gedood
+ALERT_GUNSHIP_DONE_TITLE_NONE,Gunship: nothing hit,Gunship: niets geraakt
+ALERT_GUNSHIP_DONE_BODY,Back on the strip after its orbit. Rearming.,Terug op de baan na zijn rondes. Wordt herbewapend.
+ERR_NOT_AIRSTRIP,Not an airstrip.,Geen landingsbaan.
+ERR_NO_GUNSHIP,No gunship on this strip.,Geen gunship op deze baan.
+ERR_STRIP_TAKEN,This strip already has a gunship.,Deze baan heeft al een gunship.
+ERR_GUNSHIP_BUSY,The gunship is landing or rearming.,De gunship landt of wordt herbewapend.
+ERR_GUNSHIP_NO_FUEL,Not enough fuel to take off (150 L).,Niet genoeg brandstof om op te stijgen (150 L).
+ERR_GUNSHIP_NO_CREW,No ground crew to rearm the gunship.,Geen grondpersoneel om de gunship te herbewapenen.
+ERR_GUNSHIP_REFUSED,The gunship cannot fly there.,De gunship kan daar niet heen.
+NOISE_SRC_GUNSHIP,Gunship,Gunship
+BRANCH_AIR,Air wing,Luchtmacht
+AUDIO_MASTER,Master volume,Hoofdvolume
+AUDIO_EFFECTS,Effects volume,Effectvolume
+GUNNER_TAKE_SEAT,Take the gunner seat,Neem de schuttersplaats
+GUNNER_TAKE_SEAT_TIP,"Look through the thermal sight and fire the guns yourself. Hotkey G with the strip selected.","Kijk door het warmtebeeld en bedien zelf de kanonnen. Sneltoets G met de baan geselecteerd."
+GUNNER_NOT_ON_STATION,You can take the seat while the gunship is orbiting.,Je kunt plaatsnemen zolang de gunship cirkelt.
+GUNNER_SEAT_ENDED,Out of the gunner seat: the gunship flies home.,Schuttersplaats verlaten: de gunship vliegt terug.
+GUNNER_TITLE,Spectre · gunner,Spectre · schutter
+GUNNER_MODE,Sensor,Sensor
+GUNNER_WHITE_HOT,WHT hot,WIT warm
+GUNNER_BLACK_HOT,BLK hot,ZWART warm
+GUNNER_ZOOM,Zoom,Zoom
+GUNNER_ALTITUDE,Altitude,Hoogte
+GUNNER_RANGE,Slant range,Schuine afstand
+GUNNER_STATION,Time on station,Tijd boven doel
+GUNNER_KILLS,Kills this sortie,Gedood deze vlucht
+GUNNER_COMPASS_N,N,N
+GUNNER_COMPASS_E,E,O
+GUNNER_COMPASS_S,S,Z
+GUNNER_COMPASS_W,W,W
+GUNNER_READY,Ready,Gereed
+GUNNER_RELOADING,Reload {s} s,Laden {s} s
+GUNNER_EMPTY,Empty,Leeg
+GUNNER_NO_AMMO,No rounds left for this gun.,Geen munitie meer voor dit kanon.
+GUNNER_AIM_LIMIT,Aim limit: outside the gun arc.,Richtgrens: buiten het schootsveld.
+GUNNER_PAUSED,Paused,Gepauzeerd
+GUNNER_KEY_LMB,LMB,LMB
+GUNNER_KEY_WHEEL,Wheel,Wiel
+GUNNER_KEY_T,T,T
+GUNNER_KEY_SPACE,Space,Spatie
+GUNNER_HELP_FIRE,Fire (hold to repeat),Vuren (houd vast)
+GUNNER_HELP_ZOOM,Zoom,Zoomen
+GUNNER_HELP_POLARITY,White / black hot,Wit / zwart warm
+GUNNER_HELP_PAUSE,Pause,Pauze
+GUNNER_LEAVE,Leave seat,Plaats verlaten
+GUNNER_LEAVE_TIP,Back to the base view. The guns fire by themselves again.,Terug naar het basisoverzicht. De kanonnen vuren weer zelf.
+GUNNER_LEAVE_KEYS,Esc or right-click · click while paused,Esc of rechtsklik · klik in pauze

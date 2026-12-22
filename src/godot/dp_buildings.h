@@ -19,6 +19,9 @@ void ground_ao(MeshBuilder &mb, float y0 = 0.0f, float y1 = 0.9f, float k = 0.6f
 // MG tower body: legs, braces, ladder (free-standing), deck, sandbag ring, ammo boxes, junction
 // box with conduit, pintle. `deck`, `leg`, `base` from mg_deck_height / mg_leg_offset /
 // mg_leg_base (dp_world.h).
+// Wall gun sponson: a grated gangway from the stand (origin) back to the wall cell centre `to`
+// (local, y ignored) at deck height y, hand rails, and two struts down to the wall face.
+void sponson(MeshBuilder &mb, const Vector3 &to, float y);
 void mg_tower(MeshBuilder &mb, bool on_wall, float deck, float leg, float base, float pivot_above_deck, uint32_t seed);
 // MG gun (in the gun node's frame: barrel along -Z, axis at y = 0), searchlight bracket (turret
 // frame) and lamp housing (lamp frame), see make_visual.

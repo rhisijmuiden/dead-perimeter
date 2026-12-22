@@ -868,6 +868,8 @@ uniform float night = 0.0;
 uniform vec3 night_tint : source_color = vec3(0.56, 0.63, 0.72);
 // 1 = survivor: straight back, arms swinging, living skin, clean clothes.
 uniform float upright = 0.0;
+// Gunner thermal view (DPWorld::set_thermal): 1 = bodies glow hot white.
+global uniform float dp_thermal;
 )";
 
 const char *WALKER_MAIN = R"(
@@ -1017,6 +1019,9 @@ const char *WALKER_END = R"(
 #endif
 	ALBEDO = mix(ALBEDO, moon, night);
 	EMISSION = night * (night_tint * 0.04 * fres * (1.0 - 0.6 * upright) + ALBEDO * night_tint * 0.14);
+	// Thermal: hot white, a little cooler at the silhouette edge (the post shader goes monochrome).
+	ALBEDO = mix(ALBEDO, vec3(0.8), dp_thermal);
+	EMISSION = mix(EMISSION, vec3(THERMAL_HOT * (1.0 - 0.35 * fres)), dp_thermal);
 }
 )";
 
@@ -1116,6 +1121,7 @@ render_mode cull_back, specular_schlick_ggx;
 uniform float night = 0.0;
 uniform vec3 night_tint : source_color = vec3(1.0, 0.85, 0.63);
 uniform float ready = -0.4;
+global uniform float dp_thermal; // gunner thermal view: bodies glow hot white
 varying vec3 v_rest;
 varying float v_reg;
 varying flat vec4 v_inst;
@@ -1218,13 +1224,20 @@ void fragment() {
 	RIM = 0.55;
 	RIM_TINT = 0.3;
 	EMISSION = night_tint * night * (0.008 + 0.05 * pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0)) * (1.0 - step(2.5, r) * step(r, 3.5));
+	// Thermal: the body hot white, the rifle (r 3) stays cool.
+	float body_heat = 1.0 - step(2.5, r) * step(r, 3.5) * 0.85;
+	ALBEDO = mix(ALBEDO, vec3(0.8 * body_heat), dp_thermal);
+	EMISSION = mix(EMISSION, vec3(THERMAL_HOT * body_heat), dp_thermal);
 }
 )";
+
+// Thermal view: emission of a hot body (walkers, survivors, soldiers), near white after tonemapping.
+const char *THERMAL_CONST = "const float THERMAL_HOT = 4.0;\n";
 
 } // namespace
 
 String walker_shader_code(bool far) {
-	return String(WALKER_VERTEX) + (far ? "#define FAR\n" : "") + G_UTIL + G_OUTFIT + G_VARY + WALKER_MAIN + G_FRAG + WALKER_END;
+	return String(WALKER_VERTEX) + THERMAL_CONST + (far ? "#define FAR\n" : "") + G_UTIL + G_OUTFIT + G_VARY + WALKER_MAIN + G_FRAG + WALKER_END;
 }
 
 String body_shader_code() {
@@ -1237,7 +1250,7 @@ String soldier_shader_code() {
 		std::snprintf(buf, sizeof buf, "const vec3 %s = vec3(%.4f, %.4f, %.4f);\n", name, v.x, v.y, v.z);
 		return String(buf);
 	};
-	return String(SOLDIER_HEAD) + v3("AIM_LIFT", AIM_LIFT) + v3("SHOULDER", SHOULDER_PIVOT) + v3("HIP", HIP_PIVOT) + G_UTIL + SOLDIER_MAIN;
+	return String(SOLDIER_HEAD) + THERMAL_CONST + v3("AIM_LIFT", AIM_LIFT) + v3("SHOULDER", SHOULDER_PIVOT) + v3("HIP", HIP_PIVOT) + G_UTIL + SOLDIER_MAIN;
 }
 
 } // namespace people

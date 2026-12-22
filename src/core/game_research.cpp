@@ -56,6 +56,17 @@ const ResearchInfo NODES[RESEARCH_COUNT] = {
 	// Tent upgrades: more beds on the same spot.
 	{ "large_tents", "economy", 15, 2.0f, -1, "" },
 	{ "prefab_huts", "economy", 35, 3.0f, R(Research::LargeTents), "" },
+	// Artillery: short-range mortar pit, then the long-range howitzer.
+	{ "mortar_pit", "defence", 30, 3.0f, R(Research::MgDrill), "mortar_pit" },
+	{ "howitzer", "defence", 70, 5.0f, R(Research::MortarPit), "howitzer" },
+	// Air wing: helipads and the attack helicopter.
+	{ "attack_helicopters", "intel", 60, 4.0f, R(Research::HeliPayload), "helipad,attack_heli" },
+	// Air wing: the airstrip, then the Spectre gunship on it.
+	{ "airfield", "intel", 60, 4.0f, R(Research::AttackHelicopters), "airstrip" },
+	{ "gunship", "intel", 90, 6.0f, R(Research::Airfield), "gunship" },
+	// Air support: jet strikes (heavy bomb run, then the fuel-air bomb).
+	{ "jet_strikes", "intel", 60, 4.0f, R(Research::HeliPayload), "heavy_bomb_run" },
+	{ "fuel_air_bomb", "intel", 90, 6.0f, R(Research::JetStrikes), "fuel_air_bomb" },
 };
 const ResearchInfo NO_NODE = { "", "", 0, 0.0f, -1, "" };
 
@@ -129,6 +140,14 @@ int research_for_kind(Kind k) {
 			return static_cast<int>(Research::MotorPool);
 		case Kind::HeavyHangar:
 			return static_cast<int>(Research::HeavyArmour);
+		case Kind::MortarPit:
+			return static_cast<int>(Research::MortarPit);
+		case Kind::Howitzer:
+			return static_cast<int>(Research::Howitzer);
+		case Kind::Helipad:
+			return static_cast<int>(Research::AttackHelicopters);
+		case Kind::Airstrip:
+			return static_cast<int>(Research::Airfield);
 		default:
 			return -1;
 	}

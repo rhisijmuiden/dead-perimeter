@@ -5,6 +5,7 @@ extends Node3D
 
 const STUB := "res://scripts/dev/dpworld_stub.gd"
 const ConfirmDialog := preload("res://ui/confirm_dialog.gd")
+const GunnerSeat := preload("res://ui/gunner_seat.gd")
 
 @onready var rig: Node3D = $CameraRig
 @onready var build: Node3D = $BuildController
@@ -18,6 +19,7 @@ var _speed := 1.0       # last non-zero speed, restored when unpausing
 var _paused := false
 var _menu_open := false
 var confirm: Control  # yes/no over the pause menu (quit, leave game)
+var gunner: Node      # AC-130 style gunner seat (ui/gunner_seat.gd)
 # FX dev helper (debug builds): F8 sets off the next test effect at the mouse.
 const _DEBUG_FX := ["explosion", "fire", "explosion_big", "barrage", "impact_metal", "explosion_small", "fire_big"]
 var _debug_fx_i := 0
@@ -37,6 +39,13 @@ func _ready() -> void:
 	if world.has_signal("game_over"):
 		world.connect("game_over", _on_game_over)
 	Settings.graphics_quality_changed.connect(func(_q: int) -> void: _apply_graphics())
+
+	# Added last: it sees input before the build controller and HUD.
+	gunner = GunnerSeat.new()
+	gunner.name = "GunnerSeat"
+	add_child(gunner)
+	gunner.setup(world, build, hud, rig)
+	gunner.is_paused = func() -> bool: return _paused
 
 	pause_menu.resume_requested.connect(_close_pause_menu)
 	pause_menu.info_requested.connect(func() -> void: info_screen.open())
@@ -75,6 +84,7 @@ func _create_world() -> Node3D:
 
 func _start(seed: int) -> void:
 	Settings.current_seed = seed
+	gunner.leave()
 	game_over_screen.close()
 	hud.reset()
 	build.set_tool("")
@@ -195,6 +205,7 @@ func _close_pause_menu() -> void:
 
 
 func _on_game_over(reason_key: String) -> void:
+	gunner.leave()
 	build.set_tool("")
 	build.hud_blocking = true
 	world.call("set_time_scale", 0.0)

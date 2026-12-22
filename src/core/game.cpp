@@ -72,6 +72,14 @@ KindInfo kind_info(Kind k) {
 			return { RADIO_COST, 120.0f, "radio_mast" };
 		case Kind::Stairs: // timber steps up to a walkway, walked over like a field
 			return { STAIRS_COST, 80.0f, "wall_stairs" };
+		case Kind::MortarPit: // artillery: sandbagged pit, crew 2
+			return { MORTAR_COST, MORTAR_HP, "mortar_pit", 2, 2, 2, JobCat::Defence };
+		case Kind::Howitzer: // artillery: bermed gun position, crew 3
+			return { HOWITZER_COST, HOWITZER_HP, "howitzer", 3, 3, 3, JobCat::Defence };
+		case Kind::Helipad: // air wing: concrete pad, holds one attack helicopter
+			return { HELIPAD_COST, HELIPAD_HP, "helipad", 3, 3 };
+		case Kind::Airstrip: // air wing: runway with an apron, holds the gunship; ground crew 2
+			return { AIRSTRIP_COST, AIRSTRIP_HP, "airstrip", 5, 36, 2, JobCat::Defence };
 		default:
 			return { 0, 0.0f, "" };
 	}
@@ -183,6 +191,9 @@ bool blocks_movement(Kind k, const Structure &s) {
 		case Kind::HeavyHangar:
 		case Kind::SupplyDepot: // balance pass 1
 		case Kind::RadioMast: // balance pass 2
+		case Kind::MortarPit: // artillery
+		case Kind::Howitzer:
+		case Kind::Helipad: // air wing
 			return true;
 		case Kind::MotionSensor: // a post on open ground is walked past; on a wall it is the wall
 		case Kind::Searchlight: // the same for a searchlight's light tower
@@ -190,6 +201,15 @@ bool blocks_movement(Kind k, const Structure &s) {
 		default:
 			return false;
 	}
+}
+
+// Share of the dead's damage a structure takes (WALL_TIER_DEAD_DMG).
+float dead_damage_share(const Structure &s) {
+	// Walls and the MGs / CIWS / sensors set in them; not gates (the weak point by design).
+	if (s.kind == Kind::Wall || (is_wall_mount(s) && s.tier > 0)) {
+		return WALL_TIER_DEAD_DMG[std::max(1, std::min(WALL_TIERS, static_cast<int>(s.tier)))];
+	}
+	return 1.0f;
 }
 
 // Structures whose flow-field cost follows their HP band (walls and everything that blocks like one).
@@ -218,6 +238,9 @@ bool has_hp_cost(Kind k) {
 		case Kind::HeavyHangar:
 		case Kind::SupplyDepot:
 		case Kind::RadioMast:
+		case Kind::MortarPit:
+		case Kind::Howitzer:
+		case Kind::Helipad:
 			return true;
 		default:
 			return false;
@@ -254,6 +277,7 @@ void Game::new_game(uint64_t p_seed) {
 	generate_terrain(terrain, p_seed);
 	horde.clear();
 	structures.clear();
+	air_.clear();
 	struct_at.assign(static_cast<size_t>(terrain.w * terrain.h), -1);
 	rubble.clear();
 	power_nodes.clear();
@@ -421,6 +445,8 @@ int Game::add_structure(Kind k, CellPos c, int rotation) {
 		s.mg.reset(p.x, p.y, rotation_to_yaw(s.rotation));
 	} else if (k == Kind::Ciws) {
 		ciws_setup(s);
+	} else if (is_artillery(k)) {
+		s.arty.yaw = rotation_to_yaw(s.rotation);
 	} else if (k == Kind::DroneStation) {
 		const Vec2 p = s.center(); // step 3e: the drone sits on its pad
 		s.drone.x = p.x;
@@ -440,6 +466,9 @@ int Game::add_structure(Kind k, CellPos c, int rotation) {
 	} else {
 		structures[static_cast<size_t>(idx)] = s;
 	}
+	if (k == Kind::Helipad || k == Kind::Airstrip) {
+		structures[static_cast<size_t>(idx)].air = air_alloc(idx); // its (empty) aircraft slot
+	}
 	// Every footprint cell points at the structure (callers checked the footprint is on the map).
 	for (int oy = 0; oy < s.h; ++oy) {
 		for (int ox = 0; ox < s.w; ++ox) {
@@ -451,6 +480,9 @@ int Game::add_structure(Kind k, CellPos c, int rotation) {
 			}
 			rubble.erase(std::remove(rubble.begin(), rubble.end(), fc), rubble.end());
 		}
+	}
+	if (s.kind == Kind::Airstrip) {
+		++trees_version; // the render keeps tree crowns off the strip like off a road
 	}
 	flow_dirty_ = true;
 	jobs_dirty_ = true;
@@ -479,6 +511,7 @@ void Game::remove_structure(int idx, bool destroyed) {
 	soldiers_lost_with(idx, destroyed); // step 3d: soldiers on a destroyed wall cell fall; bed buildings
 	vehicles_building_lost(idx); // step 3f: vehicles in its bays drive out / lose their bay
 	const bool mount = wall_mount(s);
+	air_free(idx); // a helipad / airstrip loses its aircraft (parked, or in the air: diverted)
 	s.kind = Kind::None;
 	s.jobs_filled = 0;
 	flow_dirty_ = true;
@@ -802,6 +835,14 @@ PlaceCheck Game::can_place(const std::string &kind_name, CellPos cell, int rotat
 		r.reason = "ERR_LIMIT_REACHED"; // step 3e: max 2 radar towers
 		return r;
 	}
+	if (k == Kind::Helipad && helipads_built() >= HELIPAD_MAX) {
+		r.reason = "ERR_LIMIT_REACHED"; // air wing: max 4 helipads
+		return r;
+	}
+	if (k == Kind::Airstrip && airstrips_built() >= AIRSTRIP_MAX) {
+		r.reason = "ERR_LIMIT_REACHED"; // air wing: one airstrip
+		return r;
+	}
 	if (k == Kind::RadioMast && radio_masts() >= RADIO_MAX) {
 		r.reason = "ERR_LIMIT_REACHED"; // balance pass 2: max 2 radio masts
 		return r;
@@ -876,9 +917,7 @@ bool Game::place(const std::string &kind_name, CellPos cell, int rotation) {
 		s.tier = wall_tier; // the wall keeps its tier under the MG (and when the MG is demolished)
 		s.max_hp += wall_max;
 		s.hp += wall_hp;
-		if (k == Kind::Ciws) {
-			ciws_setup(s); // 240 degrees centred outward
-		}
+		mount_setup(s); // on a sponson outside the wall face, sweeping along the wall
 		soldiers_back_on_cell(cell_index(cell), on_cell); // an MG deck is still a walkway
 	}
 	if (k == Kind::Gate && wall_hp >= 0.0f) {
@@ -971,6 +1010,12 @@ bool Game::rotate_structure(CellPos cell, int rotation) {
 		return true;
 	}
 	s.rotation = normalize_rotation(rotation);
+	if (s.on_wall) {
+		// A wall MG faces out from its sponson; R moves it to the other face of the wall.
+		s.mount_in = !s.mount_in;
+		mount_setup(s);
+		return true;
+	}
 	s.mg.yaw_center = rotation_to_yaw(s.rotation);
 	s.mg.target = -1;
 	s.mg.retarget_timer = 0.0f;
@@ -1008,7 +1053,7 @@ void Game::rebuild_flow() {
 	// Wall cost from the HP band (HP rounded up to a quarter of max), not the exact HP.
 	auto wall_cost = [](const Structure &s) {
 		const float banded = s.max_hp * static_cast<float>(hp_band(s.hp, s.max_hp)) / static_cast<float>(FLOW_HP_BANDS);
-		return 1.0f + banded * WALL_COST_PER_HP;
+		return 1.0f + banded * WALL_COST_PER_HP / dead_damage_share(s);
 	};
 	for (size_t i = 0; i < n; ++i) {
 		float c = terrain_cost(terrain.cells[i]);
@@ -1625,6 +1670,10 @@ void Game::update_horde(float dt) {
 	for (const Lure &l : lures_) {
 		attractors_.push_back(Vec2{ l.x, l.y });
 	}
+	// Jet strikes: the pass is loud at the target for JET_NOISE_S (a lure point too: never releases a roamer).
+	if (jet_noise_t_ > 0.0f) {
+		attractors_.push_back(jet_noise_at_);
+	}
 	build_attractor_grid();
 
 	const size_t cap = horde.capacity();
@@ -1711,7 +1760,7 @@ void Game::update_horde(float dt) {
 			if (blocks_movement(s.kind, s) && d < 1.9f) {
 				horde.attacking[i] = 1;
 				horde.heading[i] = yaw_of(dx, dy);
-				damage_structure(si, ZOMBIE_ATTACK_DPS * dt);
+				damage_structure(si, ZOMBIE_ATTACK_DPS * dead_damage_share(s) * dt);
 				if (game_over) {
 					return;
 				}
@@ -1741,10 +1790,15 @@ void Game::update_horde(float dt) {
 		horde.y[i] = ny;
 		horde.heading[i] = yaw_of(dx, dy);
 		horde.anim[i] += step * 2.2f;
-		// Walkers trample fields they cross (fields do not block).
+		// Walkers trample fields they cross and wear the airstrip (neither blocks): HP/s per walker.
 		const int32_t fi = struct_at[static_cast<size_t>(cell_of(nx, ny))];
-		if (fi >= 0 && structures[static_cast<size_t>(fi)].kind == Kind::Field) {
-			damage_structure(fi, FIELD_TRAMPLE_DPS * dt);
+		if (fi >= 0) {
+			const Kind fk = structures[static_cast<size_t>(fi)].kind;
+			if (fk == Kind::Field) {
+				damage_structure(fi, FIELD_TRAMPLE_DPS * dt);
+			} else if (fk == Kind::Airstrip) {
+				damage_structure(fi, AIRSTRIP_WEAR_DPS * dt);
+			}
 		}
 	}
 
@@ -2236,8 +2290,11 @@ void Game::substep(float dt) {
 	const float radio = noise_radio(); // balance pass 2
 	const float clearing = noise_clearing();
 	const float trenching = noise_trench();
+	const float artillery = arty_noise();
+	const float attack_heli = heli_noise();
+	const float gunship = gunship_noise();
 	float target = 0.0f;
-	for (const float a : { gen, mg, wind, heli, build, rifles, ciws, drones, mines, vehs, tank_gun, radio, clearing, trenching }) {
+	for (const float a : { gen, mg, wind, heli, build, rifles, ciws, drones, mines, vehs, tank_gun, radio, clearing, trenching, artillery, attack_heli, gunship }) {
 		if (a > 0.0f) {
 			target += a;
 		}
@@ -2314,6 +2371,18 @@ std::vector<NoiseSourceInfo> Game::noise_sources() const {
 	const float trenching = noise_trench();
 	if (trenching > 0.0f) {
 		out.push_back({ "trenching", trenching });
+	}
+	const float artillery = arty_noise();
+	if (artillery > 0.0f) {
+		out.push_back({ "artillery", artillery });
+	}
+	const float attack_heli = heli_noise();
+	if (attack_heli > 0.0f) {
+		out.push_back({ "attack_heli", attack_heli });
+	}
+	const float gunship = gunship_noise();
+	if (gunship > 0.0f) {
+		out.push_back({ "gunship", gunship });
 	}
 	return out;
 }

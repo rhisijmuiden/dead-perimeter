@@ -9,6 +9,8 @@ const ConfirmDialog := preload("res://ui/confirm_dialog.gd")
 var _seed: LineEdit
 var _lang: HBoxContainer
 var _gfx: HBoxContainer
+var _vol_master: HBoxContainer
+var _vol_effects: HBoxContainer
 var _info: Control
 var _confirm: Control
 var _version: Label
@@ -127,6 +129,17 @@ func _ready() -> void:
 			func(v: int) -> void: Settings.set_graphics_quality(v))
 	gfx_row.add_child(_gfx)
 	col.add_child(UIKit.margin(gfx_row, 0, 10, 0, 0))
+	_vol_master = UIKit.percent_slider(Settings.volume_master,
+			func(v: int) -> void: Settings.set_volume_master(v))
+	_vol_effects = UIKit.percent_slider(Settings.volume_effects,
+			func(v: int) -> void: Settings.set_volume_effects(v))
+	var vol_row := UIKit.hbox(14)
+	for pair in [["AUDIO_MASTER", _vol_master], ["AUDIO_EFFECTS", _vol_effects]]:
+		var vol_label := UIKit.label(pair[0], "HudCaption")
+		vol_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		vol_row.add_child(vol_label)
+		vol_row.add_child(pair[1])
+	col.add_child(UIKit.margin(vol_row, 0, 10, 0, 0))
 
 	_version = UIKit.value_label("HudCaption")
 	_version.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
@@ -148,6 +161,8 @@ func _ready() -> void:
 func _refresh() -> void:
 	UIKit.set_segmented(_lang, Settings.locale)
 	UIKit.set_segmented(_gfx, Settings.graphics_quality)
+	UIKit.set_percent(_vol_master, Settings.volume_master)
+	UIKit.set_percent(_vol_effects, Settings.volume_effects)
 	_fog_note.text = tr("MENU_FOG_ON" if Settings.fog_of_war else "MENU_FOG_OFF")
 	_pts_note.text = tr("MENU_UNLIMITED_POINTS_ON" if Settings.unlimited_points else "MENU_UNLIMITED_POINTS_OFF")
 	_version.text = tr("MENU_BUILD").format({"v": preload("res://ui/info_screen.gd").version_string()})

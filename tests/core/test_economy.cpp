@@ -320,6 +320,7 @@ TEST_CASE("economy: unmanned MG tower does not fire; a gunner dies with the towe
 	const CellPos a{ cp.x - 3, cp.y - 8 }, b{ cp.x + 3, cp.y - 8 };
 	REQUIRE(g.build_wall_line(a, b) == 7);
 	REQUIRE(g.place("mg_nest", mg_cell, 4));
+	REQUIRE(g.rotate_structure(mg_cell, 0)); // inner face: it must not shoot the walker
 	g.build_wall_line(b, { b.x, cp.y + 4 });
 	g.build_wall_line({ b.x, cp.y + 4 }, { a.x, cp.y + 4 });
 	g.build_wall_line({ a.x, cp.y + 4 }, a);

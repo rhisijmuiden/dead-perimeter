@@ -4,6 +4,8 @@ extends Node3D
 ## the contract in docs/ARCHITECTURE.md.
 
 signal tool_changed(tool: String)
+## "Take the gunner seat" on the airstrip panel / Air wing row (ui/gunner_seat.gd listens).
+signal gunner_requested(strip: Vector2i)
 ## Emitted when the open build category changes (index into BuildCatalog.CATEGORIES).
 signal category_changed(index: int)
 ## Emitted every frame a tool is active: {tool, valid, cost, reason, count, rotation}.
@@ -56,6 +58,23 @@ var highlight_point: Array = []
 ## Step 3f: the vehicle the order tools act on (-1 = none) and the last get_vehicles() answer.
 var selected_vehicle := -1
 var vehicles: Array = []
+## Artillery: rounds per gun for the next fire mission, per kind (the 1 / 3 / 6 picker).
+var arty_rounds := {"mortar": Catalog.ARTY_DEFAULT_ROUNDS, "howitzer": Catalog.ARTY_DEFAULT_ROUNDS}
+var _arty_cache := {}         # kind -> {"t": msec, "guns": Array} (arty_guns, refreshed twice a second)
+## Artillery: where the last fire mission of each kind was called (Vector3), for the alert's "Show".
+var arty_last_target := {}
+## Air wing: the helipad (anchor cell) the "Attack area" click tool orders, and where its last attack
+## order went (pad -> Vector3), for the sortie alert's "Show".
+var heli_pad := Vector2i(-1, -1)
+var heli_last_target := {}
+## Helipads this session built (origin -> true). The contract lists only pads that have a helicopter
+## (get_state()["attack_helis"]); the command panel needs the empty ones too. See helipads().
+var known_pads := {}
+## Air wing: the airstrip (origin) the "Orbit area" click tool orders, where its last orbit went
+## (strip -> Vector3), and the strips this session built (the core lists them in airstrip_cells).
+var gunship_strip := Vector2i(-1, -1)
+var gunship_last_target := {}
+var known_strips := {}
 var _patrol_set := false      # the patrol tool has its first point
 var _patrol_a := Vector3.ZERO
 
@@ -64,11 +83,22 @@ var _patrol_a := Vector3.ZERO
 var gate_open := {}
 var _hover := Vector2i(-1, -1)
 var _drag_from := Vector2i(-1, -1)
+## Wall tool, after a line is built: the next line starts at its end (a polyline), so a wall is
+## drawn click by click. Right-click or Esc stops the chain; the tool stays.
+var _chain_from := Vector2i(-1, -1)
 ## Forest clearing: right-drag start with a clearing tool (cancels marked cells), -1 = none.
 var _cancel_from := Vector2i(-1, -1)
 var _mesh := ImmediateMesh.new()
 var _mi := MeshInstance3D.new()
 var _mat := StandardMaterial3D.new()
+## Unit circles by segment count (_unit_circle).
+var _circles := {}
+## Air support aiming: the last air_preview answer, for which kind and cell, and when (msec).
+const AIR_RECHECK_MS := 200
+var _air_pv := {}
+var _air_pv_kind := ""
+var _air_pv_cell := Vector2i(-1, -1)
+var _air_pv_ms := 0
 
 
 func _ready() -> void:
@@ -95,6 +125,7 @@ func set_tool(t: String) -> void:
 		t = ""
 	tool = t
 	_drag_from = Vector2i(-1, -1)
+	_chain_from = Vector2i(-1, -1)
 	_cancel_from = Vector2i(-1, -1)
 	_patrol_set = false
 	if tool != "" and not (tool in Catalog.SQUAD_TOOLS):
@@ -257,6 +288,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			order_vehicle_to("move", _hover_point(), _hover_point())
 			get_viewport().set_input_as_handled()
 			return
+		if tool == "wall" and _chain_from.x >= 0:
+			_chain_from = Vector2i(-1, -1) # stop the chain, keep the wall tool
+			get_viewport().set_input_as_handled()
+			return
 		if tool != "":
 			set_tool("")
 		elif selected_squad >= 0:
@@ -303,6 +338,26 @@ func best_tier() -> int:
 
 
 ## The tier the wall / upgrade tool uses right now.
+## Tier of the wall (or gate) on a cell, 0 if there is none.
+func _wall_tier_at(c: Vector2i) -> int:
+	if c.x < 0:
+		return 0
+	var info: Dictionary = world.call("get_cell_info", c)
+	var what := str(info.get("structure", ""))
+	if what == "wall" or Catalog.is_gate(what):
+		return int(info.get("tier", 1))
+	return 0
+
+
+## Tier for a new wall line from `start`: a line drawn out of an existing wall continues that
+## wall's tier, unless a tier chip was picked by hand (then the chip wins).
+func line_tier(start: Vector2i) -> int:
+	var t := _wall_tier_at(start)
+	if wall_tier >= 1 or t <= 0:
+		return effective_tier()
+	return mini(t, best_tier())
+
+
 func effective_tier() -> int:
 	var best := best_tier()
 	return best if wall_tier < 1 else mini(wall_tier, best)
@@ -345,6 +400,9 @@ func is_gate_open(cell: Vector2i, info: Dictionary) -> bool:
 
 ## Returns true when Esc was consumed (a tool or selection was cancelled).
 func cancel() -> bool:
+	if _chain_from.x >= 0:
+		_chain_from = Vector2i(-1, -1) # first Esc only stops the wall chain
+		return true
 	if tool != "":
 		set_tool("")
 		return true
@@ -375,7 +433,9 @@ func _on_primary_pressed() -> void:
 	match tool:
 		"":
 			select(_hover)
-		"wall", "upgrade", "man_wall", "mines", "mines_rearm", "mines_clear", "path", "road", "road_remove", \
+		"wall":
+			_drag_from = _chain_from if _chain_from.x >= 0 else _hover
+		"upgrade", "man_wall", "mines", "mines_rearm", "mines_clear", "path", "road", "road_remove", \
 				"clear_forest", "clear_forest_cancel", "trench", "trench_cancel":
 			_drag_from = _hover
 		"veh_move", "veh_patrol", "veh_sortie", "veh_guard":
@@ -384,8 +444,14 @@ func _on_primary_pressed() -> void:
 			_send_drone()
 		"aerostat_move":
 			_move_aerostat()
-		"air_lure", "air_bomb":
+		"air_lure", "air_bomb", "air_heavy", "air_fae":
 			_call_air()
+		"arty_mortar", "arty_howitzer":
+			_call_arty()
+		"heli_attack":
+			_call_heli()
+		"gunship_orbit":
+			_call_gunship()
 		"guard":
 			_order_guard()
 		"hq_bunker":
@@ -406,6 +472,10 @@ func _on_primary_pressed() -> void:
 			var r: Dictionary = world.call("can_place", tool, at, rotation_step)
 			if r.get("valid", false) and world.call("place", tool, at, rotation_step):
 				action_result.emit({"ok": true, "key": "TOAST_BUILT", "cost": int(r.get("cost", 0))})
+				if tool == "helipad":
+					known_pads[Vector2i(world.call("get_cell_info", at).get("origin", at))] = true
+				elif tool == "airstrip":
+					known_strips[Vector2i(world.call("get_cell_info", at).get("origin", at))] = true
 			else:
 				action_result.emit({"ok": false, "key": str(r.get("reason", "ERR_NOT_BUILDABLE")),
 						"requires": str(r.get("requires", ""))})
@@ -435,7 +505,7 @@ func _on_primary_released() -> void:
 	if not (tool in Catalog.LINE_TOOLS) or _drag_from.x < 0:
 		return
 	var to := _hover if _hover.x >= 0 else _drag_from
-	var tier := effective_tier()
+	var tier := effective_tier() if tool == "upgrade" else line_tier(_drag_from)
 	if tool == "upgrade":
 		var up: Dictionary = world.call("preview_upgrade", _drag_from, to, tier)
 		var n: int = world.call("upgrade_walls", _drag_from, to, tier)
@@ -451,6 +521,10 @@ func _on_primary_released() -> void:
 	var built: int = world.call("build_wall_line", _drag_from, to, tier)
 	if built > 0:
 		action_result.emit({"ok": true, "key": "TOAST_BUILT", "cost": int(p.get("cost", 0))})
+		var line := _snap_line(_drag_from, to)
+		_chain_from = line.back() if not line.is_empty() else to # keep drawing from the end
+	elif _drag_from == to and _chain_from.x >= 0:
+		_chain_from = Vector2i(-1, -1) # clicking the chain end again finishes the wall
 	else:
 		action_result.emit({"ok": false, "key": _wall_reason(p), "requires": "wall_t%d" % tier})
 	_drag_from = Vector2i(-1, -1)
@@ -810,9 +884,10 @@ func _draw_preview() -> void:
 			info.merge({"valid": valid, "cost": 0, "count": 1, "reason": why,
 					"squad": squad(selected_squad)})
 		"wall":
-			var from := _drag_from if _drag_from.x >= 0 else _hover
+			var start := _drag_from if _drag_from.x >= 0 else _chain_from
+			var from := start if start.x >= 0 else _hover
 			var to := _hover if _hover.x >= 0 else from
-			var tier := effective_tier()
+			var tier := line_tier(from)
 			var p: Dictionary = world.call("preview_wall_line", from, to, tier)
 			var cells: Array = []
 			for v in p.get("cells", PackedVector2Array()):
@@ -822,7 +897,9 @@ func _draw_preview() -> void:
 			_cells_fill(cells, Color(Catalog.tier_color(tier), 0.6) if valid else _tint(false))
 			info.merge({"valid": valid, "cost": int(p.get("cost", 0)), "count": cells.size(),
 					"reason": "" if valid else _wall_reason(p), "tier": int(p.get("tier", tier)),
-					"requires": "wall_t%d" % tier})
+					"requires": "wall_t%d" % tier, "extend": _wall_tier_at(from) > 0, "chain": _chain_from.x >= 0})
+			if _chain_from.x >= 0:
+				_cells_outline([_chain_from], Color(T.ACCENT, 0.95)) # where the next line starts
 		"upgrade":
 			var from := _drag_from if _drag_from.x >= 0 else _hover
 			var to := _hover if _hover.x >= 0 else from
@@ -891,10 +968,22 @@ func _draw_preview() -> void:
 			var ap := aerostat_preview(_hover)
 			_draw_aerostat_target(ap)
 			info.merge(ap)
-		"air_lure", "air_bomb":
+		"air_lure", "air_bomb", "air_heavy", "air_fae":
 			var arp := air_preview(tool, _hover)
 			_draw_air_target(arp)
 			info.merge(arp)
+		"arty_mortar", "arty_howitzer":
+			var atp := arty_preview(tool, _hover)
+			_draw_arty_target(atp)
+			info.merge(atp)
+		"heli_attack":
+			var hp := heli_preview(_hover)
+			_draw_heli_target(hp)
+			info.merge(hp)
+		"gunship_orbit":
+			var gp := gunship_preview(_hover)
+			_draw_gunship_target(gp)
+			info.merge(gp)
 		"hq_bunker":
 			var at := hq_anchor_for(_hover)
 			var r: Dictionary = world.call("preview_hq", at)
@@ -928,6 +1017,8 @@ func _draw_preview() -> void:
 			_footprint_ghost(cells, rotation_step, valid)
 			if tool in Catalog.VEHICLE_BUILDINGS:
 				info.access = _draw_road_access(cells, rotation_step)
+			if tool == "airstrip":
+				_draw_runway_marks(cells, rotation_step, valid)
 			if tool == "radar_tower":
 				# Range ring around the footprint centre: what it will sweep.
 				var c0: Vector3 = world.call("cell_to_world", cells[0])
@@ -935,6 +1026,12 @@ func _draw_preview() -> void:
 				var mid := (c0 + c1) * 0.5
 				_disc(mid, radar_range(), _tint(valid, 0.06))
 				_band_ring(mid, radar_range(), _tint(valid, 0.9), 0.9, 128)
+			if Catalog.is_artillery(tool):
+				# What the gun will reach: the dead zone inside its minimum range and its maximum range.
+				var c0: Vector3 = world.call("cell_to_world", cells[0])
+				var c1: Vector3 = world.call("cell_to_world", cells[cells.size() - 1])
+				var a: Dictionary = Catalog.ARTILLERY[Catalog.ARTY_KINDS[tool]]
+				_draw_arty_rings((c0 + c1) * 0.5, float(a.min_m), float(a.max_m), _tint(valid, 0.9), false)
 			info.merge({"valid": valid, "cost": int(r.get("cost", 0)), "count": 1, "reason": str(r.get("reason", "")),
 					"size": Catalog.size_of(tool, rotation_step), "requires": str(r.get("requires", ""))})
 		_:
@@ -1013,6 +1110,23 @@ func _draw_selection() -> void:
 		var dr := drone_for(info.get("origin", selected))
 		if not dr.is_empty():
 			_draw_drone(dr, footprint_centre(info))
+	elif kind == "helipad" and tool != "heli_attack":
+		_draw_heli_selection(info)
+	elif kind == "airstrip" and tool != "gunship_orbit":
+		_draw_gunship_selection(info)
+	elif Catalog.is_artillery(kind) and not Catalog.ARTY_TOOLS.has(tool):
+		# Its reach, and the current fire mission's target (dashed line + impact ring).
+		var a: Dictionary = Catalog.ARTILLERY[Catalog.ARTY_KINDS[kind]]
+		var mid := footprint_centre(info)
+		var crewed := int(info.get("jobs_filled", 1)) > 0
+		_draw_arty_rings(mid, float(info.get("min_m", a.min_m)), float(info.get("max_m", a.max_m)),
+				Color(T.ACCENT if crewed else T.TEXT_MUTED, 0.9), false)
+		if int(info.get("rounds_left", 0)) > 0 and info.get("target") is Vector2:
+			var t: Vector2 = info.target
+			var tp := ground_point(t.x, t.y)
+			_route_dash(mid, tp, Color(T.DANGER, 0.9), 0.5, 3.0)
+			_disc(tp, float(a.hurt_m), Color(T.DANGER, 0.10))
+			_band_ring(tp, float(a.kill_m), Color(T.DANGER, 0.95), 0.5, 32)
 
 
 ## CIWS field of fire for the placement preview (step 3d: 360° as a tower, 240° centred
@@ -1074,16 +1188,29 @@ func _walkway_ticks(cells: Array) -> void:
 
 
 func _disc(centre: Vector3, radius: float, col: Color) -> void:
+	var u := _unit_circle(48)
 	_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
 	_mesh.surface_set_color(col)
 	var c := centre + Vector3(0, 0.13, 0)
 	for i in 48:
-		var a0 := TAU * i / 48.0
-		var a1 := TAU * (i + 1) / 48.0
 		_mesh.surface_add_vertex(c)
-		_mesh.surface_add_vertex(c + Vector3(cos(a0) * radius, 0, sin(a0) * radius))
-		_mesh.surface_add_vertex(c + Vector3(cos(a1) * radius, 0, sin(a1) * radius))
+		_mesh.surface_add_vertex(c + u[i] * radius)
+		_mesh.surface_add_vertex(c + u[i + 1] * radius)
 	_mesh.surface_end()
+
+
+## Unit directions round a circle (segments + 1 of them, the last = the first), per segment count,
+## worked out once: rings and discs are redrawn every frame while a tool is active.
+func _unit_circle(segments: int) -> PackedVector3Array:
+	if _circles.has(segments):
+		return _circles[segments]
+	var u := PackedVector3Array()
+	u.resize(segments + 1)
+	for i in segments + 1:
+		var a := TAU * i / float(segments)
+		u[i] = Vector3(cos(a), 0, sin(a))
+	_circles[segments] = u
+	return u
 
 
 static func _hq_cells(at: Vector2i) -> Array:
@@ -1165,7 +1292,7 @@ static func _snap_line(a: Vector2i, b: Vector2i) -> Array:
 	elif absi(d.y) > 2 * absi(d.x):
 		d.x = 0
 	else:
-		var n := maxi(absi(d.x), absi(d.y))
+		var n := (absi(d.x) + absi(d.y)) / 2 # same 45° snap as the core's line_cells
 		d = Vector2i(signi(d.x) * n, signi(d.y) * n)
 	var steps := maxi(absi(d.x), absi(d.y))
 	var step := Vector2i(signi(d.x), signi(d.y))
@@ -2020,13 +2147,15 @@ func _move_aerostat() -> void:
 
 # Air support ------------------------------------------------------------------------------
 
-## Starts (or stops) the click tool for an air support kind ("lure_drop" / "bomb_run").
+## Starts (or stops) the click tool for an air support kind ("lure_drop" / "bomb_run" /
+## "heavy_bomb_run" / "fuel_air_bomb").
 func start_air_tool(kind: String) -> void:
 	var t: String = Catalog.AIR_SUPPORT[kind][0]
 	set_tool("" if tool == t else t)
 
 
-## Nearest map-edge point to (x, z): where the scout helicopter comes in (mirrors Game::air_entry).
+## Nearest map-edge point to (x, z): where the scout helicopter or the strike jet comes in
+## (mirrors Game::air_entry).
 func air_entry(p: Vector3) -> Vector3:
 	var size: Vector2i = world.call("get_map_size") if world and world.has_method("get_map_size") else Vector2i(384, 384)
 	var mw := float(size.x) * 2.0
@@ -2043,9 +2172,16 @@ func air_entry(p: Vector3) -> Vector3:
 
 
 ## The order a click at `cell` would give, from DPWorld.can_air_support(): ok / reason / cost / eta,
-## plus what the preview draws (entry point, drop point, command post centre).
-func air_preview(t: String, cell: Vector2i) -> Dictionary:
+## plus what the preview draws (entry point, drop point, command post centre). The aiming preview
+## asks this every frame: the answer is kept while the aimed cell and kind stay the same, and asked
+## again at most every AIR_RECHECK_MS for what moves under a still cursor (people walking into the
+## blast, CP, the cooldown). A click passes `fresh` and always asks the core.
+func air_preview(t: String, cell: Vector2i, fresh := false) -> Dictionary:
 	var kind: String = Catalog.AIR_TOOLS.get(t, "lure_drop")
+	var now := Time.get_ticks_msec()
+	if not fresh and not _air_pv.is_empty() and kind == _air_pv_kind and cell == _air_pv_cell \
+			and now - _air_pv_ms < AIR_RECHECK_MS:
+		return _air_pv
 	var p := _hover_point()
 	var r: Dictionary = {}
 	if cell.x < 0:
@@ -2062,9 +2198,16 @@ func air_preview(t: String, cell: Vector2i) -> Dictionary:
 			cp = Vector3(bc.x, cp.y, bc.y)
 	var from := air_entry(p)
 	var dist := Vector2(p.x - from.x, p.z - from.z).length()
-	return {"valid": bool(r.get("ok", false)), "reason": str(r.get("reason", "")), "requires": str(r.get("requires", "")),
-		"cost": int(r.get("cost", Catalog.AIR_SUPPORT[kind][3])), "count": 1, "kind": kind, "distance": dist,
-		"eta": float(r.get("eta", dist / Catalog.SCOUT_SPEED_MS)), "from": from, "point": p, "base": cp}
+	var speed: float = Catalog.JET_SPEED_MS if Catalog.JET_STRIKES.has(kind) else Catalog.SCOUT_SPEED_MS
+	_air_pv = {"valid": bool(r.get("ok", false)), "reason": Catalog.air_reason(kind, str(r.get("reason", ""))),
+		"requires": str(r.get("requires", "")),
+		"cost": int(r.get("cost", 0)) if int(r.get("cost", 0)) > 0 else int(Catalog.AIR_SUPPORT[kind][3]),
+		"count": 1, "kind": kind, "distance": dist,
+		"eta": float(r.get("eta", dist / speed)), "from": from, "point": p, "base": cp}
+	_air_pv_kind = kind
+	_air_pv_cell = cell
+	_air_pv_ms = now
+	return _air_pv
 
 
 ## Dashed flight line from the map edge; decoy: the 160 m pull ring; bomb: both kill rings and the
@@ -2084,6 +2227,9 @@ func _draw_air_target(ap: Dictionary) -> void:
 		_band_ring(p, Catalog.DECOY_PULL_M, _tint(valid, 0.95), 0.8, 128)
 		_ring(p, 1.5, _tint(valid, 1.0), 16)
 		return
+	if Catalog.JET_STRIKES.has(ap.kind):
+		_draw_jet_target(ap)
+		return
 	var too_close := str(ap.reason) == "ERR_TOO_CLOSE_TO_BASE"
 	_band_ring(ap.base, Catalog.BOMB_MIN_BASE_M, Color(T.DANGER, 0.95 if too_close else 0.45), 0.5, 96)
 	if too_close:
@@ -2096,17 +2242,446 @@ func _draw_air_target(ap: Dictionary) -> void:
 	_band_ring(p, Catalog.BOMB_HURT_M + Catalog.BOMB_SPACING_M * 0.5, _tint(valid, 0.4), 0.25)
 
 
+## Jet strike: the stick of heavy bombs (or the one fuel-air bomb) along the flight line, each kill
+## zone filled with its own ring, the damage reach as one outline round the whole stick, the impact
+## marks, and the no-go ring round the base (red while the point is inside it). Drawn every frame
+## while aiming: the capsule outline directions are worked out once and shared by all three capsules,
+## and nothing here builds a temporary Array.
+func _draw_jet_target(ap: Dictionary) -> void:
+	var valid: bool = ap.valid
+	var p: Vector3 = ap.point
+	var js: Dictionary = Catalog.JET_STRIKES[ap.kind]
+	var min_base: float = js.min_base
+	var reason := str(ap.reason)
+	var too_close := reason == "ERR_HBOMB_TOO_CLOSE" or reason == "ERR_FAE_TOO_CLOSE" or reason == "ERR_TOO_CLOSE_TO_BASE"
+	_band_ring(ap.base, min_base, Color(T.DANGER, 0.95 if too_close else 0.45), 0.6, 128)
+	if too_close:
+		_disc(ap.base, min_base, Color(T.DANGER, 0.08))
+	var from: Vector3 = ap.from
+	var dir := Vector3(p.x - from.x, 0.0, p.z - from.z)
+	dir = dir.normalized() if dir.length() > 0.01 else Vector3(0, 0, 1)
+	var n: int = js.n
+	var spacing: float = js.spacing
+	var half: float = spacing * (n - 1) * 0.5
+	var a: Vector3 = p - dir * half
+	var b: Vector3 = p + dir * half
+	var dirs := _capsule_dirs(a, b)
+	var hurt: float = js.hurt
+	var kill: float = js.kill
+	# Damage reach first (faint), then the kill zones on top.
+	_capsule_fill(a, b, dirs, hurt, _tint(valid, 0.05))
+	_band_capsule(a, b, dirs, hurt, _tint(valid, 0.45), 0.3)
+	var fill := _tint(valid, 0.08 if n > 1 else 0.14)
+	var mark := _tint(valid, 1.0)
+	for i in n:
+		var c: Vector3 = a + dir * spacing * i
+		_disc(c, kill, fill)
+		_cross(c, 1.6, dir, mark)
+	_band_capsule(a, b, dirs, kill, _tint(valid, 0.95), 0.45)
+
+
+## Flat X on the ground, turned to the flight line (a bomb's impact point).
+func _cross(c: Vector3, r: float, dir: Vector3, col: Color) -> void:
+	var side := Vector3(-dir.z, 0.0, dir.x)
+	var m := c + Vector3(0, 0.2, 0)
+	var d0 := (dir + side) * r * 0.7
+	var d1 := (dir - side) * r * 0.7
+	_mesh.surface_begin(Mesh.PRIMITIVE_LINES)
+	_mesh.surface_set_color(col)
+	_mesh.surface_add_vertex(m + d0)
+	_mesh.surface_add_vertex(m - d0)
+	_mesh.surface_add_vertex(m + d1)
+	_mesh.surface_add_vertex(m - d1)
+	_mesh.surface_end()
+
+
+## Unit directions of a capsule outline round the segment a-b (every point within a radius of it):
+## the first seg + 1 go round b (-90 .. +90 deg off the a-b direction), the rest round a (+90 ..
+## +270 deg). Point i of a capsule of radius r: (b if i <= seg else a) + dirs[i] * r. a == b gives
+## a circle.
+func _capsule_dirs(a: Vector3, b: Vector3, seg := 36) -> PackedVector3Array:
+	var d := Vector3(b.x - a.x, 0.0, b.z - a.z)
+	var ang := atan2(d.z, d.x) if d.length() > 0.01 else 0.0
+	var dirs := PackedVector3Array()
+	dirs.resize(2 * (seg + 1))
+	for i in seg + 1:
+		var t := ang - PI * 0.5 + PI * i / float(seg)
+		dirs[i] = Vector3(cos(t), 0.0, sin(t))
+		var u := t + PI
+		dirs[seg + 1 + i] = Vector3(cos(u), 0.0, sin(u))
+	return dirs
+
+
+func _band_capsule(a: Vector3, b: Vector3, dirs: PackedVector3Array, radius: float, col: Color, width := 0.35) -> void:
+	var ri := radius - width * 0.5
+	var ro := radius + width * 0.5
+	var y := a.y + 0.16
+	var ea := Vector3(a.x, y, a.z)
+	var eb := Vector3(b.x, y, b.z)
+	var m := dirs.size()
+	var half := m >> 1  # the first half goes round b
+	_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+	_mesh.surface_set_color(col)
+	var e0 := eb
+	var d0 := dirs[0]
+	for i in m:
+		var j: int = i + 1 if i + 1 < m else 0
+		var e1: Vector3 = eb if j < half else ea
+		var d1 := dirs[j]
+		var i0 := e0 + d0 * ri
+		var o1 := e1 + d1 * ro
+		_mesh.surface_add_vertex(i0)
+		_mesh.surface_add_vertex(e0 + d0 * ro)
+		_mesh.surface_add_vertex(o1)
+		_mesh.surface_add_vertex(i0)
+		_mesh.surface_add_vertex(o1)
+		_mesh.surface_add_vertex(e1 + d1 * ri)
+		e0 = e1
+		d0 = d1
+	_mesh.surface_end()
+
+
+func _capsule_fill(a: Vector3, b: Vector3, dirs: PackedVector3Array, radius: float, col: Color) -> void:
+	var y := a.y + 0.13
+	var c := Vector3((a.x + b.x) * 0.5, y, (a.z + b.z) * 0.5)
+	var ea := Vector3(a.x, y, a.z)
+	var eb := Vector3(b.x, y, b.z)
+	var m := dirs.size()
+	var half := m >> 1  # the first half goes round b
+	_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+	_mesh.surface_set_color(col)
+	var p0 := eb + dirs[0] * radius
+	for i in m:
+		var j: int = i + 1 if i + 1 < m else 0
+		var p1: Vector3 = (eb if j < half else ea) + dirs[j] * radius
+		_mesh.surface_add_vertex(c)
+		_mesh.surface_add_vertex(p0)
+		_mesh.surface_add_vertex(p1)
+		p0 = p1
+	_mesh.surface_end()
+
+
 func _call_air() -> void:
-	var ap := air_preview(tool, _hover)
+	var ap := air_preview(tool, _hover, true)
 	if not bool(ap.valid):
 		action_result.emit({"ok": false, "key": str(ap.reason), "requires": str(ap.requires)})
 		return
 	var p: Vector3 = ap.point
-	if world.call("air_support", ap.kind, p.x, p.z):
-		action_result.emit({"ok": true, "key": "TOAST_AIR_ORDERED", "eta": float(ap.eta), "cost": int(ap.cost)})
+	var jet := Catalog.JET_STRIKES.has(ap.kind)
+	# The core answers with the can_air_support dict (a bool in older builds / the stub).
+	var res: Variant = world.call("air_support", ap.kind, p.x, p.z)
+	if bool((res as Dictionary).get("ok", false)) if res is Dictionary else bool(res):
+		action_result.emit({"ok": true, "key": "TOAST_JET_ORDERED" if jet else "TOAST_AIR_ORDERED",
+				"eta": float(ap.eta), "cost": int(ap.cost)})
 		set_tool("")
 	else:
-		action_result.emit({"ok": false, "key": "ERR_AIR_REFUSED"})
+		action_result.emit({"ok": false, "key": Catalog.air_reason(ap.kind, "ERR_AIR_REFUSED")})
+
+
+# Artillery: fire missions ----------------------------------------------------------------
+
+## Starts (or stops) the fire mission click tool for an artillery kind ("mortar" / "howitzer").
+func start_arty_tool(kind: String) -> void:
+	var t: String = Catalog.ARTILLERY[kind].tool
+	set_tool("" if tool == t else t)
+
+
+## Sets the rounds per gun for the next fire mission of `kind` (clamped like the core, 1..12).
+func set_arty_rounds(kind: String, rounds: int) -> void:
+	arty_rounds[kind] = clampi(rounds, 1, 12)
+
+
+## The guns of `kind` that have crew: [{centre: Vector3, min_m, max_m, rounds_left}]. Read from
+## get_state()["artillery"]["pieces"] ({kind, x, y, cell, crew, rounds_left, aim_yaw}); an older core
+## without that list falls back to the crews (get_survivors().job_cell) + get_cell_info. Cached for 0.5 s.
+func arty_guns(kind: String) -> Array:
+	var now := Time.get_ticks_msec()
+	var c: Dictionary = _arty_cache.get(kind, {})
+	if not c.is_empty() and now - int(c.t) < 500:
+		return c.guns
+	var guns: Array = []
+	var a: Dictionary = Catalog.ARTILLERY[kind]
+	var art: Variant = world.call("get_state").get("artillery", {}) if world else {}
+	var kd: Dictionary = art.get(kind, {}) if art is Dictionary and art.get(kind, {}) is Dictionary else {}
+	var min_m := float(kd.get("min_m", a.min_m))
+	var max_m := float(kd.get("max_m", a.max_m))
+	if art is Dictionary and art.has("pieces"):
+		for pc in art.pieces:
+			if str(pc.get("kind", "")) == kind and int(pc.get("crew", 0)) > 0:
+				guns.append({"centre": ground_point(float(pc.get("x", 0.0)), float(pc.get("y", 0.0))), "min_m": min_m,
+					"max_m": max_m, "rounds_left": int(pc.get("rounds_left", 0))})
+	elif world and world.has_method("get_survivors"):
+		var seen := {}
+		var structure: String = a.structure
+		for sv in world.call("get_survivors"):
+			if str(sv.get("job_kind", "")) != structure:
+				continue
+			var info: Dictionary = world.call("get_cell_info", Vector2i(sv.get("job_cell", Vector2i(-1, -1))))
+			if str(info.get("structure", "")) != structure:
+				continue
+			var o: Vector2i = info.get("origin", sv.job_cell)
+			if seen.has(o):
+				continue
+			seen[o] = true
+			guns.append({"centre": footprint_centre(info), "min_m": float(info.get("min_m", min_m)),
+				"max_m": float(info.get("max_m", max_m)), "rounds_left": int(info.get("rounds_left", 0))})
+	_arty_cache[kind] = {"t": now, "guns": guns}
+	return guns
+
+
+## What a fire mission on the point under `cell` would do, from DPWorld.can_fire_mission():
+## ok / reason (already mapped to the artillery wording) / guns / ammo / eta, plus what the preview draws.
+func arty_preview(t: String, cell: Vector2i) -> Dictionary:
+	var kind: String = Catalog.ARTY_TOOLS.get(t, "mortar")
+	var rounds := int(arty_rounds.get(kind, Catalog.ARTY_DEFAULT_ROUNDS))
+	var p := _hover_point()
+	var r: Dictionary = {}
+	if cell.x < 0:
+		r = {"ok": false, "reason": "ERR_OFF_MAP"}
+	elif world.has_method("can_fire_mission"):
+		r = world.call("can_fire_mission", kind, p.x, p.z, rounds)
+	else:
+		r = {"ok": false, "reason": "ERR_ARTY_REFUSED"}
+	var a: Dictionary = Catalog.ARTILLERY[kind]
+	return {"valid": bool(r.get("ok", false)), "reason": Catalog.arty_reason(str(r.get("reason", ""))),
+		"requires": str(r.get("requires", "")), "cost": 0, "count": 1, "kind": kind, "rounds": rounds,
+		"guns": int(r.get("guns", 0)), "ammo": int(r.get("ammo", 0)), "eta": float(r.get("eta", -1.0)),
+		"min_m": float(r.get("min_m", a.min_m)), "max_m": float(r.get("max_m", a.max_m)), "point": p}
+
+
+## Range rings of a gun: the dead zone inside the minimum range (faint Flare) and the maximum range.
+## Bands get wider with the radius so a 300 m or 1100 m ring still reads when zoomed out.
+func _draw_arty_rings(centre: Vector3, min_m: float, max_m: float, col: Color, near: bool) -> void:
+	_disc(centre, min_m, Color(T.DANGER, 0.12 if near else 0.06))
+	_band_ring(centre, min_m, Color(T.DANGER, 0.95 if near else 0.6), maxf(0.6, min_m * 0.012), 96)
+	_band_ring(centre, max_m, col, maxf(0.8, max_m * 0.004), 256)
+
+
+## Every crewed gun of the kind with its rings; guns that would fire get a dashed line to the
+## target; the target gets the kill ring and the damage disc. Red when refused.
+func _draw_arty_target(ap: Dictionary) -> void:
+	var kind: String = ap.kind
+	var a: Dictionary = Catalog.ARTILLERY[kind]
+	var p: Vector3 = ap.point
+	var valid: bool = ap.valid
+	for g in arty_guns(kind):
+		var c: Vector3 = g.centre
+		var d := Vector2(p.x - c.x, p.z - c.z).length()
+		var near := _hover.x >= 0 and d < float(g.min_m)
+		var reach := _hover.x >= 0 and d >= float(g.min_m) and d <= float(g.max_m)
+		_draw_arty_rings(c, float(g.min_m), float(g.max_m), Color(T.ACCENT if reach else T.TEXT_MUTED, 0.9), near)
+		_ring(c, 1.6, Color(T.ACCENT if reach else T.TEXT_MUTED, 1.0), 16)
+		if reach:
+			_route_dash(c, p, _tint(valid, 0.9), 0.5, 3.0)
+	if _hover.x < 0:
+		return
+	_disc(p, float(a.hurt_m), _tint(valid, 0.14))
+	_band_ring(p, float(a.hurt_m), _tint(valid, 0.55), 0.35, 48)
+	_disc(p, float(a.kill_m), _tint(valid, 0.22))
+	_band_ring(p, float(a.kill_m), _tint(valid, 0.95), 0.5, 32)
+
+
+func _call_arty() -> void:
+	var ap := arty_preview(tool, _hover)
+	if not bool(ap.valid):
+		action_result.emit({"ok": false, "key": str(ap.reason), "requires": str(ap.requires)})
+		return
+	var p: Vector3 = ap.point
+	var res: Variant = world.call("fire_mission", ap.kind, p.x, p.z, int(ap.rounds))
+	var ok: bool = bool(res.get("ok", false)) if res is Dictionary else bool(res)
+	if ok:
+		var r: Dictionary = res if res is Dictionary else {}
+		action_result.emit({"ok": true, "key": "TOAST_ARTY_ORDERED", "kind": ap.kind,
+				"guns": int(r.get("guns", ap.guns)), "rounds": int(ap.rounds), "eta": float(r.get("eta", ap.eta))})
+		_arty_cache.erase(ap.kind)
+		arty_last_target[ap.kind] = p
+		set_tool("")
+	else:
+		var why := str(res.get("reason", "")) if res is Dictionary else ""
+		action_result.emit({"ok": false, "key": Catalog.arty_reason(why) if why != "" else "ERR_ARTY_REFUSED"})
+
+
+# Air wing: attack helicopters ---------------------------------------------------------------
+
+## Starts (or stops) the "Attack area" click tool for the helicopter of the pad at `pad` (any pad cell).
+func start_heli_tool(pad: Vector2i) -> void:
+	var info: Dictionary = world.call("get_cell_info", pad)
+	var o: Vector2i = info.get("origin", pad)
+	if tool == "heli_attack" and o == heli_pad:
+		set_tool("")
+		return
+	heli_pad = o
+	if tool == "heli_attack":
+		tool_changed.emit(tool)  # another pad: same tool, new owner
+	else:
+		set_tool("heli_attack")
+
+
+## Every helipad origin the UI knows, sorted (stable numbering "Helipad 1..4"): the core's
+## state["helipad_cells"] if it sends one, the pads of state["attack_helis"], and the pads built
+## through this controller; each one checked with get_cell_info (demolished pads drop out).
+func helipads(s: Dictionary) -> Array:
+	var seen := {}
+	for c in s.get("helipad_cells", []):
+		seen[Vector2i(c)] = true
+	for h in s.get("attack_helis", []):
+		if h is Dictionary and h.has("cell"):
+			seen[Vector2i(h.cell)] = true
+	for c in known_pads:
+		seen[c] = true
+	var out: Array = []
+	for c in seen:
+		var info: Dictionary = world.call("get_cell_info", c)
+		if str(info.get("structure", "")) == "helipad":
+			var o := Vector2i(info.get("origin", c))
+			if not out.has(o):
+				out.append(o)
+		else:
+			known_pads.erase(c)
+	out.sort_custom(func(a: Vector2i, b: Vector2i) -> bool: return a.y < b.y or (a.y == b.y and a.x < b.x))
+	return out
+
+
+## The helicopter of the pad at `pad` (get_cell_info().heli: {} when the pad is empty).
+func heli_for(pad: Vector2i) -> Dictionary:
+	if pad.x < 0 or world == null:
+		return {}
+	var h: Variant = world.call("get_cell_info", pad).get("heli", {})
+	return h if h is Dictionary else {}
+
+
+## Gives order `order` ("guard" / "return"; "attack" needs a point) to the helicopter of `pad` and
+## reports the result like a click tool would.
+func order_heli(pad: Vector2i, order: String, x := -1.0, y := -1.0) -> bool:
+	if world == null or not world.has_method("heli_order"):
+		return false
+	var res: Variant = world.call("heli_order", pad, order, x, y)
+	var r: Dictionary = res if res is Dictionary else {"ok": bool(res)}
+	if bool(r.get("ok", false)):
+		var key: String = {"attack": "TOAST_HELI_ATTACK", "guard": "TOAST_HELI_GUARD", "return": "TOAST_HELI_RETURN"}.get(order, "")
+		action_result.emit({"ok": true, "key": key, "eta": float(r.get("eta", -1.0))})
+		if order == "attack":
+			heli_last_target[pad] = ground_point(x, y)
+		return true
+	action_result.emit({"ok": false, "key": Catalog.heli_reason(str(r.get("reason", ""))), "requires": str(r.get("requires", ""))})
+	return false
+
+
+## Requests the attack helicopter for the pad at `pad` (150 CP).
+func request_heli(pad: Vector2i) -> bool:
+	if world == null or not world.has_method("request_heli"):
+		return false
+	var res: Variant = world.call("request_heli", pad)
+	var r: Dictionary = res if res is Dictionary else {"ok": bool(res)}
+	if bool(r.get("ok", false)):
+		action_result.emit({"ok": true, "key": "TOAST_HELI_REQUESTED", "eta": float(r.get("eta", -1.0)),
+				"cost": int(r.get("cost", Catalog.HELI_CP))})
+		return true
+	action_result.emit({"ok": false, "key": Catalog.heli_reason(str(r.get("reason", ""))), "requires": str(r.get("requires", ""))})
+	return false
+
+
+## What "Attack area" on the point under `cell` would do, from DPWorld.can_heli_order(): ok / reason /
+## eta, plus what the preview draws (pad centre, where the helicopter is, the point).
+func heli_preview(cell: Vector2i) -> Dictionary:
+	var p := _hover_point()
+	var r: Dictionary = {}
+	if cell.x < 0:
+		r = {"ok": false, "reason": "ERR_OFF_MAP"}
+	elif world.has_method("can_heli_order"):
+		r = world.call("can_heli_order", heli_pad, "attack", p.x, p.z)
+	else:
+		r = {"ok": false, "reason": "ERR_HELI_REFUSED"}
+	var info: Dictionary = world.call("get_cell_info", heli_pad) if heli_pad.x >= 0 else {}
+	var pad := footprint_centre(info) if not info.is_empty() else p
+	var h := heli_for(heli_pad)
+	var from := pad
+	if not h.is_empty() and str(h.get("state", "")) in Catalog.HELI_AIR_STATES:
+		from = ground_point(float(h.get("x", pad.x)), float(h.get("y", pad.z)))
+	var eta := float(r.get("eta", -1.0))
+	if eta < 0.0:
+		eta = Vector2(p.x - from.x, p.z - from.z).length() / Catalog.HELI_SPEED_MS
+	return {"valid": bool(r.get("ok", false)), "reason": Catalog.heli_reason(str(r.get("reason", ""))) if not bool(r.get("ok", false)) else "",
+		"requires": str(r.get("requires", "")), "cost": 0, "count": 1, "eta": eta, "point": p, "pad": pad, "from": from,
+		"rounds": int(h.get("rounds", Catalog.HELI_ROUNDS)), "rockets": int(h.get("rockets", Catalog.HELI_ROCKETS))}
+
+
+## Dashed band ring: the orbit the helicopter flies (reads as "circles here", unlike the solid reach rings).
+func _dash_ring(centre: Vector3, radius: float, col: Color, width := 0.6, dashes := 24) -> void:
+	_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+	_mesh.surface_set_color(col)
+	var y := centre.y + 0.17
+	var c := Vector3(centre.x, y, centre.z)
+	var seg := 4
+	for k in dashes:
+		var a_from := TAU * k / float(dashes)
+		var a_to := a_from + TAU / float(dashes) * 0.6
+		for i in seg:
+			var a0 := lerpf(a_from, a_to, i / float(seg))
+			var a1 := lerpf(a_from, a_to, (i + 1) / float(seg))
+			var d0 := Vector3(cos(a0), 0, sin(a0))
+			var d1 := Vector3(cos(a1), 0, sin(a1))
+			var i0 := c + d0 * (radius - width * 0.5)
+			var o0 := c + d0 * (radius + width * 0.5)
+			var i1 := c + d1 * (radius - width * 0.5)
+			var o1 := c + d1 * (radius + width * 0.5)
+			for v in [i0, o0, o1, i0, o1, i1]:
+				_mesh.surface_add_vertex(v)
+	_mesh.surface_end()
+
+
+## The attack order under the cursor: dashed line from the pad (or the helicopter in the air), the
+## 45 m orbit (dashed) and the 70 m gun reach (faint disc + ring). Red when refused.
+func _draw_heli_target(hp: Dictionary) -> void:
+	var pad: Vector3 = hp.pad
+	_band_ring(pad, 4.2, Color(T.ACCENT, 0.9), 0.4, 32)
+	if _hover.x < 0:
+		return
+	var valid: bool = hp.valid
+	var p: Vector3 = hp.point
+	var from: Vector3 = hp.from
+	if from.distance_to(pad) > 1.0:
+		_route_dash(pad, from, Color(T.TEXT_MUTED, 0.6), 0.35, 2.0)
+		_ring(from, 1.8, Color(T.ACCENT, 1.0), 16)
+	_route_dash(from, p, _tint(valid, 0.9), 0.5, 3.0)
+	_disc(p, Catalog.HELI_GUN_RANGE_M, _tint(valid, 0.07))
+	_band_ring(p, Catalog.HELI_GUN_RANGE_M, _tint(valid, 0.5), 0.5, 128)
+	_dash_ring(p, Catalog.HELI_ORBIT_M, _tint(valid, 0.95), 0.7, 28)
+	_ring(p, 1.5, _tint(valid, 1.0), 16)
+
+
+## Selected helipad: where its helicopter is (ring + gun reach while flying) and what it is doing
+## (dashed line to the attack area or the base, the orbit it flies there).
+func _draw_heli_selection(info: Dictionary) -> void:
+	var pad := footprint_centre(info)
+	var h: Variant = info.get("heli", {})
+	if not (h is Dictionary) or (h as Dictionary).is_empty():
+		return
+	var st := str(h.get("state", ""))
+	if not (st in Catalog.HELI_AIR_STATES or st == "inbound"):
+		return
+	var at := ground_point(float(h.get("x", pad.x)), float(h.get("y", pad.z)))
+	_ring(at, 2.0, Color(T.ACCENT, 1.0), 16)
+	if st == "inbound" or st == "returning":
+		_route_dash(at, pad, Color(T.ACCENT, 0.8), 0.45, 2.4)
+		return
+	_disc(at, Catalog.HELI_GUN_RANGE_M, Color(T.ACCENT, 0.05))
+	_band_ring(at, Catalog.HELI_GUN_RANGE_M, Color(T.ACCENT, 0.35), 0.4, 96)
+	var guard := str(h.get("order", "")) == "guard"
+	var t := ground_point(float(h.get("tx", pad.x)), float(h.get("ty", pad.z)))
+	if st == "outbound":
+		_route_dash(at, t, Color(T.ACCENT, 0.8), 0.45, 2.4)
+	_dash_ring(t, Catalog.HELI_GUARD_M if guard else Catalog.HELI_ORBIT_M, Color(T.ACCENT, 0.9), 0.6, 32 if guard else 24)
+
+
+func _call_heli() -> void:
+	var hp := heli_preview(_hover)
+	if not bool(hp.valid):
+		action_result.emit({"ok": false, "key": str(hp.reason), "requires": str(hp.requires)})
+		return
+	var p: Vector3 = hp.point
+	if order_heli(heli_pad, "attack", p.x, p.z):
+		set_tool("")
 
 
 ## Selected drone station: the drone (ring + its 35 m view while flying) and a dashed line to
@@ -2127,21 +2702,21 @@ func _draw_drone(d: Dictionary, home: Vector3) -> void:
 
 ## Ring as a flat band (a 1 px line strip disappears on sunlit grass at the default zoom).
 func _band_ring(centre: Vector3, radius: float, col: Color, width := 0.35, segments := 72) -> void:
+	var u := _unit_circle(segments)
+	var ri := radius - width * 0.5
+	var ro := radius + width * 0.5
+	var c := Vector3(centre.x, centre.y + 0.16, centre.z)
 	_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
 	_mesh.surface_set_color(col)
-	var y := centre.y + 0.16
 	for i in segments:
-		var a0 := TAU * i / float(segments)
-		var a1 := TAU * (i + 1) / float(segments)
-		var d0 := Vector3(cos(a0), 0, sin(a0))
-		var d1 := Vector3(cos(a1), 0, sin(a1))
-		var c := Vector3(centre.x, y, centre.z)
-		var i0 := c + d0 * (radius - width * 0.5)
-		var o0 := c + d0 * (radius + width * 0.5)
-		var i1 := c + d1 * (radius - width * 0.5)
-		var o1 := c + d1 * (radius + width * 0.5)
-		for v in [i0, o0, o1, i0, o1, i1]:
-			_mesh.surface_add_vertex(v)
+		var i0 := c + u[i] * ri
+		var o1 := c + u[i + 1] * ro
+		_mesh.surface_add_vertex(i0)
+		_mesh.surface_add_vertex(c + u[i] * ro)
+		_mesh.surface_add_vertex(o1)
+		_mesh.surface_add_vertex(i0)
+		_mesh.surface_add_vertex(o1)
+		_mesh.surface_add_vertex(c + u[i + 1] * ri)
 	_mesh.surface_end()
 
 
@@ -2591,3 +3166,264 @@ func _route_dash(a: Vector3, b: Vector3, col: Color, width := 0.45, dash := 2.4)
 			_mesh.surface_add_vertex(v)
 		t += dash * 1.8
 	_mesh.surface_end()
+
+
+# Air wing: airstrip and Spectre gunship ------------------------------------------------------
+
+## Starts (or stops) the "Orbit area" click tool for the gunship of the strip at `strip` (any strip cell).
+func start_gunship_tool(strip: Vector2i) -> void:
+	var info: Dictionary = world.call("get_cell_info", strip)
+	var o: Vector2i = info.get("origin", strip)
+	if tool == "gunship_orbit" and o == gunship_strip:
+		set_tool("")
+		return
+	gunship_strip = o
+	if tool == "gunship_orbit":
+		tool_changed.emit(tool)
+	else:
+		set_tool("gunship_orbit")
+
+
+## Every airstrip origin the UI knows (max 1 by contract, kept general): state["airstrip_cells"], the
+## gunship's strip and the strips built through this controller, each checked with get_cell_info.
+func airstrips(s: Dictionary) -> Array:
+	var seen := {}
+	for c in s.get("airstrip_cells", []):
+		seen[Vector2i(c)] = true
+	var g: Variant = s.get("gunship", {})
+	if g is Dictionary and (g as Dictionary).has("cell"):
+		seen[Vector2i(g.cell)] = true
+	for c in known_strips:
+		seen[c] = true
+	var out: Array = []
+	for c in seen:
+		var info: Dictionary = world.call("get_cell_info", c)
+		if str(info.get("structure", "")) == "airstrip":
+			var o := Vector2i(info.get("origin", c))
+			if not out.has(o):
+				out.append(o)
+		else:
+			known_strips.erase(c)
+	out.sort_custom(func(a: Vector2i, b: Vector2i) -> bool: return a.y < b.y or (a.y == b.y and a.x < b.x))
+	return out
+
+
+## The gunship of the strip at `strip` (get_cell_info().gunship: {} when the strip is empty).
+func gunship_for(strip: Vector2i) -> Dictionary:
+	if strip.x < 0 or world == null:
+		return {}
+	var g: Variant = world.call("get_cell_info", strip).get("gunship", {})
+	return g if g is Dictionary else {}
+
+
+## Gives `order` ("orbit" needs a point, "return") to the gunship of `strip`, reporting like a click tool.
+func order_gunship(strip: Vector2i, order: String, x := -1.0, y := -1.0) -> bool:
+	if world == null or not world.has_method("gunship_order"):
+		return false
+	var res: Variant = world.call("gunship_order", strip, order, x, y)
+	var r: Dictionary = res if res is Dictionary else {"ok": bool(res)}
+	if bool(r.get("ok", false)):
+		action_result.emit({"ok": true, "key": "TOAST_GUNSHIP_ORBIT" if order == "orbit" else "TOAST_GUNSHIP_RETURN",
+				"eta": float(r.get("eta", -1.0))})
+		if order == "orbit":
+			gunship_last_target[strip] = ground_point(x, y)
+		return true
+	action_result.emit({"ok": false, "key": Catalog.gunship_reason(str(r.get("reason", ""))), "requires": str(r.get("requires", ""))})
+	return false
+
+
+## Requests the Spectre gunship for the strip at `strip` (400 CP).
+func request_gunship(strip: Vector2i) -> bool:
+	if world == null or not world.has_method("request_gunship"):
+		return false
+	var res: Variant = world.call("request_gunship", strip)
+	var r: Dictionary = res if res is Dictionary else {"ok": bool(res)}
+	if bool(r.get("ok", false)):
+		action_result.emit({"ok": true, "key": "TOAST_GUNSHIP_REQUESTED", "eta": float(r.get("eta", -1.0)),
+				"cost": int(r.get("cost", Catalog.GUNSHIP_CP))})
+		return true
+	action_result.emit({"ok": false, "key": Catalog.gunship_reason(str(r.get("reason", ""))), "requires": str(r.get("requires", ""))})
+	return false
+
+
+## Where the gunship of a strip is on the ground plane (its x/y, else the strip centre).
+func _gunship_ground(g: Dictionary, fallback: Vector3) -> Vector3:
+	if g.is_empty():
+		return fallback
+	return ground_point(float(g.get("x", fallback.x)), float(g.get("y", fallback.z)))
+
+
+## What "Orbit area" on the point under `cell` would do, from DPWorld.can_gunship_order(): ok / reason /
+## eta, plus what the preview draws (strip centre, where the gunship is, the point, ammo).
+func gunship_preview(cell: Vector2i) -> Dictionary:
+	var p := _hover_point()
+	var r: Dictionary = {}
+	if cell.x < 0:
+		r = {"ok": false, "reason": "ERR_OFF_MAP"}
+	elif world.has_method("can_gunship_order"):
+		r = world.call("can_gunship_order", gunship_strip, "orbit", p.x, p.z)
+	else:
+		r = {"ok": false, "reason": "ERR_GUNSHIP_REFUSED"}
+	var info: Dictionary = world.call("get_cell_info", gunship_strip) if gunship_strip.x >= 0 else {}
+	var strip := footprint_centre(info) if not info.is_empty() else p
+	var g := gunship_for(gunship_strip)
+	var from := _gunship_ground(g, strip)
+	var eta := float(r.get("eta", -1.0))
+	if eta < 0.0:
+		eta = maxf(0.0, Vector2(p.x - from.x, p.z - from.z).length() - Catalog.GUNSHIP_ORBIT_M) / Catalog.GUNSHIP_SPEED_MS
+	var ok := bool(r.get("ok", false))
+	var ammo: Dictionary = g.get("ammo", {}) if g.get("ammo", {}) is Dictionary else {}
+	return {"valid": ok, "reason": "" if ok else Catalog.gunship_reason(str(r.get("reason", ""))),
+		"requires": str(r.get("requires", "")), "cost": 0, "count": 1, "eta": eta, "point": p, "strip": strip,
+		"strip_info": info, "from": from, "ammo": ammo}
+
+
+## Small chevrons along a ring, pointing the way the gunship flies (counter-clockwise seen from above:
+## the guns on its left side look at the centre).
+func _orbit_chevrons(centre: Vector3, radius: float, col: Color, n := 8) -> void:
+	_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+	_mesh.surface_set_color(col)
+	var y := centre.y + 0.2
+	for k in n:
+		var a := TAU * (k + 0.5) / float(n)
+		var on := Vector3(centre.x + cos(a) * radius, y, centre.z + sin(a) * radius)
+		var fwd := Vector3(sin(a), 0, -cos(a))  # d/d(-a) of (cos a, sin a): counter-clockwise from above
+		var side := Vector3(cos(a), 0, sin(a))
+		_mesh.surface_add_vertex(on + fwd * 5.0)
+		_mesh.surface_add_vertex(on - fwd * 2.5 + side * 3.4)
+		_mesh.surface_add_vertex(on - fwd * 2.5 - side * 3.4)
+	_mesh.surface_end()
+
+
+## The orbit order under the cursor: the strip outlined, a dashed line from the strip (or the gunship in
+## the air) to where it joins the orbit, the 110 m target zone (faint disc + ring), the 140 m orbit
+## (dashed, with flight-direction chevrons) and the centre mark. Red when refused.
+func _draw_gunship_target(gp: Dictionary) -> void:
+	var sinfo: Dictionary = gp.strip_info
+	if not sinfo.is_empty():
+		_cells_outline(_result_cells(sinfo, [gunship_strip]), Color(T.ACCENT, 0.9))
+	if _hover.x < 0:
+		return
+	var valid: bool = gp.valid
+	var p: Vector3 = gp.point
+	var from: Vector3 = gp.from
+	var to := Vector2(p.x - from.x, p.z - from.z)
+	var join := p
+	if to.length() > Catalog.GUNSHIP_ORBIT_M:
+		var d := to.normalized()
+		join = Vector3(p.x - d.x * Catalog.GUNSHIP_ORBIT_M, p.y, p.z - d.y * Catalog.GUNSHIP_ORBIT_M)
+	_ring(from, 3.0, Color(T.ACCENT, 1.0), 20)
+	_route_dash(from, join, _tint(valid, 0.9), 0.9, 6.0)
+	_disc(p, Catalog.GUNSHIP_ZONE_M, _tint(valid, 0.11))
+	_band_ring(p, Catalog.GUNSHIP_ZONE_M, _tint(valid, 0.7), 1.0, 160)
+	_dash_ring(p, Catalog.GUNSHIP_ORBIT_M, _tint(valid, 0.95), 1.6, 40)
+	_orbit_chevrons(p, Catalog.GUNSHIP_ORBIT_M, _tint(valid, 0.95))
+	_ring(p, 2.5, _tint(valid, 1.0), 20)
+	_ring(p, 6.0, _tint(valid, 0.6), 24)
+
+
+## Selected airstrip: where the gunship is and what it does (dashed line out or home, the orbit and
+## the target zone on station, rings where rounds are about to land).
+func _draw_gunship_selection(info: Dictionary) -> void:
+	var strip := footprint_centre(info)
+	var gv: Variant = info.get("gunship", {})
+	if not (gv is Dictionary) or (gv as Dictionary).is_empty():
+		return
+	var g: Dictionary = gv
+	var st := str(g.get("state", ""))
+	var at := _gunship_ground(g, strip)
+	_ring(at, 3.0, Color(T.ACCENT, 1.0), 20)
+	if not (st in Catalog.HELI_AIR_STATES or st == "inbound"):
+		return
+	if st == "inbound" or st == "returning":
+		_route_dash(at, strip, Color(T.ACCENT, 0.8), 0.6, 4.0)
+		return
+	var t := ground_point(float(g.get("tx", strip.x)), float(g.get("ty", strip.z)))
+	if st == "outbound":
+		_route_dash(at, t, Color(T.ACCENT, 0.8), 0.6, 4.0)
+	_disc(t, Catalog.GUNSHIP_ZONE_M, Color(T.ACCENT, 0.07))
+	_band_ring(t, Catalog.GUNSHIP_ZONE_M, Color(T.ACCENT, 0.55), 1.0, 160)
+	_dash_ring(t, Catalog.GUNSHIP_ORBIT_M, Color(T.ACCENT, 0.85), 1.4, 40)
+	_orbit_chevrons(t, Catalog.GUNSHIP_ORBIT_M, Color(T.ACCENT, 0.85))
+	if world.has_method("get_state") and st == "on_station":
+		var radius := {"g25": 2.5, "g40": 3.0, "h105": 7.0}
+		for sh in _state_cache_shells():
+			var w := str(sh.get("weapon", "g25"))
+			_ring(ground_point(float(sh.get("x", 0.0)), float(sh.get("y", 0.0))), float(radius.get(w, 2.5)),
+					Color(T.DANGER, 0.9), 20)
+
+
+var _shell_cache := {"t": -1, "shells": []}
+
+
+## get_state()["gunship_shells"], read at most ten times a second (get_state is a big dictionary).
+func _state_cache_shells() -> Array:
+	var now := Time.get_ticks_msec()
+	if now - int(_shell_cache.t) > 100:
+		var s: Dictionary = world.call("get_state")
+		_shell_cache = {"t": now, "shells": s.get("gunship_shells", [])}
+	return _shell_cache.shells
+
+
+## Runway markings on the airstrip ghost: centreline dashes, threshold bars at both ends and the apron
+## (where the gunship parks, the end the rotation faces) as a solid block with a nose chevron.
+func _draw_runway_marks(cells: Array, rot: int, valid: bool) -> void:
+	if cells.is_empty():
+		return
+	var mn := Vector2i(1000000, 1000000)
+	var mx := Vector2i(-1000000, -1000000)
+	for c in cells:
+		mn = Vector2i(mini(mn.x, c.x), mini(mn.y, c.y))
+		mx = Vector2i(maxi(mx.x, c.x), maxi(mx.y, c.y))
+	var a: Vector3 = world.call("cell_to_world", mn)
+	var b: Vector3 = world.call("cell_to_world", mx)
+	var y := maxf(a.y, b.y) + 0.18
+	var centre := Vector3((a.x + b.x) * 0.5, y, (a.z + b.z) * 0.5)
+	var dir := rotation_dir(rot - rot % 2)  # towards the apron
+	var side := Vector3(-dir.z, 0, dir.x)
+	var half_len := (absf(b.x - a.x) * absf(dir.x) + absf(b.z - a.z) * absf(dir.z)) * 0.5 + CELL_M * 0.5
+	var half_w := (absf(b.x - a.x) * absf(side.x) + absf(b.z - a.z) * absf(side.z)) * 0.5 + CELL_M * 0.5
+	var line := Color(T.TEXT, 0.95) if valid else Color(T.DANGER, 0.9)
+	var quad := func(c: Vector3, along: float, across: float) -> void:
+		var p0 := c - dir * along - side * across
+		var p1 := c + dir * along - side * across
+		var p2 := c + dir * along + side * across
+		var p3 := c - dir * along + side * across
+		for v in [p0, p1, p2, p0, p2, p3]:
+			_mesh.surface_add_vertex(v)
+	# One surface, in paint order (transparent surfaces of one mesh are not sorted reliably).
+	_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+	if valid:
+		# Asphalt under the marks: reads as a runway on sunlit grass, and the white marks show on it.
+		_mesh.surface_set_color(Color(T.BG, 0.55))
+		quad.call(centre - Vector3(0, 0.01, 0), half_len - 0.3, half_w - 0.3)
+	# Apron: tinted block where the gunship parks (the end the rotation faces).
+	var apron := centre + dir * (half_len - 5.0)
+	_mesh.surface_set_color(Color(T.ACCENT, 0.55) if valid else _tint(false, 0.5))
+	quad.call(apron, 4.0, half_w - 0.4)
+	_mesh.surface_set_color(line)
+	# Centreline dashes (3 m dash, 3 m gap) between the thresholds.
+	var k := -half_len + 12.0
+	while k < half_len - 14.0:
+		quad.call(centre + dir * (k + 1.5), 1.5, 0.18)
+		k += 6.0
+	# Threshold bars at the far end (touchdown) and before the apron.
+	for end in [-1.0, 1.0]:
+		var e: Vector3 = centre + dir * (end * (half_len - (3.0 if end < 0.0 else 12.0)))
+		for i in 4:
+			quad.call(e + side * (-half_w + 1.6 + i * (half_w * 2.0 - 3.2) / 3.0), 1.6, 0.3)
+	# The parked gunship's nose chevron on the apron, pointing down the strip.
+	_mesh.surface_add_vertex(apron - dir * 3.2 + Vector3(0, 0.02, 0))
+	_mesh.surface_add_vertex(apron + dir * 1.6 + side * 2.0 + Vector3(0, 0.02, 0))
+	_mesh.surface_add_vertex(apron + dir * 1.6 - side * 2.0 + Vector3(0, 0.02, 0))
+	_mesh.surface_end()
+
+
+func _call_gunship() -> void:
+	var gp := gunship_preview(_hover)
+	if not bool(gp.valid):
+		action_result.emit({"ok": false, "key": str(gp.reason), "requires": str(gp.requires)})
+		return
+	var p: Vector3 = gp.point
+	if order_gunship(gunship_strip, "orbit", p.x, p.z):
+		set_tool("")
