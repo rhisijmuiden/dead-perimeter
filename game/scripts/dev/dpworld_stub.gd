@@ -1625,8 +1625,8 @@ func _tick_economy(hours: float, minutes: float) -> void:
 	_gens_running = 0
 	var low := cap <= 0.0 or _battery / cap < _gen_threshold
 	if deficit > 0.0 and low and not (_quiet_nights and _is_night) and _fuel > 0.0:
-		_gens_running = mini(_cells_of("generator").size(), ceili(deficit / 20.0))
-	var net := wind_kw + 20.0 * _gens_running - _demand()
+		_gens_running = mini(_cells_of("generator").size(), ceili(deficit / 30.0))
+	var net := wind_kw + 30.0 * _gens_running - _demand()
 	var before := _battery
 	_battery = clampf(_battery + (net * 0.9 if net > 0.0 else net / 0.9) * hours, 0.0, cap)
 	_battery_kw = (before - _battery) / hours if hours > 0.0 else 0.0

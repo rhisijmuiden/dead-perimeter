@@ -206,7 +206,7 @@ TEST_CASE("power balance: the power-short alert fires once per night and re-arms
 	shorts = of_type(evs, GameEvent::PowerShort);
 	REQUIRE(shorts.size() == 1);
 	CHECK(shorts[0].kind == Kind::MgNest);
-	// A second generator ends the shortage: no alert on the night after.
+	// A second generator ends the shortage: every consumer is fed again.
 	const bool second = g.place("generator", { r.gen.x + 1, r.gen.y }, 0) || g.place("generator", { r.gen.x - 1, r.gen.y }, 0) ||
 			g.place("generator", { r.gen.x, r.gen.y + 1 }, 0) || g.place("generator", { r.gen.x, r.gen.y - 1 }, 0);
 	REQUIRE(second);

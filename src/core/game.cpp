@@ -1395,12 +1395,13 @@ void Game::update_power(float game_hours) {
 	}
 	// Balance pass 7: "power short" alert. Once per day and once per night (re-armed when the phase
 	// changes), and only after some consumer has gone unfed for POWER_SHORT_DELAY_H in a row. With the
-	// fuel gone the "out of fuel" alert already says why the base is dark.
+	// fuel gone the "out of fuel" alert already says why the base is dark, and with "quiet nights" on the
+	// generators stay off at night by the player's own rule (no "build a generator" advice then).
 	if (night != power_short_night_) {
 		power_short_night_ = night;
 		power_short_sent_ = false;
 	}
-	if (unfed > 0 && fuel > 0.0f) {
+	if (unfed > 0 && fuel > 0.0f && !(quiet_nights_ && night)) {
 		power_short_hours_ += game_hours;
 		if (!power_short_sent_ && power_short_hours_ >= POWER_SHORT_DELAY_H) {
 			power_short_sent_ = true;

@@ -2968,7 +2968,7 @@ consumers past the limit went dark without a word, served in build order, so the
   power now and were not served (an unconnected building is the grid overlay's job). Fires after a
   consumer has gone unfed for `POWER_SHORT_DELAY_H` (0.1 game h) in a row, at most once per day and
   once per night (re-armed at dusk and dawn), and not while the fuel is gone (the "out of fuel" alert
-  already says why). `get_state().power_unfed` gives the live count. HUD: `ALERT_POWER_SHORT_*`
+  already says why), nor at night with "quiet nights" on (generators off by the player's rule). `get_state().power_unfed` gives the live count. HUD: `ALERT_POWER_SHORT_*`
   ("Not enough power … Build another generator, windmill or battery bank.", danger when defences are
   dark, intel otherwise) with a "Power grid" action that turns on the overlay and power panel. The
   dev stub declares the signal and fires it at dusk when its demand passes its capacity.

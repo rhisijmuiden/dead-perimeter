@@ -236,7 +236,7 @@ func refresh(s: Dictionary) -> void:
 				"battery":
 					bat_kw = float(src.get("kw", 0.0))
 	elif running >= 0:
-		gen_kw = 20.0 * running
+		gen_kw = 30.0 * running
 		wind_kw = maxf(0.0, produced - gen_kw)
 	var gen_total := wind_kw + gen_kw
 
