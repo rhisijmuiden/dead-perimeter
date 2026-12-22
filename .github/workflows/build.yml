@@ -24,6 +24,9 @@ env:
   GODOT_TEMPLATES_SHA512: "1a9f118018565249d83751c9278940b08c1c00bf5c02951a55741a122cefed497fe7178832ec3818b3887f7adab03b0e4f07b0526080325292d2a08679f7e307"
 
   # Compile cache (SCons CacheDir, read by godot-cpp/SConstruct): only changed files are compiled again.
+  # generate_bindings=yes keeps the generated godot-cpp headers OUT of the cache (godot-cpp sets NoCache):
+  # the trim step below could leave only part of that multi-file output, and SCons then restored some
+  # headers and skipped the rest ("image.hpp: No such file"). Regenerating takes seconds; objects still hit.
   SCONS_CACHE: ${{ github.workspace }}/.scons-cache
 
 # Runners: GitHub-hosted by default. Set the repository variables DP_RUNNER_WINDOWS and/or
@@ -48,15 +51,15 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: .scons-cache
-          key: scons-linux-${{ hashFiles('SConstruct', 'VERSION', '.gitmodules', 'godot-cpp/SConstruct', 'godot-cpp/gdextension/**', 'godot-cpp/src/**', 'godot-cpp/include/**', 'src/**', 'tests/**', 'third_party/**') }}
-          restore-keys: scons-linux-
+          key: scons2-linux-${{ hashFiles('SConstruct', 'VERSION', '.gitmodules', 'godot-cpp/SConstruct', 'godot-cpp/gdextension/**', 'godot-cpp/src/**', 'godot-cpp/include/**', 'src/**', 'tests/**', 'third_party/**') }}
+          restore-keys: scons2-linux-
       - name: Mark the start of the build
         shell: bash
         run: mkdir -p .scons-cache && touch .build-start
       - name: Core unit tests
         run: scons -j4 core_tests && ./build/tests/core_tests
       - name: Build extension
-        run: scons -j4 target=template_debug
+        run: scons -j4 target=template_debug generate_bindings=yes
       # SCons gives every cache file it uses a new date; what this build did not use is dropped.
       - name: Trim compile cache
         shell: bash
@@ -94,8 +97,8 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: .scons-cache
-          key: scons-windows-${{ matrix.target }}-${{ hashFiles('SConstruct', 'VERSION', '.gitmodules', 'godot-cpp/SConstruct', 'godot-cpp/gdextension/**', 'godot-cpp/src/**', 'godot-cpp/include/**', 'src/**', 'tests/**', 'third_party/**') }}
-          restore-keys: scons-windows-${{ matrix.target }}-
+          key: scons2-windows-${{ matrix.target }}-${{ hashFiles('SConstruct', 'VERSION', '.gitmodules', 'godot-cpp/SConstruct', 'godot-cpp/gdextension/**', 'godot-cpp/src/**', 'godot-cpp/include/**', 'src/**', 'tests/**', 'third_party/**') }}
+          restore-keys: scons2-windows-${{ matrix.target }}-
       - name: Mark the start of the build
         shell: bash
         run: mkdir -p .scons-cache && touch .build-start
@@ -105,7 +108,7 @@ jobs:
           scons -j4 core_tests
           ./build/tests/core_tests.exe
       - name: Build extension
-        run: scons -j4 platform=windows target=${{ matrix.target }}
+        run: scons -j4 platform=windows target=${{ matrix.target }} generate_bindings=yes
       # SCons gives every cache file it uses a new date; what this build did not use is dropped.
       - name: Trim compile cache
         shell: bash
