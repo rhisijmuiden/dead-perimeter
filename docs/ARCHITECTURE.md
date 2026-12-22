@@ -752,6 +752,7 @@ Houses 8. Housing = post/bunker + 4 per tent + 8 per barracks. Blocks like other
   arrives: it lands on a helipad if there is one (bunker roof), else on the **landing zone** = the nearest free 3×3
   of open ground within 20 cells of the post (none: it drops a crate on the post). It brings:
   food `= survivors × 1.5`, ammo `600`, fuel `40 L`, water `0` (water stays local), capped by storage.
+  (Ammo and fuel grow by day since balance passes 4 and 6.)
 - The helicopter is **loud**: it is a noise source of 40 for 60 real seconds around the landing (inbound 20 s, on the
   ground 20 s, outbound 20 s at x1 time), so a delivery can pull nearby walkers. Flight path: straight in from the map
   edge closest to the post's nearest road, then back.
@@ -2909,3 +2910,31 @@ numbers in `game.h` (`JET_*`, `HBOMB_*`, `FAE_*`).
   the tooltip), the jet status line (ready / inbound / cooldown mm:ss), click tool with the flight line
   from the map edge, the blast rings (kill + damage) and the no-go ring round the base; red when refused.
   Alerts: jet inbound, strike result with kills and Show. EN + NL.
+
+## Balance pass 6: fuel (2026-12-22)
+
+Fuel only came from the 10:00 drop (a flat 40 L) into a 400 L store, while one diesel generator on a
+4-MG base burns about that much a day. The attack helicopter (`AHELI_FUEL_PER_S` 0.5 L/s in the air),
+the Spectre gunship (`GUNSHIP_FUEL` 150 L per take-off) and the vehicles (`fuel_h` per in-game hour
+moving, `VEH_IDLE_FUEL` share idling) all draw on the same pool, so the air wing sat on the ground.
+Now fuel flows like ammo (pass 4):
+
+- **Fuel along the supply line**: `FUEL_LINE_PER_MIN` (3 L) + `FUEL_PER_RATING_PER_MIN` (0.5 L) ×
+  command rating, per minute at x1, day and night (`fuel_income`, whole litres, lost at a full store).
+  Off with `set_supply_line(false)`; the unlimited test option does not cover fuel.
+- **Restart batch**: with an empty stock the line holds back until `FUEL_RESTART_L` (10 L) is in and
+  adds it at once, so dry generators come back for a while instead of starting and stalling on every
+  litre (and an "out of fuel" alert on each).
+- **Supply depots** add `FUEL_DEPOT_PER_MIN` (2 L) each (max 3).
+- **10:00 drop grows by day**: `supply_fuel_today()` = 60 + 20 × (day − 1) L, max 300.
+- **Fuel cap** 400 → 800 L (`BASE_FUEL_CAP`): a gunship take-off plus a night of two generators and
+  a heli sortie fit. Warehouses +300 L as before. Start stock stays 400 L.
+- `get_state()`: `fuel_per_min`, `fuel_line_per_min`, `fuel_depots_per_min`, `supply_fuel_today`;
+  depot cell info `fuel_per_min`. HUD: "L +3/min" next to fuel, tooltip `TIP_FUEL_INCOME`; the
+  rating-up alert names the fuel rate too; the supply chip tooltip shows today's ammo and fuel drop.
+- Probe (core sim, income real, burn scripted: 2 generators all night, MRAP 2 h by day, tank 1.5 h +
+  1 h idle and MRAP 1 h by night, attack heli one night-hour on station + 30 s transit, 2 depots by
+  night 3, rating from nights held): with a gunship sortie every other night the stock never drops
+  below 160 L through night 11 (115 L without depots); with a gunship every night it runs dry on
+  nights 3-5 (gunship grounded, generators stall), then recovers once the rating is ~12+.
+- Tests that count fuel exactly call `set_supply_line(false)`.

@@ -826,7 +826,11 @@ func get_state() -> Dictionary:
 		"ammo_per_min": 40.0 + 15.0 * mini(3, _cells_of("supply_depot").size()),
 		"ammo_line_per_min": 40.0, "ammo_depots_per_min": 15.0 * mini(3, _cells_of("supply_depot").size()),
 		"supply_ammo_today": 600,
-		"fuel_cap": 400.0 + 300.0 * _cells_of("warehouse").size(),
+		# Balance pass 6: steady fuel (figures only).
+		"fuel_per_min": 3.0 + 2.0 * mini(3, _cells_of("supply_depot").size()),
+		"fuel_line_per_min": 3.0, "fuel_depots_per_min": 2.0 * mini(3, _cells_of("supply_depot").size()),
+		"supply_fuel_today": 60.0,
+		"fuel_cap": 800.0 + 300.0 * _cells_of("warehouse").size(),
 		"food_rate": _food_rate(),
 		"water_rate": _water_rate(),
 		"morale": _morale,

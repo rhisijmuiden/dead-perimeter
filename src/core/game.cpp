@@ -292,6 +292,7 @@ void Game::new_game(uint64_t p_seed) {
 	rating_kills_ = 0;
 	materials_acc_ = 0.0f;
 	ammo_acc_ = 0.0f;
+	fuel_acc_ = 0.0f;
 	supply_line_on_ = true;
 	fuel = START_FUEL;
 	ammo = START_AMMO;
@@ -2108,6 +2109,7 @@ void Game::substep(float dt) {
 	}
 	if (supply_line_on_) {
 		ammo_income(dt); // balance pass 4 (the unlimited toggle does not cover ammo)
+		fuel_income(dt); // balance pass 6 (nor fuel)
 	}
 	// Walkers killed since the last substep (turrets, tests) leave bodies; done before anything can
 	// spawn into their freed slots.
