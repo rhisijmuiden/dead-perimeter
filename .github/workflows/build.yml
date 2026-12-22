@@ -10,6 +10,11 @@ on:
 permissions:
   contents: read
 
+# A new push to the same pull request or branch cancels the build that is still going.
+concurrency:
+  group: build-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 env:
   GODOT_VERSION: "4.8"
   # SHA-512 of the official 4.8-stable downloads, from the release's SHA512-SUMS.txt
@@ -17,6 +22,9 @@ env:
   # Update together with GODOT_VERSION. Pinned here, not fetched, so a swapped release asset fails.
   GODOT_LINUX_SHA512: "3b56f9fe8f0ea24c9af9ed820d6f7897664aef4aa0fba5fa8cfc2ed6022782bba1a7a1ca69b940e680b0e942b3e154c651db1609c9eb9c96f31f2fad8352193b"
   GODOT_TEMPLATES_SHA512: "1a9f118018565249d83751c9278940b08c1c00bf5c02951a55741a122cefed497fe7178832ec3818b3887f7adab03b0e4f07b0526080325292d2a08679f7e307"
+
+  # Compile cache (SCons CacheDir, read by godot-cpp/SConstruct): only changed files are compiled again.
+  SCONS_CACHE: ${{ github.workspace }}/.scons-cache
 
 # Runners: GitHub-hosted by default. Set the repository variables DP_RUNNER_WINDOWS and/or
 # DP_RUNNER_LINUX to a self-hosted runner label (e.g. dp-pc) to run those jobs there instead.
@@ -36,10 +44,26 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install scons==4.10.1
+      - name: Compile cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .scons-cache
+          key: scons-linux-${{ hashFiles('SConstruct', 'VERSION', '.gitmodules', 'godot-cpp/SConstruct', 'godot-cpp/gdextension/**', 'godot-cpp/src/**', 'godot-cpp/include/**', 'src/**', 'tests/**', 'third_party/**') }}
+          restore-keys: scons-linux-
+      - name: Mark the start of the build
+        shell: bash
+        run: mkdir -p .scons-cache && touch .build-start
       - name: Core unit tests
-        run: scons core_tests && ./build/tests/core_tests
+        run: scons -j4 core_tests && ./build/tests/core_tests
       - name: Build extension
         run: scons -j4 target=template_debug
+      # SCons gives every cache file it uses a new date; what this build did not use is dropped.
+      - name: Trim compile cache
+        shell: bash
+        run: |
+          du -sh .scons-cache
+          find .scons-cache -type f ! -name config ! -name CACHEDIR.TAG ! -newer .build-start -delete
+          du -sh .scons-cache
       - name: Smoke test in Godot (headless)
         run: |
           curl -fsSL -o godot.zip "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
@@ -50,9 +74,13 @@ jobs:
           if [ -f game/dev/smoke_test.gd ]; then $GODOT --headless --path game --script res://dev/smoke_test.gd; fi
 
   windows:
-    name: Windows build
+    name: Windows build (${{ matrix.target }})
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository || vars.DP_RUNNER_WINDOWS == ''
     runs-on: ${{ vars.DP_RUNNER_WINDOWS || 'windows-2025' }}
+    # debug and release side by side instead of one after the other
+    strategy:
+      matrix:
+        target: [template_debug, template_release]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -62,17 +90,32 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install scons==4.10.1
+      - name: Compile cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .scons-cache
+          key: scons-windows-${{ matrix.target }}-${{ hashFiles('SConstruct', 'VERSION', '.gitmodules', 'godot-cpp/SConstruct', 'godot-cpp/gdextension/**', 'godot-cpp/src/**', 'godot-cpp/include/**', 'src/**', 'tests/**', 'third_party/**') }}
+          restore-keys: scons-windows-${{ matrix.target }}-
+      - name: Mark the start of the build
+        shell: bash
+        run: mkdir -p .scons-cache && touch .build-start
       - name: Core unit tests (MSVC)
+        if: matrix.target == 'template_debug'
         run: |
-          scons core_tests
+          scons -j4 core_tests
           ./build/tests/core_tests.exe
-      - name: Build extension (debug + release)
+      - name: Build extension
+        run: scons -j4 platform=windows target=${{ matrix.target }}
+      # SCons gives every cache file it uses a new date; what this build did not use is dropped.
+      - name: Trim compile cache
+        shell: bash
         run: |
-          scons -j4 platform=windows target=template_debug
-          scons -j4 platform=windows target=template_release
+          du -sh .scons-cache
+          find .scons-cache -type f ! -name config ! -name CACHEDIR.TAG ! -newer .build-start -delete
+          du -sh .scons-cache
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: windows-extension
+          name: windows-extension-${{ matrix.target }}
           path: game/bin/*.dll
           if-no-files-found: error
 
@@ -86,7 +129,8 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: windows-extension
+          pattern: windows-extension-*
+          merge-multiple: true
           path: game/bin
       - name: Install Godot + Windows export templates
         run: |
