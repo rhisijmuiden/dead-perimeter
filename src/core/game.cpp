@@ -309,6 +309,10 @@ void Game::new_game(uint64_t p_seed) {
 	construction_ = 0.0f;
 	out_of_ammo_sent_ = false;
 	out_of_fuel_sent_ = false;
+	power_short_sent_ = false;
+	power_short_night_ = false;
+	power_short_hours_ = 0.0f;
+	power_unfed_ = 0;
 	wanderer_times_.clear();
 	horde_groups_.clear();
 	reset_research();
@@ -1160,7 +1164,8 @@ void Game::rebuild_power_nodes() {
 // enough power (BATTERY_MAX_KW each); with quiet_nights they never run at night. A running
 // generator keeps running until its batteries are GEN_HYSTERESIS above the threshold. Wind surplus,
 // and the spare capacity of generators that run anyway, charge the batteries (efficiency 0.9,
-// BATTERY_MAX_KW each). Consumers are served greedily in structure order.
+// BATTERY_MAX_KW each). Consumers are served greedily: defences (is_defence_consumer) first, then
+// the rest, each in structure order (balance pass 7).
 void Game::update_power(float game_hours) {
 	if (power_dirty_) {
 		rebuild_power_nodes();
@@ -1252,31 +1257,48 @@ void Game::update_power(float game_hours) {
 		g.left = g.wind + (g.use_gen ? GENERATOR_KW * static_cast<float>(g.gens) : 0.0f) + g.battery_kw;
 		capacity += gens_allowed ? GENERATOR_KW * static_cast<float>(g.gens) : 0.0f;
 	}
-	// Serve consumers.
+	// Serve consumers (balance pass 7): defences first, then the economy, each in structure order. Two
+	// passes over the list instead of a sort: no allocation, same first-fit rule inside a pass.
 	float unmet = 0.0f;
-	for (Structure &s : structures) {
-		if (s.kind != Kind::MgNest && !is_gate(s.kind) && s.kind != Kind::WaterPump && s.kind != Kind::Barracks && s.kind != Kind::Ciws &&
-				s.kind != Kind::MotionSensor && s.kind != Kind::DroneStation && s.kind != Kind::RadarTower && s.kind != Kind::Garage &&
-				s.kind != Kind::HeavyHangar && s.kind != Kind::RadioMast && s.kind != Kind::Searchlight) {
-			continue;
-		}
-		const float need = need_of(s);
-		bool ok = false;
-		if (s.connected && s.grid >= 0 && s.grid < ngrids) {
-			PowerGrid &g = grids[static_cast<size_t>(s.grid)];
-			// A consumer with no draw right now (searchlight by day) counts as powered when its grid has
-			// any supply, so the UI does not flicker it to "unpowered" at dawn.
-			ok = need > 0.0f ? g.left >= need : g.left > 0.0f;
-			if (ok) {
-				g.left -= need;
-				g.used += need;
+	int unfed = 0, unfed_defence = 0;
+	Kind first_unfed = Kind::None;
+	for (int pass = 0; pass < 2; ++pass) {
+		const bool defence_pass = pass == 0;
+		for (Structure &s : structures) {
+			if (s.kind != Kind::MgNest && !is_gate(s.kind) && s.kind != Kind::WaterPump && s.kind != Kind::Barracks && s.kind != Kind::Ciws &&
+					s.kind != Kind::MotionSensor && s.kind != Kind::DroneStation && s.kind != Kind::RadarTower && s.kind != Kind::Garage &&
+					s.kind != Kind::HeavyHangar && s.kind != Kind::RadioMast && s.kind != Kind::Searchlight) {
+				continue;
 			}
+			if (is_defence_consumer(s.kind) != defence_pass) {
+				continue;
+			}
+			const float need = need_of(s);
+			bool ok = false;
+			if (s.connected && s.grid >= 0 && s.grid < ngrids) {
+				PowerGrid &g = grids[static_cast<size_t>(s.grid)];
+				// A consumer with no draw right now (searchlight by day) counts as powered when its grid has
+				// any supply, so the UI does not flicker it to "unpowered" at dawn.
+				ok = need > 0.0f ? g.left >= need : g.left > 0.0f;
+				if (ok) {
+					g.left -= need;
+					g.used += need;
+				} else if (need > 0.0f) {
+					// On a grid, needs power, not served: the grid is short (not merely unconnected).
+					++unfed;
+					unfed_defence += defence_pass ? 1 : 0;
+					if (first_unfed == Kind::None) {
+						first_unfed = s.kind; // defences are served first, so this is a defence if any is dark
+					}
+				}
+			}
+			if (!ok) {
+				unmet += need;
+			}
+			s.powered = ok;
 		}
-		if (!ok) {
-			unmet += need;
-		}
-		s.powered = ok;
 	}
+	power_unfed_ = unfed;
 	// Energy flows: wind -> generators (when running) -> batteries; spare wind, then spare running
 	// generator capacity, charges the batteries.
 	bool run_changed = false, links_changed = false;
@@ -1370,6 +1392,27 @@ void Game::update_power(float game_hours) {
 				events.push_back(e);
 			}
 		}
+	}
+	// Balance pass 7: "power short" alert. Once per day and once per night (re-armed when the phase
+	// changes), and only after some consumer has gone unfed for POWER_SHORT_DELAY_H in a row. With the
+	// fuel gone the "out of fuel" alert already says why the base is dark.
+	if (night != power_short_night_) {
+		power_short_night_ = night;
+		power_short_sent_ = false;
+	}
+	if (unfed > 0 && fuel > 0.0f) {
+		power_short_hours_ += game_hours;
+		if (!power_short_sent_ && power_short_hours_ >= POWER_SHORT_DELAY_H) {
+			power_short_sent_ = true;
+			GameEvent e;
+			e.type = GameEvent::PowerShort;
+			e.a = unfed;
+			e.b = unfed_defence;
+			e.kind = first_unfed;
+			events.push_back(e);
+		}
+	} else {
+		power_short_hours_ = 0.0f;
 	}
 	// Re-arm the "out of fuel" alert only once the stock is clearly back (balance pass 6: the supply
 	// line refills in FUEL_RESTART_L batches, so re-arming at any litre repeated the alert each batch).

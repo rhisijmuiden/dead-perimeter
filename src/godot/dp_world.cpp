@@ -183,6 +183,9 @@ void DPWorld::_bind_methods() {
 	ADD_SIGNAL(MethodInfo("structure_destroyed", PropertyInfo(Variant::STRING, "kind"), PropertyInfo(Variant::VECTOR2I, "cell")));
 	ADD_SIGNAL(MethodInfo("out_of_ammo"));
 	ADD_SIGNAL(MethodInfo("out_of_fuel"));
+	// Balance pass 7: a grid could not feed every consumer (once per day / night). kind = first unfed.
+	ADD_SIGNAL(MethodInfo("power_short", PropertyInfo(Variant::INT, "count"), PropertyInfo(Variant::INT, "defences"),
+			PropertyInfo(Variant::STRING, "kind")));
 	ADD_SIGNAL(MethodInfo("game_over", PropertyInfo(Variant::STRING, "reason_key")));
 	ADD_SIGNAL(MethodInfo("survivor_arrived", PropertyInfo(Variant::STRING, "name")));
 	ADD_SIGNAL(MethodInfo("survivor_turned_away")); // balance pass 2: no free bed
@@ -476,6 +479,9 @@ void DPWorld::drain_events() {
 				break;
 			case dp::GameEvent::OutOfFuel:
 				emit_signal("out_of_fuel");
+				break;
+			case dp::GameEvent::PowerShort:
+				emit_signal("power_short", e.a, e.b, String(dp::kind_info(e.kind).name));
 				break;
 			case dp::GameEvent::GameOver:
 				emit_signal("game_over", String(e.key.c_str()));
@@ -1315,6 +1321,7 @@ Dictionary DPWorld::get_state() const {
 	d["ammo"] = game_.ammo;
 	d["power_produced"] = static_cast<double>(game_.power_produced());
 	d["power_demand"] = static_cast<double>(game_.power_demand());
+	d["power_unfed"] = game_.power_unfed(); // balance pass 7: consumers a short grid left dark
 	d["walls_breached"] = game_.walls_breached;
 	d["repairing"] = game_.repairing();
 	d["game_over"] = game_.game_over;
