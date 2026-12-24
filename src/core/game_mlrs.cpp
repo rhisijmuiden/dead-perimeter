@@ -56,6 +56,19 @@ bool Game::laser_marked(float x, float y) const {
 	return false;
 }
 
+void Game::rocket_hits_vehicles(float x, float y) {
+	for (Vehicle &v : vehicles_) {
+		const float d = std::hypot(v.x - x, v.y - y);
+		if (!v.alive() || v.in_bay || d >= MLRS_HURT_R) {
+			continue;
+		}
+		v.hp -= MLRS_VEHICLE_DMG * (1.0f - d / MLRS_HURT_R) * (1.0f - vehicle_info(v.kind).armour);
+		if (v.hp <= 0.0f) {
+			vehicle_destroyed(v);
+		}
+	}
+}
+
 ArtyCheck Game::check_rockets(ShellType t, float x, float y, int rounds) const {
 	const bool guided = t == ShellType::GuidedRocket;
 	const int per = guided ? MLRS_GUIDED_AMMO : MLRS_AMMO;
@@ -85,6 +98,7 @@ ArtyCheck Game::check_rockets(ShellType t, float x, float y, int rounds) const {
 		"ERR_TOO_CLOSE" };
 	int why = 0;
 	const Vehicle *best = nullptr;
+	std::string roll_why; // a launcher in range, but it cannot get out of its bay
 	float best_d = 1e30f;
 	for (const Vehicle &v : vehicles_) {
 		if (v.kind != VehicleKind::Mlrs || !v.alive() || v.inbound) {
@@ -109,12 +123,19 @@ ArtyCheck Game::check_rockets(ShellType t, float x, float y, int rounds) const {
 			continue;
 		}
 		if (d < best_d) {
+			if (v.in_bay) { // it has to get out onto the apron (and back)
+				const VehicleOrderCheck o = check_vehicle_order(v.id, "move", g, Vec2{});
+				if (!o.ok) {
+					roll_why = o.reason;
+					continue;
+				}
+			}
 			best_d = d;
 			best = &v;
 		}
 	}
 	if (!best) {
-		c.reason = WHY[why];
+		c.reason = roll_why.empty() ? std::string(WHY[why]) : roll_why;
 		return c;
 	}
 	c.launcher = best->id;
@@ -131,10 +152,6 @@ ArtyCheck Game::check_rockets(ShellType t, float x, float y, int rounds) const {
 		c.reason = guided ? "ERR_NOT_MARKED" : "ERR_NOT_SPOTTED";
 	} else if (ammo < per) {
 		c.reason = "ERR_NO_AMMO";
-	} else if (best->in_bay) {
-		const VehicleOrderCheck o = check_vehicle_order(best->id, "move", g, Vec2{});
-		c.ok = o.ok; // it has to get out onto the apron (and back)
-		c.reason = o.reason;
 	} else {
 		c.ok = true;
 	}
@@ -154,7 +171,9 @@ ArtyCheck Game::fire_rockets(ShellType t, float x, float y, int rounds) {
 		no.reason = "ERR_NO_ROUTE";
 		return no;
 	}
-	if (roll) {
+	if (!roll) {
+		vehicle_hold(*v); // a sortie or patrol order must not drive it off in the middle of the salvo
+	} else {
 		v->done_sent = true; // part of the fire mission: no "order done" report for the few metres
 	}
 	LauncherState &l = v->mlrs;

@@ -232,6 +232,7 @@ void Game::shell_impact(const Shell &sh) {
 	int kills = 0;
 	if (sh.type != ShellType::He) {
 		kills = blast_damage(sh.x1, sh.y1, MLRS_KILL_R, MLRS_HURT_R, MLRS_HURT_DMG, true, MLRS_STRUCT_R, MLRS_STRUCT_DMG, "DEATH_ROCKET");
+		rocket_hits_vehicles(sh.x1, sh.y1);
 		fell_trees(sh.x1, sh.y1, MLRS_TREE_R);
 	} else {
 		kills = how ? walker_blast(sh.x1, sh.y1, HOWITZER_KILL_R, HOWITZER_HURT_R, HOWITZER_HURT_DMG, true)

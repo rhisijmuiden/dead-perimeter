@@ -201,16 +201,17 @@ func _mlrs(name: String) -> void:
 	var fired := [0]
 	_w.connect("artillery_fired", func(_k, _x, _y): fired[0] += 1)
 	print("FXSHOTS mlrs ", _w.fire_mission("mlrs", _target.x, _target.z, 1))
-	_look(at, 45.0, 215.0)
+	_look(at, 60.0, 215.0)
 	_w.debug_advance(3.5)  # pod up and turned (longer when it has to turn far)
 	for i in 100:
 		await process_frame
 		if fired[0] >= 1:
 			break
+	await _frames(1)
 	await _shot(name + "_launch1")
 	for i in 60:
 		await process_frame
-		if fired[0] >= 4:
+		if fired[0] >= 6:
 			break
 	await _shot(name + "_launch2")
 	_look(_target, 130.0)

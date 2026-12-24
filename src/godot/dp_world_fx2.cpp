@@ -391,6 +391,8 @@ void DPWorld::finish_collapse(const Collapse &c) {
 	}
 }
 
+static constexpr float ROCKET_BURN_S = 2.2f; // render: motor glow and trail after the launch
+
 void DPWorld::update_arty_streaks(float sim) {
 	// Incoming shells: drawn only for the last ~1.4 s (the whistle), a short streak along the arc
 	// stretched by its speed. Newest shells first; at most ARTY_STREAKS.
@@ -404,8 +406,8 @@ void DPWorld::update_arty_streaks(float sim) {
 	}
 	// Rockets: a white trail while the motor burns (fixed steps along the arc, so it does not depend on the frame rate).
 	for (const dp::Shell &sh : shells) {
-		constexpr float BURN_S = 2.2f, STEP_S = 1.0f / 30.0f;
-		if (sh.type == dp::ShellType::He || sim <= 0.0f || sh.t - sim > BURN_S || sh.flight <= 0.0f || !fx_.ready()) {
+		constexpr float STEP_S = 1.0f / 30.0f;
+		if (sh.type == dp::ShellType::He || sim <= 0.0f || sh.t - sim > ROCKET_BURN_S || sh.flight <= 0.0f || !fx_.ready()) {
 			continue;
 		}
 		const float g0 = ground(sh.x0, sh.y0);
@@ -413,10 +415,10 @@ void DPWorld::update_arty_streaks(float sim) {
 			const float u = std::clamp(t / sh.flight, 0.0f, 1.0f);
 			return Vector3(sh.x0 + (sh.x1 - sh.x0) * u, g0 + 3.5f + 4.0f * sh.apex * u * (1.0f - u), sh.y0 + (sh.y1 - sh.y0) * u);
 		};
-		const int n1 = static_cast<int>(std::min(sh.t, BURN_S) / STEP_S), n0 = static_cast<int>(std::max(0.0f, sh.t - sim) / STEP_S);
+		const int n1 = static_cast<int>(std::min(sh.t, ROCKET_BURN_S) / STEP_S), n0 = static_cast<int>(std::max(0.0f, sh.t - sim) / STEP_S);
 		for (int i = std::max(n0 + 1, n1 - 5); i <= n1; ++i) {
 			const float t = static_cast<float>(i) * STEP_S;
-			fx_.rocket_trail(at(t), at(t + 0.05f) - at(t));
+			fx_.rocket_trail(at(t), at(t + 0.05f) - at(t), i == n1);
 		}
 	}
 	int used = 0;
@@ -439,7 +441,7 @@ void DPWorld::update_arty_streaks(float sim) {
 			continue;
 		}
 		const Vector3 dir = vel / speed;
-		const bool how = sh.kind == dp::Kind::Howitzer;
+		const bool how = sh.kind == dp::Kind::Howitzer || sh.type != dp::ShellType::He;
 		// Exaggerated on purpose: a real shell is a blur a few centimetres wide, too thin to see at the
 		// game's camera distance.
 		const float len = std::clamp(speed * 0.08f, 4.0f, 18.0f);

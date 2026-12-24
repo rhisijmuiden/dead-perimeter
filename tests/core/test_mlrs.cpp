@@ -257,3 +257,41 @@ TEST_CASE("mlrs: loud, and named as its own noise source") {
 	}
 	CHECK(listed);
 }
+
+TEST_CASE("mlrs: a sortie order does not drive it off in the middle of the salvo") {
+	Game g;
+	const Vec2 b = setup(g);
+	const int id = g.debug_spawn_vehicle(VehicleKind::Mlrs, b.x + 20.0f, b.y);
+	REQUIRE(g.order_vehicle(id, "sortie", Vec2{ b.x + 60.0f, b.y }, {}));
+	for (int i = 0; i < 60 && !veh(g, id).arrived; ++i) {
+		run(g, 0.5f);
+	}
+	REQUIRE(veh(g, id).arrived);
+	run(g, SORTIE_QUIET_S - 3.0f);
+	const ArtyCheck c = g.fire_mission("mlrs", b.x + 330.0f, b.y, 1);
+	CAPTURE(c.reason);
+	CAPTURE(veh(g, id).x - b.x);
+	REQUIRE(c.ok);
+	const std::vector<GameEvent> evs = run(g, 30.0f);
+	CHECK(count(evs, GameEvent::ArtilleryImpact) == MLRS_ROCKETS);
+	CHECK(count(evs, GameEvent::FireMissionDone) == 1);
+}
+
+TEST_CASE("mlrs: rockets hurt our own vehicles in the open, armour counts") {
+	Game g;
+	const Vec2 b = setup(g);
+	g.debug_spawn_vehicle(VehicleKind::Mlrs, b.x + 20.0f, b.y);
+	const float tx = b.x + 300.0f;
+	const int soft = g.debug_spawn_vehicle(VehicleKind::Patrol4x4, tx + 3.0f, b.y);
+	const int tank = g.debug_spawn_vehicle(VehicleKind::Mbt, tx - 6.0f, b.y);
+	run(g, 1.0f);
+	const ArtyCheck c = g.fire_mission("mlrs_guided", tx, b.y, 2);
+	REQUIRE(c.ok);
+	CHECK(c.danger);
+	const std::vector<GameEvent> evs = run(g, 20.0f);
+	CHECK(count(evs, GameEvent::VehicleLost) == 1);
+	const Vehicle *s = g.vehicle(soft);
+	CHECK((!s || !s->alive()));
+	CHECK(veh(g, tank).hp < veh(g, tank).hp_max);
+	CHECK(veh(g, tank).hp > veh(g, tank).hp_max * 0.9f);
+}

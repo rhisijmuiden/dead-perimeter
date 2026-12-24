@@ -1439,25 +1439,28 @@ void DPFx::rocket_launch(const Vector3 &mouth, const Vector3 &tail, const Vector
 	const float t = time_;
 	emit(puffs_, mouth + d * 0.5f, Vector3(), t, 0.12f, 1.8f, P_FLASH, rnd(), 0.0f, Color(1, 1, 1, 1));
 	emit(puffs_, tail - d * 0.6f, Vector3(), t, 0.16f, 2.2f, P_FLASH, rnd(), 0.0f, Color(1, 1, 1, 1));
-	const int n = std::max(3, static_cast<int>(std::lround(10.0f * Q_SPAWN[quality_])));
-	for (int i = 0; i < n; ++i) { // back blast: hits the ground behind the truck and rolls out
-		const Vector3 v = -d * rnd(6.0f, 13.0f) + Vector3(rnd(-3.0f, 3.0f), rnd(0.0f, 1.0f), rnd(-3.0f, 3.0f));
+	const int n = std::max(3, static_cast<int>(std::lround(14.0f * Q_SPAWN[quality_])));
+	const Vector3 back = Vector3(-d.x, 0.0f, -d.z).normalized();
+	for (int i = 0; i < n; ++i) { // back blast: hits the ground behind the pod and rolls out low
+		const Vector3 v = back * rnd(5.0f, 14.0f) + Vector3(rnd(-6.0f, 6.0f), rnd(0.0f, 1.2f), rnd(-6.0f, 6.0f));
 		const float sh = rnd(0.72f, 0.86f);
-		emit(puffs_, tail - d * rnd(0.2f, 1.2f), v, t + rnd(0.0f, 0.08f), rnd(4.0f, 7.0f), rnd(1.5f, 2.6f), i % 3 == 0 ? P_GROUND_DUST : P_SMOKE, rnd(), ground_y,
-				Color(sh, sh * 0.98f, sh * 0.94f, 0.55f));
+		emit(puffs_, Vector3(tail.x, std::max(ground_y + 0.8f, tail.y - 1.0f), tail.z) + back * rnd(0.5f, 3.0f), v, t + rnd(0.0f, 0.08f), rnd(4.0f, 7.0f), rnd(2.4f, 4.0f), i % 3 == 0 ? P_GROUND_DUST : P_SMOKE, rnd(), ground_y,
+				Color(sh, sh * 0.98f, sh * 0.94f, 0.8f));
 	}
 }
 
-void DPFx::rocket_trail(const Vector3 &pos, const Vector3 &vel) {
+void DPFx::rocket_trail(const Vector3 &pos, const Vector3 &vel, bool head) {
 	if (!ready()) {
 		return;
 	}
 	const Vector3 d = vel.length_squared() > 1e-6f ? vel.normalized() : Vector3(0, 1, 0);
-	emit(puffs_, pos, Vector3(), time_, 0.07f, 1.1f, P_FLASH, rnd(), 0.0f, Color(1, 1, 1, 1));
+	if (head) {
+		emit(puffs_, pos, vel * 20.0f, time_, 0.06f, 0.8f, P_FLASH, rnd(), 0.0f, Color(1, 1, 1, 1));
+	}
 	if (rnd() <= std::min(1.0f, Q_SPAWN[quality_])) {
 		const float sh = rnd(0.78f, 0.9f);
-		emit(puffs_, pos - d * rnd(0.6f, 1.6f), -d * 2.0f + rnd_dir(-1.0f) * 0.4f, time_, rnd(7.0f, 11.0f), rnd(0.9f, 1.4f), P_SMOKE, rnd(), 0.0f,
-				Color(sh, sh, sh * 0.98f, 0.5f));
+		emit(puffs_, pos - d * rnd(0.6f, 1.6f), -d * 2.0f + rnd_dir(-1.0f) * 0.4f, time_, rnd(7.0f, 11.0f), rnd(2.0f, 3.0f), P_SMOKE, rnd(), 0.0f,
+				Color(sh, sh, sh * 0.98f, 0.85f));
 	}
 }
 

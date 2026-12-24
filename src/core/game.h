@@ -484,6 +484,8 @@ constexpr float MLRS_FLIGHT_S = 4.0f, MLRS_FLIGHT_MS = 300.0f;
 constexpr float MLRS_SCATTER_M = 45.0f, MLRS_GUIDED_SCATTER_M = 2.0f;
 constexpr float MLRS_KILL_R = 8.0f, MLRS_HURT_R = 18.0f, MLRS_HURT_DMG = 120.0f;
 constexpr float MLRS_STRUCT_R = 5.0f, MLRS_STRUCT_DMG = 120.0f, MLRS_TREE_R = 3.5f;
+// Own vehicles out in the open: this at the impact, falling to 0 at MLRS_HURT_R, less their armour.
+constexpr float MLRS_VEHICLE_DMG = 600.0f;
 constexpr float MLRS_ELEVATION = 0.8f; // rad: the pod while firing (render)
 constexpr float NOISE_MLRS = 60.0f, MLRS_NOISE_ROCKET = 0.15f; // like ARTY_NOISE_*, decays in ARTY_NOISE_S
 // ---------------------------------------------------------------- air wing (helipads, attack helicopters)
@@ -2236,6 +2238,7 @@ private:
 	// avoid: cells penalised in the search (playtest: around a blocking vehicle).
 	bool vehicle_set_goal(Vehicle &v, float x, float y, bool in_bay, const VehicleOrderCheck *planned = nullptr, bool best_effort = false,
 			const std::vector<int32_t> *avoid = nullptr);
+	void rocket_hits_vehicles(float x, float y); // friendly fire of one rocket on vehicles in the open
 	void vehicle_hold(Vehicle &v); // order "move" on the spot (holds there)
 	// Soldiers of q who are aboard (or climbed in) get out beside v (its apron when in a bay; where they
 	// are when v is null); q leaves the vehicle. Returns the point they got out at.

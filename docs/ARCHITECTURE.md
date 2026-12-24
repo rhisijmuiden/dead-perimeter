@@ -2703,17 +2703,19 @@ Numbers: `MLRS_*` in `game.h`.
 | Research | `mlrs` (90 RP, 6 h, `howitzer` + `heavy_armour`) | `laser_designation` (80 RP, 5 h, `mlrs` + `sniper_training`) |
 
 - Range 200-1100 m. Per rocket: kill 8 m, 120 damage falling off to 18 m, 120 damage to structures within
-  5 m, trees fall within 3.5 m. **It hits our own people, vehicles and buildings** (cause `DEATH_ROCKET`); the
+  5 m, trees fall within 3.5 m; vehicles in the open take 600 at
+  the impact falling to 0 at 18 m, less their armour. **It hits our own people, vehicles and buildings** (cause `DEATH_ROCKET`); the
   shot is allowed, the check only warns with `danger`.
 - One launcher per mission: the nearest one that can fire. It fires standing still: 4 s setup (pod up and turned),
   then the ripple. In its bay it first drives onto the apron, and returns by itself afterwards; if it cannot
-  get out within 60 s the mission is called off. A new drive order cancels the mission.
+  get out within 60 s the mission is called off. A launcher in the field drops the order it had and holds; a new drive order cancels the mission.
 - Reload only in the hangar bay, 15 s per rocket (180 s for a full pod).
 - Noise source `"mlrs"` = 60 x its own value (decays in 20 s). After an area salvo the target pulls nearby walkers
   like a bomb run does.
 - `can_fire_mission` adds `rounds` (rockets that would go), `danger` and `launcher` (vehicle id). Extra reasons, in
   order: `ERR_NO_LAUNCHER`, `ERR_LAUNCHER_MOVING`, `ERR_LAUNCHER_BUSY`, `ERR_RELOADING`, `ERR_OUT_OF_RANGE`,
-  `ERR_TOO_CLOSE`, then `ERR_NOT_SPOTTED` / `ERR_NOT_MARKED`, `ERR_NO_AMMO`, or the drive check's reason for the roll-out.
+  `ERR_TOO_CLOSE`, the drive check's reason when it cannot leave its bay, then `ERR_NOT_SPOTTED` /
+  `ERR_NOT_MARKED`, `ERR_NO_AMMO`.
 - `get_state()["artillery"]` has `mlrs` and `mlrs_guided` next to the guns (`guns` = launchers, `crewed` = ready to
   fire this kind, plus `loaded`); launchers are in `pieces` with `vehicle` instead of `cell`. `get_vehicles()`
   adds `rockets`, `rockets_max`, `fire_mission`. The three artillery signals carry the mission kind.
