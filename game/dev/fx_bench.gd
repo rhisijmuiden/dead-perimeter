@@ -50,6 +50,20 @@ func _run() -> void:
 	for k in 10:
 		w.debug_fx("minefield", c)
 	print("FX MINEFIELD 20x big explosion, one flush, mean_us=%.0f stats=%s" % [float(Time.get_ticks_usec() - tm) / 10.0, str(w.get_fx_stats())])
+	# Phase 6 barrage in one frame: a 12-round 155 mm salvo, a 4-bomb heavy stick and gunship fire
+	# (105 + 3 x 40 mm), one flush; the per-frame blast budget caps the particle count.
+	if w.debug_fx("salvo", c + Vector3(40, 0, 0)):
+		var tz := Time.get_ticks_usec()
+		for k in 10:
+			w.debug_fx("salvo", c + Vector3(40, 0, 0))
+			for b in 4:
+				w.debug_fx("heavy_bomb", c + Vector3(-40.0 + b * 14.0, 0, 40))
+			w.debug_fx("gunship_105", c + Vector3(0, 0, -40))
+			for g in 3:
+				w.debug_fx("gunship_40", c + Vector3(g * 4.0, 0, -50))
+			w.debug_advance(1.0 / 30.0)
+		print("FX BARRAGE 12x155 + 4 heavy bombs + gunship, per frame incl. sync, mean_us=%.0f stats=%s"
+				% [float(Time.get_ticks_usec() - tz) / 10.0, str(w.get_fx_stats())])
 	# Long session: jump the fx clock past the rebase point with effects alive; ages must not change.
 	for i in 4:
 		w.debug_fx("fire", c + Vector3(i * 6.0, 0.0, 0.0))

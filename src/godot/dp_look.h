@@ -72,6 +72,12 @@ public:
 	void trample(float x, float z, float r, float amount);
 	// Per frame, game time: lets trampled grass recover and uploads the trample map (at most 4 Hz).
 	void update_trample(float dt);
+	// Phase 6: trees knocked over by a blast at world (x, z), looks only (the core's trees and forest
+	// stay as they are). Trees of cells within r_full fall away from the blast (~80 deg), out to r_part
+	// they lean less. Persists until the trees are felled or the game ends. Returns the cells touched.
+	int knock_trees(const dp::Game &g, float x, float z, float r_full, float r_part);
+	// Per frame, game time: uploads the lean map when it changed (at most 4 Hz).
+	void update_lean(float dt);
 	// Stats for debug_render_stats.
 	int grass_instances() const { return grass_instances_; }
 	int tree_instances() const { return tree_instances_; }
@@ -132,6 +138,14 @@ private:
 	Vector4 sent_trample_box_ = Vector4(0, 0, 0, 0);
 	Ref<Image> trample_img_;
 	Ref<ImageTexture> trample_tex_;
+	// Phase 6 tree lean map: one RG8 texel per cell (lean x / z, 128 = upright) and its box in cells.
+	std::vector<uint8_t> lean_;
+	int lean_w_ = 0, lb_x0_ = 1, lb_z0_ = 1, lb_x1_ = 0, lb_z1_ = 0;
+	float lean_up_ = 0.0f;
+	bool lean_dirty_ = false;
+	Ref<Image> lean_img_;
+	Ref<ImageTexture> lean_tex_;
+	Ref<ShaderMaterial> m_tree_proxy_; // shadow proxies lean with their trees
 	Ref<ShaderMaterial> m_terrain_, m_water_, m_grass_, m_bush_, m_rock_, m_tree_, m_tree_lod_mat_, m_grime_;
 	Ref<ArrayMesh> grass_mesh_, bush_mesh_, rock_mesh_, tree_mesh_[TREE_VARIANTS], tree_proxy_[2], tree_lod_[2];
 	FogVolume *fog_ = nullptr;

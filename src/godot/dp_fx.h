@@ -51,12 +51,15 @@ public:
 	void impact(const Vector3 &pos, const Vector3 &normal, int surface, float delay = 0.0f);
 	// Flames, embers, a thick black smoke column drifting with the wind, a flickering warm light;
 	// burns down and out over `duration` seconds and leaves charred ground. Returns a handle (or -1).
-	int fire(const Vector3 &pos, float size, float duration);
+	// `column`: a big fire (a burning building) also sends up a tall, wide black smoke column
+	// (thick enough to hide what is behind it; looks only, the fog of war ignores it).
+	int fire(const Vector3 &pos, float size, float duration, bool column = false);
 	// Lets a fire die down over `fade` seconds.
 	void extinguish(int handle, float fade = 4.0f);
 	// Persistent fire keyed by `key` (e.g. a damaged structure's cell): call every frame while it
 	// should burn; a key not refreshed during a frame goes out by itself.
-	void keep_fire(uint32_t key, const Vector3 &pos, float size);
+	// A kept fire grows (or shrinks) with `size` while it burns (rewritten when it changes > 15 %).
+	void keep_fire(uint32_t key, const Vector3 &pos, float size, bool column = false);
 	// Brass casing thrown from `pos` towards `side` (unit, horizontal), bounces once, fades.
 	void casing(const Vector3 &pos, const Vector3 &side, int kind = CASING_MG);
 	// Short muzzle light pop (where a weapon has no light of its own).
@@ -81,6 +84,23 @@ public:
 	// Muzzle blast smoke along `dir` (unit) by weapon size: 0 HMG wisp, 1 autocannon, 2 tank gun (with
 	// a flash, a ground shock ring and dust when `ground_y` is within reach).
 	void muzzle_blast(const Vector3 &pos, const Vector3 &dir, int size, float ground_y);
+
+	// Phase 6 (FX 2): shell, rocket and bomb impacts scaled by calibre. Explosion plus a crater
+	// decal (pooled, fades), a dirt fountain, clods thrown high, a second shock ring and a lingering
+	// smoke / dust bank for the big ones; camera shake grows with calibre (the rig drops it with
+	// reduce motion). Per frame the blasts share a particle budget (see explosion()).
+	enum Calibre { CAL_25 = 0, CAL_40, CAL_ROCKET, CAL_MORTAR, CAL_105, CAL_155, CAL_BOMB, CAL_HEAVY_BOMB, CAL_FAE, CAL_COUNT };
+	void shell_impact(const Vector3 &pos, int calibre, float boost = 0.0f);
+	// Crater decal: dark bowl, lighter thrown-out rim with rays (pooled with the scorch marks).
+	void crater(const Vector3 &pos, float radius, float life);
+	// Low, slow, wide bank of smoke and dust that lingers `life` seconds and drifts with the wind
+	// (after big blasts and collapses). Looks only: sight and fog of war are not affected.
+	void smoke_bank(const Vector3 &pos, float radius, float life, float darkness = 0.5f);
+	// A building comes down: dust rolling out along the ground round a hx x hz footprint, a rising
+	// dust cloud, stones and splinters (`timber` = more splinters, browner dust).
+	void collapse_dust(const Vector3 &pos, float hx, float hz, float height, bool timber);
+	// Splinters and leaves torn off trees by a blast (dp_look knocks the trees over).
+	void tree_splinters(const Vector3 &pos, float radius, int count);
 
 	// Phase 5: illumination flare under a parachute, burst at `pos` (in the air): a white-hot point
 	// swinging under its canopy as it drifts down with the wind, a pale smoke trail and a strong
@@ -148,6 +168,8 @@ private:
 		float size = 1.0f;
 		float t0 = 0.0f, end = 0.0f; // flames die at `end`; the slot is free after end + smoke period
 		float seed = 0.0f;
+		bool column = false; // tall smoke column (burning building)
+		float col_t0 = 0.0f; // when the column started (its puffs come up one by one from then)
 	};
 
 	void emit(Ring &r, const Vector3 &o, const Vector3 &vel, float t0, float life, float size, float type, float seed, float z,
@@ -160,6 +182,8 @@ private:
 	// Shifts the fx clock and every stored time back by `d` seconds (exact for live particles).
 	void rebase(float d);
 	void write_fire(int slot);
+	bool column_free(int except) const; // under the per-quality smoke-column cap
+	float budget_scale() const; // 1 .. 0.3: share of particles a blast spawns this frame
 	void add_light(const Vector3 &pos, const Color &col, float energy, float range, float life, float priority);
 	void update_lights();
 	float ground(float x, float z) const;
@@ -177,6 +201,8 @@ private:
 	float shake_ = 0.0f;
 	Vector3 cam_, focus_;
 	int impacts_this_frame_ = 0, casings_this_frame_ = 0, pops_this_frame_ = 0;
+	float blast_load_ = 0.0f; // sum of explosion sizes this frame (particle budget, see explosion())
+	int banks_this_frame_ = 0;
 	int rebases_ = 0, rebase_mismatch_ = 0; // stats: clock rebases, live particles whose age changed
 	int flush_instance_writes_ = 0, flush_buffer_uploads_ = 0; // stats
 	Vector3 sent_wind_ = Vector3(1e9f, 0, 0), sent_amb_ = Vector3(-1, -1, -1); // last values sent to the shaders

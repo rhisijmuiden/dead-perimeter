@@ -38,6 +38,10 @@ constexpr int TRACK_MARKS = 2048; // tyre / track print segments (phase 4)
 constexpr int MAX_FIRES = 24;
 constexpr int FIRE_FLAMES = 10, FIRE_SMOKE = 20, FIRE_EMBERS = 8; // per fire slot (looping instances)
 constexpr int FIRE_PUFFS = FIRE_FLAMES + FIRE_SMOKE;
+// Phase 6: smoke column puffs per fire slot (only written for column fires; stored after every
+// slot's flames and smoke in the same looping pool).
+constexpr int COLUMN_PUFFS = 18;
+constexpr int COLUMN_BASE = MAX_FIRES * FIRE_PUFFS;
 constexpr int MAX_LIGHTS = 12;
 // The fx clock is a float uniform: once it reaches REBASE_AT it is shifted back by REBASE_BY (a power
 // of two, so every live start time shifts exactly and no particle moves), keeping it below 8192 s
@@ -52,14 +56,23 @@ constexpr int Q_FIRES[4] = { 6, 10, 16, 24 };
 constexpr int Q_IMPACTS[4] = { 4, 8, 16, 24 }; // per frame
 constexpr int Q_CASINGS[4] = { 2, 4, 8, 12 }; // per frame
 constexpr float Q_MARK_LIFE[4] = { 0.0f, 25.0f, 50.0f, 80.0f }; // tyre / track prints (s); none on Low
+// Phase 6. Explosion sizes per frame before the next blasts spawn fewer particles (a 12-round salvo
+// landing in one frame, a heavy bomb stick): beyond it counts scale by budget / load (>= 0.3).
+constexpr float Q_BLAST_BUDGET[4] = { 3.0f, 5.0f, 8.0f, 12.0f };
+constexpr int Q_COLUMNS[4] = { 2, 3, 5, 8 }; // fires with a smoke column at once
+constexpr int Q_BANKS[4] = { 1, 2, 3, 4 }; // smoke banks started per frame
+constexpr float Q_CRATER_LIFE[4] = { 90.0f, 180.0f, 300.0f, 420.0f };
 
 // Particle types (shader constants; keep in sync with the shaders below).
 // P_GROUND_DUST: dust rolling along the ground (rotor wash, wheel dust); z = ground height under it,
 // so the sprite fades out above the ground instead of cutting into it (all qualities).
-enum PuffType { P_FIREBALL = 0, P_SMOKE = 1, P_DUST = 2, P_MIST = 3, P_FLASH = 4, P_SHOCK = 5, P_FLAME = 6, P_FIRE_SMOKE = 7, P_DIRT = 8, P_GROUND_DUST = 9 };
+// P_HAZE (phase 6): low lingering smoke / dust bank, barely rising, slow fade in and out.
+// P_COLUMN (phase 6): looping fire smoke of a burning building's column (as P_FIRE_SMOKE, no glow).
+enum PuffType { P_FIREBALL = 0, P_SMOKE = 1, P_DUST = 2, P_MIST = 3, P_FLASH = 4, P_SHOCK = 5, P_FLAME = 6, P_FIRE_SMOKE = 7, P_DIRT = 8, P_GROUND_DUST = 9, P_HAZE = 10,
+	P_COLUMN = 11 };
 enum SparkType { S_SPARK = 0, S_EMBER = 1, S_DROP = 2, S_FIRE_EMBER = 3, S_FLECK = 4 };
 enum ChunkType { C_CLOD = 0, C_STONE = 1, C_SPLINTER = 2, C_CASING = 3, C_SHARD = 4 };
-enum DecalType { D_SCORCH = 0, D_CHAR = 1 };
+enum DecalType { D_SCORCH = 0, D_CHAR = 1, D_CRATER = 2 };
 
 const AABB FX_AABB(Vector3(-50, -50, -50), Vector3(dp::MAP_W *dp::CELL + 100, 200, dp::MAP_H *dp::CELL + 100));
 
@@ -120,7 +133,7 @@ void vertex() {
 	float age = fx_time - t0;
 	float env = 1.0;
 	bool alive = life > 0.0;
-	if (ty == 6 || ty == 7) {
+	if (ty == 6 || ty == 7 || ty == 11) {
 		bool ok;
 		age = loop_age(t0, life, seed, zz, env, ok);
 		alive = alive && ok;
@@ -134,8 +147,9 @@ void vertex() {
 	else if (ty == 3) { k = 3.5; g = 2.0; wk = 0.1; sz *= 0.4 + 1.0 * sqrt(f); }
 	else if (ty == 4) { sz *= 0.8 + 0.5 * f; }
 	else if (ty == 6) { sz *= env * (1.0 - 0.5 * f); }
-	else if (ty == 7) { k = 0.7; g = -0.2; wk = 1.0; sz *= (0.5 + 1.6 * f) * mix(0.55, 1.0, env); }
+	else if (ty == 7 || ty == 11) { k = 0.7; g = -0.2; wk = 1.0; sz *= (0.5 + 1.6 * f) * mix(0.55, 1.0, env); }
 	else if (ty == 8) { k = 1.4; g = 7.0; wk = 0.15; sz *= 0.5 + 0.9 * sqrt(f); }
+	else if (ty == 10) { k = 0.45; g = -0.015; wk = 0.6; sz *= 0.55 + 0.9 * sqrt(f); }
 	vec3 drift = k > 0.0 ? vel * ((1.0 - exp(-k * age)) / k) : vel * age;
 	vec3 pos = o + drift + vec3(0.0, -0.5 * g * age * age, 0.0) + wind * (wk * age);
 	v_a = vec4(f, float(ty), seed, age);
@@ -211,14 +225,15 @@ void fragment() {
 		vec3 fc = hot(heat) * vec3(1.0, mix(0.66, 1.0, smoothstep(0.75, 1.0, heat)), mix(0.3, 1.0, smoothstep(0.8, 1.0, heat)));
 		col = fc * (heat + 0.18 * smoothstep(0.04, 0.3, T)) * m * (0.55 + 3.0 * T * T * T) * tint;
 		a = sm * (1.0 - heat * 0.6);
-	} else if (ty == 1 || ty == 7) {
+	} else if (ty == 1 || ty == 7 || ty == 10 || ty == 11) {
 		// Thick black smoke (explosions, fire columns): dense soft core, thin ragged edges, thinning
 		// as it rises and ages; fire smoke glows from below near the flames.
 		float e = 1.0 - r + (n - 0.5) * 0.85 + (n2 - 0.5) * 0.35;
 		float m = smoothstep(0.0, 0.75, e);
 		m *= 1.6 - 0.6 * m; // dense core, soft ragged rim
 		float fade = smoothstep(0.0, 0.12, f) * (1.0 - smoothstep(0.4, 1.0, f));
-		if (ty == 7) { fade *= mix(0.4, 1.0, v_env); }
+		if (ty == 7 || ty == 11) { fade *= mix(0.4, 1.0, v_env); }
+		if (ty == 10) { fade = smoothstep(0.0, 0.2, f) * (1.0 - smoothstep(0.5, 1.0, f)); }
 		a = m * fade * mix(1.0, 0.5, f) * v_col.a;
 		nv = puff_normal(p, n, n2);
 		alb = tint * mix(0.7, 1.2, n) * smoke_gain * a;
@@ -300,7 +315,7 @@ void fragment() {
 #endif
 	// Thermal view: whatever glows (fireball, flames, embers' light) reads hotter; soot and dust are
 	// thin in the infrared, so the gunner sees the fire and the dead through the smoke.
-	float thin = (ty == 1 || ty == 2 || ty == 7 || ty == 8 || ty == 9) ? 0.35 : 1.0;
+	float thin = (ty == 1 || ty == 2 || ty == 7 || ty == 8 || ty == 9 || ty == 10 || ty == 11) ? 0.35 : 1.0;
 	col *= 1.0 + 1.5 * dp_thermal;
 	alb *= mix(1.0, thin, dp_thermal);
 	a *= mix(1.0, thin, dp_thermal);
@@ -484,6 +499,7 @@ const char *DECAL_SHADER = "shader_type spatial;\n"
 						   "uniform float fx_time = 0.0;\n"
 						   R"(
 uniform sampler2D noise_tex : filter_linear_mipmap, repeat_enable;
+uniform float light_level = 1.0; // unshaded: lighter craters rims follow the daylight (dark at night)
 varying vec4 v_a; // grow 0..1, fade, glow, seed
 varying float v_type;
 
@@ -498,6 +514,7 @@ void vertex() {
 	float fade = 1.0 - smoothstep(life * 0.5, life, age);
 	// Scorch: embers glow for a few seconds; charred ground glows while it grows (fire burning).
 	float glow = ty < 0.5 ? 1.0 - smoothstep(0.0, 5.0, age) : (1.0 - smoothstep(0.8, 1.0, grow)) * smoothstep(0.0, 2.0, age);
+	if (ty > 1.5) { glow = 1.0 - smoothstep(0.0, 3.0, age); } // crater: the bowl glows for a moment
 	vec3 tng = normalize(cross(nrm, vec3(0.0, 0.0, 1.0)));
 	vec3 bit = cross(tng, nrm);
 	float a = seed * 6.2832;
@@ -513,6 +530,34 @@ void fragment() {
 	float r = length(p) / max(v_a.x, 0.05);
 	float n = texture(noise_tex, UV * 0.8 + v_a.w * 5.0).r;
 	float n2 = texture(noise_tex, UV * 2.6 + v_a.w * 9.0).g;
+	if (v_type > 1.5) {
+		// Crater (phase 6): a dark bowl of torn earth, a brown rim of thrown-out soil and rays of
+		// spatter beyond it; the rim tone follows the daylight (unshaded decal), the bowl stays dark.
+		float rr = length(p) / max(v_a.x, 0.05);
+		float ang = atan(p.y, p.x + 1e-6);
+		float ray = texture(noise_tex, vec2(ang * 0.9 + v_a.w * 7.0, 0.31 + v_a.w)).r;
+		float bowl = smoothstep(0.6, 0.3, rr + (n - 0.5) * 0.3);
+		float rq = (rr - 0.66 - (n - 0.5) * 0.14) / 0.15;
+		float rim = exp(-rq * rq);
+		float rays = smoothstep(0.52, 0.78, ray) * smoothstep(1.15, 0.62, rr) * smoothstep(0.5, 0.7, rr) * (0.5 + 0.5 * n2);
+		float edge = 1.0 - smoothstep(0.8, 0.98, length(p));
+		vec3 deep = mix(vec3(0.028, 0.022, 0.018), vec3(0.05, 0.04, 0.03), n2);
+		vec3 soil = mix(vec3(0.15, 0.115, 0.08), vec3(0.23, 0.18, 0.125), n2);
+		// Unshaded, so do the night by hand: the soil loses its colour under the moon (cool grey, as the
+		// night grade does to the terrain) and goes dark; the rim and rays thin out so the ground shows.
+		float ll = clamp(light_level, 0.0, 1.0);
+		vec3 moon = vec3(dot(soil, vec3(0.3, 0.59, 0.11))) * vec3(0.85, 0.95, 1.1);
+		soil = mix(moon * 0.35, soil, smoothstep(0.1, 0.7, ll));
+		deep *= mix(0.6, 1.0, ll);
+		float ab = bowl * 0.94;
+		float ar = max(rim * 0.8, rays * 0.65) * (1.0 - bowl) * mix(0.55, 1.0, ll);
+		float ac = clamp(ab + ar, 0.0, 1.0) * edge * v_a.y;
+		vec3 cc = mix(soil, deep, smoothstep(0.0, 0.8, bowl));
+		float n3c = texture(noise_tex, UV * 5.0 + v_a.w * 13.0).g;
+		vec3 emb = vec3(1.0, 0.33, 0.05) * v_a.z * smoothstep(0.7, 0.86, n3c) * bowl * 2.0;
+		ALBEDO = cc * ac + emb * ac;
+		ALPHA = ac;
+	} else {
 	float m = smoothstep(0.95, 0.3, r + (n - 0.5) * 0.7) * (1.0 - smoothstep(0.75, 0.98, length(p))); // never cut by the quad edge
 	float a = m * 0.88 * v_a.y;
 	vec3 col = mix(vec3(0.012, 0.01, 0.009), vec3(0.06, 0.05, 0.04), n2) * a;
@@ -521,6 +566,7 @@ void fragment() {
 	col += vec3(1.0, 0.33, 0.05) * ember * 2.2;
 	ALBEDO = col;
 	ALPHA = clamp(a, 0.0, 1.0);
+	}
 }
 )";
 
@@ -802,7 +848,7 @@ void DPFx::init(Node3D *parent, const dp::TerrainMap *terrain) {
 	make_ring(marks_, TRACK_MARKS, make_quad(m_mark_));
 	make_ring(decals_, DECALS, quad_decal);
 	make_ring(puffs_, PUFFS, quad_puff);
-	make_ring(fire_puffs_, MAX_FIRES * FIRE_PUFFS, quad_puff);
+	make_ring(fire_puffs_, MAX_FIRES * (FIRE_PUFFS + COLUMN_PUFFS), quad_puff);
 	make_ring(sparks_, SPARKS, quad_spark);
 	make_ring(fire_sparks_, MAX_FIRES * FIRE_EMBERS, quad_spark);
 	make_ring(chunks_, CHUNKS, make_chunk_mesh(m_chunk_));
@@ -964,7 +1010,11 @@ void DPFx::explosion(const Vector3 &pos, float size) {
 		return;
 	}
 	const float s = std::clamp(size, 0.2f, 6.0f); // up to the jet's fuel-air bomb (~5)
-	const float m = Q_SPAWN[quality_];
+	// Phase 6 budget: a salvo or a bomb stick landing in one frame shares one particle budget, so a
+	// barrage costs about as much to draw as a few blasts instead of growing without bound.
+	blast_load_ += s;
+	const float bscale = budget_scale();
+	const float m = Q_SPAWN[quality_] * bscale;
 	const float rs = std::sqrt(s);
 	const float g = ground(pos.x, pos.z);
 	const Vector3 base(pos.x, std::max(pos.y, g), pos.z);
@@ -1023,7 +1073,9 @@ void DPFx::explosion(const Vector3 &pos, float size) {
 				Color(1, 1, 1, 1));
 	}
 	scorch(base, 1.5f * s + 0.6f, 240.0f);
-	add_light(base + up * (1.5f * s), Color(1.0f, 0.62f, 0.3f), 3.0f + 9.0f * s * fire_k, 10.0f + 8.0f * s, 0.3f + 0.15f * s, 100.0f + s);
+	if (bscale > 0.45f) { // far over budget the pooled lights are taken anyway; skip the extra sort entries
+		add_light(base + up * (1.5f * s), Color(1.0f, 0.62f, 0.3f), 3.0f + 9.0f * s * fire_k, 10.0f + 8.0f * s, 0.3f + 0.15f * s, 100.0f + s);
+	}
 	// Camera shake: stronger for bigger and closer blasts (distance to the camera's ground focus).
 	const float d = (base - focus_).length();
 	const float fall = std::clamp(1.0f - d / (70.0f + 30.0f * s), 0.0f, 1.0f);
@@ -1094,6 +1146,185 @@ void DPFx::scorch(const Vector3 &pos, float radius, float life) {
 	const float g = ground(pos.x, pos.z);
 	emit(decals_, Vector3(pos.x, g + 0.06f + 0.01f * radius, pos.z), ground_normal(pos.x, pos.z), time_, life, radius, D_SCORCH, rnd(), 0.15f,
 			Color(1, 1, 1, 1));
+}
+
+// ---------------------------------------------------------------- phase 6: artillery, air strikes, collapses
+
+namespace {
+// Per calibre: blast size (explosion()), crater radius (m, 0 = none), dirt fountain strength, smoke
+// bank radius (m, 0 = none), extra camera shake (on top of the blast's own).
+struct CalInfo {
+	float blast, crater, fountain, bank, shake;
+};
+constexpr CalInfo CAL_INFO[DPFx::CAL_COUNT] = {
+	{ 0.2f, 0.0f, 0.0f, 0.0f, 0.0f }, // 25 mm Gatling burst
+	{ 0.55f, 0.8f, 0.25f, 0.0f, 0.0f }, // 40 mm Bofors
+	{ 1.1f, 1.1f, 0.4f, 0.0f, 0.04f }, // helicopter rocket
+	{ 1.2f, 1.3f, 0.5f, 0.0f, 0.05f }, // 81 mm mortar
+	{ 2.0f, 2.1f, 1.0f, 5.0f, 0.15f }, // 105 mm (gunship howitzer)
+	{ 2.4f, 2.6f, 1.3f, 6.0f, 0.2f }, // 155 mm howitzer
+	{ 2.2f, 2.8f, 1.2f, 6.0f, 0.2f }, // scout helicopter bomb
+	{ 3.2f, 4.5f, 2.2f, 9.0f, 0.35f }, // heavy bomb
+	{ 5.0f, 0.0f, 0.0f, 16.0f, 0.5f }, // fuel-air bomb (no crater: it bursts above the ground)
+};
+} // namespace
+
+void DPFx::shell_impact(const Vector3 &pos, int calibre, float boost) {
+	if (!ready()) {
+		return;
+	}
+	const int cal = std::clamp(calibre, 0, static_cast<int>(CAL_COUNT) - 1);
+	const CalInfo &c = CAL_INFO[cal];
+	const float g = ground(pos.x, pos.z);
+	const Vector3 base(pos.x, g, pos.z);
+	const Vector3 up(0, 1, 0);
+	const float t = time_;
+	explosion(base, c.blast + boost);
+	const float m = Q_SPAWN[quality_] * budget_scale();
+	auto count = [&](float n) { return std::max(1, static_cast<int>(std::lround(n * m))); };
+	if (cal == CAL_25) {
+		// The rest of the 30-round burst kicking up dirt round the aim point.
+		for (int i = 0; i < 4; ++i) {
+			const float a = 1.7f * static_cast<float>(i) + pos.x * 0.37f, r = 1.0f + 0.6f * static_cast<float>(i);
+			const float x = pos.x + std::cos(a) * r, z = pos.z + std::sin(a) * r;
+			impact(Vector3(x, ground(x, z) + 0.05f, z), up, SURF_DIRT, 0.04f * static_cast<float>(i + 1));
+		}
+		return;
+	}
+	if (cal == CAL_FAE) {
+		// Fuel-air: a second burst as the cloud lights, a pressure ring of dust, a wide scorch.
+		explosion(base + up * 4.0f, 3.5f);
+		for (int i = 0, n = count(32.0f); i < n; ++i) {
+			const float a = 6.2832f * static_cast<float>(i) / static_cast<float>(n);
+			const Vector3 d(std::cos(a), 0.0f, std::sin(a));
+			emit(puffs_, base + d * 6.0f + up * 0.5f, d * 22.0f, t, rnd(1.6f, 2.6f), 4.0f * rnd(0.8f, 1.2f), P_GROUND_DUST, rnd(), g, Color(0.52f, 0.46f, 0.36f, 0.8f));
+		}
+		emit(puffs_, Vector3(base.x, g + 0.2f, base.z), Vector3(), t + 0.05f, 0.45f, 60.0f, P_SHOCK, rnd(), 0.0f, Color(0.6f, 0.55f, 0.45f, 0.7f));
+		scorch(base, 22.0f, 300.0f);
+	}
+	if (c.crater > 0.0f) {
+		crater(base, c.crater * rnd(0.9f, 1.1f), Q_CRATER_LIFE[quality_]);
+	}
+	if (c.fountain > 0.0f) {
+		// Dirt fountain: the shell buries itself before it bursts, so a column of dark soil shoots up
+		// and falls back, clods fly high and a curtain of dust hangs where it came down.
+		const float fr = std::sqrt(c.fountain);
+		for (int i = 0, n = count(5.0f + 9.0f * c.fountain); i < n; ++i) {
+			const Vector3 vel(rnd(-1.6f, 1.6f) * fr, rnd(16.0f, 26.0f) * fr, rnd(-1.6f, 1.6f) * fr);
+			const float sh = rnd(0.8f, 1.1f);
+			emit(puffs_, base + up * 0.4f, vel, t + rnd(0.0f, 0.1f), rnd(1.3f, 2.1f) * fr, rnd(0.9f, 1.4f) * (0.6f + 0.5f * c.fountain), P_DIRT, rnd(), 0.0f,
+					Color(0.31f * sh, 0.25f * sh, 0.18f * sh, 0.8f));
+		}
+		for (int i = 0, n = count(4.0f + 8.0f * c.fountain); i < n; ++i) {
+			const Vector3 vel = rnd_dir(0.75f) * rnd(10.0f, 18.0f) * fr;
+			const float sh = rnd(0.8f, 1.15f);
+			emit(chunks_, base + up * 0.5f, vel, t, rnd(5.0f, 7.0f), rnd(0.15f, 0.32f) * (0.7f + 0.3f * c.fountain), C_CLOD, rnd(), g, Color(0.22f * sh, 0.17f * sh, 0.12f * sh, 1.0f));
+		}
+		for (int i = 0, n = count(2.0f + 3.0f * c.fountain); i < n; ++i) {
+			const Vector3 o = base + Vector3(rnd(-1.5f, 1.5f), rnd(2.0f, 5.0f) * fr, rnd(-1.5f, 1.5f));
+			emit(puffs_, o, Vector3(rnd(-0.6f, 0.6f), rnd(-0.4f, 0.2f), rnd(-0.6f, 0.6f)), t + rnd(0.5f, 0.9f), rnd(3.0f, 4.5f), rnd(1.8f, 2.6f) * fr, P_DUST, rnd(), 0.0f,
+					Color(0.42f, 0.36f, 0.28f, 0.55f));
+		}
+	}
+	if (cal >= CAL_105) {
+		// Pressure ring: a faint, fast, wide shock running out ahead of the dust.
+		emit(puffs_, Vector3(base.x, g + 0.2f, base.z), Vector3(), t, 0.35f, 8.5f * c.blast, P_SHOCK, rnd(), 0.0f, Color(0.6f, 0.55f, 0.45f, 0.55f));
+	}
+	if (c.bank > 0.0f) {
+		smoke_bank(base, c.bank, 22.0f + 2.5f * c.bank, cal == CAL_FAE ? 0.8f : 0.45f);
+	}
+	if (c.shake > 0.0f) {
+		const float d = (base - focus_).length();
+		const float fall = std::clamp(1.0f - d / (90.0f + 40.0f * c.blast), 0.0f, 1.0f);
+		shake_ = std::min(1.0f, shake_ + c.shake * fall);
+	}
+}
+
+void DPFx::crater(const Vector3 &pos, float radius, float life) {
+	if (!ready() || radius <= 0.0f) {
+		return;
+	}
+	const float g = ground(pos.x, pos.z);
+	emit(decals_, Vector3(pos.x, g + 0.08f + 0.01f * radius, pos.z), ground_normal(pos.x, pos.z), time_, life, radius, D_CRATER, rnd(), 0.08f, Color(1, 1, 1, 1));
+}
+
+void DPFx::smoke_bank(const Vector3 &pos, float radius, float life, float darkness) {
+	if (!ready() || banks_this_frame_ >= Q_BANKS[quality_]) {
+		return;
+	}
+	++banks_this_frame_;
+	const int n = std::max(3, static_cast<int>(std::lround((4.0f + 0.7f * radius) * Q_SPAWN[quality_])));
+	const float sz = std::clamp(radius / 6.0f, 0.7f, 1.8f);
+	const float k = std::clamp(darkness, 0.0f, 1.0f);
+	for (int i = 0; i < n; ++i) {
+		const float a = rnd(0.0f, 6.2832f), d = std::sqrt(rnd()) * radius;
+		Vector3 o(pos.x + std::cos(a) * d, 0.0f, pos.z + std::sin(a) * d);
+		o.y = ground(o.x, o.z) + rnd(1.2f, 2.8f) * sz;
+		const Vector3 vel(rnd(-0.7f, 0.7f), rnd(0.1f, 0.5f), rnd(-0.7f, 0.7f));
+		const float sh = (0.24f - 0.13f * k) * rnd(0.85f, 1.1f); // light dust .. dark smoke
+		emit(puffs_, o, vel, time_ + rnd(0.3f, 1.6f), life * rnd(0.75f, 1.1f), rnd(3.2f, 4.6f) * sz, P_HAZE, rnd(), 0.0f, Color(sh, sh * 0.95f, sh * 0.87f, 0.72f));
+	}
+}
+
+void DPFx::collapse_dust(const Vector3 &pos, float hx, float hz, float height, bool timber) {
+	if (!ready()) {
+		return;
+	}
+	const float m = Q_SPAWN[quality_];
+	auto count = [&](float n) { return std::max(2, static_cast<int>(std::lround(n * m))); };
+	const float g = ground(pos.x, pos.z);
+	const Vector3 base(pos.x, g, pos.z);
+	const float t = time_;
+	const Color dust = timber ? Color(0.44f, 0.38f, 0.29f, 0.8f) : Color(0.52f, 0.5f, 0.46f, 0.8f);
+	// Dust rolling out along the ground from the whole footprint edge.
+	for (int i = 0, n = count(14.0f + 2.5f * (hx + hz)); i < n; ++i) {
+		const float a = 6.2832f * static_cast<float>(i) / static_cast<float>(n) + rnd(0.0f, 0.3f);
+		const Vector3 d(std::cos(a), 0.0f, std::sin(a));
+		const Vector3 o = base + Vector3(d.x * hx, 0.5f, d.z * hz);
+		const float sh = rnd(0.88f, 1.06f);
+		emit(puffs_, o, d * rnd(4.0f, 9.0f), t + rnd(0.0f, 0.25f), rnd(3.0f, 5.0f), rnd(2.0f, 3.2f), P_GROUND_DUST, rnd(), g,
+				Color(dust.r * sh, dust.g * sh, dust.b * sh, dust.a));
+	}
+	// A cloud rising out of the ruin.
+	for (int i = 0, n = count(8.0f + 1.5f * (hx + hz)); i < n; ++i) {
+		const Vector3 o = base + Vector3(rnd(-hx, hx), rnd(0.5f, std::max(1.0f, height)), rnd(-hz, hz));
+		const float sh = rnd(0.85f, 1.05f);
+		emit(puffs_, o, Vector3(rnd(-1.2f, 1.2f), rnd(1.0f, 3.0f), rnd(-1.2f, 1.2f)), t + rnd(0.05f, 0.6f), rnd(4.0f, 7.0f), rnd(2.2f, 3.6f), P_DUST, rnd(), 0.0f,
+				Color(dust.r * sh, dust.g * sh, dust.b * sh, 0.75f));
+	}
+	// Stones, splinters and planks thrown off the top.
+	for (int i = 0, n = count(8.0f + 2.0f * (hx + hz)); i < n; ++i) {
+		const Vector3 o = base + Vector3(rnd(-hx, hx), height * rnd(0.4f, 1.0f), rnd(-hz, hz));
+		const bool wood = timber ? rnd() < 0.7f : rnd() < 0.25f;
+		const float sh = rnd(0.8f, 1.15f);
+		const Color c = wood ? Color(0.3f * sh, 0.22f * sh, 0.14f * sh, 1.0f) : Color(0.45f * sh, 0.44f * sh, 0.41f * sh, 1.0f);
+		emit(chunks_, o, rnd_dir(0.15f) * rnd(2.0f, 6.0f), t + rnd(0.0f, 0.4f), rnd(4.0f, 6.0f), rnd(0.15f, 0.35f), wood ? C_SPLINTER : C_STONE, rnd(), g, c);
+	}
+	smoke_bank(base, std::max(hx, hz) + 3.0f, 30.0f, timber ? 0.35f : 0.15f);
+	const float d = (base - focus_).length();
+	shake_ = std::min(1.0f, shake_ + 0.25f * std::clamp(1.0f - d / 60.0f, 0.0f, 1.0f));
+}
+
+void DPFx::tree_splinters(const Vector3 &pos, float radius, int n) {
+	if (!ready() || n <= 0) {
+		return;
+	}
+	const float t = time_;
+	const int k = std::max(1, static_cast<int>(std::lround(static_cast<float>(n) * Q_SPAWN[quality_] * budget_scale())));
+	for (int i = 0; i < k; ++i) {
+		const float a = rnd(0.0f, 6.2832f), d = std::sqrt(rnd()) * radius;
+		const float x = pos.x + std::cos(a) * d, z = pos.z + std::sin(a) * d;
+		const float g = ground(x, z);
+		const Vector3 o(x, g + rnd(2.0f, 6.0f), z);
+		const Vector3 out = Vector3(std::cos(a), 0.4f, std::sin(a)).normalized();
+		const float sh = rnd(0.8f, 1.15f);
+		emit(chunks_, o, out * rnd(3.0f, 9.0f) + rnd_dir(0.0f) * 2.0f, t + rnd(0.0f, 0.1f), rnd(4.0f, 6.0f), rnd(0.12f, 0.28f), C_SPLINTER, rnd(), g,
+				Color(0.42f * sh, 0.31f * sh, 0.19f * sh, 1.0f));
+		for (int j = 0; j < 2; ++j) { // leaves / needles
+			emit(sparks_, o + rnd_dir(-1.0f) * 1.0f, out * rnd(2.0f, 6.0f) + Vector3(0, rnd(0.0f, 3.0f), 0), t, rnd(1.5f, 2.5f), 1.2f, S_FLECK, rnd(), g,
+					Color(0.16f * sh, 0.24f * sh, 0.09f * sh, 1.0f));
+		}
+	}
 }
 
 // ---------------------------------------------------------------- phase 4: vehicles and helicopters
@@ -1230,6 +1461,21 @@ void DPFx::write_fire(int slot) {
 		put(fire_puffs_, p0 + FIRE_FLAMES + i, o, vel, r(6.0f, 9.0f), r(1.4f, 2.0f) * s, P_FIRE_SMOKE, (i + r(0.0f, 0.9f)) / FIRE_SMOKE,
 				Color(sh, sh * 0.92f, sh * 0.85f, 0.92f));
 	}
+	// Phase 6: a burning building's smoke column. Big, slow, long-lived puffs from above the flames:
+	// ~35-40 m tall, widening as it climbs and bending with the wind (black by day, blue-grey under
+	// the moon via the puff shader's night gain). Started at col_t0, so it builds up puff by puff.
+	const int c0 = COLUMN_BASE + slot * COLUMN_PUFFS;
+	for (int i = 0; i < COLUMN_PUFFS; ++i) {
+		if (!f.column) {
+			this->put(fire_puffs_, c0 + i, f.pos, Vector3(), f.t0, 0.0f, 0.0f, P_COLUMN, 0.0f, f.end, Color(0, 0, 0, 0)); // life 0: not drawn
+			continue;
+		}
+		const Vector3 o = f.pos + up * (1.3f * s + 0.5f) + Vector3(r(-0.6f, 0.6f), 0.0f, r(-0.6f, 0.6f)) * s;
+		const Vector3 vel(r(-0.4f, 0.4f), r(2.2f, 3.2f) * std::sqrt(s), r(-0.4f, 0.4f));
+		const float sh = r(0.06f, 0.1f);
+		this->put(fire_puffs_, c0 + i, o, vel, f.col_t0, r(14.0f, 19.0f), r(2.4f, 3.4f) * std::sqrt(s) * 1.3f, P_COLUMN, (i + r(0.0f, 0.9f)) / COLUMN_PUFFS, f.end,
+				Color(sh, sh * 0.93f, sh * 0.87f, 0.95f));
+	}
 	const int e0 = slot * FIRE_EMBERS;
 	for (int i = 0; i < FIRE_EMBERS; ++i) {
 		const Vector3 o = f.pos + up * (0.4f * s) + Vector3(r(-0.4f, 0.4f), 0.0f, r(-0.4f, 0.4f)) * s;
@@ -1238,7 +1484,21 @@ void DPFx::write_fire(int slot) {
 	}
 }
 
-int DPFx::fire(const Vector3 &pos, float size, float duration) {
+bool DPFx::column_free(int except) const {
+	int n = 0;
+	for (int i = 0; i < MAX_FIRES; ++i) {
+		const FireSlot &f = fires_[static_cast<size_t>(i)];
+		n += (i != except && f.used && f.column && time_ < f.end) ? 1 : 0;
+	}
+	return n < Q_COLUMNS[quality_];
+}
+
+float DPFx::budget_scale() const {
+	const float over = blast_load_ / Q_BLAST_BUDGET[quality_];
+	return over > 1.0f ? std::max(0.3f, 1.0f / over) : 1.0f;
+}
+
+int DPFx::fire(const Vector3 &pos, float size, float duration, bool column) {
 	if (!ready()) {
 		return -1;
 	}
@@ -1269,6 +1529,8 @@ int DPFx::fire(const Vector3 &pos, float size, float duration) {
 	f.t0 = time_;
 	f.end = time_ + std::max(1.0f, duration);
 	f.seed = rnd();
+	f.column = column && column_free(slot);
+	f.col_t0 = time_;
 	write_fire(slot);
 	// Charred ground: spreads while the fire burns, glows, stays for minutes.
 	emit(decals_, Vector3(f.pos.x, ground(f.pos.x, f.pos.z) + 0.05f, f.pos.z), ground_normal(f.pos.x, f.pos.z), time_, duration + 300.0f,
@@ -1289,17 +1551,31 @@ void DPFx::extinguish(int handle, float fade) {
 	f.kept = false;
 }
 
-void DPFx::keep_fire(uint32_t key, const Vector3 &pos, float size) {
+void DPFx::keep_fire(uint32_t key, const Vector3 &pos, float size, bool column) {
 	if (!ready()) {
 		return;
 	}
-	for (FireSlot &f : fires_) {
+	for (int i = 0; i < MAX_FIRES; ++i) {
+		FireSlot &f = fires_[static_cast<size_t>(i)];
 		if (f.used && f.kept && f.key == key) {
 			f.seen_frame = frame_;
+			// Phase 6: the fire grows as the building burns down (rewritten only on a real change;
+			// the instances keep their phases, so the flames do not restart).
+			const float want = std::clamp(size, 0.2f, 4.0f);
+			const bool col = column && (f.column || column_free(i));
+			if (std::fabs(want - f.size) > 0.15f * f.size || col != f.column || pos.distance_squared_to(f.pos) > 0.25f) {
+				if (col && !f.column) {
+					f.col_t0 = time_;
+				}
+				f.size = want;
+				f.column = col;
+				f.pos = Vector3(pos.x, std::max(pos.y, ground(pos.x, pos.z)), pos.z);
+				write_fire(i);
+			}
 			return;
 		}
 	}
-	const int h = fire(pos, size, 1e5f);
+	const int h = fire(pos, size, 1e5f, column);
 	if (h < 0) {
 		return;
 	}
@@ -1467,11 +1743,14 @@ void DPFx::update(float dt, const Vector3 &cam, const Vector3 &focus, float dayl
 	if (std::fabs(day - sent_day_) > 0.005f) {
 		sent_day_ = day;
 		m_puff_->set_shader_parameter("night", 1.0f - day);
+		m_decal_->set_shader_parameter("light_level", day);
 	}
 	update_lights();
 	update_flares(dt);
 	shake_ = std::max(0.0f, shake_ - std::max(0.0f, dt) * 0.8f);
 	impacts_this_frame_ = casings_this_frame_ = pops_this_frame_ = 0;
+	blast_load_ = 0.0f;
+	banks_this_frame_ = 0;
 	++frame_;
 }
 
@@ -1589,6 +1868,7 @@ void DPFx::rebase(float d) {
 	for (FireSlot &f : fires_) {
 		f.t0 -= d;
 		f.end -= d;
+		f.col_t0 -= d;
 	}
 	++rebases_;
 	// Re-send the clock now (a render may come before the next update()).
@@ -1671,35 +1951,7 @@ void DPWorld::update_fx(float real_dt) {
 	if (!fx_.ready()) {
 		return;
 	}
-	// Damaged structures (below 30 % HP) burn: a small persistent fire, keyed by cell. Walls and
-	// gates are left out (hundreds of cells; their damage shows in the wall shader). Only the few
-	// non-wall structures are checked per frame: their indices are cached per structures_version
-	// (kinds change only with a version bump: place / destroy / HQ upgrade).
-	if (fx_burn_version_ != game_.structures_version || fx_burn_count_ != game_.structures.size()) {
-		fx_burn_version_ = game_.structures_version;
-		fx_burn_count_ = game_.structures.size();
-		fx_burn_candidates_.clear();
-		for (size_t i = 0; i < game_.structures.size(); ++i) {
-			const dp::Kind k = game_.structures[i].kind;
-			if (k != dp::Kind::None && k != dp::Kind::Wall && k != dp::Kind::Gate && k != dp::Kind::Pole) {
-				fx_burn_candidates_.push_back(static_cast<int>(i));
-			}
-		}
-	}
-	for (int idx : fx_burn_candidates_) {
-		const dp::Structure &s = game_.structures[static_cast<size_t>(idx)];
-		if (!s.alive() || s.kind == dp::Kind::Wall || s.kind == dp::Kind::Gate || s.kind == dp::Kind::Pole || s.max_hp <= 0.0f ||
-				s.hp >= 0.3f * s.max_hp) {
-			continue;
-		}
-		const dp::Vec2 c = s.center();
-		float y = ground(c.x, c.y) + 0.1f;
-		if (s.kind == dp::Kind::MgNest) {
-			y += mg_deck_height(s.on_wall, s.tier) - 0.4f; // on the deck
-		}
-		const float sz = std::clamp(0.45f + 0.18f * static_cast<float>(std::max(s.w, s.h)), 0.5f, 1.3f);
-		fx_.keep_fire(static_cast<uint32_t>(s.x) * 65536u + static_cast<uint32_t>(s.y) + 1u, Vector3(c.x, y, c.y), sz);
-	}
+	update_burning(); // phase 6 (dp_world_fx2.cpp): damaged structures burn, fires grow, models char
 	const float mid_m = 0.5f * static_cast<float>(dp::MAP_W) * dp::CELL;
 	Vector3 cam(mid_m, 80, mid_m), focus(mid_m, 0, mid_m);
 	if (Viewport *vp = get_viewport()) {
@@ -1714,6 +1966,7 @@ void DPWorld::update_fx(float real_dt) {
 	const float ws = 0.5f + 2.5f * game_.wind();
 	fx_.update(real_dt * static_cast<float>(time_scale_), cam, focus, daylight_, Vector3(wd.x * ws, 0.0f, wd.y * ws));
 	look_.update_trample(real_dt * static_cast<float>(time_scale_)); // grass flattened by wheels springs back
+	update_fx2(real_dt); // phase 6: collapses, ruins, incoming shell streaks, tree lean upload
 	fx_.flush(); // this frame's events (drained before sync_visuals) and fires, in one go
 }
 
@@ -1783,72 +2036,81 @@ void DPWorld::fx_event(const dp::GameEvent &e) {
 		fx_.explosion(Vector3(c.x, ground(c.x, c.y), c.y), 1.0f + 0.03f * static_cast<float>(std::min(e.a, 10)));
 		return;
 	}
-	if (e.type == dp::GameEvent::BombBlast) { // air support: a bomb is a big mine blast
+	if (e.type == dp::GameEvent::BombBlast) { // air support (phase 6: by calibre, craters, trees)
 		const Vector3 p(e.f, ground(e.f, e.g), e.g);
+		const float boost = 0.05f * static_cast<float>(std::min(e.a, 10));
 		if (e.key == "fuel_air_bomb") {
-			// Fuel-air: a slow rolling fireball, a second burst as the cloud lights, a pressure ring of dust.
-			fx_.explosion(p, 5.0f);
-			fx_.explosion(p + Vector3(0, 4.0f, 0), 3.5f);
-			for (int i = 0; i < 32; ++i) {
-				const float a = 6.2832f * static_cast<float>(i) / 32.0f;
-				const Vector3 d(std::cos(a), 0.0f, std::sin(a));
-				fx_.dust_trail(p + d * 6.0f + Vector3(0, 0.5f, 0), d * 22.0f, 4.0f, 0.8f);
-			}
-			fx_.scorch(p, 22.0f, 300.0f);
+			fx_.shell_impact(p, DPFx::CAL_FAE);
+			knock_trees(e.f, e.g, 24.0f, 40.0f); // the core fells the inner 20 m itself
 		} else if (e.key == "heavy_bomb_run") {
-			fx_.explosion(p, 3.0f);
+			fx_.shell_impact(p, DPFx::CAL_HEAVY_BOMB, boost);
 			fx_.scorch(p, 9.0f, 300.0f);
+			knock_trees(e.f, e.g, 11.0f, 22.0f); // inside 8 m the core fells them
 		} else {
-			fx_.explosion(p, 2.0f + 0.05f * static_cast<float>(std::min(e.a, 10)));
+			fx_.shell_impact(p, DPFx::CAL_BOMB, boost);
+			knock_trees(e.f, e.g, 5.0f, 12.0f);
 		}
 		return;
 	}
-	if (e.type == dp::GameEvent::ArtilleryImpact) { // HE shell: mortar a mine-sized blast, howitzer a big one
+	if (e.type == dp::GameEvent::ArtilleryImpact) { // HE shell: 81 mm mortar or 155 mm howitzer
 		const bool how = e.kind == dp::Kind::Howitzer;
-		fx_.explosion(Vector3(e.f, ground(e.f, e.g), e.g), (how ? 2.2f : 1.2f) + 0.03f * static_cast<float>(std::min(e.a, 10)));
+		fx_.shell_impact(Vector3(e.f, ground(e.f, e.g), e.g), how ? DPFx::CAL_155 : DPFx::CAL_MORTAR, 0.03f * static_cast<float>(std::min(e.a, 10)));
+		knock_trees(e.f, e.g, how ? 5.0f : 2.2f, how ? 11.0f : 5.0f);
 		return;
 	}
 	if (e.type == dp::GameEvent::HeliRocket) { // attack heli rocket: between a mortar and a howitzer shell
-		fx_.explosion(Vector3(e.f, ground(e.f, e.g), e.g), 1.1f + 0.03f * static_cast<float>(std::min(e.a, 10)));
+		fx_.shell_impact(Vector3(e.f, ground(e.f, e.g), e.g), DPFx::CAL_ROCKET, 0.03f * static_cast<float>(std::min(e.a, 10)));
+		knock_trees(e.f, e.g, 1.8f, 4.5f);
 		return;
 	}
-	if (e.type == dp::GameEvent::GunshipImpact) { // gunship: g25 small sparkle bursts, g40 0.5, h105 2.0
+	if (e.type == dp::GameEvent::GunshipImpact) { // gunship: 25 mm bursts, 40 mm, 105 mm
 		const Vector3 p(e.f, ground(e.f, e.g), e.g);
 		const int w = dp::gunship_gun_from_id(e.key);
-		if (w == 0) {
-			fx_.explosion(p, 0.2f);
-			for (int i = 0; i < 4; ++i) { // the rest of the burst around the aim point
-				const float a = 1.7f * static_cast<float>(i) + e.f * 0.37f, r = 1.0f + 0.6f * static_cast<float>(i);
-				const float x = e.f + std::cos(a) * r, y = e.g + std::sin(a) * r;
-				fx_.impact(Vector3(x, ground(x, y) + 0.05f, y), Vector3(0, 1, 0), DPFx::SURF_DIRT, 0.04f * static_cast<float>(i + 1));
-			}
-		} else {
-			fx_.explosion(p, (w == 2 ? 2.0f : 0.5f) + 0.03f * static_cast<float>(std::min(e.a, 10)));
+		const float boost = w == 0 ? 0.0f : 0.03f * static_cast<float>(std::min(e.a, 10));
+		fx_.shell_impact(p, w == 2 ? DPFx::CAL_105 : (w == 1 ? DPFx::CAL_40 : DPFx::CAL_25), boost);
+		if (w == 2) {
+			knock_trees(e.f, e.g, 4.0f, 9.0f);
 		}
 		return;
 	}
-	if (e.type == dp::GameEvent::GunshipFired) { // gunship: a light pop at that gun's muzzle on the left side
+	if (e.type == dp::GameEvent::GunshipFired) { // gunship: a light pop and a smoke puff at that gun on the left side
 		const int w = dp::gunship_gun_from_id(e.key);
 		Vector3 p(e.f, ground(e.f, e.g) + dp::GUNSHIP_ALT, e.g);
+		Vector3 aim(0, -1, 0);
 		if (e.a >= 0 && static_cast<size_t>(e.a) < game_.structures.size() && game_.structures[static_cast<size_t>(e.a)].kind == dp::Kind::Airstrip) {
 			const dp::Gunship &g = game_.gunship_of(e.a);
 			const int gi = std::clamp(w, 0, 2);
 			// Same pose as update_gunship_visual (no climb-out pitch: the guns only fire in the orbit).
 			const Basis bas = Basis(Vector3(0, 1, 0), g.yaw) * Basis(Vector3(0, 0, 1), g.bank);
 			p = Vector3(g.x, ground(g.x, g.y) + g.alt + 0.06f, g.y) + bas.xform(Vector3(GUNSHIP_MUZZLE[gi][0], GUNSHIP_MUZZLE[gi][1], GUNSHIP_MUZZLE[gi][2]));
+			const Vector3 tgt(g.tx, ground(g.tx, g.ty), g.ty);
+			const Vector3 d = tgt - p;
+			if (d.length_squared() > 1e-6f) {
+				aim = d.normalized();
+			}
 		}
 		fx_.muzzle_light(p, w == 2 ? 2.5f : (w == 1 ? 1.4f : 1.0f));
+		fx_.muzzle_blast(p, aim, w == 2 ? 1 : 0, -1000.0f);
 		return;
 	}
-	if (e.type == dp::GameEvent::ArtilleryFired) { // muzzle blast: light pop + dust ring round the gun
+	if (e.type == dp::GameEvent::ArtilleryFired) { // muzzle blast: flash, smoke along the barrel, dust ring round the gun
 		const bool how = e.kind == dp::Kind::Howitzer;
 		const Vector3 p(e.f, ground(e.f, e.g), e.g);
-		fx_.muzzle_light(p + Vector3(0, how ? 2.0f : 1.2f, 0), how ? 2.5f : 1.2f);
+		Vector3 tip = p + Vector3(0, how ? 2.0f : 1.2f, 0), dir(0, 1, 0);
+		if (e.a >= 0 && static_cast<size_t>(e.a) < visuals_.size()) {
+			const StructVisual &v = visuals_[static_cast<size_t>(e.a)];
+			if (v.flash_mesh && v.arty_barrel && v.flash_mesh->is_inside_tree()) {
+				tip = v.flash_mesh->get_global_position();
+				dir = -v.arty_barrel->get_global_transform().basis.get_column(2).normalized();
+			}
+		}
+		fx_.muzzle_light(tip, how ? 2.5f : 1.2f);
+		fx_.muzzle_blast(tip, dir, how ? 2 : 1, p.y);
 		const int n = how ? 10 : 5;
 		for (int i = 0; i < n; ++i) {
 			const float a = 2.0f * dp::PI * static_cast<float>(i) / static_cast<float>(n);
-			const Vector3 dir(std::cos(a), 0.0f, std::sin(a));
-			fx_.dust_trail(p + dir * (how ? 2.0f : 1.0f) + Vector3(0, 0.2f, 0), dir * (how ? 6.0f : 3.0f), how ? 1.6f : 0.8f, 0.5f);
+			const Vector3 d(std::cos(a), 0.0f, std::sin(a));
+			fx_.dust_trail(p + d * (how ? 2.0f : 1.0f) + Vector3(0, 0.2f, 0), d * (how ? 6.0f : 3.0f), how ? 1.6f : 0.8f, 0.5f);
 		}
 		return;
 	}
@@ -1934,7 +2196,11 @@ void DPWorld::fx_event(const dp::GameEvent &e) {
 	}
 	fx_.explosion(p, boom);
 	if (fire > 0.0f) {
-		fx_.fire(p, fire, burn);
+		fx_.fire(p, fire, burn, std::max(w, h) >= 2); // phase 6: big ones send up a smoke column
+	}
+	// Phase 6: its model comes down (rebuild_structure_visuals hands it to start_collapse).
+	if (e.kind != dp::Kind::Wall && !dp::is_gate(e.kind)) {
+		pending_collapse_.push_back(e.cell);
 	}
 }
 
@@ -1985,6 +2251,38 @@ bool DPWorld::debug_fx(const String &kind, const Vector3 &pos) {
 			const Vector3 q(p.x + std::cos(static_cast<float>(i)) * 20.0f, 0.0f, p.z + std::sin(static_cast<float>(i)) * 20.0f);
 			fx_.explosion(Vector3(q.x, ground(q.x, q.z), q.z), 2.0f);
 		}
+	} else if (kind == "shell_mortar") { // phase 6: impacts by calibre (as the sim events draw them)
+		fx_.shell_impact(p, DPFx::CAL_MORTAR);
+		knock_trees(p.x, p.z, 2.2f, 5.0f);
+	} else if (kind == "shell_155") {
+		fx_.shell_impact(p, DPFx::CAL_155);
+		knock_trees(p.x, p.z, 5.0f, 11.0f);
+	} else if (kind == "rocket") {
+		fx_.shell_impact(p, DPFx::CAL_ROCKET);
+	} else if (kind == "bomb") {
+		fx_.shell_impact(p, DPFx::CAL_BOMB);
+		knock_trees(p.x, p.z, 5.0f, 12.0f);
+	} else if (kind == "heavy_bomb") {
+		fx_.shell_impact(p, DPFx::CAL_HEAVY_BOMB);
+		knock_trees(p.x, p.z, 11.0f, 22.0f);
+	} else if (kind == "fae") {
+		fx_.shell_impact(p, DPFx::CAL_FAE);
+		knock_trees(p.x, p.z, 24.0f, 40.0f);
+	} else if (kind == "gunship_105") {
+		fx_.shell_impact(p, DPFx::CAL_105);
+		knock_trees(p.x, p.z, 4.0f, 9.0f);
+	} else if (kind == "gunship_40") {
+		fx_.shell_impact(p, DPFx::CAL_40);
+	} else if (kind == "gunship_25") {
+		fx_.shell_impact(p, DPFx::CAL_25);
+	} else if (kind == "salvo") { // 12 rounds of 155 in one frame round the point (budget worst case)
+		for (int i = 0; i < 12; ++i) {
+			const float a = static_cast<float>(i) * 2.4f, r = 6.0f + 2.5f * static_cast<float>(i);
+			const float x = p.x + std::cos(a) * r, z = p.z + std::sin(a) * r;
+			fx_.shell_impact(Vector3(x, ground(x, z), z), DPFx::CAL_155);
+		}
+	} else if (kind == "smoke_bank") {
+		fx_.smoke_bank(p, 8.0f, 30.0f, 0.6f);
 	} else if (kind == "flare") { // phase 5: illumination flare bursting 30 m over the point
 		fx_.flare(p + Vector3(0, 30.0f, 0), 25.0f);
 	} else if (kind == "time_skip") { // dev: fx clock + pos.x seconds (tests the clock rebase)
