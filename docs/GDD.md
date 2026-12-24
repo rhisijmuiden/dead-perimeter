@@ -250,20 +250,20 @@ Small forward bases anywhere on the map, built for **early warning**, not for fi
 ### 7.5 High Command and requisitions
 
 - **Command Points (CP)** are earned by: killing the dead, surviving a night with walls intact, repelling a horde, rescuing survivors, capturing sites (coal plant, mine, depots), completing High Command objectives ("hold sector 4 for 3 nights").
-- **Command Rank** (first design, **not built**): rises with total CP earned, each rank unlocks more of the catalogue. As built, **research** unlocks the gear and CP pays for it. Whether ranks still come is an open question (§14).
+- **No ranks** (decided 2026-12-24): the first design had Command Ranks that unlocked gear. Dropped, because **research** already unlocks the gear and CP pays for it.
 - **Command rating** (built, 0–20): +1 per night held, +1 without a breach, +1 per 250 kills. Every level speeds up the supply line and brings more survivors.
 - The **Requisition** screen (radio room) works like a catalogue: pick an item, pay CP, choose a drop-off point.
 - **Delivery** (built: troops by helicopter, vehicles by road convoy): by truck convoy over the road (needs a gate), by cargo helicopter (needs a **helipad**), or by parachute airdrop (anywhere, lands a bit off-target). Deliveries take a short in-game time and can be lost if the drop zone is overrun.
 
-The first design per rank, now read as the order in which gear should arrive:
+The order in which gear should arrive (through research cost and prerequisites):
 
-| Rank | Unlocks (examples) |
+| Step | Gear (examples) |
 |---|---|
-| 1 Lieutenant | Soldiers, ammo crates, supply drops (food, materials, fuel) |
-| 2 Captain | Special forces squad, MG armoured car, mortars |
-| 3 Major | APC, howitzer battery, transport helicopter |
-| 4 Colonel | Main battle tank, attack helicopter (needs helipad), recon drones |
-| 5 General | Armed drones, heavy artillery, airstrike (one-off, very loud) |
+| 1 | Soldiers, ammo crates, supply drops (food, materials, fuel) |
+| 2 | Special forces squad, MG armoured car, mortars |
+| 3 | APC, howitzer battery, transport helicopter |
+| 4 | Main battle tank, attack helicopter (needs helipad), recon drones |
+| 5 | Armed drones, heavy artillery, airstrike (one-off, very loud) |
 
 - **Helicopters**: with a helipad you can order your own helicopters (§7.3).
 - **Drones**: order them from High Command, or build **drone stations** (built, one drone each); a **Drone Operator Room** for patrol routes is the plan. Drones scout wide areas, reveal roaming hordes, spot for artillery and (late) carry small munitions. No micromanagement: assign a drone to a patrol area and it reports.
@@ -319,7 +319,7 @@ Plus two **progress currencies**, not stored in warehouses: **Command Points** (
 
 Holding the coal plant is the start of the late game: you turn the lights back on for a whole area.
 - With enough power on the regional grid you can restart **regional utilities** found on the map: a **groundwater pumping station** (water for every connected base, replaces local pumps) and the **water treatment plant**.
-- Every base, outpost and site you connect counts as **restored territory**. Restored territory raises your Command Rank faster, attracts more survivors and unlocks bigger High Command operations.
+- Every base, outpost and site you connect counts as **restored territory**. Restored territory raises your command rating faster, attracts more survivors and unlocks bigger High Command operations.
 - The loop: capture a site → repair the HV corridor → power utilities → expand to the next area. Power lines are also a weak point: hordes and fire can cut them, so they need guarding.
 
 ## 10. Research tree (proposal)
@@ -378,7 +378,6 @@ Every setting can be changed on the *New Game* screen; presets (Relaxed, Standar
 | **Per-resource unlimited** | Toggle per resource: e.g. unlimited materials but normal food |
 | Research | Normal / Fast / All unlocked |
 | Command Points rate | Normal / Fast / Very fast (anti-grind) |
-| Starting rank | Lieutenant … General |
 | Map size and seed | Small / Medium / Large / Huge, seed field |
 | Ironman | One save, no reloading |
 
@@ -421,4 +420,4 @@ Everything else marked *plan* in this document comes after that, unless Reinder 
 
 ## 14. Open questions
 
-1. **Command Ranks:** keep the design of §7.5 (ranks unlock gear) or drop it? As built, research does this job and CP pays. Adding ranks on top would mean two locks on the same gear. Proposal: drop them.
+None. The last one, Command Ranks, was settled on 2026-12-24: dropped (§7.5).

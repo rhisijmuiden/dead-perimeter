@@ -21,7 +21,7 @@ Modern military, realistic, no sci-fi. Real aircraft are only used as a *referen
 | **Recon aerostat** | 120 CP, silent balloon that watches a 90 m circle. Research `aerostat` |
 | Everything else in this document | Not built |
 
-- **Unlocking goes through research.** The game has no Command Ranks. Where a rank is named below, read it as the order in which things should become available.
+- **Unlocking goes through research.** The game has no ranks (decided 2026-12-24).
 - **CP scale:** a night pays 10 + 5 × night number, +5 without a breach, and 0.2 per kill. CP prices below use this scale.
 - **Friendly fire:** aircraft guns, rockets and the Spectre never hurt your own. Bomb runs and jet strikes are refused when something of yours is in the blast or the target is too close to the base (60 m bombs, 120 m heavy bombs, 160 m fuel-air).
 
@@ -69,7 +69,7 @@ Modern military, realistic, no sci-fi. Real aircraft are only used as a *referen
 
 ### 2.4 Pilots and crew (plan)
 - Every helicopter and jet has a named pilot (survivor portrait system, GDD §8). Pilots gain experience: faster turnarounds, better accuracy, fewer crashes.
-- A downed aircraft becomes a **crash site**: pilot holds out for a limited time, the crash draws the dead (fire + noise). Rescue = CP bonus + pilot keeps rank.
+- A downed aircraft becomes a **crash site**: pilot holds out for a limited time, the crash draws the dead (fire + noise). Rescue = CP bonus + pilot keeps their experience.
 - No anti-air from zombies, so aircraft are only lost to: crashes from damage while hovering low over big hordes (dead pulling at skids at landing zones), running out of fuel far away, friendly fire from heavy artillery, or landing in an overrun zone.
 
 ---
@@ -87,7 +87,7 @@ Below is the plan for a Wren of your own. Today it only flies decoy and bomb run
 | Weapons | Door-mounted 7.62 mm MG (self-defence, light thinning) |
 | Optional loadout | Loudspeaker pod: +noise on purpose to lead hordes (the "Pied Piper") |
 | Noise | High (lowest of the helicopters) |
-| Unlock | Research after `attack_helicopters`. Rank 3 Major |
+| Unlock | Research after `attack_helicopters` |
 | CP cost | Low-medium (~100 CP) |
 | Fuel | Low |
 | Limits | Uses a helipad |
@@ -105,7 +105,7 @@ Below is the plan for a Wren of your own. Today it only flies decoy and bomb run
 | Weapons | 2× door guns (7.62 mm MG) |
 | Capacity | 1 infantry squad (8) or 1 outpost kit (sling load) or 4 survivors + 1 supply crate |
 | Noise | Very high |
-| Unlock | Research: Scout / attack / transport helicopters. Rank 3 Major |
+| Unlock | Research *Transport helicopters* |
 | CP cost | Medium (~150 CP) |
 | Fuel | Medium |
 | Limits | Uses a helipad |
@@ -123,7 +123,7 @@ Below is the plan for a Wren of your own. Today it only flies decoy and bomb run
 | Weapons | Ramp MG only |
 | Capacity | 2 squads, or 1 light vehicle / artillery piece slung, or a large supply load |
 | Noise | Very high (louder than the Mule, longer hearing range) |
-| Unlock | Rank 4 Colonel, needs hangar upgrade "Heavy pad" (occupies 2 pad slots) |
+| Unlock | Research *Heavy pad* (occupies 2 pad slots) |
 | CP cost | High (~250 CP) |
 | Fuel | High |
 | Limits | Max 1 per base, needs heavy pad |

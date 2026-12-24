@@ -23,7 +23,7 @@ Part of the unit design set in `docs/units/`. §0 says what is built; the rest i
 | Noise while firing | 4 each | 1 each |
 
 - **All troops come from High Command** for Command Points, by troop helicopter (20 s). Nobody is trained from survivors.
-- **Unlocking goes through research.** The game has no Command Ranks. Where a rank is named below, read it as the order in which units should become available.
+- **Unlocking goes through research.** The game has no ranks (decided 2026-12-24).
 - **Ranges** are in game metres on the 768 m map.
 - **Outside the walls:** a squad can only get there inside an APC. Units that work outside on foot (recon, engineers, special forces) first need orders for that.
 ## 1. How infantry works
@@ -50,7 +50,7 @@ Every squad uses the same stats so balancing stays readable:
 | Noise | Low / Medium / High / Very high, while firing |
 | Speed | Walk speed; Fast units can outrun a jogging zombie |
 | Cost | CP for requisition (militia: survivor + materials) |
-| Unlock | Research node (the rank is only an order of arrival) |
+| Unlock | Research node |
 
 ### 1.2 Veterancy (fast, no grinding) (built)
 
@@ -62,18 +62,18 @@ Squads gain experience from kills and nights survived: **Green → Regular → V
 |---|---|---|---|---|---|---|
 | 1 | Militia | Burgerwacht | 4 | Medium | 1 survivor each + 20 materials | Start |
 | 2 | Rifle Squad (**built**) | Geweergroep | 4 | Medium | 40 CP | Start, needs 4 free beds |
-| 3 | Machine-Gun Team | MG-team | 2 | High | 50 CP | Lt · `mg_drill` |
-| 4 | Combat Medic | Gevechtshospik | 1 (attached) | Low | 30 CP | Lt · `barracks` |
+| 3 | Machine-Gun Team | MG-team | 2 | High | 50 CP | `mg_drill` |
+| 4 | Combat Medic | Gevechtshospik | 1 (attached) | Low | 30 CP | `barracks` |
 | 5 | Sniper Team (**built**) | Sluipschuttersteam | 2 | Low | 60 CP | `sniper_training` |
-| 6 | Recon Team | Verkenningsteam | 3 | Low | 70 CP | Captain · Recon teams |
-| 7 | Combat Engineers | Genie | 4 | Medium | 80 CP | Captain · `motor_pool` |
-| 8 | Light Mortar Team | Lichte mortiergroep | 2 | High | 40 CP | Captain · `mortar_pit` |
-| 9 | Special Forces Squad | Speciale eenheid | 4 | Low | 150 CP | Captain |
-| 10 | Grenade-Launcher Team | Granaatwerpersteam | 2 | Very high | 120 CP | Major · Heavy MG |
-| 11 | Air Assault Platoon | Luchtmobiel peloton | 6 | Medium | 200 CP | Major · helipad + transport heli |
-| 12 | Forward Observer | Voorwaarts waarnemer | 2 | Low | 120 CP | Major · `howitzer` |
-| 13 | Drone Team | Droneteam | 2 | Low | 140 CP | Colonel · `drones` |
-| 14 | K9 Team | Hondengeleider | 1 + dog | Low / spike | 60 CP | Captain · `barracks` |
+| 6 | Recon Team | Verkenningsteam | 3 | Low | 70 CP | Recon teams |
+| 7 | Combat Engineers | Genie | 4 | Medium | 80 CP | `motor_pool` |
+| 8 | Light Mortar Team | Lichte mortiergroep | 2 | High | 40 CP | `mortar_pit` |
+| 9 | Special Forces Squad | Speciale eenheid | 4 | Low | 150 CP | Own node after `sniper_training` |
+| 10 | Grenade-Launcher Team | Granaatwerpersteam | 2 | Very high | 120 CP | Heavy MG |
+| 11 | Air Assault Platoon | Luchtmobiel peloton | 6 | Medium | 200 CP | helipad + transport heli |
+| 12 | Forward Observer | Voorwaarts waarnemer | 2 | Low | 120 CP | `howitzer` |
+| 13 | Drone Team | Droneteam | 2 | Low | 140 CP | `drones` |
+| 14 | K9 Team | Hondengeleider | 1 + dog | Low / spike | 60 CP | `barracks` |
 
 CP scale: a night pays 10 + 5 × night number, +5 without a breach, and 0.2 per kill (built). The tank and the Spectre gunship cost 400, so infantry stays between 20 and 200.
 

@@ -23,7 +23,7 @@ Out of scope here (covered by other branches): infantry, helicopters and jets, t
 - **Buildings (built):** garage (2 M bays, research `motor_pool`), heavy hangar (2 L bays, research `heavy_armour`), a vehicle gate of 3 cells for the APC and the tank, gravel paths and paved roads. At most 12 vehicles.
 - **Driving (built):** headlights toggle, engine off after 10 s standing still, APC and tank crush the dead, the tank drives through forest and flattens it.
 - **Not built:** every other vehicle, field fuel tanks, wreck recovery, thermal sights, upgrades (§9).
-- **Unlocking goes through research.** The game has no Command Ranks. Where a rank is named below, read it as the order in which things should become available.
+- **Unlocking goes through research.** The game has no ranks (decided 2026-12-24). *Step* below is the order in which vehicles should become available.
 
 **Next to be built** with the remaining game content: a fuel run from petrol stations (§4.3) and quiet outposts (§4.6). The rocket launcher (MLRS) is also a vehicle, see the artillery doc §3.8.
 
