@@ -108,9 +108,9 @@ inline float mg_gun_pitch(bool on_wall) { return on_wall ? 0.06f : 0.12f; } // r
 // Step 3f: height of a vehicle's gun axis (turret pivot) above the ground; the vehicle models are
 // built to these (tracers then start at the drawn muzzle, see update_vehicle_visuals).
 inline float vehicle_turret_height(dp::VehicleKind k) {
-	static constexpr float H[4] = { 2.3f, 2.95f, 2.4f, 2.0f }; // 4x4, MRAP, APC, tank
+	static constexpr float H[dp::VEH_KINDS] = { 2.3f, 2.95f, 2.4f, 2.0f, 1.8f }; // 4x4, MRAP, APC, tank, MLRS pod pivot
 	const int i = static_cast<int>(k);
-	return H[i < 0 ? 0 : (i > 3 ? 3 : i)];
+	return H[i < 0 ? 0 : (i >= dp::VEH_KINDS ? dp::VEH_KINDS - 1 : i)];
 }
 // Step 3d CIWS: barrel cluster height above the cell's ground (tower on a short pedestal, or on the
 // wall top for a wall mount).
@@ -261,7 +261,8 @@ public:
 	// Air support: kind "lure_drop" / "bomb_run" (scout heli), "heavy_bomb_run" / "fuel_air_bomb" (jet), target in metres.
 	bool air_support(const String &kind, double x, double y);
 	Dictionary can_air_support(const String &kind, double x, double y) const; // {ok, reason, cost, eta}
-	// Artillery: kind "mortar" / "howitzer"; {ok, reason, guns, ammo, eta, min_m, max_m[, requires]}.
+	// Artillery: kind "mortar" / "howitzer" / "mlrs" / "mlrs_guided"; {ok, reason, guns, rounds, ammo, eta, danger,
+	// min_m, max_m[, requires][, launcher]} (danger: rockets that may hit our own people or buildings).
 	Dictionary fire_mission(const String &kind, double x, double y, int rounds);
 	Dictionary can_fire_mission(const String &kind, double x, double y, int rounds) const;
 	int cease_fire(const String &kind);
@@ -601,7 +602,7 @@ private:
 	bool start_collapse(StructVisual &v); // rebuild_structure_visuals: true = the root is taken over
 	void finish_collapse(const Collapse &c);
 	void set_char(StructVisual &v, int level);
-	void update_arty_streaks();
+	void update_arty_streaks(float sim);
 	void knock_trees(float x, float z, float r_full, float r_part); // dp_look lean + splinters
 	float ground(float x, float y) const;
 	Vector3 world_pos(float x, float y, float lift = 0.0f) const;
@@ -779,7 +780,7 @@ private:
 		float wheel_off[12] = {}; // smoothed suspension offset per wheel (2 sides x up to 6 axles)
 		float exhaust_acc = 0.0f, dust_acc = 0.0f, mark_d = 0.0f;
 	};
-	static constexpr int VEH_KINDS = 4;
+	static constexpr int VEH_KINDS = dp::VEH_KINDS;
 	static constexpr int VEH_SPOTS = 6; // headlight spot lights, nearest the camera (+ 2 flash lights = 8 vehicle lights)
 	std::vector<VehVisual> veh_vis_;
 	MMBatch veh_body_mm_[VEH_KINDS], veh_turret_mm_[VEH_KINDS], veh_gun_mm_[VEH_KINDS];

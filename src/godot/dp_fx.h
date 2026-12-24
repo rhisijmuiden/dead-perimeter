@@ -85,6 +85,11 @@ public:
 	// a flash, a ground shock ring and dust when `ground_y` is within reach).
 	void muzzle_blast(const Vector3 &pos, const Vector3 &dir, int size, float ground_y);
 
+	// MLRS: a rocket leaves the pod (flash at the mouth, flame and a rolling dust cloud behind the
+	// launcher), and one step of its white smoke trail while the motor burns.
+	void rocket_launch(const Vector3 &mouth, const Vector3 &tail, const Vector3 &dir, float ground_y);
+	void rocket_trail(const Vector3 &pos, const Vector3 &vel);
+
 	// Phase 6 (FX 2): shell, rocket and bomb impacts scaled by calibre. Explosion plus a crater
 	// decal (pooled, fades), a dirt fountain, clods thrown high, a second shock ring and a lingering
 	// smoke / dust bank for the big ones; camera shake grows with calibre (the rig drops it with

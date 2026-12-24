@@ -12,7 +12,7 @@
 | Player-called fire missions of 1 / 3 / 6 rounds per gun on spotted targets, cease fire | **Built** |
 | Fog of war and spotting by everything that sees, plus radar and sensor contacts | **Built** |
 | Calibre-based impacts, craters, muzzle blasts, incoming shell streaks | **Built** (PR 52), looks only |
-| MLRS (area salvo and precision strike) | **Next** |
+| MLRS (area salvo and precision strike) | **Built** |
 | Illumination shells (light up or lure) | **Next** |
 | Overwatch, airburst, incendiary, precision howitzer shell, pre-registered targets | Not built |
 | Light and heavy mortar, light howitzer, self-propelled howitzer, 203 mm | Not built |
@@ -46,7 +46,7 @@ Design rules:
 | 5 | Howitzer (155 mm) | Fixed gun, 3×3 cells | 100 m | 1,100 m (whole map) | 1 per 10 / 13 / 18 s with 3 / 2 / 1 crew | 3 | Very high | `howitzer` | **Built** |
 | 6 | Self-propelled howitzer (155 mm) | Tracked vehicle | 100 m | 1,100 m (whole map) | Medium (burst) | 4 | Very high, plus engine | `howitzer` + `heavy_armour` | Plan |
 | 7 | Heavy artillery (203 mm) | Fortified emplacement | 200 m | Whole map | Very slow | 4 | Extreme | after `howitzer` | Plan |
-| 8 | Rocket artillery (MLRS, 12 tubes) | Launcher vehicle | 200 m | Whole map | One huge salvo, long reload | 3 | Extreme | own node after `howitzer` + `heavy_armour` | **Next** |
+| 8 | Rocket artillery (MLRS, 12 tubes) | Launcher vehicle | 200 m | Whole map | One huge salvo, long reload | 3 | Extreme | `mlrs`, after `howitzer` + `heavy_armour` | **Built** |
 
 The howitzer already reaches the whole map, so heavier guns must earn their place with a bigger effect, not with range.
 
@@ -101,11 +101,11 @@ Friendly fire (GDD decision): only **heavy artillery (7)** and **rocket artiller
 - **Danger:** can hit your own walls and buildings if the target is too close; 200 m minimum range.
 - **Visual:** the ground shakes (camera shake near the gun), dust falls from nearby roofs, the impact throws trees and leaves a deep crater (craters fade after a few minutes, see §8).
 
-### 3.8 Rocket artillery (MLRS) (next to be built)
+### 3.8 Rocket artillery (MLRS) (built)
 - **Role:** one enormous area salvo. Wipes out a horde column in a single strike, then needs a long reload.
 - **Cost:** ordered **separately** from High Command (its own requisition, not part of a battery): 350 CP, 3 crew, needs a heavy hangar bay.
 - **Mobile:** the launcher is a vehicle. Park it next to your artillery at the base, or drive it to a **firing position** anywhere on the map (an outpost, a hill near a bridge, a captured site) to reach further. A parked launcher outside the walls is vulnerable and loud, so give it an escort or park it behind razor wire. To reload it drives back to its hangar bay (there is no resupply truck in the game).
-- **Starting values** (proposed 2026-12-24, to be tuned while building):
+- **Values as built:**
 
   | | Area salvo | Precision strike |
   |---|---|---|
@@ -114,7 +114,7 @@ Friendly fire (GDD decision): only **heavy artillery (7)** and **rocket artiller
   | Spread | anywhere in a 45 m radius | 2 m |
   | Ammo per rocket | 10 | 20 |
   | Minimum range | 200 m | 200 m |
-  | Reload | 180 s in the bay | 15 s per rocket used, in the bay |
+  | Reload | 15 s per rocket, in the bay (180 s for all 12) | same |
 
 - **Two fire modes** (decided by Reinder 2026-12-13):
   - **Area salvo:** all 12 rockets with unguided warheads saturate a large area. Wide spread, can hit your own buildings.
@@ -151,8 +151,8 @@ In the game the artillery nodes sit in the **defence** branch, after `mg_drill`.
 | Howitzer | 155 mm howitzer | Mortar pit | **Built** |
 | Illumination rounds | Mortar flares: light up or lure | Mortar pit | **Next** |
 | Long-burn illumination | Big 150 s howitzer flares | Howitzer + Illumination rounds | **Next** |
-| Rocket artillery | MLRS requisition, area salvo | Howitzer + `heavy_armour` | **Next** |
-| Laser designation | Sniper teams and drones mark a target: MLRS precision strike | Rocket artillery + `sniper_training` | **Next** |
+| Rocket artillery | MLRS requisition, area salvo | Howitzer + `heavy_armour` | **Built** |
+| Laser designation | Sniper teams and drones mark a target: MLRS precision strike | Rocket artillery + `sniper_training` | **Built** |
 | Improved fuzes | HE airburst for all guns | Mortar pit | Plan |
 | Incendiary mortar rounds | Incendiary for mortars | Mortar pit | Plan |
 | Incendiary shells | Incendiary for howitzers and heavier | Howitzer + Incendiary mortar rounds | Plan |
@@ -161,7 +161,7 @@ In the game the artillery nodes sit in the **defence** branch, after `mg_drill`.
 | Heavy artillery emplacement | 203 mm casemate | Howitzer + `wall_t7` | Plan |
 | Noise-dampening gun pits | Lower gun noise for all fixed artillery | Howitzer | Plan |
 
-**Laser designation in play:** a sniper team outside the walls selects "Designate", clicks a target (the head of a horde column, a bridge pier), and the target shows in the Call fire panel as *Laser-marked*. An MLRS precision strike on a laser-marked target has almost no spread and works even when the target moves. The sniper team must keep line of sight until impact; if they are found, the mark is lost. As built, a squad only gets outside the walls in an APC (load, drive out, unload), so a **drone** will be the usual marker until quiet outposts exist.
+**Laser designation in play:** a sniper team outside the walls selects "Designate", clicks a target (the head of a horde column, a bridge pier), and the target shows in the Call fire panel as *Laser-marked*. An MLRS precision strike on a laser-marked target has almost no spread and works even when the target moves. The sniper team must keep line of sight until impact; if they are found, the mark is lost. **As built** there is no Designate order: a point counts as marked when a flying recon drone or attack helicopter sees it, or when a sniper within 80 m has it in line of sight at the moment you fire. The rockets go to the point, they do not follow a moving target. As built, a squad only gets outside the walls in an APC (load, drive out, unload), so a **drone** will be the usual marker until quiet outposts exist.
 
 ## 5. Spotting and fire control
 
@@ -200,7 +200,7 @@ In the game the artillery nodes sit in the **defence** branch, after `mg_drill`.
 
 - **Fire Direction Centre** (plan): an optional tent that tightens the spread of howitzers near it. Never required, because the guns already work without it.
 - The **radio mast** in the game attracts survivors and has no artillery role. A spotter link range is dropped for now: it would take away something that works.
-- **Target marker:** as built it shows min and max range rings around each crewed gun and turns red with the reason when the shot is refused. To add: the expected spread, and the orange friendly-fire warning for heavy guns and the MLRS.
+- **Target marker:** as built it shows min and max range rings around each crewed gun and turns red with the reason when the shot is refused. To add: the expected spread, and the friendly-fire warning for heavy guns. The MLRS has both: a circle for the spread, plus a red ring and a text line when your own people or buildings are in the blast.
 
 ## 6. Orders, without micromanagement
 

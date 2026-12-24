@@ -5636,11 +5636,11 @@ const Color K_HEADLIGHT = hex(0xFFF1D6);
 
 // Hull length / width per kind (metres), turret pivot (hull local), gun trunnion (turret local) and
 // muzzle distance ahead of the trunnion. Pivot heights match vehicle_turret_height().
-constexpr float VEH_LEN[4] = { 4.6f, 5.6f, 6.6f, 7.4f };
-constexpr float VEH_WID[4] = { 2.0f, 2.4f, 2.8f, 3.5f };
-constexpr float VEH_TURRET_Z[4] = { 0.15f, 0.2f, -0.3f, 0.35f };
-constexpr float VEH_TRUNNION_Z[4] = { -0.05f, 0.0f, -0.6f, -1.0f };
-constexpr float VEH_MUZZLE[4] = { 1.47f, 1.42f, 2.45f, 5.6f };
+constexpr float VEH_LEN[dp::VEH_KINDS] = { 4.6f, 5.6f, 6.6f, 7.4f, 7.6f };
+constexpr float VEH_WID[dp::VEH_KINDS] = { 2.0f, 2.4f, 2.8f, 3.5f, 2.7f };
+constexpr float VEH_TURRET_Z[dp::VEH_KINDS] = { 0.15f, 0.2f, -0.3f, 0.35f, 1.75f };
+constexpr float VEH_TRUNNION_Z[dp::VEH_KINDS] = { -0.05f, 0.0f, -0.6f, -1.0f, 1.0f };
+constexpr float VEH_MUZZLE[dp::VEH_KINDS] = { 1.47f, 1.42f, 2.45f, 5.6f, 4.1f };
 constexpr float VEH_PARK_ELEV = 0.1f; // tank gun elevation while parked in its bay (rad)
 // Roll-up doors hang in front of the guide rails (door panel back face at -hz - 0.30, shell
 // local); a parked vehicle keeps its muzzle BAY_DOOR_CLEAR ahead of the bay centre at most + hz.
@@ -5648,20 +5648,22 @@ constexpr float BAY_DOOR_Z = 0.34f;
 constexpr float BAY_DOOR_CLEAR = 0.22f;
 const Vector3 VEH_COAX(0.42f, -0.08f, -0.8f); // tank coax muzzle (gun local)
 // Headlight lamps (hull local, +x side; mirrored).
-const Vector3 VEH_LAMP[4] = { Vector3(0.72f, 1.0f, -2.34f), Vector3(0.75f, 1.3f, -2.86f), Vector3(1.05f, 1.5f, -2.98f), Vector3(1.45f, 1.26f, -2.99f) };
+const Vector3 VEH_LAMP[dp::VEH_KINDS] = { Vector3(0.72f, 1.0f, -2.34f), Vector3(0.75f, 1.3f, -2.86f), Vector3(1.05f, 1.5f, -2.98f), Vector3(1.45f, 1.26f, -2.99f),
+	Vector3(0.95f, 0.92f, -3.76f) };
 // Crew figure (turret local, waist at the hatch rim); kinds without a visible crew have y > 50.
-const Vector3 VEH_CREW[4] = { Vector3(0.0f, -0.42f, 0.42f), Vector3(0, 99, 0), Vector3(-0.3f, 0.2f, 0.4f), Vector3(0.6f, 0.44f, 0.45f) };
+const Vector3 VEH_CREW[dp::VEH_KINDS] = { Vector3(0.0f, -0.42f, 0.42f), Vector3(0, 99, 0), Vector3(-0.3f, 0.2f, 0.4f), Vector3(0.6f, 0.44f, 0.45f), Vector3(0, 99, 0) };
 
 struct WheelSet {
 	int axles;
 	float z[6];
 	float x, y, r, w;
 };
-const WheelSet VEH_WHEELS[4] = {
+const WheelSet VEH_WHEELS[dp::VEH_KINDS] = {
 	{ 2, { -1.45f, 1.45f }, 0.86f, 0.45f, 0.45f, 0.34f },
 	{ 2, { -1.75f, 1.6f }, 1.0f, 0.58f, 0.58f, 0.42f },
 	{ 4, { -2.35f, -1.05f, 0.95f, 2.25f }, 1.18f, 0.55f, 0.55f, 0.4f },
 	{ 6, { -2.45f, -1.47f, -0.49f, 0.49f, 1.47f, 2.45f }, 1.44f, 0.4f, 0.36f, 0.5f },
+	{ 3, { -2.55f, 1.15f, 2.45f }, 1.12f, 0.56f, 0.56f, 0.42f },
 };
 constexpr float MARK_STEP = 2.4f; // m driven per tyre / track print segment (per side)
 constexpr int VEH_WHEELS_MAX = 16; // tank: 6 road wheels + idler + sprocket per side
@@ -5669,11 +5671,12 @@ constexpr float TRACK_X = 1.44f, TRACK_W = 0.62f, TRACK_PITCH = 0.32f;
 constexpr float BEAM_LEN = 16.0f, BEAM_DEG = 17.0f;
 // Phase 4: mud line (m above the ground) for the paint shader, exhaust outlet and direction
 // (hull local), rear tyre / track contact (z) for dust and prints, gun run-back (m).
-constexpr float VEH_MUD[4] = { 0.95f, 1.25f, 1.15f, 1.05f };
-const Vector3 VEH_EXHAUST[4] = { Vector3(0.7f, 0.42f, 2.35f), Vector3(1.0f, 2.78f, -1.95f), Vector3(1.45f, 1.55f, 1.9f), Vector3(1.05f, 1.25f, 3.64f) };
-const Vector3 VEH_EXHAUST_DIR[4] = { Vector3(0.1f, 0.15f, 1.0f), Vector3(0.0f, 1.0f, 0.1f), Vector3(1.0f, 0.3f, 0.2f), Vector3(0.0f, 0.5f, 1.0f) };
-constexpr float VEH_REAR[4] = { 1.45f, 1.6f, 2.25f, 3.0f };
-constexpr float VEH_RECOIL[4] = { 0.04f, 0.04f, 0.12f, 0.5f };
+constexpr float VEH_MUD[dp::VEH_KINDS] = { 0.95f, 1.25f, 1.15f, 1.05f, 1.15f };
+const Vector3 VEH_EXHAUST[dp::VEH_KINDS] = { Vector3(0.7f, 0.42f, 2.35f), Vector3(1.0f, 2.78f, -1.95f), Vector3(1.45f, 1.55f, 1.9f), Vector3(1.05f, 1.25f, 3.64f),
+	Vector3(1.0f, 2.6f, -1.55f) };
+const Vector3 VEH_EXHAUST_DIR[dp::VEH_KINDS] = { Vector3(0.1f, 0.15f, 1.0f), Vector3(0.0f, 1.0f, 0.1f), Vector3(1.0f, 0.3f, 0.2f), Vector3(0.0f, 0.5f, 1.0f), Vector3(0.0f, 1.0f, 0.1f) };
+constexpr float VEH_REAR[dp::VEH_KINDS] = { 1.45f, 1.6f, 2.25f, 3.0f, 2.45f };
+constexpr float VEH_RECOIL[dp::VEH_KINDS] = { 0.04f, 0.04f, 0.12f, 0.5f, 0.0f };
 constexpr float VEH_SUSP_TRAVEL = 0.16f;
 constexpr int VEH_SPOTS_Q[4] = { 2, 3, 4, 6 }; // headlight spot lights per quality (nearest the camera)
 
@@ -6125,6 +6128,25 @@ void vehicle_details(int k, MeshBuilder &mb) {
 			stencil_c(mb, Vector3(0.0f, 1.36f, -3.165f), X * -1.0f, Y, Z * -1.0f, 0.1f, 4, seed + 9u);
 			break;
 		}
+		case 4: { // MLRS truck
+			for (int sd = -1; sd <= 1; sd += 2) {
+				const float s = static_cast<float>(sd);
+				abox(mb, Vector3(s * 1.1f - 0.1f, 0.95f, 3.74f), Vector3(s * 1.1f + 0.1f, 1.08f, 3.78f), K_TAILLAMP);
+				abox(mb, Vector3(s * 1.255f - 0.012f, 1.05f, -2.62f), Vector3(s * 1.255f + 0.012f, 2.5f, -2.59f), K_DARK); // door seam
+				abox(mb, Vector3(s * 1.255f - 0.02f, 1.6f, -2.5f), Vector3(s * 1.255f + 0.02f, 1.65f, -2.3f), K_DARK);
+				abox(mb, Vector3(s * 1.25f, 1.75f, -3.5f), Vector3(s * 1.5f, 1.79f, -3.46f), K_DARK); // mirror
+				abox(mb, Vector3(s * 1.44f, 1.6f, -3.52f), Vector3(s * 1.52f, 2.0f, -3.43f), K_DARK);
+				stencil_c(mb, Vector3(s * 1.262f, 1.32f, -3.05f), Z * -s, Y, X * s, 0.15f, 4, seed + 31u);
+				jerrycan(mb, Vector3(s * 1.12f, 0.98f, -1.1f), true, vary(K_OLIVE_DK, seed + 60u + sd, 0.06f));
+				jerrycan(mb, Vector3(s * 1.12f, 0.98f, -0.72f), true, vary(K_OLIVE_DK, seed + 64u + sd, 0.06f));
+				// Stabiliser jacks behind the rear axle.
+				tube(mb, Vector3(s * 0.95f, 1.0f, 3.35f), Vector3(s * 0.95f, 0.42f, 3.35f), 0.07f, K_STEEL);
+				abox(mb, Vector3(s * 0.95f - 0.16f, 0.36f, 3.19f), Vector3(s * 0.95f + 0.16f, 0.42f, 3.51f), K_DARK);
+			}
+			sodium_mark(mb, Vector3(-0.6f, 1.0f, 3.756f), X * -1.0f, Y, Z, 0.06f);
+			stencil_c(mb, Vector3(0.0f, 1.32f, -3.79f), X * -1.0f, Y, Z * -1.0f, 0.14f, 4, seed + 15u);
+			break;
+		}
 		default: { // MBT
 			for (int sd = -1; sd <= 1; sd += 2) {
 				const float s = static_cast<float>(sd);
@@ -6273,6 +6295,38 @@ Ref<ArrayMesh> make_vehicle_body(int k, const Ref<Material> &mat) {
 			tube(mb, Vector3(1.1f, 2.1f, 3.0f), Vector3(1.12f, 3.4f, 3.05f), 0.012f, K_DARK);
 			break;
 		}
+		case 4: { // MLRS: 6x6 truck, armoured cab, open frame under the rocket pod
+			abox(mb, Vector3(-0.5f, 0.6f, -3.4f), Vector3(0.5f, 0.92f, 3.7f), K_DARK); // frame
+			for (int a = 0; a < 3; ++a) {
+				tube(mb, Vector3(-1.05f, 0.56f, VEH_WHEELS[4].z[a]), Vector3(1.05f, 0.56f, VEH_WHEELS[4].z[a]), 0.08f, K_DARK);
+			}
+			abox(mb, Vector3(-1.2f, 0.55f, -3.8f), Vector3(1.2f, 0.82f, -3.55f), K_STEEL); // bumper
+			slab(mb, 1.0f, 1.25f, -3.74f, -1.75f, 1.55f, 1.25f, -3.74f, -1.75f, vc(K_OLIVE, 1), true); // cab, lower half
+			slab(mb, 1.55f, 1.25f, -3.74f, -1.75f, 2.62f, 1.12f, -3.32f, -1.8f, vc(K_OLIVE, 2)); // cab, upper half
+			abox(mb, Vector3(-0.85f, 0.85f, -3.78f), Vector3(0.85f, 1.2f, -3.72f), K_DARK); // grille
+			mbox(mb, Vector3(0.8f, 0.83f, -3.83f), Vector3(1.1f, 1.0f, -3.76f), K_HEADLAMP);
+			for (int sd = -1; sd <= 1; sd += 2) { // two armoured panes and the door windows
+				const float x0 = sd * 0.06f, x1 = sd * 1.05f;
+				hexk(mb, Vector3(x0, 1.72f, -3.72f), Vector3(x1, 1.72f, -3.72f), Vector3(x1, 1.72f, -3.62f), Vector3(x0, 1.72f, -3.62f), Vector3(x0, 2.4f, -3.45f),
+						Vector3(sd * 0.98f, 2.4f, -3.45f), Vector3(sd * 0.98f, 2.4f, -3.36f), Vector3(x0, 2.4f, -3.36f), K_GLASS);
+			}
+			mbox(mb, Vector3(1.17f, 1.75f, -3.2f), Vector3(1.24f, 2.3f, -2.7f), K_GLASS);
+			mbox(mb, Vector3(1.17f, 1.75f, -2.5f), Vector3(1.24f, 2.3f, -2.05f), K_GLASS);
+			for (int a = 0; a < 3; ++a) { // mudguards
+				const float z = VEH_WHEELS[4].z[a];
+				if (a > 0) {
+					mbox(mb, Vector3(0.86f, 1.17f, z - 0.62f), Vector3(1.35f, 1.24f, z + 0.62f), vc(K_OLIVE_DK, 3 + a));
+				}
+			}
+			abox(mb, Vector3(-1.2f, 0.92f, -1.65f), Vector3(1.2f, 1.02f, 0.4f), vc(K_OLIVE_DK, 6)); // deck behind the cab
+			mbox(mb, Vector3(0.62f, 0.5f, -1.55f), Vector3(1.25f, 0.95f, 0.35f), vc(K_OLIVE, 7)); // fuel tank and bins
+			abox(mb, Vector3(-0.75f, 1.02f, -1.6f), Vector3(0.75f, 1.75f, -1.2f), vc(K_OLIVE_DK, 8)); // power pack
+			tube(mb, Vector3(1.0f, 1.0f, -1.55f), Vector3(1.0f, 2.6f, -1.55f), 0.07f, K_DARK); // exhaust stack
+			annulus(mb, Vector3(0, 0.92f, VEH_TURRET_Z[4]), 0.0f, 0.78f, 0.22f, 14, K_STEEL); // slewing ring
+			abox(mb, Vector3(-1.2f, 0.6f, 3.6f), Vector3(1.2f, 0.92f, 3.74f), vc(K_OLIVE_DK, 9)); // rear beam
+			tube(mb, Vector3(-0.95f, 2.6f, -1.95f), Vector3(-0.97f, 4.0f, -1.9f), 0.012f, K_DARK);
+			break;
+		}
 		default: { // MBT: low hull between the tracks, skirts, flat glacis, engine deck
 			slab(mb, 0.35f, 1.12f, -3.2f, 3.3f, 1.0f, 1.12f, -3.5f, 3.5f, K_OLIVE_MUD, true);
 			hexk(mb, Vector3(-1.8f, 1.0f, -3.55f), Vector3(1.8f, 1.0f, -3.55f), Vector3(1.8f, 1.0f, 3.55f), Vector3(-1.8f, 1.0f, 3.55f), Vector3(-1.75f, 1.42f, -2.35f),
@@ -6333,6 +6387,16 @@ Ref<ArrayMesh> make_vehicle_turret(int k, const Ref<Material> &mat) {
 			}
 			break;
 		}
+		case 4: { // MLRS: turntable, two arms to the pod hinge at the back, lift rams
+			abox(mb, Vector3(-0.8f, -0.66f, -0.8f), Vector3(0.8f, -0.5f, 1.2f), K_OLIVE_DK);
+			for (int sd = -1; sd <= 1; sd += 2) {
+				const float s = static_cast<float>(sd);
+				hexk(mb, Vector3(s * 0.62f, -0.5f, 0.4f), Vector3(s * 0.8f, -0.5f, 0.4f), Vector3(s * 0.8f, -0.5f, 1.25f), Vector3(s * 0.62f, -0.5f, 1.25f),
+						Vector3(s * 0.62f, 0.02f, 0.82f), Vector3(s * 0.8f, 0.02f, 0.82f), Vector3(s * 0.8f, 0.02f, 1.18f), Vector3(s * 0.62f, 0.02f, 1.18f), K_OLIVE, true);
+				cyl(mb, Vector3(s * 0.3f, -0.5f, -0.55f), Vector3(s * 0.3f, -0.14f, 0.1f), 0.09f, 8, K_STEEL); // ram
+			}
+			break;
+		}
 		default: { // MBT: wedge turret, arrowhead add-on armour, bustle basket, cupola, sight
 			slab(mb, -0.55f, 1.45f, -1.35f, 1.35f, 0.38f, 1.3f, -1.15f, 1.25f, K_OLIVE, true);
 			for (int sd = -1; sd <= 1; sd += 2) {
@@ -6390,6 +6454,25 @@ Ref<ArrayMesh> make_vehicle_gun(int k, const Ref<Material> &mat) {
 			cyl(mb, Vector3(0, 0, -0.25f), Vector3(0, 0, -0.75f), 0.085f, 8, K_OLIVE_DK);
 			cyl(mb, Vector3(0, 0, -0.75f), Vector3(0, 0, -len + 0.18f), 0.052f, 8, K_DARK, false);
 			cyl(mb, Vector3(0, 0, -len + 0.18f), Vector3(0, 0, -len), 0.08f, 8, K_DARK);
+			break;
+		}
+		case 4: { // rocket pod: 3 x 4 tubes in a ribbed box, hinged near its tail
+			const float x = 1.24f, y0 = 0.05f, y1 = 1.12f, zf = -len, zr = 0.55f;
+			abox(mb, Vector3(-x, y0, zf + 0.06f), Vector3(x, y1, zr - 0.06f), K_OLIVE, true);
+			for (int r = 0; r < 5; ++r) { // stiffener ribs round the box
+				const float z = zf + 0.06f + (zr - zf - 0.24f) * static_cast<float>(r) / 4.0f;
+				abox(mb, Vector3(-x - 0.05f, y0 - 0.04f, z), Vector3(x + 0.05f, y1 + 0.05f, z + 0.12f), K_OLIVE_DK, true);
+			}
+			for (int c = 0; c < 4; ++c) {
+				for (int r = 0; r < 3; ++r) {
+					const float tx = -0.9f + 0.6f * static_cast<float>(c), ty = 0.24f + 0.34f * static_cast<float>(r);
+					cyl(mb, Vector3(tx, ty, zf + 0.07f), Vector3(tx, ty, zf - 0.02f), 0.155f, 10, K_STEEL); // tube mouth
+					cyl(mb, Vector3(tx, ty, zf + 0.0f), Vector3(tx, ty, zf - 0.03f), 0.125f, 10, K_DARK);
+					cyl(mb, Vector3(tx, ty, zr - 0.07f), Vector3(tx, ty, zr + 0.02f), 0.14f, 8, K_DARK); // nozzle end
+				}
+			}
+			stencil_c(mb, Vector3(x + 0.003f, 0.6f, -1.6f), Vector3(0, 0, -1), Vector3(0, 1, 0), Vector3(1, 0, 0), 0.3f, 4, 97u);
+			stencil_c(mb, Vector3(-x - 0.003f, 0.6f, -1.6f), Vector3(0, 0, 1), Vector3(0, 1, 0), Vector3(-1, 0, 0), 0.3f, 4, 97u);
 			break;
 		}
 		default: { // 120 mm smoothbore: mantlet, thermal sleeve (olive), fume extractor, muzzle, coax
@@ -6787,7 +6870,7 @@ void DPWorld::update_vehicle_visuals(float real_dt) {
 			vv->id = veh.id;
 		}
 		vv->seen = true;
-		const int k = std::clamp(static_cast<int>(veh.kind), 0, 3);
+		const int k = std::clamp(static_cast<int>(veh.kind), 0, VEH_KINDS - 1);
 		const bool alive = veh.alive();
 		const dp::Vec2 f = dp::yaw_dir(veh.yaw);
 		// Parked in its bay (core parks it facing the doors): turret straight ahead, the tank's gun
@@ -6883,7 +6966,7 @@ void DPWorld::update_vehicle_visuals(float real_dt) {
 		put_basis(p, tg.basis, tg.origin);
 		put_color(p, col);
 		write_custom(p, 16, lamps, wreck, th_y, VEH_MUD[k]);
-		vv->muzzle = tg.xform(Vector3(0, 0, -VEH_MUZZLE[k]));
+		vv->muzzle = tg.xform(Vector3(0, k == 4 ? 0.58f : 0.0f, -VEH_MUZZLE[k]));
 		vv->coax = k == 3 ? tg.xform(VEH_COAX) : vv->muzzle;
 		vv->has_muzzle = true;
 		// Wheels spin with the distance driven, front axles steer, each wheel follows the ground
@@ -6951,7 +7034,11 @@ void DPWorld::update_vehicle_visuals(float real_dt) {
 				vv->dpitch_v += 0.35f * std::cos(rel);
 				vv->droll_v += 0.25f * std::sin(rel);
 				if (fx_.ready()) {
-					fx_.muzzle_blast(vv->muzzle, gdir, 2, ground(vv->muzzle.x, vv->muzzle.z));
+					if (k == 4) { // rocket: the blast comes out of the back of the pod
+						fx_.rocket_launch(vv->muzzle, tg.xform(Vector3(0, 0.6f, 0.6f)), gdir, ground(vx, vy));
+					} else {
+						fx_.muzzle_blast(vv->muzzle, gdir, 2, ground(vv->muzzle.x, vv->muzzle.z));
+					}
 				}
 			} else {
 				if (k != 3) {

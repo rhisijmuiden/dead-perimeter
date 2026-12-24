@@ -1500,6 +1500,7 @@ smoke, tracks in the mud, wrecks burning and muzzle blast art come in 3g. Number
 | `mrap` | MRAP with weapon station | medium | 160 | 3 | 900 | 0.5 | 5 / 11 | remote .50 cal (as above, hit 45 %) | 30 / 10 | 4 | `motor_pool` |
 | `apc` | Wheeled APC (8×8) | medium | 220 | 3 (+ carries 1 squad) | 1300 | 0.6 | 5 / 12 | 30 mm autocannon (range 90 m, 1 shot / 0.4 s, splash 2.5 m, dmg 200) | 35 / 12 | 4 | `motor_pool` |
 | `mbt` | Main battle tank | heavy | 400 | 4 | 4000 | 0.9 | 4 / 8 | 120 mm gun (range 150 m, reload 6 s, HE splash 7 m, dmg 400 centre → 100 edge, min range 15 m) + coax MG (range 60 m, 1 shot / 0.1 s, hit 35 %, dmg 100) | 55 / 18 | 12 | `heavy_armour` (needs a `heavy_hangar`) |
+| `mlrs` | Rocket launcher truck | heavy | 350 | 3 | 600 | 0.3 | 5 / 12 | none for direct fire: 12 rockets, see "Artillery: MLRS" | 35 / 12 | 6 | `mlrs` (needs a `heavy_hangar`, fits a `vehicle_gate`) |
 
 - `get_requisitions` gets these ids. Reasons: `ERR_NO_CP`, `ERR_NOT_RESEARCHED`, `ERR_NO_BEDS` (crew are soldiers
   for housing/rations), `ERR_NO_GATE` (no gate in the outer wall and the base is walled: vehicles cannot get in),
@@ -2603,7 +2604,7 @@ in, stay stuck until the cell is full of them (alive or dead), then the rest cli
 Playtest 2026-12-20: Reinder misses artillery that fires at short and long range. Design source:
 `docs/units/artillery.md`, compressed to the 768 m map. This slice: two
 fixed guns, player-called HE fire missions on spotted targets. Not yet: Overwatch (auto-fire),
-illumination / incendiary / airburst rounds, mobile guns, MLRS, trees broken by shells. Core:
+illumination / incendiary / airburst rounds, mobile guns (the MLRS has its own section below). Core:
 `src/core/game_artillery.cpp`; numbers in `game.h` (`ARTY_*`, `MORTAR_*`, `HOWITZER_*`).
 
 ### Buildings (Defence tab, slots 6 and 7)
@@ -2684,6 +2685,42 @@ illumination / incendiary / airburst rounds, mobile guns, MLRS, trees broken by 
   "Cease fire" buttons.
 - HUD alerts: mission ordered (toast), mission done with kills ("Show" jumps to the target).
 - Research icons: `mortar_pit` and `howitzer`. i18n EN + NL.
+
+## Artillery: MLRS
+
+Design: `docs/units/artillery.md` §3.8. A launcher truck (`VehicleKind::Mlrs`, requisition `mlrs`) with two
+fire mission kinds on the same API as the guns: `"mlrs"` (area salvo) and `"mlrs_guided"` (precision strike).
+Core: `src/core/game_mlrs.cpp` (checks, launcher state machine) + `game_artillery.cpp` (flight, impact).
+Numbers: `MLRS_*` in `game.h`.
+
+| | `mlrs` | `mlrs_guided` |
+|---|---|---|
+| Rockets | everything in the pod (12, at least 6) | 1-6 |
+| Scatter radius | 45 m | 2 m |
+| Interval | 0.5 s | 1.5 s |
+| Ammo per rocket | 10 | 20 |
+| Target must be | spotted (as the guns) | marked: a flying recon drone or attack helicopter sees it, or a sniper within 80 m has line of sight |
+| Research | `mlrs` (90 RP, 6 h, `howitzer` + `heavy_armour`) | `laser_designation` (80 RP, 5 h, `mlrs` + `sniper_training`) |
+
+- Range 200-1100 m. Per rocket: kill 8 m, 120 damage falling off to 18 m, 120 damage to structures within
+  5 m, trees fall within 3.5 m. **It hits our own people, vehicles and buildings** (cause `DEATH_ROCKET`); the
+  shot is allowed, the check only warns with `danger`.
+- One launcher per mission: the nearest one that can fire. It fires standing still: 4 s setup (pod up and turned),
+  then the ripple. In its bay it first drives onto the apron, and returns by itself afterwards; if it cannot
+  get out within 60 s the mission is called off. A new drive order cancels the mission.
+- Reload only in the hangar bay, 15 s per rocket (180 s for a full pod).
+- Noise source `"mlrs"` = 60 x its own value (decays in 20 s). After an area salvo the target pulls nearby walkers
+  like a bomb run does.
+- `can_fire_mission` adds `rounds` (rockets that would go), `danger` and `launcher` (vehicle id). Extra reasons, in
+  order: `ERR_NO_LAUNCHER`, `ERR_LAUNCHER_MOVING`, `ERR_LAUNCHER_BUSY`, `ERR_RELOADING`, `ERR_OUT_OF_RANGE`,
+  `ERR_TOO_CLOSE`, then `ERR_NOT_SPOTTED` / `ERR_NOT_MARKED`, `ERR_NO_AMMO`, or the drive check's reason for the roll-out.
+- `get_state()["artillery"]` has `mlrs` and `mlrs_guided` next to the guns (`guns` = launchers, `crewed` = ready to
+  fire this kind, plus `loaded`); launchers are in `pieces` with `vehicle` instead of `cell`. `get_vehicles()`
+  adds `rockets`, `rockets_max`, `fire_mission`. The three artillery signals carry the mission kind.
+- Render: 6x6 truck, pod on a turntable hinged at its tail; flash and back blast per rocket
+  (`DPFx::rocket_launch`), white trail while the motor burns (2.2 s, `rocket_trail`).
+- UI: two rows in the Artillery section (no rounds picker for the salvo; without a launcher a link to the Vehicles
+  tab), scatter circle at the cursor with a Flare ring and a tip line on `danger`, rockets loaded in the vehicle row.
 
 ## Air wing: helipads and attack helicopters
 

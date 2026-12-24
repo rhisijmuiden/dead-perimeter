@@ -1431,6 +1431,36 @@ void DPFx::muzzle_blast(const Vector3 &pos, const Vector3 &dir, int size, float 
 	}
 }
 
+void DPFx::rocket_launch(const Vector3 &mouth, const Vector3 &tail, const Vector3 &dir, float ground_y) {
+	if (!ready()) {
+		return;
+	}
+	const Vector3 d = dir.length_squared() > 1e-6f ? dir.normalized() : Vector3(0, 0, -1);
+	const float t = time_;
+	emit(puffs_, mouth + d * 0.5f, Vector3(), t, 0.12f, 1.8f, P_FLASH, rnd(), 0.0f, Color(1, 1, 1, 1));
+	emit(puffs_, tail - d * 0.6f, Vector3(), t, 0.16f, 2.2f, P_FLASH, rnd(), 0.0f, Color(1, 1, 1, 1));
+	const int n = std::max(3, static_cast<int>(std::lround(10.0f * Q_SPAWN[quality_])));
+	for (int i = 0; i < n; ++i) { // back blast: hits the ground behind the truck and rolls out
+		const Vector3 v = -d * rnd(6.0f, 13.0f) + Vector3(rnd(-3.0f, 3.0f), rnd(0.0f, 1.0f), rnd(-3.0f, 3.0f));
+		const float sh = rnd(0.72f, 0.86f);
+		emit(puffs_, tail - d * rnd(0.2f, 1.2f), v, t + rnd(0.0f, 0.08f), rnd(4.0f, 7.0f), rnd(1.5f, 2.6f), i % 3 == 0 ? P_GROUND_DUST : P_SMOKE, rnd(), ground_y,
+				Color(sh, sh * 0.98f, sh * 0.94f, 0.55f));
+	}
+}
+
+void DPFx::rocket_trail(const Vector3 &pos, const Vector3 &vel) {
+	if (!ready()) {
+		return;
+	}
+	const Vector3 d = vel.length_squared() > 1e-6f ? vel.normalized() : Vector3(0, 1, 0);
+	emit(puffs_, pos, Vector3(), time_, 0.07f, 1.1f, P_FLASH, rnd(), 0.0f, Color(1, 1, 1, 1));
+	if (rnd() <= std::min(1.0f, Q_SPAWN[quality_])) {
+		const float sh = rnd(0.78f, 0.9f);
+		emit(puffs_, pos - d * rnd(0.6f, 1.6f), -d * 2.0f + rnd_dir(-1.0f) * 0.4f, time_, rnd(7.0f, 11.0f), rnd(0.9f, 1.4f), P_SMOKE, rnd(), 0.0f,
+				Color(sh, sh, sh * 0.98f, 0.5f));
+	}
+}
+
 void DPFx::write_fire(int slot) {
 	const FireSlot &f = fires_[static_cast<size_t>(slot)];
 	// Deterministic per fire (re-written on extinguish without the flames jumping).
@@ -2052,6 +2082,14 @@ void DPWorld::fx_event(const dp::GameEvent &e) {
 		}
 		return;
 	}
+	if (e.type == dp::GameEvent::ArtilleryImpact && e.kind == dp::Kind::None) { // MLRS rocket
+		fx_.shell_impact(Vector3(e.f, ground(e.f, e.g), e.g), DPFx::CAL_105, 0.03f * static_cast<float>(std::min(e.a, 10)));
+		knock_trees(e.f, e.g, 5.0f, 11.0f);
+		return;
+	}
+	if (e.type == dp::GameEvent::ArtilleryFired && e.kind == dp::Kind::None) {
+		return; // update_vehicle_visuals draws the launch at the pod
+	}
 	if (e.type == dp::GameEvent::ArtilleryImpact) { // HE shell: 81 mm mortar or 155 mm howitzer
 		const bool how = e.kind == dp::Kind::Howitzer;
 		fx_.shell_impact(Vector3(e.f, ground(e.f, e.g), e.g), how ? DPFx::CAL_155 : DPFx::CAL_MORTAR, 0.03f * static_cast<float>(std::min(e.a, 10)));
@@ -2116,7 +2154,7 @@ void DPWorld::fx_event(const dp::GameEvent &e) {
 	}
 	if (e.type == dp::GameEvent::VehicleLost) { // step 3f: the wreck blows up and burns ~60 s
 		if (const dp::Vehicle *v = game_.vehicle(e.a)) {
-			const bool heavy = v->kind == dp::VehicleKind::Mbt || v->kind == dp::VehicleKind::Apc;
+			const bool heavy = dp::vehicle_info(v->kind).cls == 2 || v->kind == dp::VehicleKind::Apc;
 			const Vector3 p(v->x, ground(v->x, v->y), v->y);
 			fx_.explosion(p, heavy ? 2.2f : 1.5f);
 			fx_.fire(p + Vector3(0, 0.8f, 0), heavy ? 1.4f : 1.0f, 60.0f);

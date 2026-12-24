@@ -377,9 +377,9 @@ func _research(w: Node3D) -> void:
 	_check(st["rp"] == 20.0 and st["cp"] == 20.0 and st["best_wall_tier"] == 1, "3b start state %s" % st)
 	_check(st["job_priority"] == PackedStringArray(["defence", "water", "food", "research", "repair"]), "default priority %s" % st["job_priority"])
 	var tree: Array = w.get_research_tree()
-	# 45 nodes: step 3f + heli_payload + 8 building-level nodes (large_windmills .. prefab_huts), + mortar_pit
-	# and howitzer (artillery, defence), + attack_helicopters, airfield and gunship (air wing, intel), + jet_strikes and fuel_air_bomb (jet strikes, intel).
-	_check(tree.size() == 45 and tree[0]["id"] == "wall_t2" and tree[1]["requires"] == PackedStringArray(["wall_t2"]), "research tree %s" % [tree.slice(0, 2)])
+	# 47 nodes: step 3f + heli_payload + 8 building-level nodes (large_windmills .. prefab_huts), + mortar_pit
+	# and howitzer (artillery, defence), + attack_helicopters, airfield and gunship (air wing, intel), + jet_strikes and fuel_air_bomb (jet strikes, intel), + mlrs and laser_designation (defence).
+	_check(tree.size() == 47 and tree[0]["id"] == "wall_t2" and tree[1]["requires"] == PackedStringArray(["wall_t2"]), "research tree %s" % [tree.slice(0, 2)])
 	_check(tree[38]["id"] == "mortar_pit" and tree[38]["branch"] == "defence" and tree[38]["requires"] == PackedStringArray(["mg_drill"])
 			and tree[39]["id"] == "howitzer" and tree[39]["requires"] == PackedStringArray(["mortar_pit"]), "artillery nodes %s" % [tree.slice(38)])
 	_check(tree[40]["id"] == "attack_helicopters" and tree[40]["branch"] == "intel" and tree[40]["requires"] == PackedStringArray(["heli_payload"])
@@ -389,6 +389,8 @@ func _research(w: Node3D) -> void:
 			and tree[42]["requires"] == PackedStringArray(["airfield"]) and "gunship" in tree[42]["unlocks"], "gunship nodes %s" % [tree.slice(41)])
 	_check(tree[43]["id"] == "jet_strikes" and tree[43]["branch"] == "intel" and tree[43]["requires"] == PackedStringArray(["heli_payload"])
 			and tree[44]["id"] == "fuel_air_bomb" and tree[44]["requires"] == PackedStringArray(["jet_strikes"]), "jet strike nodes %s" % [tree.slice(43)])
+	_check(tree[45]["id"] == "mlrs" and tree[45]["requires"] == PackedStringArray(["howitzer", "heavy_armour"])
+			and tree[46]["id"] == "laser_designation" and tree[46]["requires"] == PackedStringArray(["mlrs", "sniper_training"]), "mlrs nodes %s" % [tree.slice(45)])
 	_check(w.get_wall_tiers().size() == 7, "wall tiers")
 	var t2: Dictionary = w.preview_wall_line(cp + Vector2i(-6, 8), cp + Vector2i(6, 8), 2)
 	_check(not t2["valid"] and t2["reason"] == "ERR_NOT_RESEARCHED", "tier 2 locked %s" % t2)
@@ -551,7 +553,7 @@ func _defence(w: Node3D) -> void:
 	for k in STATE_KEYS_3D:
 		_check(st.has(k), "get_state() has %s" % k)
 	var reqs: Array = w.get_requisitions()
-	_check(reqs.size() == 7 and reqs[2]["id"] == "aerostat" and reqs[0]["id"] == "rifle_squad" and reqs[0]["reason"] == "ERR_NO_BEDS", "requisitions at start %s" % [reqs])
+	_check(reqs.size() == 8 and reqs[2]["id"] == "aerostat" and reqs[0]["id"] == "rifle_squad" and reqs[0]["reason"] == "ERR_NO_BEDS", "requisitions at start %s" % [reqs])
 	_check(reqs[1]["reason"] == "ERR_NOT_RESEARCHED" and reqs[1].get("requires", "") == "sniper_training", "sniper team locked %s" % [reqs[1]])
 	w.debug_add_materials(20000)
 	w.debug_complete_research("barracks")
@@ -786,13 +788,17 @@ func _artillery(w: Node3D) -> void:
 	w.new_game(6161)
 	var st: Dictionary = w.get_state()
 	_check(st.has("artillery") and st["artillery"].has("shells") and st["artillery"].has("pieces"), "get_state() has artillery")
-	for kind in ["mortar", "howitzer"]:
+	for kind in ["mortar", "howitzer", "mlrs", "mlrs_guided"]:
 		for k in STATE_KEYS_ARTY:
 			_check(st["artillery"].get(kind, {}).has(k), "artillery.%s has %s" % [kind, k])
 	var cp: Vector2i = w.get_command_post_cell()
 	var chk: Dictionary = w.can_fire_mission("mortar", -1.0, -1.0, 1)
 	_check(chk["reason"] == "ERR_NOT_RESEARCHED" and chk.get("requires", "") == "mortar_pit", "mortar locked %s" % chk)
 	_check(w.can_fire_mission("rockets", -1.0, -1.0, 1)["reason"] == "ERR_UNKNOWN_ORDER", "unknown artillery kind")
+	chk = w.can_fire_mission("mlrs", -1.0, -1.0, 1)
+	_check(chk["reason"] == "ERR_NOT_RESEARCHED" and chk.get("requires", "") == "mlrs" and chk.has("danger"), "mlrs locked %s" % chk)
+	chk = w.can_fire_mission("mlrs_guided", -1.0, -1.0, 3)
+	_check(chk["reason"] == "ERR_NOT_RESEARCHED" and chk.get("requires", "") == "laser_designation", "precision strike locked %s" % chk)
 	_check(w.can_place("mortar_pit", cp + Vector2i(6, 0), 0)["reason"] == "ERR_NOT_RESEARCHED", "mortar pit locked")
 	w.debug_add_materials(5000)
 	w.debug_set_supply_line(false)  # count the rounds without the steady ammo flow
@@ -842,6 +848,29 @@ func _artillery(w: Node3D) -> void:
 	w.debug_advance(1.0)
 	_check(w.cease_fire("mortar") == 1 and w.get_state()["artillery"]["mortar"]["firing"] == 0, "cease_fire")
 	w.debug_advance(10.0)
+	# MLRS: a launcher in the field fires its whole pod, then three guided rockets need a reload in the bay.
+	for id in ["howitzer", "heavy_armour", "mlrs", "laser_designation"]:
+		w.debug_complete_research(id)
+	_check(w.can_fire_mission("mlrs", tx, ty, 1)["reason"] == "ERR_NO_LAUNCHER", "no launcher yet")
+	var truck: int = w.debug_spawn_vehicle("mlrs", Vector3(gun.x - 60.0, 0.0, gun.z))
+	_check(truck > 0, "mlrs spawned")
+	w.debug_advance(1.0)
+	var me := {"fired": 0, "impact": 0}
+	w.connect("artillery_fired", func(kind, _x, _y): me["fired"] += 1 if kind == "mlrs" else 0)
+	w.connect("artillery_impact", func(kind, _kills, _x, _y): me["impact"] += 1 if kind == "mlrs" else 0)
+	w.connect("fire_mission_done", func(kind, _kills, _x = 0.0, _y = 0.0): me["done"] = kind)
+	chk = w.can_fire_mission("mlrs", tx + 60.0, ty, 1)
+	_check(chk["ok"] and chk["guns"] == 1 and chk["rounds"] == 12 and chk["ammo"] == 120 and chk.get("launcher", 0) == truck, "mlrs can fire %s" % chk)
+	_check(w.fire_mission("mlrs", tx + 60.0, ty, 1)["ok"], "mlrs salvo ordered")
+	for i in 80:
+		w.debug_advance(0.5)
+		if me.has("done"):
+			break
+	_check(me["fired"] == 12 and me["impact"] == 12 and me.get("done", "") == "mlrs", "12 rockets fired and landed %s" % me)
+	_check(w.can_fire_mission("mlrs_guided", tx + 60.0, ty, 3)["reason"] == "ERR_RELOADING", "empty pod")
+	for v in w.get_vehicles():
+		if v["id"] == truck:
+			_check(v["rockets"] == 0 and v["rockets_max"] == 12, "pod empty %s" % v)
 	w.set_fog_of_war(true)
 	w.debug_set_supply_line(true)
 	print("artillery: %d fired, %d impacts, %d kills, done %s, ammo %d -> %d" % [ae["fired"], ae["impact"], ae["kills"], ae.get("done"), ammo0, st["ammo"]])
@@ -1292,10 +1321,10 @@ func _vehicles(w: Node3D) -> void:
 	w.debug_advance(1.0)
 	var ginfo: Dictionary = w.get_cell_info(g)
 	_check(ginfo.has("bays") and ginfo["bays"].size() == 2 and ginfo["bays"][0]["vehicle"] == -1, "garage bays %s" % [ginfo.get("bays")])
-	# Requisition entries for the four vehicles.
+	# Requisition entries for the five vehicles.
 	var reqs: Array = w.get_requisitions()
 	var mrap_req: Array = reqs.filter(func(q): return q["id"] == "mrap")
-	_check(reqs.size() == 7 and mrap_req.size() == 1 and mrap_req[0]["crew"] == 3 and mrap_req[0]["bay"] == "M", "vehicle requisitions %s" % [mrap_req])
+	_check(reqs.size() == 8 and mrap_req.size() == 1 and mrap_req[0]["crew"] == 3 and mrap_req[0]["bay"] == "M", "vehicle requisitions %s" % [mrap_req])
 	# A debug MRAP on the path: move order, then return to its garage bay.
 	var at: Vector3 = w.cell_to_world(r + Vector2i(2, 0))
 	var id: int = w.debug_spawn_vehicle("mrap", at)

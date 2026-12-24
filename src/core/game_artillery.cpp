@@ -20,6 +20,25 @@ const char *arty_kind_id(Kind k) {
 	}
 }
 
+const char *fire_kind_id(Kind k, ShellType t) {
+	switch (t) {
+		case ShellType::Rocket:
+			return "mlrs";
+		case ShellType::GuidedRocket:
+			return "mlrs_guided";
+		default:
+			return arty_kind_id(k);
+	}
+}
+
+bool rocket_type_from_id(const std::string &id, ShellType &t) {
+	if (id == "mlrs" || id == "mlrs_guided") {
+		t = id == "mlrs" ? ShellType::Rocket : ShellType::GuidedRocket;
+		return true;
+	}
+	return false;
+}
+
 Kind arty_kind_from_id(const std::string &id) {
 	if (id == "mortar" || id == "mortar_pit") {
 		return Kind::MortarPit;
@@ -42,6 +61,7 @@ float Game::arty_flight_s(Kind k, float d) {
 void Game::reset_artillery() {
 	shells_.clear();
 	arty_noise_ = 0.0f;
+	mlrs_noise_ = 0.0f;
 	next_mission_ = 1;
 	missions_.clear();
 	arty_idx_.clear();
@@ -64,9 +84,14 @@ bool Game::target_spotted(float x, float y) const {
 }
 
 ArtyCheck Game::can_fire_mission(const std::string &kind, float x, float y, int rounds) const {
+	ShellType rocket = ShellType::Rocket;
+	if (rocket_type_from_id(kind, rocket)) {
+		return check_rockets(rocket, x, y, rounds);
+	}
 	ArtyCheck c;
 	const Kind k = arty_kind_from_id(kind);
 	rounds = std::clamp(rounds, 1, ARTY_MAX_ROUNDS);
+	c.rounds = rounds;
 	const float mw = static_cast<float>(terrain.w) * CELL, mh = static_cast<float>(terrain.h) * CELL;
 	const bool on_map = std::isfinite(x) && std::isfinite(y) && x >= 0.0f && y >= 0.0f && x <= mw && y <= mh;
 	if (k != Kind::None) {
@@ -127,6 +152,10 @@ ArtyCheck Game::can_fire_mission(const std::string &kind, float x, float y, int 
 }
 
 ArtyCheck Game::fire_mission(const std::string &kind, float x, float y, int rounds) {
+	ShellType rocket = ShellType::Rocket;
+	if (rocket_type_from_id(kind, rocket)) {
+		return fire_rockets(rocket, x, y, rounds);
+	}
 	ArtyCheck c = can_fire_mission(kind, x, y, rounds);
 	if (!c.ok) {
 		return c;
@@ -159,10 +188,21 @@ ArtyCheck Game::fire_mission(const std::string &kind, float x, float y, int roun
 
 int Game::cease_fire(const std::string &kind) {
 	const Kind k = arty_kind_from_id(kind);
-	if (!kind.empty() && k == Kind::None) {
+	ShellType rocket = ShellType::Rocket;
+	const bool rockets = rocket_type_from_id(kind, rocket);
+	if (!kind.empty() && k == Kind::None && !rockets) {
 		return 0;
 	}
 	int n = 0;
+	for (Vehicle &v : vehicles_) {
+		if (v.mlrs.rounds_left > 0 && (kind.empty() || (rockets && v.mlrs.type == rocket))) {
+			v.mlrs.rounds_left = 0; // the update closes the mission and sends it back to its bay
+			++n;
+		}
+	}
+	if (rockets) {
+		return n;
+	}
 	for (Structure &s : structures) {
 		if (is_artillery(s.kind) && (kind.empty() || s.kind == k) && s.arty.rounds_left > 0) {
 			s.arty.rounds_left = 0;
@@ -189,11 +229,18 @@ const std::vector<int> &Game::arty_guns() {
 
 void Game::shell_impact(const Shell &sh) {
 	const bool how = sh.kind == Kind::Howitzer;
-	const int kills = how ? walker_blast(sh.x1, sh.y1, HOWITZER_KILL_R, HOWITZER_HURT_R, HOWITZER_HURT_DMG, true)
-						  : walker_blast(sh.x1, sh.y1, MORTAR_KILL_R, MORTAR_HURT_R, MORTAR_HURT_DMG, true);
+	int kills = 0;
+	if (sh.type != ShellType::He) {
+		kills = blast_damage(sh.x1, sh.y1, MLRS_KILL_R, MLRS_HURT_R, MLRS_HURT_DMG, true, MLRS_STRUCT_R, MLRS_STRUCT_DMG, "DEATH_ROCKET");
+		fell_trees(sh.x1, sh.y1, MLRS_TREE_R);
+	} else {
+		kills = how ? walker_blast(sh.x1, sh.y1, HOWITZER_KILL_R, HOWITZER_HURT_R, HOWITZER_HURT_DMG, true)
+					: walker_blast(sh.x1, sh.y1, MORTAR_KILL_R, MORTAR_HURT_R, MORTAR_HURT_DMG, true);
+	}
 	GameEvent e;
 	e.type = GameEvent::ArtilleryImpact;
 	e.kind = sh.kind;
+	e.key = fire_kind_id(sh.kind, sh.type);
 	e.a = kills;
 	e.f = sh.x1;
 	e.g = sh.y1;
@@ -208,6 +255,7 @@ void Game::shell_impact(const Shell &sh) {
 
 void Game::update_artillery(float dt) {
 	arty_noise_ = std::max(0.0f, arty_noise_ - dt / ARTY_NOISE_S);
+	mlrs_noise_ = std::max(0.0f, mlrs_noise_ - dt / ARTY_NOISE_S);
 	const float mw = static_cast<float>(terrain.w) * CELL, mh = static_cast<float>(terrain.h) * CELL;
 	const std::vector<int> &guns = arty_guns();
 	for (const int i : guns) {
@@ -267,6 +315,7 @@ void Game::update_artillery(float dt) {
 		GameEvent e;
 		e.type = GameEvent::ArtilleryFired;
 		e.kind = s.kind;
+		e.key = arty_kind_id(s.kind);
 		e.a = i;
 		e.f = g.x;
 		e.g = g.y;
@@ -289,7 +338,7 @@ void Game::update_artillery(float dt) {
 	// A mission is done when no gun still has rounds for it and none of its shells is in the air.
 	for (size_t m = 0; m < missions_.size();) {
 		const MissionTally &t = missions_[m];
-		bool live = false;
+		bool live = t.type != ShellType::He && launcher_live(t.id);
 		for (const int i : guns) {
 			const Structure &s = structures[static_cast<size_t>(i)];
 			if (is_artillery(s.kind) && s.arty.mission == t.id && s.arty.rounds_left > 0) {
@@ -304,10 +353,17 @@ void Game::update_artillery(float dt) {
 			++m;
 			continue;
 		}
+		if (t.type != ShellType::He && t.fired > 0) {
+			flush_jet_trees(); // what the salvo knocked down, in one go
+			if (t.type == ShellType::Rocket) { // a dozen bangs in one place: the dead come and look
+				add_lure(t.x, t.y, BOMB_LURE_S, BOMB_PULL_M, false);
+			}
+		}
 		if (t.fired > 0) { // a mission replaced (or ceased) before its first round leaves no report
 			GameEvent e;
 			e.type = GameEvent::FireMissionDone;
 			e.kind = t.kind;
+			e.key = fire_kind_id(t.kind, t.type);
 			e.a = t.kills;
 			e.f = t.x;
 			e.g = t.y;

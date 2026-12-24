@@ -1037,7 +1037,8 @@ func _refresh_air(s: Dictionary, cp: int) -> void:
 # --- Artillery: fire missions ---------------------------------------------------------------
 
 ## One row per gun kind: guns crewed / built and what they do, a rounds picker (1 / 3 / 6),
-## "Fire mission" (starts the click tool "arty_mortar" / "arty_howitzer") and "Cease fire".
+## "Fire mission" (starts the click tool of the kind) and "Cease fire". The MLRS has two rows (area salvo
+## and precision strike); without a launcher they offer the request on the Vehicles tab.
 ## Locked kinds say what to research (with a link), kinds without guns offer "Build".
 func _build_arty() -> Control:
 	var p := PanelContainer.new()
@@ -1095,6 +1096,7 @@ func _arty_row(kind: String) -> Control:
 		(b as Button).custom_minimum_size = Vector2(34, 36)
 		(b as Button).alignment = HORIZONTAL_ALIGNMENT_CENTER
 		(b as Button).tooltip_text = "CMD_ARTY_ROUNDS_TIP"
+	rounds.visible = not a.has("rounds")  # the area salvo is always the whole pod
 	ctl.add_child(rounds)
 	var fire := UIKit.button("", "ButtonPrimary", a.icon)
 	fire.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
@@ -1135,6 +1137,8 @@ func _arty_row(kind: String) -> Control:
 			if build:
 				build.set_tool(a.structure)
 			closed.emit()
+		elif link.get_meta("action", "") == "request":
+			show_tab("vehicles")
 		else:
 			open_research.emit(a.research))
 	why_row.add_child(link)
@@ -1177,14 +1181,14 @@ func _refresh_arty(s: Dictionary) -> void:
 			ccol = T.ACCENT
 			any_firing = true
 		elif guns > 0 and crewed == 0:
-			count.text = tr("CMD_ARTY_NO_CREW")
-			ccol = T.DANGER
+			count.text = tr("CMD_MLRS_NOT_READY" if a.has("vehicle") else "CMD_ARTY_NO_CREW")
+			ccol = T.ACCENT if a.has("vehicle") else T.DANGER
 		elif guns > 0:
-			count.text = tr("CMD_ARTY_CREWED").format({"c": Settings.fmt_int(crewed), "g": Settings.fmt_int(guns)})
+			count.text = tr("CMD_MLRS_READY" if a.has("vehicle") else "CMD_ARTY_CREWED").format({"c": Settings.fmt_int(crewed), "g": Settings.fmt_int(guns)})
 			ccol = T.OK if crewed == guns else T.ACCENT
 			any_ready = true
 		else:
-			count.text = tr("CMD_ARTY_NONE_BUILT")
+			count.text = tr("CMD_MLRS_NONE" if a.has("vehicle") else "CMD_ARTY_NONE_BUILT")
 		count.add_theme_color_override(&"font_color", ccol)
 		(w.icon as CanvasItem).modulate = Color(1, 1, 1, 0.45) if locked else Color.WHITE
 		(w.name as Label).add_theme_color_override(&"font_color", T.TEXT_MUTED if locked else T.TEXT)
@@ -1192,8 +1196,8 @@ func _refresh_arty(s: Dictionary) -> void:
 		var rounds := int(build.arty_rounds.get(kind, Catalog.ARTY_DEFAULT_ROUNDS)) if build else Catalog.ARTY_DEFAULT_ROUNDS
 		UIKit.set_segmented(w.rounds, rounds)
 		var fire: Button = w.fire
-		fire.text = tr("CMD_ARTY_FIRE")
-		fire.tooltip_text = tr("CMD_ARTY_FIRE_TIP_KIND").format({"min": roundi(float(a.min_m)), "max": roundi(float(a.max_m)),
+		fire.text = tr(str(a.get("fire", "CMD_ARTY_FIRE")))
+		fire.tooltip_text = tr(str(a.fire) + "_TIP" if a.has("fire") else "CMD_ARTY_FIRE_TIP_KIND").format({"min": roundi(float(a.min_m)), "max": roundi(float(a.max_m)),
 				"a": int(a.ammo), "k": roundi(float(a.kill_m))})
 		fire.disabled = locked or over or crewed == 0 or not world.has_method("fire_mission")
 		fire.set_pressed_no_signal(build != null and build.tool == a.tool)
@@ -1211,12 +1215,20 @@ func _refresh_arty(s: Dictionary) -> void:
 			link.text = tr("CMD_OPEN_RESEARCH")
 			link.icon = UIKit.icon_texture("research")
 			link.set_meta("action", "research")
+		elif guns == 0 and not over and a.has("vehicle"):
+			why = tr("CMD_MLRS_WHY_REQUEST")
+			link.visible = true
+			link.text = tr("CMD_REQUEST")
+			link.icon = UIKit.icon_texture(a.icon)
+			link.set_meta("action", "request")
 		elif guns == 0 and not over:
 			why = tr("CMD_ARTY_WHY_BUILD").format({"name": tr(Catalog.name_key(a.structure))})
 			link.visible = true
 			link.text = tr("CMD_ARTY_BUILD")
 			link.icon = UIKit.icon_texture(a.icon)
 			link.set_meta("action", "build")
+		elif guns > 0 and crewed == 0 and a.has("vehicle"):
+			why = "" if firing > 0 else tr("CMD_MLRS_WHY_READY").format({"n": int(st.get("loaded", 0))})
 		elif guns > 0 and crewed == 0:
 			why = tr("CMD_ARTY_WHY_CREW").format({"n": int(a.crew)})
 			col = T.DANGER
