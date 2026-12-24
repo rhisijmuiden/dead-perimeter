@@ -542,9 +542,15 @@ void fragment() {
 		float rays = smoothstep(0.52, 0.78, ray) * smoothstep(1.15, 0.62, rr) * smoothstep(0.5, 0.7, rr) * (0.5 + 0.5 * n2);
 		float edge = 1.0 - smoothstep(0.8, 0.98, length(p));
 		vec3 deep = mix(vec3(0.028, 0.022, 0.018), vec3(0.05, 0.04, 0.03), n2);
-		vec3 soil = mix(vec3(0.15, 0.115, 0.08), vec3(0.23, 0.18, 0.125), n2) * mix(0.22, 1.0, light_level);
+		vec3 soil = mix(vec3(0.15, 0.115, 0.08), vec3(0.23, 0.18, 0.125), n2);
+		// Unshaded, so do the night by hand: the soil loses its colour under the moon (cool grey, as the
+		// night grade does to the terrain) and goes dark; the rim and rays thin out so the ground shows.
+		float ll = clamp(light_level, 0.0, 1.0);
+		vec3 moon = vec3(dot(soil, vec3(0.3, 0.59, 0.11))) * vec3(0.85, 0.95, 1.1);
+		soil = mix(moon * 0.35, soil, smoothstep(0.1, 0.7, ll));
+		deep *= mix(0.6, 1.0, ll);
 		float ab = bowl * 0.94;
-		float ar = max(rim * 0.8, rays * 0.65) * (1.0 - bowl);
+		float ar = max(rim * 0.8, rays * 0.65) * (1.0 - bowl) * mix(0.55, 1.0, ll);
 		float ac = clamp(ab + ar, 0.0, 1.0) * edge * v_a.y;
 		vec3 cc = mix(soil, deep, smoothstep(0.0, 0.8, bowl));
 		float n3c = texture(noise_tex, UV * 5.0 + v_a.w * 13.0).g;

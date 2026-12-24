@@ -395,6 +395,13 @@ void DPWorld::update_arty_streaks() {
 	// Incoming shells: drawn only for the last ~1.4 s (the whistle), a short streak along the arc
 	// stretched by its speed. Newest shells first; at most ARTY_STREAKS.
 	const std::vector<dp::Shell> &shells = game_.shells();
+	if (m_incoming_.is_valid()) { // unshaded, so follow the daylight: a dim warm smear at night, not a grey bar
+		const float d = std::clamp(daylight_, 0.0f, 1.0f);
+		const Color c = Color(0.13f, 0.085f, 0.06f, 0.45f).lerp(Color(0.42f, 0.4f, 0.37f, 0.7f), d);
+		if (!c.is_equal_approx(m_incoming_->get_albedo())) {
+			m_incoming_->set_albedo(c);
+		}
+	}
 	int used = 0;
 	for (size_t k = shells.size(); k-- > 0 && used < ARTY_STREAKS;) {
 		const dp::Shell &sh = shells[k];
