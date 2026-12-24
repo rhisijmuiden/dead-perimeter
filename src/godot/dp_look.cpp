@@ -370,9 +370,39 @@ void fragment() {
 // foliage shadows soft and at night adds a cold moon sheen on the canopy tops.
 // Near/far LOD swap per tree around `lod_dist` without a screen-door: inside the band both are drawn,
 // the far LOD grows in inside the full crown, then the full crown sinks into it and drops out.
-const char *TREE_SHADER = R"(
-shader_type spatial;
-render_mode world_vertex_coords;
+// Phase 6: trees knocked over by blasts (DPLook::knock_trees). lean_tex holds per cell the lean of
+// its trees (xz, 0.5 = upright), read only inside lean_box (metres). The tree turns about its foot.
+#define TREE_LEAN_GLSL                                                                                   \
+	"uniform sampler2D lean_tex : hint_default_black, filter_nearest, repeat_disable;\n"                   \
+	"uniform vec4 lean_box = vec4(1e9, 1e9, -1e9, -1e9);\n"                                             \
+	"uniform float lean_map = 768.0;\n"                                                                 \
+	"vec3 lean_rot(vec3 p, vec3 k, float c, float s) { return p * c + cross(k, p) * s + k * dot(k, p) * (1.0 - c); }\n" \
+	"float tree_lean(vec3 o, out vec3 axis) {\n"                                                        \
+	"	axis = vec3(1.0, 0.0, 0.0);\n"                                                                     \
+	"	if (any(lessThan(o.xz, lean_box.xy)) || any(greaterThan(o.xz, lean_box.zw))) { return 0.0; }\n"   \
+	"	vec2 ln = textureLod(lean_tex, o.xz / lean_map, 0.0).rg * 2.0 - 1.0;\n"                            \
+	"	float amt = length(ln);\n"                                                                         \
+	"	if (amt < 0.03) { return 0.0; }\n"                                                                 \
+	"	ln /= amt;\n"                                                                                      \
+	"	axis = vec3(ln.y, 0.0, -ln.x);\n"                                                                  \
+	"	return min(amt, 1.0) * 1.42;\n"                                                                    \
+	"}\n"
+
+const char *TREE_PROXY_SHADER = "shader_type spatial;\nrender_mode world_vertex_coords, unshaded;\n" TREE_LEAN_GLSL R"(
+void vertex() {
+	vec3 o = MODEL_MATRIX[3].xyz;
+	vec3 axis;
+	float a = tree_lean(o, axis);
+	if (a > 0.0) {
+		VERTEX = o + lean_rot(VERTEX - o, axis, cos(a), sin(a));
+	}
+}
+void fragment() {
+	ALBEDO = vec3(1.0);
+}
+)";
+
+const char *TREE_SHADER = "shader_type spatial;\nrender_mode world_vertex_coords;\n" TREE_LEAN_GLSL R"(
 uniform sampler2D noise_tex : filter_linear_mipmap, repeat_enable;
 uniform sampler2D leaf_tex : filter_linear_mipmap, repeat_enable;
 uniform vec2 wind_dir = vec2(1.0, 0.0);
@@ -408,6 +438,14 @@ void vertex() {
 	float flutter = sin(TIME * 1.6 + dot(o.xz, vec2(0.7, 0.4)) + dot(VERTEX - o, vec3(0.9, 1.3, 0.7))) * 0.005 * w * (0.3 + wind);
 	v.xz += wind_dir * bend + vec2(flutter, -flutter * 0.7);
 	bool gone = lod_side > 0.5 ? t <= 0.0 : t >= 1.0;
+	vec3 lax;
+	float la = tree_lean(o, lax);
+	if (la > 0.0) {
+		// Knocked over (phase 6): turned about its foot, no more sway.
+		float lc = cos(la), ls = sin(la);
+		v = o + lean_rot(v - o - vec3(wind_dir.x, 0.0, wind_dir.y) * bend, lax, lc, ls);
+		NORMAL = lean_rot(NORMAL, lax, lc, ls);
+	}
 	// Texture space is the rest pose: the leaf pattern rides on the swaying crown instead of swimming.
 	v_wp = VERTEX;
 	VERTEX = gone ? o : v; // swapped out: collapse (no raster work)
@@ -1084,7 +1122,7 @@ Ref<ArrayMesh> make_broad_lod(const Ref<Material> &mat) {
 // broadleaf h 6.9 m, R 2.25) and stretched per variant by the instance transform (proxy_xf).
 // Pine: two stacked cones (a tiered shadow); broadleaf: one lumpy ball and a stem.
 
-Ref<ArrayMesh> make_pine_proxy() {
+Ref<ArrayMesh> make_pine_proxy(const Ref<Material> &mat) {
 	MB mb;
 	const int n = 7;
 	const float ys[2] = { 1.0f, 3.0f }, tops[2] = { 4.3f, 5.5f }, rs[2] = { 1.4f, 0.85f };
@@ -1102,10 +1140,10 @@ Ref<ArrayMesh> make_pine_proxy() {
 			mb.tri(a, b, c, Vector3(0, -1, 0));
 		}
 	}
-	return mb.build(Ref<Material>());
+	return mb.build(mat);
 }
 
-Ref<ArrayMesh> make_broad_proxy() {
+Ref<ArrayMesh> make_broad_proxy(const Ref<Material> &mat) {
 	MB mb;
 	auto col = [](const Vector3 &) { return Color(1, 1, 1); };
 	auto sway = [](float) { return 0.0f; };
@@ -1120,7 +1158,7 @@ Ref<ArrayMesh> make_broad_proxy() {
 		mb.tri(a, b, c, nrm);
 		mb.tri(a, c, d, nrm);
 	}
-	return mb.build(Ref<Material>());
+	return mb.build(mat);
 }
 
 // Grass tuft: `blades` curved blades leaning outwards, ~0.45 m tall at scale 1. Normals up (the
@@ -1302,8 +1340,9 @@ void DPLook::init() {
 	}
 	tree_lod_[0] = make_pine_lod(m_tree_lod_mat_);
 	tree_lod_[1] = make_broad_lod(m_tree_lod_mat_);
-	tree_proxy_[0] = make_pine_proxy();
-	tree_proxy_[1] = make_broad_proxy();
+	m_tree_proxy_ = make_shader(TREE_PROXY_SHADER);
+	tree_proxy_[0] = make_pine_proxy(m_tree_proxy_);
+	tree_proxy_[1] = make_broad_proxy(m_tree_proxy_);
 }
 
 void DPLook::build(Node3D *parent, const dp::Game &g) {
@@ -1360,6 +1399,25 @@ void DPLook::build(Node3D *parent, const dp::Game &g) {
 		trample_img_ = Image::create_from_data(trample_w_, trample_w_, false, Image::FORMAT_R8, tb);
 		trample_tex_ = ImageTexture::create_from_image(trample_img_);
 		m_grass_->set_shader_parameter("trample_tex", trample_tex_);
+	}
+	// Phase 6 lean map: everything upright.
+	lean_w_ = t.w;
+	lean_.assign(static_cast<size_t>(lean_w_) * static_cast<size_t>(lean_w_) * 2u, 128);
+	lb_x0_ = lb_z0_ = 1;
+	lb_x1_ = lb_z1_ = 0;
+	lean_dirty_ = false;
+	lean_up_ = 0.0f;
+	{
+		PackedByteArray lb;
+		lb.resize(static_cast<int64_t>(lean_.size()));
+		lb.fill(128);
+		lean_img_ = Image::create_from_data(lean_w_, lean_w_, false, Image::FORMAT_RG8, lb);
+		lean_tex_ = ImageTexture::create_from_image(lean_img_);
+		for (const Ref<ShaderMaterial> &m : { m_tree_, m_tree_lod_mat_, m_tree_proxy_ }) {
+			m->set_shader_parameter("lean_tex", lean_tex_);
+			m->set_shader_parameter("lean_map", map_m);
+			m->set_shader_parameter("lean_box", Vector4(1e9f, 1e9f, -1e9f, -1e9f));
+		}
 	}
 	build_grass(g);
 	rebuild_trees(g);
@@ -1732,6 +1790,77 @@ void DPLook::update_trample(float dt) {
 			sent_trample_box_ = box;
 			m_grass_->set_shader_parameter("trample_box", box);
 		}
+	}
+}
+
+int DPLook::knock_trees(const dp::Game &g, float x, float z, float r_full, float r_part) {
+	const dp::TerrainMap &t = g.terrain;
+	if (lean_w_ <= 0 || lean_w_ != t.w || r_part <= 0.0f) {
+		return 0;
+	}
+	const int c0x = std::max(0, static_cast<int>(std::floor((x - r_part) / dp::CELL)));
+	const int c1x = std::min(t.w - 1, static_cast<int>(std::floor((x + r_part) / dp::CELL)));
+	const int c0z = std::max(0, static_cast<int>(std::floor((z - r_part) / dp::CELL)));
+	const int c1z = std::min(t.h - 1, static_cast<int>(std::floor((z + r_part) / dp::CELL)));
+	int touched = 0;
+	for (int cz = c0z; cz <= c1z; ++cz) {
+		for (int cx = c0x; cx <= c1x; ++cx) {
+			const float dx = (static_cast<float>(cx) + 0.5f) * dp::CELL - x, dz = (static_cast<float>(cz) + 0.5f) * dp::CELL - z;
+			const float d = std::sqrt(dx * dx + dz * dz);
+			if (d > r_part) {
+				continue;
+			}
+			const int c = t.idx(cx, cz);
+			auto it = std::lower_bound(t.trees.begin(), t.trees.end(), c, [](const dp::Tree &tr, int cell) { return tr.cell < cell; });
+			bool any = false;
+			for (; it != t.trees.end() && it->cell == c; ++it) {
+				any = any || it->alive;
+			}
+			if (!any) {
+				continue;
+			}
+			// Full fall inside r_full (a little scatter per cell), a lean of 0.35 .. 0.1 beyond it.
+			const uint32_t hsh = static_cast<uint32_t>(c) * 2654435761u;
+			const float jit = static_cast<float>(hsh >> 24) / 255.0f;
+			const float amt = d <= r_full ? 0.85f + 0.15f * jit : 0.35f - 0.25f * (d - r_full) / std::max(0.01f, r_part - r_full);
+			float ux = d > 0.01f ? dx / d : 1.0f, uz = d > 0.01f ? dz / d : 0.0f;
+			const float ja = (jit - 0.5f) * 0.6f; // fall direction spread
+			const float rx = ux * std::cos(ja) - uz * std::sin(ja), rz = ux * std::sin(ja) + uz * std::cos(ja);
+			uint8_t *px = lean_.data() + static_cast<size_t>(c) * 2u;
+			const float ox = (static_cast<float>(px[0]) - 128.0f) / 127.0f, oz = (static_cast<float>(px[1]) - 128.0f) / 127.0f;
+			if (amt * amt <= ox * ox + oz * oz) {
+				continue; // already leaning further
+			}
+			px[0] = static_cast<uint8_t>(std::clamp(128.0f + rx * amt * 127.0f, 0.0f, 255.0f));
+			px[1] = static_cast<uint8_t>(std::clamp(128.0f + rz * amt * 127.0f, 0.0f, 255.0f));
+			lb_x0_ = std::min(lb_x0_ > lb_x1_ ? cx : lb_x0_, cx);
+			lb_z0_ = std::min(lb_z0_ > lb_z1_ ? cz : lb_z0_, cz);
+			lb_x1_ = std::max(lb_x1_, cx);
+			lb_z1_ = std::max(lb_z1_, cz);
+			lean_dirty_ = true;
+			++touched;
+		}
+	}
+	return touched;
+}
+
+void DPLook::update_lean(float dt) {
+	lean_up_ += std::max(0.0f, dt);
+	if (!lean_dirty_ || lean_up_ < 0.25f || lean_tex_.is_null()) {
+		return;
+	}
+	lean_up_ = 0.0f;
+	lean_dirty_ = false;
+	PackedByteArray b;
+	b.resize(static_cast<int64_t>(lean_.size()));
+	std::copy(lean_.begin(), lean_.end(), b.ptrw());
+	lean_img_->set_data(lean_w_, lean_w_, false, Image::FORMAT_RG8, b);
+	lean_tex_->update(lean_img_);
+	// Box in metres (whole cells; nearest filtering needs no margin beyond the cells themselves).
+	const Vector4 box(static_cast<float>(lb_x0_) * dp::CELL, static_cast<float>(lb_z0_) * dp::CELL, static_cast<float>(lb_x1_ + 1) * dp::CELL,
+			static_cast<float>(lb_z1_ + 1) * dp::CELL);
+	for (const Ref<ShaderMaterial> &m : { m_tree_, m_tree_lod_mat_, m_tree_proxy_ }) {
+		m->set_shader_parameter("lean_box", box);
 	}
 }
 
