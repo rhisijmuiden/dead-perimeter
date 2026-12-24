@@ -70,6 +70,9 @@ const ResearchInfo NODES[RESEARCH_COUNT] = {
 	// Artillery: the rocket launcher truck, then precision rockets on a marked target.
 	{ "mlrs", "defence", 90, 6.0f, R(Research::Howitzer), "mlrs", R(Research::HeavyArmour) },
 	{ "laser_designation", "defence", 80, 5.0f, R(Research::Mlrs), "", R(Research::SniperTraining) },
+	// Artillery: illumination flares (light up or lure), first for the mortar, then the long-burning howitzer round.
+	{ "illumination_rounds", "defence", 25, 2.0f, R(Research::MortarPit), "" },
+	{ "long_burn_illumination", "defence", 45, 4.0f, R(Research::Howitzer), "", R(Research::IlluminationRounds) },
 };
 const ResearchInfo NO_NODE = { "", "", 0, 0.0f, -1, "" };
 

@@ -21,6 +21,7 @@ struct Horde {
 	std::vector<uint32_t> look; // colour seed for rendering
 	// Step 3e: roaming horde group (Game roam slot + 1), 0 = a normal walker (flow field).
 	std::vector<uint8_t> roam;
+	std::vector<uint8_t> lure_siege; // 1: was an ordinary walker when it joined a lure group (valid while in one)
 	// Trenches: the dug cell this walker fell into and cannot leave (>= 0), -1 free, <= -2 climbed out of
 	// cell -2 - value over the pile and still on it (Game::trench_escaped). Game keeps the fill.
 	std::vector<int32_t> trench;

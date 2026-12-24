@@ -1388,8 +1388,8 @@ void Game::update_soldier(Squad &q, Soldier &so, size_t k, float dt, bool night)
 	if (see_through) {
 		chance *= SEE_THROUGH_HIT_MULT;
 	}
-	if (!light_pools_.empty() && in_searchlight(horde.x[t], horde.y[t])) {
-		chance *= SEARCHLIGHT_SOLDIER_MULT; // power-grid pass: a walker caught in a searchlight
+	if ((!light_pools_.empty() && in_searchlight(horde.x[t], horde.y[t])) || in_flare(horde.x[t], horde.y[t])) {
+		chance *= SEARCHLIGHT_SOLDIER_MULT; // power-grid pass: a walker caught in a searchlight or under a flare
 	}
 	chance = clampf(chance, 0.0f, 1.0f);
 	const bool hit = defence_rng_.chance(chance);

@@ -2271,6 +2271,9 @@ void Game::substep(float dt) {
 			s.mg.fire_acc = 0.0f;
 			continue;
 		}
+		// Its own searchlight, or a flare over the walker it is aiming at.
+		const bool lit = night && ((s.powered && !(s.automatic && s.mode == TurretMode::Hold)) ||
+				(s.mg.target >= 0 && !flares_.empty() && in_flare(horde.x[static_cast<size_t>(s.mg.target)], horde.y[static_cast<size_t>(s.mg.target)])));
 		if (s.automatic) {
 			// Idle -> target seen: alert (once per AUTO_ALERT_COOLDOWN) and track for AUTO_ALERT_DELAY
 			// without firing -> engaged; AUTO_DISENGAGE_S without a target -> idle again.
@@ -2278,7 +2281,7 @@ void Game::substep(float dt) {
 			am.hit_bonus -= AUTO_TURRET_HIT_MALUS;
 			if (s.auto_state < 2) {
 				int no_ammo = 0; // tracks, never fires
-				s.mg.update(dt, horde, night && s.powered && !(s.automatic && s.mode == TurretMode::Hold), no_ammo, rng_, nullptr, static_cast<int>(i), am);
+				s.mg.update(dt, horde, lit, no_ammo, rng_, nullptr, static_cast<int>(i), am);
 				if (s.mg.target >= 0 && s.auto_state == 0) {
 					s.auto_state = 1;
 					s.auto_t = AUTO_ALERT_DELAY;
@@ -2298,7 +2301,7 @@ void Game::substep(float dt) {
 				}
 				continue;
 			}
-			const MgTurret::Result r = s.mg.update(dt, horde, night && s.powered && !(s.automatic && s.mode == TurretMode::Hold), ammo, rng_, &shots, static_cast<int>(i), am);
+			const MgTurret::Result r = s.mg.update(dt, horde, lit, ammo, rng_, &shots, static_cast<int>(i), am);
 			add_kills(r.kills);
 			s.auto_t = s.mg.target >= 0 ? 0.0f : s.auto_t + dt;
 			if (s.auto_t >= AUTO_DISENGAGE_S) {
@@ -2306,7 +2309,7 @@ void Game::substep(float dt) {
 			}
 			continue;
 		}
-		const MgTurret::Result r = s.mg.update(dt, horde, night && s.powered && !(s.automatic && s.mode == TurretMode::Hold), ammo, rng_, &shots, static_cast<int>(i), mods);
+		const MgTurret::Result r = s.mg.update(dt, horde, lit, ammo, rng_, &shots, static_cast<int>(i), mods);
 		add_kills(r.kills);
 	}
 	update_soldiers(dt); // step 3d: squads fire and walkers bite soldiers on the ground

@@ -93,7 +93,7 @@ TEST_CASE("mlrs: research, requisition and vehicle data agree") {
 		if (std::string(r.id) == "mlrs") {
 			CHECK(r.cost == vi.cp);
 			CHECK(r.soldiers == vi.crew);
-			CHECK(r.reason == "ERR_NO_BAY_TYPE"); // no heavy hangar yet
+			CHECK(std::string(r.reason) == "ERR_NO_BAY_TYPE"); // no heavy hangar yet
 		}
 	}
 }

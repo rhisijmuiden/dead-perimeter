@@ -1249,18 +1249,28 @@ RESEARCH_MLRS,Rocket artillery,Raketartillerie
 RESEARCH_MLRS_DESC,"A rocket launcher truck (350 CP, hangar bay). Twelve rockets saturate a circle of 45 m, 200–1100 m away. Very loud, slow to reload, and it does not spare your own buildings.","Een vrachtwagen met raketwerper (350 CP, hangarplek). Twaalf raketten ploegen een cirkel van 45 m om, op 200–1100 m. Erg luid, traag met herladen en het spaart je eigen gebouwen niet."
 RESEARCH_LASER_DESIGNATION,Laser designation,Laseraanwijzing
 RESEARCH_LASER_DESIGNATION_DESC,"A drone, an attack helicopter or a sniper within 80 m marks the target. The MLRS then fires 1–6 guided rockets that land within 2 m.","Een drone, gevechtshelikopter of sluipschutter binnen 80 m markeert het doel. De MLRS vuurt dan 1–6 geleide raketten die binnen 2 m inslaan."
+RESEARCH_ILLUMINATION_ROUNDS,Illumination rounds,Lichtgranaten
+RESEARCH_ILLUMINATION_ROUNDS_DESC,"Mortars can fire a parachute flare: 45 s of light, 40 m around. At night your guns hit better in it, and about half of the dead that see it walk to it.","Mortieren kunnen een lichtgranaat aan een parachute afvuren: 45 s licht, 40 m in het rond. 's Nachts raken je wapens beter in dat licht, en ongeveer de helft van de doden die het zien loopt erheen."
+RESEARCH_LONG_BURN_ILLUMINATION,Long-burn illumination,Langbrandende lichtgranaten
+RESEARCH_LONG_BURN_ILLUMINATION_DESC,"Howitzers can fire a large flare anywhere on the map: 150 s of light, 80 m around.","Houwitsers kunnen overal op de kaart een grote lichtgranaat afvuren: 150 s licht, 80 m in het rond."
 TOOL_ARTY_MORTAR,Fire mission: mortars,Vuuropdracht: mortieren
 TOOL_ARTY_HOWITZER,Fire mission: howitzers,Vuuropdracht: houwitsers
 TOOL_ARTY_MLRS,Rocket salvo,Raketsalvo
 TOOL_ARTY_MLRS_GUIDED,Precision strike,Precisieaanval
+TOOL_ARTY_MORTAR_ILLUM,Flare: mortar,Lichtgranaat: mortier
+TOOL_ARTY_HOWITZER_ILLUM,Flare: howitzer,Lichtgranaat: houwitser
 HINT_ARTY_MORTAR,Click a spotted target within range of a crewed mortar. Every mortar in range fires. Right-click or Esc cancels.,Klik op een gespot doel binnen bereik van een bemande mortier. Elke mortier binnen bereik vuurt. Rechtsklik of Esc annuleert.
 HINT_ARTY_HOWITZER,Click a spotted target within range of a crewed howitzer. Every howitzer in range fires. Right-click or Esc cancels.,Klik op een gespot doel binnen bereik van een bemande houwitser. Elke houwitser binnen bereik vuurt. Rechtsklik of Esc annuleert.
 HINT_ARTY_MLRS,Click a spotted target 200–1100 m from the launcher. All twelve rockets land within 45 m of it. A launcher in its bay drives out first. Right-click or Esc cancels.,"Klik op een gespot doel op 200–1100 m van de werper. Alle twaalf raketten slaan binnen 45 m in. Staat de werper in de hangar, dan rijdt hij eerst naar buiten. Rechtsklik of Esc annuleert."
 HINT_ARTY_MLRS_GUIDED,"Click a target marked by a drone, an attack helicopter or a sniper within 80 m. Right-click or Esc cancels.","Klik op een doel dat is gemarkeerd door een drone, gevechtshelikopter of sluipschutter binnen 80 m. Rechtsklik of Esc annuleert."
+HINT_ARTY_MORTAR_ILLUM,"Click where the flare should burn; nobody has to see the spot. Inner ring: light. Outer ring: about half of the dead inside it come to the light. Right-click or Esc cancels.","Klik waar de lichtgranaat moet branden; niemand hoeft de plek te zien. Binnenste ring: licht. Buitenste ring: ongeveer de helft van de doden daarbinnen komt op het licht af. Rechtsklik of Esc annuleert."
+HINT_ARTY_HOWITZER_ILLUM,"Click where the flare should burn; nobody has to see the spot. Inner ring: light. Outer ring: about half of the dead inside it come to the light. Right-click or Esc cancels.","Klik waar de lichtgranaat moet branden; niemand hoeft de plek te zien. Binnenste ring: licht. Buitenste ring: ongeveer de helft van de doden daarbinnen komt op het licht af. Rechtsklik of Esc annuleert."
 ARTY_MORTAR,Mortars,Mortieren
 ARTY_HOWITZER,Howitzers,Houwitsers
 ARTY_MLRS,Rocket salvo,Raketsalvo
 ARTY_MLRS_GUIDED,Precision strike,Precisieaanval
+ARTY_MORTAR_ILLUM,Mortar flare,Mortierlichtgranaat
+ARTY_HOWITZER_ILLUM,Howitzer flare,Houwitserlichtgranaat
 CMD_ARTILLERY,Artillery,Artillerie
 CMD_ARTY_ROUNDS,Rounds per gun,Granaten per stuk
 CMD_ARTY_ROUNDS_TIP,Rounds each gun fires on the next fire mission.,Aantal granaten dat elk stuk bij de volgende vuuropdracht afvuurt.
@@ -1285,6 +1295,10 @@ CMD_MLRS_NOT_READY,Not ready,Niet gereed
 CMD_MLRS_NONE,No launcher,Geen werper
 CMD_MLRS_WHY_REQUEST,Request a rocket launcher first. It needs a heavy hangar and a vehicle gate.,Vraag eerst een raketwerper aan. Die heeft een zware hangar en een voertuigpoort nodig.
 CMD_MLRS_WHY_READY,"The launcher is driving, firing or reloading ({n} rockets loaded). It reloads only in its hangar bay.","De werper rijdt, vuurt of herlaadt ({n} raketten geladen). Herladen kan alleen op zijn hangarplek."
+CMD_FLARE,Fire flare,Vuur lichtgranaat
+CMD_FLARE_TIP,"One gun fires one flare, {min}–{max} m away: {r} m of light for {b} s, {a} ammo. Guns hit better in the light, but it also draws the dead. Walkers already at your walls stay there.","Eén stuk vuurt één lichtgranaat, op {min}–{max} m: {r} m licht gedurende {b} s, {a} munitie. Wapens raken beter in het licht, maar het trekt ook de doden aan. Lopers die al bij je muren staan, blijven daar."
+CMD_FLARE_BURNING,Burning · {s} s left,Brandt · nog {s} s
+CMD_FLARE_NIGHT,Only at night,Alleen 's nachts
 CMD_ARTY_STATUS_FIRING,Firing,Vuurt
 SEL_ARTY_RANGE,Range,Bereik
 SEL_ARTY_RANGE_VALUE,{min}–{max} m,{min}–{max} m
@@ -1301,11 +1315,13 @@ SEL_ARTY_NO_CREW_NOTE,Needs a crew of {n} before it can fire. Crews come from th
 SEL_ARTY_HINT_AIM,Click a target on the map. Right-click or Esc cancels.,Klik op een doel op de kaart. Rechtsklik of Esc annuleert.
 SEL_ARTY_FACTS,Fire missions go to every crewed gun of this type in range. Each round kills within {k} m and costs {a} ammo.,Vuuropdrachten gaan naar elk bemand stuk van dit type binnen bereik. Elke granaat doodt binnen {k} m en kost {a} munitie.
 TOAST_ARTY_ORDERED,"{name}: fire mission, {g} firing, {r} per gun. First impact in {s} s.","{name}: vuuropdracht, {g} vuren, {r} per stuk. Eerste inslag over {s} s."
+TOAST_FLARE_ORDERED,"Flare on its way: light in {s} s, burns for {b} s.","Lichtgranaat onderweg: licht over {s} s, brandt {b} s."
 TOAST_ARTY_CEASE,Cease fire: {n} stopped.,Staakt het vuren: {n} gestopt.
 TIP_ARTY,{g} firing × {r} · {a} ammo · impact in {s} s,{g} vuren × {r} · {a} munitie · inslag over {s} s
 TIP_ARTY_RANGE,Range {min}–{max} m · {r} per gun,Bereik {min}–{max} m · {r} per stuk
 TIP_ARTY_SHORT_AMMO,not enough ammo for every round,niet genoeg munitie voor alle granaten
 TIP_ARTY_DANGER,Your own people or buildings are in the blast,Eigen mensen of gebouwen liggen in het inslaggebied
+TIP_FLARE,{r} m of light for {b} s · {a} ammo · in {s} s,{r} m licht gedurende {b} s · {a} munitie · over {s} s
 ALERT_ARTY_TITLE,{name}: {n} killed,{name}: {n} gedood
 ALERT_ARTY_TITLE_NONE,{name}: nothing hit,{name}: niets geraakt
 ALERT_ARTY_BODY,"Fire mission done, {m} m {from} of the base.","Vuuropdracht klaar, {m} m {from} van de basis."
@@ -1316,6 +1332,9 @@ ERR_LAUNCHER_MOVING,The launcher is driving. It fires only when it stands still,
 ERR_LAUNCHER_BUSY,The launcher is already on a fire mission,De werper is al met een vuuropdracht bezig
 ERR_RELOADING,Too few rockets loaded. The launcher reloads in its hangar bay,Te weinig raketten geladen. De werper herlaadt op zijn hangarplek
 ERR_NOT_MARKED,"Not marked: needs a drone, attack helicopter or sniper within 80 m of the target","Niet gemarkeerd: er is een drone, gevechtshelikopter of sluipschutter binnen 80 m van het doel nodig"
+ERR_FLARE_DAY,Flares only help at night,Lichtgranaten helpen alleen 's nachts
+ERR_FLARES_MAX,Four flares are already out. Wait for one to burn out,Er zijn al vier lichtgranaten onderweg of aan het branden. Wacht tot er een uit is
+ERR_FLARE_BUSY,Every gun in range still has a flare to fire,Elk stuk binnen bereik moet nog een lichtgranaat afvuren
 ERR_NO_CREW,No gun of this type has a crew,Geen enkel stuk van dit type is bemand
 ERR_TOO_CLOSE,Too close: inside the guns' minimum range,Te dichtbij: binnen het minimale bereik van de stukken
 ERR_ARTY_OUT_OF_RANGE,Out of range of every crewed gun,Buiten bereik van elk bemand stuk

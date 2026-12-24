@@ -1637,6 +1637,20 @@ Dictionary DPWorld::get_state() const {
 			shells.push_back(sd2);
 		}
 		art["shells"] = shells;
+		// Illumination flares burning now; flares_out also counts the ones ordered and in the air.
+		Array flares;
+		for (const dp::Flare &f : game_.flares()) {
+			Dictionary fd;
+			fd["kind"] = String(dp::fire_kind_id(f.kind, dp::ShellType::Illum));
+			fd["x"] = static_cast<double>(f.x);
+			fd["y"] = static_cast<double>(f.y);
+			fd["r"] = static_cast<double>(f.r);
+			fd["t_left"] = static_cast<double>(f.t_left);
+			flares.push_back(fd);
+		}
+		art["flares"] = flares;
+		art["flares_out"] = game_.flares_out();
+		art["flares_max"] = dp::FLARES_MAX;
 		d["artillery"] = art;
 	}
 	// Air wing: one entry per helipad with a helicopter.
