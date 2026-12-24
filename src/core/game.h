@@ -13,11 +13,35 @@
 #include "noise.h"
 #include "power.h"
 #include "rng.h"
+#include "smoke.h"
 #include "terrain.h"
 #include "turret.h"
 #include "types.h"
 
 namespace dp {
+
+// ---------------------------------------------------------------- smoke in the simulation
+// game_smoke.cpp / smoke.h (docs/ARCHITECTURE.md "Smoke in the simulation"). Clouds match the FX smoke
+// banks (radius = FX bank radius, life = 22 + 2.5 x radius s); density = optical depth through the
+// centre (SMOKE_BLOCK 1.0 blocks a new target / hides a walker; thinner costs hit chance).
+struct SmokeSpec {
+	float r, density, life;
+};
+constexpr SmokeSpec SMOKE_MORTAR{ 3.0f, 0.35f, 12.0f }; // 81 mm: a little, thin
+constexpr SmokeSpec SMOKE_105{ 5.0f, 0.9f, 34.5f }; // gunship 105 mm
+constexpr SmokeSpec SMOKE_155{ 6.0f, 1.1f, 37.0f }; // howitzer
+constexpr SmokeSpec SMOKE_BOMB{ 6.0f, 1.1f, 37.0f }; // scout helicopter bomb
+constexpr SmokeSpec SMOKE_HEAVY_BOMB{ 9.0f, 1.4f, 44.5f }; // jet heavy bomb
+constexpr SmokeSpec SMOKE_FAE{ 16.0f, 1.6f, 62.0f }; // fuel-air bomb
+constexpr float SMOKE_COLLAPSE_DENSITY = 0.6f, SMOKE_COLLAPSE_LIFE = 30.0f; // r = half footprint + 3 m
+// Burning structures (below 30 % HP, as the FX): k = 0 just caught .. 1 nearly gone.
+constexpr float SMOKE_FIRE_R = 2.5f, SMOKE_FIRE_R_PER_CELL = 1.0f, SMOKE_FIRE_DENSITY = 0.25f, SMOKE_FIRE_DENSITY_K = 0.15f; // small fire
+constexpr float SMOKE_COLUMN_R = 3.0f, SMOKE_COLUMN_R_PER_CELL = 1.5f; // column (2+ cells wide, k > 0.3)
+constexpr float SMOKE_COLUMN_DENSITY = 0.7f, SMOKE_COLUMN_DENSITY_K = 0.5f; // up to 1.2 near burnt down
+constexpr float SMOKE_PLUME_R_MULT = 1.4f, SMOKE_PLUME_DENSITY_MULT = 0.6f; // second cloud, further downwind
+// Wreck fires (destroyed structures with a fire, destroyed vehicles): rooted, life = the FX burn time.
+constexpr float SMOKE_WRECK_DENSITY = 0.9f, SMOKE_WRECK_SMALL_DENSITY = 0.3f;
+constexpr float SMOKE_VEH_WRECK_DENSITY = 0.6f, SMOKE_VEH_WRECK_HEAVY_DENSITY = 0.8f, SMOKE_VEH_WRECK_LIFE = 60.0f;
 
 // Prototype numbers (docs/ARCHITECTURE.md "Gameplay rules").
 constexpr int START_MATERIALS = 1000; // balance pass 1 (playtest 2026-12-15): was 600
@@ -348,7 +372,7 @@ constexpr float VIS_SOLDIER_DAY = 30.0f, VIS_SOLDIER_NIGHT = 18.0f;
 constexpr float VIS_ELEVATED_MULT = 1.15f; // soldier on a walkway / tower
 constexpr float VIS_SURVIVOR_DAY = 10.0f, VIS_SURVIVOR_NIGHT = 6.0f; // survivors outside
 constexpr float SENSOR_RANGE = 18.0f; // motion sensor disc, day and night
-constexpr float DRONE_VIS = 35.0f; // drone IR, day and night
+constexpr float DRONE_VIS = 35.0f; // drone camera, day and night (not through dense smoke: game_smoke.cpp)
 constexpr float AEROSTAT_VIS_DAY = 90.0f, AEROSTAT_VIS_NIGHT = 60.0f;
 constexpr float MINE_LIGHT_R = 6.0f, MINE_LIGHT_S = 3.0f; // a blast lights its surroundings this long
 // Contacts (blips).
@@ -1908,6 +1932,17 @@ public:
 	bool bay_reachable(Vec2 from, const Structure &s, int bay, bool wide) const; // its apron cell, from a point
 	bool vehicle_engine_on(const Vehicle &v) const; // noise and idle fuel (off in a bay, parked home, silent watch)
 	int attractor_count() const { return static_cast<int>(attractors_.size()); } // tests
+	// Smoke in the simulation (game_smoke.cpp): the cloud pool (debug getter for tests / dev overlay).
+	const SmokeField &smoke() const { return smoke_; }
+	// Tests / dev: a free cloud now (returns the slot, -1 none).
+	int debug_smoke(float x, float y, float r, float density, float life) { return smoke_.spawn(x, y, r, density, life, SmokeKind::Bank, 0.0f); }
+	void debug_smoke_event(const GameEvent &e) { smoke_from_event(e); } // tests: the event -> cloud table
+	bool debug_drawn_to_light(float x, float y) const { return attractor_near(x, y); } // tests: jog pull at a point
+	// Line of fire / sight through smoke: optical depth, and whether it stops a new target.
+	float smoke_depth(float ax, float ay, float bx, float by) const { return smoke_.any() ? smoke_.depth(ax, ay, bx, by) : 0.0f; }
+	bool smoke_blocks(float ax, float ay, float bx, float by) const { return smoke_.blocks(ax, ay, bx, by); }
+	// A walker / point hidden from eyes by dense smoke (fog of war, drones).
+	bool smoke_hides(float x, float y) const { return smoke_.any() && smoke_.point_depth(x, y) >= SMOKE_BLOCK; }
 	uint32_t astar_runs() const { return astar_runs_; } // tests / bench: A* searches since new_game
 	// Tests / dev: the terrain was edited directly (cells, heights, bridges): drop the cached vehicle cost
 	// grid. In-game edits (roads, cleared forest, structures, mines) are tracked by version counters.
@@ -2467,6 +2502,14 @@ private:
 	float gate_scan_timer_ = 0.0f;
 	std::vector<float> wanderer_times_; // clock minutes at which a day wanderer appears
 	std::vector<Vec2> attractors_; // rebuilt each substep
+	// Smoke: bright-light attractors with smoke near them, kept out of attractors_ / the coverage grid
+	// and checked one by one with the smoke between the walker and the light (attractor_near).
+	std::vector<Vec2> smoky_lights_;
+	bool smoky_light_near(float px, float py) const;
+	SmokeField smoke_;
+	void update_smoke(float dt);
+	size_t smoke_ev_seen_ = 0; // events[] already turned into smoke (the list is cleared outside the sim)
+	void smoke_from_event(const GameEvent &e);
 	// Step 3e: with many attractors (mine blasts) a coverage grid (ATTRACT_CELL m cells: 0 no disc
 	// touches the cell, 1 partly covered, 2 wholly inside a disc) answers loud_near without the loop
 	// except on the thin partly covered rim. Same answers as the plain loop. Built over the non-lure

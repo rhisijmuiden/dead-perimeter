@@ -203,18 +203,7 @@ void Game::rebuild_visibility() {
 	const int W = vis_w_, H = vis_h_;
 	thread_local std::vector<uint8_t> src_r;
 	src_r.assign(vis_.size(), 0);
-	auto stamp = [&](float x, float y, float r) {
-		if (!(r > 0.0f) || !std::isfinite(x) || !std::isfinite(y)) {
-			return;
-		}
-		const int cx = static_cast<int>(clampf(x / VIS_CELL, 0.0f, static_cast<float>(W - 1)));
-		const int cy = static_cast<int>(clampf(y / VIS_CELL, 0.0f, static_cast<float>(H - 1)));
-		const uint8_t rq = static_cast<uint8_t>(std::min(255.0f, std::ceil(r)));
-		uint8_t &done = src_r[static_cast<size_t>(cy * W + cx)];
-		if (done >= rq) {
-			return;
-		}
-		done = rq;
+	auto fill = [&](float x, float y, float r) {
 		const float rc = r / VIS_CELL; // radius in cells
 		const float fx = x / VIS_CELL - 0.5f, fy = y / VIS_CELL - 0.5f; // source in cell-centre coordinates
 		const int y0 = std::max(0, static_cast<int>(std::ceil(fy - rc))), y1 = std::min(H - 1, static_cast<int>(std::floor(fy + rc)));
@@ -227,6 +216,23 @@ void Game::rebuild_visibility() {
 			}
 		}
 	};
+	auto stamp = [&](float x, float y, float r) {
+		if (!(r > 0.0f) || !std::isfinite(x) || !std::isfinite(y)) {
+			return;
+		}
+		const int cx = static_cast<int>(clampf(x / VIS_CELL, 0.0f, static_cast<float>(W - 1)));
+		const int cy = static_cast<int>(clampf(y / VIS_CELL, 0.0f, static_cast<float>(H - 1)));
+		const uint8_t rq = static_cast<uint8_t>(std::min(255.0f, std::ceil(r)));
+		uint8_t &done = src_r[static_cast<size_t>(cy * W + cx)];
+		if (done >= rq) {
+			return;
+		}
+		done = rq;
+		fill(x, y, r);
+	};
+	// Smoke: sources that do not look (motion sensors) or look in thermal (attack helicopter, gunship)
+	// are stamped after dense smoke has been cut out of what the eyes see.
+	const bool smoky = smoke_.any();
 	const bool night = clock.is_night();
 	for (const Structure &s : structures) {
 		if (!s.alive()) {
@@ -236,7 +242,7 @@ void Game::rebuild_visibility() {
 		if (s.kind == Kind::MgNest || s.kind == Kind::Ciws) {
 			const bool lit = s.kind == Kind::MgNest && s.powered && (s.jobs_filled > 0 || (s.automatic && s.mode != TurretMode::Hold));
 			r = night && !lit ? VIS_TURRET_NIGHT : VIS_TURRET_DAY;
-		} else if (s.kind == Kind::MotionSensor && s.powered) {
+		} else if (s.kind == Kind::MotionSensor && s.powered && !smoky) {
 			r = std::max(r, SENSOR_RANGE);
 		}
 		const Vec2 c = s.center();
@@ -257,9 +263,9 @@ void Game::rebuild_visibility() {
 	for (const Structure &s : structures) {
 		if (s.kind == Kind::DroneStation && s.drone.flying()) {
 			stamp(s.drone.x, s.drone.y, DRONE_VIS);
-		} else if (s.kind == Kind::Helipad && heli_of(s).flying()) {
+		} else if (s.kind == Kind::Helipad && heli_of(s).flying() && !smoky) {
 			stamp(heli_of(s).x, heli_of(s).y, AHELI_VISION);
-		} else if (s.kind == Kind::Airstrip && gunship_of(s).mode == HeliMode::OnStation) {
+		} else if (s.kind == Kind::Airstrip && gunship_of(s).mode == HeliMode::OnStation && !smoky) {
 			stamp(gunship_of(s).tx, gunship_of(s).ty, GUNSHIP_VISION); // it sees the orbit centre
 		}
 	}
@@ -279,6 +285,37 @@ void Game::rebuild_visibility() {
 	for (const Vehicle &v : vehicles_) {
 		if (v.alive() && !v.in_bay) {
 			stamp(v.x, v.y, night ? (v.lights ? VEH_VIS_LIGHTS : VEH_VIS_NIGHT) : VEH_VIS_DAY);
+		}
+	}
+	if (smoky) {
+		// Dense smoke hides what is in it from every eye (cell centre at or over SMOKE_BLOCK seen from above).
+		const SmokeCloud *cl = smoke_.clouds();
+		for (int k = 0; k < SMOKE_MAX; ++k) {
+			const SmokeCloud &c = cl[k];
+			if (!c.alive || c.dn <= 0.0f) {
+				continue;
+			}
+			const int x0 = std::max(0, static_cast<int>((c.x - c.r) / VIS_CELL)), x1 = std::min(W - 1, static_cast<int>((c.x + c.r) / VIS_CELL));
+			const int y0 = std::max(0, static_cast<int>((c.y - c.r) / VIS_CELL)), y1 = std::min(H - 1, static_cast<int>((c.y + c.r) / VIS_CELL));
+			for (int gy = y0; gy <= y1; ++gy) {
+				for (int gx = x0; gx <= x1; ++gx) {
+					uint8_t &v = vis_[static_cast<size_t>(gy * W + gx)];
+					if (v && smoke_.point_depth((static_cast<float>(gx) + 0.5f) * VIS_CELL, (static_cast<float>(gy) + 0.5f) * VIS_CELL) >= SMOKE_BLOCK) {
+						v = 0;
+					}
+				}
+			}
+		}
+		// Then the senses smoke does not stop (no dedupe: their discs were not stamped above).
+		for (const Structure &s : structures) {
+			if (s.kind == Kind::MotionSensor && s.powered) {
+				const Vec2 c = s.center();
+				fill(c.x, c.y, SENSOR_RANGE);
+			} else if (s.kind == Kind::Helipad && heli_of(s).flying()) {
+				fill(heli_of(s).x, heli_of(s).y, AHELI_VISION); // thermal sight
+			} else if (s.kind == Kind::Airstrip && gunship_of(s).mode == HeliMode::OnStation) {
+				fill(gunship_of(s).tx, gunship_of(s).ty, GUNSHIP_VISION); // thermal view
+			}
 		}
 	}
 	int seen = 0;
@@ -881,11 +918,12 @@ void Game::drone_report(Structure &s) {
 	DroneState &d = s.drone;
 	int n = 0, roam = 0;
 	const float r2 = DRONE_VIS * DRONE_VIS;
+	const bool smoky = smoke_.any() && smoke_.near(d.x, d.y, DRONE_VIS);
 	auto check = [&](int j) {
 		const size_t k = static_cast<size_t>(j);
 		const float dx = horde.x[k] - d.x, dy = horde.y[k] - d.y;
-		if (horde.alive[k] && dx * dx + dy * dy <= r2) {
-			++n;
+		if (horde.alive[k] && dx * dx + dy * dy <= r2 && !(smoky && smoke_.point_depth(horde.x[k], horde.y[k]) >= SMOKE_BLOCK)) {
+			++n; // smoke: a walker in dense smoke is not seen by the drone camera
 			roam += horde.roam[k] ? 1 : 0;
 		}
 	};

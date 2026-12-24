@@ -231,6 +231,8 @@ public:
 	void set_fog_of_war(bool enabled);
 	void set_unlimited_points(bool enabled);
 	Array get_contacts() const;
+	Array get_smoke_clouds() const; // smoke in the simulation (dev / tests)
+	double get_smoke_depth(const Vector3 &from, const Vector3 &to) const;
 	Array get_drones() const;
 	bool drone_investigate(const Vector2i &station_cell, double x, double y);
 	Dictionary can_drone_investigate(const Vector2i &station_cell, double x, double y) const;

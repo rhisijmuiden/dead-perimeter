@@ -102,6 +102,8 @@ void DPWorld::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_fog_of_war", "enabled"), &DPWorld::set_fog_of_war);
 	ClassDB::bind_method(D_METHOD("set_unlimited_points", "enabled"), &DPWorld::set_unlimited_points);
 	ClassDB::bind_method(D_METHOD("get_contacts"), &DPWorld::get_contacts);
+	ClassDB::bind_method(D_METHOD("get_smoke_clouds"), &DPWorld::get_smoke_clouds);
+	ClassDB::bind_method(D_METHOD("get_smoke_depth", "from", "to"), &DPWorld::get_smoke_depth);
 	ClassDB::bind_method(D_METHOD("get_drones"), &DPWorld::get_drones);
 	ClassDB::bind_method(D_METHOD("drone_investigate", "station_cell", "x", "y"), &DPWorld::drone_investigate);
 	ClassDB::bind_method(D_METHOD("can_drone_investigate", "station_cell", "x", "y"), &DPWorld::can_drone_investigate);
@@ -1722,6 +1724,33 @@ Array DPWorld::get_contacts() const {
 		out.push_back(d);
 	}
 	return out;
+}
+
+// Smoke in the simulation (dev / tests): the live sim clouds, to check them against the drawn smoke.
+Array DPWorld::get_smoke_clouds() const {
+	static const char *const kinds[] = { "bank", "collapse", "column", "wreck" };
+	Array out;
+	const dp::SmokeCloud *cl = game_.smoke().clouds();
+	for (int i = 0; i < dp::SMOKE_MAX; ++i) {
+		const dp::SmokeCloud &c = cl[i];
+		if (!c.alive) {
+			continue;
+		}
+		Dictionary d;
+		d["pos"] = started_ ? world_pos(c.x, c.y) : Vector3(c.x, 0.0f, c.y);
+		d["radius_m"] = static_cast<double>(c.r);
+		d["density"] = static_cast<double>(c.dn); // optical depth through the centre now
+		d["kind"] = String(kinds[static_cast<int>(c.kind) & 3]);
+		d["age_s"] = static_cast<double>(c.t);
+		d["life_s"] = c.key != 0 ? -1.0 : static_cast<double>(c.life); // -1: held by a burning source
+		out.push_back(d);
+	}
+	return out;
+}
+
+// Smoke optical depth along the ground segment from -> to (world positions; y is ignored).
+double DPWorld::get_smoke_depth(const Vector3 &from, const Vector3 &to) const {
+	return static_cast<double>(game_.smoke_depth(from.x, from.z, to.x, to.z));
 }
 
 Array DPWorld::get_drones() const {

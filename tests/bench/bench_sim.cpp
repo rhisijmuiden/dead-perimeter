@@ -25,6 +25,8 @@
 //     sortieing round the ring again and again, vs 5,000 walkers (`core_bench 60 vehicles`); then the
 //     routing worst cases: a long route, a walled pocket, and a wall cutting all 8 routes at once.
 //   - air support: the minefield siege plus 7 roaming hordes and a decoy (`core_bench 60 air`).
+//   - smoke: the 6-MG base at night vs 5,000 walkers with ~24 clouds round the ring, against the same run
+//     without smoke, plus the raw depth-query cost (`core_bench 60 smoke`).
 //   - trenches: the 6-MG base with a trench ring outside the wall vs 5,000 walkers (`core_bench 60 trench`
 //     runs it next to the plain 5,000 step scenario).
 #include <algorithm>
@@ -997,6 +999,70 @@ void bench_air(float seconds, int n = 3000) {
 // BENCH_AIR_END
 
 } // namespace
+// Smoke in the simulation: the 6-MG base at night vs n walkers, with ~24 dense and thin clouds kept up
+// round the ring (between the MGs and the walkers, where the lit MGs draw them) the whole run, against
+// the same run without smoke. Reports the mean step both ways and the smoke ray queries per step.
+void bench_smoke(int n, float seconds) {
+	for (int pass = 0; pass < 2; ++pass) {
+		const bool smoke = pass == 1;
+		Game g;
+		g.new_game(42);
+		build_base(g);
+		g.skip_to_night();
+		g.step(1.0f / 30.0f);
+		Rng rng(n * 7919u + 1u);
+		spawn_ring(g, rng, std::max(0, n - g.horde.alive_count));
+		const Vec2 c = cell_center(g.command_post_cell().x, g.command_post_cell().y);
+		const int steps = static_cast<int>(seconds * 30.0f);
+		std::vector<double> times;
+		times.reserve(static_cast<size_t>(steps));
+		uint64_t queries = 0;
+		int clouds_max = 0;
+		for (int s = 0; s < steps; ++s) {
+			if (smoke && s % 30 == 0) { // one new cloud a second, 24 s life: ~24 up at once
+				const float a = 0.7f * static_cast<float>(s / 30), rr = 30.0f + 10.0f * static_cast<float>((s / 30) % 3);
+				g.debug_smoke(c.x + std::cos(a) * rr, c.y + std::sin(a) * rr, 5.0f + static_cast<float>((s / 30) % 4), (s / 30) % 2 ? 1.3f : 0.6f, 24.0f);
+			}
+			const_cast<SmokeField &>(g.smoke()).reset_stats();
+			const Clock::time_point t0 = Clock::now();
+			g.step(1.0f / 30.0f);
+			times.push_back(ms_since(t0));
+			queries += g.smoke().queries();
+			clouds_max = std::max(clouds_max, g.smoke().count());
+			g.events.clear();
+			g.shots.clear();
+			if (g.game_over) {
+				break;
+			}
+			spawn_ring(g, rng, n - g.horde.alive_count);
+			repair(g);
+		}
+		double sum = 0.0;
+		for (double t : times) {
+			sum += t;
+		}
+		std::printf("smoke %s %5d zombies    : mean %7.3f  p95 %7.3f  max %7.3f ms | clouds max %d, smoke rays/step %.0f\n", smoke ? "on " : "off", n,
+				sum / static_cast<double>(std::max<size_t>(1, times.size())), percentile(times, 0.95), percentile(times, 1.0), clouds_max,
+				static_cast<double>(queries) / static_cast<double>(std::max<size_t>(1, times.size())));
+	}
+	// Raw lookup cost: random 40 m rays through a field of 64 clouds.
+	SmokeField f;
+	f.reset(768.0f, 768.0f);
+	Rng r(5);
+	for (int i = 0; i < SMOKE_MAX; ++i) {
+		f.spawn(r.range(300.0f, 460.0f), r.range(300.0f, 460.0f), r.range(4.0f, 9.0f), r.range(0.3f, 1.5f), 60.0f, SmokeKind::Bank);
+	}
+	f.update(2.0f, 0.0f, 0.0f);
+	const int reps = 1000000;
+	float acc = 0.0f;
+	const Clock::time_point t0 = Clock::now();
+	for (int i = 0; i < reps; ++i) {
+		const float x = r.range(300.0f, 460.0f), y = r.range(300.0f, 460.0f), a = r.range(0.0f, 6.28f);
+		acc += f.depth(x, y, x + std::cos(a) * 40.0f, y + std::sin(a) * 40.0f);
+	}
+	std::printf("smoke ray (64 clouds, 40 m)  : %7.1f ns per depth query (checksum %.1f)\n", ms_since(t0) * 1e6 / reps, static_cast<double>(acc));
+}
+
 
 int main(int argc, char **argv) {
 	const float seconds = argc > 1 ? static_cast<float>(std::atof(argv[1])) : 60.0f;
@@ -1017,6 +1083,10 @@ int main(int argc, char **argv) {
 	if (argc > 2 && std::string(argv[2]) == "trench") { // only the trench scenario (and the plain 5,000 one)
 		bench_steps(5000, seconds);
 		bench_trench(5000, seconds);
+		return 0;
+	}
+	if (argc > 2 && std::string(argv[2]) == "smoke") { // only the smoke scenario
+		bench_smoke(5000, seconds);
 		return 0;
 	}
 	if (argc > 2 && std::string(argv[2]) == "vehicles") { // only the step 3f scenario
@@ -1042,5 +1112,6 @@ int main(int argc, char **argv) {
 	bench_vehicles(seconds);
 	bench_air(seconds);
 	bench_trench(5000, seconds);
+	bench_smoke(5000, seconds);
 	return 0;
 }

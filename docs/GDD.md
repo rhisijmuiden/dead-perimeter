@@ -152,6 +152,8 @@ All weapons are real-world inspired, generic names, no brands.
 
 Defences need **ammo** (delivered by High Command, stored in the armoury, distributed automatically) and some need **power**. Searchlights double hit chance at night.
 
+**Smoke counts.** Smoke from big impacts (105 mm and up, bombs), collapses, burning buildings and burning wrecks hides what is behind it: guns and riflemen cannot pick a new target through thick smoke and hit less through thin smoke; drones and eyes cannot see into it. Radar, motion sensors and thermal sights (gunship, attack helicopter) are not fooled. For the dead it only dims light (a searchlight behind a smoke column does not draw them); sound carries through. It cuts both ways: a burning building next to the wall can blind that MG tower for a minute. There are no smoke shells: smoke only comes from what is already burning or blowing up.
+
 **Obstacles** (cheap, no crew, slow the dead down so the guns can work):
 - Razor-wire coils (concertina wire), rolled out in long lines
 - Czech hedgehogs and tank traps
@@ -178,7 +180,7 @@ Towers are separate buildings with one clear function each, all upgradeable.
 Long-range fire support for hordes that are spotted far from the base.
 
 - Buildings: mortar pit (short range) → howitzer battery (long range) → heavy artillery (very long range, late game).
-- A target needs a **spotter**: a watchtower, a recon team (§7.1) or a drone (late research). Order a barrage on a spotted horde, choose shell type (HE, smoke, incendiary).
+- A target needs a **spotter**: a watchtower, a recon team (§7.1) or a drone (late research). Order a barrage on a spotted horde, choose shell type (HE, incendiary; no smoke shells).
 - Very effective, very loud: a barrage can thin a mega-horde before it arrives, or pull a different one towards you. That trade-off is the point.
 - **Minimum range** (decided 2026-12-13): artillery cannot be used for close combat. Mortar ~150 m, howitzer ~400 m, heavy artillery ~800 m minimum distance from the gun; the target marker shows the dead zone.
 - **Friendly fire**: only heavy artillery can damage your own walls and buildings when aimed too close; the target marker shows a warning. Mortars and howitzers never hit your own base.
@@ -318,7 +320,7 @@ Crowd barriers + barbed wire (start) → Razor-wire coils → Wooden stake fence
 Rifle positions → Watchtower → MG nest / MG tower → Searchlight tower → Sniper tower → Heavy MG → Flamethrower bunker → Claymore fields → Autocannon emplacement → Siren tower
 
 **Recon & Artillery**
-Scouting → Recon teams (bivouac) → Mortar pit → Radio mast → Howitzer emplacement → Incendiary and smoke shells → Observation posts → Heavy artillery emplacement → Drone spotting
+Scouting → Recon teams (bivouac) → Mortar pit → Radio mast → Howitzer emplacement → Incendiary shells → Observation posts → Heavy artillery emplacement → Drone spotting
 
 **Military**
 Militia training → Barracks + soldiers → Armoury (auto resupply) → Radio room (requisitions) → Garage → Vehicle hangar → Drone Operator Room

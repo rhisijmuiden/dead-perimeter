@@ -13,7 +13,10 @@ bool MgTurret::in_arc(float px, float py) const {
 	return std::fabs(wrap_angle(yaw_of(dx, dy) - yaw_center)) <= half_arc;
 }
 
-int MgTurret::pick_target(const Horde &horde) const {
+int MgTurret::pick_target(const Horde &horde, const SmokeField *smoke) const {
+	if (smoke && !smoke->near(x, y, MG_RANGE)) {
+		smoke = nullptr; // no cloud anywhere in reach: the plain pick
+	}
 	// Nearest live zombie in the arc; equal distances go to the lowest index, so the hash query
 	// and the linear scan pick the same target.
 	int best = -1;
@@ -25,7 +28,8 @@ int MgTurret::pick_target(const Horde &horde) const {
 		}
 		const float dx = horde.x[i] - x, dy = horde.y[i] - y;
 		const float d2 = dx * dx + dy * dy;
-		if ((d2 < best_d2 || (d2 == best_d2 && best >= 0 && j < best)) && in_arc(horde.x[i], horde.y[i])) {
+		if ((d2 < best_d2 || (d2 == best_d2 && best >= 0 && j < best)) && in_arc(horde.x[i], horde.y[i]) &&
+				!(smoke && smoke->blocks(x, y, horde.x[i], horde.y[i]))) {
 			best_d2 = d2;
 			best = j;
 		}
@@ -56,7 +60,7 @@ MgTurret::Result MgTurret::update(float dt, Horde &horde, bool lit, int &ammo, R
 	const bool target_ok = target >= 0 && static_cast<size_t>(target) < horde.capacity() &&
 			horde.alive[static_cast<size_t>(target)] && in_arc(horde.x[static_cast<size_t>(target)], horde.y[static_cast<size_t>(target)]);
 	if (!target_ok || retarget_timer <= 0.0f) {
-		target = pick_target(horde);
+		target = pick_target(horde, mods.smoke);
 		retarget_timer = 0.5f;
 	}
 	if (target < 0) {
@@ -86,7 +90,10 @@ MgTurret::Result MgTurret::update(float dt, Horde &horde, bool lit, int &ammo, R
 
 	fire_acc += dt * MG_ROUNDS_PER_S;
 	const float base_hit = MG_HIT_CHANCE + mods.hit_bonus;
-	const float hit_chance = lit ? base_hit * mods.lit_mult : base_hit;
+	float hit_chance = lit ? base_hit * mods.lit_mult : base_hit;
+	if (mods.smoke && mods.smoke->any()) {
+		hit_chance *= SmokeField::hit_mult(mods.smoke->depth(x, y, horde.x[t], horde.y[t]));
+	}
 	const float dist = std::sqrt(dx * dx + dy * dy);
 	const Vec2 dir = yaw_dir(yaw);
 	while (fire_acc >= 1.0f && ammo > 0 && horde.alive[t]) {

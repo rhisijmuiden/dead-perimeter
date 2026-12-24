@@ -368,7 +368,9 @@ void Game::heli_fire(int pad, AttackHeli &h, float dt) {
 	if (h.rounds > 0 && h.gun_cd <= 0.0f) {
 		--h.rounds;
 		h.gun_cd += AHELI_GUN_S;
-		const bool hit = heli_rng_.chance(AHELI_GUN_HIT);
+		// Thermal sight looking down: smoke over the target costs a quarter of what it costs a gunner on the ground.
+		const float smoke = smoke_.any() ? smoke_.point_depth(tx, ty) * SMOKE_THERMAL_MULT : 0.0f;
+		const bool hit = heli_rng_.chance(AHELI_GUN_HIT * SmokeField::hit_mult(smoke));
 		float ex = tx, ey = ty;
 		if (hit) {
 			h.kills += walker_blast(tx, ty, AHELI_GUN_KILL_R, AHELI_GUN_HURT_R, AHELI_GUN_DMG, true);

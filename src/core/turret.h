@@ -6,6 +6,7 @@
 
 #include "horde.h"
 #include "rng.h"
+#include "smoke.h"
 #include "types.h"
 
 namespace dp {
@@ -46,6 +47,8 @@ struct MgMods {
 	float hit_bonus = 0.0f; // added to MG_HIT_CHANCE (before the searchlight multiplier)
 	float lit_mult = 2.0f; // hit chance multiplier with the searchlight on
 	float yaw_rate = MG_YAW_RATE; // radians per second
+	// Smoke in the simulation: no new target through dense smoke, hit chance down through thin smoke.
+	const SmokeField *smoke = nullptr;
 };
 
 struct MgTurret {
@@ -79,7 +82,8 @@ struct MgTurret {
 	Result update(float dt, Horde &horde, bool lit, int &ammo, Rng &rng, std::vector<ShotEvent> *shots, int id,
 			const MgMods &mods = MgMods());
 	// Nearest live zombie in the arc (-1 if none). Uses the horde hash when it is valid and large.
-	int pick_target(const Horde &horde) const;
+	// With smoke: the nearest one not behind dense smoke.
+	int pick_target(const Horde &horde, const SmokeField *smoke = nullptr) const;
 };
 
 } // namespace dp
