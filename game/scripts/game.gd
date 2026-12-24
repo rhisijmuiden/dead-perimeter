@@ -46,6 +46,7 @@ func _ready() -> void:
 	add_child(gunner)
 	gunner.setup(world, build, hud, rig)
 	gunner.is_paused = func() -> bool: return _paused
+	gunner.to_normal_speed = _gunner_speed
 
 	pause_menu.resume_requested.connect(_close_pause_menu)
 	pause_menu.info_requested.connect(func() -> void: info_screen.open())
@@ -187,6 +188,13 @@ func _set_speed(scale: float) -> void:
 	if not _paused:
 		_speed = scale
 	world.call("set_time_scale", scale)
+
+
+## Taking the gunner seat: always 1x. A paused game stays paused and resumes at 1x.
+func _gunner_speed() -> void:
+	_speed = 1.0
+	if not _paused:
+		_set_speed(1.0)
 
 
 func _open_pause_menu() -> void:

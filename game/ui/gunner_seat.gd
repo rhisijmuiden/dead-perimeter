@@ -25,6 +25,7 @@ var build: Node3D                # build_controller.gd
 var hud: Control                 # hud.gd
 var rig: Node3D                  # camera_rig.gd
 var is_paused: Callable           # () -> bool, from game.gd
+var to_normal_speed: Callable     # () -> void, from game.gd: the seat always runs at 1x
 
 var active := false
 var strip := Vector2i(-1, -1)
@@ -136,6 +137,8 @@ func enter(p_strip: Vector2i) -> void:
 		world.call("gunship_gunner", strip, false)
 		return
 	active = true
+	if to_normal_speed.is_valid():
+		to_normal_speed.call()
 	_firing = false
 	_limit_t = 0.0
 	var look: Vector3 = view.look
@@ -263,9 +266,8 @@ func _input(event: InputEvent) -> void:
 		return
 	if not event is InputEventKey:
 		return
-	for a in ["toggle_pause", "speed_1", "speed_2", "speed_3"]:
-		if event.is_action(a):
-			return  # time controls keep working in the seat
+	if event.is_action("toggle_pause"):
+		return  # pause keeps working in the seat; the speed stays at 1x (speed keys are swallowed)
 	# Every other key stays in the seat (build slots, G, T, the pause menu's Esc, ...).
 	get_viewport().set_input_as_handled()
 	if not event.is_pressed() or event.is_echo():
