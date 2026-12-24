@@ -2601,7 +2601,7 @@ in, stay stuck until the cell is full of them (alive or dead), then the rest cli
 ## Artillery: mortar pit and howitzer (fire missions)
 
 Playtest 2026-12-20: Reinder misses artillery that fires at short and long range. Design source:
-`docs/units/artillery.md` (branch `units/artillery`), compressed to the 768 m map. This slice: two
+`docs/units/artillery.md`, compressed to the 768 m map. This slice: two
 fixed guns, player-called HE fire missions on spotted targets. Not yet: Overwatch (auto-fire),
 illumination / incendiary / airburst rounds, mobile guns, MLRS, trees broken by shells. Core:
 `src/core/game_artillery.cpp`; numbers in `game.h` (`ARTY_*`, `MORTAR_*`, `HOWITZER_*`).
