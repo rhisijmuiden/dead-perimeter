@@ -161,7 +161,7 @@ In the game the artillery nodes sit in the **defence** branch, after `mg_drill`.
 | Heavy artillery emplacement | 203 mm casemate | Howitzer + `wall_t7` | Plan |
 | Noise-dampening gun pits | Lower gun noise for all fixed artillery | Howitzer | Plan |
 
-**Laser designation in play:** a sniper team outside the walls selects "Designate", clicks a target (the head of a horde column, a bridge pier), and the target shows in the Call fire panel as *Laser-marked*. An MLRS precision strike on a laser-marked target has almost no spread and works even when the target moves. The sniper team must keep line of sight until impact; if they are found, the mark is lost.
+**Laser designation in play:** a sniper team outside the walls selects "Designate", clicks a target (the head of a horde column, a bridge pier), and the target shows in the Call fire panel as *Laser-marked*. An MLRS precision strike on a laser-marked target has almost no spread and works even when the target moves. The sniper team must keep line of sight until impact; if they are found, the mark is lost. As built, a squad only gets outside the walls in an APC (load, drive out, unload), so a **drone** will be the usual marker until quiet outposts exist.
 
 ## 5. Spotting and fire control
 
