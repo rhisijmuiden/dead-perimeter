@@ -9,6 +9,7 @@
 
 #include <godot_cpp/classes/box_mesh.hpp>
 #include <godot_cpp/classes/geometry_instance3d.hpp>
+#include <godot_cpp/classes/light3d.hpp>
 #include <godot_cpp/classes/mesh_instance3d.hpp>
 #include <godot_cpp/classes/shader.hpp>
 #include <godot_cpp/classes/shader_material.hpp>
@@ -181,6 +182,18 @@ void build_ruin(MeshBuilder &mb, float hx, float hz, float height, bool timber, 
 	}
 }
 
+void hide_lights(Node *n) {
+	if (!n) {
+		return;
+	}
+	if (Light3D *l = Object::cast_to<Light3D>(n)) {
+		l->set_visible(false);
+	}
+	for (int i = 0; i < n->get_child_count(); ++i) {
+		hide_lights(n->get_child(i));
+	}
+}
+
 void overlay_tree(Node *n, const Ref<Material> &mat) {
 	if (GeometryInstance3D *g = Object::cast_to<GeometryInstance3D>(n)) {
 		// Glow sprites, beams and flashes are drawn without shadows: leave those alone.
@@ -336,6 +349,7 @@ bool DPWorld::start_collapse(StructVisual &v) {
 		const Vector3 p = c.xf0.origin;
 		fx_.collapse_dust(Vector3(p.x, ground(p.x, p.z), p.z), c.hx, c.hz, c.height, c.timber);
 	}
+	hide_lights(v.root); // alert lights, floods and searchlights die with the building
 	if (v.char_level == 0) {
 		overlay_tree(v.root, m_char_[1]); // it was burning or blown apart: the falling model is sooted
 	}
@@ -365,6 +379,7 @@ void DPWorld::finish_collapse(const Collapse &c) {
 	r.w = c.w;
 	r.h = c.h;
 	ruins_.push_back(r);
+	ruins_version_ = 0xFFFFFFFFu; // re-check next frame: the player may have built here during the fall
 	constexpr size_t RUINS_MAX = 64;
 	if (ruins_.size() > RUINS_MAX) {
 		ruins_.front().node->queue_free();

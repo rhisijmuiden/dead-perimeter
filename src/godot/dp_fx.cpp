@@ -534,10 +534,11 @@ void fragment() {
 		// Crater (phase 6): a dark bowl of torn earth, a brown rim of thrown-out soil and rays of
 		// spatter beyond it; the rim tone follows the daylight (unshaded decal), the bowl stays dark.
 		float rr = length(p) / max(v_a.x, 0.05);
-		float ang = atan(p.y, p.x);
+		float ang = atan(p.y, p.x + 1e-6);
 		float ray = texture(noise_tex, vec2(ang * 0.9 + v_a.w * 7.0, 0.31 + v_a.w)).r;
 		float bowl = smoothstep(0.6, 0.3, rr + (n - 0.5) * 0.3);
-		float rim = exp(-pow((rr - 0.66 - (n - 0.5) * 0.14) / 0.15, 2.0));
+		float rq = (rr - 0.66 - (n - 0.5) * 0.14) / 0.15;
+		float rim = exp(-rq * rq);
 		float rays = smoothstep(0.52, 0.78, ray) * smoothstep(1.15, 0.62, rr) * smoothstep(0.5, 0.7, rr) * (0.5 + 0.5 * n2);
 		float edge = 1.0 - smoothstep(0.8, 0.98, length(p));
 		vec3 deep = mix(vec3(0.028, 0.022, 0.018), vec3(0.05, 0.04, 0.03), n2);
@@ -2077,7 +2078,10 @@ void DPWorld::fx_event(const dp::GameEvent &e) {
 			const Basis bas = Basis(Vector3(0, 1, 0), g.yaw) * Basis(Vector3(0, 0, 1), g.bank);
 			p = Vector3(g.x, ground(g.x, g.y) + g.alt + 0.06f, g.y) + bas.xform(Vector3(GUNSHIP_MUZZLE[gi][0], GUNSHIP_MUZZLE[gi][1], GUNSHIP_MUZZLE[gi][2]));
 			const Vector3 tgt(g.tx, ground(g.tx, g.ty), g.ty);
-			aim = (tgt - p).normalized();
+			const Vector3 d = tgt - p;
+			if (d.length_squared() > 1e-6f) {
+				aim = d.normalized();
+			}
 		}
 		fx_.muzzle_light(p, w == 2 ? 2.5f : (w == 1 ? 1.4f : 1.0f));
 		fx_.muzzle_blast(p, aim, w == 2 ? 1 : 0, -1000.0f);

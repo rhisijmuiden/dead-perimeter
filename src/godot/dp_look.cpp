@@ -1795,7 +1795,7 @@ void DPLook::update_trample(float dt) {
 
 int DPLook::knock_trees(const dp::Game &g, float x, float z, float r_full, float r_part) {
 	const dp::TerrainMap &t = g.terrain;
-	if (lean_w_ <= 0 || lean_w_ != t.w || r_part <= 0.0f) {
+	if (lean_w_ <= 0 || lean_w_ != t.w || t.h != t.w || r_part <= 0.0f) { // the lean map is square
 		return 0;
 	}
 	const int c0x = std::max(0, static_cast<int>(std::floor((x - r_part) / dp::CELL)));
