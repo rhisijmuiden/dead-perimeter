@@ -2200,6 +2200,68 @@ Presentation only: no gameplay or `get_state()` change. Searchlights keep their 
   `Vector4`: sent as a `Color` the box came out wrong and clipped every road away.
 
 
+## FX 2: artillery, air strikes, burning and collapsing buildings (graphics phase 6, DesignPiet)
+
+Presentation only (`dp_fx.cpp`, `dp_world_fx2.cpp`, tree lean in `dp_look.cpp`): no core state, no
+`get_state()` or gameplay change. Every effect is pooled and scales with the FX quality.
+
+- **Impacts by calibre** (`DPFx::shell_impact(pos, calibre, boost)`, `DPFx::CAL_*`): one call per
+  sim impact event. Table in `CAL_INFO` (blast size, crater radius, dirt fountain, smoke bank, extra
+  shake): 25 mm burst 0.2 (+4 dirt kicks), 40 mm 0.55 / crater 0.8 m, helicopter rocket 1.1 / 1.1 m,
+  81 mm mortar 1.2 / 1.3 m, gunship 105 mm 2.0 / 2.1 m, 155 mm howitzer 2.4 / 2.6 m, scout bomb 2.2 /
+  2.8 m, heavy bomb 3.2 / 4.5 m, fuel-air 5.0 + 3.5 (no crater, 22 m scorch, 60 m pressure ring, dust
+  ring). Mortar / howitzer / rocket / bomb / gunship impacts all go through it (`fx_event`).
+  - **Crater** decal (`D_CRATER`, decal pool): dark bowl, brown thrown-out rim and spatter rays, the bowl
+    glows for ~3 s; life 90 / 180 / 300 / 420 s by quality. The rim tone follows the daylight
+    (`light_level` uniform: the decal is unshaded).
+  - **Dirt fountain**: dark soil puffs shot up 5-10 m that fall back, clods thrown high, a hanging dust
+    curtain. 105 mm and up add a fast, wide pressure ring.
+  - **Smoke bank** (`DPFx::smoke_bank`, puff type `P_HAZE`): a low wide bank of dust and smoke that
+    barely rises and drifts with the wind for ~20-60 s (105 mm and up, collapses). At most
+    1 / 2 / 3 / 4 banks start per frame.
+  - **Camera shake** grows with calibre and falls off with distance to the camera focus; the rig drops
+    it with `Settings.reduce_motion` (unchanged).
+- **Per-frame blast budget**: explosion sizes are summed per frame; past `Q_BLAST_BUDGET` (3 / 5 / 8 / 12
+  by quality) every further blast spawns `budget / load` of its particles (>= 0.3) and far past it
+  skips its pooled light. A 12-round salvo landing in one frame costs about as much as a few blasts.
+  Dev kinds for `debug_fx`: `shell_mortar`, `shell_155`, `rocket`, `bomb`, `heavy_bomb`, `fae`,
+  `gunship_105`, `gunship_40`, `gunship_25`, `salvo` (12 x 155 in one frame), `smoke_bank`.
+- **Incoming shells**: artillery shells in flight (`Game::shells()`) are drawn for their last 1.4 s as a
+  short grey streak along the arc (drawn thicker than a real shell, 2.3-3.2 m, so it reads from the RTS camera), stretched by speed (16 pooled meshes, newest first).
+- **Muzzle blasts**: a howitzer round fires the tank-gun blast (flash, smoke cone along the barrel, side
+  jets, ground shock ring and dust) from the barrel tip of its model; a mortar a smaller puff; the
+  gunship a puff at the gun port pointing at the orbit centre (plus the existing light pops).
+- **Trees knocked over** (`DPLook::knock_trees`): the core only fells trees for heavy and fuel-air bombs
+  (inner 8 / 20 m). Around every big impact the render tips the trees of the cells within `r_full`
+  over (~80 deg, away from the blast, a little spread) and leans those out to `r_part`: mortar 2.2 /
+  5 m, 155 mm 5 / 11, rocket 1.8 / 4.5, 105 mm 4 / 9, bomb 5 / 12, heavy bomb 11 / 22, fuel-air 24 / 40.
+  One RG8 texel per cell (`lean_tex`, read only inside `lean_box`), uploaded at most 4x a second; the
+  tree, far LOD and shadow proxy shaders turn each tree about its foot. Looks only: the trees still
+  count as forest in the core (vehicles, flow field). Splinters and leaves fly off.
+- **Burning buildings** (`DPWorld::update_burning`): below 30 % HP a structure burns (as before); the fire
+  now sits on the roof (masts and towers at the foot), grows from 0.75x to 1.6x as the HP falls, buildings
+  2+ cells wide send up a **smoke column** (18 extra looping puffs per fire slot: ~35-40 m tall, widening,
+  bending with the wind; black by day, blue-grey under the moon) once past a third of the way down
+  (`Q_COLUMNS` 2 / 3 / 5 / 8 at once), 3+ cell buildings catch in a second and 4+ cell ones in a third
+  place, and the model chars: a soot overlay (`material_overlay`, `blend_mul`, three levels) on every
+  shadow-casting mesh of the visual. A repaired structure loses the soot. Kept fires grow / move by
+  rewriting their slot (`keep_fire(key, pos, size, column)`), instances keep their phase.
+- **Collapse** (`start_collapse` / `update_fx2`): a destroyed structure with a model (not walls, gates,
+  fields, pads, the strip, stairs, sensors, poles) keeps its visual for ~2-2.5 s: it shudders, then
+  sinks faster and faster (85 % of its height), squashes and tips (buildings ~0.15 rad, masts and
+  towers 1.2 rad) under the soot overlay, with a dust burst rolling out along the ground at the start
+  and a lower one when the roof hits (`DPFx::collapse_dust`: ground dust ring, rising cloud, stones
+  and splinters, a dust bank). The burning wreck fire of destroyed buildings sends up a column too.
+- **Ruins**: then a heap of debris (mound, broken blocks, charred beams or slabs) and a scorch mark stay on
+  the footprint until something is built over it (checked on `structures_version`); at most 64 ruins
+  (oldest dropped). Ruins are not in the core (they block nothing).
+- **Smoke and sight**: the core's fog of war / visibility has no smoke term, so smoke does not block
+  anyone's sight in gameplay. The thick columns and banks hide what is behind them on screen only.
+- **Not here yet** (no gameplay for them): MLRS salvos with rocket smoke trails, illumination shells
+  (hook `DPFx::flare` when they exist), incendiary rounds.
+- **Shots**: `game/dev/fx_shots.gd` drives the real game scene through these effects and saves PNGs
+  (Forward+ via lavapipe, see its header).
+
 ## Balance pass 2: steady survivor flow (playtest 2026-12-15)
 
 Playtest: arrivals were one dice roll at dawn and the start crew of 6 already filled the post's
