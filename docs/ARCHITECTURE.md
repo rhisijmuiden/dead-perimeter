@@ -2883,6 +2883,8 @@ sounds (no downloaded assets).
 
 ### Gunner mode (GDScript, DesignPiet)
 
+- Speed: taking the seat sets the game to 1x (a paused game stays paused and resumes at 1x). The speed
+  keys do nothing in the seat; Space pause works. Leaving keeps 1x.
 - Entry: "Take the gunner seat" button on the airstrip panel and the Air wing gunship row (enabled
   while `on_station`), hotkey G while the strip is selected. Exit: Esc / right-click menu / button.
 - Camera: a separate Camera3D at `gunship_view().pos` looking at the aim point, orbiting with the
