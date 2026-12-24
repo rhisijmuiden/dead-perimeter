@@ -408,6 +408,7 @@ private:
 		int vg_tier = -1;
 		float vg_open = -1.0f;
 		float vg_in = 1.0f; // +1: the command post is on local +Z (leaves swing to -Z)
+		int char_level = 0; // graphics phase 6: soot overlay on a burning structure (0 none .. 3)
 	};
 
 	struct Tracer {
@@ -571,6 +572,37 @@ private:
 	size_t fx_burn_count_ = 0;
 	void fx_shot(const dp::ShotEvent &s);
 	void fx_event(const dp::GameEvent &e);
+	// Graphics phase 6 (dp_world_fx2.cpp): burning buildings grow fires and char, destroyed ones come
+	// down (sink, tilt, dust) and leave a ruin; artillery shells streak in; trees fall near blasts.
+	// Render side only: no core state.
+	struct Collapse {
+		Node3D *root = nullptr;
+		Transform3D xf0; // the visual's transform when it started to fall
+		Vector3 axis = Vector3(1, 0, 0);
+		float t = 0.0f, dur = 2.4f, height = 3.0f, hx = 1.0f, hz = 1.0f, tilt = 0.2f;
+		bool timber = false, second = false;
+		int x = 0, y = 0, w = 1, h = 1;
+	};
+	struct Ruin {
+		Node3D *node = nullptr;
+		int x = 0, y = 0, w = 1, h = 1;
+	};
+	std::vector<Collapse> collapses_;
+	std::vector<Ruin> ruins_;
+	std::vector<dp::CellPos> pending_collapse_; // destroyed this frame: their visuals fall instead of vanishing
+	static constexpr int ARTY_STREAKS = 16;
+	MeshInstance3D *arty_streak_[ARTY_STREAKS] = {};
+	Ref<StandardMaterial3D> m_incoming_;
+	Ref<ShaderMaterial> m_char_[3];
+	uint32_t ruins_version_ = 0xFFFFFFFFu;
+	void build_fx2();
+	void update_fx2(float real_dt);
+	void update_burning(); // damaged structures: fires that grow, smoke columns, soot overlay
+	bool start_collapse(StructVisual &v); // rebuild_structure_visuals: true = the root is taken over
+	void finish_collapse(const Collapse &c);
+	void set_char(StructVisual &v, int level);
+	void update_arty_streaks();
+	void knock_trees(float x, float z, float r_full, float r_part); // dp_look lean + splinters
 	float ground(float x, float y) const;
 	Vector3 world_pos(float x, float y, float lift = 0.0f) const;
 	Vector3 attach_point(int structure_index) const;

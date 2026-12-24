@@ -819,6 +819,7 @@ void DPWorld::build_static_world() {
 	build_clearing(); // forest clearing (end of file)
 	build_trenches(); // trenches (end of file)
 	init_fx(); // FX: pooled effects (dp_fx.cpp)
+	build_fx2(); // graphics phase 6: collapses, ruins, shell streaks (dp_world_fx2.cpp)
 }
 
 void DPWorld::build_terrain_mesh() {
@@ -2188,7 +2189,7 @@ DPWorld::StructVisual DPWorld::make_visual(int index) {
 void DPWorld::rebuild_structure_visuals() {
 	const size_t n = game_.structures.size();
 	for (size_t i = n; i < visuals_.size(); ++i) {
-		if (visuals_[i].root) {
+		if (visuals_[i].root && !start_collapse(visuals_[i])) {
 			visuals_[i].root->queue_free();
 		}
 	}
@@ -2200,7 +2201,7 @@ void DPWorld::rebuild_structure_visuals() {
 				v.stage == s.stage && v.level == s.level) {
 			continue;
 		}
-		if (v.root) {
+		if (v.root && !start_collapse(v)) { // phase 6: a destroyed building's model comes down first
 			v.root->queue_free();
 		}
 		v = make_visual(static_cast<int>(i));
