@@ -1,6 +1,21 @@
 # Dead Perimeter — Game Design Document
 
-Version 0.2 (draft for review) · 2026-12-13
+Version 0.3 · 2026-12-24 (first version 2026-12-13)
+
+This is the design: what the game should be. What is already built, with exact numbers, is in `docs/ARCHITECTURE.md`; where the two differ on something built, that document wins. Unit designs are in `docs/units/` (each starts with what is built and what is not).
+
+**Where the game stands (2026-12-24, `test` branch)**
+
+| Area | Built | Not built yet |
+|---|---|---|
+| World | Random 768 × 768 m map with two rivers, a lake, bridges, villages and forests; day and night; forest clearing | Petrol stations, capturable sites, old power grid |
+| Base | 7 wall tiers with upgrade in place, gates, stairs, trenches, minefields, HQ bunker, barracks, tents to huts | Named zones, razor wire, hedgehogs, burnable barriers |
+| Defence | MG towers, automatic turrets, CIWS, searchlights, mortar pit, howitzer | Sniper tower, siren tower, flamethrower bunker, MLRS and illumination shells (next) |
+| Units | Rifle squads, sniper teams, 4×4, MRAP, APC, tank | Special forces, recon teams, other squads and vehicles |
+| Air | Scout helicopter flights, jet strikes, attack helicopters, airstrip with Spectre gunship and gunner seat, drones, aerostat | Own transport helicopters, own jets, aerial mines |
+| Economy | Supply line with command rating, supply depots, survivors, research, wind power, batteries, generators, switchboard | Solar, substations, coal plant (next), fuel runs (next) |
+| Modes | Survival, fog of war toggle, unlimited test option | Creative mode (next), rush timer and other settings, saving, scenarios |
+| Around the game | EN + NL, graphics presets, first sounds | Night report, radio, photo mode, installer, in-game updater |
 
 ## 1. Pitch
 
@@ -29,21 +44,22 @@ This also explains where tanks come from: you don't build them, High Command del
 
 - 3D world with a fixed-pitch angled top-down camera (~50–55°), isometric feel. Pan with WASD/edge-scroll, zoom, rotate in 90° steps.
 - Detailed, grimy, modern-military look. Day/night cycle with real lighting: searchlights, muzzle flash, fire, explosions and smoke are the visual showpiece.
-- Large map (target 4×4 km for a standard map), fully **randomly generated** from a seed (see §2.1).
+- Map of **768 × 768 m** (384 × 384 cells), fully **randomly generated** from a seed (see §2.1). The first draft aimed for 4×4 km; ranges and speeds are compressed to fit instead.
 
 ### 2.1 The map and terrain
 
 - Every new game generates a new map: hills, forests, fields, **rivers and lakes**, roads, villages with houses, farmsteads, **petrol stations**, and points of interest (coal plant, coal mine, military depot, hospital).
-- **You choose where to build your base.** There is no fixed start spot: you arrive by convoy and pick a location.
+- **You choose where to build your base** (plan: you arrive by convoy and pick a location; as built the command post stands on the most open spot near the centre and you build around it).
 - **The dead cannot swim.** Water is a natural wall. A river with one bridge makes that bridge your only entry point: build a defence line with a fence and a big gate at your end of the bridge. Hills slow the dead down and give towers extra range.
+- **Bridges as an emergency brake** (plan): any bridge can be rigged with demolition charges (research) and **blown up** when a mega-horde heads for it; rebuilding costs materials and time, and it also cuts your own road. Late research adds a **lift / drawbridge** you can build or retrofit: raise it at night or when a horde approaches, lower it for convoys. Blowing a bridge is extremely loud.
 - **Buildings on the map** (houses, barns, petrol stations) can be scavenged, demolished for materials, or taken over and fortified.
-- **Capturable sites** (decided 2026-12-13): several per map, each overrun by the dead and cleared with a military operation. Each gives a lasting bonus once held:
+- **Capturable sites** (decided 2026-12-13; the coal plant comes first): several per map, each overrun by the dead and cleared with a military operation. Each gives a lasting bonus once held:
   - **Coal plant + coal mine** (the biggest): massive power, massive noise
   - **Military depot**: ammo and CP bonus, cheaper requisitions
   - **Hospital**: survivors heal faster, more survivor arrivals
   - **Farmstead / grain silo**: food bonus
   - **Water treatment plant**: water bonus
-- **Petrol stations** hold diesel and petrol: claim one and set up a **fuel run**: a truck drives back and forth automatically until it is empty.
+- **Petrol stations** (next to be built) hold diesel and petrol: claim one and set up a **fuel run**: a truck drives back and forth automatically until it is empty.
 
 ### 2.2 Visual detail rules
 
@@ -68,8 +84,8 @@ A day lasts ~12 real minutes (8 day, 4 night) at normal speed; speed controls ×
 - **One zombie type**, with visual variety (clothing, decay) but the same rules. Speed: slow shamble, short jog bursts when they have a target in sight. That is it.
 - They are dangerous through **numbers**: they pile up against walls, damage fences over time and climb over each other on a breach.
 - **Hordes**: wanderers and small groups by day (sometimes a real daytime horde), the big attacks at night.
-- **Roaming mega-hordes**: large hordes (500–5,000) live on the map and drift slowly between areas. They are visible only when spotted (see §7.1). Too much noise, an explosion or artillery fire close by can pull one towards your base. Every few nights a "migration" horde crosses the map.
-- **Escalation**: hordes keep growing over time. How fast is set by the **rush timer** at the start of a game (§11).
+- **Roaming hordes** (built: from day 2 one a day, 30 + 15 per day, at most 200) and **mega-hordes** (plan: far larger) live on the map and drift slowly between areas. They are visible only when spotted (see §7.1). Too much noise, an explosion or artillery fire close by can pull one towards your base. Every few nights a "migration" horde crosses the map.
+- **Escalation**: hordes keep growing over time. Built: 35% more every night. Plan: set by the **rush timer** at the start of a game (§11).
 - **Senses:** the dead react to **sound and bright light only**. They follow a noise source as long as it lasts: a helicopter taking off pulls everything below its flight path along with it. Searchlights help your guns but are visible from far away.
 - Pathing: flow-field towards the nearest noise or light source / weakest wall section. Built for thousands of agents (see §12).
 - **Bodies** (decided 2026-12-13): a killed zombie falls and its body stays for 30–60 s, then sinks into the ground and fades. Visible bodies come from a fixed pool (oldest goes first when it is full), and a cheap blood/scorch decal stays a while longer. Artillery or an explosion throws bodies around and leaves craters (phase 3 effects). Keeps big wipes readable without slowing the game.
@@ -108,6 +124,8 @@ Night horde size = base size factor × Noise Level × night number curve. Noise 
 | 6 | Concrete barriers (T-walls) | yes |
 | 7 | Reinforced concrete wall | yes, wide |
 
+- **Tier 7 is close to unbreakable** (2026-12-20): the dead do a tenth of the damage to it and go looking for a gate or weaker section.
+- **Stairs** (2026-12-20) are the only way for soldiers onto a wall.
 - **Upgrade in place**: select a wall section (or a whole zone loop) and click *Upgrade*. Builders rebuild it to the next researched tier without demolishing; the section stays partly defended during the upgrade. Same for gates and towers.
 - **Nested fortresses**: any closed wall loop becomes a *zone*. Zones can be named (Outer Ring, Farm Belt, Keep). The game shows which zones are sealed and which are breached. Buffer zones between rings are a core tactic: the dead get stuck in an empty ring while the inner wall shoots down at them.
 - **Gates** on roads open and close (animated); automatic close at dusk or when the dead approach (toggle). Vehicles need a road and a gate.
@@ -148,15 +166,15 @@ All weapons are real-world inspired, generic names, no brands.
 | 1 | Rifle position, spike traps, barbed wire | Cheap, quiet-ish |
 | 2 | MG nest (wall-mounted), watchtower + searchlight | Needs ammo, searchlight needs power |
 | 3 | Heavy MG nest, mortar pit, flamethrower bunker | Fire spreads, burn zones |
-| 4 | Claymore fields, autocannon emplacement | Loud, very effective |
+| 4 | Claymore fields, autocannon emplacement, CIWS minigun (built) | Loud, very effective |
 
-Defences need **ammo** (delivered by High Command, stored in the armoury, distributed automatically) and some need **power**. Searchlights double hit chance at night.
+Defences need **ammo** (delivered by High Command: supply line, depots and a daily drop; distributed automatically) and some need **power**. Searchlights double hit chance at night.
 
 **Obstacles** (cheap, no crew, slow the dead down so the guns can work):
 - Razor-wire coils (concertina wire), rolled out in long lines
 - Czech hedgehogs and tank traps
 - Spike strips and stake fields
-- Trenches and ditches (later: flooded ditches next to a river)
+- Trenches (built: a cell holds 4 dead, then the rest walk over them) and ditches (later: flooded ditches next to a river)
 - Burnable barriers (set on fire when a horde piles up)
 
 ### 6.1 Towers
@@ -169,24 +187,24 @@ Towers are separate buildings with one clear function each, all upgradeable.
 | Searchlight tower | Lights up an area at night (needs power) |
 | Sniper tower | Long range, slow fire, picks off stragglers quietly (low noise) |
 | MG tower | Short range, high damage, loud |
-| Radio mast | Extends artillery and recon communication range, attracts survivors |
-| Radar station | Scans an area: spots vehicles first; after research also **people and the dead**. Upgradeable to scan bigger areas. Needs power |
+| Radio mast | Attracts survivors (built). Will double as the base **radio** (§11.3) |
+| Radar station | Scans an area for groups of the dead. Upgradeable to scan bigger areas (built, 150 m up to 495 m). Needs power |
 | Siren tower | Deliberately makes noise to lure hordes away to a decoy point |
 
 ### 6.2 Artillery
 
 Long-range fire support for hordes that are spotted far from the base.
 
-- Buildings: mortar pit (short range) → howitzer battery (long range) → heavy artillery (very long range, late game).
-- A target needs a **spotter**: a watchtower, a recon team (§7.1) or a drone (late research). Order a barrage on a spotted horde, choose shell type (HE, smoke, incendiary).
+- Buildings: mortar pit (30–300 m, built) → howitzer (100 m to the whole map, built) → heavy artillery (late game). Mobile: rocket artillery (MLRS, next). Details: `docs/units/artillery.md`.
+- A target needs a **spotter**: anything of yours that sees it, or a radar or sensor contact. Order a barrage on a spotted horde, choose shell type (HE built; illumination next; incendiary later). No smoke shells: smoke does nothing against the dead (2026-12-13).
 - Very effective, very loud: a barrage can thin a mega-horde before it arrives, or pull a different one towards you. That trade-off is the point.
-- **Minimum range** (decided 2026-12-13): artillery cannot be used for close combat. Mortar ~150 m, howitzer ~400 m, heavy artillery ~800 m minimum distance from the gun; the target marker shows the dead zone.
-- **Friendly fire**: only heavy artillery can damage your own walls and buildings when aimed too close; the target marker shows a warning. Mortars and howitzers never hit your own base.
+- **Minimum range** (decided 2026-12-13): artillery cannot be used for close combat. Mortar 30 m, howitzer 100 m, heavy artillery and MLRS ~200 m minimum distance from the gun; the target marker shows the dead zone.
+- **Friendly fire**: only heavy artillery and the MLRS can damage your own walls and buildings when aimed too close; the target marker shows a warning. Mortars and howitzers never hit your own base.
 - **Destructible terrain**: shells knock down and splinter trees, set forests on fire, leave craters and scorch marks, and wreck buildings and vehicles on the map.
 
 ## 7. Units
 
-Basic units (armed survivors, soldiers) are trained from survivors at a barracks. Heavier units and all vehicles are **requisitioned from High Command** (§7.2) and delivered to your base. Units get orders by squad, not individually.
+All troops, vehicles and aircraft are **requisitioned from High Command** (§7.5) and delivered to your base. Soldiers need a free bed (barracks, tents, bunker). Plan: cheap militia armed from your own survivors. Units get orders by squad, not individually.
 
 | Tier | Unit | Role |
 |---|---|---|
@@ -197,7 +215,7 @@ Basic units (armed survivors, soldiers) are trained from survivors at a barracks
 | 5 | APC | Transports squads, captures sites |
 | 6 | Main battle tank | Late game, very loud, clears the coal plant area |
 
-Orders: *Guard zone*, *Man wall section*, *Patrol route*, *Sortie to marker*, *Return*. Units auto-resupply at the armoury.
+Orders: *Guard zone*, *Man wall section*, *Patrol route*, *Sortie to marker*, *Return*. Units draw ammo from the global stock.
 
 ### 7.1 Recon
 
@@ -206,7 +224,7 @@ Orders: *Guard zone*, *Man wall section*, *Patrol route*, *Sortie to marker*, *R
 - If they are found they retreat; if they are cut off you can send a vehicle to extract them.
 - Later research: observation posts (fixed buildings outside the walls) and drones.
 
-### 7.3 Outposts
+### 7.2 Outposts (next to be built)
 
 Small forward bases anywhere on the map, built for **early warning**, not for fighting.
 
@@ -215,42 +233,45 @@ Small forward bases anywhere on the map, built for **early warning**, not for fi
 - Designed to be **quiet and camouflaged**: low noise, no searchlights, camo netting. A loud outpost becomes a horde magnet.
 - Outposts extend your vision and radar range, report hordes early, and give artillery spotting far from the main base. They can be upgraded (bigger radar, more panels) and abandoned (pack up and drive back).
 
-### 7.4 Air wing
+### 7.3 Air wing
 
-- **Helipads** hold one helicopter each; you build as many as you have room for, with a **hangar** for repair and rearming. Realistic limits: a few pads, not forty Apaches.
-- Choose per pad what you requisition: **attack helicopter** (Apache-style, horde thinning), **scout helicopter** (fast vision, can lead hordes away with its noise), **transport helicopter** (troops, outpost kits, rescues).
-- **Routing** (decided 2026-12-13): helicopters fly straight to the target. Optional **quiet route** toggle per flight: the route avoids known hordes and the base, so the noise trail does not lead the dead home.
+- **Helipads** (built, at most 4) hold one helicopter each, which rearms on its pad. Realistic limits: a few pads, not forty Apaches.
+- **Attack helicopter** (Apache-style, horde thinning): built. **Scout helicopter**: built as High Command flights that drop a siren decoy or two bombs. **Transport helicopter** of your own (outpost kits, rescues): plan.
+- **Routing** (decided 2026-12-13): helicopters fly straight to the target. Optional (plan) **quiet route** toggle per flight: the route avoids known hordes and the base, so the noise trail does not lead the dead home.
 - Every take-off is loud: hordes follow helicopters. Used well, that is a tool (pull a horde away from a weak wall); used badly, you lead them home.
 - **Jet airstrikes** can be called in from High Command for very large hordes (bombing runs, CP cost, cooldown). Extremely loud.
-- **Your own air base:** late game, if you have secured enough flat terrain, you can build a runway, control tower and hangars. That lets you station a small number of jets and call strikes faster and cheaper.
+- **Your own airstrip** (built): room for one **Spectre gunship** that circles an area with three guns; you can take the gunner seat with a thermal view. Plan: control tower and hangars for a small number of own jets.
 
-### 7.5 Vehicles and garages
+### 7.4 Vehicles and garages
 
 - **Garages** and **vehicle hangars** park and repair your vehicles (trucks, armoured cars, APCs, tanks). Each has a fixed number of bays, so your fleet size grows with what you build.
 - Vehicles outside a garage slowly lose condition and are exposed.
 
-### 7.2 High Command and requisitions
+### 7.5 High Command and requisitions
 
 - **Command Points (CP)** are earned by: killing the dead, surviving a night with walls intact, repelling a horde, rescuing survivors, capturing sites (coal plant, mine, depots), completing High Command objectives ("hold sector 4 for 3 nights").
-- **Command Rank** rises with total CP earned. Each rank unlocks more of the requisition catalogue, up to high-tech gear.
+- **No ranks** (decided 2026-12-24): the first design had Command Ranks that unlocked gear. Dropped, because **research** already unlocks the gear and CP pays for it.
+- **Command rating** (built, 0–20): +1 per night held, +1 without a breach, +1 per 250 kills. Every level speeds up the supply line and brings more survivors.
 - The **Requisition** screen (radio room) works like a catalogue: pick an item, pay CP, choose a drop-off point.
-- **Delivery:** by truck convoy over the road (needs a gate), by cargo helicopter (needs a **helipad**), or by parachute airdrop (anywhere, lands a bit off-target). Deliveries take a short in-game time and can be lost if the drop zone is overrun.
+- **Delivery** (built: troops by helicopter, vehicles by road convoy): by truck convoy over the road (needs a gate), by cargo helicopter (needs a **helipad**), or by parachute airdrop (anywhere, lands a bit off-target). Deliveries take a short in-game time and can be lost if the drop zone is overrun.
 
-| Rank | Unlocks (examples) |
+The order in which gear should arrive (through research cost and prerequisites):
+
+| Step | Gear (examples) |
 |---|---|
-| 1 Lieutenant | Soldiers, ammo crates, supply drops (food, materials, fuel) |
-| 2 Captain | Special forces squad, MG armoured car, mortars |
-| 3 Major | APC, howitzer battery, transport helicopter |
-| 4 Colonel | Main battle tank, attack helicopter (needs helipad), recon drones |
-| 5 General | Armed drones, heavy artillery, airstrike (one-off, very loud) |
+| 1 | Soldiers, ammo crates, supply drops (food, materials, fuel) |
+| 2 | Special forces squad, MG armoured car, mortars |
+| 3 | APC, howitzer battery, transport helicopter |
+| 4 | Main battle tank, attack helicopter (needs helipad), recon drones |
+| 5 | Armed drones, heavy artillery, airstrike (one-off, very loud) |
 
-- **Helicopters**: with a helipad you can order your own helicopters (§7.4).
-- **Drones**: order them from High Command, or build a **Drone Operator Room** to build and fly your own. Drones scout wide areas, reveal roaming hordes, spot for artillery and (late) carry small munitions. No micromanagement: assign a drone to a patrol area and it reports.
-- **Pacing / no grinding:** CP rates are tuned so a new rank arrives every 3–5 nights at Standard. Settings can speed this up (§11.1).
+- **Helicopters**: with a helipad you can order your own helicopters (§7.3).
+- **Drones**: order them from High Command, or build **drone stations** (built, one drone each); a **Drone Operator Room** for patrol routes is the plan. Drones scout wide areas, reveal roaming hordes, spot for artillery and (late) carry small munitions. No micromanagement: assign a drone to a patrol area and it reports.
+- **Pacing / no grinding:** a night pays 10 + 5 × night number, +5 without a breach, and 0.2 per kill, in CP and RP at once (built). Settings can speed this up (§11.1).
 
 ## 8. Survivors and staffing
 
-- Survivors arrive on their own: walkers at the gate, radio calls (research), rescues from points of interest. Arrival rate rises with food surplus and safety rating, and falls with deaths.
+- Survivors arrive on their own through the day (built: 3 a day, more with command rating and radio masts, fewer after deaths). No free bed means no entry. Plan: rescues from points of interest.
 - Every survivor has a **name and a portrait** (decided 2026-12-13), so losses hurt. No individual needs: no hunger, thirst or mood per person.
 - Each building has **job slots**. Survivors fill slots automatically by priority (player sets a priority per building category: e.g. Food > Defence > Research). No per-survivor scheduling.
 - Survivors have a single **Morale** value for the whole base (food variety, water, power, recent deaths, sleep quality in housing). Low morale slows work; very low morale makes people leave.
@@ -265,11 +286,11 @@ Seven physical resources, kept deliberately small. All shown in the top bar.
 | **Water** | Groundwater pump (power or hand pump), rain collector, water tower for storage | Survivors drink, fields irrigate |
 | **Power** | Windmill, diesel generator, solar (late), captured coal plant | Pumps, searchlights, workshops, greenhouses |
 | **Materials** | **Supply line from High Command** (steady per minute, faster with command rating), supply depots; later scavenging, sawmill (wood), scrapyard, the coal mine supplies steel | Building and repairs |
-| **Ammo** | Ammo workshop (needs materials + power), High Command supply drops, scavenging | Defences and units |
-| **Fuel** | Petrol stations on the map, High Command deliveries, scavenging, small refinery (late) | Generators, vehicles, helicopters |
+| **Ammo** | High Command supply line, supply depots and a daily drop that grows; later an ammo workshop and scavenging | Defences and units |
+| **Fuel** | High Command supply line, supply depots and daily drop; next petrol stations on the map; small refinery (late) | Generators, vehicles, helicopters |
 | **Survivors** | Arrivals | Workforce, researchers and units |
 
-Plus two **progress currencies**, not stored in warehouses: **Command Points** (requisitions, §7.2) and **Research Points** (§10).
+Plus two **progress currencies**, not stored in warehouses: **Command Points** (requisitions, §7.5) and **Research Points** (§10).
 
 **Storage:** each resource has a cap set by storage buildings (warehouse, cold store for food, water tower, fuel tank, armoury for ammo). Excess is lost. Storage is a target: the dead don't care, but fire does.
 
@@ -277,6 +298,7 @@ Plus two **progress currencies**, not stored in warehouses: **Command Points** (
 
 ### 9.1 Power grid
 
+- Built so far: poles, power pylons and HV pylons as upgrades of each other, windmill → large windmill → wind turbine, batteries, 30 kW generators, the switchboard. When power is short the defences go first (2026-12-22).
 - Power is a real network: producers and consumers connect via **power lines on pylons**, drawn like walls.
 - Every pylon has a reach; line segments can be cut by fire or breached zones.
 - **Two voltage levels:**
@@ -297,7 +319,7 @@ Plus two **progress currencies**, not stored in warehouses: **Command Points** (
 
 Holding the coal plant is the start of the late game: you turn the lights back on for a whole area.
 - With enough power on the regional grid you can restart **regional utilities** found on the map: a **groundwater pumping station** (water for every connected base, replaces local pumps) and the **water treatment plant**.
-- Every base, outpost and site you connect counts as **restored territory**. Restored territory raises your Command Rank faster, attracts more survivors and unlocks bigger High Command operations.
+- Every base, outpost and site you connect counts as **restored territory**. Restored territory raises your command rating faster, attracts more survivors and unlocks bigger High Command operations.
 - The loop: capture a site → repair the HV corridor → power utilities → expand to the next area. Power lines are also a weak point: hordes and fire can cut them, so they need guarding.
 
 ## 10. Research tree (proposal)
@@ -309,20 +331,20 @@ Every wall, tower and upgrade comes from the research tree.
 - Researchers have a **skill level** (Novice → Specialist → Expert). Smarter researchers work faster; skill grows over time, and High Command can send scientists as a requisition.
 - One node in progress at a time per research building; a queue so you don't have to babysit it.
 
-Seven branches, ~8–10 nodes each, roughly three eras. Nodes are visible in advance so players can plan.
+As built: 45 nodes in four branches (construction, defence, economy, intel), 1–5 real minutes per step, no eras. The lists below are the design of seven branches; new nodes go into the four that exist. Nodes are visible in advance so players can plan.
 
 **Construction**
-Crowd barriers + barbed wire (start) → Razor-wire coils → Wooden stake fence → Chain-link + razor wire → Tank traps and hedgehogs → Wooden fortress wall + walkways → Opening gates → Steel fencing → Concrete barriers → Reinforced concrete wall → Fire-resistant materials → Noise-dampening berms
+Crowd barriers + barbed wire (start) → Razor-wire coils → Wooden stake fence → Chain-link + razor wire → Tank traps and hedgehogs → Lift bridge / drawbridge → Wooden fortress wall + walkways → Opening gates → Steel fencing → Concrete barriers → Reinforced concrete wall → Fire-resistant materials → Noise-dampening berms
 
 **Defence**
 Rifle positions → Watchtower → MG nest / MG tower → Searchlight tower → Sniper tower → Heavy MG → Flamethrower bunker → Claymore fields → Autocannon emplacement → Siren tower
 
 **Recon & Artillery**
-Scouting → Recon teams (bivouac) → Mortar pit → Radio mast → Howitzer emplacement → Incendiary and smoke shells → Observation posts → Heavy artillery emplacement → Drone spotting
+Scouting → Recon teams (bivouac) → Demolition charges (bridges) → Mortar pit → Illumination rounds → Howitzer emplacement → Rocket artillery (MLRS) → Incendiary shells → Observation posts → Heavy artillery emplacement → Drone spotting
 
 **Military**
 Militia training → Barracks + soldiers → Armoury (auto resupply) → Radio room (requisitions) → Garage → Vehicle hangar → Drone Operator Room
-(Research unlocks the *infrastructure*; the units and vehicles themselves come from High Command by rank.)
+(Research unlocks; the units and vehicles themselves come from High Command for CP.)
 
 **Agriculture & Water**
 Field crops → Hand pump → Groundwater pump (powered) → Irrigation → Livestock → Greenhouse → Cold storage → Water tower
@@ -333,15 +355,15 @@ Power lines and poles → Small windmill → Solar panel → Battery bank → Sw
 **Intelligence & Air**
 Radar station (vehicles) → Radar: people scan → Radar: dead scan → Radar range upgrades → Outpost kit → Camouflage netting → Helipad + hangar → Scout / attack / transport helicopters → Airstrike uplink → Runway and control tower (own air base)
 
-Gating rule: era 2 needs 3 nodes in era 1 of any branch, era 3 needs 3 in era 2. So players specialise but are never stuck.
-
 ## 11. Game modes and difficulty
 
 - **Survival (main mode):** endless, score = nights survived.
-- **Creative:** no costs, everything unlocked, hordes on/off. For building the fortress of your dreams and then testing it.
+- **Creative** (next to be built, grows out of the unlimited test option): no costs, everything unlocked, hordes on/off. For building the fortress of your dreams and then testing it.
 - **Scenario (later):** hand-made maps with goals (hold 20 nights, capture the coal plant by night 15).
 
 ### 11.1 New game settings
+
+Built so far: the map seed, fog of war and the unlimited test option. The rest is the plan.
 
 Every setting can be changed on the *New Game* screen; presets (Relaxed, Standard, Hardcore, Creative) fill them in.
 
@@ -356,10 +378,22 @@ Every setting can be changed on the *New Game* screen; presets (Relaxed, Standar
 | **Per-resource unlimited** | Toggle per resource: e.g. unlimited materials but normal food |
 | Research | Normal / Fast / All unlocked |
 | Command Points rate | Normal / Fast / Very fast (anti-grind) |
-| Starting rank | Lieutenant … General |
 | Map size and seed | Small / Medium / Large / Huge, seed field |
 | Ironman | One save, no reloading |
-- Save and load anywhere; autosave each dawn. Optional **Ironman** toggle at new game: one save, no reloading (decided 2026-12-13).
+
+- (Not built) Save and load anywhere; autosave each dawn. Optional **Ironman** toggle at new game: one save, no reloading (decided 2026-12-13).
+
+### 11.2 Night report and replay (plan)
+
+Every dawn opens a short **night report** (skippable, always available from the log):
+- Kills, losses (named survivors who died), ammo and fuel used, damage to walls and buildings, CP and RP earned.
+- A **replay map**: a fast-forward top-down playback of the night showing the horde's routes, where walls were hit and **where they broke through**, plus a heatmap of pressure per wall section. One click jumps the camera to a weak spot so you can fix it.
+- Best defender of the night (tower, unit or survivor) for a bit of pride.
+
+### 11.3 Radio and photo mode (plan)
+
+- **Radio:** the radio mast lets you tune in. You hear High Command orders and objectives, other survivor groups calling for help, scraps of news from the outbreak and the occasional strange broadcast. Short voiced or text messages, used for atmosphere and **small story moments** (a rescue request, a warning about a horde, a reward for holding a sector). Never interrupts play; messages queue in a radio log.
+- **Photo mode:** pause the game, free camera, depth of field, time of day and weather sliders, hide HUD, filters in the house style, save screenshot. Made for the explosions and burning hordes.
 
 ## 12. Technology
 
@@ -369,19 +403,21 @@ Every setting can be changed on the *New Game* screen; presets (Relaxed, Standar
 | Gameplay code | **C++ via GDExtension** (godot-cpp matching 4.8), built with SCons + MSVC/Clang; GDScript only for UI glue and tools |
 | Horde simulation | C++ data-oriented: flow fields on the grid, spatial hash, agents in flat arrays; rendering with MultiMeshInstance3D + vertex-animation textures so thousands of dead stay cheap |
 | VFX | GPU particles for fire, smoke, muzzle flash, explosions; decals for scorch marks |
-| Target | Windows 10/11 x64; target 60 fps with 2,000 visible zombies on a mid-range GPU |
+| Target | Windows 10/11 x64; target 60+ fps at 1080p on an RTX 3060 during a full night (measured 2026-12-24: 91–97 fps on High) |
 | i18n | English default, Dutch translation from day one (Godot `TranslationServer`, CSV/PO files); no hardcoded strings |
-| Updater | In-game **Info** screen: current version, "Check for updates", "Update now". Pulls from **GitHub Releases**: `main` builds publish as stable releases, `test` builds as pre-releases. Channel switch (Production / Test) in the Info screen. Downloads are verified (SHA-256 + signature) before replacing files; a small launcher swaps files and restarts the game |
+| Updater | (Step 4; as built the Info screen only shows the version) In-game **Info** screen: current version, "Check for updates", "Update now". Pulls from **GitHub Releases**: `main` builds publish as stable releases, `test` builds as pre-releases. Channel switch (Production / Test) in the Info screen. Downloads are verified (SHA-256 + signature) before replacing files; a small launcher swaps files and restarts the game |
 | Branches | `main` = production, `test` = test channel; work goes via PRs into `test`, then `test` → `main` for a release |
 | CI | GitHub Actions: build Windows export, run C++ unit tests, attach build + checksums to the release |
 
 ## 13. Roadmap
 
-1. **Design and house style** (this document, `brand/`).
-2. **Playable prototype:** camera, terrain grid, wall drawing + gate, one MG nest, power line + generator, one night horde with flow field, noise meter.
-3. **Expand (core mechanics first), in slices:** 3a economy (survivors, water, storage, wind + batteries) → 3b research tree + wall tiers → 3c HQ bunker with roof helipad, barracks, HQ ration and supply deliveries, whole-wall upgrade → 3d soldiers on walls, miniguns/CIWS, automatic turrets → 3e sensors, drones, radar, minefields, aerostat → 3f vehicles outside the fort and roads → 3g fire, explosions and extra 3D effects. EN + NL throughout.
+1. **Design and house style**: done.
+2. **Playable prototype**: done.
+3. **Expand, core mechanics first**: slices 3a to 3f and all six graphics phases are done, plus walls and orders, power upgrades, air and artillery, and the balance passes for materials, survivors, ammo, fuel, power and water. **Remaining content** (order agreed 2026-12-22): MLRS and illumination shells, petrol stations, coal plant with high-voltage grid, quiet outposts, Creative mode.
 4. **Release and updater:** Windows installer, Info screen, update from GitHub Releases, Production/Test channel.
+
+Everything else marked *plan* in this document comes after that, unless Reinder moves it forward.
 
 ## 14. Open questions
 
-None. All questions from v0.2 were answered on 2026-12-13 and folded into the sections above.
+None. The last one, Command Ranks, was settled on 2026-12-24: dropped (§7.5).

@@ -945,7 +945,7 @@ barracks/housing in `game_economy.cpp`, the research nodes and the whole-wall up
 
 ## Step 3d contract: defence on the walls (squads, CIWS, automatic turrets)
 
-Binding for slice 3d (GDD §5.1, §6, §7.2; unit ideas in the infantry and fortifications docs, PRs #3 and #5). Core
+Binding for slice 3d (GDD §5.1, §6, §7.5; unit ideas in the infantry and fortifications docs, `docs/units/`). Core
 mechanics first; muzzle smoke, brass and other extra effects come in 3g. Numbers in `src/core/game.h`, tunable.
 
 ### Requisitions (Command Points)
@@ -1463,7 +1463,7 @@ Numbers live in `src/core/game.h` (step 3e block); everything else is in `src/co
 ## Step 3f contract: vehicles outside the fort and roads
 
 Binding for slice 3f (GDD §5.1 "Tanks and heavy vehicles work outside the fort", "Light tactical vehicle", "Roads and
-paths"; §7, §7.5; ground-vehicle ideas in PR #6 `docs/units/vehicles.md`, core set only). Core mechanics first: exhaust
+paths"; §7, §7.4; ground-vehicle ideas in `docs/units/vehicles.md`, core set only). Core mechanics first: exhaust
 smoke, tracks in the mud, wrecks burning and muzzle blast art come in 3g. Numbers in `src/core/game.h`, tunable.
 
 ### Roads and paths (player-laid)
