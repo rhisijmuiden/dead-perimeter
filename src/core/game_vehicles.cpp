@@ -12,7 +12,7 @@ namespace dp {
 
 namespace {
 
-constexpr int REQ_VEHICLE_FIRST = 3; // requisition kinds 3..6 (game_defence.cpp REQS)
+constexpr int REQ_VEHICLE_FIRST = 3; // requisition kinds 3..7 (game_defence.cpp REQS)
 constexpr float SQRT2 = 1.41421356f;
 
 const VehicleInfo VEH[VEH_KINDS] = {
@@ -27,6 +27,8 @@ const VehicleInfo VEH[VEH_KINDS] = {
 			60.0f * DEG, 80.0f * DEG, true, 2.9f, 2.8f },
 	{ "mbt", "Tank", 2, 400, 4, 4000.0f, 0.9f, 4.0f, 8.0f, 2, 0.0f, 55.0f, 18.0f, 12.0f, static_cast<int>(Research::HeavyArmour), 7.4f,
 			40.0f * DEG, 50.0f * DEG, true, 3.7f, 3.5f },
+	{ "mlrs", "MLRS", 2, 350, 3, 600.0f, 0.3f, 5.0f, 12.0f, WEAPON_ROCKETS, 0.0f, 35.0f, 12.0f, 6.0f, static_cast<int>(Research::Mlrs), 7.6f,
+			25.0f * DEG, 60.0f * DEG, false, 2.9f, 2.7f },
 };
 
 float weapon_range(int w) {
@@ -1331,6 +1333,11 @@ bool Game::order_vehicle(int id, const std::string &order, Vec2 a, Vec2 b) {
 		}
 		v.squad_loading = 0;
 	}
+	if (v.mlrs.mission != 0) { // a drive order calls off the fire mission
+		v.mlrs.mission = 0;
+		v.mlrs.rounds_left = 0;
+		v.mlrs.rolled = false;
+	}
 	v.arrived = false;
 	v.done_sent = false;
 	v.sortie_back = false;
@@ -1577,7 +1584,7 @@ void Game::update_vehicle(Vehicle &v, float dt, float game_hours, bool night) {
 	vehicle_weapons(v, dt);
 	// Silent watch: standing still with no target and nowhere to go, the crew switches the engine off
 	// after VEH_ENGINE_OFF_S (no idle noise or fuel); it starts again to drive or fire.
-	if (v.speed > 0.3f || v.target >= 0 || v.coax_target >= 0 || v.firing > 0.5f || (v.has_goal && !v.arrived)) {
+	if (v.speed > 0.3f || v.target >= 0 || v.coax_target >= 0 || v.firing > 0.5f || v.mlrs.mission != 0 || (v.has_goal && !v.arrived)) {
 		v.still_t = 0.0f;
 	} else {
 		v.still_t = std::min(v.still_t + dt, 1e6f);
@@ -1622,7 +1629,7 @@ void Game::update_vehicle(Vehicle &v, float dt, float game_hours, bool night) {
 		v.state = VehState::Inbound;
 	} else if (v.order == VehOrder::Load && v.squad_loading != 0) {
 		v.state = VehState::Loading;
-	} else if (v.target >= 0 || v.coax_target >= 0) {
+	} else if (v.target >= 0 || v.coax_target >= 0 || (v.mlrs.mission != 0 && launcher_standing(v))) {
 		v.state = VehState::Engaging;
 	} else if (v.speed > 0.3f || (v.has_goal && !v.arrived && !v.unreachable)) {
 		v.state = VehState::Driving;
@@ -2756,6 +2763,7 @@ void Game::vehicle_destroyed(Vehicle &v) {
 		}
 		v.inbound = false;
 	}
+	v.mlrs = LauncherState();
 	v.crew.clear(); // crew lost
 	jobs_dirty_ = true;
 	// A squad aboard goes down with it; one walking over just stops.
@@ -2916,6 +2924,10 @@ void Game::vehicle_splash(Vehicle &v, float x, float y, float radius, float dmg_
 
 void Game::vehicle_weapons(Vehicle &v, float dt) {
 	const VehicleInfo &vi = vehicle_info(v.kind);
+	if (vi.weapon == WEAPON_ROCKETS) {
+		update_launcher(v, dt); // no gun of its own: fire missions only (game_mlrs.cpp)
+		return;
+	}
 	v.cooldown = std::max(0.0f, v.cooldown - dt);
 	v.coax_cooldown = std::max(0.0f, v.coax_cooldown - dt);
 	v.retarget -= dt;

@@ -136,6 +136,8 @@ const TREE := [
 	# Artillery: appended to the defence branch (end of the enum).
 	["mortar_pit", "defence", 30, 3, ["mg_drill"], ["mortar_pit"]],
 	["howitzer", "defence", 70, 5, ["mortar_pit"], ["howitzer"]],
+	["mlrs", "defence", 90, 6, ["howitzer", "heavy_armour"], ["mlrs"]],
+	["laser_designation", "defence", 80, 5, ["mlrs", "sniper_training"], []],
 	# Air wing: appended to the intel branch.
 	["attack_helicopters", "intel", 60, 4, ["heli_payload"], ["helipad", "attack_heli"]],
 	# Air wing part 2: airstrip and Spectre gunship (appended to the intel branch).
@@ -3218,6 +3220,7 @@ const VEHICLES_3F := {
 	"mrap": {"cost": 160, "crew": 3, "bay": "M", "requires": "motor_pool", "hp": 900.0, "speed": 5.0, "name": "MRAP"},
 	"apc": {"cost": 220, "crew": 3, "bay": "M", "requires": "motor_pool", "hp": 1300.0, "speed": 5.0, "name": "APC"},
 	"mbt": {"cost": 400, "crew": 4, "bay": "L", "requires": "heavy_armour", "hp": 4000.0, "speed": 4.0, "name": "Tank"},
+	"mlrs": {"cost": 350, "crew": 3, "bay": "L", "requires": "mlrs", "hp": 600.0, "speed": 5.0, "name": "MLRS"},
 }
 const ROAD_COST_3F := {"path": 1, "road": 3}
 const ROAD_SPEED_3F := {"path": 1.3, "road": 1.7}
@@ -3410,14 +3413,14 @@ func _vehicle_requisitions() -> Array:
 			reason = "ERR_QUEUE_FULL"
 		elif not has_gate:
 			reason = "ERR_NO_GATE"
-		elif id == "mbt" and not hangar:
+		elif r.bay == "L" and not hangar:
 			reason = "ERR_NO_BAY_TYPE"
 		elif _free_beds() < int(r.crew):
 			reason = "ERR_NO_BEDS"
 		elif _cpts < float(r.cost):
 			reason = "ERR_NO_CP"
 		var e := {"id": id, "cost": r.cost, "soldiers": 0, "crew": r.crew, "beds": r.crew, "bay": r.bay,
-			"available": reason == "", "reason": reason, "gate": "vehicle_gate" if id in ["apc", "mbt"] else "gate"}
+			"available": reason == "", "reason": reason, "gate": "vehicle_gate" if id in ["apc", "mbt", "mlrs"] else "gate"}
 		if reason == "ERR_NOT_RESEARCHED":
 			e.requires = r.requires
 		out.append(e)
@@ -3473,7 +3476,7 @@ func _new_vehicle(kind: String) -> Dictionary:
 
 func _vehicle_node(kind: String) -> Node3D:
 	var dims := {"patrol_4x4": Vector3(2.2, 1.6, 4.6), "mrap": Vector3(2.6, 2.6, 6.0),
-		"apc": Vector3(2.8, 2.2, 7.8), "mbt": Vector3(3.6, 2.0, 7.6)}
+		"apc": Vector3(2.8, 2.2, 7.8), "mbt": Vector3(3.6, 2.0, 7.6), "mlrs": Vector3(2.9, 2.8, 7.6)}
 	var d: Vector3 = dims[kind]
 	var root := Node3D.new()
 	var body := _box_node(d, Color("#4f5634"))
@@ -4275,6 +4278,11 @@ func can_fire_mission(kind: String, x: float, y: float, rounds: int) -> Dictiona
 	var on_map := is_finite(x) and is_finite(y) and x >= 0.0 and y >= 0.0 and x <= MAP.x * CELL and y <= MAP.y * CELL
 	if _game_over:
 		out.reason = "ERR_GAME_OVER"
+	elif kind in ["mlrs", "mlrs_guided"]:  # stub: the launcher never fires, the UI shows its other states
+		var node := "mlrs" if kind == "mlrs" else "laser_designation"
+		out.reason = "ERR_NO_LAUNCHER" if _done.has(node) else "ERR_NOT_RESEARCHED"
+		if not _done.has(node):
+			out.requires = node
 	elif not ARTY.has(kind):
 		out.reason = "ERR_UNKNOWN_ORDER"
 	elif not _done.has(ARTY[kind].research):

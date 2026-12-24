@@ -643,7 +643,7 @@ TEST_CASE("playtest avoidance: eight vehicles swap places across one crossing (n
 // ---------------------------------------------------------------- hull fix: capsule hulls
 
 TEST_CASE("hull fix: capsule hulls match the render sizes; clearance geometry") {
-	const float len[4] = { 4.6f, 5.6f, 6.6f, 7.4f }, beam[4] = { 2.0f, 2.4f, 2.8f, 3.5f };
+	const float len[VEH_KINDS] = { 4.6f, 5.6f, 6.6f, 7.4f, 7.6f }, beam[VEH_KINDS] = { 2.0f, 2.4f, 2.8f, 3.5f, 2.7f };
 	for (int k = 0; k < VEH_KINDS; ++k) {
 		const VehicleInfo &vi = vehicle_info(static_cast<VehicleKind>(k));
 		CHECK(vi.length == doctest::Approx(len[k]));

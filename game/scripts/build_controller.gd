@@ -59,7 +59,8 @@ var highlight_point: Array = []
 var selected_vehicle := -1
 var vehicles: Array = []
 ## Artillery: rounds per gun for the next fire mission, per kind (the 1 / 3 / 6 picker).
-var arty_rounds := {"mortar": Catalog.ARTY_DEFAULT_ROUNDS, "howitzer": Catalog.ARTY_DEFAULT_ROUNDS}
+var arty_rounds := {"mortar": Catalog.ARTY_DEFAULT_ROUNDS, "howitzer": Catalog.ARTY_DEFAULT_ROUNDS,
+		"mlrs_guided": Catalog.ARTY_DEFAULT_ROUNDS}
 var _arty_cache := {}         # kind -> {"t": msec, "guns": Array} (arty_guns, refreshed twice a second)
 ## Artillery: where the last fire mission of each kind was called (Vector3), for the alert's "Show".
 var arty_last_target := {}
@@ -446,7 +447,7 @@ func _on_primary_pressed() -> void:
 			_move_aerostat()
 		"air_lure", "air_bomb", "air_heavy", "air_fae":
 			_call_air()
-		"arty_mortar", "arty_howitzer":
+		"arty_mortar", "arty_howitzer", "arty_mlrs", "arty_mlrs_guided":
 			_call_arty()
 		"heli_attack":
 			_call_heli()
@@ -972,7 +973,7 @@ func _draw_preview() -> void:
 			var arp := air_preview(tool, _hover)
 			_draw_air_target(arp)
 			info.merge(arp)
-		"arty_mortar", "arty_howitzer":
+		"arty_mortar", "arty_howitzer", "arty_mlrs", "arty_mlrs_guided":
 			var atp := arty_preview(tool, _hover)
 			_draw_arty_target(atp)
 			info.merge(atp)
@@ -2410,7 +2411,7 @@ func arty_guns(kind: String) -> Array:
 			if str(pc.get("kind", "")) == kind and int(pc.get("crew", 0)) > 0:
 				guns.append({"centre": ground_point(float(pc.get("x", 0.0)), float(pc.get("y", 0.0))), "min_m": min_m,
 					"max_m": max_m, "rounds_left": int(pc.get("rounds_left", 0))})
-	elif world and world.has_method("get_survivors"):
+	elif str(a.structure) != "" and world and world.has_method("get_survivors"):
 		var seen := {}
 		var structure: String = a.structure
 		for sv in world.call("get_survivors"):
@@ -2444,7 +2445,8 @@ func arty_preview(t: String, cell: Vector2i) -> Dictionary:
 		r = {"ok": false, "reason": "ERR_ARTY_REFUSED"}
 	var a: Dictionary = Catalog.ARTILLERY[kind]
 	return {"valid": bool(r.get("ok", false)), "reason": Catalog.arty_reason(str(r.get("reason", ""))),
-		"requires": str(r.get("requires", "")), "cost": 0, "count": 1, "kind": kind, "rounds": rounds,
+		"requires": str(r.get("requires", "")), "cost": 0, "count": 1, "kind": kind,
+		"rounds": int(r.get("rounds", rounds)) if a.has("vehicle") else rounds, "danger": bool(r.get("danger", false)),
 		"guns": int(r.get("guns", 0)), "ammo": int(r.get("ammo", 0)), "eta": float(r.get("eta", -1.0)),
 		"min_m": float(r.get("min_m", a.min_m)), "max_m": float(r.get("max_m", a.max_m)), "point": p}
 
@@ -2475,6 +2477,14 @@ func _draw_arty_target(ap: Dictionary) -> void:
 			_route_dash(c, p, _tint(valid, 0.9), 0.5, 3.0)
 	if _hover.x < 0:
 		return
+	# Rockets: the circle they spread over, and a Flare ring when our own people or buildings can be hit.
+	var spread := float(a.get("scatter_m", 0.0))
+	if spread > float(a.kill_m):
+		_disc(p, spread, _tint(valid, 0.10))
+		_band_ring(p, spread, _tint(valid, 0.95), 0.6, 64)
+	if bool(ap.get("danger", false)):
+		_disc(p, spread + float(a.hurt_m), Color(T.DANGER, 0.12))
+		_band_ring(p, spread + float(a.hurt_m), Color(T.DANGER, 0.95), 1.0, 96)
 	_disc(p, float(a.hurt_m), _tint(valid, 0.14))
 	_band_ring(p, float(a.hurt_m), _tint(valid, 0.55), 0.35, 48)
 	_disc(p, float(a.kill_m), _tint(valid, 0.22))

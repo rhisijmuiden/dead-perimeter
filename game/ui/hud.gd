@@ -2056,6 +2056,7 @@ func _noise_icon(kind: String) -> String:
 		"clearing": return "clear_forest"
 		"trenching": return "trench"
 		"artillery": return "howitzer"
+		"mlrs": return "mlrs"
 		"attack_heli": return "attack_heli"
 		"gunship": return "gunship"
 	return "noise"
@@ -3516,6 +3517,10 @@ func _arty_tip(info: Dictionary) -> void:
 	_tip_labels.cost_row.visible = false
 	if ammo > int(state.get("ammo", ammo)):
 		_tip_labels.count.text += "  ·  " + tr("TIP_ARTY_SHORT_AMMO")
+	if bool(info.get("danger", false)):  # rockets: our own people, vehicles or buildings are in the blast
+		_tip_labels.tier_row.visible = true
+		_tip_labels.tier_sw.color = T.DANGER
+		_tip_labels.tier.text = tr("TIP_ARTY_DANGER")
 
 
 # Air wing: attack helicopter arrived / sortie done -----------------------------------------

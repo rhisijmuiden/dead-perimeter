@@ -21,9 +21,9 @@ struct ReqInfo {
 	int soldiers;
 	int research; // -1 = none
 };
-constexpr int REQ_COUNT = 7;
+constexpr int REQ_COUNT = 8;
 constexpr int REQ_AEROSTAT = 2; // step 3e: not a squad (no soldiers, max 1)
-constexpr int REQ_VEHICLE_FIRST = 3; // step 3f: 3..6 = vehicles (VehicleKind + 3), delivered by road convoy
+constexpr int REQ_VEHICLE_FIRST = 3; // step 3f: 3..7 = vehicles (VehicleKind + 3), delivered by road convoy
 // Vehicles: `soldiers` = crew (they need beds and rations like soldiers).
 const ReqInfo REQS[REQ_COUNT] = {
 	{ "rifle_squad", REQ_RIFLE_COST, REQ_RIFLE_SIZE, -1 },
@@ -33,6 +33,7 @@ const ReqInfo REQS[REQ_COUNT] = {
 	{ "mrap", 160, 3, static_cast<int>(Research::MotorPool) },
 	{ "apc", 220, 3, static_cast<int>(Research::MotorPool) },
 	{ "mbt", 400, 4, static_cast<int>(Research::HeavyArmour) },
+	{ "mlrs", 350, 3, static_cast<int>(Research::Mlrs) },
 };
 
 int req_from_id(const std::string &id) {
@@ -184,6 +185,7 @@ std::vector<RequisitionView> Game::requisitions() const {
 	for (int i = 0; i < REQ_COUNT; ++i) {
 		const ReqInfo &r = REQS[i];
 		RequisitionView v{ r.id, r.cost, r.soldiers, false, "", "" };
+		const bool heavy = i >= REQ_VEHICLE_FIRST && vehicle_info(static_cast<VehicleKind>(i - REQ_VEHICLE_FIRST)).cls == 2;
 		if (game_over) {
 			v.reason = "ERR_GAME_OVER";
 		} else if (!research_done(r.research)) {
@@ -191,16 +193,15 @@ std::vector<RequisitionView> Game::requisitions() const {
 			v.required = research_info(r.research).id;
 		} else if (i == REQ_AEROSTAT && aerostat_taken) {
 			v.reason = "ERR_LIMIT_REACHED"; // step 3e: max 1 aerostat (present or on order)
-		} else if (i == REQ_VEHICLE_FIRST + static_cast<int>(VehicleKind::Mbt) && !hangar) {
-			v.reason = "ERR_NO_BAY_TYPE"; // step 3f: the tank needs a heavy hangar
+		} else if (heavy && !hangar) {
+			v.reason = "ERR_NO_BAY_TYPE"; // step 3f: heavy vehicles need a heavy hangar
 		} else if (i >= REQ_VEHICLE_FIRST && walled) {
 			v.reason = "ERR_NO_GATE"; // walled base without a gate: a convoy cannot get in
-		} else if (i >= REQ_VEHICLE_FIRST && !convoy_route(veh_wide(static_cast<VehicleKind>(i - REQ_VEHICLE_FIRST)),
-													 i == REQ_VEHICLE_FIRST + static_cast<int>(VehicleKind::Mbt))) {
+		} else if (i >= REQ_VEHICLE_FIRST && !convoy_route(veh_wide(static_cast<VehicleKind>(i - REQ_VEHICLE_FIRST)), heavy)) {
 			// Step 3f review: no drivable way from the map edge to the base; playtest: or only through a
 			// normal gate, too narrow for an APC / tank.
 			v.reason = veh_wide(static_cast<VehicleKind>(i - REQ_VEHICLE_FIRST)) &&
-							convoy_route(false, i == REQ_VEHICLE_FIRST + static_cast<int>(VehicleKind::Mbt)) ?
+							convoy_route(false, heavy) ?
 					"ERR_GATE_TOO_NARROW" :
 					"ERR_NO_ROUTE";
 		} else if (i >= REQ_VEHICLE_FIRST && veh_slots >= VEH_MAX) {

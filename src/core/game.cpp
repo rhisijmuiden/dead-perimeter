@@ -2340,10 +2340,11 @@ void Game::substep(float dt) {
 	const float clearing = noise_clearing();
 	const float trenching = noise_trench();
 	const float artillery = arty_noise();
+	const float mlrs = mlrs_noise();
 	const float attack_heli = heli_noise();
 	const float gunship = gunship_noise();
 	float target = 0.0f;
-	for (const float a : { gen, mg, wind, heli, build, rifles, ciws, drones, mines, vehs, tank_gun, radio, clearing, trenching, artillery, attack_heli, gunship }) {
+	for (const float a : { gen, mg, wind, heli, build, rifles, ciws, drones, mines, vehs, tank_gun, radio, clearing, trenching, artillery, mlrs, attack_heli, gunship }) {
 		if (a > 0.0f) {
 			target += a;
 		}
@@ -2424,6 +2425,10 @@ std::vector<NoiseSourceInfo> Game::noise_sources() const {
 	const float artillery = arty_noise();
 	if (artillery > 0.0f) {
 		out.push_back({ "artillery", artillery });
+	}
+	const float mlrs = mlrs_noise();
+	if (mlrs > 0.0f) {
+		out.push_back({ "mlrs", mlrs });
 	}
 	const float attack_heli = heli_noise();
 	if (attack_heli > 0.0f) {

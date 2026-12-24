@@ -887,7 +887,7 @@ _BLOCK_STEP_3F_CORE,Step 3f core reason codes (JuniorPiet) start here,Stap 3f co
 ERR_ROAD,There is a road here. Remove the road first or build somewhere else.,Hier ligt een weg. Haal eerst de weg weg of bouw ergens anders.
 ERR_NO_ROAD_ACCESS,"The doors need a road, path or gate within 2 cells.","De deuren hebben een weg, pad of poort binnen 2 vakken nodig."
 ERR_NO_GATE,Vehicles need a gate in the wall to drive in.,Voertuigen hebben een poort in de muur nodig om binnen te rijden.
-ERR_NO_BAY_TYPE,A tank needs a heavy hangar.,Een tank heeft een zware hangar nodig.
+ERR_NO_BAY_TYPE,This vehicle needs a heavy hangar.,Dit voertuig heeft een zware hangar nodig.
 ERR_NO_FUEL,No fuel left for the vehicles.,Geen brandstof meer voor de voertuigen.
 ERR_NOT_APC,Only an APC can carry a squad.,Alleen een pantserwagen kan een groep meenemen.
 ERR_SQUAD_FAR,That squad is too far from the APC.,Die groep is te ver van de pantserwagen.
@@ -939,14 +939,17 @@ VEH_PATROL_4X4,Patrol 4×4,Patrouille-4×4
 VEH_MRAP,MRAP,MRAP
 VEH_APC,Wheeled APC,Pantserwagen
 VEH_MBT,Main battle tank,Gevechtstank
+VEH_MLRS,Rocket launcher (MLRS),Raketwerper (MLRS)
 VEH_NAME_PATROL_4X4,Patrol {n},Patrouille {n}
 VEH_NAME_MRAP,MRAP {n},MRAP {n}
 VEH_NAME_APC,APC {n},Pantserwagen {n}
 VEH_NAME_MBT,Tank {n},Tank {n}
+VEH_NAME_MLRS,MLRS {n},MLRS {n}
 VEH_WEAPON_HMG,.50 cal machine gun,.50-mitrailleur
 VEH_WEAPON_RWS,remote .50 cal,op afstand bediende .50
 VEH_WEAPON_30MM,30 mm autocannon,30mm-snelvuurkanon
 VEH_WEAPON_120MM,120 mm gun and coax MG,120mm-kanon en coax-mitrailleur
+VEH_WEAPON_ROCKETS,12 rockets (fire missions only),12 raketten (alleen vuuropdrachten)
 VEH_REQUISITIONS,Vehicles,Voertuigen
 VEH_REQUISITIONS_SUB,By road convoy,Per konvooi over de weg
 VEH_BAY_M,Garage bay,Garageplek
@@ -976,6 +979,8 @@ VEH_LIGHTS_OFF_TIP,Blackout drive: dark and quiet. Slower off-road at night (×0
 VEH_ROW_TIP,Crew: {crew},Bemanning: {crew}
 VEH_ABOARD,Aboard: {name},Aan boord: {name}
 VEH_ABOARD_NONE,No squad aboard (room for 1),Geen groep aan boord (plek voor 1)
+VEH_ROCKETS,Rockets loaded: {n} / {max},Raketten geladen: {n} / {max}
+VEH_ROCKETS_RELOAD,Rockets: {n} / {max} · reloads only in its hangar bay,Raketten: {n} / {max} · herlaadt alleen op zijn hangarplek
 VEH_SQUAD_N,Squad {n},Groep {n}
 VSTATE_PARKED,Parked,Geparkeerd
 VSTATE_DRIVING,Driving,Rijdt
@@ -1140,6 +1145,7 @@ ERR_DECOY_TOO_CLOSE,"Too close to the base: a decoy needs 80 m, or the dead just
 ERR_BOMB_HITS_OWN,Your own buildings or people are in the blast,Je eigen gebouwen of mensen zitten in de explosie
 ERR_AIR_REFUSED,The scout helicopter cannot go there,De verkenningsheli kan daar niet heen
 DEATH_BOMB,Killed by one of our own bombs.,Omgekomen door een van onze eigen bommen.
+DEATH_ROCKET,Killed by one of our own rockets.,Omgekomen door een van onze eigen raketten.
 ALERT_AIR_INBOUND_TITLE,Scout helicopter inbound,Verkenningsheli onderweg
 ALERT_AIR_INBOUND_BODY_LURE,Drops the decoy in {s} s.,Dropt het lokaas over {s} s.
 ALERT_AIR_INBOUND_BODY_BOMB,Drops two bombs in {s} s.,Dropt twee bommen over {s} s.
@@ -1239,12 +1245,22 @@ RESEARCH_MORTAR_PIT,Mortar pit,Mortierput
 RESEARCH_MORTAR_PIT_DESC,A sandbagged mortar for fire missions at 30–300 m. Kills within 4 m of each impact. Needs a spotter: the target must be seen.,Een mortier achter zandzakken voor vuuropdrachten op 30–300 m. Doodt alles binnen 4 m van elke inslag. Heeft een waarnemer nodig: het doel moet gezien worden.
 RESEARCH_HOWITZER,Howitzer,Houwitser
 RESEARCH_HOWITZER_DESC,"A dug-in field gun that reaches the whole map (100–1100 m). Kills within 8 m of each impact, but costs 6 ammo a round.","Een ingegraven veldkanon dat de hele kaart haalt (100–1100 m). Doodt alles binnen 8 m van elke inslag, maar kost 6 munitie per granaat."
+RESEARCH_MLRS,Rocket artillery,Raketartillerie
+RESEARCH_MLRS_DESC,"A rocket launcher truck (350 CP, hangar bay). Twelve rockets saturate a circle of 45 m, 200–1100 m away. Very loud, slow to reload, and it does not spare your own buildings.","Een vrachtwagen met raketwerper (350 CP, hangarplek). Twaalf raketten ploegen een cirkel van 45 m om, op 200–1100 m. Erg luid, traag met herladen en het spaart je eigen gebouwen niet."
+RESEARCH_LASER_DESIGNATION,Laser designation,Laseraanwijzing
+RESEARCH_LASER_DESIGNATION_DESC,"A drone, an attack helicopter or a sniper within 80 m marks the target. The MLRS then fires 1–6 guided rockets that land within 2 m.","Een drone, gevechtshelikopter of sluipschutter binnen 80 m markeert het doel. De MLRS vuurt dan 1–6 geleide raketten die binnen 2 m inslaan."
 TOOL_ARTY_MORTAR,Fire mission: mortars,Vuuropdracht: mortieren
 TOOL_ARTY_HOWITZER,Fire mission: howitzers,Vuuropdracht: houwitsers
+TOOL_ARTY_MLRS,Rocket salvo,Raketsalvo
+TOOL_ARTY_MLRS_GUIDED,Precision strike,Precisieaanval
 HINT_ARTY_MORTAR,Click a spotted target within range of a crewed mortar. Every mortar in range fires. Right-click or Esc cancels.,Klik op een gespot doel binnen bereik van een bemande mortier. Elke mortier binnen bereik vuurt. Rechtsklik of Esc annuleert.
 HINT_ARTY_HOWITZER,Click a spotted target within range of a crewed howitzer. Every howitzer in range fires. Right-click or Esc cancels.,Klik op een gespot doel binnen bereik van een bemande houwitser. Elke houwitser binnen bereik vuurt. Rechtsklik of Esc annuleert.
+HINT_ARTY_MLRS,Click a spotted target 200–1100 m from the launcher. All twelve rockets land within 45 m of it. A launcher in its bay drives out first. Right-click or Esc cancels.,"Klik op een gespot doel op 200–1100 m van de werper. Alle twaalf raketten slaan binnen 45 m in. Staat de werper in de hangar, dan rijdt hij eerst naar buiten. Rechtsklik of Esc annuleert."
+HINT_ARTY_MLRS_GUIDED,"Click a target marked by a drone, an attack helicopter or a sniper within 80 m. Right-click or Esc cancels.","Klik op een doel dat is gemarkeerd door een drone, gevechtshelikopter of sluipschutter binnen 80 m. Rechtsklik of Esc annuleert."
 ARTY_MORTAR,Mortars,Mortieren
 ARTY_HOWITZER,Howitzers,Houwitsers
+ARTY_MLRS,Rocket salvo,Raketsalvo
+ARTY_MLRS_GUIDED,Precision strike,Precisieaanval
 CMD_ARTILLERY,Artillery,Artillerie
 CMD_ARTY_ROUNDS,Rounds per gun,Granaten per stuk
 CMD_ARTY_ROUNDS_TIP,Rounds each gun fires on the next fire mission.,Aantal granaten dat elk stuk bij de volgende vuuropdracht afvuurt.
@@ -1260,6 +1276,15 @@ CMD_ARTY_NONE_BUILT,None built,Niet gebouwd
 CMD_ARTY_WHY_BUILD,"Build a {name} first (Build bar, Defence).","Bouw eerst een {name} (bouwbalk, Verdediging)."
 CMD_ARTY_BUILD,Build,Bouwen
 CMD_ARTY_WHY_CREW,Each gun needs a crew of {n}. Free survivors or put Defence higher in the job priority.,Elk stuk heeft {n} man bemanning nodig. Maak overlevenden vrij of zet Verdediging hoger in de werkprioriteit.
+CMD_MLRS_SALVO,Fire salvo,Vuur salvo
+CMD_MLRS_SALVO_TIP,"Pick a spotted target {min}–{max} m from the launcher. Every loaded rocket goes, at {a} ammo each. Stay clear: it hits your own people and buildings too.","Kies een gespot doel op {min}–{max} m van de werper. Alle geladen raketten gaan eruit, voor {a} munitie per stuk. Blijf uit de buurt: ook eigen mensen en gebouwen worden geraakt."
+CMD_MLRS_STRIKE,Fire guided,Vuur geleid
+CMD_MLRS_STRIKE_TIP,Pick a marked target {min}–{max} m from the launcher. Each guided rocket costs {a} ammo and kills within {k} m.,Kies een gemarkeerd doel op {min}–{max} m van de werper. Elke geleide raket kost {a} munitie en doodt binnen {k} m.
+CMD_MLRS_READY,{c} / {g} ready,{c} / {g} gereed
+CMD_MLRS_NOT_READY,Not ready,Niet gereed
+CMD_MLRS_NONE,No launcher,Geen werper
+CMD_MLRS_WHY_REQUEST,Request a rocket launcher first. It needs a heavy hangar and a vehicle gate.,Vraag eerst een raketwerper aan. Die heeft een zware hangar en een voertuigpoort nodig.
+CMD_MLRS_WHY_READY,"The launcher is driving, firing or reloading ({n} rockets loaded). It reloads only in its hangar bay.","De werper rijdt, vuurt of herlaadt ({n} raketten geladen). Herladen kan alleen op zijn hangarplek."
 CMD_ARTY_STATUS_FIRING,Firing,Vuurt
 SEL_ARTY_RANGE,Range,Bereik
 SEL_ARTY_RANGE_VALUE,{min}–{max} m,{min}–{max} m
@@ -1280,11 +1305,17 @@ TOAST_ARTY_CEASE,Cease fire: {n} stopped.,Staakt het vuren: {n} gestopt.
 TIP_ARTY,{g} firing × {r} · {a} ammo · impact in {s} s,{g} vuren × {r} · {a} munitie · inslag over {s} s
 TIP_ARTY_RANGE,Range {min}–{max} m · {r} per gun,Bereik {min}–{max} m · {r} per stuk
 TIP_ARTY_SHORT_AMMO,not enough ammo for every round,niet genoeg munitie voor alle granaten
+TIP_ARTY_DANGER,Your own people or buildings are in the blast,Eigen mensen of gebouwen liggen in het inslaggebied
 ALERT_ARTY_TITLE,{name}: {n} killed,{name}: {n} gedood
 ALERT_ARTY_TITLE_NONE,{name}: nothing hit,{name}: niets geraakt
 ALERT_ARTY_BODY,"Fire mission done, {m} m {from} of the base.","Vuuropdracht klaar, {m} m {from} van de basis."
 ALERT_ARTY_BODY_NOWHERE,Fire mission done.,Vuuropdracht klaar.
 ERR_NO_GUNS,No guns of this type built yet,Nog geen stukken van dit type gebouwd
+ERR_NO_LAUNCHER,No rocket launcher yet,Nog geen raketwerper
+ERR_LAUNCHER_MOVING,The launcher is driving. It fires only when it stands still,De werper rijdt. Hij vuurt alleen als hij stilstaat
+ERR_LAUNCHER_BUSY,The launcher is already on a fire mission,De werper is al met een vuuropdracht bezig
+ERR_RELOADING,Too few rockets loaded. The launcher reloads in its hangar bay,Te weinig raketten geladen. De werper herlaadt op zijn hangarplek
+ERR_NOT_MARKED,"Not marked: needs a drone, attack helicopter or sniper within 80 m of the target","Niet gemarkeerd: er is een drone, gevechtshelikopter of sluipschutter binnen 80 m van het doel nodig"
 ERR_NO_CREW,No gun of this type has a crew,Geen enkel stuk van dit type is bemand
 ERR_TOO_CLOSE,Too close: inside the guns' minimum range,Te dichtbij: binnen het minimale bereik van de stukken
 ERR_ARTY_OUT_OF_RANGE,Out of range of every crewed gun,Buiten bereik van elk bemand stuk
@@ -1293,6 +1324,7 @@ ERR_NO_AMMO,Not enough ammo for a round,Niet genoeg munitie voor een granaat
 ERR_ARTY_REFUSED,The guns cannot fire there,De stukken kunnen daar niet op vuren
 JOB_GUN_CREW,Gun crew,Stukbemanning
 NOISE_SRC_ARTILLERY,Artillery,Artillerie
+NOISE_SRC_MLRS,Rocket launcher,Raketwerper
 BRANCH_ARTILLERY,Artillery,Artillerie
 MINIMAP_TIP,"Click or drag: look there. Right-click: send the selected squad, vehicle or drone there.","Klik of sleep: kijk daar. Rechtsklik: stuur de geselecteerde groep, het voertuig of de drone daarheen."
 LEVEL_WINDMILL_1,Large windmill,Grote windmolen

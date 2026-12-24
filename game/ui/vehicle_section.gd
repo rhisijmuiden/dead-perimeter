@@ -245,7 +245,7 @@ func _refresh_cards(cp: int, free: int, live: Dictionary) -> void:
 		var reason := str(r.get("reason", ""))
 		c.crew.text = Settings.fmt_int(crew)
 		c.bay.text = tr("VEH_BAY_M" if meta[4] == "M" else "VEH_BAY_L")
-		var gate_kind := str(r.get("gate", "vehicle_gate" if id in ["apc", "mbt"] else "gate"))
+		var gate_kind := str(r.get("gate", "vehicle_gate" if id in Catalog.WIDE_VEHICLES else "gate"))
 		var wide := gate_kind == "vehicle_gate"
 		(c.gate_icon as TextureRect).texture = UIKit.icon_texture(gate_kind)
 		(c.gate_icon as CanvasItem).modulate = T.ACCENT if wide else T.TEXT_MUTED
@@ -548,13 +548,13 @@ func _row(v: Dictionary) -> Control:
 	col.add_child(orow)
 	# APC: the squad aboard.
 	var arow := UIKit.hbox(6)
-	arow.add_child(UIKit.icon("squad", 14))
+	arow.add_child(UIKit.icon("squad" if str(v.get("kind", "")) == "apc" else "mlrs", 14))
 	var aboard := UIKit.value_label("HudLabel", T.TEXT_MUTED)
 	aboard.clip_text = true
 	aboard.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	aboard.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	arow.add_child(aboard)
-	arow.visible = str(v.get("kind", "")) == "apc"
+	arow.visible = str(v.get("kind", "")) in ["apc", "mlrs"]  # MLRS: the rockets in the pod
 	col.add_child(arow)
 	frame.add_child(col)
 	b.add_child(frame)
@@ -607,8 +607,14 @@ func _update_row(v: Dictionary, selected: bool) -> void:
 	(r.oicon as CanvasItem).modulate = ocol
 	(r.fuel as Control).visible = not bool(v.get("fuel_ok", true))
 	(r.ammo as Control).visible = not bool(v.get("ammo_ok", true))
-	r.aboard.text = aboard_text(v)
-	r.aboard.add_theme_color_override(&"font_color", T.TEXT if has_squad(v) else T.TEXT_MUTED)
+	if v.has("rockets"):
+		var full := int(v.rockets) >= int(v.get("rockets_max", 12))
+		r.aboard.text = tr("VEH_ROCKETS" if full or bool(v.get("in_bay", false)) else "VEH_ROCKETS_RELOAD") \
+				.format({"n": int(v.rockets), "max": int(v.get("rockets_max", 12))})
+		r.aboard.add_theme_color_override(&"font_color", T.TEXT if int(v.rockets) > 0 else T.DANGER)
+	else:
+		r.aboard.text = aboard_text(v)
+		r.aboard.add_theme_color_override(&"font_color", T.TEXT if has_squad(v) else T.TEXT_MUTED)
 	var crew := PackedStringArray()
 	for c in v.get("crew", []):
 		crew.append(str(c))

@@ -591,13 +591,13 @@ void DPWorld::drain_events() {
 				emit_signal("gunship_done", to_v2i(e.cell), e.a);
 				break;
 			case dp::GameEvent::ArtilleryFired:
-				emit_signal("artillery_fired", String(dp::arty_kind_id(e.kind)), static_cast<double>(e.f), static_cast<double>(e.g));
+				emit_signal("artillery_fired", String(e.key.c_str()), static_cast<double>(e.f), static_cast<double>(e.g));
 				break;
 			case dp::GameEvent::ArtilleryImpact:
-				emit_signal("artillery_impact", String(dp::arty_kind_id(e.kind)), e.a, static_cast<double>(e.f), static_cast<double>(e.g));
+				emit_signal("artillery_impact", String(e.key.c_str()), e.a, static_cast<double>(e.f), static_cast<double>(e.g));
 				break;
 			case dp::GameEvent::FireMissionDone:
-				emit_signal("fire_mission_done", String(dp::arty_kind_id(e.kind)), e.a, static_cast<double>(e.f), static_cast<double>(e.g));
+				emit_signal("fire_mission_done", String(e.key.c_str()), e.a, static_cast<double>(e.f), static_cast<double>(e.g));
 				break;
 			case dp::GameEvent::ClearingDone:
 				emit_signal("clearing_done", e.a, e.b);
@@ -1587,6 +1587,44 @@ Dictionary DPWorld::get_state() const {
 			kd["max_m"] = static_cast<double>(dp::Game::arty_max_m(k));
 			art[String(dp::arty_kind_id(k))] = kd;
 		}
+		// MLRS launchers: "crewed" = those that could fire now (standing or in a bay, rockets loaded).
+		for (const dp::ShellType t : { dp::ShellType::Rocket, dp::ShellType::GuidedRocket }) {
+			const bool guided = t == dp::ShellType::GuidedRocket;
+			const String id = String(dp::fire_kind_id(dp::Kind::None, t));
+			Dictionary kd;
+			int guns = 0, ready = 0, firing = 0, left = 0, loaded = 0;
+			for (const dp::Vehicle &v : game_.vehicles()) {
+				if (v.kind != dp::VehicleKind::Mlrs || !v.alive() || v.inbound) {
+					continue;
+				}
+				++guns;
+				loaded += v.mlrs.loaded;
+				const bool can = v.mlrs.mission == 0 && (v.in_bay || dp::Game::launcher_standing(v)) && v.mlrs.loaded >= (guided ? 1 : dp::MLRS_AREA_MIN);
+				ready += can ? 1 : 0;
+				if (v.mlrs.type == t && v.mlrs.rounds_left > 0) {
+					++firing;
+					left += v.mlrs.rounds_left;
+				}
+				const dp::Vec2 c = game_.launch_point(v);
+				Dictionary pd;
+				pd["kind"] = id;
+				pd["x"] = static_cast<double>(c.x);
+				pd["y"] = static_cast<double>(c.y);
+				pd["vehicle"] = v.id;
+				pd["crew"] = can ? static_cast<int>(v.crew.size()) : 0;
+				pd["rounds_left"] = v.mlrs.type == t ? v.mlrs.rounds_left : 0;
+				pd["aim_yaw"] = static_cast<double>(v.turret_yaw);
+				pieces.push_back(pd);
+			}
+			kd["guns"] = guns;
+			kd["crewed"] = ready;
+			kd["firing"] = firing;
+			kd["rounds_left"] = left;
+			kd["loaded"] = loaded;
+			kd["min_m"] = static_cast<double>(dp::MLRS_MIN_M);
+			kd["max_m"] = static_cast<double>(dp::MLRS_MAX_M);
+			art[id] = kd;
+		}
 		art["pieces"] = pieces;
 		Array shells;
 		for (const dp::Shell &sh : game_.shells()) {
@@ -1595,7 +1633,7 @@ Dictionary DPWorld::get_state() const {
 			sd2["x"] = static_cast<double>(sh.x0 + (sh.x1 - sh.x0) * u);
 			sd2["y"] = static_cast<double>(sh.y0 + (sh.y1 - sh.y0) * u);
 			sd2["h"] = static_cast<double>(4.0f * sh.apex * u * (1.0f - u));
-			sd2["kind"] = String(dp::arty_kind_id(sh.kind));
+			sd2["kind"] = String(dp::fire_kind_id(sh.kind, sh.type));
 			shells.push_back(sd2);
 		}
 		art["shells"] = shells;
@@ -1949,6 +1987,11 @@ Dictionary arty_dict(const dp::ArtyCheck &c) {
 	d["reason"] = String(c.reason.c_str());
 	d["guns"] = c.guns;
 	d["ammo"] = c.ammo;
+	d["rounds"] = c.rounds;
+	d["danger"] = c.danger;
+	if (c.launcher != 0) {
+		d["launcher"] = c.launcher;
+	}
 	d["eta"] = static_cast<double>(c.eta);
 	d["min_m"] = static_cast<double>(c.min_m);
 	d["max_m"] = static_cast<double>(c.max_m);
@@ -2280,6 +2323,11 @@ Array DPWorld::get_vehicles() const {
 		d["turret_yaw"] = static_cast<double>(v.turret_yaw);
 		d["turret_pitch"] = static_cast<double>(v.turret_pitch);
 		d["firing"] = v.firing > 0.6f;
+		if (v.kind == dp::VehicleKind::Mlrs) { // rockets in the pod, and whether a fire mission is under way
+			d["rockets"] = v.mlrs.loaded;
+			d["rockets_max"] = dp::MLRS_ROCKETS;
+			d["fire_mission"] = v.mlrs.mission != 0;
+		}
 		d["ammo_ok"] = per_shot_ok >= dp::AMMO_PER_SHOT[vi.weapon];
 		d["fuel_ok"] = game_.fuel > 0.0f;
 		d["inbound"] = v.inbound;

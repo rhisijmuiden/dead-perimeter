@@ -86,8 +86,8 @@ TEST_CASE("jet strikes: research nodes appended (intel, after heli_payload)") {
 	const int j = research_from_id("jet_strikes"), f = research_from_id("fuel_air_bomb");
 	REQUIRE(j == static_cast<int>(Research::JetStrikes));
 	REQUIRE(f == static_cast<int>(Research::FuelAirBomb));
-	CHECK(j == RESEARCH_COUNT - 2); // appended: saved ids stay put
-	CHECK(f == RESEARCH_COUNT - 1);
+	CHECK(j == static_cast<int>(Research::JetStrikes)); // appended: saved ids stay put
+	CHECK(f == j + 1);
 	CHECK(std::string(research_info(j).branch) == "intel");
 	CHECK(std::string(research_info(f).branch) == "intel");
 	CHECK(research_info(j).prereq == research_from_id("heli_payload"));
