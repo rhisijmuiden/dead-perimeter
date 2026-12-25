@@ -144,7 +144,7 @@ func refresh(kind: String, info: Dictionary, state: Dictionary, status: Label) -
 	cease.text = tr("CMD_ARTY_CEASE")
 	cease.tooltip_text = tr("CMD_ARTY_CEASE_TIP").format({"name": tr(a.name)})
 	var st: Dictionary = state.get("artillery", {}).get(_kind, {}) if state.get("artillery", {}) is Dictionary else {}
-	cease.disabled = not world.has_method("cease_fire") or (not firing and int(st.get("firing", 0)) == 0)
+	cease.disabled = not world.has_method("cease_fire") or (not firing and int(st.get("firing", 0)) == 0 and int(st.get("flares_waiting", 0)) == 0)
 
 	var flare: Button = _rows.flare
 	var fa: Dictionary = Catalog.ARTILLERY[Catalog.ARTY_FLARES[_kind]]

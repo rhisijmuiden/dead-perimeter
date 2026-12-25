@@ -414,8 +414,6 @@ static func is_artillery(kind: String) -> bool:
 	return ARTY_KINDS.has(kind)
 
 
-## i18n key for a can_fire_mission() reason. ERR_OUT_OF_RANGE already means "too far for the drone"
-## in the strings, so the artillery wording gets its own key; the other reasons are used as they are.
 ## The flare button of a gun kind: {disabled, key, args} (key / args = the line beside or under it).
 ## `crewed` = guns of that kind with a crew.
 static func flare_status(world: Node, state: Dictionary, base: String, crewed: int) -> Dictionary:
@@ -442,6 +440,8 @@ static func flare_status(world: Node, state: Dictionary, base: String, crewed: i
 	return out
 
 
+## i18n key for a can_fire_mission() reason. ERR_OUT_OF_RANGE already means "too far for the drone"
+## in the strings, so the artillery wording gets its own key; the other reasons are used as they are.
 static func arty_reason(reason: String) -> String:
 	return "ERR_ARTY_OUT_OF_RANGE" if reason == "ERR_OUT_OF_RANGE" else reason
 

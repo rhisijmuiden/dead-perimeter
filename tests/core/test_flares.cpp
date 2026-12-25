@@ -265,3 +265,31 @@ TEST_CASE("flares: an MG without power hits better under one") {
 	CHECK(kills[0] > 0);
 	CHECK(kills[1] * 10 > kills[0] * 15);
 }
+
+TEST_CASE("flares: one still waiting at dawn is not fired, and waiting ones have their ammo set aside") {
+	Game g;
+	const Vec2 base = setup(g);
+	g.complete_research_now("illumination_rounds");
+	const int si = gun(g, "mortar_pit");
+	to_night(g);
+	REQUIRE(g.fire_mission("mortar_illum", base.x + 200.0f, base.y, 1).ok);
+	g.clock.minutes = 12.0f * 60.0f;
+	const int ammo = g.ammo;
+	std::vector<GameEvent> evs;
+	run(g, 1.0f, &evs);
+	CHECK_FALSE(g.structures[static_cast<size_t>(si)].arty.flare);
+	for (const GameEvent &e : evs) {
+		CHECK(e.type != GameEvent::ArtilleryFired);
+	}
+	CHECK(g.ammo >= ammo);
+	CHECK(g.flares_out() == 0);
+
+	g.clock.minutes = 23.0f * 60.0f;
+	Structure other = g.structures[static_cast<size_t>(si)]; // a second pit with a flare waiting
+	other.arty.flare = true;
+	g.structures.push_back(other);
+	g.ammo = 2 * MORTAR_FLARE_AMMO - 1;
+	CHECK(g.can_fire_mission("mortar_illum", base.x + 200.0f, base.y, 1).reason == "ERR_NO_AMMO");
+	g.ammo = 2 * MORTAR_FLARE_AMMO;
+	CHECK(g.can_fire_mission("mortar_illum", base.x + 200.0f, base.y, 1).ok);
+}

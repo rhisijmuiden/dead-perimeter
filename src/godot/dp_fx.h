@@ -110,7 +110,7 @@ public:
 	// Phase 5: illumination flare under a parachute, burst at `pos` (in the air): a white-hot point
 	// swinging under its canopy as it drifts down with the wind, a pale smoke trail and a strong
 	// light (shadows when DPWorld's light budget gives it one), burning `burn` game seconds.
-	// Look only: no flare item exists in the core yet (dev trigger: debug_fx("flare", pos)).
+	// Fired by the ArtilleryImpact of a "*_illum" shell (dev trigger: debug_fx("flare", pos)).
 	static constexpr int MAX_FLARES = 4;
 	// pos = the burst; it sinks to a few metres above the ground over its burn. radius = the pool it lights.
 	void flare(const Vector3 &pos, float burn = 25.0f, float radius = 40.0f);

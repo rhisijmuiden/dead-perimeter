@@ -1224,7 +1224,7 @@ func _refresh_arty(s: Dictionary) -> void:
 		var cease: Button = w.cease
 		cease.text = tr("CMD_ARTY_CEASE")
 		cease.tooltip_text = tr("CMD_ARTY_CEASE_TIP").format({"name": tr(a.name)})
-		cease.disabled = firing == 0 or not world.has_method("cease_fire")
+		cease.disabled = (firing == 0 and int(st.get("flares_waiting", 0)) == 0) or not world.has_method("cease_fire")
 		var flare_row: Control = w.flare_row
 		flare_row.visible = Catalog.ARTY_FLARES.has(kind) and not locked and guns > 0
 		if flare_row.visible:

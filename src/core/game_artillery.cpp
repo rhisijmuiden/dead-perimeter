@@ -308,6 +308,12 @@ ArtyCheck Game::check_flare(Kind k, float x, float y, int *gun) const {
 	int built = 0, crewed = 0, too_close = 0, in_range = 0, best = -1;
 	float best_d = 0.0f;
 	bool best_busy = false;
+	int promised = 0; // ammo for flares still waiting to be fired
+	for (const Structure &s : structures) {
+		if (s.arty.flare) {
+			promised += s.kind == Kind::Howitzer ? HOWITZER_FLARE_AMMO : MORTAR_FLARE_AMMO;
+		}
+	}
 	for (size_t i = 0; on_map && i < structures.size(); ++i) {
 		const Structure &s = structures[i];
 		if (s.kind != k) {
@@ -364,7 +370,7 @@ ArtyCheck Game::check_flare(Kind k, float x, float y, int *gun) const {
 		c.reason = "ERR_FLARES_MAX";
 	} else if (best < 0) {
 		c.reason = "ERR_FLARE_BUSY";
-	} else if (ammo < per) {
+	} else if (ammo < promised + per) {
 		c.reason = "ERR_NO_AMMO";
 	} else {
 		c.ok = true;
@@ -464,6 +470,12 @@ void Game::update_artillery(float dt) {
 		if (s.jobs_filled <= 0) {
 			a.rounds_left = 0; // the crew left: the mission is over for this gun
 			a.flare = false;
+			continue;
+		}
+		if (a.flare && !clock.is_night()) {
+			a.flare = false; // ordered just before dawn: not fired in daylight
+		}
+		if (!a.flare && a.rounds_left <= 0) {
 			continue;
 		}
 		const float tx = a.flare ? a.fx : a.tx, ty = a.flare ? a.fy : a.ty; // a flare goes first
