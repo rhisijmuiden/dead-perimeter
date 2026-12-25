@@ -294,6 +294,7 @@ void Game::new_game(uint64_t p_seed) {
 	ammo_acc_ = 0.0f;
 	fuel_acc_ = 0.0f;
 	supply_line_on_ = true;
+	creative_ = creative_hordes_ = false;
 	fuel = START_FUEL;
 	ammo = START_AMMO;
 	zombies_killed = 0;
@@ -563,6 +564,9 @@ int Game::hp_band(float hp, float max_hp) {
 
 void Game::damage_structure(int idx, float dmg) {
 	Structure &s = structures[static_cast<size_t>(idx)];
+	if (creative_ && s.kind == Kind::CommandPost) {
+		return;
+	}
 	const int band = hp_band(s.hp, s.max_hp);
 	s.hp -= dmg;
 	++walls_hp_version;
@@ -743,6 +747,10 @@ PlaceCheck Game::can_place(const std::string &kind_name, CellPos cell, int rotat
 	} else {
 		int fw = 1, fh = 1;
 		footprint(k, rotation, fw, fh);
+		if (outpost_on(cell, fw, fh)) {
+			r.reason = "ERR_OUTPOST";
+			return r;
+		}
 		if (fw * fh > 1) {
 			// Multi-cell: `cell` is the top-left (min x, min y) of the rotated footprint; every cell
 			// must be on the map, buildable and free. Anchor is in bounds, so no overflow below.
@@ -1832,6 +1840,10 @@ void Game::update_horde(float dt) {
 				if (can_step(cur, cell_of(nx, ny))) {
 					horde.x[i] = nx;
 					horde.y[i] = ny;
+				} else if (can_step(cur, cell_of(nx, py))) { // round the corner
+					horde.x[i] = nx;
+				} else if (can_step(cur, cell_of(px, ny))) {
+					horde.y[i] = ny;
 				}
 				horde.heading[i] = yaw_of(dx, dy);
 				horde.anim[i] += st * 2.2f;
@@ -2193,11 +2205,13 @@ void Game::on_dusk() {
 			}
 		}
 	}
-	const int n = horde_size(noise.level, clock.day);
+	const int n = hordes_on() ? horde_size(noise.level, clock.day) : 0;
 	if (flow_dirty_) {
 		rebuild_flow();
 	}
-	spawn_night_horde(n);
+	if (n > 0) {
+		spawn_night_horde(n);
+	}
 	detect_dusk(); // step 3e: roaming walkers near the base join the siege
 	GameEvent e;
 	e.type = GameEvent::NightStarted;
@@ -2251,6 +2265,9 @@ void Game::substep(float dt) {
 		ammo_income(dt); // balance pass 4 (the unlimited toggle does not cover ammo)
 		fuel_income(dt); // balance pass 6 (nor fuel)
 	}
+	if (creative_) {
+		creative_topup();
+	}
 	// Walkers killed since the last substep (turrets, tests) leave bodies; done before anything can
 	// spawn into their freed slots.
 	drain_kills();
@@ -2277,7 +2294,9 @@ void Game::substep(float dt) {
 		}
 		for (size_t i = 0; i < wanderer_times_.size();) {
 			if (clock.minutes >= wanderer_times_[i]) {
-				spawn_wanderer();
+				if (hordes_on()) {
+					spawn_wanderer();
+				}
 				wanderer_times_[i] = wanderer_times_.back();
 				wanderer_times_.pop_back();
 			} else {
@@ -2543,6 +2562,9 @@ std::vector<NoiseSourceInfo> Game::noise_sources() const {
 }
 
 int Game::next_horde_estimate() const {
+	if (!hordes_on()) {
+		return 0;
+	}
 	// During the night, the coming horde is the next night's (day increments at dawn).
 	return horde_size(noise.level, clock.is_night() ? clock.day + 1 : clock.day);
 }

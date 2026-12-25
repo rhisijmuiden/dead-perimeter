@@ -14,7 +14,7 @@ This is the design: what the game should be. What is already built, with exact n
 | Units | Rifle squads, sniper teams, 4×4, MRAP, APC, tank, fuel tanker, MLRS truck, outpost truck that unfolds into a quiet outpost | Special forces, recon teams, other squads and vehicles |
 | Air | Scout helicopter flights, jet strikes, attack helicopters, airstrip with Spectre gunship and gunner seat, drones, aerostat | Own transport helicopters, own jets, aerial mines |
 | Economy | Supply line with command rating, supply depots, survivors, research, fuel runs from petrol stations, the coal plant with its old high-voltage line, wind power, batteries, generators, switchboard | Solar, substations, coal mine, regional pumping station and water treatment |
-| Modes | Survival, fog of war toggle, unlimited test option | Creative mode (next), rush timer and other settings, saving, scenarios |
+| Modes | Survival, Creative, fog of war toggle | Rush timer and other settings, saving, scenarios |
 | Around the game | EN + NL, graphics presets, first sounds | Night report, radio, photo mode, installer, in-game updater |
 
 ## 1. Pitch
@@ -359,12 +359,12 @@ Radar station (vehicles) → Radar: people scan → Radar: dead scan → Radar r
 ## 11. Game modes and difficulty
 
 - **Survival (main mode):** endless, score = nights survived.
-- **Creative** (next to be built, grows out of the unlimited test option): no costs, everything unlocked, hordes on/off. For building the fortress of your dreams and then testing it.
+- **Creative** (built): stocks never run out, everything unlocked, people for every job, hordes on/off or sent on the spot, and the command post cannot fall. For building the fortress of your dreams and then testing it.
 - **Scenario (later):** hand-made maps with goals (hold 20 nights, capture the coal plant by night 15).
 
 ### 11.1 New game settings
 
-Built so far: the map seed, fog of war and the unlimited test option. The rest is the plan.
+Built so far: the map seed, fog of war and the game mode (Survival or Creative). The rest is the plan.
 
 Every setting can be changed on the *New Game* screen; presets (Relaxed, Standard, Hardcore, Creative) fill them in.
 
@@ -414,7 +414,7 @@ Every dawn opens a short **night report** (skippable, always available from the 
 
 1. **Design and house style**: done.
 2. **Playable prototype**: done.
-3. **Expand, core mechanics first**: slices 3a to 3f and all six graphics phases are done, plus walls and orders, power upgrades, air and artillery, and the balance passes for materials, survivors, ammo, fuel, power and water. **Remaining content** (order agreed 2026-12-22): MLRS and illumination shells, petrol stations and the coal plant with its high-voltage line and quiet outposts are done; Creative mode follows.
+3. **Expand, core mechanics first**: slices 3a to 3f and all six graphics phases are done, plus walls and orders, power upgrades, air and artillery, and the balance passes for materials, survivors, ammo, fuel, power and water. **Remaining content** (order agreed 2026-12-22): MLRS and illumination shells, petrol stations and the coal plant with its high-voltage line, quiet outposts and Creative mode are done.
 4. **Release and updater:** Windows installer, Info screen, update from GitHub Releases, Production/Test channel.
 
 Everything else marked *plan* in this document comes after that, unless Reinder moves it forward.

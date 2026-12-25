@@ -201,7 +201,9 @@ void Game::update_plant(float dt) {
 				}
 			};
 			for (const Vehicle &v : vehicles_) {
-				if (v.alive() && !v.inbound) {
+				// A standing outpost goes unseen here too, until it is in contact or fires.
+				const bool hidden = v.post.stage != PostStage::Folded && v.contacts == 0 && v.firing <= 0.05f;
+				if (v.alive() && !v.inbound && !hidden) {
 					look(v.x, v.y);
 				}
 			}

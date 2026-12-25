@@ -72,6 +72,7 @@ func _run() -> void:
 	_petrol(w)
 	_outpost(w)
 	_plant(w)
+	_creative(w)
 	await _research_panel(w)
 	_settings_file()
 	_settings_audio()
@@ -1371,6 +1372,34 @@ func _petrol(w: Node3D) -> void:
 	_check(ev.get("claimed", -1) == 0 and s["claimed"], "petrol: claimed by the tanker %s" % s)
 	_check(v["order"] == "fuel_run" and float(v["load"]) > 0.0 and float(s["fuel"]) < float(s["fuel_max"]), "petrol: filling up %s" % v)
 	print("petrol: %d stations, %.0f L in the tanker, leg %s" % [list.size(), v["load"], v["leg"]])
+
+
+# Creative mode: everything unlocked, hordes on order, no game over.
+func _creative(w: Node3D) -> void:
+	w.new_game(4242)
+	_check(w.creative_horde(100) == 0 and not w.get_state()["creative"], "creative: off in a normal game")
+	w.set_creative(true)
+	w.debug_advance(1.0)
+	var st: Dictionary = w.get_state()
+	_check(st["creative"] and not st["hordes_on"] and st["next_horde_estimate"] == 0, "creative: on, hordes off")
+	_check(st["ammo"] == st["ammo_cap"] and st["fuel"] > st["fuel_cap"] - 1.0, "creative: stocks full")
+	for n in w.get_research_tree():
+		if n["state"] != "done":
+			_check(false, "creative: %s is not researched" % n["id"])
+	_check(w.creative_horde(300) == 300, "creative: a horde of 300")
+	w.debug_advance(2.0)
+	_check(w.get_state()["zombies_alive"] > 0, "creative: they are on their way")
+	_check(w.creative_clear_dead() == 300, "creative: and gone again")
+	w.skip_to_night()
+	w.debug_advance(2.0)
+	_check(w.get_state()["is_night"] and w.get_state()["horde_remaining"] == 0, "creative: a quiet night")
+	w.skip_to_day()
+	w.debug_advance(1.0)
+	_check(not w.get_state()["is_night"] and w.get_state()["day"] == 2, "creative: day 2")
+	w.set_creative_hordes(true)
+	_check(w.get_state()["hordes_on"] and w.get_state()["next_horde_estimate"] > 0, "creative: hordes on")
+	w.new_game(4242)
+	_check(not w.get_state()["creative"], "creative: a new game starts normal")
 
 
 # Quiet outposts: the kit truck unfolds, is up after a minute, packs up for another order (item 4).

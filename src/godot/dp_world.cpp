@@ -65,6 +65,7 @@ void DPWorld::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_wall_mount_cells", "kind", "center", "radius"), &DPWorld::get_wall_mount_cells);
 	ClassDB::bind_method(D_METHOD("set_time_scale", "scale"), &DPWorld::set_time_scale);
 	ClassDB::bind_method(D_METHOD("skip_to_night"), &DPWorld::skip_to_night);
+	ClassDB::bind_method(D_METHOD("skip_to_day"), &DPWorld::skip_to_day);
 	ClassDB::bind_method(D_METHOD("get_state"), &DPWorld::get_state);
 	ClassDB::bind_method(D_METHOD("get_survivors"), &DPWorld::get_survivors);
 	ClassDB::bind_method(D_METHOD("set_job_priority", "order"), &DPWorld::set_job_priority);
@@ -103,6 +104,10 @@ void DPWorld::_bind_methods() {
 	// Step 3e detection
 	ClassDB::bind_method(D_METHOD("set_fog_of_war", "enabled"), &DPWorld::set_fog_of_war);
 	ClassDB::bind_method(D_METHOD("set_unlimited_points", "enabled"), &DPWorld::set_unlimited_points);
+	ClassDB::bind_method(D_METHOD("set_creative", "enabled"), &DPWorld::set_creative);
+	ClassDB::bind_method(D_METHOD("set_creative_hordes", "enabled"), &DPWorld::set_creative_hordes);
+	ClassDB::bind_method(D_METHOD("creative_horde", "count"), &DPWorld::creative_horde);
+	ClassDB::bind_method(D_METHOD("creative_clear_dead"), &DPWorld::creative_clear_dead);
 	ClassDB::bind_method(D_METHOD("get_contacts"), &DPWorld::get_contacts);
 	ClassDB::bind_method(D_METHOD("get_drones"), &DPWorld::get_drones);
 	ClassDB::bind_method(D_METHOD("get_petrol_stations"), &DPWorld::get_petrol_stations);
@@ -1343,6 +1348,8 @@ void DPWorld::set_time_scale(double scale) { time_scale_ = scale > 0.0 ? (scale 
 
 void DPWorld::skip_to_night() { game_.skip_to_night(); }
 
+void DPWorld::skip_to_day() { game_.skip_to_day(); }
+
 Dictionary DPWorld::get_state() const {
 	Dictionary d;
 	const dp::DayClock &ck = game_.clock;
@@ -1476,6 +1483,8 @@ Dictionary DPWorld::get_state() const {
 	d["rp"] = static_cast<double>(game_.rp);
 	d["cp"] = static_cast<double>(game_.cp);
 	d["unlimited_points"] = game_.unlimited_points();
+	d["creative"] = game_.creative();
+	d["hordes_on"] = game_.hordes_on();
 	Array research;
 	for (const dp::ActiveResearch &a : game_.active_research()) {
 		Dictionary r;
@@ -1815,6 +1824,18 @@ Dictionary mine_check_dict(const dp::MineCheck &m) {
 
 void DPWorld::set_fog_of_war(bool enabled) { game_.set_fog_of_war(enabled); }
 void DPWorld::set_unlimited_points(bool enabled) { game_.set_unlimited_points(enabled); }
+
+void DPWorld::set_creative(bool enabled) {
+	if (started_) {
+		game_.set_creative(enabled);
+	}
+}
+
+void DPWorld::set_creative_hordes(bool enabled) { game_.set_creative_hordes(enabled); }
+
+int DPWorld::creative_horde(int count) { return started_ ? game_.creative_horde(count) : 0; }
+
+int DPWorld::creative_clear_dead() { return started_ ? game_.creative_clear_dead() : 0; }
 
 Array DPWorld::get_contacts() const {
 	Array out;

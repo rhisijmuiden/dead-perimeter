@@ -42,12 +42,35 @@ bool Game::walk_clear(float ax, float ay, float bx, float by) const {
 			return false;
 		}
 		const int i = cell_index(c);
-		if (i != last && k > 0 && is_blocked(i)) {
-			return false;
+		if (i != last && k > 0) {
+			if (is_blocked(i)) {
+				return false;
+			}
+			// The walkers' own rule: not between two blocked cells, nor past the corner of one.
+			const CellPos p{ last % terrain.w, last / terrain.w };
+			if (p.x != c.x && p.y != c.y && (is_blocked(cell_index(CellPos{ c.x, p.y })) || is_blocked(cell_index(CellPos{ p.x, c.y })))) {
+				return false;
+			}
 		}
 		last = i;
 	}
 	return true;
+}
+
+// Would a building of w x h cells at `cell` stand on a standing post?
+bool Game::outpost_on(CellPos cell, int w, int h) const {
+	for (const Vehicle &v : vehicles_) {
+		if (!v.alive() || v.post.stage == PostStage::Folded) {
+			continue;
+		}
+		const float x0 = static_cast<float>(cell.x) * CELL, y0 = static_cast<float>(cell.y) * CELL;
+		const float dx = v.x - clampf(v.x, x0, x0 + static_cast<float>(w) * CELL);
+		const float dy = v.y - clampf(v.y, y0, y0 + static_cast<float>(h) * CELL);
+		if (dx * dx + dy * dy < OUTPOST_CLEAR_R * OUTPOST_CLEAR_R) {
+			return true;
+		}
+	}
+	return false;
 }
 
 int Game::outpost_noticed(float px, float py) const {
