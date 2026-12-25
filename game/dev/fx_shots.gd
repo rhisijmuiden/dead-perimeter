@@ -8,8 +8,8 @@
 # Settings are set in memory only (nothing is saved to settings.cfg).
 extends SceneTree
 
-const SCENES := ["barrage_day", "bomb_day", "gunship_day", "burn_day", "collapse_day", "smoke_base", "craters_after",
-		"barrage_night", "burn_night"]
+const SCENES := ["barrage_day", "bomb_day", "salvo_day_close", "gunship_day", "burn_day", "collapse_day", "smoke_base", "craters_after",
+		"barrage_night", "barrage_night_close", "burn_night"]
 
 var _out := "/tmp/fx_shots"
 var _tag := "shot"
@@ -155,6 +155,8 @@ func _run() -> void:
 		await _barrage("barrage_day")
 	if _want("bomb_day"):
 		await _bomb("bomb_day")
+	if _want("salvo_day_close"):
+		await _salvo_close("salvo_day_close", _ground(cpw.x - 110.0, cpw.z + 60.0), 40.0, true)
 	if _want("gunship_day"):
 		await _gunship("gunship_day")
 	if _want("burn_day"):
@@ -167,7 +169,7 @@ func _run() -> void:
 		_look(_target, 60.0)
 		await _frames(10)
 		await _shot("craters_after")
-	if _want("barrage_night") or _want("burn_night"):
+	if _want("barrage_night") or _want("barrage_night_close") or _want("burn_night"):
 		_w.skip_to_night()
 		_w.debug_advance(30.0)
 		await _frames(20)
@@ -175,6 +177,12 @@ func _run() -> void:
 		_target = _target + Vector3(-30, 0, 50)
 		_target = _ground(_target.x, _target.z)
 		await _barrage("barrage_night")
+	if _want("barrage_night_close"):
+		# Close and low (minimum zoom, flatter pitch): a salvo's dirt fountains rise past the camera.
+		var pitch: float = _rig.pitch_deg
+		_rig.pitch_deg = 38.0
+		await _salvo_close("barrage_night_close", _ground(_target.x + 30.0, _target.z - 30.0), 22.0, false)
+		_rig.pitch_deg = pitch
 	if _want("burn_night"):
 		await _burn("burn_night")
 	print("FXSHOTS DONE")
@@ -246,6 +254,19 @@ func _bomb(name: String) -> void:
 	await _shot(name + "_2")
 	await _frames(40)
 	await _shot(name + "_3")
+
+
+# A 12-round salvo (dev kind) close up, optionally with a smoke bank beside it: puff edges against
+# the ground and the trees, the first frames of the blasts, the dust curtain near the camera.
+func _salvo_close(name: String, c: Vector3, dist: float, bank: bool) -> void:
+	_look(c, dist, 30.0)
+	await _frames(5)
+	_fx("salvo", c, 2.4)
+	if bank:
+		_fx("smoke_bank", _ground(c.x + 12.0, c.z - 4.0), 1.0)
+	for w in [1, 6, 14, 40, 80]:
+		await _frames(w)
+		await _shot(name + "_f%d" % w)
 
 
 func _gunship(name: String) -> void:
