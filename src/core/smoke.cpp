@@ -141,6 +141,8 @@ void SmokeField::update(float dt, float wind_vx, float wind_vy) {
 				c.key = 0;
 				c.life = c.t + SMOKE_KEPT_FADE_S;
 				c.fade_s = SMOKE_KEPT_FADE_S;
+				// Keep the radius it has now: the growth term below is ~1 here, so rescale r0.
+				c.r0 = c.r / (1.0f + SMOKE_GROW * std::min(1.0f, c.t / c.life));
 			}
 			c.seen = false;
 		}
@@ -160,6 +162,11 @@ void SmokeField::update(float dt, float wind_vx, float wind_vy) {
 	rebuild_grid();
 }
 
+// Grid index of a coordinate, clamped as a float first (a huge value must not overflow the cast).
+static int grid_cell(float v, int n) {
+	return static_cast<int>(std::clamp(std::floor(v / SMOKE_GRID_M), 0.0f, static_cast<float>(n - 1)));
+}
+
 void SmokeField::rebuild_grid() {
 	std::fill(grid_.begin(), grid_.end(), 0);
 	if (gw_ <= 0) {
@@ -170,10 +177,10 @@ void SmokeField::rebuild_grid() {
 		if (!c.alive) {
 			continue;
 		}
-		const int x0 = std::clamp(static_cast<int>(std::floor((c.x - c.r) / SMOKE_GRID_M)), 0, gw_ - 1);
-		const int x1 = std::clamp(static_cast<int>(std::floor((c.x + c.r) / SMOKE_GRID_M)), 0, gw_ - 1);
-		const int y0 = std::clamp(static_cast<int>(std::floor((c.y - c.r) / SMOKE_GRID_M)), 0, gh_ - 1);
-		const int y1 = std::clamp(static_cast<int>(std::floor((c.y + c.r) / SMOKE_GRID_M)), 0, gh_ - 1);
+		const int x0 = grid_cell((c.x - c.r), gw_);
+		const int x1 = grid_cell((c.x + c.r), gw_);
+		const int y0 = grid_cell((c.y - c.r), gh_);
+		const int y1 = grid_cell((c.y + c.r), gh_);
 		const uint64_t bit = uint64_t(1) << i;
 		for (int gy = y0; gy <= y1; ++gy) {
 			for (int gx = x0; gx <= x1; ++gx) {
@@ -187,10 +194,10 @@ uint64_t SmokeField::mask_box(float x0, float y0, float x1, float y1) const {
 	if (alive_ == 0 || gw_ <= 0 || !(std::isfinite(x0) && std::isfinite(y0) && std::isfinite(x1) && std::isfinite(y1))) {
 		return 0;
 	}
-	const int gx0 = std::clamp(static_cast<int>(std::floor(std::min(x0, x1) / SMOKE_GRID_M)), 0, gw_ - 1);
-	const int gx1 = std::clamp(static_cast<int>(std::floor(std::max(x0, x1) / SMOKE_GRID_M)), 0, gw_ - 1);
-	const int gy0 = std::clamp(static_cast<int>(std::floor(std::min(y0, y1) / SMOKE_GRID_M)), 0, gh_ - 1);
-	const int gy1 = std::clamp(static_cast<int>(std::floor(std::max(y0, y1) / SMOKE_GRID_M)), 0, gh_ - 1);
+	const int gx0 = grid_cell(std::min(x0, x1), gw_);
+	const int gx1 = grid_cell(std::max(x0, x1), gw_);
+	const int gy0 = grid_cell(std::min(y0, y1), gh_);
+	const int gy1 = grid_cell(std::max(y0, y1), gh_);
 	uint64_t m = 0;
 	for (int gy = gy0; gy <= gy1; ++gy) {
 		const uint64_t *row = &grid_[static_cast<size_t>(gy * gw_)];

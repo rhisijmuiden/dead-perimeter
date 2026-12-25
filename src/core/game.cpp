@@ -1580,15 +1580,14 @@ bool Game::attractor_near(float px, float py) const {
 // releases). The coverage grid covers exactly these attractors (attractors_[0, lure_attr_from_)).
 bool Game::loud_near(float px, float py) const {
 	const float r2 = ZOMBIE_JOG_RADIUS * ZOMBIE_JOG_RADIUS;
-	if (!smoky_lights_.empty() && smoky_light_near(px, py)) {
-		return true; // a light seen past the smoke near it
-	}
+	// The grid and attractor checks first; the smoky-light ray only when they say no.
+	const bool smoky = !smoky_lights_.empty();
 	if (att_grid_ && px >= 0.0f && py >= 0.0f) {
 		const int gx = static_cast<int>(px * (1.0f / ATTRACT_CELL)), gy = static_cast<int>(py * (1.0f / ATTRACT_CELL));
 		if (gx < att_w_ && gy < att_h_) {
 			const uint8_t c = att_cover_[static_cast<size_t>(gy * att_w_ + gx)];
 			if (c != 1) {
-				return c == 2;
+				return c == 2 || (smoky && smoky_light_near(px, py));
 			}
 		}
 	}
@@ -1599,7 +1598,7 @@ bool Game::loud_near(float px, float py) const {
 			return true;
 		}
 	}
-	return false;
+	return smoky && smoky_light_near(px, py); // a light seen past the smoke near it
 }
 
 // The coverage grid for loud_near / attractor_near, built when there are more than a few non-lure

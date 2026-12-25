@@ -160,7 +160,10 @@ TEST_CASE("smoke field: a kept column follows its source and fades once the fire
 	settle(f);
 	f.keep(77u, 100.0f, 100.0f, 6.0f, 1.0f, SmokeKind::Column);
 	f.update(1.0f / 30.0f, 0.0f, 0.0f);
-	// Out: no more keep() calls.
+	// Out: no more keep() calls. The radius must not jump when the fire goes out.
+	const float r_lit = f.clouds()[0].r;
+	f.update(1.0f / 30.0f, 0.0f, 0.0f);
+	CHECK(f.clouds()[0].r == doctest::Approx(r_lit).epsilon(0.02));
 	for (int i = 0; i < static_cast<int>(SMOKE_KEPT_FADE_S * 0.5f * 30.0f); ++i) {
 		f.update(1.0f / 30.0f, 0.0f, 0.0f);
 	}
@@ -375,6 +378,15 @@ TEST_CASE("smoke: big impacts, burning buildings and wrecks spawn clouds where t
 	CHECK(rfae == doctest::Approx(SMOKE_FAE.r));
 	run(g, SMOKE_FAE.life + 1.0f);
 	CHECK(g.smoke().count() == 0); // all expired
+	// Illumination bursts high up: no ground smoke. An MLRS rocket lands like a 105 mm round.
+	impact(GameEvent::ArtilleryImpact, Kind::Howitzer, "howitzer_illum", 300.0f, 300.0f);
+	impact(GameEvent::ArtilleryImpact, Kind::MortarPit, "mortar_illum", 300.0f, 300.0f);
+	CHECK(g.smoke().count() == 0);
+	impact(GameEvent::ArtilleryImpact, Kind::None, "mlrs", 300.0f, 300.0f);
+	CHECK(g.smoke().count() == 1);
+	CHECK(g.smoke().clouds()[0].r == doctest::Approx(SMOKE_105.r));
+	run(g, SMOKE_105.life + 1.0f);
+	CHECK(g.smoke().count() == 0);
 	// Burning building: a 2+ cell structure below 30 % HP (k > 0.3) makes a dense column downwind.
 	g.materials = 5000;
 	g.set_auto_repair(false);

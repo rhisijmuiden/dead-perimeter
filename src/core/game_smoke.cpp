@@ -68,6 +68,13 @@ void spawn_spec(SmokeField &f, float x, float y, const SmokeSpec &s) { f.spawn(x
 void Game::smoke_from_event(const GameEvent &e) {
 	switch (e.type) {
 		case GameEvent::ArtilleryImpact:
+			if (e.key == "mortar_illum" || e.key == "howitzer_illum") {
+				break; // a flare bursts high up: light, no ground smoke
+			}
+			if (e.key == "mlrs" || e.key == "mlrs_guided") {
+				spawn_spec(smoke_, e.f, e.g, SMOKE_105); // drawn as a 105 mm impact
+				break;
+			}
 			spawn_spec(smoke_, e.f, e.g, e.kind == Kind::Howitzer ? SMOKE_155 : SMOKE_MORTAR);
 			break;
 		case GameEvent::GunshipImpact:

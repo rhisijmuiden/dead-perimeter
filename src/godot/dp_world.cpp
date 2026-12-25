@@ -1840,6 +1840,12 @@ Array DPWorld::get_petrol_stations() const {
 
 // Smoke optical depth along the ground segment from -> to (world positions; y is ignored).
 double DPWorld::get_smoke_depth(const Vector3 &from, const Vector3 &to) const {
+	// Dev getter: keep hostile input (NaN, huge values) away from the core.
+	const float lim = 1.0e5f;
+	auto ok = [lim](const Vector3 &v) { return std::isfinite(v.x) && std::isfinite(v.z) && std::fabs(v.x) < lim && std::fabs(v.z) < lim; };
+	if (!ok(from) || !ok(to)) {
+		return 0.0;
+	}
 	return static_cast<double>(game_.smoke_depth(from.x, from.z, to.x, to.z));
 }
 
