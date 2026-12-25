@@ -658,7 +658,82 @@ func _build_noise_panel() -> void:
 		src_rows.append({"row": r, "icon": ic, "name": name, "bar": bar, "amt": amt})
 	var empty := UIKit.label("HUD_NO_NOISE", "BodyMuted")
 	rows.add_child(empty)
+	_build_creative(v)
 	_horde = {"title": title, "night": night, "count": count, "unit": walkers, "trend": trend, "rows": src_rows, "empty": empty}
+
+
+## Creative mode: hordes on or off, send one, clear the map, skip to night or day. Under the horde panel.
+const CREATIVE_HORDES := [100, 500, 2000]
+const CREATIVE_HORDE_MAX := 5000  # core CREATIVE_HORDE_MAX
+var _creative := {}
+
+
+func _build_creative(v: VBoxContainer) -> void:
+	var box := UIKit.vbox(8)
+	box.visible = false
+	v.add_child(box)
+	box.add_child(HSeparator.new())
+	box.add_child(UIKit.label("CREATIVE_TITLE", "HudCaption", T.ACCENT))
+	var hordes := CheckButton.new()
+	hordes.text = "CREATIVE_HORDES"
+	hordes.tooltip_text = "CREATIVE_HORDES_TIP"
+	hordes.focus_mode = Control.FOCUS_NONE
+	hordes.toggled.connect(func(on: bool) -> void:
+		world.call("set_creative_hordes", on)
+		_on_poll())
+	box.add_child(hordes)
+	box.add_child(UIKit.label("CREATIVE_SEND", "HudCaption"))
+	var send := UIKit.hbox(6)
+	var sizes: Array[Button] = []
+	for n: int in CREATIVE_HORDES:
+		var b := UIKit.button("")
+		b.focus_mode = Control.FOCUS_NONE
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.pressed.connect(func() -> void:
+			var sent: int = world.call("creative_horde", n)
+			show_toast(tr("CREATIVE_SENT" if sent > 0 else "CREATIVE_FULL").format({"n": Settings.fmt_int(sent)}))
+			_on_poll())
+		send.add_child(b)
+		sizes.append(b)
+	box.add_child(send)
+	var clear := UIKit.button("CREATIVE_CLEAR")
+	clear.focus_mode = Control.FOCUS_NONE
+	clear.pressed.connect(func() -> void:
+		show_toast(tr("CREATIVE_CLEARED").format({"n": Settings.fmt_int(int(world.call("creative_clear_dead")))}))
+		_on_poll())
+	box.add_child(clear)
+	var skip := UIKit.button("CREATIVE_TO_NIGHT")
+	skip.focus_mode = Control.FOCUS_NONE
+	skip.pressed.connect(func() -> void:
+		world.call("skip_to_day" if bool(state.get("is_night", false)) else "skip_to_night"))
+	box.add_child(skip)
+	_creative = {"box": box, "hordes": hordes, "sizes": sizes, "skip": skip}
+
+
+func _refresh_creative() -> void:
+	var on := bool(state.get("creative", false))
+	_creative.box.visible = on
+	if not on:
+		return
+	# Sent by day or left from the night: what is out there comes before tonight's forecast.
+	var out: int = maxi(0, int(state.get("horde_remaining", 0)) - int(state.get("zombies_garrison", 0)))
+	if out > 0:
+		_horde.title.text = tr("CREATIVE_ON_MAP")
+		_horde.count.text = Settings.fmt_int(out)
+		_horde.count.add_theme_color_override(&"font_color", T.DANGER)
+		_horde.trend.text = tr("CREATIVE_ON_MAP_NOTE")
+	_creative.hordes.set_pressed_no_signal(bool(state.get("hordes_on", false)))
+	for i in CREATIVE_HORDES.size():
+		var b: Button = _creative.sizes[i]
+		b.text = Settings.fmt_int(CREATIVE_HORDES[i])
+		b.tooltip_text = tr("CREATIVE_SEND_TIP").format({"n": b.text, "max": Settings.fmt_int(CREATIVE_HORDE_MAX)})
+	_creative.skip.text = "CREATIVE_TO_DAY" if bool(state.get("is_night", false)) else "CREATIVE_TO_NIGHT"
+	for k in ["food", "water", "ammo", "fuel", "materials"]:
+		_set_res(_res[k], "∞", "", false)
+		_res[k].wrap.tooltip_text = tr("CREATIVE_STOCK_TIP")
+	for k in ["food", "water"]:
+		_res[k].arrow.rate = 0.0
+	_res.survivors.small.text = ""
 
 
 # =============================================================================
@@ -1719,6 +1794,7 @@ func _on_poll() -> void:
 		_refresh_research_cache()
 	_refresh_top_bar()
 	_refresh_noise()
+	_refresh_creative()
 	_refresh_selection()
 	_refresh_affordability()
 	UIKit.set_segmented(_speed_seg, float(state.get("time_scale", 1.0)))
@@ -2017,7 +2093,7 @@ func _refresh_noise() -> void:
 		_horde.title.text = tr("HUD_NEXT_HORDE")
 		_horde.count.text = Settings.fmt_int(int(state.get("next_horde_estimate", 0)))
 		_horde.count.add_theme_color_override(&"font_color", col)
-		_horde.trend.text = tr("HUD_NOISE_ADVICE")
+		_horde.trend.text = tr("HUD_NOISE_ADVICE" if bool(state.get("hordes_on", true)) else "CREATIVE_NO_HORDES")
 
 	var sources: Array = state.get("noise_sources", [])
 	sources = sources.duplicate()
@@ -2935,6 +3011,9 @@ func _on_day_started(day: int) -> void:
 func _on_night_started(night: int, horde_size: int) -> void:
 	tonight_horde = horde_size
 	_roaming_watch = false  # unspotted by dusk: it joins the siege (or wanders on) unseen
+	if horde_size <= 0:  # Creative mode with the hordes off
+		_alerts.push("info", "moon", ["ALERT_QUIET_NIGHT_TITLE", {"n": night}], ["CREATIVE_NO_HORDES"], [], [], 7.0)
+		return
 	_alerts.push("danger", "horde",
 			["ALERT_NIGHT_TITLE", {"n": horde_size}],
 			["ALERT_NIGHT_BODY", {"night": night}],

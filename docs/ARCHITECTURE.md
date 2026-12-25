@@ -2868,7 +2868,8 @@ numbers `OUTPOST_*` in `game.h`; tests `tests/core/test_outpost.cpp`.
   tower, no power needed (its own panels and windmill are looks only). What it sees counts for artillery and drones.
 - **Found:** the dead within 30 m with a clear straight way on foot go for it (15 m with `camouflage_netting`, intel,
   35 RP, 3 h; netting only helps once it is up). A roaming group keeps its route for afterwards. A decoy's group and the
-  coal plant's garrison ignore it. `Vehicle::post.hunters` = how many are on their way.
+  coal plant's garrison ignore it (the garrison until contact or fire). `Vehicle::post.hunters` = how many are on their way.
+- Nothing is built within 5 m of it (`ERR_OUTPOST`).
 - **Gun:** a .50 cal, 70 m, that holds its fire until it is found and 6 s after. Firing makes it an attractor and the dead
   find it from 60 m, netting or not. It handles a small group; a large one overruns it.
 
@@ -3267,3 +3268,35 @@ numbers stay as they are; only the waste goes:
   production line reads `SEL_PUMP_IDLE` ("Store full: stopped, no power used") while idle; the
   build hint says so too.
 - Tests: `tests/core/test_water_balance.cpp`.
+
+## Creative mode (2026-12-25)
+
+Replaces the "Unlimited points + materials" test option on the New-game screen. The screen now has a game mode:
+Survival (default) or Creative. `Settings.creative` is stored as `game/creative`; an old `game/unlimited_points = true`
+starts as Creative. Core: `src/core/game_creative.cpp`.
+
+### Rules
+- `game.gd` calls `set_creative(Settings.creative)` right after `new_game()`, which always turns Creative off.
+- All research is done at once, without messages. RP, CP and materials are unlimited (`set_unlimited_points`, still there for
+  tests and dev tools). Ammo, fuel, food and water are back at their caps every substep. Things still have a price and take
+  their normal time; the stock just never runs out.
+- People: `CREATIVE_BEDS` (1000) field beds on top of the housing, and survivors turn up until every open job is filled
+  (at most `CREATIVE_PEOPLE_MAX`, 400). The vehicle limit, bays and the requisition queue stay.
+- The command post takes no damage, so the game cannot be lost. Everything else breaks as usual.
+- Hordes are off at the start: no night horde, wanderers or roaming horde. The garrison of the coal plant stays where it is.
+- Power is not free: the grid works as in Survival, with fuel that never runs out.
+
+### API (DPWorld)
+- `set_creative(enabled)`, `set_creative_hordes(enabled)`: the second one lets hordes come by themselves: at the
+  next dusk, and by day the roaming horde when it is due (at once if its time has passed).
+- `creative_horde(count) -> int`: a horde now, day or night, spawned like a night horde. Returns how many come: with
+  `CREATIVE_HORDE_MAX` (5000) on the map or on their way, no more are added. 0 outside Creative.
+- `creative_clear_dead() -> int`: takes every walker off the map, without bodies, points or kills.
+- `skip_to_day()`: the counterpart of `skip_to_night()`.
+- `get_state()`: `creative`, `hordes_on` (always true in Survival). `next_horde_estimate` is 0 while hordes are off, and
+  `night_started` then has `horde_size` 0.
+
+### UI
+- HUD, under the horde panel on the right: the switch, 100 / 500 / 2,000 walkers now, remove all dead, skip to night or day.
+  Stocks show the infinity sign.
+- Tests: `tests/core/test_creative.cpp`, `_creative` in the smoke test.

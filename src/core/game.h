@@ -178,6 +178,10 @@ constexpr float POINTS_NO_BREACH = 5.0f; // extra at dawn when no wall cell was 
 constexpr float POINTS_PER_KILL = 0.2f;
 constexpr float UNLIMITED_POINTS = 99999.0f; // test option: RP and CP are topped up to this every substep
 constexpr int UNLIMITED_MATERIALS = 99999; // same test option: materials topped up, storage cap ignored
+// Creative mode (game_creative.cpp).
+constexpr int CREATIVE_BEDS = 1000; // field beds on top of the housing: nobody waits for a tent
+constexpr int CREATIVE_PEOPLE_MAX = 400; // survivors that turn up to fill open jobs
+constexpr int CREATIVE_HORDE_MAX = 5000; // walkers on the map and on their way, all together
 constexpr int RESEARCH_QUEUE_MAX = 8;
 constexpr int RESEARCH_ID_MAX_LEN = 32; // longer ids are ignored (hostile input)
 constexpr int SKILL_EXPERT = 2; // 0 Novice, 1 Specialist, 2 Expert
@@ -736,6 +740,7 @@ constexpr float OUTPOST_MIN_BASE_M = 60.0f; // from the command post
 constexpr float OUTPOST_HERE_M = 6.0f; // a deploy order this close to where it stands means "here"
 constexpr float OUTPOST_VIS = 60.0f; // day and night
 constexpr float OUTPOST_RADAR = 100.0f, OUTPOST_SWEEP_S = 6.0f; // x RADAR_RANGE_MULT with radar_range
+constexpr float OUTPOST_CLEAR_R = 5.0f; // nothing is built this close to a standing one
 constexpr float OUTPOST_NOTICE = 30.0f, OUTPOST_NOTICE_NET = 15.0f; // the dead this close find it; under camouflage netting
 constexpr float OUTPOST_NOTICE_FIRE = 60.0f; // while its machine gun fires (netting does not hide that)
 constexpr float OUTPOST_ALARM_S = 6.0f; // the gun holds its fire until the dead come for it, and this long after
@@ -1786,6 +1791,15 @@ public:
 	// substep; off leaves the balance as it is (new_game resets it; the next cap clamp trims materials).
 	void set_unlimited_points(bool on);
 	bool unlimited_points() const { return unlimited_points_; }
+	// Creative mode, set right after new_game (which turns it off). On: unlimited points and materials, all
+	// research done, ammo, fuel, food and water at their caps, beds and people for everything, the command
+	// post takes no damage. Hordes, the roaming horde and wanderers stay away until switched on.
+	void set_creative(bool on);
+	bool creative() const { return creative_; }
+	void set_creative_hordes(bool on) { creative_hordes_ = creative_ && on; }
+	bool hordes_on() const { return !creative_ || creative_hordes_; }
+	int creative_horde(int count); // sends a horde now, day or night; returns how many come
+	int creative_clear_dead(); // takes every walker off the map; returns how many
 	bool walker_seen(size_t i) const {
 		if (!fog_) {
 			return true;
@@ -2159,6 +2173,7 @@ public:
 	// Cells repaired in the last substep (0..repair crew size).
 	int repairing() const { return repairing_; }
 	void skip_to_night();
+	void skip_to_day();
 
 	// Step 3a economy API
 	// Category names in priority order; unknown names are dropped, missing ones appended in the
@@ -2408,6 +2423,7 @@ private:
 	void update_outpost(Vehicle &v, float dt);
 	void outpost_deploy(Vehicle &v);
 	void collect_outposts(); // posts_seen_ for this substep's update_horde
+	bool outpost_on(CellPos cell, int w, int h) const; // a standing post in or right next to those cells
 	int outpost_noticed(float px, float py) const; // index into posts_seen_ of the post a walker there goes for, -1 none
 	bool walk_clear(float ax, float ay, float bx, float by) const; // nothing in the way on foot, straight
 	// planned: check_vehicle_order's result for this order (its first leg is reused instead of searched again).
@@ -2828,6 +2844,9 @@ private:
 	Rng detect_rng_; // own stream: roaming hordes do not shift night hordes or hit rolls
 	bool fog_ = true;
 	bool unlimited_points_ = false;
+	bool creative_ = false, creative_hordes_ = false;
+	void creative_topup();
+	void creative_people(size_t jobs);
 	std::vector<uint8_t> vis_;
 	int vis_w_ = 0, vis_h_ = 0;
 	uint32_t vis_version_ = 0;

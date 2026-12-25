@@ -769,6 +769,11 @@ func skip_to_night() -> void:
 	_minutes = float(NIGHT_START_MIN) - 1.0
 
 
+func skip_to_day() -> void:
+	if _is_night:
+		_minutes = float(DAY_START_MIN) - 1.0
+
+
 func get_state() -> Dictionary:
 	var gen_running := _fuel > 0.0 and not _cells_of("generator").is_empty()
 	var sources := []
@@ -861,6 +866,8 @@ func get_state() -> Dictionary:
 		"rp": _rp,
 		"cp": _cpts,
 		"unlimited_points": _unlimited_points,
+		"creative": _creative,
+		"hordes_on": not _creative or _creative_hordes,
 		"research": _research_state(),
 		"research_queue": PackedStringArray(_queue),
 		"research_waiting_rp": _waiting_rp,
@@ -2667,6 +2674,29 @@ func set_fog_of_war(enabled: bool) -> void:
 
 
 var _unlimited_points := false
+var _creative := false
+var _creative_hordes := false
+
+
+func set_creative(enabled: bool) -> void:
+	_creative = enabled
+	_creative_hordes = false
+	set_unlimited_points(enabled)
+
+
+func set_creative_hordes(enabled: bool) -> void:
+	_creative_hordes = _creative and enabled
+
+
+func creative_horde(count: int) -> int:
+	return count if _creative else 0
+
+
+func creative_clear_dead() -> int:
+	var n := _zombies.size() if _creative else 0
+	if _creative:
+		_zombies.clear()
+	return n
 
 
 func set_unlimited_points(enabled: bool) -> void:

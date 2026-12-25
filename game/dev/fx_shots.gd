@@ -38,7 +38,7 @@ func _initialize() -> void:
 		settings.edge_scroll = false
 		settings.pending_seed = int(args.get("seed", "4242"))
 		settings.fog_of_war = false
-		settings.unlimited_points = true
+		settings.creative = false
 		settings.locale = "en"
 	if args.has("scale"):  # software rendering: --scale=0.5 is about three times faster
 		root.scaling_3d_scale = float(args.scale)
@@ -128,6 +128,7 @@ func _run() -> void:
 	await _frames(30)
 	_game = current_scene
 	_w = _game.world
+	_w.set_unlimited_points(true)
 	_rig = _game.rig
 	_game.get_node("UI").visible = false
 	_game.build.visible = false  # no hover / placement preview in the shots

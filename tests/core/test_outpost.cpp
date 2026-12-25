@@ -321,3 +321,85 @@ TEST_CASE("outpost: a roaming group that finds it keeps its route once the post 
 	CHECK(g.horde.roam[static_cast<size_t>(w)] != 0);
 	CHECK(to_post(g, id, w) < 18.0f);
 }
+
+TEST_CASE("outpost: walkers that go for it do not get stuck behind the corner of a house") {
+	Game g;
+	int id = -1;
+	const Vec2 at = setup_up(g, id);
+	const int cx = static_cast<int>(at.x / CELL), cy = static_cast<int>(at.y / CELL);
+	for (int oy = -2; oy <= 2; ++oy) { // loose blocks around the post, 14 m out
+		for (int ox = -2; ox <= 2; ++ox) {
+			if (std::max(std::abs(ox), std::abs(oy)) == 2) {
+				g.terrain.cells[static_cast<size_t>((cy + oy * 4) * g.terrain.w + cx + ox * 4)] = Terrain::House;
+			}
+		}
+	}
+	g.rebuild_flow();
+	g.set_supply_line(false);
+	std::vector<Vec2> last;
+	for (int k = 0; k < 40; ++k) {
+		const float a = static_cast<float>(k) * 2.0f * PI / 40.0f;
+		g.horde.hp[static_cast<size_t>(walker(g, at.x + std::cos(a) * 27.0f, at.y + std::sin(a) * 27.0f))] = 1e6f;
+	}
+	int stuck = 0;
+	for (int t = 0; t < 30; ++t) {
+		g.vehicle_mut(id)->hp = 300.0f;
+		g.ammo = 0;
+		run(g, 1.0f);
+		stuck = 0;
+		for (size_t i = 0; i < g.horde.capacity(); ++i) {
+			const Vec2 p{ g.horde.x[i], g.horde.y[i] };
+			if (i < last.size() && g.horde.alive[i] && std::hypot(p.x - last[i].x, p.y - last[i].y) < 0.02f && to_post(g, id, static_cast<int>(i)) > 9.0f) {
+				++stuck;
+			}
+			if (i < last.size()) {
+				last[i] = p;
+			} else {
+				last.push_back(p);
+			}
+		}
+	}
+	CHECK(stuck == 0);
+}
+
+TEST_CASE("outpost: nothing is built on top of it") {
+	Game g;
+	int id = -1;
+	const Vec2 at = setup_up(g, id);
+	g.set_unlimited_points(true);
+	const CellPos c{ static_cast<int>(at.x / CELL), static_cast<int>(at.y / CELL) };
+	g.complete_research_now("motor_pool");
+	CHECK(std::string(g.can_place("generator", c, 0).reason) == "ERR_OUTPOST");
+	CHECK(std::string(g.can_place("garage", CellPos{ c.x - 2, c.y - 2 }, 0).reason) == "ERR_OUTPOST");
+	CHECK(g.can_place("generator", CellPos{ c.x + 5, c.y }, 0).valid);
+	CHECK(std::string(g.preview_wall_line(CellPos{ c.x - 4, c.y }, CellPos{ c.x + 4, c.y }).reason) == "ERR_OUTPOST");
+	CHECK(g.build_wall_line(CellPos{ c.x - 4, c.y }, CellPos{ c.x + 4, c.y }) == 0);
+	CHECK(std::string(g.can_place("vehicle_gate", c, 0).reason) == "ERR_OUTPOST");
+	CHECK(g.build_wall_line(CellPos{ c.x - 4, c.y + 5 }, CellPos{ c.x + 4, c.y + 5 }) == 9);
+}
+
+TEST_CASE("outpost: the coal plant's garrison leaves it alone until it is touched") {
+	Game g;
+	g.new_game(4242);
+	REQUIRE(g.terrain.plant.exists());
+	const Vec2 y = g.terrain.plant.yard();
+	int id = -1;
+	for (int k = 0; k < 16 && id < 0; ++k) { // a spot 45 m from the yard
+		const float a = static_cast<float>(k) * PI / 8.0f;
+		const Vec2 p{ y.x + std::cos(a) * 45.0f, y.y + std::sin(a) * 45.0f };
+		const int v = g.debug_spawn_vehicle(VehicleKind::OutpostKit, p.x, p.y);
+		if (v >= 0) {
+			g.vehicle_mut(v)->order = VehOrder::Deploy;
+			g.vehicle_mut(v)->arrived = true;
+			g.vehicle_mut(v)->post.stage = PostStage::Up;
+			g.vehicle_mut(v)->post.up = 1.0f;
+			id = v;
+		}
+	}
+	REQUIRE(id >= 0);
+	run(g, 40.0f);
+	REQUIRE(g.vehicle(id) != nullptr);
+	CHECK(g.plant().slot >= 0); // awake
+	CHECK(g.vehicle(id)->contacts == 0);
+	CHECK(g.vehicle(id)->hp == doctest::Approx(300.0f));
+}

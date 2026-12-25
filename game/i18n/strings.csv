@@ -866,10 +866,26 @@ MENU_FOG,Fog of war,Mist van de oorlog
 MENU_FOG_TIP,"On: you only see walkers your base, soldiers, sensors, drones or aerostat can see. Off: every walker is visible.","Aan: je ziet alleen lopers die je basis, soldaten, sensoren, drones of ballon kunnen zien. Uit: elke loper is zichtbaar."
 MENU_FOG_ON,Only what your base can see,Alleen wat je basis ziet
 MENU_FOG_OFF,Every walker visible,Elke loper zichtbaar
-MENU_UNLIMITED_POINTS,Unlimited points + materials (testing),Onbeperkte punten + materialen (testen)
-MENU_UNLIMITED_POINTS_TIP,"On: Research Points, Command Points and materials never run out, so you can try every research, requisition and building. Off: you earn them by playing.","Aan: Onderzoekspunten, Commandopunten en materialen raken nooit op, zodat je elk onderzoek, elke aanvraag en elk gebouw kunt uitproberen. Uit: je verdient ze door te spelen."
-MENU_UNLIMITED_POINTS_ON,"RP, CP and materials never run out","OP, CP en materialen raken nooit op"
-MENU_UNLIMITED_POINTS_OFF,Earned by playing,Verdiend door te spelen
+MODE_SURVIVAL,Survival,Overleven
+MODE_CREATIVE,Creative,Creatief
+MODE_SURVIVAL_NOTE,Hold out for as many nights as you can,Houd het zo veel nachten vol als je kunt
+MODE_CREATIVE_NOTE,"Everything unlocked and free, hordes when you want them","Alles vrij en gratis, hordes wanneer jij wilt"
+CREATIVE_TITLE,Creative,Creatief
+CREATIVE_HORDES,Hordes come by themselves,Hordes komen vanzelf
+CREATIVE_HORDES_TIP,"On: a horde every night, as big as your noise, plus wanderers and the roaming horde by day. Off: only what you send yourself.","Aan: elke nacht een horde, zo groot als je geluid, plus dwalers en de zwervende horde overdag. Uit: alleen wat je zelf stuurt."
+CREATIVE_SEND,Send a horde now,Stuur nu een horde
+CREATIVE_SEND_TIP,"{n} walkers from several sides, day or night. At most {max} on the map.","{n} lopers van verschillende kanten, overdag of 's nachts. Hooguit {max} op de kaart."
+CREATIVE_CLEAR,Remove all dead,Haal alle doden weg
+CREATIVE_TO_NIGHT,Skip to night,Naar de nacht
+CREATIVE_TO_DAY,Skip to day,Naar de dag
+CREATIVE_NO_HORDES,No horde comes until you send one.,Er komt geen horde tot jij er een stuurt.
+CREATIVE_ON_MAP,Dead on the map,Doden op de kaart
+CREATIVE_ON_MAP_NOTE,"On their way, or at your walls already.",Onderweg of al bij je muren.
+CREATIVE_CLEARED,{n} dead removed,{n} doden weggehaald
+CREATIVE_SENT,{n} walkers on their way,{n} lopers onderweg
+CREATIVE_FULL,The map is full of dead already,De kaart staat al vol doden
+CREATIVE_STOCK_TIP,Never runs out in Creative mode,Raakt nooit op in de creatieve modus
+ALERT_QUIET_NIGHT_TITLE,Night {n}: no horde,Nacht {n}: geen horde
 RESEARCH_MOTION_SENSORS,Motion sensors,Bewegingssensoren
 RESEARCH_MOTION_SENSORS_DESC,Cheap posts that spot walkers within 18 m and raise an alert. On open ground or on a wall.,Goedkope palen die lopers binnen 18 m zien en alarm slaan. Op open grond of op een muur.
 RESEARCH_MINEFIELDS,Minefields,Mijnenvelden
@@ -914,6 +930,7 @@ ERR_NOT_OUTPOST,Only an outpost truck can unfold a post.,Alleen een buitenpostwa
 ERR_NEAR_BASE,Too close to the base: at least 60 m from the command post.,Te dicht bij de basis: minstens 60 m van de commandopost.
 ERR_ALREADY_DEPLOYED,The outpost already stands here.,De buitenpost staat hier al.
 ERR_NO_STATION,No petrol station here.,Hier is geen tankstation.
+ERR_OUTPOST,An outpost stands here. Call it back first.,Hier staat een buitenpost. Roep die eerst terug.
 ERR_STATION_EMPTY,That petrol station is empty.,Dat tankstation is leeg.
 ERR_SQUAD_FAR,That squad is too far from the APC.,Die groep is te ver van de pantserwagen.
 ERR_FULL,The APC already carries a squad.,De pantserwagen heeft al een groep aan boord.

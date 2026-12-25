@@ -1684,7 +1684,7 @@ void Game::update_roaming(float dt) {
 	// Today's roaming horde. Every slot in use (roaming groups, lure groups): it waits until one frees
 	// up that day instead of being skipped.
 	const int before = horde.alive_count;
-	if (roam_time_ >= 0.0f && !clock.is_night() && clock.minutes >= roam_time_ &&
+	if (hordes_on() && roam_time_ >= 0.0f && !clock.is_night() && clock.minutes >= roam_time_ &&
 			spawn_roaming(std::min(ROAM_MAX, ROAM_BASE + ROAM_PER_DAY * clock.day))) {
 		roam_time_ = -1.0f;
 		if (horde.alive_count > before) {

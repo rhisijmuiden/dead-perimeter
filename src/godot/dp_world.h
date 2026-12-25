@@ -187,6 +187,7 @@ public:
 	Dictionary get_wall_mount_cells(const String &kind, const Vector2i &center, int radius) const;
 	void set_time_scale(double scale);
 	void skip_to_night();
+	void skip_to_day();
 	Dictionary get_state() const;
 	static String get_version();
 	// Step 3a economy
@@ -230,6 +231,11 @@ public:
 	// Step 3e detection
 	void set_fog_of_war(bool enabled);
 	void set_unlimited_points(bool enabled);
+	// Creative mode (docs/ARCHITECTURE.md "Creative mode"), set right after new_game.
+	void set_creative(bool enabled);
+	void set_creative_hordes(bool enabled);
+	int creative_horde(int count);
+	int creative_clear_dead();
 	Array get_contacts() const;
 	Array get_drones() const;
 	// Coal plant: {} when the map has none, else {pos, x, y, held, started, on, connected, kw, kw_max, start_cost,
