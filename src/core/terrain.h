@@ -23,6 +23,25 @@ struct PetrolStation {
 	Vec2 center() const { return Vec2{ (static_cast<float>(x) + 0.5f * static_cast<float>(w)) * CELL, (static_cast<float>(y) + 0.5f * static_cast<float>(h)) * CELL }; }
 };
 
+// The coal plant: buildings (Terrain::House) round a concrete yard (Terrain::Road). One per map (none on
+// small maps or when nothing fits): w == 0 means there is none.
+struct CoalPlant {
+	int x = 0, y = 0, w = 0, h = 0; // cell rect
+	bool exists() const { return w > 0; }
+	bool flip_x = false, flip_y = false; // mirrored so that the switchyard is on the side of the map centre
+	Vec2 at(float u, float v) const { // plot cells (before mirroring) -> metres
+		return Vec2{ (static_cast<float>(x) + (flip_x ? static_cast<float>(w) - u : u)) * CELL, (static_cast<float>(y) + (flip_y ? static_cast<float>(h) - v : v)) * CELL };
+	}
+	Vec2 yard() const { return at(10.0f, 7.5f); } // middle of the open yard
+	Vec2 gantry() const { return at(15.0f, 11.0f); } // switchyard: the HV line starts here
+};
+// A pylon of the old high-voltage line, from the plant towards the middle of the map (Terrain::House cell).
+struct OldPylon {
+	int x = 0, y = 0;
+	bool broken = false; // as the map starts; Game keeps what was repaired
+	Vec2 center() const { return Vec2{ (static_cast<float>(x) + 0.5f) * CELL, (static_cast<float>(y) + 0.5f) * CELL }; }
+};
+
 struct Tree {
 	float x = 0.0f, y = 0.0f; // metres
 	float scale = 1.0f;
@@ -38,6 +57,8 @@ struct TerrainMap {
 	std::vector<float> corner_h; // (w+1)*(h+1) vertex heights in metres
 	std::vector<House> houses;
 	std::vector<PetrolStation> stations;
+	CoalPlant plant;
+	std::vector<OldPylon> pylons; // in order, plant first
 	std::vector<Tree> trees; // sorted by cell (clear_trees relies on it)
 	float water_level = -0.25f;
 

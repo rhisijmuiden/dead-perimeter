@@ -2791,7 +2791,7 @@ Finite fuel out on the map, fetched by a tanker that drives itself. Design sourc
 - Research `fuel_runs` (economy, 25 RP, 2 h, after `motor_pool`). 60 CP, crew 1, 300 HP, no armour, unarmed, M bay,
   fits through any gate.
 - Order `fuel_run`, `a` = a point within 14 m of a station (`ERR_NOT_TANKER`, `ERR_NO_STATION`, `ERR_STATION_EMPTY`,
-  or no route). It uses base fuel like any vehicle, but keeps driving at full speed when the store is empty.
+  or no route). It uses base fuel like any vehicle, but keeps driving at full speed when the store is empty, as does a tanker with a load.
 - Legs (`TankerLeg`): **Out** (order `fuel_run`), **Fill** (100 L in 30 s, claims the station first if needed), **Home**
   (order `return`), **Drain** (20 s, only as far as the store has room, waits when it is full), and out again. By day
   only: at dusk it goes home with what it has and leaves again at dawn. Two tankers can fill at one station.
@@ -2812,6 +2812,60 @@ Finite fuel out on the map, fetched by a tanker that drives itself. Design sourc
 - Vehicles tab: tanker card, load in the vehicle row, "Fuel run" with a station picker (nearest first, litres left).
   Right-click on a station (ground or minimap) with a tanker selected starts the run. Minimap: small squares, Sodium
   once claimed, hollow when empty.
+
+## Coal plant and the old high-voltage line
+
+The big site of the late game: held by the dead, taken by force, and wired to the base over what is left of the
+national grid. Design source: GDD §2.1, §9.1 and §9.2. Core: `terrain.cpp` (`place_plant`), `game_plant.cpp`, numbers
+`PLANT_*` and `PYLON_*` in `game.h`; tests `tests/core/test_plant.cpp`.
+
+### On the map
+- `TerrainMap::plant` (`CoalPlant`, 18 x 14 cells, 95 to 150 cells from the centre, the flattest of 1500 tries, only
+  where a vehicle can get, ground levelled with a 6 cell slope). Maps under 320 cells have none, and neither does a map
+  where nothing fits: `exists()` is false and the whole feature stays silent. Buildings are House cells, the yard Road.
+  The layout is mirrored (`flip_x`, `flip_y`) so that the switchyard faces the centre and the line stays clear of the
+  cooling tower.
+- `TerrainMap::pylons` (`OldPylon`), plant first, spans of at most 22 cells, ending 16 to 26 cells from the centre. About
+  60 % start fallen and at least one always does. The forest is felled in a strip under the line. Own RNG stream after the stations.
+- Neither is a structure: the dead ignore them and they cannot be destroyed.
+
+### Garrison
+- 140 dead (`PLANT_DEAD`). While nobody is near they are only a number (`PlantSite::garrison`). Own people, vehicles,
+  drones or guns within 110 m of the yard, a blast within 70 m or a decoy in earshot put them on the map in one roaming
+  slot with `RoamGroup::site`; after 20 s with nobody within 150 m whoever is left becomes a number again. With fog of
+  war off they are always on the map.
+- They stay round the yard, go for whoever comes within 55 m of it, and never join a siege. Of the lures only a decoy
+  pulls them away, and then they are gone for good.
+
+### Taking, holding, losing
+- Taken: own people or a vehicle within 24 m of the yard and no dead within 45 m for 10 s. +60 CP and +30 RP the first
+  time.
+- Lost: 8 dead or more within 35 m and nobody of ours (or an MG or CIWS) within 45 m for 45 s. It shuts down and 50 dead
+  hold it. While it runs, a new day horde passes by the yard first.
+- `grid_repair` (economy, 50 RP, 4 h, after `hv_lines`): own people or a vehicle within 16 m of a fallen pylon and no
+  dead within 25 m put it up in 12 s for 40 materials. Half-done work stays. Pylons can be repaired before the plant is taken.
+- `coal_power` (economy, 90 RP, 6 h, after `grid_repair`): `set_plant(true)`, 400 materials the first time, free after.
+
+### Power
+- The plant (while held) and every standing pylon are power nodes with the reach (48 m) and feed (24 m) of an HV pylon.
+  `power_node_struct` is -1 for the plant and -2 - i for pylon i: check the sign before using it as an index.
+- 250 kW, free, used after the wind and before batteries and generators. It burns no coal (there is no mine yet). It only
+  counts as production when its grid has a consumer or battery of ours. Noise 40 day and night.
+- Every dawn it has run for the base for at least 6 hours on end: command rating +1, `RATING_TERRITORY`.
+
+### API (DPWorld)
+- `get_coal_plant()` -> `{}` without a plant, else `{pos, x, y, held, started, on, connected, kw, kw_max, start_cost, dead,
+  contested, claim (0..1), pylons, pylons_down, reason}`; `reason` is why it cannot be switched on (`""` = it can):
+  `ERR_NO_PLANT`, `ERR_NOT_RESEARCHED`, `ERR_PLANT_NOT_HELD`, `ERR_NO_MATERIALS`.
+- `set_coal_plant(on) -> bool`, `get_old_pylons()` -> `[{x, y, pos, standing, fix (0..1), contested}]`.
+- `power_sources` gets a `coal_plant` entry once it is held; `noise_sources` one while it runs.
+- Signals `coal_plant_taken(x, y)`, `coal_plant_lost(x, y)`, `pylon_repaired(left, x, y)`. Debug: `debug_take_plant()`.
+
+### Render and UI
+- `dp_buildings` `coal_plant()` (one mesh) and `coal_plant_lamps()` (shown while it runs), chimney smoke and steam from
+  `DPFx::stack_puff`. A pylon has a standing and a fallen node; the fallen one lies along the ground, looks only.
+- Power panel (P): state, pylons standing, what to do next, the switch and "Show". Minimap: chimney sign (Flare = the
+  dead, Sodium = ours), the line with a red cross for each fallen pylon.
 
 ## Air wing: helipads and attack helicopters
 

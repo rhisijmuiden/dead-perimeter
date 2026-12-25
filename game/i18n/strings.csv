@@ -249,6 +249,23 @@ PWR_DEMAND,Demand,Verbruik
 PWR_SRC_WIND,Windmills,Windmolens
 PWR_SRC_GENERATOR,Generators,Generatoren
 PWR_SRC_BATTERY,Batteries,Accu’s
+PWR_SRC_COAL_PLANT,Coal plant,Kolencentrale
+PLANT_TITLE,Coal plant,Kolencentrale
+PLANT_RUNNING,Running,In bedrijf
+PLANT_IDLE,Ours · shut down,Van ons · uit
+PLANT_DEAD,Held by the dead,Vol doden
+PLANT_EMPTY,Abandoned,Verlaten
+PLANT_LINE,"High-voltage line: {n} of {total} pylons standing","Hoogspanningslijn: {n} van {total} masten staan"
+PLANT_HINT_CLEAR,"Clear the dead out of the yard, then keep troops or a vehicle there for 10 seconds.","Ruim de doden op het terrein op en houd er dan 10 seconden soldaten of een voertuig."
+PLANT_HINT_CLAIM,"No dead left. Keep troops or a vehicle in the yard for 10 seconds.","Geen doden meer. Houd 10 seconden soldaten of een voertuig op het terrein."
+PLANT_HINT_LINE,"Pylons down: {n}. Send troops or a vehicle to each one (40 materials, 12 seconds). They are the red crosses on the minimap.","Omgevallen masten: {n}. Stuur er soldaten of een voertuig heen (40 materiaal, 12 seconden per mast). Het zijn de rode kruisjes op de minimap."
+PLANT_HINT_CONNECT,"The power does not reach your base. Build an HV pylon within 48 m of the last old one, or a building within 24 m.","De stroom komt niet in je basis aan. Bouw een hoogspanningsmast binnen 48 m van de laatste oude mast, of een gebouw binnen 24 m."
+PLANT_HINT_START,"Ready to start: 250 kW, and it is heard for miles.","Klaar om op te starten: 250 kW, en je hoort hem kilometers ver."
+PLANT_HINT_ON,"Feeds your base before the generators do. Keep it guarded: an empty yard falls to the next horde.","Voedt je basis nog voor de generatoren. Bewaak hem: een leeg terrein valt bij de volgende horde."
+PLANT_START,Switch on,Aanzetten
+PLANT_STOP,Shut down,Uitzetten
+PLANT_START_COST,Start up ({n} materials),Opstarten ({n} materiaal)
+PLANT_START_TOOLTIP,"250 kW day and night, +40 noise. Every morning it runs for your base raises the command rating.","Dag en nacht 250 kW, +40 lawaai. Elke ochtend dat hij voor je basis draait, stijgt de commandowaardering."
 PWR_RUNNING,{n} running,{n} draaien
 PWR_RUNNING_ONE,1 running,1 draait
 PWR_STANDBY,Standing by,Stand-by
@@ -441,6 +458,8 @@ HINT_UPGRADE,Drag along a wall to raise it to the picked tier. You pay the diffe
 TIP_TIER,T{tier} {name},T{tier} {name}
 TIP_UPGRADE_TO,Upgrade to T{tier},Verbeteren naar T{tier}
 ERR_NOT_RESEARCHED,Not researched yet.,Nog niet onderzocht.
+ERR_NO_PLANT,There is no coal plant on this map.,Er staat geen kolencentrale op deze kaart.
+ERR_PLANT_NOT_HELD,The coal plant is not yours yet.,De kolencentrale is nog niet van jou.
 ERR_NOT_RESEARCHED_NODE,Research {name} first.,Onderzoek eerst {name}.
 ERR_NOTHING_TO_UPGRADE,No lower-tier wall here. Drag along an existing wall.,Hier staat geen muur van een lagere tier. Sleep langs een bestaande muur.
 TOAST_UPGRADE_ORDERED,{n} cells to T{tier} ordered. {cost} materials paid.,{n} vakken naar T{tier} besteld. {cost} materiaal betaald.
@@ -1093,6 +1112,13 @@ ALERT_VEH_NO_FUEL_TITLE,{name} is out of fuel,{name} heeft geen brandstof
 ALERT_VEH_NO_FUEL_BODY,"Stalled {m} m {dir} of the base. Get fuel, or order it back (30 % speed).","Staat stil {m} m {dir} van de basis. Haal brandstof of stuur het terug (30 % snelheid)."
 ALERT_STATION_CLAIMED_TITLE,Petrol station claimed,Tankstation ingenomen
 ALERT_STATION_CLAIMED_BODY,"{m} m {dir} of the base, {l} L in the tanks. Send a fuel tanker to fetch it.","{m} m {dir} van de basis, {l} L in de tanks. Stuur een tankwagen om het op te halen."
+ALERT_PLANT_TAKEN_TITLE,Coal plant taken,Kolencentrale ingenomen
+ALERT_PLANT_TAKEN_BODY,"{m} m {dir} of the base. The power panel shows what it still needs.","{m} m {dir} van de basis. Het stroompaneel laat zien wat er nog moet gebeuren."
+ALERT_PLANT_LOST_TITLE,Coal plant lost,Kolencentrale kwijt
+ALERT_PLANT_LOST_BODY,"The dead walked into the empty yard, {m} m {dir} of the base. It has shut down.","De doden zijn het lege terrein op gelopen, {m} m {dir} van de basis. De centrale ligt stil."
+ALERT_PYLON_TITLE,Pylon back up,Mast staat weer
+ALERT_PYLON_BODY,Still down: {n}.,Nog omgevallen: {n}.
+ALERT_PYLON_DONE_BODY,The old line is whole again.,De oude lijn is weer heel.
 ALERT_FUEL_RUN_EMPTY_TITLE,{name} emptied its petrol station,{name} heeft zijn tankstation leeggehaald
 ALERT_FUEL_RUN_EMPTY_BODY,"The station {m} m {dir} of the base is dry. Pick another one.","Het station {m} m {dir} van de basis is leeg. Kies een ander."
 ALERT_FUEL_RUN_DEAD_TITLE,{name} turned back,{name} is omgekeerd
@@ -1146,6 +1172,7 @@ ALERT_RATING_UP_BODY,"{why}. Command rating {n}: the supply line now brings {rat
 RATING_NIGHT_HELD,Night held,Nacht standgehouden
 RATING_NO_BREACH,No breach all night,De hele nacht geen doorbraak
 RATING_KILLS,Kill tally reported,Aantal doden gemeld
+RATING_TERRITORY,Territory restored: the coal plant runs,Gebied hersteld: de kolencentrale draait
 STRUCT_RADIO_MAST,Radio mast,Radiomast
 HINT_RADIO_MAST,"Broadcasts where the safe zone is: +2 survivors a day while powered (1 kW). The loudspeakers draw the dead too (noise 6). Max 2.","Zendt uit waar de veilige zone is: +2 overlevenden per dag zolang hij stroom heeft (1 kW). De luidsprekers trekken ook de doden aan (geluid 6). Max. 2."
 SEL_NOTE_RADIO_MAST,"On the air: +2 survivors a day. Off without power, and then quiet.","In de lucht: +2 overlevenden per dag. Zonder stroom uit, en dan ook stil."
@@ -1408,6 +1435,10 @@ RESEARCH_POWER_PYLONS,Power pylons,Stroommasten
 RESEARCH_POWER_PYLONS_DESC,Upgrade a pole in place to a power pylon: 24 m spans instead of 12 m.,Upgrade een paal ter plekke naar een stroommast: overspanning 24 m in plaats van 12 m.
 RESEARCH_HV_LINES,High-voltage lines,Hoogspanningslijnen
 RESEARCH_HV_LINES_DESC,"Upgrade a power pylon to an HV pylon: 48 m spans between pylons, feeds buildings within 24 m.","Upgrade een stroommast naar een hoogspanningsmast: 48 m tussen masten, voedt gebouwen binnen 24 m."
+RESEARCH_GRID_REPAIR,Grid repair,Netherstel
+RESEARCH_GRID_REPAIR_DESC,"Troops or a vehicle next to a fallen pylon of the old line put it back up: 12 seconds and 40 materials each.","Soldaten of een voertuig naast een omgevallen mast van de oude lijn zetten hem weer overeind: 12 seconden en 40 materiaal per mast."
+RESEARCH_COAL_POWER,Coal power,Kolenstroom
+RESEARCH_COAL_POWER_DESC,"Start up the coal plant once you have taken it: 400 materials, then 250 kW day and night. It is loud.","Start de kolencentrale op zodra je hem in handen hebt: 400 materiaal, daarna dag en nacht 250 kW. Hij maakt veel lawaai."
 SEL_LEVEL_STAT_SPAN,Span,Overspanning
 SEL_LEVEL_STAT_M_VALUE,{v} m,{v} m
 LEVEL_RADAR_TOWER_1,Heavy radar,Zware radar
@@ -1575,6 +1606,7 @@ ERR_GUNSHIP_NO_FUEL,Not enough fuel to take off (150 L).,Niet genoeg brandstof o
 ERR_GUNSHIP_NO_CREW,No ground crew to rearm the gunship.,Geen grondpersoneel om de gunship te herbewapenen.
 ERR_GUNSHIP_REFUSED,The gunship cannot fly there.,De gunship kan daar niet heen.
 NOISE_SRC_GUNSHIP,Gunship,Gunship
+NOISE_SRC_COAL_PLANT,Coal plant,Kolencentrale
 BRANCH_AIR,Air wing,Luchtmacht
 AUDIO_MASTER,Master volume,Hoofdvolume
 AUDIO_EFFECTS,Effects volume,Effectvolume

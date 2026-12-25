@@ -70,6 +70,7 @@ func _run() -> void:
 	_trenches(w)
 	_vehicles(w)
 	_petrol(w)
+	_plant(w)
 	await _research_panel(w)
 	_settings_file()
 	_settings_audio()
@@ -384,9 +385,9 @@ func _research(w: Node3D) -> void:
 	_check(st["rp"] == 20.0 and st["cp"] == 20.0 and st["best_wall_tier"] == 1, "3b start state %s" % st)
 	_check(st["job_priority"] == PackedStringArray(["defence", "water", "food", "research", "repair"]), "default priority %s" % st["job_priority"])
 	var tree: Array = w.get_research_tree()
-	# 50 nodes: step 3f + heli_payload + 8 building-level nodes (large_windmills .. prefab_huts), + mortar_pit
-	# and howitzer (artillery, defence), + attack_helicopters, airfield and gunship (air wing, intel), + jet_strikes and fuel_air_bomb (jet strikes, intel), + mlrs and laser_designation (defence), + illumination_rounds and long_burn_illumination (defence), + fuel_runs (economy).
-	_check(tree.size() == 50 and tree[0]["id"] == "wall_t2" and tree[1]["requires"] == PackedStringArray(["wall_t2"]), "research tree %s" % [tree.slice(0, 2)])
+	# 52 nodes: step 3f + heli_payload + 8 building-level nodes (large_windmills .. prefab_huts), + mortar_pit
+	# and howitzer (artillery, defence), + attack_helicopters, airfield and gunship (air wing, intel), + jet_strikes and fuel_air_bomb (jet strikes, intel), + mlrs and laser_designation (defence), + illumination_rounds and long_burn_illumination (defence), + fuel_runs, grid_repair and coal_power (economy).
+	_check(tree.size() == 52 and tree[0]["id"] == "wall_t2" and tree[1]["requires"] == PackedStringArray(["wall_t2"]), "research tree %s" % [tree.slice(0, 2)])
 	_check(tree[38]["id"] == "mortar_pit" and tree[38]["branch"] == "defence" and tree[38]["requires"] == PackedStringArray(["mg_drill"])
 			and tree[39]["id"] == "howitzer" and tree[39]["requires"] == PackedStringArray(["mortar_pit"]), "artillery nodes %s" % [tree.slice(38)])
 	_check(tree[40]["id"] == "attack_helicopters" and tree[40]["branch"] == "intel" and tree[40]["requires"] == PackedStringArray(["heli_payload"])
@@ -1310,6 +1311,44 @@ func _trenches(w: Node3D) -> void:
 const STATE_KEYS_3F := ["vehicles", "vehicles_out", "convoy_queue", "road_cells"]
 const VEHICLE_KEYS_3F := ["id", "kind", "name", "x", "y", "pos", "yaw", "hp", "hp_max", "order", "order_points", "state",
 	"speed", "lights", "crew", "squad_aboard", "turret_yaw", "turret_pitch", "firing", "ammo_ok", "fuel_ok"]
+
+
+# Coal plant and the old high-voltage line: state, switch and alerts (item 3 of the remaining content).
+func _plant(w: Node3D) -> void:
+	var ev := {}
+	w.connect("coal_plant_taken", func(_x, _y): ev["taken"] = true)
+	w.connect("pylon_repaired", func(left, _x, _y): ev["left"] = left)
+	w.new_game(4242)
+	var p: Dictionary = w.get_coal_plant()
+	for k in ["pos", "x", "y", "held", "started", "on", "connected", "kw", "kw_max", "start_cost", "dead", "contested", "claim", "pylons", "pylons_down", "reason"]:
+		_check(p.has(k), "plant: has %s" % k)
+	if not p.has("reason"):
+		return
+	_check(not p["held"] and int(p["dead"]) > 0 and p["reason"] == "ERR_NOT_RESEARCHED", "plant: held by the dead at the start %s" % p)
+	var line: Array = w.get_old_pylons()
+	var down: Array = line.filter(func(o): return not o["standing"])
+	_check(line.size() == int(p["pylons"]) and down.size() == int(p["pylons_down"]) and down.size() > 0, "plant: line %s" % [line])
+	_check(not w.set_coal_plant(true), "plant: cannot be started yet")
+	w.debug_complete_research("grid_repair")
+	w.debug_complete_research("coal_power")
+	w.debug_add_materials(1000)
+	w.debug_spawn_vehicle("mrap", down[0]["pos"] + Vector3(5, 0, 0))
+	w.debug_advance(14.0)
+	_check(int(ev.get("left", -1)) == down.size() - 1, "plant: pylon repaired %s" % ev)
+	w.debug_take_plant()
+	p = w.get_coal_plant()
+	_check(p["held"] and int(p["pylons_down"]) == 0 and p["reason"] == "", "plant: ours %s" % p)
+	_check(w.set_coal_plant(true) and w.get_coal_plant()["on"], "plant: started")
+	w.debug_advance(1.0)
+	var noisy := false
+	for src in w.get_state()["noise_sources"]:
+		noisy = noisy or src["kind"] == "coal_plant"
+	var listed := false
+	for src in w.get_state()["power_sources"]:
+		listed = listed or src["kind"] == "coal_plant"
+	_check(noisy and listed, "plant: noise and power source listed")
+	_check(w.get_power_links().size() >= line.size(), "plant: the line is linked %d" % w.get_power_links().size())
+	print("plant: %d pylons, %d were down, %s" % [line.size(), down.size(), w.get_coal_plant()])
 
 
 # Petrol stations: listed, a tanker next to one claims it and starts its run (item 2 of the remaining content).

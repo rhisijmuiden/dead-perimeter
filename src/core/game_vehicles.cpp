@@ -2168,7 +2168,7 @@ void Game::vehicle_drive(Vehicle &v, float dt, bool night) {
 	if (!vi.crushes && v.contacts > 0) {
 		sp *= VEH_CROWD_MULT;
 	}
-	if (!(fuel > 0.0f) && !v.inbound && v.tanker.leg == TankerLeg::None) { // on a fuel run it burns its own
+	if (!(fuel > 0.0f) && !v.inbound && v.tanker.leg == TankerLeg::None && v.tanker.load <= 0.0f) { // a tanker on a run or with a load keeps its speed
 		sp *= v.order == VehOrder::Return ? VEH_LIMP_MULT : 0.0f;
 	}
 	if (wait_gate) {

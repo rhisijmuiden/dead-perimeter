@@ -524,6 +524,196 @@ void petrol_station(MeshBuilder &mb, MeshBuilder &glass, uint32_t seed) {
 	ground_ao(mb, 0.0f, 1.0f, 0.65f);
 }
 
+// The buildings, by plot cell (2 m, corner at -18 / -14): hall u 1-9 v 1-5, cooling tower u 11-16 v 0-5,
+// chimney u 2-3 v 9-10, coal heap u 5-10 v 10-12, switchyard u 13-16 v 9-12.
+void coal_plant(MeshBuilder &mb, MeshBuilder &glass, uint32_t seed) {
+	const Color brick = vary(hx(0x6B4A3C), seed, 0.06f), clad = hx(0x7C8285), clad_dk = hx(0x5C6164), coal = hx(0x1D1D1F);
+	const Vector3 out(0, 0, 1);
+	// Boiler house: tall, brick below, corrugated cladding above.
+	abox(mb, Vector3(-16.0f, -0.6f, -12.0f), Vector3(-7.0f, 7.0f, -2.0f), brick);
+	abox(mb, Vector3(-15.9f, 7.0f, -11.9f), Vector3(-7.1f, 19.0f, -2.1f), clad);
+	abox(mb, Vector3(-16.1f, 19.0f, -12.1f), Vector3(-6.9f, 19.5f, -1.9f), clad_dk);
+	for (int i = 0; i < 9; ++i) { // cladding ribs, some sheets gone rusty
+		const float x = -15.4f + 1.0f * static_cast<float>(i);
+		abox(mb, Vector3(x, 7.0f, -2.1f), Vector3(x + 0.12f, 19.0f, -2.02f), clad_dk);
+		abox(mb, Vector3(x, 7.0f, -11.98f), Vector3(x + 0.12f, 19.0f, -11.9f), clad_dk);
+		if (h01(seed + 90u + static_cast<uint32_t>(i)) < 0.45f) {
+			const float y = 8.0f + 7.0f * h01(seed + 120u + static_cast<uint32_t>(i));
+			face(mb, Vector3(x + 0.14f, y, -2.08f), Vector3(0.84f, 0, 0), Vector3(0, 3.2f, 0), out, vary(C_RUST, seed + static_cast<uint32_t>(i), 0.2f));
+		}
+	}
+	for (const float y : { 9.0f, 14.0f }) { // window strips
+		abox(mb, Vector3(-14.6f, y - 0.1f, -2.1f), Vector3(-8.4f, y + 1.9f, -2.04f), C_DARK);
+		for (int i = 0; i < 6; ++i) {
+			face(glass, Vector3(-14.5f + 1.02f * static_cast<float>(i), y, -2.02f), Vector3(0.94f, 0, 0), Vector3(0, 1.8f, 0), out, Color(1, 1, 1));
+		}
+	}
+	for (const float x : { -14.0f, -11.5f, -9.0f }) { // roof ventilators
+		cyl(mb, Vector3(x, 19.5f, -7.0f), Vector3(x, 20.6f, -7.0f), 0.55f, 0.55f, 10, C_GALV);
+		cyl(mb, Vector3(x, 20.6f, -7.0f), Vector3(x, 21.0f, -7.0f), 0.8f, 0.2f, 10, C_TIN);
+	}
+	// Turbine hall: lower, a sawtooth roof, a row of tall windows and a big door.
+	abox(mb, Vector3(-7.0f, -0.6f, -12.0f), Vector3(2.0f, 9.0f, -2.0f), vary(brick, seed + 3u, 0.05f));
+	abox(mb, Vector3(-7.0f, 9.0f, -12.1f), Vector3(2.1f, 9.4f, -1.9f), C_CONC);
+	for (int i = 0; i < 3; ++i) {
+		const float x = -6.7f + 2.9f * static_cast<float>(i);
+		const Vector3 k[8] = { Vector3(x, 9.4f, -11.6f), Vector3(x + 2.7f, 9.4f, -11.6f), Vector3(x + 2.7f, 9.4f, -2.4f), Vector3(x, 9.4f, -2.4f),
+			Vector3(x, 11.0f, -11.6f), Vector3(x + 0.25f, 11.0f, -11.6f), Vector3(x + 0.25f, 11.0f, -2.4f), Vector3(x, 11.0f, -2.4f) };
+		mb.hex(k, clad_dk, Vector2(), true);
+	}
+	for (int i = 0; i < 4; ++i) {
+		const float x = -6.4f + 1.5f * static_cast<float>(i);
+		abox(mb, Vector3(x - 0.08f, 2.9f, -2.0f), Vector3(x + 1.08f, 7.6f, -1.94f), C_DARK);
+		face(glass, Vector3(x, 3.0f, -1.92f), Vector3(1.0f, 0, 0), Vector3(0, 4.5f, 0), out, Color(1, 1, 1));
+		for (const float y : { 4.1f, 5.6f }) {
+			abox(mb, Vector3(x, y, -1.94f), Vector3(x + 1.0f, y + 0.07f, -1.9f), C_STEEL);
+		}
+	}
+	abox(mb, Vector3(-0.4f, 0.0f, -2.0f), Vector3(1.6f, 3.6f, -1.92f), C_GALV); // roller door
+	hazard(mb, Vector3(-0.4f, 0.0f, -1.92f), Vector3(2.0f, 0, 0), Vector3(0, 0.25f, 0), out, 8, C_SODIUM * 0.8f);
+	// Cooling tower: a waisted shell on slanted legs, open at the top.
+	const Vector3 tc(10.0f, 0.0f, -8.0f);
+	auto radius = [](float y) { // waist at 18 m
+		const float t = (y - 18.0f) / 18.0f;
+		return 3.7f * std::sqrt(1.0f + (t < 0.0f ? 1.25f : 2.4f) * t * t);
+	};
+	const int seg = 28;
+	for (int i = 0; i < seg; ++i) {
+		const float a = 2.0f * PI_F * static_cast<float>(i) / seg, b = a + ((i & 1) ? 1.0f : -1.0f) * 2.0f * PI_F / seg;
+		beam(mb, tc + Vector3(std::cos(a) * 5.9f, -0.4f, std::sin(a) * 5.9f), tc + Vector3(std::cos(b) * 5.5f, 2.2f, std::sin(b) * 5.5f), 0.12f, C_CONC);
+	}
+	abox(mb, tc + Vector3(-4.6f, -0.3f, -4.6f), tc + Vector3(4.6f, 0.25f, 4.6f), hx(0x3A4446)); // basin
+	const float ys[8] = { 2.2f, 5.5f, 9.0f, 12.5f, 16.0f, 19.0f, 22.0f, 25.0f };
+	for (int k = 0; k < 7; ++k) {
+		const float r0 = radius(ys[k]), r1 = radius(ys[k + 1]);
+		cyl(mb, tc + Vector3(0, ys[k], 0), tc + Vector3(0, ys[k + 1], 0), r0, r1, seg, vary(C_CONC_LT, seed + 200u + static_cast<uint32_t>(k), 0.05f), false);
+		if (k >= 4) { // inside of the rim, seen from above
+			for (int i = 0; i < seg; ++i) {
+				const float a = 2.0f * PI_F * static_cast<float>(i) / seg, b = 2.0f * PI_F * static_cast<float>(i + 1) / seg;
+				const Vector3 e0(std::cos(a), 0, std::sin(a)), e1(std::cos(b), 0, std::sin(b));
+				const Vector3 y0(0, ys[k], 0), y1(0, ys[k + 1], 0);
+				const float in = 0.2f;
+				mb.quad(tc + y0 + e0 * (r0 - in), tc + y0 + e1 * (r0 - in), tc + y1 + e1 * (r1 - in), tc + y1 + e0 * (r1 - in),
+						tc + (y0 + y1) * 0.5f + (e0 + e1) * r1, C_CONC * (0.45f + 0.12f * static_cast<float>(k - 4)), Vector2());
+			}
+		}
+	}
+	const float rim = radius(25.0f);
+	for (int i = 0; i < seg; ++i) { // rim, and the dark inside
+		const float a = 2.0f * PI_F * static_cast<float>(i) / seg, b = 2.0f * PI_F * static_cast<float>(i + 1) / seg;
+		const Vector3 e0(std::cos(a), 0, std::sin(a)), e1(std::cos(b), 0, std::sin(b)), t = tc + Vector3(0, 25.0f, 0), d = tc + Vector3(0, 16.0f, 0);
+		mb.quad(t + e0 * (rim - 0.2f), t + e1 * (rim - 0.2f), t + e1 * rim, t + e0 * rim, t - Vector3(0, 1, 0) + e0 * rim, C_CONC_LT, Vector2());
+		mb.tri(d, d + e0 * 3.7f, d + e1 * 3.7f, d - Vector3(0, 1, 0), C_DARK * 0.6f, Vector2());
+	}
+	// Chimney with two warning bands, and the flue from the boiler house.
+	const Vector3 st(PLANT_STACK[0], 0.0f, PLANT_STACK[2]);
+	auto sr = [](float y) { return 1.7f - 0.7f * y / 44.0f; };
+	const float sy[7] = { -0.6f, 14.0f, 32.0f, 35.0f, 38.0f, 41.0f, 44.0f };
+	for (int k = 0; k < 6; ++k) {
+		const Color c = k == 2 || k == 4 ? hx(0x8E3A2C) : (k == 0 ? C_CONC : C_CONC_LT);
+		cyl(mb, st + Vector3(0, sy[k], 0), st + Vector3(0, sy[k + 1], 0), sr(sy[k]), sr(sy[k + 1]), 18, k == 5 ? C_DARK : c, k == 5);
+	}
+	abox(mb, Vector3(-12.9f, 5.0f, -2.0f), Vector3(-11.1f, 7.2f, 4.8f), C_RUST, true);
+	ladder(mb, st + Vector3(1.75f, 0.0f, 0), st + Vector3(1.08f, 43.0f, 0), Vector3(0, 0, 1), 0.25f, 0.03f, 1.2f, C_STEEL);
+	// Coal heap and the conveyor up to the boiler house.
+	const struct {
+		float x, z, r, h;
+	} heap[5] = { { -5.2f, 9.2f, 2.9f, 3.0f }, { -2.0f, 9.0f, 3.2f, 3.6f }, { 1.4f, 9.3f, 2.8f, 2.7f }, { -3.6f, 10.4f, 2.0f, 1.9f }, { 0.0f, 10.3f, 2.1f, 2.1f } };
+	for (int k = 0; k < 5; ++k) {
+		const Vector3 c(heap[k].x, -0.3f, heap[k].z);
+		cyl(mb, c, c + Vector3(0, heap[k].h * 0.7f, 0), heap[k].r, heap[k].r * 0.42f, 9, vary(coal, seed + 300u + static_cast<uint32_t>(k), 0.25f), false);
+		cyl(mb, c + Vector3(0, heap[k].h * 0.7f, 0), c + Vector3(0, heap[k].h, 0), heap[k].r * 0.42f, 0.1f, 9, vary(coal, seed + 310u + static_cast<uint32_t>(k), 0.25f), true);
+	}
+	const Vector3 c0(-3.5f, 3.6f, 8.0f), c1(-8.6f, 14.5f, -2.6f);
+	beam(mb, c0, c1, 0.75f, clad_dk);
+	for (const float t : { 0.25f, 0.6f }) {
+		const Vector3 p = c0.lerp(c1, t);
+		for (const float s : { -0.6f, 0.6f }) {
+			beam(mb, Vector3(p.x + s, -0.4f, p.z), Vector3(p.x + s * 0.7f, p.y, p.z), 0.1f, C_STEEL);
+		}
+	}
+	// Switchyard: gravel, fence posts, two transformers, the gantry where the line starts.
+	abox(mb, Vector3(8.1f, -0.4f, 4.1f), Vector3(15.9f, 0.08f, 11.9f), hx(0x77746B));
+	for (int i = 0; i < 5; ++i) {
+		const float t = 8.2f + 1.9f * static_cast<float>(i);
+		for (const float z : { 4.2f, 11.8f }) {
+			cyl(mb, Vector3(t, 0, z), Vector3(t, 2.1f, z), 0.04f, 0.04f, 5, C_GALV);
+			cyl(mb, Vector3(z == 4.2f ? 8.2f : 15.8f, 0, t - 4.0f), Vector3(z == 4.2f ? 8.2f : 15.8f, 2.1f, t - 4.0f), 0.04f, 0.04f, 5, C_GALV);
+		}
+	}
+	for (const float y : { 0.9f, 2.0f }) {
+		for (const float z : { 4.2f, 11.8f }) {
+			beam(mb, Vector3(8.2f, y, z), Vector3(15.8f, y, z), 0.02f, C_GALV);
+			beam(mb, Vector3(z == 4.2f ? 8.2f : 15.8f, y, 4.2f), Vector3(z == 4.2f ? 8.2f : 15.8f, y, 11.8f), 0.02f, C_GALV);
+		}
+	}
+	for (const float x : { 10.0f, 14.0f }) {
+		abox(mb, Vector3(x - 1.0f, 0.08f, 5.2f), Vector3(x + 1.0f, 2.3f, 6.8f), C_OLIVE);
+		for (int i = 0; i < 5; ++i) { // cooling fins
+			abox(mb, Vector3(x - 0.9f + 0.4f * static_cast<float>(i), 0.3f, 6.8f), Vector3(x - 0.75f + 0.4f * static_cast<float>(i), 2.0f, 7.15f), C_OLIVE_DK);
+		}
+		for (const float o : { -0.6f, 0.0f, 0.6f }) {
+			cyl(mb, Vector3(x + o, 2.3f, 6.0f), Vector3(x + o, 3.1f, 6.0f), 0.1f, 0.06f, 6, hx(0x6E7A6C));
+			beam(mb, Vector3(x + o, 3.1f, 6.0f), Vector3(x + o, PLANT_LINE_Y, 8.0f), 0.012f, C_CABLE);
+		}
+	}
+	for (const float x : { 9.0f, 15.0f }) {
+		beam(mb, Vector3(x, -0.3f, 7.5f), Vector3(x, 10.8f, 8.0f), 0.09f, C_GALV);
+		beam(mb, Vector3(x, -0.3f, 8.5f), Vector3(x, 10.8f, 8.0f), 0.09f, C_GALV);
+		for (int i = 1; i < 6; ++i) {
+			const float y = 1.8f * static_cast<float>(i), d = 0.5f * (1.0f - y / 10.8f);
+			beam(mb, Vector3(x, y, 8.0f - d), Vector3(x, y, 8.0f + d), 0.04f, C_GALV);
+		}
+	}
+	beam(mb, Vector3(9.0f, 10.8f, 8.0f), Vector3(15.0f, 10.8f, 8.0f), 0.12f, C_GALV);
+	for (const float x : { 10.5f, 12.0f, 13.5f }) {
+		cyl(mb, Vector3(x, 10.7f, 8.0f), Vector3(x, PLANT_LINE_Y, 8.0f), 0.08f, 0.08f, 6, hx(0x6E7A6C));
+	}
+	// The yard: a wrecked trolley, drums, pallets.
+	for (int k = 0; k < 6; ++k) {
+		const float x = 3.4f + 0.75f * static_cast<float>(k % 3), z = -1.0f + 0.75f * static_cast<float>(k / 3);
+		cyl(mb, Vector3(x, 0, z), Vector3(x, 0.9f, z), 0.3f, 0.3f, 9, vary(k % 2 ? C_RUST : hx(0x3E5560), seed + 400u + static_cast<uint32_t>(k), 0.15f));
+	}
+	abox(mb, Vector3(-17.2f, 0.0f, -0.6f), Vector3(-14.6f, 1.2f, 1.4f), vary(C_PLANK, seed + 77u, 0.1f));
+	ground_ao(mb, 0.0f, 1.4f, 0.65f);
+}
+
+void mirror(MeshBuilder &mb, bool x, bool z) {
+	const Vector3 k(x ? -1.0f : 1.0f, 1.0f, z ? -1.0f : 1.0f);
+	Vector3 *v = mb.v.ptrw(), *n = mb.n.ptrw();
+	Color *c = mb.c.ptrw();
+	Vector2 *uv = mb.uv.ptrw();
+	const int64_t count = mb.v.size();
+	for (int64_t i = 0; i < count; ++i) {
+		v[i] *= k;
+		n[i] *= k;
+	}
+	if (x != z) { // one mirror turns the triangles inside out
+		for (int64_t i = 0; i + 2 < count; i += 3) {
+			std::swap(v[i + 1], v[i + 2]);
+			std::swap(n[i + 1], n[i + 2]);
+			std::swap(c[i + 1], c[i + 2]);
+			std::swap(uv[i + 1], uv[i + 2]);
+		}
+	}
+}
+
+void coal_plant_lamps(MeshBuilder &mb) {
+	const Vector3 out(0, 0, 1);
+	const Color c(1, 1, 1);
+	for (int i = 0; i < 4; ++i) {
+		face(mb, Vector3(-6.4f + 1.5f * static_cast<float>(i), 3.0f, -1.9f), Vector3(1.0f, 0, 0), Vector3(0, 4.5f, 0), out, c);
+	}
+	for (const int i : { 0, 1, 3, 4 }) {
+		face(mb, Vector3(-14.5f + 1.02f * static_cast<float>(i), 9.0f, -2.0f), Vector3(0.94f, 0, 0), Vector3(0, 1.8f, 0), out, c);
+	}
+	for (const float a : { 0.0f, 0.5f * PI_F, PI_F, 1.5f * PI_F }) { // chimney top
+		const Vector3 p(PLANT_STACK[0] + std::cos(a) * 1.15f, 42.4f, PLANT_STACK[2] + std::sin(a) * 1.15f);
+		abox(mb, p - Vector3(0.14f, 0.14f, 0.14f), p + Vector3(0.14f, 0.14f, 0.14f), c, true);
+	}
+	abox(mb, Vector3(0.2f, 4.0f, -1.9f), Vector3(1.0f, 4.2f, -1.5f), c, true); // over the roller door
+}
+
 void station_flag(MeshBuilder &mb) {
 	const Vector3 b(-4.6f, 3.4f, -2.0f);
 	cyl(mb, b, b + Vector3(0, 3.6f, 0), 0.05f, 0.04f, 6, C_GALV);
@@ -889,7 +1079,7 @@ void pole(MeshBuilder &mb) {
 }
 
 
-void pylon(MeshBuilder &mb, int level) {
+void pylon(MeshBuilder &mb, int level, bool lamp) {
 	// Building levels. Level 1 power pylon: 10 m concrete pole, wide cross-arm, stay wire.
 	// Level 2 HV pylon: 16 m galvanised lattice tower with two cross-arms and hanging insulator
 	// strings. Both keep the street lamp at 6.5 m (same arm as bld::pole) and a fuse box.
@@ -941,6 +1131,9 @@ void pylon(MeshBuilder &mb, int level) {
 		// Danger plate and anti-climb band.
 		face(mb, Vector3(-0.15f, 2.2f, base * 0.86f + 0.02f), Vector3(0.3f, 0, 0), Vector3(0, 0.3f, 0), Vector3(0, 0, 1), C_SODIUM);
 		abox(mb, Vector3(-0.8f, 3.0f, -0.8f), Vector3(0.8f, 3.08f, 0.8f), C_DARK, true);
+	}
+	if (!lamp) {
+		return;
 	}
 	beam(mb, Vector3(0, 6.55f, 0.0f), Vector3(0, 6.55f, -0.45f), 0.02f, C_DARK); // lamp arm
 	abox(mb, Vector3(-0.08f, 6.45f, -0.5f), Vector3(0.08f, 6.55f, -0.2f), C_DARK); // lamp head

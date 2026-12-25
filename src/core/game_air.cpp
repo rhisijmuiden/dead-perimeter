@@ -381,7 +381,7 @@ void Game::lure_scan(Lure &l) {
 			continue;
 		}
 		const float dx = horde.x[i] - l.x, dy = horde.y[i] - l.y;
-		if (dx * dx + dy * dy > r2 || (r && roam_[r - 1].lure_id)) {
+		if (dx * dx + dy * dy > r2 || (r && (roam_[r - 1].lure_id || (roam_[r - 1].site && !l.decoy)))) { // only a decoy empties the coal plant
 			continue;
 		}
 		const float bx = horde.x[i] - base.x, by = horde.y[i] - base.y;

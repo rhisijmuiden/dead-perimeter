@@ -1,5 +1,7 @@
 #include "dp_world.h"
 
+#include "dp_buildings.h"
+
 #include <godot_cpp/classes/engine.hpp>
 #include <godot_cpp/classes/rendering_server.hpp>
 #include <godot_cpp/core/class_db.hpp>
@@ -106,6 +108,9 @@ void DPWorld::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_smoke_depth", "from", "to"), &DPWorld::get_smoke_depth);
 	ClassDB::bind_method(D_METHOD("get_drones"), &DPWorld::get_drones);
 	ClassDB::bind_method(D_METHOD("get_petrol_stations"), &DPWorld::get_petrol_stations);
+	ClassDB::bind_method(D_METHOD("get_coal_plant"), &DPWorld::get_coal_plant);
+	ClassDB::bind_method(D_METHOD("set_coal_plant", "on"), &DPWorld::set_coal_plant);
+	ClassDB::bind_method(D_METHOD("get_old_pylons"), &DPWorld::get_old_pylons);
 	ClassDB::bind_method(D_METHOD("drone_investigate", "station_cell", "x", "y"), &DPWorld::drone_investigate);
 	ClassDB::bind_method(D_METHOD("can_drone_investigate", "station_cell", "x", "y"), &DPWorld::can_drone_investigate);
 	ClassDB::bind_method(D_METHOD("drone_recall", "station_cell"), &DPWorld::drone_recall);
@@ -174,6 +179,7 @@ void DPWorld::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("debug_spawn_zombies", "count", "min_radius", "max_radius"), &DPWorld::debug_spawn_zombies);
 	ClassDB::bind_method(D_METHOD("debug_render_stats"), &DPWorld::debug_render_stats);
 	ClassDB::bind_method(D_METHOD("debug_complete_research", "id"), &DPWorld::debug_complete_research);
+	ClassDB::bind_method(D_METHOD("debug_take_plant"), &DPWorld::debug_take_plant);
 	ClassDB::bind_method(D_METHOD("debug_add_materials", "amount"), &DPWorld::debug_add_materials);
 	ClassDB::bind_method(D_METHOD("debug_damage", "cell", "hp_fraction_lost"), &DPWorld::debug_damage);
 #endif
@@ -244,6 +250,9 @@ void DPWorld::_bind_methods() {
 	ADD_SIGNAL(MethodInfo("vehicle_arrived", PropertyInfo(Variant::INT, "vehicle_id")));
 	ADD_SIGNAL(MethodInfo("vehicle_lost", PropertyInfo(Variant::INT, "vehicle_id"), PropertyInfo(Variant::STRING, "name")));
 	ADD_SIGNAL(MethodInfo("station_claimed", PropertyInfo(Variant::INT, "station"), PropertyInfo(Variant::FLOAT, "x"), PropertyInfo(Variant::FLOAT, "y")));
+	ADD_SIGNAL(MethodInfo("coal_plant_taken", PropertyInfo(Variant::FLOAT, "x"), PropertyInfo(Variant::FLOAT, "y")));
+	ADD_SIGNAL(MethodInfo("coal_plant_lost", PropertyInfo(Variant::FLOAT, "x"), PropertyInfo(Variant::FLOAT, "y")));
+	ADD_SIGNAL(MethodInfo("pylon_repaired", PropertyInfo(Variant::INT, "left"), PropertyInfo(Variant::FLOAT, "x"), PropertyInfo(Variant::FLOAT, "y")));
 	ADD_SIGNAL(MethodInfo("fuel_run_ended", PropertyInfo(Variant::INT, "vehicle_id"), PropertyInfo(Variant::INT, "station"), PropertyInfo(Variant::STRING, "reason")));
 	ADD_SIGNAL(MethodInfo("vehicle_order_done", PropertyInfo(Variant::INT, "vehicle_id"), PropertyInfo(Variant::STRING, "order")));
 }
@@ -612,6 +621,15 @@ void DPWorld::drain_events() {
 				break;
 			case dp::GameEvent::StationClaimed:
 				emit_signal("station_claimed", e.a, static_cast<double>(e.f), static_cast<double>(e.g));
+				break;
+			case dp::GameEvent::PlantTaken:
+				emit_signal("coal_plant_taken", static_cast<double>(e.f), static_cast<double>(e.g));
+				break;
+			case dp::GameEvent::PlantLost:
+				emit_signal("coal_plant_lost", static_cast<double>(e.f), static_cast<double>(e.g));
+				break;
+			case dp::GameEvent::PylonRepaired:
+				emit_signal("pylon_repaired", e.b, static_cast<double>(e.f), static_cast<double>(e.g));
 				break;
 			case dp::GameEvent::FuelRunEnded:
 				emit_signal("fuel_run_ended", e.a, e.b, String(e.key.c_str()));
@@ -1077,7 +1095,19 @@ bool DPWorld::rotate_structure(const Vector2i &cell, int rotation) {
 void DPWorld::set_gate_auto(bool enabled) { game_.set_gate_auto(enabled); }
 void DPWorld::set_auto_repair(bool enabled) { game_.set_auto_repair(enabled); }
 
+const dp::Structure *DPWorld::carrier_structure(int node_struct) const {
+	return node_struct < 0 ? nullptr : &game_.structures[static_cast<size_t>(node_struct)];
+}
+
 Vector3 DPWorld::attach_point(int structure_index) const {
+	if (structure_index == -1) { // coal plant: the switchyard gantry, on the levelled plot
+		const dp::Vec2 g = game_.terrain.plant.gantry();
+		return world_pos(g.x, g.y, bld::PLANT_LINE_Y);
+	}
+	if (structure_index < 0) { // the old line: same insulator strings as the player's HV pylon
+		const dp::Vec2 c = game_.terrain.pylons[static_cast<size_t>(-2 - structure_index)].center();
+		return world_pos(c.x, c.y, 11.85f);
+	}
 	const dp::Structure &s = game_.structures[static_cast<size_t>(structure_index)];
 	const dp::Vec2 c = s.center();
 	float lift = 1.5f;
@@ -1329,6 +1359,7 @@ Dictionary DPWorld::get_state() const {
 	d["noise_sources"] = sources;
 	d["next_horde_estimate"] = game_.next_horde_estimate();
 	d["zombies_alive"] = game_.horde.alive_count;
+	d["zombies_garrison"] = game_.plant().awake; // of those, the ones that only hold the coal plant
 	// Walkers still to beat tonight: alive plus horde groups not released yet.
 	d["horde_remaining"] = game_.horde.alive_count + game_.pending_horde();
 	d["zombies_killed"] = game_.zombies_killed;
@@ -1373,6 +1404,13 @@ Dictionary DPWorld::get_state() const {
 	bsrc["count"] = batteries;
 	bsrc["kw"] = static_cast<double>(game_.battery_kw()); // + discharging, - charging
 	src.push_back(bsrc);
+	if (game_.plant().held) {
+		Dictionary psrc;
+		psrc["kind"] = "coal_plant";
+		psrc["count"] = 1;
+		psrc["kw"] = static_cast<double>(game_.plant_connected() ? dp::PLANT_KW : 0.0f); // like the wind: what it gives, not the draw
+		src.push_back(psrc);
+	}
 	d["power_sources"] = src;
 	d["survivors"] = static_cast<int>(game_.survivors.size());
 	const dp::Game::HousingParts hp = game_.housing_parts(); // one pass for the total and the breakdown
@@ -1811,6 +1849,64 @@ Array DPWorld::get_smoke_clouds() const {
 		out.push_back(d);
 	}
 	return out;
+}
+
+Dictionary DPWorld::get_coal_plant() const {
+	Dictionary d;
+	if (!started_ || !game_.terrain.plant.exists()) {
+		return d;
+	}
+	const dp::PlantSite &p = game_.plant();
+	const dp::Vec2 y = game_.terrain.plant.yard();
+	int down = 0;
+	for (const dp::PylonSite &o : game_.pylons()) {
+		down += o.standing ? 0 : 1;
+	}
+	d["pos"] = world_pos(y.x, y.y);
+	d["x"] = static_cast<double>(y.x);
+	d["y"] = static_cast<double>(y.y);
+	d["held"] = p.held;
+	d["started"] = p.started;
+	d["on"] = p.on;
+	d["connected"] = game_.plant_connected();
+	d["kw"] = static_cast<double>(game_.plant_kw());
+	d["kw_max"] = static_cast<double>(dp::PLANT_KW);
+	d["start_cost"] = p.started ? 0 : dp::PLANT_START_COST;
+	d["dead"] = game_.plant_dead();
+	d["contested"] = p.contested;
+	d["claim"] = static_cast<double>(std::min(1.0f, p.claim_t / dp::PLANT_CLAIM_S));
+	d["pylons"] = static_cast<int>(game_.pylons().size());
+	d["pylons_down"] = down;
+	d["reason"] = String(game_.check_plant());
+	return d;
+}
+
+bool DPWorld::set_coal_plant(bool on) { return started_ && game_.set_plant(on); }
+
+Array DPWorld::get_old_pylons() const {
+	Array out;
+	if (!started_) {
+		return out;
+	}
+	for (size_t i = 0; i < game_.pylons().size(); ++i) {
+		const dp::PylonSite &p = game_.pylons()[i];
+		const dp::Vec2 c = game_.terrain.pylons[i].center();
+		Dictionary d;
+		d["x"] = static_cast<double>(c.x);
+		d["y"] = static_cast<double>(c.y);
+		d["pos"] = world_pos(c.x, c.y);
+		d["standing"] = p.standing;
+		d["fix"] = static_cast<double>(std::min(1.0f, p.fix_t / dp::PYLON_FIX_S));
+		d["contested"] = p.contested;
+		out.push_back(d);
+	}
+	return out;
+}
+
+void DPWorld::debug_take_plant() {
+	if (started_) {
+		game_.debug_take_plant();
+	}
 }
 
 // Petrol stations on the map, in the core's order (id = index).

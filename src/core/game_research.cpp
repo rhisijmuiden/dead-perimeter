@@ -75,6 +75,9 @@ const ResearchInfo NODES[RESEARCH_COUNT] = {
 	{ "long_burn_illumination", "defence", 45, 4.0f, R(Research::Howitzer), "", R(Research::IlluminationRounds) },
 	// Petrol stations: the tanker that empties them.
 	{ "fuel_runs", "economy", 25, 2.0f, R(Research::MotorPool), "fuel_tanker" },
+	// The old high-voltage line, then the coal plant at the end of it.
+	{ "grid_repair", "economy", 50, 4.0f, R(Research::HvLines), "" },
+	{ "coal_power", "economy", 90, 6.0f, R(Research::GridRepair), "" },
 };
 const ResearchInfo NO_NODE = { "", "", 0, 0.0f, -1, "" };
 
@@ -209,6 +212,7 @@ void Game::research_dawn() {
 	}
 	// Balance pass 1: the command rating (materials supply line) rises with every night held.
 	rating_up("RATING_NIGHT_HELD");
+	plant_dawn();
 	if (walls_breached == 0) {
 		rating_up("RATING_NO_BREACH");
 	}

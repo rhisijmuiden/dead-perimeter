@@ -1445,6 +1445,7 @@ void Game::update_mines(float dt) {
 int Game::walker_blast(float px, float py, float kill_r, float hurt_r, float hurt_dmg, bool falloff) {
 	const float span = std::max(1e-3f, hurt_r - kill_r);
 	auto hurt_at = [&](float d) { return falloff ? hurt_dmg * clampf(1.0f - (d - kill_r) / span, 0.0f, 1.0f) : hurt_dmg; };
+	plant_shock(px, py);
 	int kills = 0;
 	const float kr2 = kill_r * kill_r, hr2 = hurt_r * hurt_r;
 	auto hit = [&](int j) {
@@ -1609,7 +1610,7 @@ void Game::detect_dusk() {
 	for (size_t i = 0; i < horde.capacity(); ++i) {
 		// A group held at a decoy stays there (the decoy pulls harder than the base); it joins at the
 		// next dusk if it is still close then.
-		if (horde.alive[i] && horde.roam[i] && !roam_[horde.roam[i] - 1].lure_id &&
+		if (horde.alive[i] && horde.roam[i] && !roam_[horde.roam[i] - 1].lure_id && !roam_[horde.roam[i] - 1].site &&
 				dist(horde.x[i], horde.y[i], base.x, base.y) <= ROAM_JOIN_RADIUS) {
 			horde.roam[i] = 0; // joins the siege (flow field)
 		}
@@ -1690,6 +1691,9 @@ bool Game::spawn_roaming(int n) {
 	if (g.waypoints.empty()) {
 		g.waypoints.push_back(Vec2{ mw - start.x, mh - start.y });
 	}
+	if (plant_.on) { // a running coal plant is heard all over the map: they pass by it first
+		g.waypoints[0] = terrain.plant.yard();
+	}
 	for (int i = 0; i < n; ++i) {
 		Vec2 p = start;
 		for (int tries = 0; tries < 12; ++tries) {
@@ -1738,7 +1742,7 @@ void Game::update_roaming(float dt) {
 			continue;
 		}
 		any = true;
-		if (g.lure_id) { // held at a lure (game_air.cpp): no waypoints until it goes quiet
+		if (g.lure_id || g.site) { // held at a lure (game_air.cpp): no waypoints until it goes quiet
 			g.sx = g.sy = 0.0f;
 			g.n = 0;
 			continue;
