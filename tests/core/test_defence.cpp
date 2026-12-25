@@ -132,7 +132,7 @@ TEST_CASE("requisitions: costs, reasons (beds, CP, research, queue) and the orde
 	Game g;
 	setup(g);
 	std::vector<RequisitionView> r = g.requisitions();
-	REQUIRE(r.size() == 8); // step 3e: + aerostat; step 3f: + 4 vehicles
+	REQUIRE(r.size() == 9); // step 3e: + aerostat; step 3f: + 4 vehicles; MLRS; fuel tanker
 	CHECK(std::string(r[2].id) == "aerostat");
 	CHECK(std::string(r[0].id) == "rifle_squad");
 	CHECK(r[0].cost == 40);
