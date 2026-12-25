@@ -3287,7 +3287,8 @@ starts as Creative. Core: `src/core/game_creative.cpp`.
 - Power is not free: the grid works as in Survival, with fuel that never runs out.
 
 ### API (DPWorld)
-- `set_creative(enabled)`, `set_creative_hordes(enabled)`: the second one lets hordes come by themselves, from the next dusk.
+- `set_creative(enabled)`, `set_creative_hordes(enabled)`: the second one lets hordes come by themselves: at the
+  next dusk, and by day the roaming horde when it is due (at once if its time has passed).
 - `creative_horde(count) -> int`: a horde now, day or night, spawned like a night horde. Returns how many come: with
   `CREATIVE_HORDE_MAX` (5000) on the map or on their way, no more are added. 0 outside Creative.
 - `creative_clear_dead() -> int`: takes every walker off the map, without bodies, points or kills.

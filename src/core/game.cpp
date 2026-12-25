@@ -654,6 +654,11 @@ WallPreview Game::preview_wall_line(CellPos from, CellPos to, int tier) const {
 			if (p.reason.empty()) {
 				p.reason = "ERR_BLOCKS_EXIT";
 			}
+		} else if (outpost_on(c, 1, 1)) {
+			p.valid = false;
+			if (p.reason.empty()) {
+				p.reason = "ERR_OUTPOST";
+			}
 		}
 		p.cost += WALL_TIER_COST[p.tier];
 	}
@@ -741,6 +746,10 @@ PlaceCheck Game::can_place(const std::string &kind_name, CellPos cell, int rotat
 			const Terrain t = terrain.at(c.x, c.y);
 			if (t == Terrain::Water || t == Terrain::House || mine_at(cell_index(c)) != 0 || trench_at(cell_index(c)) != 0) {
 				r.reason = "ERR_NOT_BUILDABLE";
+				return r;
+			}
+			if (outpost_on(c, 1, 1)) {
+				r.reason = "ERR_OUTPOST";
 				return r;
 			}
 		}

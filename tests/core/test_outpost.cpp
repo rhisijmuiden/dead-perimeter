@@ -372,6 +372,10 @@ TEST_CASE("outpost: nothing is built on top of it") {
 	CHECK(std::string(g.can_place("generator", c, 0).reason) == "ERR_OUTPOST");
 	CHECK(std::string(g.can_place("garage", CellPos{ c.x - 2, c.y - 2 }, 0).reason) == "ERR_OUTPOST");
 	CHECK(g.can_place("generator", CellPos{ c.x + 5, c.y }, 0).valid);
+	CHECK(std::string(g.preview_wall_line(CellPos{ c.x - 4, c.y }, CellPos{ c.x + 4, c.y }).reason) == "ERR_OUTPOST");
+	CHECK(g.build_wall_line(CellPos{ c.x - 4, c.y }, CellPos{ c.x + 4, c.y }) == 0);
+	CHECK(std::string(g.can_place("vehicle_gate", c, 0).reason) == "ERR_OUTPOST");
+	CHECK(g.build_wall_line(CellPos{ c.x - 4, c.y + 5 }, CellPos{ c.x + 4, c.y + 5 }) == 9);
 }
 
 TEST_CASE("outpost: the coal plant's garrison leaves it alone until it is touched") {
