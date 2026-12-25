@@ -236,7 +236,7 @@ const RESEARCH_ICONS := {
 	"radar_range": "radar", "aerostat": "aerostat", "heli_payload": "helicopter",
 	"jet_strikes": "jet", "fuel_air_bomb": "fuel_air",
 	"large_windmills": "windmill", "wind_turbines": "windmill", "power_pylons": "pole", "hv_lines": "pole", "heavy_radar": "radar", "phased_array": "radar", "large_tents": "tent", "prefab_huts": "tent",
-	"motor_pool": "garage", "paved_roads": "road", "heavy_armour": "mbt", "fuel_runs": "fuel_tanker",
+	"motor_pool": "garage", "paved_roads": "road", "heavy_armour": "mbt", "fuel_runs": "fuel_tanker", "grid_repair": "pole", "coal_power": "coal_plant",
 	"mortar_pit": "mortar", "howitzer": "howitzer", "mlrs": "mlrs", "laser_designation": "laser_mark",
 	"illumination_rounds": "flare", "long_burn_illumination": "flare", "attack_helicopters": "attack_heli",
 	"airfield": "airstrip", "gunship": "gunship",

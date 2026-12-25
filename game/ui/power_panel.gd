@@ -27,6 +27,12 @@ var _quiet: CheckButton
 var _slider: HSlider
 var _slider_value: Label
 var _threshold := DEFAULT_THRESHOLD
+var _plant_box: VBoxContainer
+var _plant_state: Label
+var _plant_line: Label
+var _plant_hint: Label
+var _plant_btn: Button
+var _plant := {}
 
 
 ## Battery bar: Steel track, fill by charge, and a Sodium notch at the generator threshold.
@@ -72,7 +78,7 @@ func _ready() -> void:
 	v.add_child(UIKit.label("PWR_SOURCES", "HudCaption"))
 	var rows := UIKit.vbox(6)
 	for src in [["wind", "windmill", "PWR_SRC_WIND"], ["generator", "generator", "PWR_SRC_GENERATOR"],
-			["battery", "battery", "PWR_SRC_BATTERY"]]:
+			["battery", "battery", "PWR_SRC_BATTERY"], ["coal_plant", "coal_plant", "PWR_SRC_COAL_PLANT"]]:
 		rows.add_child(_source_row(src[0], src[1], src[2]))
 	v.add_child(rows)
 	var drow := UIKit.hbox(10)
@@ -83,6 +89,7 @@ func _ready() -> void:
 	_demand = UIKit.value_label("HudStrong")
 	drow.add_child(_demand)
 	v.add_child(drow)
+	v.add_child(_build_plant())
 
 	v.add_child(HSeparator.new())
 
@@ -175,8 +182,76 @@ func _source_row(id: String, icon_name: String, key: String) -> HBoxContainer:
 	kw.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	kw.custom_minimum_size = Vector2(64, 0)
 	r.add_child(kw)
-	_rows[id] = {"icon": ic, "detail": detail, "kw": kw}
+	_rows[id] = {"row": r, "icon": ic, "detail": detail, "kw": kw}
 	return r
+
+
+## The coal plant out on the map: who holds it, what is left of its line, and the switch.
+func _build_plant() -> Control:
+	_plant_box = UIKit.vbox(6)
+	_plant_box.visible = false
+	_plant_box.add_child(HSeparator.new())
+	var head := UIKit.hbox(8)
+	head.add_child(UIKit.label("PLANT_TITLE", "HudCaption"))
+	head.add_child(UIKit.spacer())
+	_plant_state = UIKit.value_label("HudStrong")
+	head.add_child(_plant_state)
+	_plant_box.add_child(head)
+	_plant_line = UIKit.value_label("HudLabel", T.TEXT_MUTED)
+	_plant_box.add_child(_plant_line)
+	_plant_hint = UIKit.value_label("BodyMuted")
+	_plant_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_plant_hint.custom_minimum_size = Vector2(280, 0)
+	_plant_box.add_child(_plant_hint)
+	var row := UIKit.hbox(8)
+	_plant_btn = UIKit.button("", "", "power")
+	_plant_btn.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+	_plant_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_plant_btn.focus_mode = Control.FOCUS_NONE
+	_plant_btn.pressed.connect(func() -> void:
+		world.call("set_coal_plant", not bool(_plant.get("on", false)))
+		_refresh_plant())
+	row.add_child(_plant_btn)
+	var show := UIKit.button("ALERT_SHOW")
+	show.focus_mode = Control.FOCUS_NONE
+	show.pressed.connect(func() -> void:
+		if rig and _plant.has("pos"):
+			rig.focus_on(_plant.pos))
+	row.add_child(show)
+	_plant_box.add_child(row)
+	return _plant_box
+
+
+func _refresh_plant() -> void:
+	_plant = world.call("get_coal_plant") if world and world.has_method("get_coal_plant") else {}
+	_plant_box.visible = not _plant.is_empty()
+	if _plant.is_empty():
+		return
+	var held := bool(_plant.held)
+	var on := bool(_plant.on)
+	var dead := int(_plant.dead)
+	var down := int(_plant.pylons_down)
+	var total := int(_plant.pylons)
+	var reason := str(_plant.reason)
+	_plant_state.text = tr("PLANT_RUNNING" if on else ("PLANT_IDLE" if held else ("PLANT_DEAD" if dead > 0 else "PLANT_EMPTY")))
+	_plant_state.add_theme_color_override(&"font_color", T.OK if on else (T.ACCENT if held else (T.DANGER if dead > 0 else T.TEXT)))
+	_plant_line.text = tr("PLANT_LINE").format({"n": total - down, "total": total})
+	var hint := ""
+	if not held:
+		hint = tr("PLANT_HINT_CLEAR") if dead > 0 else tr("PLANT_HINT_CLAIM")
+	elif down > 0:
+		hint = tr("PLANT_HINT_LINE").format({"n": down})
+	elif on and not bool(_plant.connected):
+		hint = tr("PLANT_HINT_CONNECT")
+	elif reason != "" and not on:
+		hint = tr(reason)
+	else:
+		hint = tr("PLANT_HINT_ON") if on else tr("PLANT_HINT_START")
+	_plant_hint.text = hint
+	var cost := int(_plant.start_cost)
+	_plant_btn.text = tr("PLANT_STOP") if on else (tr("PLANT_START_COST").format({"n": cost}) if cost > 0 else tr("PLANT_START"))
+	_plant_btn.disabled = not on and reason != ""
+	_plant_btn.tooltip_text = tr(reason) if _plant_btn.disabled else tr("PLANT_START_TOOLTIP")
 
 
 ## Back to the core defaults (new game).
@@ -221,6 +296,7 @@ func refresh(s: Dictionary) -> void:
 	var wind_count := -1
 	var gen_count := -1
 	var bat_kw := NAN
+	var plant_kw := -1.0
 	var sources: Array = s.get("power_sources", [])
 	if not sources.is_empty():
 		gen_kw = 0.0
@@ -235,10 +311,12 @@ func refresh(s: Dictionary) -> void:
 					running = int(src.get("running", running))
 				"battery":
 					bat_kw = float(src.get("kw", 0.0))
+				"coal_plant":
+					plant_kw = float(src.get("kw", 0.0))
 	elif running >= 0:
 		gen_kw = 30.0 * running
 		wind_kw = maxf(0.0, produced - gen_kw)
-	var gen_total := wind_kw + gen_kw
+	var gen_total := wind_kw + gen_kw + maxf(0.0, plant_kw)
 
 	var cap: float = s.get("battery_capacity", 0.0)
 	var bat: float = s.get("battery", 0.0)
@@ -276,6 +354,12 @@ func refresh(s: Dictionary) -> void:
 	else:
 		g.detail.text = ""
 	g.icon.modulate = T.ACCENT if gen_kw > 0.05 else T.TEXT_MUTED
+
+	var pr: Dictionary = _rows.coal_plant
+	pr.row.visible = plant_kw >= 0.0
+	pr.kw.text = kw_text(maxf(0.0, plant_kw))
+	pr.icon.modulate = T.ACCENT if plant_kw > 0.05 else T.TEXT_MUTED
+	_refresh_plant()
 
 	var b: Dictionary = _rows.battery
 	b.kw.text = signed_kw(-flow) if absf(flow) > 0.05 else kw_text(0.0)

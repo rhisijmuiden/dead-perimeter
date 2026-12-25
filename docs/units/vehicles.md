@@ -56,7 +56,7 @@ A vehicle adds to the base's Noise Level while it moves or idles. Words used bel
 
 ### 2.2 Fuel
 
-Fuel comes from the High Command supply line, supply depots the daily drop, and petrol stations on the map (§4.3). Litres per in-game hour of driving; idling costs 20% of that.
+Fuel comes from the High Command supply line, supply depots, the daily drop, and petrol stations on the map (§4.3). Litres per in-game hour of driving; idling costs 20% of that.
 
 | Class | Litres per hour |
 |---|---|

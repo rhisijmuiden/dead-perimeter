@@ -700,6 +700,28 @@ constexpr float TANKER_WAIT_S = 30.0f; // at a station the dead will not let it 
 constexpr float TANKER_KILL_R = 9.0f, TANKER_HURT_R = 20.0f, TANKER_HURT_DMG = 160.0f; // destroyed with a load
 constexpr float TANKER_STRUCT_R = 6.0f, TANKER_STRUCT_DMG = 400.0f, TANKER_VEHICLE_DMG = 500.0f;
 constexpr float TANKER_NOISE = 2.5f; // x NOISE_VEH_WRECK
+
+// ---------------------------------------------------------------- coal plant and the old high-voltage line
+// docs/ARCHITECTURE.md "Coal plant and the old high-voltage line".
+constexpr int PLANT_DEAD = 140; // the dead that hold it at the start
+constexpr int PLANT_DEAD_RETAKEN = 50; // ... and after they took it back
+constexpr float PLANT_WAKE_M = 110.0f; // own people, vehicles or aircraft this close: the garrison is on the map
+constexpr float PLANT_SLEEP_M = 150.0f, PLANT_SLEEP_S = 20.0f; // nobody this close for this long: off the map again
+constexpr float PLANT_SHELL_WAKE_M = 70.0f, PLANT_SHELL_AWAKE_S = 60.0f; // a blast near the yard wakes it too
+constexpr float PLANT_SPREAD_M = 26.0f; // each of them stands at its own spot this far round the yard
+constexpr float PLANT_CHASE_M = 55.0f; // own people or vehicles this close to the yard: they go for the nearest
+constexpr float PLANT_CLAIM_R = 24.0f, PLANT_CLEAR_R = 45.0f, PLANT_CLAIM_S = 10.0f; // own people in the yard, no dead round it
+constexpr int PLANT_LOSE_DEAD = 8; // so many dead within PLANT_LOSE_R, nobody of ours within PLANT_GUARD_R ...
+constexpr float PLANT_LOSE_R = 35.0f, PLANT_GUARD_R = 45.0f, PLANT_LOSE_S = 45.0f; // ... for this long: lost again
+constexpr int PLANT_START_COST = 400; // materials, once
+constexpr float PLANT_KW = 250.0f;
+constexpr float NOISE_PLANT = 40.0f; // while it runs, day and night
+constexpr float PLANT_DAWN_MIN = 360.0f; // clock minutes it must have run for the rating at dawn
+constexpr float PLANT_CP = 60.0f, PLANT_RP = 30.0f; // for taking it the first time
+constexpr float PYLON_REACH = 48.0f, PYLON_FEED = 24.0f; // like the player's HV pylon
+constexpr int PYLON_FIX_COST = 40; // materials
+constexpr float PYLON_FIX_S = 12.0f, PYLON_FIX_R = 16.0f, PYLON_CLEAR_R = 25.0f; // own people or a vehicle next to it, no dead
+constexpr float PLANT_CHECK_S = 0.25f;
 // Weapons: 0 .50 cal HMG, 1 30 mm autocannon, 2 120 mm gun, 3 coax MG, 4 rocket pod (fire missions only),
 // 5 none.
 // Ammo per shot from the global pool.
@@ -765,6 +787,8 @@ enum class Research : uint8_t {
 	IlluminationRounds, // artillery: mortar flares (defence, after mortar_pit)
 	LongBurnIllumination, // artillery: howitzer flares (defence, after howitzer + illumination_rounds)
 	FuelRuns, // fuel tanker + fuel runs from petrol stations (economy, after motor_pool)
+	GridRepair, // repair the old high-voltage pylons (economy, after hv_lines)
+	CoalPower, // start up the coal plant (economy, after grid_repair)
 	Count
 };
 constexpr int RESEARCH_COUNT = static_cast<int>(Research::Count);
@@ -1166,6 +1190,25 @@ struct PetrolSite {
 	bool contested = false; // own people there, but the dead too: not claiming
 	float claim_t = 0.0f; // seconds of STATION_CLAIM_S
 };
+// The coal plant's state (TerrainMap::plant has the place).
+struct PlantSite {
+	bool held = false; // ours
+	bool started = false; // PLANT_START_COST paid
+	bool on = false; // running (only while held)
+	bool taken_once = false;
+	float run_min = 0.0f; // clock minutes it has run without a stop
+	int garrison = 0; // the dead that hold it while they are off the map (asleep)
+	int slot = -1; // roam slot of the garrison while it is on the map
+	int awake = 0; // ... and how many are left of it
+	bool contested = false; // own people in the yard, but the dead too
+	float claim_t = 0.0f, lose_t = 0.0f, quiet_t = 0.0f;
+};
+// A pylon of the old line (TerrainMap::pylons has the place).
+struct PylonSite {
+	bool standing = false;
+	float fix_t = 0.0f; // seconds of PYLON_FIX_S
+	bool contested = false; // own people there, but the dead too
+};
 struct Vehicle {
 	int id = 0;
 	VehicleKind kind = VehicleKind::Patrol4x4;
@@ -1546,6 +1589,9 @@ struct GameEvent {
 		GunshipImpact, // key = weapon id, f = x, g = y, a = kills
 		StationClaimed, // petrol station: a = index, f = x, g = y (metres)
 		FuelRunEnded, // a = vehicle id, b = station, key = "empty" / "dead" (could not claim) / "blocked", name
+		PlantTaken, // coal plant: f = x, g = y (yard)
+		PlantLost, // the dead took it back: f = x, g = y
+		PylonRepaired, // a = index, b = pylons still down, f = x, g = y
 		TankerExploded, // with fuel aboard (after its VehicleLost): a = kills, f = x, g = y
 		GunshipDone // cell = airstrip origin, a = kills (back on the strip after a sortie)
 	};
@@ -1863,6 +1909,17 @@ public:
 	const std::vector<GunshipShell> &gunship_shells() const { return gunship_shells_; }
 	float gunship_noise() const;
 	bool target_spotted(float x, float y) const; // seen, or inside a contact ring (+ margin)
+	// Coal plant and the old high-voltage line (game_plant.cpp); pylons in the order of terrain.pylons.
+	const PlantSite &plant() const { return plant_; }
+	const std::vector<PylonSite> &pylons() const { return pylons_; }
+	int plant_dead() const { return plant_.garrison + plant_.awake; }
+	// Why the plant cannot be started or switched on: "" ok, ERR_NO_PLANT, ERR_PLANT_NOT_HELD, ERR_NOT_RESEARCHED,
+	// ERR_NO_MATERIALS (the first start).
+	const char *check_plant() const;
+	bool set_plant(bool on); // the first time on costs PLANT_START_COST
+	bool plant_connected() const { return plant_connected_; } // a consumer or battery of ours hangs on its grid
+	float plant_kw() const { return plant_kw_; } // what it delivers right now
+	void debug_take_plant(); // tests, dev: ours at once, line repaired
 	// Petrol stations (game_petrol.cpp); same order as terrain.stations.
 	const std::vector<PetrolSite> &petrol_sites() const { return petrol_; }
 	PetrolSite &petrol_site_mut(int i) { return petrol_[static_cast<size_t>(i)]; } // tests
@@ -2158,7 +2215,8 @@ public:
 	std::vector<int32_t> struct_at; // cell -> structure index or -1
 	std::vector<CellPos> rubble;
 	std::vector<PowerNode> power_nodes;
-	std::vector<int32_t> power_node_struct; // power node -> structure index
+	// Power node -> structure index; not a structure: -1 the coal plant, -2 - i pylon i of the old line.
+	std::vector<int32_t> power_node_struct;
 	std::vector<PowerLink> power_links;
 	FlowField flow;
 	DayClock clock;
@@ -2300,6 +2358,13 @@ private:
 	void vehicle_pick_bay(Vehicle &v);
 	void vehicles_building_lost(int idx);
 	void vehicle_squads(float dt);
+	void reset_plant();
+	void update_plant(float dt);
+	void plant_wake();
+	void plant_sleep();
+	void plant_shock(float x, float y); // a blast at x, y
+	void plant_dawn();
+	bool plant_company(float r) const; // own people, vehicles or aircraft within r of the yard
 	void reset_petrol();
 	void update_petrol(float dt);
 	void update_tanker(Vehicle &v, float dt, bool night);
@@ -2656,6 +2721,7 @@ private:
 	bool base_powered_ = false;
 	// Scratch kept between calls (no per-step allocation).
 	struct PowerGrid {
+		float plant = 0.0f; // kW of the coal plant (part of `wind`: free, first in line after it)
 		float demand = 0.0f, wind = 0.0f, e = 0.0f, cap = 0.0f;
 		int gens = 0, batteries = 0;
 		bool use_gen = false;
@@ -2779,6 +2845,7 @@ private:
 	float roam_time_ = -1.0f; // clock minutes of today's roaming horde, -1 none
 	struct RoamGroup {
 		bool active = false;
+		bool site = false; // the coal plant's garrison: stays round the yard (game_plant.cpp)
 		int lure_id = 0; // air support: held at a lure (Lure::id) until it goes quiet, 0 = roaming
 		uint32_t serial = 0; // creation order
 		std::vector<Vec2> waypoints;
@@ -2846,6 +2913,14 @@ private:
 	float wreck_noise_ = 0.0f; // 0..1 activity
 	float tank_gun_noise_ = 0.0f;
 	Vec2 convoy_entry_;
+	PlantSite plant_;
+	std::vector<PylonSite> pylons_;
+	Rng plant_rng_; // own stream
+	float plant_t_ = 0.0f;
+	bool plant_target_on_ = false; // the garrison goes for plant_target_ (update_horde)
+	Vec2 plant_target_;
+	bool plant_connected_ = false;
+	float plant_kw_ = 0.0f;
 	std::vector<PetrolSite> petrol_;
 	float petrol_t_ = 0.0f;
 	std::vector<Vec2> tanker_blasts_; // tankers lost with a load this step

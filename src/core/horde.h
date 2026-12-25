@@ -42,6 +42,7 @@ struct Horde {
 	void clear();
 	int spawn(float px, float py, float spd, uint32_t look_seed);
 	void kill(int i);
+	void remove(int i); // gone without a body (leaves the map)
 	size_t capacity() const { return x.size(); }
 
 	void build_hash(int grid_w, int grid_h, float cell_size);

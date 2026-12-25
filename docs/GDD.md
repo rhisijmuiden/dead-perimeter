@@ -13,7 +13,7 @@ This is the design: what the game should be. What is already built, with exact n
 | Defence | MG towers, automatic turrets, CIWS, searchlights, mortar pit, howitzer | Sniper tower, siren tower, flamethrower bunker, MLRS and illumination shells (next) |
 | Units | Rifle squads, sniper teams, 4×4, MRAP, APC, tank | Special forces, recon teams, other squads and vehicles |
 | Air | Scout helicopter flights, jet strikes, attack helicopters, airstrip with Spectre gunship and gunner seat, drones, aerostat | Own transport helicopters, own jets, aerial mines |
-| Economy | Supply line with command rating, supply depots, survivors, research, fuel runs from petrol stations, wind power, batteries, generators, switchboard | Solar, substations, coal plant (next) |
+| Economy | Supply line with command rating, supply depots, survivors, research, fuel runs from petrol stations, the coal plant with its old high-voltage line, wind power, batteries, generators, switchboard | Solar, substations, coal mine, regional pumping station and water treatment |
 | Modes | Survival, fog of war toggle, unlimited test option | Creative mode (next), rush timer and other settings, saving, scenarios |
 | Around the game | EN + NL, graphics presets, first sounds | Night report, radio, photo mode, installer, in-game updater |
 
@@ -54,7 +54,7 @@ This also explains where tanks come from: you don't build them, High Command del
 - **Bridges as an emergency brake** (plan): any bridge can be rigged with demolition charges (research) and **blown up** when a mega-horde heads for it; rebuilding costs materials and time, and it also cuts your own road. Late research adds a **lift / drawbridge** you can build or retrofit: raise it at night or when a horde approaches, lower it for convoys. Blowing a bridge is extremely loud.
 - **Buildings on the map** (houses, barns, petrol stations) can be scavenged, demolished for materials, or taken over and fortified.
 - **Capturable sites** (decided 2026-12-13; the coal plant comes first): several per map, each overrun by the dead and cleared with a military operation. Each gives a lasting bonus once held:
-  - **Coal plant + coal mine** (the biggest): massive power, massive noise
+  - **Coal plant + coal mine** (the biggest): massive power, massive noise. The plant is built (2026-12-25): 140 dead to clear, 250 kW, one per map. The mine is not, so the plant needs no coal yet
   - **Military depot**: ammo and CP bonus, cheaper requisitions
   - **Hospital**: survivors heal faster, more survivor arrivals
   - **Farmstead / grain silo**: food bonus
@@ -305,7 +305,7 @@ Plus two **progress currencies**, not stored in warehouses: **Command Points** (
   - **Distribution lines** (small wooden/steel poles): short reach, inside and around a base.
   - **High-voltage lines** (large lattice pylons, research): long reach, carry big power between bases. A **substation** connects HV to a local grid.
 - **Linked grids:** separate grids (main base, outposts, captured sites) can be joined by HV lines into one regional grid that shares production and batteries, or kept apart on purpose (an isolated outpost stays up when the main grid fails). The grid overlay shows each grid and its links.
-- **Existing infrastructure:** the generated map has the remains of the old national grid: HV pylons, lines and substations, partly collapsed. Send engineers to **repair** them (materials + time, zone must be safe) instead of building new ones. A repaired HV corridor is the fastest way to bring a captured coal plant's power home.
+- **Existing infrastructure:** the generated map has the remains of the old national grid: HV pylons, lines and substations, partly collapsed. Send engineers to **repair** them (materials + time, zone must be safe) instead of building new ones. A repaired HV corridor is the fastest way to bring a captured coal plant's power home. *(Built 2026-12-25 for pylons: any soldier or vehicle does it, 40 materials each. Substations are not built.)*
 - Grid UI overlay shows supply vs. demand per network, and which buildings are unpowered.
 - **Sources**, in order of how you get them:
   - **Diesel generators**: delivered by High Command at the start. Reliable but loud, and they burn fuel.
@@ -413,7 +413,7 @@ Every dawn opens a short **night report** (skippable, always available from the 
 
 1. **Design and house style**: done.
 2. **Playable prototype**: done.
-3. **Expand, core mechanics first**: slices 3a to 3f and all six graphics phases are done, plus walls and orders, power upgrades, air and artillery, and the balance passes for materials, survivors, ammo, fuel, power and water. **Remaining content** (order agreed 2026-12-22): MLRS and illumination shells, petrol stations, coal plant with high-voltage grid, quiet outposts, Creative mode.
+3. **Expand, core mechanics first**: slices 3a to 3f and all six graphics phases are done, plus walls and orders, power upgrades, air and artillery, and the balance passes for materials, survivors, ammo, fuel, power and water. **Remaining content** (order agreed 2026-12-22): MLRS and illumination shells, petrol stations and the coal plant with its high-voltage line are done; quiet outposts and Creative mode follow.
 4. **Release and updater:** Windows installer, Info screen, update from GitHub Releases, Production/Test channel.
 
 Everything else marked *plan* in this document comes after that, unless Reinder moves it forward.

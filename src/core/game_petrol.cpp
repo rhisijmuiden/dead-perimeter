@@ -217,7 +217,7 @@ void Game::update_tanker(Vehicle &v, float dt, bool night) {
 }
 
 // Tankers that went up with fuel aboard: a blast around the wreck. After the vehicle loop, because it can
-// take other vehicles with it (which may add to the list).
+// take other vehicles with it (which may add to the list). The cap is twice the vehicle limit: out of reach in play.
 void Game::flush_tanker_blasts() {
 	for (size_t i = 0; i < tanker_blasts_.size() && i < static_cast<size_t>(VEH_MAX) * 2; ++i) {
 		const Vec2 b = tanker_blasts_[i];

@@ -36,6 +36,7 @@ const GameEvent *find(const std::vector<GameEvent> &evs, GameEvent::Type t) {
 // Open grass east of the post (the tests drop out there), no trees, no water.
 Vec2 setup(Game &g, uint64_t seed = 42) {
 	g.new_game(seed);
+	g.terrain.plant = CoalPlant(); // a bare range: no coal plant garrison next to it
 	const CellPos cp = g.command_post_cell();
 	for (int y = cp.y - 40; y <= cp.y + 40; ++y) {
 		for (int x = cp.x - 10; x <= std::min(g.terrain.w - 1, cp.x + 140); ++x) {

@@ -44,6 +44,14 @@ void house(MeshBuilder &mb, MeshBuilder &glass, float wx, float wz, float roof_h
 void petrol_station(MeshBuilder &mb, MeshBuilder &glass, uint32_t seed);
 void station_flag(MeshBuilder &mb); // claimed: a pole on the shop roof with a Sodium flag
 
+// Coal plant, 36 m (X) by 28 m (Z), origin in the middle of the plot (matches plant_building() in terrain.cpp).
+constexpr float PLANT_STACK[3] = { -12.0f, 44.0f, 6.0f }; // chimney mouth
+constexpr float PLANT_TOWER[3] = { 10.0f, 25.0f, -8.0f }; // cooling tower rim
+constexpr float PLANT_LINE_Y = 10.0f; // cables leave the switchyard gantry at this height
+void coal_plant(MeshBuilder &mb, MeshBuilder &glass, uint32_t seed);
+void mirror(MeshBuilder &mb, bool x, bool z); // turns a finished model over, for CoalPlant::flip_x / flip_y
+void coal_plant_lamps(MeshBuilder &mb); // lit windows and yard lamps, shown while it runs
+
 void generator(MeshBuilder &mb);
 void battery(MeshBuilder &mb);
 void windmill_mast(MeshBuilder &mb, float mast);
@@ -58,7 +66,7 @@ void hand_pump(MeshBuilder &mb);
 void water_pump(MeshBuilder &mb);
 void farmhouse(MeshBuilder &mb, MeshBuilder &glass, float W, float H);
 void pole(MeshBuilder &mb);
-void pylon(MeshBuilder &mb, int level); // building levels: 1 power pylon, 2 HV pylon
+void pylon(MeshBuilder &mb, int level, bool lamp = true); // building levels: 1 power pylon, 2 HV pylon
 // Balance pass 1: fenced supply yard (W x H metres, gateway on +Z), loads varied by seed.
 void supply_depot(MeshBuilder &mb, float W, float H, uint32_t seed);
 // Balance pass 2: lattice radio mast with guy wires, loudspeakers and a beacon (1 cell, ~13 m).

@@ -199,14 +199,10 @@ void station_cell(const PetrolStation &s, int u, int v, int &x, int &y) {
 	}
 }
 
-// Petrol stations next to the map roads (about 4 on a 384 map). Own RNG stream after everything else,
-// so the rest of the map stays what the seed gave before stations existed.
-void place_stations(TerrainMap &map, uint64_t seed) {
-	Rng rng(seed * 0xA24BAED4963EE407ull + 58u);
+// Ground the base can drive to: everything joined to the middle of the map without crossing water
+// other than by bridge, or a bank too steep for a vehicle (some bridges end against one).
+std::vector<uint8_t> drivable_from_middle(const TerrainMap &map) {
 	const int w = map.w, h = map.h;
-	const int want = std::max(2, static_cast<int>(4.0f * static_cast<float>(w * h) / (384.0f * 384.0f) + 0.5f));
-	// Ground the base can drive to: everything joined to the middle of the map without crossing water
-	// other than by bridge, or a bank too steep for a vehicle (some bridges end against one).
 	auto corner_range = [&](int x, int y) {
 		const float a = map.corner(x, y), b = map.corner(x + 1, y), c = map.corner(x, y + 1), d = map.corner(x + 1, y + 1);
 		return std::max({ a, b, c, d }) - std::min({ a, b, c, d });
@@ -237,6 +233,16 @@ void place_stations(TerrainMap &map, uint64_t seed) {
 		visit(c % w, c / w + 1);
 		visit(c % w, c / w - 1);
 	}
+	return near;
+}
+
+// Petrol stations next to the map roads (about 4 on a 384 map). Own RNG stream after everything else,
+// so the rest of the map stays what the seed gave before stations existed.
+void place_stations(TerrainMap &map, uint64_t seed) {
+	Rng rng(seed * 0xA24BAED4963EE407ull + 58u);
+	const int w = map.w, h = map.h;
+	const int want = std::max(2, static_cast<int>(4.0f * static_cast<float>(w * h) / (384.0f * 384.0f) + 0.5f));
+	const std::vector<uint8_t> near = drivable_from_middle(map);
 	std::vector<int> road;
 	for (int y = 8; y < h - 8; ++y) {
 		for (int x = 8; x < w - 8; ++x) {
@@ -310,6 +316,163 @@ void place_stations(TerrainMap &map, uint64_t seed) {
 			}
 		}
 		map.stations.push_back(s);
+	}
+}
+
+constexpr int PLANT_W = 18, PLANT_H = 14; // cells
+constexpr int PLANT_MIN_R = 95, PLANT_MAX_R = 150; // cells from the map centre
+constexpr int PLANT_MIN_MAP = 320; // smaller maps have no plant
+constexpr float PLANT_MAX_STEP = 5.0f; // metres of height difference levelled out under it
+constexpr int PLANT_BLEND = 6; // cells round it that slope up or down to the levelled plot
+constexpr int PYLON_SPAN = 22; // cells between two pylons at most (HV reach 48 m)
+constexpr int PYLON_END_MIN = 16, PYLON_END_MAX = 26; // cells from the centre where the line ends
+
+// Buildings of the plant in plot cells (see CoalPlant and bld::coal_plant).
+bool plant_building(int u, int v) {
+	return (u >= 1 && u <= 9 && v >= 1 && v <= 5) // boiler and turbine hall
+			|| (u >= 11 && u <= 16 && v >= 0 && v <= 5) // cooling tower
+			|| (u >= 2 && u <= 3 && v >= 9 && v <= 10) // chimney
+			|| (u >= 5 && u <= 10 && v >= 10 && v <= 12) // coal heap
+			|| (u >= 13 && u <= 16 && v >= 9 && v <= 12); // switchyard
+}
+
+// The coal plant and what is left of its high-voltage line. Own RNG stream, after the stations.
+void place_plant(TerrainMap &map, uint64_t seed) {
+	map.plant = CoalPlant();
+	map.pylons.clear();
+	const int w = map.w, h = map.h;
+	if (std::min(w, h) < PLANT_MIN_MAP) {
+		return;
+	}
+	Rng rng(seed * 0x9FB21C651E98DF25ull + 77u);
+	const std::vector<uint8_t> near = drivable_from_middle(map);
+	const float cx = static_cast<float>(w) * 0.5f, cy = static_cast<float>(h) * 0.5f;
+	CoalPlant best;
+	float best_step = PLANT_MAX_STEP;
+	for (int tries = 0; tries < 1500; ++tries) {
+		const float a = rng.range(0.0f, 2.0f * PI), r = rng.range(static_cast<float>(PLANT_MIN_R), static_cast<float>(PLANT_MAX_R));
+		CoalPlant p;
+		p.w = PLANT_W;
+		p.h = PLANT_H;
+		p.x = static_cast<int>(cx + std::cos(a) * r) - PLANT_W / 2;
+		p.y = static_cast<int>(cy + std::sin(a) * r) - PLANT_H / 2;
+		if (p.x < 10 || p.y < 10 || p.x + p.w > w - 10 || p.y + p.h > h - 10) {
+			continue;
+		}
+		bool ok = true;
+		float lo = 1e9f, hi = -1e9f;
+		for (int y = p.y - 2; ok && y < p.y + p.h + 2; ++y) {
+			for (int x = p.x - 2; ok && x < p.x + p.w + 2; ++x) {
+				const size_t c = static_cast<size_t>(map.idx(x, y));
+				const Terrain t = map.cells[c];
+				ok = t != Terrain::Water && t != Terrain::House && t != Terrain::Road && near[c];
+				lo = std::min(lo, map.corner(x, y));
+				hi = std::max(hi, map.corner(x, y));
+			}
+		}
+		if (ok && hi - lo < best_step) { // the flattest place found
+			best = p;
+			best_step = hi - lo;
+		}
+	}
+	if (!best.exists()) {
+		return;
+	}
+	best.flip_x = static_cast<float>(best.x) + 0.5f * static_cast<float>(best.w) > cx;
+	best.flip_y = static_cast<float>(best.y) + 0.5f * static_cast<float>(best.h) > cy;
+	map.plant = best;
+	for (int v = 0; v < best.h; ++v) {
+		for (int u = 0; u < best.w; ++u) {
+			map.clear_trees(best.x + u, best.y + v);
+			map.cells[static_cast<size_t>(map.idx(best.x + u, best.y + v))] = plant_building(best.flip_x ? best.w - 1 - u : u, best.flip_y ? best.h - 1 - v : v) ? Terrain::House : Terrain::Road;
+		}
+	}
+	// Level the plot, with a slope round it.
+	float avg = 0.0f;
+	for (int y = best.y; y <= best.y + best.h; ++y) {
+		for (int x = best.x; x <= best.x + best.w; ++x) {
+			avg += map.corner(x, y);
+		}
+	}
+	avg /= static_cast<float>((best.w + 1) * (best.h + 1));
+	for (int y = best.y - PLANT_BLEND; y <= best.y + best.h + PLANT_BLEND; ++y) {
+		for (int x = best.x - PLANT_BLEND; x <= best.x + best.w + PLANT_BLEND; ++x) {
+			if (x < 0 || y < 0 || x > w || y > h) {
+				continue;
+			}
+			const int ox = std::max({ best.x - x, x - best.x - best.w, 0 }), oy = std::max({ best.y - y, y - best.y - best.h, 0 });
+			const float t = std::min(1.0f, std::hypot(static_cast<float>(ox), static_cast<float>(oy)) / static_cast<float>(PLANT_BLEND));
+			float &c = map.corner_h[static_cast<size_t>(y * (w + 1) + x)];
+			bool wet = false; // banks and bridge ends stay as they are
+			for (int k = 0; k < 4; ++k) {
+				const int gx = x - (k & 1), gy = y - (k >> 1);
+				wet = wet || (map.in_bounds(gx, gy) && map.at(gx, gy) == Terrain::Water);
+			}
+			c = wet ? c : avg + (c - avg) * t;
+		}
+	}
+	// The line: from the switchyard, each time the free cell within one span that gets nearest the centre.
+	const Vec2 g = best.gantry();
+	int px = static_cast<int>(g.x / CELL), py = static_cast<int>(g.y / CELL);
+	auto from_mid = [&](int x, int y) { return std::hypot(static_cast<float>(x) + 0.5f - cx, static_cast<float>(y) + 0.5f - cy); };
+	while (from_mid(px, py) > static_cast<float>(PYLON_END_MAX) && map.pylons.size() < 16) {
+		int bx = -1, by = -1;
+		float bd = from_mid(px, py) - 2.0f; // must gain ground
+		for (int oy = -PYLON_SPAN; oy <= PYLON_SPAN; ++oy) {
+			for (int ox = -PYLON_SPAN; ox <= PYLON_SPAN; ++ox) {
+				const int x = px + ox, y = py + oy;
+				if (ox * ox + oy * oy > PYLON_SPAN * PYLON_SPAN || !map.in_bounds(x, y)) {
+					continue;
+				}
+				const float d = from_mid(x, y);
+				const Terrain t = map.at(x, y);
+				if (d >= bd || d < static_cast<float>(PYLON_END_MIN) || t == Terrain::Water || t == Terrain::House || t == Terrain::Road) {
+					continue;
+				}
+				bx = x;
+				by = y;
+				bd = d;
+			}
+		}
+		if (bx < 0) {
+			break;
+		}
+		OldPylon p;
+		p.x = bx;
+		p.y = by;
+		p.broken = rng.chance(0.6f);
+		map.pylons.push_back(p);
+		map.clear_trees(bx, by);
+		map.cells[static_cast<size_t>(map.idx(bx, by))] = Terrain::House;
+		px = bx;
+		py = by;
+	}
+	// The strip kept clear of trees under a line, wider round each pylon (a fallen one lies there).
+	auto fell = [&](float ax, float ay, float bx, float by, float r) {
+		const float l2 = std::max(1e-3f, (bx - ax) * (bx - ax) + (by - ay) * (by - ay));
+		for (int y = static_cast<int>(std::min(ay, by) - r); y <= static_cast<int>(std::max(ay, by) + r); ++y) {
+			for (int x = static_cast<int>(std::min(ax, bx) - r); x <= static_cast<int>(std::max(ax, bx) + r); ++x) {
+				if (!map.in_bounds(x, y) || map.at(x, y) != Terrain::Forest) {
+					continue;
+				}
+				const float px2 = static_cast<float>(x), py2 = static_cast<float>(y);
+				const float t = std::clamp(((px2 - ax) * (bx - ax) + (py2 - ay) * (by - ay)) / l2, 0.0f, 1.0f);
+				if (std::hypot(px2 - ax - t * (bx - ax), py2 - ay - t * (by - ay)) <= r) {
+					map.clear_trees(x, y);
+					map.cells[static_cast<size_t>(map.idx(x, y))] = Terrain::Grass;
+				}
+			}
+		}
+	};
+	Vec2 from{ g.x / CELL, g.y / CELL };
+	for (const OldPylon &p : map.pylons) {
+		const float x = static_cast<float>(p.x), y = static_cast<float>(p.y);
+		fell(from.x, from.y, x, y, 2.5f);
+		fell(x, y, x, y, 7.5f);
+		from = Vec2{ x, y };
+	}
+	if (!map.pylons.empty()) { // always something to repair
+		map.pylons[map.pylons.size() / 2].broken = true;
 	}
 }
 
@@ -515,6 +678,7 @@ void generate_terrain(TerrainMap &map, uint64_t seed, int w, int h) {
 	}
 
 	place_stations(map, seed); // needs the banks as they are now
+	place_plant(map, seed);
 
 	// Flatten under houses and roads a bit so boxes sit nicely.
 	std::vector<House> flat = map.houses;

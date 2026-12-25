@@ -326,6 +326,7 @@ void Game::new_game(uint64_t p_seed) {
 	find_supply_entry();
 	reset_vehicles(); // step 3f (own RNG stream); needs the terrain and the post
 	reset_petrol();
+	reset_plant();
 	reset_economy();
 	// Balance pass 2: survivor arrivals for the rest of day 1 (own RNG stream).
 	arrival_rng_ = Rng(p_seed * 0xD1B54A32D192ED03ull + 7u);
@@ -1147,11 +1148,42 @@ void Game::rebuild_power_nodes() {
 		power_nodes.push_back(n);
 		power_node_struct.push_back(static_cast<int32_t>(i));
 	}
+	// The coal plant (a source while it runs) and the pylons of the old line that stand.
+	if (terrain.plant.exists()) {
+		PowerNode n;
+		const Vec2 p = terrain.plant.gantry();
+		n.x = p.x;
+		n.y = p.y;
+		n.role = plant_.on ? PowerRole::Generator : PowerRole::Pole;
+		n.reach = PYLON_REACH;
+		n.feed = PYLON_FEED;
+		if (plant_.held) {
+			power_nodes.push_back(n);
+			power_node_struct.push_back(-1);
+		}
+	}
+	for (size_t i = 0; i < pylons_.size(); ++i) {
+		if (!pylons_[i].standing) {
+			continue;
+		}
+		PowerNode n;
+		const Vec2 p = terrain.pylons[i].center();
+		n.x = p.x;
+		n.y = p.y;
+		n.role = PowerRole::Pole;
+		n.reach = PYLON_REACH;
+		n.feed = PYLON_FEED;
+		power_nodes.push_back(n);
+		power_node_struct.push_back(-2 - static_cast<int32_t>(i));
+	}
 	power_links = compute_power(power_nodes);
 	for (Structure &s : structures) {
 		s.grid = -1;
 	}
 	for (size_t k = 0; k < power_nodes.size(); ++k) {
+		if (power_node_struct[k] < 0) {
+			continue;
+		}
 		Structure &s = structures[static_cast<size_t>(power_node_struct[k])];
 		s.connected = power_nodes[k].connected;
 		s.grid = power_nodes[k].grid;
@@ -1246,10 +1278,23 @@ void Game::update_power(float game_hours) {
 				break;
 		}
 	}
-	float demand = 0.0f, capacity = 0.0f, wind_total = 0.0f;
+	plant_connected_ = false;
+	if (plant_.on) {
+		for (size_t k = 0; k < power_nodes.size(); ++k) {
+			if (power_node_struct[k] == -1 && power_nodes[k].grid >= 0) {
+				PowerGrid &g = grids[static_cast<size_t>(power_nodes[k].grid)];
+				plant_connected_ = g.demand > 0.0f || g.batteries > 0;
+				g.plant = PLANT_KW;
+				g.wind += PLANT_KW; // free power, like the wind
+			}
+		}
+	}
+	float demand = 0.0f, capacity = 0.0f, wind_total = 0.0f, plant_total = 0.0f;
+	plant_kw_ = 0.0f;
 	for (PowerGrid &g : grids) {
 		demand += g.demand;
 		wind_total += g.wind;
+		plant_total += plant_connected_ ? g.plant : 0.0f;
 		const float bat_rate = static_cast<float>(g.batteries) * BATTERY_MAX_KW;
 		g.battery_kw = g.e > 0.0f ? (game_hours > 0.0f ? std::min(bat_rate, g.e / game_hours) : bat_rate) : 0.0f;
 		const bool low = g.cap <= 0.0f || g.e < gen_threshold_ * g.cap;
@@ -1326,7 +1371,9 @@ void Game::update_power(float game_hours) {
 			gen_in = std::min(gen_cap - from_gen, limit - wind_in);
 			g.e = std::min(g.cap, g.e + (wind_in + gen_in) * BATTERY_EFFICIENCY * game_hours);
 		}
-		wind_kw_ += from_wind + wind_in;
+		const float own_wind = std::min(from_wind + wind_in, g.wind - g.plant); // the wind first, then the plant
+		wind_kw_ += own_wind;
+		plant_kw_ += from_wind + wind_in - own_wind;
 		generator_kw_ += from_gen + gen_in;
 		battery_kw_ += from_bat - (wind_in + gen_in) * BATTERY_EFFICIENCY;
 		battery_kwh_ += g.e;
@@ -1379,8 +1426,9 @@ void Game::update_power(float game_hours) {
 	}
 	power_demand_ = demand;
 	// Wind output plus generator capacity online (connected, fuelled, allowed to run), not the draw.
-	power_produced_ = wind_total + capacity;
-	power_wind_kw_ = wind_total;
+	const float plant_all = plant_.on ? PLANT_KW : 0.0f;
+	power_produced_ = wind_total - plant_all + plant_total + capacity; // a plant with no line to the base does not count
+	power_wind_kw_ = wind_total - plant_all;
 	base_powered_ = power_produced_ + battery_kwh_ > 0.0f && unmet <= 1e-4f;
 	if (fuel_gens > 0.0f) {
 		fuel -= GENERATOR_L_PER_HOUR * fuel_gens * game_hours;
@@ -1731,6 +1779,15 @@ void Game::update_horde(float dt) {
 	if (trenches) {
 		begin_horde_trench();
 	}
+	// Biting or down in a trench: still one of its group (or the group would end while they live).
+	auto count_in_group = [&](size_t i) {
+		if (any_roam_ && horde.roam[i] && roam_[horde.roam[i] - 1].active) {
+			RoamGroup &rg = roam_[horde.roam[i] - 1];
+			rg.sx += horde.x[i];
+			rg.sy += horde.y[i];
+			++rg.n;
+		}
+	};
 	for (size_t i = 0; i < cap; ++i) {
 		if (!horde.alive[i]) {
 			continue;
@@ -1738,6 +1795,7 @@ void Game::update_horde(float dt) {
 		horde.attacking[i] = 0;
 		if (i < zombie_hold_.size() && zombie_hold_[i]) {
 			horde.attacking[i] = 1; // biting a soldier on the ground (step 3d): stands still
+			count_in_group(i);
 			if (trenches && horde.trench[i] >= 0) {
 				bool skip = false; // a trapped walker biting from the pit still counts in its cell
 				update_horde_trench(i, cell_of(horde.x[i], horde.y[i]), skip);
@@ -1750,6 +1808,7 @@ void Game::update_horde(float dt) {
 			bool skip = false;
 			update_horde_trench(i, cur, skip); // falls in / stays down in a dug cell
 			if (skip) {
+				count_in_group(i);
 				continue;
 			}
 		}
@@ -1760,7 +1819,7 @@ void Game::update_horde(float dt) {
 			RoamGroup &rg = roam_[g];
 			// Air support: a lure group jogs to its decoy / bomb site and stands around it (loud_near
 			// ignores the lure points, so the decoy pulls them in instead of releasing them).
-			if (!rg.active || rg.wp >= rg.waypoints.size() || loud_near(px, py)) {
+			if (!rg.active || rg.wp >= rg.waypoints.size() || (!rg.site && loud_near(px, py))) {
 				horde.roam[i] = 0;
 			} else {
 				rg.sx += px;
@@ -1769,12 +1828,14 @@ void Game::update_horde(float dt) {
 				// Own point around the waypoint (from the look seed), so the group does not pile up.
 				const uint32_t lk = horde.look[i] * 2654435761u;
 				const float ang = static_cast<float>(lk & 0xFFFFu) / 65536.0f * 2.0f * PI;
-				const float rad = static_cast<float>((lk >> 16) & 0xFFFFu) / 65536.0f * (rg.lure_id ? DECOY_SPREAD_M : ROAM_SPREAD_M);
-				const Vec2 &w0 = rg.waypoints[rg.wp];
-				const float rx = w0.x + std::cos(ang) * rad - px, ry = w0.y + std::sin(ang) * rad - py;
+				const float rad = static_cast<float>((lk >> 16) & 0xFFFFu) / 65536.0f * (rg.lure_id ? DECOY_SPREAD_M : (rg.site ? PLANT_SPREAD_M : ROAM_SPREAD_M));
+				const bool chase = rg.site && plant_target_on_; // the garrison goes for whoever comes near
+				const Vec2 &w0 = chase ? plant_target_ : rg.waypoints[rg.wp];
+				const float off = chase ? 0.0f : rad;
+				const float rx = w0.x + std::cos(ang) * off - px, ry = w0.y + std::sin(ang) * off - py;
 				const float rd = std::sqrt(rx * rx + ry * ry);
 				if (rd > 0.3f) {
-					const float st = std::min((rg.lure_id ? ZOMBIE_JOG : ROAM_SPEED) * horde.speed_mul[i] * dt, rd);
+					const float st = std::min((rg.lure_id || chase ? ZOMBIE_JOG : ROAM_SPEED) * horde.speed_mul[i] * dt, rd);
 					float nx = clampf(px + rx / rd * st, 0.01f, max_x), ny = clampf(py + ry / rd * st, 0.01f, max_y);
 					if (!can_step(cur, cell_of(nx, ny))) {
 						if (can_step(cur, cell_of(nx, py))) {
@@ -1785,6 +1846,9 @@ void Game::update_horde(float dt) {
 							nx = px;
 							ny = py;
 						}
+					}
+					if (rg.site && nx == px && ny == py) {
+						continue; // against a wall of the plant: stands there
 					}
 					horde.x[i] = nx;
 					horde.y[i] = ny;
@@ -2315,6 +2379,8 @@ void Game::substep(float dt) {
 	}
 	update_soldiers(dt); // step 3d: squads fire and walkers bite soldiers on the ground
 	update_petrol(dt);
+	update_plant(dt);
+	plant_.run_min = plant_.on ? plant_.run_min + tick.game_minutes : 0.0f;
 	update_vehicles(dt, game_hours); // step 3f: vehicles drive, fire, get bitten, crush, burn fuel
 	if (game_over) {
 		return;
@@ -2348,8 +2414,9 @@ void Game::substep(float dt) {
 	const float mlrs = mlrs_noise();
 	const float attack_heli = heli_noise();
 	const float gunship = gunship_noise();
+	const float coal = plant_.on ? NOISE_PLANT : 0.0f;
 	float target = 0.0f;
-	for (const float a : { gen, mg, wind, heli, build, rifles, ciws, drones, mines, vehs, tank_gun, radio, clearing, trenching, artillery, mlrs, attack_heli, gunship }) {
+	for (const float a : { gen, mg, wind, heli, build, rifles, ciws, drones, mines, vehs, tank_gun, radio, clearing, trenching, artillery, mlrs, attack_heli, gunship, coal }) {
 		if (a > 0.0f) {
 			target += a;
 		}
@@ -2442,6 +2509,9 @@ std::vector<NoiseSourceInfo> Game::noise_sources() const {
 	const float gunship = gunship_noise();
 	if (gunship > 0.0f) {
 		out.push_back({ "gunship", gunship });
+	}
+	if (plant_.on) {
+		out.push_back({ "coal_plant", NOISE_PLANT });
 	}
 	return out;
 }

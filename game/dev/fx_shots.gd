@@ -169,6 +169,8 @@ func _run() -> void:
 		_look(_target, 60.0)
 		await _frames(10)
 		await _shot("craters_after")
+	if _want("plant"):
+		await _plant("plant")
 	if _want("petrol"):
 		await _petrol("petrol")
 	if _want("mlrs_day"):
@@ -187,6 +189,35 @@ func _run() -> void:
 		await _burn("burn_night")
 	print("FXSHOTS DONE")
 	quit(0)
+
+
+# Coal plant held by the dead, a fallen pylon, then running with the line up.
+func _plant(name: String) -> void:
+	var at: Vector3 = _w.get_coal_plant().pos
+	var line: Array = _w.get_old_pylons()
+	_look(at, 75.0, 35.0)
+	await _frames(4)
+	await _shot(name + "_dead")
+	for o in line:
+		if not o.standing:
+			_look(o.pos, 55.0, 60.0)
+			break
+	await _frames(3)
+	await _shot(name + "_fallen")
+	_w.debug_complete_research("coal_power")
+	_w.debug_add_materials(1000)
+	_w.debug_take_plant()
+	print("FXSHOTS plant ", _w.set_coal_plant(true))
+	_w.debug_advance(1.0)
+	_look(at, 80.0, 215.0)
+	await _frames(60)
+	await _shot(name + "_running")
+	_look(at + Vector3(0, 0, 0), 55.0, 20.0)
+	await _frames(20)
+	await _shot(name + "_near")
+	_look(line[0].pos, 70.0, 60.0)
+	await _frames(4)
+	await _shot(name + "_line")
 
 
 # Petrol station: unclaimed, then claimed with a tanker at the pumps.

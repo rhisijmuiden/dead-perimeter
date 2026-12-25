@@ -232,7 +232,13 @@ public:
 	void set_unlimited_points(bool enabled);
 	Array get_contacts() const;
 	Array get_drones() const;
-	Array get_petrol_stations() const; // [{id, pos, x, y, cell, fuel, fuel_max, claimed, contested, claim, tankers}]
+	// Coal plant: {} when the map has none, else {pos, x, y, held, started, on, connected, kw, kw_max, start_cost,
+	// dead, contested, claim, pylons, pylons_down, reason ("" = can be switched on)}.
+	Dictionary get_coal_plant() const;
+	bool set_coal_plant(bool on);
+	Array get_old_pylons() const; // [{x, y, pos, standing, fix (0..1), contested}]
+	void debug_take_plant(); // debug builds
+	Array get_petrol_stations() const; // [{id, pos, x, y, fuel, fuel_max, claimed, contested, claim, tankers}]
 	bool drone_investigate(const Vector2i &station_cell, double x, double y);
 	Dictionary can_drone_investigate(const Vector2i &station_cell, double x, double y) const;
 	bool drone_recall(const Vector2i &station_cell);
@@ -628,6 +634,15 @@ private:
 	void build_houses();
 	void build_stations();
 	void update_stations();
+	void build_plant(); // coal plant and the old high-voltage line
+	void update_plant_visuals(float dt);
+	Node3D *plant_root_ = nullptr, *plant_flag_ = nullptr, *plant_lamps_ = nullptr;
+	float plant_puff_t_ = 0.0f;
+	struct PylonVisual {
+		Node3D *standing = nullptr, *fallen = nullptr;
+	};
+	std::vector<PylonVisual> pylon_vis_; // in the core's order
+	const dp::Structure *carrier_structure(int node_struct) const; // null: the coal plant or an old pylon
 	std::vector<Node3D *> station_flags_; // per petrol station, shown once claimed (children of content_)
 	void rebuild_trees();
 	void rebuild_walls();
