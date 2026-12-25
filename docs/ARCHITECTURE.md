@@ -2262,6 +2262,24 @@ Presentation only (`dp_fx.cpp`, `dp_world_fx2.cpp`, tree lean in `dp_look.cpp`):
   (hook `DPFx::flare` when they exist), incendiary rounds.
 - **Shots**: `game/dev/fx_shots.gd` drives the real game scene through these effects and saves PNGs
   (Forward+ via lavapipe, see its header).
+- **Leftovers fixed after the GPU check** (puff shader and blast light, `dp_fx.cpp`; no extra passes):
+  - *Straight edges in thick smoke by day*: the puffs wrote no `SPECULAR`, so the sky's ambient
+    reflection was added over the whole quad whatever its alpha (premultiplied blending) and drew faint
+    bluish squares inside dense smoke; now `SPECULAR = 0`. Smoke and dust also get a radial falloff
+    under the noise (thin rim well inside the quad), the soft-particle fade depth grows with the sprite
+    (`max(0.8 m, 0.4 x half-size)`, smoothstepped; High/Ultra), and a sprite whose centre comes within
+    ~1-2 sprite sizes of the camera fades out (per vertex, all qualities). The fountain's dust curtain
+    is spread round the column and thinner (it stacked into a flat brown disc over the smoke).
+  - *Explosions' first frame*: the flash ramps in over ~0.04 s (30 % -> 100 %, tighter at first), is
+    noise-broken, hot yellow-orange with a small white core and a soft edge (was a full-size gaussian
+    x6 that bloomed into a flat white disc); the fireball's energy peak is lower (3.0 -> 1.9 x T^3),
+    ramps in over 0.05 s, its rim is softer and its glow noise-broken.
+  - *Night salvo close up*: the beige screen was the blasts' pooled lights on the ground, not the
+    dust. Blast light energy `2 + 5 s` (was `3 + 9 s`), range `8 + 5 s` (was `10 + 8 s`), life
+    `0.2 + 0.1 s` (was `0.3 + 0.15 s`), times the frame's budget share. Lit dust also takes the cool
+    night ambient (`0.62 x mix(1, ambient x 1.25, night)`).
+  - `fx_shots.gd` scenes `salvo_day_close` (12 x 155 mm + smoke bank from 40 m) and
+    `barrage_night_close` (same salvo at night, 22 m, 38 deg pitch).
 
 ## Balance pass 2: steady survivor flow (playtest 2026-12-15)
 
