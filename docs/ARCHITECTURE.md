@@ -2832,7 +2832,7 @@ national grid. Design source: GDD §2.1, §9.1 and §9.2. Core: `terrain.cpp` (`
   `power_node_struct` is -1 for the plant and -2 - i for pylon i: check the sign before using it as an index.
 - 250 kW, free, used after the wind and before batteries and generators. It burns no coal (there is no mine yet). It only
   counts as production when its grid has a consumer or battery of ours. Noise 40 day and night.
-- Every dawn it has run for the base for at least 6 hours on end: command rating +1, `RATING_TERRITORY`.
+- Every dawn that it powers the base and has run for at least 6 hours without a stop: command rating +1, `RATING_TERRITORY`.
 
 ### API (DPWorld)
 - `get_coal_plant()` -> `{}` without a plant, else `{pos, x, y, held, started, on, connected, kw, kw_max, start_cost, dead,
@@ -2847,6 +2847,41 @@ national grid. Design source: GDD §2.1, §9.1 and §9.2. Core: `terrain.cpp` (`
   `DPFx::stack_puff`. A pylon has a standing and a fallen node; the fallen one lies along the ground, looks only.
 - Power panel (P): state, pylons standing, what to do next, the switch and "Show". Minimap: chimney sign (Flare = the
   dead, Sodium = ours), the line with a red cross for each fallen pylon.
+
+## Quiet outposts
+
+Early warning far from the base. Design source: GDD §7.2, `docs/units/vehicles.md` §4.6. Core: `game_outpost.cpp`,
+numbers `OUTPOST_*` in `game.h`; tests `tests/core/test_outpost.cpp`.
+
+### Outpost kit truck (`outpost_kit`, `VehicleKind::OutpostKit`)
+- 100 CP, crew 5, 300 HP, no armour, 5 / 11 m/s, noise 30 / 10, 4 L/h, M bay. Research `outpost_kit` (intel, 45 RP, 4 h,
+  after `radar` and `motor_pool`). No gun on the road.
+- Order `deploy` (`a` = the spot, at least 60 m from the command post): drives there, then `Vehicle::post` runs
+  `Folded -> Unfold (60 s) -> Up`. Unfolding stands still while the dead are at the hull. Any other order while it stands
+  sets `Pack` (30 s from fully up, less from half way) and is given again when the truck is folded; if it is refused
+  then, the truck holds. `deploy` within 6 m of a packing post makes it stay.
+- Refusals: `ERR_NOT_OUTPOST`, `ERR_NEAR_BASE`, `ERR_ALREADY_DEPLOYED`, plus the usual ones for a drive order.
+
+### While it stands
+- Engine off, no fuel, no noise, lights off and locked. It is anchored: other vehicles give way.
+- Sees 60 m day and night. Its radar reaches 100 m (150 m with `radar_range`), one turn in 6 s, same contacts as a radar
+  tower, no power needed (its own panels and windmill are looks only). What it sees counts for artillery and drones.
+- **Found:** the dead within 30 m with a clear straight way on foot go for it (15 m with `camouflage_netting`, intel,
+  35 RP, 3 h; netting only helps once it is up). A roaming group keeps its route for afterwards. A decoy's group and the
+  coal plant's garrison ignore it. `Vehicle::post.hunters` = how many are on their way.
+- **Gun:** a .50 cal, 70 m, that holds its fire until it is found and 6 s after. Firing makes it an attractor and the dead
+  find it from 60 m, netting or not. It handles a small group; a large one overruns it.
+
+### API (DPWorld)
+- `get_vehicles()` entries of this kind add `post` (`""` / `"unfold"` / `"up"` / `"pack"`), `post_up` (0..1), `post_next`
+  (order that waits), `radar_range`, `notice_range`, `hunters`.
+- Signals `outpost_up(vehicle_id, x, y)`, `outpost_found(vehicle_id, count, x, y)` (at most once per 60 s of quiet).
+
+### Render and UI
+- `dp_world_outpost.cpp`: wire, tent, battery, panels, windmill, telescopic mast and netting (only when researched), moved
+  by `post_up`. Looks only: they do not block anything.
+- Vehicle panel: "Unfold" tool with the radar ring and the ring the dead find it in; the status line. Minimap: a triangle
+  in its radar circle, Flare once it is found.
 
 ## Air wing: helipads and attack helicopters
 

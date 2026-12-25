@@ -1772,6 +1772,7 @@ void Game::update_horde(float dt) {
 		attractors_.push_back(jet_noise_at_);
 	}
 	build_attractor_grid();
+	collect_outposts();
 
 	const size_t cap = horde.capacity();
 	// Trenches: only while a cell is dug or a walker is still down in one (cells filled in since).
@@ -1809,6 +1810,31 @@ void Game::update_horde(float dt) {
 			update_horde_trench(i, cur, skip); // falls in / stays down in a dug cell
 			if (skip) {
 				count_in_group(i);
+				continue;
+			}
+		}
+		// An outpost they found: straight at it (a decoy's group and the plant's garrison have their own goal).
+		if (!posts_seen_.empty()) {
+			RoamGroup *rg = any_roam_ && horde.roam[i] ? &roam_[horde.roam[i] - 1] : nullptr;
+			const int p = rg && (rg->lure_id || rg->site) ? -1 : outpost_noticed(px, py);
+			if (p >= 0) {
+				const PostSeen &ps = posts_seen_[static_cast<size_t>(p)];
+				++vehicles_[ps.vehicle].post.hunters;
+				if (rg && rg->active) { // still one of its group (goes on with it if the post gets away)
+					rg->sx += px;
+					rg->sy += py;
+					++rg->n;
+				}
+				const float dx = ps.x - px, dy = ps.y - py;
+				const float d = std::max(0.01f, std::sqrt(dx * dx + dy * dy));
+				const float st = std::min(ZOMBIE_JOG * horde.speed_mul[i] * dt, d);
+				const float nx = clampf(px + dx / d * st, 0.01f, max_x), ny = clampf(py + dy / d * st, 0.01f, max_y);
+				if (can_step(cur, cell_of(nx, ny))) {
+					horde.x[i] = nx;
+					horde.y[i] = ny;
+				}
+				horde.heading[i] = yaw_of(dx, dy);
+				horde.anim[i] += st * 2.2f;
 				continue;
 			}
 		}

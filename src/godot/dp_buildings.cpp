@@ -727,6 +727,142 @@ void station_flag(MeshBuilder &mb) {
 	}
 }
 
+void outpost_mast(MeshBuilder &mb, int section) {
+	const float r = 0.13f - 0.03f * static_cast<float>(section);
+	cyl(mb, Vector3(), Vector3(0, OUTPOST_MAST_H, 0), r, r, 8, section == 0 ? C_OLIVE_DK : C_GALV);
+	cyl(mb, Vector3(0, OUTPOST_MAST_H - 0.14f, 0), Vector3(0, OUTPOST_MAST_H, 0), r + 0.035f, r + 0.035f, 8, C_DARK); // collar
+}
+
+void outpost_antenna(MeshBuilder &mb) {
+	cyl(mb, Vector3(0, 0, 0), Vector3(0, 0.3f, 0), 0.12f, 0.09f, 8, C_DARK);
+	abox(mb, Vector3(-0.85f, 0.3f, -0.1f), Vector3(0.85f, 0.95f, 0.06f), C_OLIVE); // flat panel antenna
+	for (int i = 0; i < 6; ++i) {
+		const float x = -0.78f + 0.26f * static_cast<float>(i);
+		face(mb, Vector3(x, 0.35f, -0.101f), Vector3(0.22f, 0, 0), Vector3(0, 0.55f, 0), Vector3(0, 0, -1), C_GALV * 0.8f);
+	}
+	abox(mb, Vector3(-0.3f, 0.36f, 0.06f), Vector3(0.3f, 0.8f, 0.26f), C_OLIVE_DK);
+}
+
+void outpost_tent(MeshBuilder &mb) { // ridge tent, 3.4 x 2.6 m, ridge along Z, the flap open towards -Z
+	const float w = 1.3f, l = 1.7f, h = 1.75f, e = 0.45f;
+	const Vector3 c(0, 0.7f, 0);
+	for (int sd = -1; sd <= 1; sd += 2) {
+		const float s = static_cast<float>(sd);
+		for (int i = 0; i < 4; ++i) { // cloth in strips, sagging a little in between
+			const float z0 = -l + 0.85f * static_cast<float>(i), z1 = z0 + 0.85f;
+			const Color col = vary(C_OLIVE, 60u + static_cast<uint32_t>(i * 2 + sd), 0.05f);
+			mb.quad(Vector3(0, h, z0), Vector3(0, h - 0.03f, z1), Vector3(s * w, e, z1), Vector3(s * w, e, z0), c, col, Vector2());
+			mb.quad(Vector3(s * w, e, z0), Vector3(s * w, e, z1), Vector3(s * (w + 0.08f), 0, z1), Vector3(s * (w + 0.08f), 0, z0), c, C_OLIVE_DK, Vector2());
+		}
+		for (const float z : { -l, 0.0f, l }) {
+			beam(mb, Vector3(s * w, e, z), Vector3(s * (w + 0.75f), 0, z), 0.012f, C_CABLE); // guy lines
+		}
+		mb.tri(Vector3(0, h, -l), Vector3(s * w, e, -l), Vector3(s * 0.45f, 0, -l), c, C_OLIVE_DK, Vector2());
+		mb.tri(Vector3(s * w, e, -l), Vector3(s * (w + 0.08f), 0, -l), Vector3(s * 0.45f, 0, -l), c, C_OLIVE_DK, Vector2());
+		mb.quad(Vector3(0, h, l), Vector3(s * w, e, l), Vector3(s * (w + 0.08f), 0, l), Vector3(0, 0, l), c, C_OLIVE_DK, Vector2());
+	}
+	mb.tri(Vector3(0, h - 0.08f, -l + 0.05f), Vector3(-0.5f, 0, -l + 0.05f), Vector3(0.5f, 0, -l + 0.05f), c, hx(0x12130F), Vector2()); // dark inside
+	beam(mb, Vector3(0, 0, -l - 0.02f), Vector3(0, h + 0.12f, -l - 0.02f), 0.03f, C_TIMBER);
+}
+
+void outpost_battery(MeshBuilder &mb) {
+	abox(mb, Vector3(-0.6f, 0.0f, -0.4f), Vector3(0.6f, 0.12f, 0.4f), C_TIMBER); // pallet
+	abox(mb, Vector3(-0.52f, 0.12f, -0.34f), Vector3(0.52f, 0.8f, 0.34f), C_OLIVE);
+	abox(mb, Vector3(-0.55f, 0.8f, -0.37f), Vector3(0.55f, 0.86f, 0.37f), C_OLIVE_DK);
+	face(mb, Vector3(-0.4f, 0.6f, -0.341f), Vector3(0.8f, 0, 0), Vector3(0, 0.07f, 0), Vector3(0, 0, -1), C_SODIUM);
+	abox(mb, Vector3(0.7f, 0.0f, -0.25f), Vector3(1.1f, 0.42f, 0.25f), C_OLIVE_DK); // jerrycans and a crate
+	abox(mb, Vector3(0.72f, 0.42f, -0.2f), Vector3(1.05f, 0.7f, 0.16f), C_PLANK);
+}
+
+void outpost_panel(MeshBuilder &mb) {
+	const float w = 0.95f, l = 1.5f;
+	abox(mb, Vector3(-w, -0.03f, -l), Vector3(w, 0.03f, 0), C_GALV, true);
+	for (int i = 0; i < 4; ++i) {
+		for (int j = 0; j < 3; ++j) {
+			const Vector3 p(-w + 0.05f + 0.465f * static_cast<float>(i), 0.031f, -l + 0.05f + 0.475f * static_cast<float>(j));
+			face(mb, p, Vector3(0.43f, 0, 0), Vector3(0, 0, 0.44f), Vector3(0, 1, 0), vary(hx(0x1B2A40), static_cast<uint32_t>(i * 3 + j), 0.06f));
+		}
+	}
+}
+
+void outpost_windmill(MeshBuilder &mb) {
+	cyl(mb, Vector3(), Vector3(0, OUTPOST_HUB_Y, 0), 0.06f, 0.045f, 6, C_GALV);
+	for (int i = 0; i < 3; ++i) {
+		const float a = 2.0f * 3.14159265f * static_cast<float>(i) / 3.0f;
+		beam(mb, Vector3(0, 3.1f, 0), Vector3(std::cos(a) * 1.5f, 0, std::sin(a) * 1.5f), 0.012f, C_CABLE);
+	}
+	cyl(mb, Vector3(0, OUTPOST_HUB_Y, -0.22f), Vector3(0, OUTPOST_HUB_Y, 0.25f), 0.11f, 0.09f, 8, C_OLIVE);
+	beam(mb, Vector3(0, OUTPOST_HUB_Y, 0.25f), Vector3(0, OUTPOST_HUB_Y, 0.95f), 0.02f, C_GALV);
+	abox(mb, Vector3(-0.012f, OUTPOST_HUB_Y - 0.2f, 0.75f), Vector3(0.012f, OUTPOST_HUB_Y + 0.24f, 1.2f), C_OLIVE); // tail
+}
+
+void outpost_rotor(MeshBuilder &mb) { // about its own Z axis
+	cyl(mb, Vector3(0, 0, -0.1f), Vector3(0, 0, 0.02f), 0.06f, 0.09f, 8, C_DARK);
+	for (int i = 0; i < 3; ++i) {
+		const float a = 2.0f * 3.14159265f * static_cast<float>(i) / 3.0f;
+		const Vector3 d(std::cos(a), std::sin(a), 0), s(-std::sin(a), std::cos(a), 0);
+		const Vector3 p = d * 0.08f, q = d * 1.05f;
+		const Vector3 k[8] = { p - s * 0.07f + Vector3(0, 0, -0.03f), p + s * 0.07f + Vector3(0, 0, 0.01f), p + s * 0.07f + Vector3(0, 0, 0.03f), p - s * 0.07f + Vector3(0, 0, -0.01f),
+			q - s * 0.03f + Vector3(0, 0, -0.01f), q + s * 0.03f, q + s * 0.03f + Vector3(0, 0, 0.015f), q - s * 0.03f + Vector3(0, 0, 0.005f) };
+		mb.hex(k, C_WHITE * 0.75f, Vector2(), false);
+	}
+}
+
+void outpost_wire(MeshBuilder &mb, float len, uint32_t seed) {
+	beam(mb, Vector3(), Vector3(0, 0.95f, 0), 0.025f, C_RUST);
+	const int n = std::max(8, static_cast<int>(len / 0.085f));
+	const float r = 0.36f;
+	Vector3 last;
+	for (int i = 0; i <= n; ++i) { // one long coil, six turns a metre squeezed flat
+		const float t = static_cast<float>(i) / static_cast<float>(n);
+		const float a = static_cast<float>(i) * 0.92f + static_cast<float>(seed % 7u);
+		const Vector3 p(t * len, 0.38f + std::sin(a) * r, std::cos(a) * r);
+		if (i > 0) {
+			beam(mb, last, p, 0.009f, vary(C_GALV, seed + static_cast<uint32_t>(i), 0.12f));
+		}
+		last = p;
+	}
+}
+
+void outpost_net(MeshBuilder &mb, uint32_t seed) { // over the truck: from a ridge rope down to low poles all round
+	const Color cols[3] = { hx(0x4A5231), hx(0x5B5A38), hx(0x363F26) };
+	const float X = 3.6f, Z0 = -4.6f, Z1 = 4.4f;
+	auto at = [&](float x, float z) {
+		const float fx = std::fabs(x) / X, fz = std::max(z < 0.0f ? z / Z0 : z / Z1, 0.0f);
+		const float sag = 0.12f * std::sin(x * 2.3f + z * 1.7f);
+		return Vector3(x, 3.75f - 2.3f * fx * fx - 0.9f * fz * fz + sag, z);
+	};
+	const int NX = 18, NZ = 22;
+	const float dx = 2.0f * X / static_cast<float>(NX), dz = (Z1 - Z0) / static_cast<float>(NZ);
+	for (int i = 0; i < NX; ++i) {
+		for (int j = 0; j < NZ; ++j) {
+			uint32_t h = (seed + static_cast<uint32_t>(i * 97 + j * 1013)) * 2654435761u;
+			h ^= h >> 15;
+			const float x = -X + dx * static_cast<float>(i), z = Z0 + dz * static_cast<float>(j);
+			if (std::fabs(x + 0.5f * dx) < 0.9f && z > 2.2f) {
+				continue; // the mast goes through here
+			}
+			if (h % 100u < 38u) {
+				continue; // a hole
+			}
+			const float ox = 0.1f * static_cast<float>((h >> 8) % 5u), oz = 0.1f * static_cast<float>((h >> 12) % 5u);
+			const Vector3 a = at(x + ox * dx, z), b = at(x + dx, z + oz * dz), c = at(x + (1.0f - ox) * dx, z + dz), d = at(x, z + (1.0f - oz) * dz);
+			const Color col = vary(cols[(h >> 20) % 3u], h >> 4, 0.08f);
+			const Vector3 mid = (a + b + c + d) * 0.25f;
+			mb.quad(a, b, c, d, mid - Vector3(0, 1, 0), col, Vector2());
+			mb.quad(a, b, c, d, mid + Vector3(0, 1, 0), col * 0.6f, Vector2());
+		}
+	}
+	for (int sd = -1; sd <= 1; sd += 2) {
+		const float s = static_cast<float>(sd);
+		for (const float z : { Z0 * 0.95f, -1.4f, 1.6f, Z1 * 0.95f }) {
+			const Vector3 top = at(s * X * 0.97f, z);
+			beam(mb, Vector3(s * X, -0.2f, z), top, 0.03f, C_TIMBER);
+			beam(mb, top, Vector3(s * (X + 0.9f), -0.1f, z), 0.01f, C_CABLE);
+		}
+	}
+}
+
 void generator(MeshBuilder &mb) {
 	abox(mb, Vector3(-0.47f, 0.0f, -0.87f), Vector3(0.47f, 0.18f, 0.87f), C_DARK); // skid
 	for (float x : { -0.38f, 0.38f }) { // fork pockets

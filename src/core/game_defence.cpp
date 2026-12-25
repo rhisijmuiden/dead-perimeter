@@ -21,9 +21,9 @@ struct ReqInfo {
 	int soldiers;
 	int research; // -1 = none
 };
-constexpr int REQ_COUNT = 9;
+constexpr int REQ_COUNT = 10;
 constexpr int REQ_AEROSTAT = 2; // step 3e: not a squad (no soldiers, max 1)
-constexpr int REQ_VEHICLE_FIRST = 3; // step 3f: 3..8 = vehicles (VehicleKind + 3), delivered by road convoy
+constexpr int REQ_VEHICLE_FIRST = 3; // step 3f: 3..9 = vehicles (VehicleKind + 3), delivered by road convoy
 // Vehicles: `soldiers` = crew (they need beds and rations like soldiers).
 const ReqInfo REQS[REQ_COUNT] = {
 	{ "rifle_squad", REQ_RIFLE_COST, REQ_RIFLE_SIZE, -1 },
@@ -35,6 +35,7 @@ const ReqInfo REQS[REQ_COUNT] = {
 	{ "mbt", 400, 4, static_cast<int>(Research::HeavyArmour) },
 	{ "mlrs", 350, 3, static_cast<int>(Research::Mlrs) },
 	{ "fuel_tanker", 60, 1, static_cast<int>(Research::FuelRuns) },
+	{ "outpost_kit", 100, 5, static_cast<int>(Research::OutpostKit) },
 };
 
 int req_from_id(const std::string &id) {

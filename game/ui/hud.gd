@@ -160,7 +160,7 @@ func setup(p_world: Node, p_build: Node, p_rig: Node3D) -> void:
 			"hq_completed", "supply_inbound", "supply_delivered", "supply_rating_up",
 			"requisition_inbound", "squad_arrived", "soldier_lost", "turret_alert", "squad_promoted",
 			"sensor_alert", "mine_blast", "drone_report", "roaming_horde_spawned", "aerostat_arrived",
-			"vehicle_arrived", "vehicle_lost", "vehicle_order_done", "station_claimed", "fuel_run_ended",
+			"vehicle_arrived", "vehicle_lost", "vehicle_order_done", "station_claimed", "fuel_run_ended", "outpost_up", "outpost_found",
 			"coal_plant_taken", "coal_plant_lost", "pylon_repaired",
 			"air_support_inbound", "decoy_dropped", "bomb_dropped", "jet_strike", "clearing_done", "trench_dug",
 			"fire_mission_done", "heli_arrived", "heli_order_done", "gunship_arrived", "gunship_done"]:
@@ -3960,6 +3960,20 @@ func _on_pylon_repaired(left: int, x: float, y: float) -> void:
 	var at := Vector3(x, 0.0, y)
 	_alerts.push("info", "pole", ["ALERT_PYLON_TITLE"], ["ALERT_PYLON_BODY", {"n": left}] if left > 0 else ["ALERT_PYLON_DONE_BODY"], [],
 			[["ALERT_SHOW"], func() -> void: _focus_point(at)], 8.0)
+
+
+func _on_outpost_up(vehicle_id: int, x: float, y: float) -> void:
+	var at := Vector3(x, 0.0, y)
+	_alerts.push("info", "outpost", ["ALERT_OUTPOST_UP_TITLE", {"name": Catalog.vehicle_name_spec(_vehicle_by_id(vehicle_id))}],
+			["ALERT_OUTPOST_UP_BODY", _where_args(at)], [], [["ALERT_SHOW"], func() -> void: _focus_point(at)], 9.0)
+
+
+## The dead come for an outpost: stand and shoot, or pack up in time.
+func _on_outpost_found(vehicle_id: int, count: int, x: float, y: float) -> void:
+	var args := _where_args(Vector3(x, 0.0, y))
+	args["n"] = count
+	_alerts.push("danger", "outpost", ["ALERT_OUTPOST_FOUND_TITLE", {"name": Catalog.vehicle_name_spec(_vehicle_by_id(vehicle_id))}],
+			["ALERT_OUTPOST_FOUND_BODY", args], [], [["ALERT_ORDERS"], func() -> void: _show_vehicle(vehicle_id)], 14.0)
 
 
 func _petrol_station(id: int) -> Dictionary:
