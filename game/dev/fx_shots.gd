@@ -169,6 +169,8 @@ func _run() -> void:
 		_look(_target, 60.0)
 		await _frames(10)
 		await _shot("craters_after")
+	if _want("petrol"):
+		await _petrol("petrol")
 	if _want("mlrs_day"):
 		await _mlrs("mlrs_day")
 	if _want("barrage_night") or _want("burn_night") or _want("flare_night"):
@@ -185,6 +187,24 @@ func _run() -> void:
 		await _burn("burn_night")
 	print("FXSHOTS DONE")
 	quit(0)
+
+
+# Petrol station: unclaimed, then claimed with a tanker at the pumps.
+func _petrol(name: String) -> void:
+	var st: Dictionary = _w.get_petrol_stations()[0]
+	var at: Vector3 = st.pos
+	_look(at, 45.0, 45.0)
+	await _frames(4)
+	await _shot(name + "_station")
+	var id: int = _w.debug_spawn_vehicle("fuel_tanker", at)
+	print("FXSHOTS petrol ", _w.order_vehicle(id, "fuel_run", Vector2(at.x, at.z), Vector2(at.x, at.z)))
+	_w.debug_advance(20.0)
+	_look(at, 30.0, 45.0)
+	await _frames(4)
+	await _shot(name + "_tanker")
+	_look(at, 24.0, 215.0)
+	await _frames(3)
+	await _shot(name + "_tanker_back")
 
 
 # Rocket launcher in the field: the truck, the pod coming up, the ripple and the area it hits.

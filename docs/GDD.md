@@ -8,12 +8,12 @@ This is the design: what the game should be. What is already built, with exact n
 
 | Area | Built | Not built yet |
 |---|---|---|
-| World | Random 768 × 768 m map with two rivers, a lake, bridges, villages and forests; day and night; forest clearing | Petrol stations, capturable sites, old power grid |
+| World | Random 768 × 768 m map with two rivers, a lake, bridges, villages, petrol stations and forests; day and night; forest clearing | Capturable sites, old power grid |
 | Base | 7 wall tiers with upgrade in place, gates, stairs, trenches, minefields, HQ bunker, barracks, tents to huts | Named zones, razor wire, hedgehogs, burnable barriers |
 | Defence | MG towers, automatic turrets, CIWS, searchlights, mortar pit, howitzer | Sniper tower, siren tower, flamethrower bunker, MLRS and illumination shells (next) |
 | Units | Rifle squads, sniper teams, 4×4, MRAP, APC, tank | Special forces, recon teams, other squads and vehicles |
 | Air | Scout helicopter flights, jet strikes, attack helicopters, airstrip with Spectre gunship and gunner seat, drones, aerostat | Own transport helicopters, own jets, aerial mines |
-| Economy | Supply line with command rating, supply depots, survivors, research, wind power, batteries, generators, switchboard | Solar, substations, coal plant (next), fuel runs (next) |
+| Economy | Supply line with command rating, supply depots, survivors, research, fuel runs from petrol stations, wind power, batteries, generators, switchboard | Solar, substations, coal plant (next) |
 | Modes | Survival, fog of war toggle, unlimited test option | Creative mode (next), rush timer and other settings, saving, scenarios |
 | Around the game | EN + NL, graphics presets, first sounds | Night report, radio, photo mode, installer, in-game updater |
 
@@ -59,7 +59,7 @@ This also explains where tanks come from: you don't build them, High Command del
   - **Hospital**: survivors heal faster, more survivor arrivals
   - **Farmstead / grain silo**: food bonus
   - **Water treatment plant**: water bonus
-- **Petrol stations** (next to be built) hold diesel and petrol: claim one and set up a **fuel run**: a truck drives back and forth automatically until it is empty.
+- **Petrol stations** (built) hold a finite 800 to 1,400 L. Claim one by getting there without the dead around, and set up a **fuel run**: an unarmed fuel tanker drives back and forth by itself, by day only, until it is empty.
 
 ### 2.2 Visual detail rules
 
@@ -287,7 +287,7 @@ Seven physical resources, kept deliberately small. All shown in the top bar.
 | **Power** | Windmill, diesel generator, solar (late), captured coal plant | Pumps, searchlights, workshops, greenhouses |
 | **Materials** | **Supply line from High Command** (steady per minute, faster with command rating), supply depots; later scavenging, sawmill (wood), scrapyard, the coal mine supplies steel | Building and repairs |
 | **Ammo** | High Command supply line, supply depots and a daily drop that grows; later an ammo workshop and scavenging | Defences and units |
-| **Fuel** | High Command supply line, supply depots and daily drop; next petrol stations on the map; small refinery (late) | Generators, vehicles, helicopters |
+| **Fuel** | High Command supply line, supply depots and daily drop, petrol stations on the map (fuel tanker); small refinery (late) | Generators, vehicles, helicopters |
 | **Survivors** | Arrivals | Workforce, researchers and units |
 
 Plus two **progress currencies**, not stored in warehouses: **Command Points** (requisitions, §7.5) and **Research Points** (§10).

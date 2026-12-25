@@ -103,6 +103,7 @@ void DPWorld::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_unlimited_points", "enabled"), &DPWorld::set_unlimited_points);
 	ClassDB::bind_method(D_METHOD("get_contacts"), &DPWorld::get_contacts);
 	ClassDB::bind_method(D_METHOD("get_drones"), &DPWorld::get_drones);
+	ClassDB::bind_method(D_METHOD("get_petrol_stations"), &DPWorld::get_petrol_stations);
 	ClassDB::bind_method(D_METHOD("drone_investigate", "station_cell", "x", "y"), &DPWorld::drone_investigate);
 	ClassDB::bind_method(D_METHOD("can_drone_investigate", "station_cell", "x", "y"), &DPWorld::can_drone_investigate);
 	ClassDB::bind_method(D_METHOD("drone_recall", "station_cell"), &DPWorld::drone_recall);
@@ -240,6 +241,8 @@ void DPWorld::_bind_methods() {
 	// Step 3f
 	ADD_SIGNAL(MethodInfo("vehicle_arrived", PropertyInfo(Variant::INT, "vehicle_id")));
 	ADD_SIGNAL(MethodInfo("vehicle_lost", PropertyInfo(Variant::INT, "vehicle_id"), PropertyInfo(Variant::STRING, "name")));
+	ADD_SIGNAL(MethodInfo("station_claimed", PropertyInfo(Variant::INT, "station"), PropertyInfo(Variant::FLOAT, "x"), PropertyInfo(Variant::FLOAT, "y")));
+	ADD_SIGNAL(MethodInfo("fuel_run_ended", PropertyInfo(Variant::INT, "vehicle_id"), PropertyInfo(Variant::INT, "station"), PropertyInfo(Variant::STRING, "reason")));
 	ADD_SIGNAL(MethodInfo("vehicle_order_done", PropertyInfo(Variant::INT, "vehicle_id"), PropertyInfo(Variant::STRING, "order")));
 }
 
@@ -605,6 +608,14 @@ void DPWorld::drain_events() {
 			case dp::GameEvent::TrenchDug:
 				emit_signal("trench_dug", e.a);
 				break;
+			case dp::GameEvent::StationClaimed:
+				emit_signal("station_claimed", e.a, static_cast<double>(e.f), static_cast<double>(e.g));
+				break;
+			case dp::GameEvent::FuelRunEnded:
+				emit_signal("fuel_run_ended", e.a, e.b, String(e.key.c_str()));
+				break;
+			case dp::GameEvent::TankerExploded:
+				break; // FX only
 			case dp::GameEvent::VehicleArrived:
 				emit_signal("vehicle_arrived", e.a);
 				break;
@@ -1778,6 +1789,31 @@ Array DPWorld::get_contacts() const {
 	return out;
 }
 
+// Petrol stations on the map, in the core's order (id = index).
+Array DPWorld::get_petrol_stations() const {
+	Array out;
+	if (!started_) {
+		return out;
+	}
+	for (size_t i = 0; i < game_.petrol_sites().size(); ++i) {
+		const dp::PetrolSite &p = game_.petrol_sites()[i];
+		const dp::Vec2 c = game_.terrain.stations[i].center();
+		Dictionary d;
+		d["id"] = static_cast<int>(i);
+		d["pos"] = world_pos(c.x, c.y);
+		d["x"] = static_cast<double>(c.x);
+		d["y"] = static_cast<double>(c.y);
+		d["fuel"] = static_cast<double>(p.fuel);
+		d["fuel_max"] = static_cast<double>(p.fuel_max);
+		d["claimed"] = p.claimed;
+		d["contested"] = p.contested;
+		d["claim"] = static_cast<double>(std::min(1.0f, p.claim_t / dp::STATION_CLAIM_S));
+		d["tankers"] = game_.petrol_tankers(static_cast<int>(i));
+		out.push_back(d);
+	}
+	return out;
+}
+
 Array DPWorld::get_drones() const {
 	Array out;
 	for (const dp::Structure &s : game_.structures) {
@@ -2317,7 +2353,8 @@ Array DPWorld::get_vehicles() const {
 		d["yaw"] = static_cast<double>(v.yaw);
 		d["hp"] = static_cast<double>(v.hp);
 		d["hp_max"] = static_cast<double>(v.hp_max);
-		d["order"] = String(dp::veh_order_name(v.order));
+		const bool fuel_run = v.tanker.leg != dp::TankerLeg::None; // the way home is part of the run
+		d["order"] = String(fuel_run ? "fuel_run" : dp::veh_order_name(v.order));
 		Array pts; // ground metres, Vector2(world x, world z)
 		if (v.order != dp::VehOrder::Return && v.order != dp::VehOrder::Load) {
 			pts.push_back(Vector2(v.a.x, v.a.y));
@@ -2344,8 +2381,15 @@ Array DPWorld::get_vehicles() const {
 			d["rockets_max"] = dp::MLRS_ROCKETS;
 			d["fire_mission"] = v.mlrs.mission != 0;
 		}
+		if (v.kind == dp::VehicleKind::FuelTanker) {
+			static const char *const LEGS[] = { "", "out", "fill", "home", "drain" };
+			d["load"] = static_cast<double>(v.tanker.load);
+			d["load_max"] = static_cast<double>(dp::TANKER_LOAD_L);
+			d["leg"] = String(LEGS[static_cast<int>(v.tanker.leg)]);
+			d["station"] = fuel_run ? v.tanker.station : -1;
+		}
 		d["ammo_ok"] = per_shot_ok >= dp::AMMO_PER_SHOT[vi.weapon];
-		d["fuel_ok"] = game_.fuel > 0.0f;
+		d["fuel_ok"] = fuel_run || game_.fuel > 0.0f;
 		d["inbound"] = v.inbound;
 		d["in_bay"] = v.in_bay;
 		d["on_apron"] = v.on_apron && !v.in_bay;

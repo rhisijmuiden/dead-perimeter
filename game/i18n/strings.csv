@@ -890,6 +890,9 @@ ERR_NO_GATE,Vehicles need a gate in the wall to drive in.,Voertuigen hebben een 
 ERR_NO_BAY_TYPE,This vehicle needs a heavy hangar.,Dit voertuig heeft een zware hangar nodig.
 ERR_NO_FUEL,No fuel left for the vehicles.,Geen brandstof meer voor de voertuigen.
 ERR_NOT_APC,Only an APC can carry a squad.,Alleen een pantserwagen kan een groep meenemen.
+ERR_NOT_TANKER,Only a fuel tanker can fetch fuel.,Alleen een tankwagen kan brandstof halen.
+ERR_NO_STATION,No petrol station here.,Hier is geen tankstation.
+ERR_STATION_EMPTY,That petrol station is empty.,Dat tankstation is leeg.
 ERR_SQUAD_FAR,That squad is too far from the APC.,Die groep is te ver van de pantserwagen.
 ERR_FULL,The APC already carries a squad.,De pantserwagen heeft al een groep aan boord.
 ERR_EMPTY,There is no squad aboard.,Er is geen groep aan boord.
@@ -927,6 +930,8 @@ TOAST_PATH_LAID,Path laid: {n} cells for {cost} materials.,Pad aangelegd: {n} va
 TOAST_ROAD_REMOVED,{n} road cells taken up.,{n} wegvakken weggehaald.
 RESEARCH_MOTOR_POOL,Motor pool,Wagenpark
 RESEARCH_MOTOR_POOL_DESC,"Mechanics and a garage. High Command can then send a patrol 4×4, an MRAP and an APC by road.","Monteurs en een garage. Het opperbevel kan dan een patrouille-4×4, een MRAP en een pantserwagen over de weg sturen."
+RESEARCH_FUEL_RUNS,Fuel runs,Brandstofritten
+RESEARCH_FUEL_RUNS_DESC,"A fuel tanker (60 CP, garage bay) drives to and fro between a petrol station and your base, 100 L a trip. By day only, and it is unarmed: escort it.","Een tankwagen (60 CP, garageplek) rijdt heen en weer tussen een tankstation en je basis, 100 L per rit. Alleen overdag, en ongewapend: rijd met hem mee."
 RESEARCH_PAVED_ROADS,Paved roads,Verharde wegen
 RESEARCH_PAVED_ROADS_DESC,Asphalt instead of gravel: vehicles drive 1.7× faster on it.,Asfalt in plaats van grind: voertuigen rijden er 1.7× sneller.
 RESEARCH_HEAVY_ARMOUR,Heavy armour,Zwaar pantser
@@ -940,23 +945,26 @@ VEH_MRAP,MRAP,MRAP
 VEH_APC,Wheeled APC,Pantserwagen
 VEH_MBT,Main battle tank,Gevechtstank
 VEH_MLRS,Rocket launcher (MLRS),Raketwerper (MLRS)
+VEH_FUEL_TANKER,Fuel tanker,Tankwagen
 VEH_NAME_PATROL_4X4,Patrol {n},Patrouille {n}
 VEH_NAME_MRAP,MRAP {n},MRAP {n}
 VEH_NAME_APC,APC {n},Pantserwagen {n}
 VEH_NAME_MBT,Tank {n},Tank {n}
 VEH_NAME_MLRS,MLRS {n},MLRS {n}
+VEH_NAME_FUEL_TANKER,Tanker {n},Tankwagen {n}
 VEH_WEAPON_HMG,.50 cal machine gun,.50-mitrailleur
 VEH_WEAPON_RWS,remote .50 cal,op afstand bediende .50
 VEH_WEAPON_30MM,30 mm autocannon,30mm-snelvuurkanon
 VEH_WEAPON_120MM,120 mm gun and coax MG,120mm-kanon en coax-mitrailleur
 VEH_WEAPON_ROCKETS,12 rockets (fire missions only),12 raketten (alleen vuuropdrachten)
+VEH_WEAPON_NONE,unarmed,ongewapend
 VEH_REQUISITIONS,Vehicles,Voertuigen
 VEH_REQUISITIONS_SUB,By road convoy,Per konvooi over de weg
 VEH_BAY_M,Garage bay,Garageplek
 VEH_BAY_L,Hangar bay,Hangarplek
-VEH_CARD_TIP,"Armour {armour} %, {weapon}. Crew of {crew} sleep in your beds.","Pantser {armour} %, {weapon}. {crew} bemanningsleden slapen in je bedden."
-VEH_REQUEST_TIP,Request a {name} for {cost} CP. Crew of {n}. It drives in from the map edge.,Vraag een {name} aan voor {cost} CP. {n} bemanningsleden. Rijdt binnen vanaf de kaartrand.
-VEH_WHY_BEDS,"Crew of {n} needs beds, {free} free. Build barracks or tents.","{n} bemanningsleden hebben bedden nodig, {free} vrij. Bouw barakken of tenten."
+VEH_CARD_TIP,"Armour {armour} %, {weapon}. Crew of {crew} sleep in your beds.","Pantser {armour} %, {weapon}. Bemanning van {crew} slaapt in je bedden."
+VEH_REQUEST_TIP,Request a {name} for {cost} CP. Crew of {n}. It drives in from the map edge.,Vraag een {name} aan voor {cost} CP. Bemanning van {n}. Rijdt binnen vanaf de kaartrand.
+VEH_WHY_BEDS,"Crew of {n} needs beds, {free} free. Build barracks or tents.","Een bemanning van {n} heeft bedden nodig, {free} vrij. Bouw barakken of tenten."
 VEH_BUILD_GATE,Build gate,Bouw poort
 VEH_BUILD_HANGAR,Build hangar,Bouw hangar
 TOAST_VEH_REQUISITIONED,{name} requested. {n} CP paid. The convoy is on its way.,{name} aangevraagd. {n} CP betaald. Het konvooi is onderweg.
@@ -981,6 +989,7 @@ VEH_ABOARD,Aboard: {name},Aan boord: {name}
 VEH_ABOARD_NONE,No squad aboard (room for 1),Geen groep aan boord (plek voor 1)
 VEH_ROCKETS,Rockets loaded: {n} / {max},Raketten geladen: {n} / {max}
 VEH_ROCKETS_RELOAD,Rockets: {n} / {max} · reloads only in its hangar bay,Raketten: {n} / {max} · herlaadt alleen op zijn hangarplek
+VEH_TANK_LOAD,Load: {n} / {max} L,Lading: {n} / {max} L
 VEH_SQUAD_N,Squad {n},Groep {n}
 VSTATE_PARKED,Parked,Geparkeerd
 VSTATE_DRIVING,Driving,Rijdt
@@ -995,6 +1004,7 @@ VORDER_GUARD,Guard,Bewaken
 VORDER_RETURN,Return,Terug
 VORDER_LOAD,Load squad,Inladen
 VORDER_UNLOAD,Unload,Uitladen
+VORDER_FUEL_RUN,Fuel run,Tanken
 VORDER_TEXT_MOVE,"Driving to {m} m {dir}","Rijdt naar {m} m {dir}"
 VORDER_TEXT_MOVE_DONE,"Holding {m} m {dir}","Houdt stand {m} m {dir}"
 VORDER_TEXT_PATROL,Patrolling between two points,Patrouilleert tussen twee punten
@@ -1005,6 +1015,12 @@ VORDER_TEXT_UNLOAD,Unloading the squad,Laadt de groep uit
 VORDER_TEXT_INBOUND,Driving in with the convoy,Rijdt binnen met het konvooi
 VORDER_TEXT_PARKED,Parked,Geparkeerd
 VORDER_TEXT_RETURN,Returning to its bay,Rijdt terug naar zijn plek
+VORDER_TEXT_RUN_OUT,"Driving to the station, {m} m {dir}","Rijdt naar het tankstation, {m} m {dir}"
+VORDER_TEXT_RUN_FILL,"Filling up, {n} L left in the station","Vult de tank, nog {n} L in het station"
+VORDER_TEXT_RUN_HOME,Bringing the fuel home,Brengt de brandstof thuis
+VORDER_TEXT_RUN_DRAIN,Draining into the store,Pompt over in de voorraad
+VORDER_TEXT_RUN_FULL,"Store is full, waiting for room","Voorraad is vol, wacht op ruimte"
+VORDER_TEXT_RUN_NIGHT,Leaves again at dawn,Vertrekt weer bij zonsopgang
 TOOL_VEH_MOVE,Move,Rijden
 TOOL_VEH_PATROL,Patrol,Patrouille
 TOOL_VEH_SORTIE,Sortie,Uitval
@@ -1022,8 +1038,15 @@ VEH_HINT_GUARD,Click the spot to guard (15 m).,Klik de plek om te bewaken (15 m)
 VEH_HINT_INBOUND,Still with the convoy. Orders once it has arrived.,Nog bij het konvooi. Bevelen zodra het er is.
 VEH_HINT_LOAD,Pick a squad within 60 m. It walks to the APC and boards.,Kies een groep binnen 60 m. Die loopt naar de pantserwagen en stapt in.
 VEH_HINT_NO_FUEL,Out of fuel: it can only limp back to its bay (30 % speed).,Brandstof op: het kan alleen terugsukkelen naar zijn plek (30 % snelheid).
+VEH_HINT_TANKER,"Fuel run: pick a petrol station, or right-click one on the ground or the minimap.","Tanken: kies een tankstation, of rechtsklik er een op de grond of de minimap."
+VEH_HINT_FUEL_RUN,It drives to and fro by day until the station is empty. A full tanker explodes when it is lost.,Hij rijdt overdag heen en weer tot het station leeg is. Een volle tankwagen ontploft als je hem verliest.
 VEH_HINT_BLACKOUT,"Driving blacked out: quiet, but slower off-road at night.","Rijdt zonder licht: stil, maar 's nachts langzamer in het terrein."
 VEH_PICK_ROW,{name} · {m} m,{name} · {m} m
+VEH_PICK_STATION,"{m} m {dir} · {n} L","{m} m {dir} · {n} L"
+VEH_PICK_STATION_EMPTY,"{m} m {dir} · empty","{m} m {dir} · leeg"
+VEH_PICK_STATION_UNCLAIMED,not claimed yet,nog niet ingenomen
+VEH_PICK_STATION_TANKERS,tankers: {n},tankwagens: {n}
+VEH_PICK_NO_STATIONS,No petrol station on this map can be reached.,Op deze kaart is geen tankstation bereikbaar.
 VEH_PICK_NO_SQUADS,No squads. Request one on the Troops tab.,Geen groepen. Vraag er een aan op het tabblad Troepen.
 VEH_ERR_NONE,No vehicle selected.,Geen voertuig gekozen.
 VEH_ERR_INBOUND,Still with the convoy.,Nog bij het konvooi.
@@ -1036,6 +1059,7 @@ TOAST_VORDER_GUARD,{name} guards that spot.,{name} bewaakt die plek.
 TOAST_VORDER_RETURN,{name} returns to its bay.,{name} keert terug naar zijn plek.
 TOAST_VORDER_LOAD,{squad} boards {name}.,{squad} stapt in {name}.
 TOAST_VORDER_UNLOAD,{name} unloads its squad.,{name} laadt de groep uit.
+TOAST_VORDER_FUEL_RUN,{name} starts its fuel run.,{name} gaat brandstof halen.
 TOAST_LIGHTS_ON,{name}: lights on.,{name}: lichten aan.
 TOAST_LIGHTS_OFF,{name}: lights off.,{name}: lichten uit.
 TOAST_VEH_IN_POSITION,{name} is in position.,{name} is op positie.
@@ -1059,14 +1083,22 @@ SEL_BAY_NOTE,Vehicles park here when they return.,Voertuigen parkeren hier als z
 ALERT_CONVOY_TITLE,{name} on the road,{name} onderweg
 ALERT_CONVOY_BODY,The convoy arrives in about {s} s. Keep a gate open.,Het konvooi komt over ongeveer {s} s aan. Houd een poort open.
 ALERT_VEH_ARRIVED_TITLE,{name} has arrived,{name} is aangekomen
-ALERT_VEH_ARRIVED_BODY,Crew of {n} reporting. Give it an order.,{n} bemanningsleden melden zich. Geef een bevel.
+ALERT_VEH_ARRIVED_BODY,Crew of {n} reporting. Give it an order.,Bemanning van {n} meldt zich. Geef een bevel.
 ALERT_VEH_LOST_TITLE,{name} destroyed,{name} vernietigd
-ALERT_VEH_LOST_BODY,The crew of {n} did not make it.,De {n} bemanningsleden hebben het niet overleefd.
+ALERT_VEH_LOST_BODY,The crew of {n} did not make it.,De bemanning van {n} heeft het niet overleefd.
 ALERT_VEH_LOST_BODY_NOCREW,The wreck burns for a minute.,Het wrak brandt nog een minuut.
 ALERT_SORTIE_DONE_TITLE,{name}: sortie finished,{name}: uitval klaar
 ALERT_SORTIE_DONE_BODY,All quiet. Back in its bay and ready.,Alles stil. Weer terug op zijn plek en klaar.
 ALERT_VEH_NO_FUEL_TITLE,{name} is out of fuel,{name} heeft geen brandstof
 ALERT_VEH_NO_FUEL_BODY,"Stalled {m} m {dir} of the base. Get fuel, or order it back (30 % speed).","Staat stil {m} m {dir} van de basis. Haal brandstof of stuur het terug (30 % snelheid)."
+ALERT_STATION_CLAIMED_TITLE,Petrol station claimed,Tankstation ingenomen
+ALERT_STATION_CLAIMED_BODY,"{m} m {dir} of the base, {l} L in the tanks. Send a fuel tanker to fetch it.","{m} m {dir} van de basis, {l} L in de tanks. Stuur een tankwagen om het op te halen."
+ALERT_FUEL_RUN_EMPTY_TITLE,{name} emptied its petrol station,{name} heeft zijn tankstation leeggehaald
+ALERT_FUEL_RUN_EMPTY_BODY,"The station {m} m {dir} of the base is dry. Pick another one.","Het station {m} m {dir} van de basis is leeg. Kies een ander."
+ALERT_FUEL_RUN_DEAD_TITLE,{name} turned back,{name} is omgekeerd
+ALERT_FUEL_RUN_DEAD_BODY,"The dead hold the station {m} m {dir} of the base. Clear it first.","De doden houden het station {m} m {dir} van de basis bezet. Ruim ze eerst op."
+ALERT_FUEL_RUN_BLOCKED_TITLE,{name} cannot reach its station,{name} kan zijn tankstation niet bereiken
+ALERT_FUEL_RUN_BLOCKED_BODY,"The way to the station {m} m {dir} of the base is cut. It is driving home.","De weg naar het station {m} m {dir} van de basis is afgesneden. Hij rijdt naar huis."
 NOISE_SRC_VEHICLES,Vehicles,Voertuigen
 NOISE_SRC_TANK_GUN,Tank gun,Tankkanon
 VEH_ENGINE_OFF,engine off,motor uit
@@ -1146,6 +1178,7 @@ ERR_BOMB_HITS_OWN,Your own buildings or people are in the blast,Je eigen gebouwe
 ERR_AIR_REFUSED,The scout helicopter cannot go there,De verkenningsheli kan daar niet heen
 DEATH_BOMB,Killed by one of our own bombs.,Omgekomen door een van onze eigen bommen.
 DEATH_ROCKET,Killed by one of our own rockets.,Omgekomen door een van onze eigen raketten.
+DEATH_TANKER,Killed when a fuel tanker exploded.,Omgekomen toen een tankwagen ontplofte.
 ALERT_AIR_INBOUND_TITLE,Scout helicopter inbound,Verkenningsheli onderweg
 ALERT_AIR_INBOUND_BODY_LURE,Drops the decoy in {s} s.,Dropt het lokaas over {s} s.
 ALERT_AIR_INBOUND_BODY_BOMB,Drops two bombs in {s} s.,Dropt twee bommen over {s} s.

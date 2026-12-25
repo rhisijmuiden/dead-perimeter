@@ -2177,6 +2177,14 @@ void DPWorld::fx_event(const dp::GameEvent &e) {
 		}
 		return;
 	}
+	if (e.type == dp::GameEvent::TankerExploded) { // a tanker that still had fuel aboard
+		const Vector3 p(e.f, ground(e.f, e.g), e.g);
+		fx_.explosion(p, 3.2f);
+		fx_.scorch(p, 7.0f, 300.0f);
+		fx_.fire(p + Vector3(0, 0.5f, 0), 2.4f, 120.0f);
+		knock_trees(e.f, e.g, 6.0f, 13.0f);
+		return;
+	}
 	if (e.type != dp::GameEvent::StructureDestroyed) {
 		return; // WallBreached comes with a StructureDestroyed for the same cell
 	}

@@ -170,6 +170,159 @@ bool TerrainMap::clear_trees(int x, int y) {
 	return any;
 }
 
+namespace {
+
+constexpr int STATION_W = 6, STATION_D = 5; // cells along the road / away from it (2 of them the shop)
+constexpr int STATION_KEEP_R = 48; // cells from the map centre: room for the base
+constexpr int STATION_APART = 60; // cells between two stations
+constexpr float STATION_MAX_STEP = 1.0f; // metres of height difference in the plot
+
+// Map cell of plot cell (u along the road, v away from it; v 0 = next to the road).
+void station_cell(const PetrolStation &s, int u, int v, int &x, int &y) {
+	switch (s.side) {
+		case 0: // road at +y
+			x = s.x + u;
+			y = s.y + STATION_D - 1 - v;
+			break;
+		case 1:
+			x = s.x + STATION_D - 1 - v;
+			y = s.y + u;
+			break;
+		case 2:
+			x = s.x + u;
+			y = s.y + v;
+			break;
+		default:
+			x = s.x + v;
+			y = s.y + u;
+			break;
+	}
+}
+
+// Petrol stations next to the map roads (about 4 on a 384 map). Own RNG stream after everything else,
+// so the rest of the map stays what the seed gave before stations existed.
+void place_stations(TerrainMap &map, uint64_t seed) {
+	Rng rng(seed * 0xA24BAED4963EE407ull + 58u);
+	const int w = map.w, h = map.h;
+	const int want = std::max(2, static_cast<int>(4.0f * static_cast<float>(w * h) / (384.0f * 384.0f) + 0.5f));
+	// Ground the base can drive to: everything joined to the middle of the map without crossing water
+	// other than by bridge, or a bank too steep for a vehicle (some bridges end against one).
+	auto corner_range = [&](int x, int y) {
+		const float a = map.corner(x, y), b = map.corner(x + 1, y), c = map.corner(x, y + 1), d = map.corner(x + 1, y + 1);
+		return std::max({ a, b, c, d }) - std::min({ a, b, c, d });
+	};
+	std::vector<uint8_t> near(static_cast<size_t>(w * h), 0);
+	std::vector<int> open;
+	auto visit = [&](int x, int y) {
+		if (!map.in_bounds(x, y)) {
+			return;
+		}
+		const size_t c = static_cast<size_t>(map.idx(x, y));
+		if (!near[c] && map.cells[c] != Terrain::Water && map.cells[c] != Terrain::House && (map.bridge[c] || corner_range(x, y) < 0.9f)) {
+			near[c] = 1;
+			open.push_back(static_cast<int>(c));
+		}
+	};
+	for (int r = 0; r < w / 2 && open.empty(); ++r) {
+		visit(w / 2 + r, h / 2);
+		visit(w / 2, h / 2 + r);
+		visit(w / 2 - r, h / 2);
+		visit(w / 2, h / 2 - r);
+	}
+	while (!open.empty()) {
+		const int c = open.back();
+		open.pop_back();
+		visit(c % w + 1, c / w);
+		visit(c % w - 1, c / w);
+		visit(c % w, c / w + 1);
+		visit(c % w, c / w - 1);
+	}
+	std::vector<int> road;
+	for (int y = 8; y < h - 8; ++y) {
+		for (int x = 8; x < w - 8; ++x) {
+			const int c = map.idx(x, y);
+			if (map.cells[static_cast<size_t>(c)] == Terrain::Road && !map.bridge[static_cast<size_t>(c)] && near[static_cast<size_t>(c)]) {
+				road.push_back(c);
+			}
+		}
+	}
+	for (int tries = 0; tries < 4000 && !road.empty() && static_cast<int>(map.stations.size()) < want; ++tries) {
+		const int rc = road[static_cast<size_t>(rng.range_i(0, static_cast<int>(road.size()) - 1))];
+		const int rx = rc % w, ry = rc / w;
+		PetrolStation s;
+		s.side = rng.range_i(0, 3);
+		s.w = s.side % 2 == 0 ? STATION_W : STATION_D;
+		s.h = s.side % 2 == 0 ? STATION_D : STATION_W;
+		switch (s.side) { // the road cell lies just outside the open side, half way along
+			case 0:
+				s.x = rx - STATION_W / 2;
+				s.y = ry - STATION_D;
+				break;
+			case 1:
+				s.x = rx - STATION_D;
+				s.y = ry - STATION_W / 2;
+				break;
+			case 2:
+				s.x = rx - STATION_W / 2;
+				s.y = ry + 1;
+				break;
+			default:
+				s.x = rx + 1;
+				s.y = ry - STATION_W / 2;
+				break;
+		}
+		if (s.x < 3 || s.y < 3 || s.x + s.w > w - 3 || s.y + s.h > h - 3) {
+			continue;
+		}
+		const int dx = s.x + s.w / 2 - w / 2, dy = s.y + s.h / 2 - h / 2;
+		bool ok = dx * dx + dy * dy >= STATION_KEEP_R * STATION_KEEP_R;
+		for (const PetrolStation &o : map.stations) {
+			const int ox = s.x - o.x, oy = s.y - o.y;
+			ok = ok && ox * ox + oy * oy >= STATION_APART * STATION_APART;
+		}
+		float lo = 1e9f, hi = -1e9f;
+		for (int v = -1; ok && v <= STATION_D; ++v) { // the plot and a margin of one cell round it
+			for (int u = -1; ok && u <= STATION_W; ++u) {
+				int x, y;
+				station_cell(s, u, v, x, y);
+				const Terrain t = map.at(x, y);
+				const bool inside = u >= 0 && u < STATION_W && v >= 0 && v < STATION_D;
+				ok = t != Terrain::Water && t != Terrain::House && !map.bridge[static_cast<size_t>(map.idx(x, y))] && !(inside && t == Terrain::Road);
+				if (inside) {
+					for (int k = 0; k < 4; ++k) {
+						const float c = map.corner(x + (k & 1), y + (k >> 1));
+						lo = std::min(lo, c);
+						hi = std::max(hi, c);
+					}
+				}
+			}
+		}
+		if (!ok || hi - lo > STATION_MAX_STEP) {
+			continue;
+		}
+		for (int v = -1; v < STATION_D; ++v) {
+			for (int u = 0; u < STATION_W; ++u) {
+				int x, y;
+				station_cell(s, u, v, x, y);
+				const bool shop = v >= 3, pumps = v == 1 && (u == 2 || u == 3);
+				map.cells[static_cast<size_t>(map.idx(x, y))] = shop || pumps ? Terrain::House : Terrain::Road; // v -1: the strip to the road
+				map.clear_trees(x, y);
+			}
+		}
+		map.stations.push_back(s);
+	}
+}
+
+} // namespace
+
+Vec2 PetrolStation::bay(int i) const {
+	int x, y;
+	station_cell(*this, 0, 0, x, y);
+	const float along = i == 0 ? 0.75f : static_cast<float>(STATION_W) - 0.75f; // cells
+	const float cx = static_cast<float>(x) + 0.5f, cy = static_cast<float>(y) + 0.5f;
+	return side % 2 == 0 ? Vec2{ (static_cast<float>(x) + along) * CELL, cy * CELL } : Vec2{ cx * CELL, (static_cast<float>(y) + along) * CELL };
+}
+
 void generate_terrain(TerrainMap &map, uint64_t seed, int w, int h) {
 	Rng rng(seed);
 	const uint32_t s32 = static_cast<uint32_t>(seed ^ (seed >> 32));
@@ -179,6 +332,7 @@ void generate_terrain(TerrainMap &map, uint64_t seed, int w, int h) {
 	map.bridge.assign(static_cast<size_t>(w * h), 0);
 	map.corner_h.assign(static_cast<size_t>((w + 1) * (h + 1)), 0.0f);
 	map.houses.clear();
+	map.stations.clear();
 	map.trees.clear();
 
 	// --- Water features: one river crossing the map away from the centre, one lake.
@@ -360,8 +514,19 @@ void generate_terrain(TerrainMap &map, uint64_t seed, int w, int h) {
 		}
 	}
 
+	place_stations(map, seed); // needs the banks as they are now
+
 	// Flatten under houses and roads a bit so boxes sit nicely.
-	for (const House &hs : map.houses) {
+	std::vector<House> flat = map.houses;
+	for (const PetrolStation &s : map.stations) {
+		House f;
+		f.x = s.x;
+		f.y = s.y;
+		f.w = s.w;
+		f.h = s.h;
+		flat.push_back(f);
+	}
+	for (const House &hs : flat) {
 		float avg = 0.0f;
 		int n = 0;
 		for (int y = hs.y; y <= hs.y + hs.h; ++y) {

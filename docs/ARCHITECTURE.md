@@ -2753,6 +2753,47 @@ Numbers: `MLRS_*` in `game.h`.
 - UI: two rows in the Artillery section (no rounds picker for the salvo; without a launcher a link to the Vehicles
   tab), scatter circle at the cursor with a Flare ring and a tip line on `danger`, rockets loaded in the vehicle row.
 
+## Petrol stations and the fuel run
+
+Finite fuel out on the map, fetched by a tanker that drives itself. Design source: GDD §2.1 and
+`docs/units/vehicles.md` §4.3. Core: `terrain.cpp` (`place_stations`), `game_petrol.cpp`, numbers `STATION_*` and
+`TANKER_*` in `game.h`; tests `tests/core/test_petrol.cpp`.
+
+### Stations
+- `TerrainMap::stations`, about 4 on a 384 map, own RNG stream (the rest of a seed's map does not change except where
+  a station stands). Plot 6 x 5 cells beside a road: shop (House cells), forecourt (Road cells), pump island (House
+  cells). At least 48 cells from the map centre and 60 cells apart, and only where a vehicle can get from the centre
+  (flood fill over ground without water or steep banks, run after the bridges are raised).
+- Stock 800 to 1400 L, never refilled. Not a structure: the dead ignore it and it cannot be destroyed.
+- **Claiming**: own vehicle or soldier within 16 m and no dead within 25 m for 6 s. The dead stop the clock, leaving
+  resets it. Claimed for good.
+
+### Fuel tanker (`fuel_tanker`)
+- Research `fuel_runs` (economy, 25 RP, 2 h, after `motor_pool`). 60 CP, crew 1, 300 HP, no armour, unarmed, M bay,
+  fits through any gate.
+- Order `fuel_run`, `a` = a point within 14 m of a station (`ERR_NOT_TANKER`, `ERR_NO_STATION`, `ERR_STATION_EMPTY`,
+  or no route). It uses base fuel like any vehicle, but keeps driving at full speed when the store is empty.
+- Legs (`TankerLeg`): **Out** (order `fuel_run`), **Fill** (100 L in 30 s, claims the station first if needed), **Home**
+  (order `return`), **Drain** (20 s, only as far as the store has room, waits when it is full), and out again. By day
+  only: at dusk it goes home with what it has and leaves again at dawn. Two tankers can fill at one station.
+- Any other order ends the run and keeps the load; it drains on the next return home. The run ends by itself with
+  `fuel_run_ended(vehicle_id, station, reason)`: `empty`, `dead` (30 s without a claim) or `blocked` (the way was cut).
+- Destroyed with a load: blast 9 m deadly, 20 m hurt, structures within 6 m, vehicles too (own things are not
+  spared, `DEATH_TANKER`), noise 2.5 x a wreck. Blasts are resolved after the vehicle loop.
+
+### API (DPWorld)
+- `get_petrol_stations()` -> `[{id, pos, x, y, fuel, fuel_max, claimed, contested, claim (0..1), tankers}]`.
+- `get_vehicles()` adds `load`, `load_max`, `leg` (`"" out fill home drain`), `station` (-1 none) for a tanker; `order`
+  reads `fuel_run` for the whole run, the way home included.
+- Signals `station_claimed(station, x, y)`, `fuel_run_ended(vehicle_id, station, reason)`.
+
+### Render and UI
+- `dp_buildings` `petrol_station()` (one mesh per station) and `station_flag()` (up once claimed). The tanker is
+  vehicle model 5. `TankerExploded`: large explosion, scorch mark, 120 s fire, trees flattened.
+- Vehicles tab: tanker card, load in the vehicle row, "Fuel run" with a station picker (nearest first, litres left).
+  Right-click on a station (ground or minimap) with a tanker selected starts the run. Minimap: small squares, Sodium
+  once claimed, hollow when empty.
+
 ## Air wing: helipads and attack helicopters
 
 Playtest 2026-12-20 (Reinder): more troops and air units, starting with the helipad. Design source:

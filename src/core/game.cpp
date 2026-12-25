@@ -325,6 +325,7 @@ void Game::new_game(uint64_t p_seed) {
 	place_command_post();
 	find_supply_entry();
 	reset_vehicles(); // step 3f (own RNG stream); needs the terrain and the post
+	reset_petrol();
 	reset_economy();
 	// Balance pass 2: survivor arrivals for the rest of day 1 (own RNG stream).
 	arrival_rng_ = Rng(p_seed * 0xD1B54A32D192ED03ull + 7u);
@@ -2313,6 +2314,7 @@ void Game::substep(float dt) {
 		add_kills(r.kills);
 	}
 	update_soldiers(dt); // step 3d: squads fire and walkers bite soldiers on the ground
+	update_petrol(dt);
 	update_vehicles(dt, game_hours); // step 3f: vehicles drive, fire, get bitten, crush, burn fuel
 	if (game_over) {
 		return;

@@ -286,7 +286,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 		# Step 3f: right-click on the ground with a vehicle selected = Move there.
 		if tool == "" and selected_vehicle >= 0 and _hover.x >= 0:
-			order_vehicle_to("move", _hover_point(), _hover_point())
+			quick_order_vehicle(_hover_point())
 			get_viewport().set_input_as_handled()
 			return
 		if tool == "wall" and _chain_from.x >= 0:
@@ -625,7 +625,7 @@ func minimap_secondary(cell: Vector2i) -> bool:
 		quick_order_squad(cell)
 		return true
 	if selected_vehicle >= 0:
-		order_vehicle_to("move", _hover_point(), _hover_point())
+		quick_order_vehicle(_hover_point())
 		return true
 	if selected.x >= 0 and str(world.call("get_cell_info", selected).get("structure", "")) == "drone_station":
 		drone_station = world.call("get_cell_info", selected).get("origin", selected)
@@ -3105,6 +3105,30 @@ func order_vehicle_to(order: String, a: Vector3, b: Vector3) -> bool:
 	return false
 
 
+## Right-click order for the selected vehicle: a fuel tanker sent to a petrol station starts a
+## fuel run there, everything else drives to the point.
+func quick_order_vehicle(at: Vector3) -> bool:
+	if str(vehicle(selected_vehicle).get("kind", "")) == "fuel_tanker":
+		var st := petrol_station_at(at)
+		if not st.is_empty():
+			return order_vehicle_to("fuel_run", st.pos, st.pos)
+	return order_vehicle_to("move", at, at)
+
+
+## The petrol station within STATION_CLICK_M of a world point, or {}.
+func petrol_station_at(at: Vector3) -> Dictionary:
+	if not world.has_method("get_petrol_stations"):
+		return {}
+	var best := {}
+	var best_d: float = Catalog.STATION_CLICK_M
+	for st in world.call("get_petrol_stations"):
+		var d := Vector2(st.pos.x - at.x, st.pos.z - at.z).length()
+		if d <= best_d:
+			best_d = d
+			best = st
+	return best
+
+
 ## APC: load squad `squad_id` (b.x carries the squad id) / unload where it stands.
 func order_apc(order: String, squad_id := -1) -> bool:
 	var v := vehicle(selected_vehicle)
@@ -3157,7 +3181,7 @@ func _draw_vehicle_selection(v: Dictionary) -> void:
 		"guard":
 			_disc(pts[0], Catalog.VEHICLE_GUARD_RADIUS_M, Color(T.ACCENT, 0.07))
 			_band_ring(pts[0], Catalog.VEHICLE_GUARD_RADIUS_M, Color(T.ACCENT, 0.85), 0.35)
-		"move", "sortie":
+		"move", "sortie", "fuel_run":
 			_route_dash(here, pts[0], Color(T.ACCENT, 0.85))
 			_band_ring(pts[0], 1.4, Color(T.ACCENT, 0.9), 0.35, 20)
 

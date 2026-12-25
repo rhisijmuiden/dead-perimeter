@@ -12,7 +12,7 @@ namespace dp {
 
 namespace {
 
-constexpr int REQ_VEHICLE_FIRST = 3; // requisition kinds 3..7 (game_defence.cpp REQS)
+constexpr int REQ_VEHICLE_FIRST = 3; // requisition kinds 3..8 (game_defence.cpp REQS)
 constexpr float SQRT2 = 1.41421356f;
 
 const VehicleInfo VEH[VEH_KINDS] = {
@@ -29,6 +29,8 @@ const VehicleInfo VEH[VEH_KINDS] = {
 			40.0f * DEG, 50.0f * DEG, true, 3.7f, 3.5f },
 	{ "mlrs", "MLRS", 2, 350, 3, 600.0f, 0.3f, 5.0f, 12.0f, WEAPON_ROCKETS, 0.0f, 35.0f, 12.0f, 6.0f, static_cast<int>(Research::Mlrs), 7.6f,
 			25.0f * DEG, 60.0f * DEG, false, 2.9f, 2.7f },
+	{ "fuel_tanker", "Tanker", 1, 60, 1, 300.0f, 0.0f, 5.0f, 11.0f, WEAPON_NONE, 0.0f, 30.0f, 10.0f, 4.0f, static_cast<int>(Research::FuelRuns), 7.0f,
+			60.0f * DEG, 80.0f * DEG, false, 2.0f, 2.4f },
 };
 
 float weapon_range(int w) {
@@ -161,6 +163,8 @@ const char *veh_order_name(VehOrder o) {
 			return "guard";
 		case VehOrder::Load:
 			return "load";
+		case VehOrder::FuelRun:
+			return "fuel_run";
 		default:
 			return "return";
 	}
@@ -1199,7 +1203,7 @@ VehicleOrderCheck Game::check_vehicle_order(int id, const std::string &order, Ve
 		return r;
 	}
 	const bool known = order == "return" || order == "move" || order == "patrol" || order == "sortie" || order == "guard" || order == "load" ||
-			order == "unload";
+			order == "unload" || order == "fuel_run";
 	if (!known) {
 		r.reason = "ERR_UNKNOWN_ORDER";
 		return r;
@@ -1245,7 +1249,24 @@ VehicleOrderCheck Game::check_vehicle_order(int id, const std::string &order, Ve
 		r.ok = true;
 		return r;
 	}
-	if (order != "return" && !(fuel > 0.0f)) {
+	int station = -1;
+	if (order == "fuel_run") { // `a`: a point at the petrol station
+		if (v->kind != VehicleKind::FuelTanker) {
+			r.reason = "ERR_NOT_TANKER";
+			return r;
+		}
+		station = petrol_station_near(a.x, a.y);
+		if (station < 0) {
+			r.reason = "ERR_NO_STATION";
+			return r;
+		}
+		if (petrol_[static_cast<size_t>(station)].fuel <= 0.0f) {
+			r.reason = "ERR_STATION_EMPTY";
+			return r;
+		}
+		a = terrain.stations[static_cast<size_t>(station)].bay(0);
+	}
+	if (order != "return" && station < 0 && !(fuel > 0.0f)) { // a fuel run is what ends a drought
 		r.reason = "ERR_NO_FUEL";
 		return r;
 	}
@@ -1338,6 +1359,8 @@ bool Game::order_vehicle(int id, const std::string &order, Vec2 a, Vec2 b) {
 		v.mlrs.rounds_left = 0;
 		v.mlrs.rolled = false;
 	}
+	v.tanker.leg = TankerLeg::None; // any order ends the fuel run (it keeps its load)
+	v.tanker.station = -1;
 	v.arrived = false;
 	v.done_sent = false;
 	v.sortie_back = false;
@@ -1368,6 +1391,20 @@ bool Game::order_vehicle(int id, const std::string &order, Vec2 a, Vec2 b) {
 			so.path_tx = so.path_ty = -1.0f;
 		}
 		friendly_version_ = ~0u; // the APC may lie outside the friendly window
+		return true;
+	}
+	if (order == "fuel_run") {
+		v.tanker.station = petrol_station_near(a.x, a.y);
+		v.tanker.bay = 0;
+		v.tanker.leg = TankerLeg::Out;
+		v.done_sent = true;
+		if (clock.is_night() || v.tanker.load >= TANKER_LOAD_L - 0.01f) { // waits at home for the morning / brings its load in first
+			tanker_go_home(v);
+			return true;
+		}
+		v.order = VehOrder::FuelRun;
+		v.a = v.b = terrain.stations[static_cast<size_t>(v.tanker.station)].bay(0);
+		vehicle_set_goal(v, v.a.x, v.a.y, false, &chk);
 		return true;
 	}
 	if (order == "return") {
@@ -1525,6 +1562,10 @@ void Game::update_vehicles(float dt, float game_hours) {
 			return;
 		}
 	}
+	flush_tanker_blasts();
+	if (game_over) {
+		return;
+	}
 	vehicle_separation(dt);
 	vehicle_squads(dt);
 	// Wrecks go after VEH_WRECK_S.
@@ -1562,6 +1603,9 @@ void Game::update_vehicle(Vehicle &v, float dt, float game_hours, bool night) {
 	v.impact_t += dt;
 	v.firing = std::max(0.0f, v.firing - dt * 0.5f);
 	vehicle_bay_unstick(v, dt);
+	if (v.kind == VehicleKind::FuelTanker) {
+		update_tanker(v, dt, night);
+	}
 	vehicle_goal(v, dt);
 	vehicle_drive(v, dt, night);
 	if (v.kind == VehicleKind::Mbt && !v.in_bay && v.speed > 0.2f) {
@@ -1661,7 +1705,7 @@ bool Game::vehicle_order_retry(Vehicle &v, float dt) {
 
 // Order logic: where the vehicle should be going now.
 void Game::vehicle_goal(Vehicle &v, float dt) {
-	if (v.order == VehOrder::Move || v.order == VehOrder::Sortie || v.order == VehOrder::Patrol) {
+	if (v.order == VehOrder::Move || v.order == VehOrder::Sortie || v.order == VehOrder::Patrol || v.order == VehOrder::FuelRun) {
 		if (vehicle_order_retry(v, dt) && v.order != VehOrder::Move) {
 			return; // sortie: no quiet wait short of its target; patrol: keeps patrolling
 		}
@@ -1761,6 +1805,7 @@ void Game::vehicle_goal(Vehicle &v, float dt) {
 			return;
 		}
 		case VehOrder::Load:
+		case VehOrder::FuelRun: // update_tanker
 			return;
 	}
 }
@@ -1861,6 +1906,7 @@ void Game::vehicle_bay_unstick(Vehicle &v, float dt) {
 		case VehOrder::Move:
 		case VehOrder::Sortie:
 		case VehOrder::Guard:
+		case VehOrder::FuelRun:
 		case VehOrder::Patrol: {
 			const Vec2 p = v.order == VehOrder::Patrol && v.patrol_leg != 0 ? v.b : v.a;
 			if (v.order == VehOrder::Sortie || v.has_goal || v.order == VehOrder::Patrol) {
@@ -2122,7 +2168,7 @@ void Game::vehicle_drive(Vehicle &v, float dt, bool night) {
 	if (!vi.crushes && v.contacts > 0) {
 		sp *= VEH_CROWD_MULT;
 	}
-	if (!(fuel > 0.0f) && !v.inbound) {
+	if (!(fuel > 0.0f) && !v.inbound && v.tanker.leg == TankerLeg::None) { // on a fuel run it burns its own
 		sp *= v.order == VehOrder::Return ? VEH_LIMP_MULT : 0.0f;
 	}
 	if (wait_gate) {
@@ -2764,6 +2810,11 @@ void Game::vehicle_destroyed(Vehicle &v) {
 		v.inbound = false;
 	}
 	v.mlrs = LauncherState();
+	if (v.kind == VehicleKind::FuelTanker && v.tanker.load >= 1.0f) {
+		tanker_blasts_.push_back(Vec2{ v.x, v.y });
+		wreck_noise_ = TANKER_NOISE;
+	}
+	v.tanker = TankerState();
 	v.crew.clear(); // crew lost
 	jobs_dirty_ = true;
 	// A squad aboard goes down with it; one walking over just stops.
@@ -2924,6 +2975,10 @@ void Game::vehicle_splash(Vehicle &v, float x, float y, float radius, float dmg_
 
 void Game::vehicle_weapons(Vehicle &v, float dt) {
 	const VehicleInfo &vi = vehicle_info(v.kind);
+	if (vi.weapon == WEAPON_NONE) {
+		v.turret_yaw = v.yaw;
+		return;
+	}
 	if (vi.weapon == WEAPON_ROCKETS) {
 		update_launcher(v, dt); // no gun of its own: fire missions only (game_mlrs.cpp)
 		return;

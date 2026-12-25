@@ -22,10 +22,11 @@ Out of scope here (covered by other branches): infantry, helicopters and jets, t
 - **Orders (built):** move, patrol between two points, sortie (clear an area and come home), guard, return; the APC also loads and unloads a squad.
 - **Buildings (built):** garage (2 M bays, research `motor_pool`), heavy hangar (2 L bays, research `heavy_armour`), a vehicle gate of 3 cells for the APC and the tank, gravel paths and paved roads. At most 12 vehicles.
 - **Driving (built):** headlights toggle, engine off after 10 s standing still, APC and tank crush the dead, the tank drives through forest and flattens it.
+- **Fuel run (built):** the fuel tanker fetches fuel from petrol stations, see §4.3.
 - **Not built:** every other vehicle, field fuel tanks, wreck recovery, thermal sights, upgrades (§9).
 - **Unlocking goes through research.** The game has no ranks (decided 2026-12-24). *Step* below is the order in which vehicles should become available.
 
-**Next to be built** with the remaining game content: a fuel run from petrol stations (§4.3) and quiet outposts (§4.6). The rocket launcher (MLRS) is also a vehicle, see the artillery doc §3.8.
+**Next to be built** with the remaining game content: quiet outposts (§4.6). The rocket launcher (MLRS) is also a vehicle, see the artillery doc §3.8.
 
 ## 1. Design rules for all vehicles
 
@@ -55,7 +56,7 @@ A vehicle adds to the base's Noise Level while it moves or idles. Words used bel
 
 ### 2.2 Fuel
 
-Fuel comes from the High Command supply line, supply depots and the daily drop; petrol stations are next. Litres per in-game hour of driving; idling costs 20% of that.
+Fuel comes from the High Command supply line, supply depots the daily drop, and petrol stations on the map (§4.3). Litres per in-game hour of driving; idling costs 20% of that.
 
 | Class | Litres per hour |
 |---|---|
@@ -89,7 +90,7 @@ As built a night pays 10 + 5 × night number, +5 without a breach, and 0.2 CP pe
 |---|---|---|---|---|---|---|---|---|
 | 1 | Utility pickup | Pick-up | Scavenging, light transport | 1 | 30 | Medium | M | Core |
 | 2 | Cargo truck | Vrachtwagen | Supply runs, troop transport | 1 | 40 | Medium | M | Core |
-| 3 | Fuel tanker | Tankwagen | Fuel runs from petrol stations | 1 | 60 | Medium | M | Core |
+| 3 | Fuel tanker | Tankwagen | Fuel runs from petrol stations | 1 | 60 | Medium | M | **Built** |
 | 4 | Gun truck | Gewapende pick-up | Cheap mobile MG | 1 | 50 | Medium | M | Core |
 | 5 | Light tactical 4×4 (was: light armoured car) | Licht tactisch voertuig | Road patrol, horde thinning | 2 | 90 | Medium | M | **Built** |
 | 6 | Armoured bulldozer | Gepantserde bulldozer | Clear wrecks, dig ditches, push the dead | 2 | 100 | High | L | Core |
@@ -137,14 +138,15 @@ As built a night pays 10 + 5 × night number, +5 without a breach, and 0.2 CP pe
 
 ### 4.3 Fuel tanker — `veh_fuel_tanker`
 
-- **Role:** The **fuel run** from GDD §2.1 (next to be built; a truck or this tanker). Assign it to a claimed petrol station; it drives back and forth until the station is empty. Also refuels vehicles and generators at outposts.
+- **Built.** Numbers in `ARCHITECTURE.md`, section "Petrol stations and the fuel run".
+- **Role:** The **fuel run** from GDD §2.1. Assign it to a petrol station; it drives back and forth by day, 100 L a trip, until the station is empty. It claims the station itself if no dead are near. Later: also refuels vehicles and generators at outposts.
 - **Weapons:** none.
 - **Crew:** 1.
-- **Noise:** Medium. **Fuel:** Medium (uses some of its own load).
+- **Noise:** Medium. **Fuel:** Medium.
 - **Cost / unlock:** 60 CP, step 1, needs research *Fuel runs*.
 - **Bay:** M.
 - **Strengths:** turns the map's petrol stations into a steady fuel income without clicks.
-- **Weaknesses:** **explodes** when destroyed: big fireball, burning fuel spreads on the road, thick black smoke for minutes, and an Extreme noise spike. Never park it next to the wall.
+- **Weaknesses:** unarmed and thin-skinned (300 HP, no armour). With fuel aboard it **explodes** when destroyed, also hitting your own people, vehicles and buildings: big fireball, burning fuel spreads on the road, thick black smoke for minutes, and an Extreme noise spike. Never park it next to the wall.
 - **Visual notes:** 6×6 chassis with a cylindrical tank, hazard placards (generic diamond, no text), hose reels at the back. Fuel drips and stains on the tarmac at the station. On destruction: the GDD fire rule applies (long burn, black smoke drifting with the wind, scorched wreck).
 
 ### 4.4 Ammo carrier — `veh_ammo_truck` (Extended)
@@ -396,5 +398,5 @@ Vehicle upgrades are bought once per vehicle type, not per vehicle, to avoid mic
 ## 11. Questions from the first draft
 
 1. **Crew:** settled by the build. The crew are named soldiers who come with the vehicle, need beds, and are lost with it.
-2. **Unbuilt vehicles:** only the fuel run and the outposts are on the list of remaining content agreed on 2026-12-22. As it stands, the others (Core and Extended) come after the release.
+2. **Unbuilt vehicles:** the fuel run is built; of the rest only the outposts are on the list of remaining content agreed on 2026-12-22. As it stands, the others (Core and Extended) come after the release.
 3. **Bridge weight classes:** not built, every vehicle can cross every bridge. Leave it that way unless a playtest asks for it.

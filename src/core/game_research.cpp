@@ -73,6 +73,8 @@ const ResearchInfo NODES[RESEARCH_COUNT] = {
 	// Artillery: illumination flares (light up or lure), first for the mortar, then the long-burning howitzer round.
 	{ "illumination_rounds", "defence", 25, 2.0f, R(Research::MortarPit), "" },
 	{ "long_burn_illumination", "defence", 45, 4.0f, R(Research::Howitzer), "", R(Research::IlluminationRounds) },
+	// Petrol stations: the tanker that empties them.
+	{ "fuel_runs", "economy", 25, 2.0f, R(Research::MotorPool), "fuel_tanker" },
 };
 const ResearchInfo NO_NODE = { "", "", 0, 0.0f, -1, "" };
 

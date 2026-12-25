@@ -108,7 +108,7 @@ inline float mg_gun_pitch(bool on_wall) { return on_wall ? 0.06f : 0.12f; } // r
 // Step 3f: height of a vehicle's gun axis (turret pivot) above the ground; the vehicle models are
 // built to these (tracers then start at the drawn muzzle, see update_vehicle_visuals).
 inline float vehicle_turret_height(dp::VehicleKind k) {
-	static constexpr float H[dp::VEH_KINDS] = { 2.3f, 2.95f, 2.4f, 2.0f, 1.8f }; // 4x4, MRAP, APC, tank, MLRS pod pivot
+	static constexpr float H[dp::VEH_KINDS] = { 2.3f, 2.95f, 2.4f, 2.0f, 1.8f, 1.0f }; // 4x4, MRAP, APC, tank, MLRS pod pivot, tanker (its tank)
 	const int i = static_cast<int>(k);
 	return H[i < 0 ? 0 : (i >= dp::VEH_KINDS ? dp::VEH_KINDS - 1 : i)];
 }
@@ -232,6 +232,7 @@ public:
 	void set_unlimited_points(bool enabled);
 	Array get_contacts() const;
 	Array get_drones() const;
+	Array get_petrol_stations() const; // [{id, pos, x, y, cell, fuel, fuel_max, claimed, contested, claim, tankers}]
 	bool drone_investigate(const Vector2i &station_cell, double x, double y);
 	Dictionary can_drone_investigate(const Vector2i &station_cell, double x, double y) const;
 	bool drone_recall(const Vector2i &station_cell);
@@ -625,6 +626,9 @@ private:
 	void build_terrain_mesh();
 	void build_water_mesh();
 	void build_houses();
+	void build_stations();
+	void update_stations();
+	std::vector<Node3D *> station_flags_; // per petrol station, shown once claimed (children of content_)
 	void rebuild_trees();
 	void rebuild_walls();
 	void update_wall_colors();

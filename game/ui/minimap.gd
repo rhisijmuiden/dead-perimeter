@@ -2,7 +2,7 @@ extends Control
 ## Overview map, bottom left: the whole map north-up (terrain, roads, buildings, walls from
 ## DPWorld.get_minimap_image), with live layers on top: radar / sensor contacts (Flare), squads
 ## and vehicles (Sodium, the selected one ringed in Bone), drones (Moonlight) and the camera's
-## view on the ground.
+## view on the ground. Petrol stations are small squares (Sodium once claimed, hollow when empty).
 ##
 ## Mouse: left-click or drag moves the camera there; with a point tool on (send drone, move
 ## aerostat, air support, guard, vehicle orders) a left-click uses it on that spot. Right-click
@@ -23,6 +23,7 @@ var _version := -1
 var _map := Vector2i(1, 1)    # map size in cells
 var _contacts: Array = []
 var _drones: Array = []
+var _stations: Array = []
 var _poll := 0.0
 var _dragging := false
 
@@ -60,6 +61,7 @@ func _process(delta: float) -> void:
 					_tex.update(img)
 	_contacts = world.call("get_contacts") if world.has_method("get_contacts") else []
 	_drones = world.call("get_drones") if world.has_method("get_drones") else []
+	_stations = world.call("get_petrol_stations") if world.has_method("get_petrol_stations") else []
 	queue_redraw()
 
 
@@ -135,6 +137,17 @@ func _draw() -> void:
 			var c := _px((cp.x + 0.5) * CELL_M, (cp.y + 0.5) * CELL_M)
 			draw_colored_polygon(PackedVector2Array([c + Vector2(0, -5), c + Vector2(5, 0), c + Vector2(0, 5), c + Vector2(-5, 0)]), T.ACCENT)
 			draw_polyline(PackedVector2Array([c + Vector2(0, -5), c + Vector2(5, 0), c + Vector2(0, 5), c + Vector2(-5, 0), c + Vector2(0, -5)]), T.BG, 1.0, true)
+	# Petrol stations: a square on a dark plate. Sodium = claimed, Bone = still to claim, hollow = empty.
+	for st in _stations:
+		var p := _px(float(st.get("x", 0.0)), float(st.get("y", 0.0)))
+		var box := Rect2(p - Vector2(3.5, 3.5), Vector2(7, 7))
+		var col: Color = T.ACCENT if bool(st.get("claimed", false)) else T.TEXT
+		draw_rect(box.grow(1.5), Color(T.BG, 0.9))
+		if float(st.get("fuel", 0.0)) <= 0.0:
+			draw_rect(box, T.TEXT_MUTED, false, 1.0)
+		else:
+			draw_rect(box, col, false, 1.5)
+			draw_rect(Rect2(p - Vector2(1.2, 1.2), Vector2(2.4, 2.4)), col)
 	# Contacts: radar / sensor / sighted groups of the dead. Roaming hordes get a heavier ring.
 	for c in _contacts:
 		if not (c is Dictionary):
