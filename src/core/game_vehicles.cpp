@@ -12,7 +12,7 @@ namespace dp {
 
 namespace {
 
-constexpr int REQ_VEHICLE_FIRST = 3; // requisition kinds 3..8 (game_defence.cpp REQS)
+constexpr int REQ_VEHICLE_FIRST = 3; // requisition kinds 3..9 (game_defence.cpp REQS)
 constexpr float SQRT2 = 1.41421356f;
 
 const VehicleInfo VEH[VEH_KINDS] = {
@@ -31,6 +31,9 @@ const VehicleInfo VEH[VEH_KINDS] = {
 			25.0f * DEG, 60.0f * DEG, false, 2.9f, 2.7f },
 	{ "fuel_tanker", "Tanker", 1, 60, 1, 300.0f, 0.0f, 5.0f, 11.0f, WEAPON_NONE, 0.0f, 30.0f, 10.0f, 4.0f, static_cast<int>(Research::FuelRuns), 7.0f,
 			60.0f * DEG, 80.0f * DEG, false, 2.0f, 2.4f },
+	// Its machine gun is part of the unfolded post (no gun on the road).
+	{ "outpost_kit", "Outpost", 1, 100, 5, 300.0f, 0.0f, 5.0f, 11.0f, 0, 0.3f, 30.0f, 10.0f, 4.0f, static_cast<int>(Research::OutpostKit), 7.0f,
+			120.0f * DEG, 80.0f * DEG, false, 2.0f, 2.4f },
 };
 
 float weapon_range(int w) {
@@ -165,6 +168,8 @@ const char *veh_order_name(VehOrder o) {
 			return "load";
 		case VehOrder::FuelRun:
 			return "fuel_run";
+		case VehOrder::Deploy:
+			return "deploy";
 		default:
 			return "return";
 	}
@@ -1203,7 +1208,7 @@ VehicleOrderCheck Game::check_vehicle_order(int id, const std::string &order, Ve
 		return r;
 	}
 	const bool known = order == "return" || order == "move" || order == "patrol" || order == "sortie" || order == "guard" || order == "load" ||
-			order == "unload" || order == "fuel_run";
+			order == "unload" || order == "fuel_run" || order == "deploy";
 	if (!known) {
 		r.reason = "ERR_UNKNOWN_ORDER";
 		return r;
@@ -1265,6 +1270,25 @@ VehicleOrderCheck Game::check_vehicle_order(int id, const std::string &order, Ve
 			return r;
 		}
 		a = terrain.stations[static_cast<size_t>(station)].bay(0);
+	}
+	if (order == "deploy") {
+		if (v->kind != VehicleKind::OutpostKit) {
+			r.reason = "ERR_NOT_OUTPOST";
+			return r;
+		}
+		const Vec2 c = cp_center();
+		if (std::hypot(a.x - c.x, a.y - c.y) < OUTPOST_MIN_BASE_M) { // NaN: ERR_OFF_MAP below
+			r.reason = "ERR_NEAR_BASE";
+			return r;
+		}
+		if (v->post.stage != PostStage::Folded && std::hypot(a.x - v->x, a.y - v->y) <= OUTPOST_HERE_M) {
+			if (v->post.stage == PostStage::Pack) {
+				r.ok = true; // stays after all
+			} else {
+				r.reason = "ERR_ALREADY_DEPLOYED";
+			}
+			return r;
+		}
 	}
 	if (order != "return" && station < 0 && !(fuel > 0.0f)) { // a fuel run is what ends a drought
 		r.reason = "ERR_NO_FUEL";
@@ -1328,6 +1352,18 @@ bool Game::order_vehicle(int id, const std::string &order, Vec2 a, Vec2 b) {
 		return false;
 	}
 	Vehicle &v = *vehicle_mut(id);
+	if (v.post.stage != PostStage::Folded) { // an outpost first packs up; update_outpost gives the order again then
+		if (order == "deploy" && std::hypot(a.x - v.x, a.y - v.y) <= OUTPOST_HERE_M) {
+			v.post.stage = PostStage::Unfold;
+			v.post.next.clear();
+			return true;
+		}
+		v.post.stage = PostStage::Pack;
+		v.post.next = order;
+		v.post.next_a = a;
+		v.post.next_b = b;
+		return true;
+	}
 	if (order == "unload") {
 		Squad *q = squad_mut(v.squad_aboard);
 		v.squad_aboard = 0;
@@ -1416,6 +1452,11 @@ bool Game::order_vehicle(int id, const std::string &order, Vec2 a, Vec2 b) {
 		}
 		return true;
 	}
+	if (order == "deploy") {
+		v.order = VehOrder::Deploy;
+		vehicle_set_goal(v, a.x, a.y, false, &chk);
+		return true;
+	}
 	v.order = order == "move" ? VehOrder::Move : (order == "patrol" ? VehOrder::Patrol : (order == "sortie" ? VehOrder::Sortie : VehOrder::Guard));
 	vehicle_set_goal(v, a.x, a.y, false, &chk);
 	return true;
@@ -1479,6 +1520,9 @@ bool Game::vehicle_engine_on(const Vehicle &v) const {
 	if (!v.alive() || v.in_bay || v.inbound) {
 		return v.alive() && v.inbound; // convoys drive in with the engine running (their own fuel)
 	}
+	if (v.post.stage != PostStage::Folded) {
+		return false; // an outpost runs on its panels and batteries
+	}
 	if (v.order == VehOrder::Return && v.state == VehState::Parked) {
 		return false; // parked at home (apron / by the post)
 	}
@@ -1487,7 +1531,7 @@ bool Game::vehicle_engine_on(const Vehicle &v) const {
 
 bool Game::set_vehicle_lights(int id, bool on) {
 	Vehicle *v = vehicle_mut(id);
-	if (!v || !v->alive()) {
+	if (!v || !v->alive() || (on && v->post.stage != PostStage::Folded)) { // an outpost stays dark
 		return false;
 	}
 	v->lights = on;
@@ -1606,6 +1650,9 @@ void Game::update_vehicle(Vehicle &v, float dt, float game_hours, bool night) {
 	if (v.kind == VehicleKind::FuelTanker) {
 		update_tanker(v, dt, night);
 	}
+	if (v.kind == VehicleKind::OutpostKit) {
+		update_outpost(v, dt);
+	}
 	vehicle_goal(v, dt);
 	vehicle_drive(v, dt, night);
 	if (v.kind == VehicleKind::Mbt && !v.in_bay && v.speed > 0.2f) {
@@ -1705,7 +1752,8 @@ bool Game::vehicle_order_retry(Vehicle &v, float dt) {
 
 // Order logic: where the vehicle should be going now.
 void Game::vehicle_goal(Vehicle &v, float dt) {
-	if (v.order == VehOrder::Move || v.order == VehOrder::Sortie || v.order == VehOrder::Patrol || v.order == VehOrder::FuelRun) {
+	if (v.order == VehOrder::Move || v.order == VehOrder::Sortie || v.order == VehOrder::Patrol || v.order == VehOrder::FuelRun ||
+			v.order == VehOrder::Deploy) {
 		if (vehicle_order_retry(v, dt) && v.order != VehOrder::Move) {
 			return; // sortie: no quiet wait short of its target; patrol: keeps patrolling
 		}
@@ -1806,6 +1854,7 @@ void Game::vehicle_goal(Vehicle &v, float dt) {
 		}
 		case VehOrder::Load:
 		case VehOrder::FuelRun: // update_tanker
+		case VehOrder::Deploy: // update_outpost
 			return;
 	}
 }
@@ -1907,6 +1956,7 @@ void Game::vehicle_bay_unstick(Vehicle &v, float dt) {
 		case VehOrder::Sortie:
 		case VehOrder::Guard:
 		case VehOrder::FuelRun:
+		case VehOrder::Deploy:
 		case VehOrder::Patrol: {
 			const Vec2 p = v.order == VehOrder::Patrol && v.patrol_leg != 0 ? v.b : v.a;
 			if (v.order == VehOrder::Sortie || v.has_goal || v.order == VehOrder::Patrol) {
@@ -2815,6 +2865,7 @@ void Game::vehicle_destroyed(Vehicle &v) {
 		wreck_noise_ = TANKER_NOISE;
 	}
 	v.tanker = TankerState();
+	v.post = OutpostState();
 	v.crew.clear(); // crew lost
 	jobs_dirty_ = true;
 	// A squad aboard goes down with it; one walking over just stops.
@@ -2863,6 +2914,9 @@ void Game::vehicle_separation(float dt) {
 	const size_t n = vehicles_.size();
 	const float mw = static_cast<float>(terrain.w) * CELL - 0.01f, mh = static_cast<float>(terrain.h) * CELL - 0.01f;
 	auto try_move = [&](Vehicle &v, float px, float py) {
+		if (v.post.stage != PostStage::Folded) {
+			return; // an outpost is anchored: the other one gives way
+		}
 		px = clampf(px, 0.0f, mw);
 		py = clampf(py, 0.0f, mh);
 		const int c = static_cast<int>(py / CELL) * terrain.w + static_cast<int>(px / CELL);
@@ -2975,7 +3029,8 @@ void Game::vehicle_splash(Vehicle &v, float x, float y, float radius, float dmg_
 
 void Game::vehicle_weapons(Vehicle &v, float dt) {
 	const VehicleInfo &vi = vehicle_info(v.kind);
-	if (vi.weapon == WEAPON_NONE) {
+	if (vi.weapon == WEAPON_NONE || (v.kind == VehicleKind::OutpostKit && v.post.stage != PostStage::Up)) {
+		v.target = v.coax_target = -1;
 		v.turret_yaw = v.yaw;
 		return;
 	}
@@ -3002,7 +3057,9 @@ void Game::vehicle_weapons(Vehicle &v, float dt) {
 		return d2 <= rng * rng && d2 >= mn * mn;
 	};
 	const bool lost = (v.target >= 0 && !valid(v.target, range, min_range)) || (v.coax_target >= 0 && !valid(v.coax_target, COAX_RANGE, 0.0f));
-	if (lost || v.retarget <= 0.0f) {
+	if (v.kind == VehicleKind::OutpostKit && v.post.alarm_t <= 0.0f) {
+		v.target = -1; // nobody found it yet: it holds its fire and lets them pass
+	} else if (lost || v.retarget <= 0.0f) {
 		v.retarget = VEH_RETARGET_S + 0.03f * static_cast<float>(v.id % 5);
 		v.target = vehicle_pick_target(v, range, min_range);
 		v.coax_target = vi.weapon == 2 ? vehicle_pick_target(v, COAX_RANGE, 0.0f) : -1;

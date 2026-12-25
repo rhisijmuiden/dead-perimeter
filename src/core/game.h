@@ -628,7 +628,7 @@ constexpr float BAY_REPAIR_PCT_PER_MATERIAL = 5.0f; // ... 1 material per 5 %
 constexpr float APRON_DECAY_PCT_H = 1.0f; // parked outside (no free bay): -1 % per in-game hour
 constexpr float APRON_DECAY_FLOOR = 0.1f; // never below 10 % from standing around
 // Vehicles.
-constexpr int VEH_KINDS = 6;
+constexpr int VEH_KINDS = 7;
 constexpr int VEH_MAX = 12; // alive + inbound + wrecks (soft cap for the requisition check)
 constexpr float VEH_TOUCH_DPS = 3.0f; // per walker touching a vehicle (before armour)
 constexpr float VEH_CRUSH_SPEED = 1.0f; // m/s: tanks / APCs crush walkers above this
@@ -730,6 +730,16 @@ constexpr float CANNON_RANGE = 90.0f, CANNON_INTERVAL = 0.4f, CANNON_SPLASH = 2.
 constexpr float TANK_RANGE = 150.0f, TANK_RELOAD = 6.0f, TANK_SPLASH = 7.0f, TANK_DMG_CENTRE = 400.0f, TANK_DMG_EDGE = 100.0f;
 constexpr float TANK_MIN_RANGE = 15.0f;
 constexpr float COAX_RANGE = 60.0f, COAX_INTERVAL = 0.1f, COAX_HIT = 0.35f, COAX_DAMAGE = 100.0f;
+// Outpost kit truck (game_outpost.cpp): unfolds into a small quiet post far from the base.
+constexpr float OUTPOST_UNFOLD_S = 60.0f, OUTPOST_PACK_S = 30.0f; // game seconds
+constexpr float OUTPOST_MIN_BASE_M = 60.0f; // from the command post
+constexpr float OUTPOST_HERE_M = 6.0f; // a deploy order this close to where it stands means "here"
+constexpr float OUTPOST_VIS = 60.0f; // day and night
+constexpr float OUTPOST_RADAR = 100.0f, OUTPOST_SWEEP_S = 6.0f; // x RADAR_RANGE_MULT with radar_range
+constexpr float OUTPOST_NOTICE = 30.0f, OUTPOST_NOTICE_NET = 15.0f; // the dead this close find it; under camouflage netting
+constexpr float OUTPOST_NOTICE_FIRE = 60.0f; // while its machine gun fires (netting does not hide that)
+constexpr float OUTPOST_ALARM_S = 6.0f; // the gun holds its fire until the dead come for it, and this long after
+constexpr float OUTPOST_FOUND_QUIET_S = 60.0f; // between two "found" reports
 constexpr int WEAPON_ROCKETS = 4;
 constexpr int WEAPON_NONE = 5;
 constexpr int AMMO_PER_SHOT[6] = { 1, 3, 20, 1, MLRS_AMMO, 0 };
@@ -789,6 +799,8 @@ enum class Research : uint8_t {
 	FuelRuns, // fuel tanker + fuel runs from petrol stations (economy, after motor_pool)
 	GridRepair, // repair the old high-voltage pylons (economy, after hv_lines)
 	CoalPower, // start up the coal plant (economy, after grid_repair)
+	OutpostKit, // outpost kit truck (intel, after radar + motor_pool)
+	CamouflageNetting, // deployed outposts are found from half as far (intel, after outpost_kit)
 	Count
 };
 constexpr int RESEARCH_COUNT = static_cast<int>(Research::Count);
@@ -1114,9 +1126,9 @@ struct AirCheck {
 };
 
 // Step 3f vehicles (game_vehicles.cpp).
-enum class VehicleKind : uint8_t { Patrol4x4, Mrap, Apc, Mbt, Mlrs, FuelTanker };
+enum class VehicleKind : uint8_t { Patrol4x4, Mrap, Apc, Mbt, Mlrs, FuelTanker, OutpostKit };
 struct VehicleInfo {
-	const char *id; // requisition id: "patrol_4x4" / "mrap" / "apc" / "mbt" / "mlrs" / "fuel_tanker"
+	const char *id; // requisition id: "patrol_4x4" / "mrap" / "apc" / "mbt" / "mlrs" / "fuel_tanker" / "outpost_kit"
 	const char *name; // generic English name prefix ("Patrol", "MRAP", "APC", "Tank")
 	int cls; // 0 light, 1 medium, 2 heavy (heavy needs a heavy hangar bay)
 	int cp;
@@ -1153,8 +1165,8 @@ bool veh_wide(VehicleKind k);
 const VehicleInfo &vehicle_info(VehicleKind k);
 inline float vehicle_bound_r(VehicleKind k) { return vehicle_info(k).length * 0.5f; } // circle around the centre holding the hull
 int vehicle_kind_from_id(const std::string &id); // -1 unknown
-enum class VehOrder : uint8_t { Return, Move, Patrol, Sortie, Guard, Load, FuelRun };
-const char *veh_order_name(VehOrder o); // "return" / "move" / "patrol" / "sortie" / "guard" / "load" / "fuel_run"
+enum class VehOrder : uint8_t { Return, Move, Patrol, Sortie, Guard, Load, FuelRun, Deploy };
+const char *veh_order_name(VehOrder o); // "return" / "move" / "patrol" / "sortie" / "guard" / "load" / "fuel_run" / "deploy"
 enum class VehState : uint8_t { Parked, Driving, Engaging, Loading, Destroyed, Inbound };
 const char *veh_state_name(VehState s);
 // What an artillery piece fires. Shell (mortar pit, howitzer: HE) or an MLRS rocket.
@@ -1182,6 +1194,20 @@ struct TankerState {
 	int station = -1; // index into TerrainMap::stations
 	int bay = 0; // fill-up spot 0 / 1
 	float wait_t = 0.0f; // at an unclaimed station
+};
+// Outpost kit: folded up (a normal truck), unfolding, standing, or packing up again. Not Folded = it stands
+// still; any other order first packs up, then starts (`next`).
+enum class PostStage : uint8_t { Folded, Unfold, Up, Pack };
+const char *post_stage_name(PostStage s); // "" / "unfold" / "up" / "pack"
+struct OutpostState {
+	PostStage stage = PostStage::Folded;
+	float up = 0.0f; // 0 folded .. 1 standing
+	std::string next; // the order that waits for the packing up
+	Vec2 next_a, next_b;
+	float dish = 0.0f, sweep = 0.0f; // radar, like a radar tower
+	int hunters = 0; // the dead that found it and are on their way (last substep)
+	float alarm_t = 0.0f; // > 0: the gun may fire
+	float found_t = 0.0f; // > 0: no new "found" report yet
 };
 // A petrol station's state (TerrainMap::stations has the place).
 struct PetrolSite {
@@ -1238,6 +1264,7 @@ struct Vehicle {
 	// Bay (home building structure index, bay 0/1), -1 = none.
 	LauncherState mlrs; // rocket launcher only
 	TankerState tanker; // fuel tanker only
+	OutpostState post; // outpost kit only
 	int home = -1, bay = -1;
 	bool in_bay = false;
 	bool on_apron = false; // parked outside (no free bay)
@@ -1592,6 +1619,8 @@ struct GameEvent {
 		PlantTaken, // coal plant: f = x, g = y (yard)
 		PlantLost, // the dead took it back: f = x, g = y
 		PylonRepaired, // a = index, b = pylons still down, f = x, g = y
+		OutpostUp, // a = vehicle id, f = x, g = y, name
+		OutpostFound, // the dead come for it: a = vehicle id, b = how many now, f = x, g = y, name
 		TankerExploded, // with fuel aboard (after its VehicleLost): a = kills, f = x, g = y
 		GunshipDone // cell = airstrip origin, a = kills (back on the strip after a sortie)
 	};
@@ -1783,6 +1812,9 @@ public:
 	bool set_drone_auto(CellPos station, bool on);
 	bool set_drone_auto_radar(CellPos station, bool on);
 	int drones_flying() const;
+	// An outpost: its radar range, and from how far the dead find it right now (m).
+	float outpost_radar_range() const { return OUTPOST_RADAR * (research_done(Research::RadarRange) ? RADAR_RANGE_MULT : 1.0f); }
+	float outpost_notice_range(const Vehicle &v) const;
 	float radar_range() const { return RADAR_RANGE * (research_done(Research::RadarRange) ? RADAR_RANGE_MULT : 1.0f); }
 	// Building levels: range of one radar tower at its level (radar_range() x level multiplier).
 	float radar_range(const Structure &s) const {
@@ -2373,6 +2405,11 @@ private:
 	void tanker_end_run(Vehicle &v, const char *why);
 	void flush_tanker_blasts();
 	bool own_people_near(Vec2 c, float r) const;
+	void update_outpost(Vehicle &v, float dt);
+	void outpost_deploy(Vehicle &v);
+	void collect_outposts(); // posts_seen_ for this substep's update_horde
+	int outpost_noticed(float px, float py) const; // index into posts_seen_ of the post a walker there goes for, -1 none
+	bool walk_clear(float ax, float ay, float bx, float by) const; // nothing in the way on foot, straight
 	// planned: check_vehicle_order's result for this order (its first leg is reused instead of searched again).
 	// best_effort (convoys, returns): no route = drive to the reachable cell nearest the goal instead.
 	// avoid: cells penalised in the search (playtest: around a blocking vehicle).
@@ -2923,6 +2960,11 @@ private:
 	float plant_kw_ = 0.0f;
 	std::vector<PetrolSite> petrol_;
 	float petrol_t_ = 0.0f;
+	struct PostSeen {
+		size_t vehicle = 0; // index into vehicles_
+		float x = 0.0f, y = 0.0f, r2 = 0.0f; // the dead within r find it
+	};
+	std::vector<PostSeen> posts_seen_; // rebuilt each substep
 	std::vector<Vec2> tanker_blasts_; // tankers lost with a load this step
 	// A* scratch (mutable: check_vehicle_order plans routes from a const method).
 	mutable std::vector<float> astar_g_;

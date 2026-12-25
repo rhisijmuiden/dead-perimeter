@@ -548,13 +548,13 @@ func _row(v: Dictionary) -> Control:
 	col.add_child(orow)
 	# APC: the squad aboard.
 	var arow := UIKit.hbox(6)
-	arow.add_child(UIKit.icon({"apc": "squad", "fuel_tanker": "fuel"}.get(str(v.get("kind", "")), "mlrs"), 14))
+	arow.add_child(UIKit.icon({"apc": "squad", "fuel_tanker": "fuel", "outpost_kit": "outpost"}.get(str(v.get("kind", "")), "mlrs"), 14))
 	var aboard := UIKit.value_label("HudLabel", T.TEXT_MUTED)
 	aboard.clip_text = true
 	aboard.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	aboard.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	arow.add_child(aboard)
-	arow.visible = str(v.get("kind", "")) in ["apc", "mlrs", "fuel_tanker"]  # MLRS: the rockets in the pod; tanker: its load
+	arow.visible = str(v.get("kind", "")) in ["apc", "mlrs", "fuel_tanker", "outpost_kit"]  # MLRS: the rockets in the pod; tanker: its load; outpost: how far it is up
 	col.add_child(arow)
 	frame.add_child(col)
 	b.add_child(frame)
@@ -612,6 +612,14 @@ func _update_row(v: Dictionary, selected: bool) -> void:
 		r.aboard.text = tr("VEH_ROCKETS" if full or bool(v.get("in_bay", false)) else "VEH_ROCKETS_RELOAD") \
 				.format({"n": int(v.rockets), "max": int(v.get("rockets_max", 12))})
 		r.aboard.add_theme_color_override(&"font_color", T.TEXT if int(v.rockets) > 0 else T.DANGER)
+	elif v.has("post"):
+		var hunters := int(v.get("hunters", 0))
+		var stage := str(v.post)
+		r.aboard.text = tr("VEH_POST_FOUND" if hunters > 0 else {"unfold": "VEH_POST_UNFOLD", "up": "VEH_POST_UP",
+				"pack": "VEH_POST_PACK"}.get(stage, "VEH_POST_FOLDED")).format({"n": hunters,
+				"p": roundi(100.0 * (1.0 - float(v.get("post_up", 0.0)) if stage == "pack" else float(v.get("post_up", 0.0)))),
+				"m": roundi(float(v.get("radar_range", 100.0)))})
+		r.aboard.add_theme_color_override(&"font_color", T.DANGER if hunters > 0 else (T.TEXT if stage == "up" else T.TEXT_MUTED))
 	elif v.has("load"):
 		r.aboard.text = tr("VEH_TANK_LOAD").format({"n": Settings.fmt_int(roundi(float(v.load))), "max": Settings.fmt_int(roundi(float(v.get("load_max", 100.0))))})
 		r.aboard.add_theme_color_override(&"font_color", T.TEXT if float(v.load) >= 0.5 else T.TEXT_MUTED)
@@ -657,7 +665,11 @@ func order_text(v: Dictionary) -> String:
 				if world.has_method("get_command_post_cell") else Vector3.ZERO
 		where = {"m": Settings.fmt_int(roundi(Vector2(p.x - cp.x, p.z - cp.z).length())),
 			"dir": tr("DIRS_" + Catalog.COMPASS[Catalog.compass(cp, p)])}
+	if str(v.get("post", "")) == "pack":
+		return tr("VORDER_TEXT_PACK")
 	match order:
+		"deploy":
+			return tr({"unfold": "VORDER_TEXT_UNFOLD", "up": "VORDER_TEXT_POST"}.get(str(v.get("post", "")), "VORDER_TEXT_DEPLOY")).format(where)
 		"move":
 			return tr("VORDER_TEXT_MOVE_DONE" if st == "parked" or st == "engaging" else "VORDER_TEXT_MOVE").format(where) \
 					if not where.is_empty() else tr("VORDER_MOVE")
@@ -848,11 +860,11 @@ func _refresh_orders() -> void:
 		btn.set_pressed_no_signal(build.tool == t)
 		btn.disabled = not can
 	b["return"].text = tr("VORDER_RETURN")
-	b["return"].disabled = not can or (str(v.get("order", "")) == "return")
+	b["return"].disabled = not can or (str(v.get("order", "")) == "return") or str(v.get("post_next", "")) == "return"
 	var lights_on := bool(v.get("lights", false))
 	b.lights.text = tr("VEH_LIGHTS_ON" if lights_on else "VEH_LIGHTS_OFF")
 	b.lights.set_pressed_no_signal(lights_on)
-	b.lights.disabled = not world.has_method("set_vehicle_lights")
+	b.lights.disabled = not world.has_method("set_vehicle_lights") or str(v.get("post", "")) != ""  # an outpost stays dark
 	b.lights.tooltip_text = tr("VEH_LIGHTS_ON_TIP" if lights_on else "VEH_LIGHTS_OFF_TIP")
 	var aboard := has_squad(v)
 	b.load.visible = apc
@@ -865,9 +877,10 @@ func _refresh_orders() -> void:
 	b.fuel_run.visible = tanker
 	b.fuel_run.text = tr("VORDER_FUEL_RUN")
 	b.fuel_run.disabled = not can
-	b.veh_patrol.visible = not tanker  # unarmed: nothing to patrol, sortie or guard with
-	b.veh_sortie.visible = not tanker
-	b.veh_guard.visible = not tanker
+	var kit := str(v.get("kind", "")) == "outpost_kit"
+	b.veh_deploy.visible = kit
+	for t in ["veh_patrol", "veh_sortie", "veh_guard"]:
+		b[t].visible = not tanker and not kit  # no gun on the road: nothing to patrol, sortie or guard with
 	if (aboard or not apc) and not tanker:
 		_picker_open = false
 	b.fuel_run.set_pressed_no_signal(_picker_open and tanker)
@@ -880,6 +893,7 @@ func _refresh_orders() -> void:
 		"veh_patrol": hint = "VEH_HINT_PATROL_2" if build.get("_patrol_set") else "VEH_HINT_PATROL_1"
 		"veh_sortie": hint = "VEH_HINT_SORTIE"
 		"veh_guard": hint = "VEH_HINT_GUARD"
+		"veh_deploy": hint = "VEH_HINT_DEPLOY"
 	if build.tool in Catalog.VEHICLE_TOOLS:
 		hcol = T.ACCENT
 	elif inbound:
@@ -892,6 +906,8 @@ func _refresh_orders() -> void:
 		hcol = T.DANGER
 	elif tanker:
 		hint = "VEH_HINT_TANKER"
+	elif kit:
+		hint = {"unfold": "VEH_HINT_POST_UNFOLD", "up": "VEH_HINT_POST_UP", "pack": "VEH_HINT_POST_PACK"}.get(str(v.get("post", "")), "VEH_HINT_KIT")
 	elif bool(_state.get("is_night", false)) and not lights_on:
 		hint = "VEH_HINT_BLACKOUT"
 	_orders.hint.text = tr(hint)

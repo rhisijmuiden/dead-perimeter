@@ -108,7 +108,7 @@ inline float mg_gun_pitch(bool on_wall) { return on_wall ? 0.06f : 0.12f; } // r
 // Step 3f: height of a vehicle's gun axis (turret pivot) above the ground; the vehicle models are
 // built to these (tracers then start at the drawn muzzle, see update_vehicle_visuals).
 inline float vehicle_turret_height(dp::VehicleKind k) {
-	static constexpr float H[dp::VEH_KINDS] = { 2.3f, 2.95f, 2.4f, 2.0f, 1.8f, 1.0f }; // 4x4, MRAP, APC, tank, MLRS pod pivot, tanker (its tank)
+	static constexpr float H[dp::VEH_KINDS] = { 2.3f, 2.95f, 2.4f, 2.0f, 1.8f, 1.0f, 3.0f }; // 4x4, MRAP, APC, tank, MLRS pod pivot, tanker (its tank), outpost kit (gun on its roof)
 	const int i = static_cast<int>(k);
 	return H[i < 0 ? 0 : (i >= dp::VEH_KINDS ? dp::VEH_KINDS - 1 : i)];
 }
@@ -817,6 +817,18 @@ private:
 	void build_vehicles();
 	void rebuild_roads();
 	void update_vehicle_visuals(float real_dt);
+	// Unfolded outposts (dp_world_outpost.cpp): the parts round the truck, moved by OutpostState::up.
+	struct OutpostVisual {
+		int id = 0;
+		bool seen = false, net_on = false;
+		Node3D *root = nullptr, *tent = nullptr, *battery = nullptr, *mill = nullptr, *rotor = nullptr, *antenna = nullptr, *net = nullptr;
+		Node3D *mast[3] = {}, *panel[3] = {};
+		std::vector<Node3D *> wire;
+		float spin = 0.0f;
+	};
+	std::vector<OutpostVisual> outpost_vis_;
+	void make_outpost_visual(OutpostVisual &o, const dp::Vehicle &v);
+	void update_outpost_visuals(float real_dt);
 	void make_vehicle_bay_visual(StructVisual &v, Node3D *root, const dp::Structure &s);
 	void update_vehicle_bay_visual(StructVisual &v, const dp::Structure &s, int index, float real_dt);
 	// Step 3f vehicle gate (kind vehicle_gate, 3 cells in a wall line; tolerant of a core without it).

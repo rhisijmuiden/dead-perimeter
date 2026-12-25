@@ -139,6 +139,8 @@ const TREE := [
 	["fuel_runs", "economy", 25, 2, ["motor_pool"], ["fuel_tanker"]],
 	["grid_repair", "economy", 50, 4, ["hv_lines"], []],
 	["coal_power", "economy", 90, 6, ["grid_repair"], []],
+	["outpost_kit", "intel", 45, 4, ["radar", "motor_pool"], ["outpost_kit"]],
+	["camouflage_netting", "intel", 35, 3, ["outpost_kit"], []],
 	["paved_roads", "vehicles", 20, 2, ["motor_pool"], ["road"]],
 	["heavy_armour", "vehicles", 80, 5, ["motor_pool", "wall_t4"], ["heavy_hangar", "mbt"]],
 	# Artillery: appended to the defence branch (end of the enum).
@@ -3232,6 +3234,7 @@ const VEHICLES_3F := {
 	"mbt": {"cost": 400, "crew": 4, "bay": "L", "requires": "heavy_armour", "hp": 4000.0, "speed": 4.0, "name": "Tank"},
 	"mlrs": {"cost": 350, "crew": 3, "bay": "L", "requires": "mlrs", "hp": 600.0, "speed": 5.0, "name": "MLRS"},
 	"fuel_tanker": {"cost": 60, "crew": 1, "bay": "M", "requires": "fuel_runs", "hp": 300.0, "speed": 5.0, "name": "Tanker"},
+	"outpost_kit": {"cost": 100, "crew": 5, "bay": "M", "requires": "outpost_kit", "hp": 300.0, "speed": 5.0, "name": "Outpost"},
 }
 const ROAD_COST_3F := {"path": 1, "road": 3}
 const ROAD_SPEED_3F := {"path": 1.3, "road": 1.7}
@@ -3487,7 +3490,7 @@ func _new_vehicle(kind: String) -> Dictionary:
 
 func _vehicle_node(kind: String) -> Node3D:
 	var dims := {"patrol_4x4": Vector3(2.2, 1.6, 4.6), "mrap": Vector3(2.6, 2.6, 6.0),
-		"apc": Vector3(2.8, 2.2, 7.8), "mbt": Vector3(3.6, 2.0, 7.6), "mlrs": Vector3(2.9, 2.8, 7.6), "fuel_tanker": Vector3(2.4, 2.8, 7.0)}
+		"apc": Vector3(2.8, 2.2, 7.8), "mbt": Vector3(3.6, 2.0, 7.6), "mlrs": Vector3(2.9, 2.8, 7.6), "fuel_tanker": Vector3(2.4, 2.8, 7.0), "outpost_kit": Vector3(2.4, 2.8, 7.0)}
 	var d: Vector3 = dims[kind]
 	var root := Node3D.new()
 	var body := _box_node(d, Color("#4f5634"))
@@ -3574,6 +3577,13 @@ func get_vehicles() -> Array:
 			e.load_max = 100.0
 			e.leg = "out" if str(v.order) == "fuel_run" else ""
 			e.station = 0 if str(v.order) == "fuel_run" else -1
+		if str(v.kind) == "outpost_kit":  # stub: up as soon as it stands there
+			e.post = "up" if str(v.order) == "deploy" and str(v.state) == "parked" else ""
+			e.post_up = 1.0 if e.post == "up" else 0.0
+			e.post_next = ""
+			e.radar_range = 100.0
+			e.notice_range = 30.0
+			e.hunters = 0
 		out.append(e)
 	return out
 
@@ -3583,7 +3593,7 @@ func check_vehicle_order(id: int, order: String, a: Vector2, b: Vector2) -> Dict
 	var out := {"ok": false, "reason": ""}
 	if v.is_empty() or str(v.state) == "destroyed":
 		out.reason = "ERR_UNKNOWN_VEHICLE"
-	elif not (order in ["move", "patrol", "sortie", "guard", "return", "load", "unload", "fuel_run"]):
+	elif not (order in ["move", "patrol", "sortie", "guard", "return", "load", "unload", "fuel_run", "deploy"]):
 		out.reason = "ERR_UNKNOWN_ORDER"
 	elif order != "return" and _fuel <= 0.0:
 		out.reason = "ERR_NO_FUEL"
@@ -3591,6 +3601,8 @@ func check_vehicle_order(id: int, order: String, a: Vector2, b: Vector2) -> Dict
 		out.reason = "ERR_NOT_APC"
 	elif order == "fuel_run" and str(v.kind) != "fuel_tanker":
 		out.reason = "ERR_NOT_TANKER"
+	elif order == "deploy" and str(v.kind) != "outpost_kit":
+		out.reason = "ERR_NOT_OUTPOST"
 	elif order == "load":
 		var sq := _squad(int(b.x))
 		if int(v.squad_aboard) >= 0:
@@ -3604,7 +3616,7 @@ func check_vehicle_order(id: int, order: String, a: Vector2, b: Vector2) -> Dict
 			sum /= maxf(1, (sq.soldiers as Array).size())
 			if Vector2(sum.x - v.pos.x, sum.z - v.pos.z).length() > 60.0:
 				out.reason = "ERR_SQUAD_FAR"
-	elif order in ["move", "patrol", "sortie", "guard"]:
+	elif order in ["move", "patrol", "sortie", "guard", "deploy"]:
 		for p in ([a, b] if order == "patrol" else [a]):
 			var c := world_to_cell(Vector3(p.x, 0, p.y))
 			if c.x < 0 or str(_structures.get(_occ.get(c, c), {}).get("kind", "")) not in ["", "gate"]:
@@ -3626,7 +3638,7 @@ func order_vehicle(id: int, order: String, a: Vector2, b: Vector2) -> bool:
 	v.order = order
 	v.t = 0.0
 	match order:
-		"move", "sortie", "guard", "fuel_run":
+		"move", "sortie", "guard", "fuel_run", "deploy":
 			v.order_points = [a]
 			v.waypoints = [Vector3(a.x, 0, a.y)]
 		"patrol":

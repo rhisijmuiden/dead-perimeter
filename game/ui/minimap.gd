@@ -195,7 +195,12 @@ func _draw() -> void:
 			continue
 		var p := _px(float(v.get("x", 0.0)), float(v.get("y", 0.0)))
 		var s := 3.0 if str(v.get("class", "")) == "heavy" else 2.5
-		draw_rect(Rect2(p - Vector2(s, s), Vector2(s, s) * 2.0), T.ACCENT)
+		if str(v.get("post", "")) == "up":  # an outpost: a mast in its radar circle, Flare once the dead found it
+			var hunted := int(v.get("hunters", 0)) > 0
+			draw_arc(p, float(v.get("radar_range", 100.0)) / (_map.x * CELL_M) * size.x, 0.0, TAU, 40, Color(T.ACCENT, 0.45), 1.0, true)
+			draw_colored_polygon(PackedVector2Array([p + Vector2(0, -5), p + Vector2(4.5, 3.5), p + Vector2(-4.5, 3.5)]), T.DANGER if hunted else T.ACCENT)
+		else:
+			draw_rect(Rect2(p - Vector2(s, s), Vector2(s, s) * 2.0), T.ACCENT)
 		if int(v.get("id", -1)) == sel_v:
 			draw_arc(p, 6.0, 0.0, TAU, 16, T.TEXT, 1.5, true)
 	# Squads: one dot per squad at the centre of its soldiers.

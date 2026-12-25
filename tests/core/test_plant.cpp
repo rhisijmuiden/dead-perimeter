@@ -276,17 +276,35 @@ TEST_CASE("plant: the last of the garrison stay a garrison while they bite") {
 	CHECK(g.plant_dead() == 4);
 }
 
-TEST_CASE("plant: switched on just before dawn earns no rating") {
+TEST_CASE("plant: switched on just before dawn earns no rating, a night of running does") {
 	Game g;
 	g.new_game(4242);
 	REQUIRE(g.terrain.plant.exists());
 	g.debug_take_plant();
 	g.complete_research_now("coal_power");
 	g.materials = 5000;
+	const Vec2 end = g.terrain.pylons.back().center();
+	g.complete_research_now("battery_banks");
+	bool placed = false;
+	for (int k = 0; k < 240 && !placed; ++k) {
+		const float a = static_cast<float>(k % 16) * PI / 8.0f, r = static_cast<float>(2 + k / 16) * CELL;
+		placed = g.place("battery", CellPos{ static_cast<int>((end.x + std::cos(a) * r) / CELL), static_cast<int>((end.y + std::sin(a) * r) / CELL) }, 0);
+	}
+	REQUIRE(placed);
+	auto to_dawn = [&](float minutes) { // the ratings for the plant up to and over the next dawn
+		g.clock.minutes = DAY_START_MIN - minutes;
+		const int day = g.clock.day;
+		int n = 0;
+		for (int i = 0; i < 1200 && g.clock.day == day; ++i) {
+			n += run(g, 0.5f, true).territory;
+		}
+		REQUIRE(g.clock.day == day + 1);
+		return n;
+	};
 	REQUIRE(g.set_plant(true));
-	run(g, 1.0f);
-	CHECK(g.plant().run_min > 0.0f);
-	CHECK(g.plant().run_min < PLANT_DAWN_MIN);
+	CHECK(to_dawn(20.0f) == 0);
+	REQUIRE(g.plant_connected());
+	CHECK(to_dawn(PLANT_DAWN_MIN + 5.0f) == 1);
 	REQUIRE(g.set_plant(false));
 	run(g, 0.1f);
 	CHECK(g.plant().run_min == 0.0f);

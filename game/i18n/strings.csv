@@ -910,6 +910,9 @@ ERR_NO_BAY_TYPE,This vehicle needs a heavy hangar.,Dit voertuig heeft een zware 
 ERR_NO_FUEL,No fuel left for the vehicles.,Geen brandstof meer voor de voertuigen.
 ERR_NOT_APC,Only an APC can carry a squad.,Alleen een pantserwagen kan een groep meenemen.
 ERR_NOT_TANKER,Only a fuel tanker can fetch fuel.,Alleen een tankwagen kan brandstof halen.
+ERR_NOT_OUTPOST,Only an outpost truck can unfold a post.,Alleen een buitenpostwagen kan een buitenpost uitklappen.
+ERR_NEAR_BASE,Too close to the base: at least 60 m from the command post.,Te dicht bij de basis: minstens 60 m van de commandopost.
+ERR_ALREADY_DEPLOYED,The outpost already stands here.,De buitenpost staat hier al.
 ERR_NO_STATION,No petrol station here.,Hier is geen tankstation.
 ERR_STATION_EMPTY,That petrol station is empty.,Dat tankstation is leeg.
 ERR_SQUAD_FAR,That squad is too far from the APC.,Die groep is te ver van de pantserwagen.
@@ -965,18 +968,26 @@ VEH_APC,Wheeled APC,Pantserwagen
 VEH_MBT,Main battle tank,Gevechtstank
 VEH_MLRS,Rocket launcher (MLRS),Raketwerper (MLRS)
 VEH_FUEL_TANKER,Fuel tanker,Tankwagen
+VEH_OUTPOST_KIT,Outpost truck,Buitenpostwagen
 VEH_NAME_PATROL_4X4,Patrol {n},Patrouille {n}
 VEH_NAME_MRAP,MRAP {n},MRAP {n}
 VEH_NAME_APC,APC {n},Pantserwagen {n}
 VEH_NAME_MBT,Tank {n},Tank {n}
 VEH_NAME_MLRS,MLRS {n},MLRS {n}
 VEH_NAME_FUEL_TANKER,Tanker {n},Tankwagen {n}
+VEH_NAME_OUTPOST_KIT,Outpost {n},Buitenpost {n}
 VEH_WEAPON_HMG,.50 cal machine gun,.50-mitrailleur
 VEH_WEAPON_RWS,remote .50 cal,op afstand bediende .50
 VEH_WEAPON_30MM,30 mm autocannon,30mm-snelvuurkanon
 VEH_WEAPON_120MM,120 mm gun and coax MG,120mm-kanon en coax-mitrailleur
 VEH_WEAPON_ROCKETS,12 rockets (fire missions only),12 raketten (alleen vuuropdrachten)
 VEH_WEAPON_NONE,unarmed,ongewapend
+VEH_WEAPON_POST,machine gun once unfolded,mitrailleur als hij is uitgeklapt
+VEH_POST_FOLDED,Post packed on the truck,Post ingepakt op de wagen
+VEH_POST_UNFOLD,"Unfolding, {p}%","Klapt uit, {p}%"
+VEH_POST_UP,"Radar {m} m, not found","Radar {m} m, niet gevonden"
+VEH_POST_PACK,"Packing up, {p}%","Pakt in, {p}%"
+VEH_POST_FOUND,Found: {n} dead coming,Gevonden: {n} doden onderweg
 VEH_REQUISITIONS,Vehicles,Voertuigen
 VEH_REQUISITIONS_SUB,By road convoy,Per konvooi over de weg
 VEH_BAY_M,Garage bay,Garageplek
@@ -1024,6 +1035,7 @@ VORDER_RETURN,Return,Terug
 VORDER_LOAD,Load squad,Inladen
 VORDER_UNLOAD,Unload,Uitladen
 VORDER_FUEL_RUN,Fuel run,Tanken
+VORDER_DEPLOY,Unfold,Uitklappen
 VORDER_TEXT_MOVE,"Driving to {m} m {dir}","Rijdt naar {m} m {dir}"
 VORDER_TEXT_MOVE_DONE,"Holding {m} m {dir}","Houdt stand {m} m {dir}"
 VORDER_TEXT_PATROL,Patrolling between two points,Patrouilleert tussen twee punten
@@ -1040,13 +1052,19 @@ VORDER_TEXT_RUN_HOME,Bringing the fuel home,Brengt de brandstof thuis
 VORDER_TEXT_RUN_DRAIN,Draining into the store,Pompt over in de voorraad
 VORDER_TEXT_RUN_FULL,"Store is full, waiting for room","Voorraad is vol, wacht op ruimte"
 VORDER_TEXT_RUN_NIGHT,Leaves again at dawn,Vertrekt weer bij zonsopgang
+VORDER_TEXT_DEPLOY,"Driving to its post, {m} m {dir}","Rijdt naar zijn post, {m} m {dir}"
+VORDER_TEXT_UNFOLD,"Unfolding, {m} m {dir}","Klapt uit, {m} m {dir}"
+VORDER_TEXT_POST,"Outpost, {m} m {dir}","Buitenpost, {m} m {dir}"
+VORDER_TEXT_PACK,"Packing up, then it drives off",Pakt in en rijdt dan weg
 TOOL_VEH_MOVE,Move,Rijden
 TOOL_VEH_PATROL,Patrol,Patrouille
 TOOL_VEH_SORTIE,Sortie,Uitval
+TOOL_VEH_DEPLOY,Unfold,Uitklappen
 TOOL_VEH_GUARD,Guard,Bewaken
 HINT_VEH_MOVE,Click the ground to drive there and hold. Right-click cancels.,Klik op de grond om erheen te rijden en te blijven. Rechtsklik annuleert.
 HINT_VEH_PATROL,Click two points: the vehicle drives between them.,Klik twee punten: het voertuig rijdt ertussen heen en weer.
 HINT_VEH_SORTIE,"Click a spot: it drives there, fights until it is quiet for 20 s, then comes back.","Klik een plek: het rijdt erheen, vecht tot het 20 s stil is en komt dan terug."
+HINT_VEH_DEPLOY,Click a spot at least 60 m from the command post: it drives there and unfolds in a minute.,Klik een plek op minstens 60 m van de commandopost: hij rijdt erheen en klapt in een minuut uit.
 HINT_VEH_GUARD,Click a spot to hold within 15 m and face threats.,Klik een plek om binnen 15 m stand te houden en naar dreiging te draaien.
 VEH_HINT_PICK,Pick an order. Right-click the ground or the minimap to move there.,Kies een bevel. Rechtsklik op de grond of de minimap om erheen te rijden.
 VEH_HINT_MOVE,Click the ground to drive there.,Klik op de grond om erheen te rijden.
@@ -1058,6 +1076,11 @@ VEH_HINT_INBOUND,Still with the convoy. Orders once it has arrived.,Nog bij het 
 VEH_HINT_LOAD,Pick a squad within 60 m. It walks to the APC and boards.,Kies een groep binnen 60 m. Die loopt naar de pantserwagen en stapt in.
 VEH_HINT_NO_FUEL,Out of fuel: it can only limp back to its bay (30 % speed).,Brandstof op: het kan alleen terugsukkelen naar zijn plek (30 % snelheid).
 VEH_HINT_TANKER,"Fuel run: pick a petrol station, or right-click one on the ground or the minimap.","Tanken: kies een tankstation, of rechtsklik er een op de grond of de minimap."
+VEH_HINT_KIT,Unfold: pick a quiet spot with a view. It has no gun on the road.,Uitklappen: kies een rustige plek met uitzicht. Onderweg heeft hij geen wapen.
+VEH_HINT_DEPLOY,Thin ring: its radar. Red ring: the dead inside it find the post.,Dunne ring: zijn radar. Rode ring: doden daarbinnen vinden de post.
+VEH_HINT_POST_UNFOLD,Unfolding takes a minute and the crew is exposed.,Uitklappen duurt een minuut en de bemanning staat bloot.
+VEH_HINT_POST_UP,It holds its fire until the dead find it. Any other order packs it up first (30 s).,Hij schiet pas als de doden hem vinden. Bij elke andere opdracht pakt hij eerst in (30 s).
+VEH_HINT_POST_PACK,Packing up takes 30 s. Unfold on the same spot to stay after all.,Inpakken duurt 30 s. Klap op dezelfde plek uit om toch te blijven.
 VEH_HINT_FUEL_RUN,It drives to and fro by day until the station is empty. A full tanker explodes when it is lost.,Hij rijdt overdag heen en weer tot het station leeg is. Een volle tankwagen ontploft als je hem verliest.
 VEH_HINT_BLACKOUT,"Driving blacked out: quiet, but slower off-road at night.","Rijdt zonder licht: stil, maar 's nachts langzamer in het terrein."
 VEH_PICK_ROW,{name} · {m} m,{name} · {m} m
@@ -1079,6 +1102,7 @@ TOAST_VORDER_RETURN,{name} returns to its bay.,{name} keert terug naar zijn plek
 TOAST_VORDER_LOAD,{squad} boards {name}.,{squad} stapt in {name}.
 TOAST_VORDER_UNLOAD,{name} unloads its squad.,{name} laadt de groep uit.
 TOAST_VORDER_FUEL_RUN,{name} starts its fuel run.,{name} gaat brandstof halen.
+TOAST_VORDER_DEPLOY,{name} goes out to its post.,{name} gaat naar zijn post.
 TOAST_LIGHTS_ON,{name}: lights on.,{name}: lichten aan.
 TOAST_LIGHTS_OFF,{name}: lights off.,{name}: lichten uit.
 TOAST_VEH_IN_POSITION,{name} is in position.,{name} is op positie.
@@ -1086,6 +1110,7 @@ TIP_VEH_MOVE,Drive {name} here,{name} hierheen rijden
 TIP_VEH_PATROL_1,{name}: first patrol point,{name}: eerste patrouillepunt
 TIP_VEH_PATROL_2,{name}: second patrol point,{name}: tweede patrouillepunt
 TIP_VEH_SORTIE,{name}: sortie here,{name}: uitval hierheen
+TIP_VEH_DEPLOY,{name}: unfold here,{name}: hier uitklappen
 TIP_VEH_GUARD,{name}: guard here,{name}: hier bewaken
 TIP_DRIVE,{m} m · ~{s} s,{m} m · ~{s} s
 SEL_BAYS,Bays,Plekken
@@ -1125,6 +1150,10 @@ ALERT_FUEL_RUN_DEAD_TITLE,{name} turned back,{name} is omgekeerd
 ALERT_FUEL_RUN_DEAD_BODY,"The dead hold the station {m} m {dir} of the base. Clear it first.","De doden houden het station {m} m {dir} van de basis bezet. Ruim ze eerst op."
 ALERT_FUEL_RUN_BLOCKED_TITLE,{name} cannot reach its station,{name} kan zijn tankstation niet bereiken
 ALERT_FUEL_RUN_BLOCKED_BODY,"The way to the station {m} m {dir} of the base is cut. It is driving home.","De weg naar het station {m} m {dir} van de basis is afgesneden. Hij rijdt naar huis."
+ALERT_OUTPOST_UP_TITLE,{name} is up,{name} staat
+ALERT_OUTPOST_UP_BODY,Its radar turns {m} m {dir} of the base.,"De radar draait, {m} m {dir} van de basis."
+ALERT_OUTPOST_FOUND_TITLE,The dead found {name},De doden hebben {name} gevonden
+ALERT_OUTPOST_FOUND_BODY,"{n} coming, {m} m {dir} of the base. Packing up takes 30 s.","{n} onderweg, {m} m {dir} van de basis. Inpakken duurt 30 s."
 NOISE_SRC_VEHICLES,Vehicles,Voertuigen
 NOISE_SRC_TANK_GUN,Tank gun,Tankkanon
 VEH_ENGINE_OFF,engine off,motor uit
@@ -1439,6 +1468,10 @@ RESEARCH_GRID_REPAIR,Grid repair,Netherstel
 RESEARCH_GRID_REPAIR_DESC,"Troops or a vehicle next to a fallen pylon of the old line put it back up: 12 seconds and 40 materials each.","Soldaten of een voertuig naast een omgevallen mast van de oude lijn zetten hem weer overeind: 12 seconden en 40 materiaal per mast."
 RESEARCH_COAL_POWER,Coal power,Kolenstroom
 RESEARCH_COAL_POWER_DESC,"Start up the coal plant once you have taken it: 400 materials, then 250 kW day and night. It is loud.","Start de kolencentrale op zodra je hem in handen hebt: 400 materiaal, daarna dag en nacht 250 kW. Hij maakt veel lawaai."
+RESEARCH_OUTPOST_KIT,Outpost kit,Buitenpost
+RESEARCH_OUTPOST_KIT_DESC,"An outpost truck (100 CP, garage bay, crew of 5) unfolds anywhere into a quiet post: radar 100 m, sight 60 m, one machine gun.","Een buitenpostwagen (100 CP, garageplek, 5 man) klapt overal uit tot een stille post: radar 100 m, zicht 60 m, één mitrailleur."
+RESEARCH_CAMOUFLAGE_NETTING,Camouflage netting,Camouflagenetten
+RESEARCH_CAMOUFLAGE_NETTING_DESC,"The dead find an outpost from 15 m instead of 30 m, as long as it does not fire.","De doden vinden een buitenpost pas op 15 m in plaats van 30 m, zolang hij niet schiet."
 SEL_LEVEL_STAT_SPAN,Span,Overspanning
 SEL_LEVEL_STAT_M_VALUE,{v} m,{v} m
 LEVEL_RADAR_TOWER_1,Heavy radar,Zware radar

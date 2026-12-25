@@ -171,6 +171,8 @@ func _run() -> void:
 		await _shot("craters_after")
 	if _want("plant"):
 		await _plant("plant")
+	if _want("outpost"):
+		await _outpost("outpost")
 	if _want("petrol"):
 		await _petrol("petrol")
 	if _want("mlrs_day"):
@@ -218,6 +220,37 @@ func _plant(name: String) -> void:
 	_look(line[0].pos, 70.0, 60.0)
 	await _frames(4)
 	await _shot(name + "_line")
+
+
+# Quiet outpost: unfolding, standing, standing under netting, at night with the dead coming.
+func _outpost(name: String) -> void:
+	var cpw: Vector3 = _w.cell_to_world(_cp)
+	var at := _open_ground(cpw)
+	var id: int = -1
+	for i in 32:
+		at = cpw + Vector3(90, 0, 0).rotated(Vector3.UP, TAU * i / 32.0)
+		id = _w.debug_spawn_vehicle("outpost_kit", at)
+		if _w.check_vehicle_order(id, "deploy", Vector2(at.x, at.z), Vector2(at.x, at.z)).ok:
+			break
+	_look(at, 24.0, 40.0)
+	await _frames(4)
+	await _shot(name + "_truck")
+	print("FXSHOTS outpost ", _w.order_vehicle(id, "deploy", Vector2(at.x, at.z), Vector2(at.x, at.z)))
+	_w.debug_advance(36.0)
+	at = _w.get_vehicles()[-1].pos
+	_look(at, 26.0, 40.0)
+	await _frames(4)
+	await _shot(name + "_unfold")
+	_w.debug_advance(40.0)
+	await _frames(4)
+	await _shot(name + "_up")
+	_look(at, 26.0, 215.0)
+	await _frames(4)
+	await _shot(name + "_back")
+	_w.debug_complete_research("camouflage_netting")
+	_look(at, 28.0, 40.0)
+	await _frames(4)
+	await _shot(name + "_net")
 
 
 # Petrol station: unclaimed, then claimed with a tanker at the pumps.

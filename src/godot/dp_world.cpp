@@ -247,6 +247,8 @@ void DPWorld::_bind_methods() {
 	// Step 3f
 	ADD_SIGNAL(MethodInfo("vehicle_arrived", PropertyInfo(Variant::INT, "vehicle_id")));
 	ADD_SIGNAL(MethodInfo("vehicle_lost", PropertyInfo(Variant::INT, "vehicle_id"), PropertyInfo(Variant::STRING, "name")));
+	ADD_SIGNAL(MethodInfo("outpost_up", PropertyInfo(Variant::INT, "vehicle_id"), PropertyInfo(Variant::FLOAT, "x"), PropertyInfo(Variant::FLOAT, "y")));
+	ADD_SIGNAL(MethodInfo("outpost_found", PropertyInfo(Variant::INT, "vehicle_id"), PropertyInfo(Variant::INT, "count"), PropertyInfo(Variant::FLOAT, "x"), PropertyInfo(Variant::FLOAT, "y")));
 	ADD_SIGNAL(MethodInfo("station_claimed", PropertyInfo(Variant::INT, "station"), PropertyInfo(Variant::FLOAT, "x"), PropertyInfo(Variant::FLOAT, "y")));
 	ADD_SIGNAL(MethodInfo("coal_plant_taken", PropertyInfo(Variant::FLOAT, "x"), PropertyInfo(Variant::FLOAT, "y")));
 	ADD_SIGNAL(MethodInfo("coal_plant_lost", PropertyInfo(Variant::FLOAT, "x"), PropertyInfo(Variant::FLOAT, "y")));
@@ -631,6 +633,12 @@ void DPWorld::drain_events() {
 				break;
 			case dp::GameEvent::FuelRunEnded:
 				emit_signal("fuel_run_ended", e.a, e.b, String(e.key.c_str()));
+				break;
+			case dp::GameEvent::OutpostUp:
+				emit_signal("outpost_up", e.a, static_cast<double>(e.f), static_cast<double>(e.g));
+				break;
+			case dp::GameEvent::OutpostFound:
+				emit_signal("outpost_found", e.a, e.b, static_cast<double>(e.f), static_cast<double>(e.g));
 				break;
 			case dp::GameEvent::TankerExploded:
 				break; // FX only
@@ -2483,6 +2491,14 @@ Array DPWorld::get_vehicles() const {
 			d["load_max"] = static_cast<double>(dp::TANKER_LOAD_L);
 			d["leg"] = String(LEGS[static_cast<int>(v.tanker.leg)]);
 			d["station"] = fuel_run ? v.tanker.station : -1;
+		}
+		if (v.kind == dp::VehicleKind::OutpostKit) {
+			d["post"] = String(dp::post_stage_name(v.post.stage));
+			d["post_up"] = static_cast<double>(v.post.up);
+			d["post_next"] = String(v.post.next.c_str());
+			d["radar_range"] = static_cast<double>(game_.outpost_radar_range());
+			d["notice_range"] = static_cast<double>(game_.outpost_notice_range(v));
+			d["hunters"] = v.post.hunters;
 		}
 		d["ammo_ok"] = per_shot_ok >= dp::AMMO_PER_SHOT[vi.weapon];
 		d["fuel_ok"] = fuel_run || game_.fuel > 0.0f;
