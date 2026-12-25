@@ -2009,7 +2009,7 @@ func _refresh_noise() -> void:
 	_horde.night.text = tr("HUD_KILLED_N").format({"n": Settings.fmt_int(int(state.get("zombies_killed", 0)))})
 	if night:
 		_horde.title.text = tr("HUD_HORDE_TONIGHT")
-		var alive: int = state.get("zombies_alive", 0)
+		var alive: int = maxi(0, int(state.get("zombies_alive", 0)) - int(state.get("zombies_garrison", 0)))
 		_horde.count.text = Settings.fmt_int(alive)
 		_horde.count.add_theme_color_override(&"font_color", T.DANGER if alive > 0 else T.OK)
 		_horde.trend.text = tr("HUD_HORDE_REMAINING").format({"n": Settings.fmt_int(tonight_horde)}) if tonight_horde > 0 else tr("HUD_HOLD_THE_LINE")

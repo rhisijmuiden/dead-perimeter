@@ -716,6 +716,7 @@ constexpr float PLANT_LOSE_R = 35.0f, PLANT_GUARD_R = 45.0f, PLANT_LOSE_S = 45.0
 constexpr int PLANT_START_COST = 400; // materials, once
 constexpr float PLANT_KW = 250.0f;
 constexpr float NOISE_PLANT = 40.0f; // while it runs, day and night
+constexpr float PLANT_DAWN_MIN = 360.0f; // clock minutes it must have run for the rating at dawn
 constexpr float PLANT_CP = 60.0f, PLANT_RP = 30.0f; // for taking it the first time
 constexpr float PYLON_REACH = 48.0f, PYLON_FEED = 24.0f; // like the player's HV pylon
 constexpr int PYLON_FIX_COST = 40; // materials
@@ -1195,6 +1196,7 @@ struct PlantSite {
 	bool started = false; // PLANT_START_COST paid
 	bool on = false; // running (only while held)
 	bool taken_once = false;
+	float run_min = 0.0f; // clock minutes it has run without a stop
 	int garrison = 0; // the dead that hold it while they are off the map (asleep)
 	int slot = -1; // roam slot of the garrison while it is on the map
 	int awake = 0; // ... and how many are left of it

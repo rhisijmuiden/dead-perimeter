@@ -1357,6 +1357,7 @@ Dictionary DPWorld::get_state() const {
 	d["noise_sources"] = sources;
 	d["next_horde_estimate"] = game_.next_horde_estimate();
 	d["zombies_alive"] = game_.horde.alive_count;
+	d["zombies_garrison"] = game_.plant().awake; // of those, the ones that only hold the coal plant
 	// Walkers still to beat tonight: alive plus horde groups not released yet.
 	d["horde_remaining"] = game_.horde.alive_count + game_.pending_horde();
 	d["zombies_killed"] = game_.zombies_killed;

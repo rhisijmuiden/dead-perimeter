@@ -245,3 +245,49 @@ TEST_CASE("plant: a blast wakes the garrison and counts") {
 	CHECK(g.plant().slot == -1);
 	CHECK(g.plant().garrison == left);
 }
+
+TEST_CASE("plant: the last of the garrison stay a garrison while they bite") {
+	Game g;
+	g.new_game(4242);
+	REQUIRE(g.terrain.plant.exists());
+	const Vec2 y = g.terrain.plant.yard();
+	const int id = g.debug_spawn_vehicle(VehicleKind::Mbt, y.x, y.y);
+	run(g, 1.0f);
+	REQUIRE(g.plant().slot >= 0);
+	int left = 0;
+	for (size_t i = 0; i < g.horde.capacity(); ++i) {
+		if (g.horde.alive[i] && g.horde.roam[i] == g.plant().slot + 1 && ++left > 4) {
+			g.horde.kill(static_cast<int>(i));
+		} else if (g.horde.alive[i]) { // right at the hull
+			g.horde.x[i] = y.x + 2.0f;
+			g.horde.y[i] = y.y + static_cast<float>(left) - 2.0f;
+			g.horde.hp[i] = 1e6f;
+		}
+	}
+	REQUIRE(left > 4);
+	bool biting = false;
+	for (int k = 0; k < 40; ++k) {
+		g.ammo = 0;
+		run(g, 0.1f);
+		biting = biting || g.vehicle(id)->contacts == 4;
+	}
+	CHECK(biting);
+	CHECK(g.plant().slot >= 0);
+	CHECK(g.plant_dead() == 4);
+}
+
+TEST_CASE("plant: switched on just before dawn earns no rating") {
+	Game g;
+	g.new_game(4242);
+	REQUIRE(g.terrain.plant.exists());
+	g.debug_take_plant();
+	g.complete_research_now("coal_power");
+	g.materials = 5000;
+	REQUIRE(g.set_plant(true));
+	run(g, 1.0f);
+	CHECK(g.plant().run_min > 0.0f);
+	CHECK(g.plant().run_min < PLANT_DAWN_MIN);
+	REQUIRE(g.set_plant(false));
+	run(g, 0.1f);
+	CHECK(g.plant().run_min == 0.0f);
+}

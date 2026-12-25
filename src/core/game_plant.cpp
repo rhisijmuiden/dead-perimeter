@@ -56,6 +56,7 @@ void Game::plant_wake() {
 	if (plant_.garrison <= 0) {
 		return;
 	}
+	drain_kills(); // before their slots are used again (bodies)
 	const Vec2 y = terrain.plant.yard();
 	const int slot = take_roam_slot(0, y.x, y.y);
 	if (slot < 0) {
@@ -302,7 +303,7 @@ bool Game::set_plant(bool on) {
 
 // Restored territory: a plant that powers the base impresses High Command every morning.
 void Game::plant_dawn() {
-	if (plant_.on && plant_connected_) {
+	if (plant_.on && plant_connected_ && plant_.run_min >= PLANT_DAWN_MIN) {
 		rating_up("RATING_TERRITORY");
 	}
 }
@@ -311,9 +312,11 @@ void Game::debug_take_plant() {
 	if (!terrain.plant.exists()) {
 		return;
 	}
-	if (plant_.slot >= 0) {
+	if (plant_.slot >= 0 && roam_[plant_.slot].active && roam_[plant_.slot].site) {
 		plant_sleep();
 	}
+	plant_.slot = -1;
+	plant_.awake = 0;
 	plant_.garrison = 0;
 	plant_.held = true;
 	for (PylonSite &p : pylons_) {

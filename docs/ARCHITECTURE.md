@@ -2832,7 +2832,7 @@ national grid. Design source: GDD §2.1, §9.1 and §9.2. Core: `terrain.cpp` (`
   `power_node_struct` is -1 for the plant and -2 - i for pylon i: check the sign before using it as an index.
 - 250 kW, free, used after the wind and before batteries and generators. It burns no coal (there is no mine yet). It only
   counts as production when its grid has a consumer or battery of ours. Noise 40 day and night.
-- Every dawn it runs for the base: command rating +1, `RATING_TERRITORY`.
+- Every dawn it has run for the base for at least 6 hours on end: command rating +1, `RATING_TERRITORY`.
 
 ### API (DPWorld)
 - `get_coal_plant()` -> `{}` without a plant, else `{pos, x, y, held, started, on, connected, kw, kw_max, start_cost, dead,

@@ -183,6 +183,9 @@ TEST_CASE("levels: pole -> power pylon -> HV pylon spans further and rebuilds th
 	g.step(1.0f / 30.0f);
 	bool found = false;
 	for (size_t k = 0; k < g.power_nodes.size(); ++k) {
+		if (g.power_node_struct[k] < 0) {
+			continue; // the coal plant or a pylon of the old line
+		}
 		if (g.structures[static_cast<size_t>(g.power_node_struct[k])].x == p.x && g.structures[static_cast<size_t>(g.power_node_struct[k])].y == p.y) {
 			found = true;
 			CHECK(g.power_nodes[k].reach == doctest::Approx(POLE_LEVEL_REACH[2]));

@@ -1779,6 +1779,15 @@ void Game::update_horde(float dt) {
 	if (trenches) {
 		begin_horde_trench();
 	}
+	// Biting or down in a trench: still one of its group (or the group would end while they live).
+	auto count_in_group = [&](size_t i) {
+		if (any_roam_ && horde.roam[i] && roam_[horde.roam[i] - 1].active) {
+			RoamGroup &rg = roam_[horde.roam[i] - 1];
+			rg.sx += horde.x[i];
+			rg.sy += horde.y[i];
+			++rg.n;
+		}
+	};
 	for (size_t i = 0; i < cap; ++i) {
 		if (!horde.alive[i]) {
 			continue;
@@ -1786,6 +1795,7 @@ void Game::update_horde(float dt) {
 		horde.attacking[i] = 0;
 		if (i < zombie_hold_.size() && zombie_hold_[i]) {
 			horde.attacking[i] = 1; // biting a soldier on the ground (step 3d): stands still
+			count_in_group(i);
 			if (trenches && horde.trench[i] >= 0) {
 				bool skip = false; // a trapped walker biting from the pit still counts in its cell
 				update_horde_trench(i, cell_of(horde.x[i], horde.y[i]), skip);
@@ -1798,6 +1808,7 @@ void Game::update_horde(float dt) {
 			bool skip = false;
 			update_horde_trench(i, cur, skip); // falls in / stays down in a dug cell
 			if (skip) {
+				count_in_group(i);
 				continue;
 			}
 		}
@@ -2369,6 +2380,7 @@ void Game::substep(float dt) {
 	update_soldiers(dt); // step 3d: squads fire and walkers bite soldiers on the ground
 	update_petrol(dt);
 	update_plant(dt);
+	plant_.run_min = plant_.on ? plant_.run_min + tick.game_minutes : 0.0f;
 	update_vehicles(dt, game_hours); // step 3f: vehicles drive, fire, get bitten, crush, burn fuel
 	if (game_over) {
 		return;
