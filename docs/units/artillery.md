@@ -13,7 +13,7 @@
 | Fog of war and spotting by everything that sees, plus radar and sensor contacts | **Built** |
 | Calibre-based impacts, craters, muzzle blasts, incoming shell streaks | **Built** (PR 52), looks only |
 | MLRS (area salvo and precision strike) | **Built** |
-| Illumination shells (light up or lure) | **Next** |
+| Illumination shells (light up or lure) | **Built** |
 | Overwatch, airburst, incendiary, precision howitzer shell, pre-registered targets | Not built |
 | Light and heavy mortar, light howitzer, self-propelled howitzer, 203 mm | Not built |
 | Observation posts, recon bivouac, Fire Direction Centre, spotter link range, drone patrols that shadow a horde | Not built |
@@ -124,19 +124,19 @@ Friendly fire (GDD decision): only **heavy artillery (7)** and **rocket artiller
 
 ## 4. Ammunition types
 
-Ammo comes out of the **Ammo** resource (High Command supply line, supply depots and the daily 10:00 drop). Only HE is built. Special types are unlocked by research and cost extra.
+Ammo comes out of the **Ammo** resource (High Command supply line, supply depots and the daily 10:00 drop). HE and illumination are built. Special types are unlocked by research and cost extra.
 
 | Shell | Effect | Best against | Extra cost | Unlock |
 |---|---|---|---|---|
 | **HE (high explosive)** | Blast + fragments, craters | Dense hordes, buildings, vehicles | — | **Built** |
 | **HE airburst** (proximity fuze) | Bursts above the ground, big fragment cone | Large hordes on open ground, more kills per shell, fewer craters | +25% | Improved fuzes |
 | **Incendiary** | Sets the area on fire for 30–90 s; burning dead keep walking and can spread fire | Forest edges, wheat fields, kill zones with burnable barriers | +50% | Incendiary mortar rounds (mortars), Incendiary shells (howitzers+) |
-| **Illumination, mortar** (flare under parachute) | Lights a 40 m radius for 45 s, drifts and swings | Night: MGs and snipers see far out and fire on what walks in the light. **Bright light attracts the dead**: also a lure | +10% | Illumination rounds |
-| **Illumination, artillery** (large long-burning flare) | Lights an 80 m radius for 150 s, slow descent | Lighting a whole kill zone for a night assault, or pulling a horde away from the base and keeping it there | +20% | Long-burn illumination |
+| **Illumination, mortar** (flare under parachute) | Lights a 40 m radius for 45 s, drifts and swings | Night: MGs and snipers see far out and fire on what walks in the light. **Bright light attracts the dead**: also a lure | 3 instead of 2 | **Built**: Illumination rounds |
+| **Illumination, artillery** (large long-burning flare) | Lights an 80 m radius for 150 s, slow descent | Lighting a whole kill zone for a night assault, or pulling a horde away from the base and keeping it there | 8 instead of 6 | **Built**: Long-burn illumination |
 | **Precision-guided** (GPS shell) | One shell, very accurate, small spread | Destroying a **bridge** to cut a river crossing, or a single target near your own walls | +300% | Drone spotting + `howitzer` |
 
 Notes:
-- **Illumination has two uses** (Reinder 2026-12-13): (1) **light up** an area in front of the wall so MG nests, towers and snipers can see and engage; (2) **lure**: fire flares far from the base and the dead walk to the light. The game already has both halves: an MG tower with its own searchlight on hits ×2 at night, soldiers hit ×1.5 in a searchlight pool, and the siren decoy pulls walkers away. A flare should reuse those rules, including the one that walkers already attacking the base (within 60 m) are never pulled off. Every flare is a choice: light near your guns helps you shoot but also pulls the horde closer. Helicopter flares are in the air units doc.
+- **Illumination has two uses** (Reinder 2026-12-13): (1) **light up** an area in front of the wall so MG nests, towers and snipers can see and engage; (2) **lure**: fire flares far from the base and the dead walk to the light. The game already has both halves: an MG tower with its own searchlight on hits ×2 at night, soldiers hit ×1.5 in a searchlight pool, and the siren decoy pulls walkers away. A flare should reuse those rules, including the one that walkers already attacking the base (within 60 m) are never pulled off. Every flare is a choice: light near your guns helps you shoot but also pulls the horde closer. Helicopter flares are in the air units doc. **As built**: only about half of the dead that see a flare walk to it, and at most four flares are out at once, so the decoy stays the strong lure.
 - **Smoke dropped** (Reinder 2026-12-13): the dead don't use sight like soldiers, so smoke has little use. Not in the game for now.
 - **Scatterable mines are not artillery ammo** (Reinder 2026-12-13): scatterable mines come only from aircraft, see the air units doc. The minefields you lay by hand in front of the fence are separate and already in the game. Artillery can still fire on a horde that a minefield has slowed down.
 - Demolishing a bridge with precision shells is permanent (until you rebuild it with engineers). It is the strongest use of rivers as chokepoints.
@@ -149,8 +149,8 @@ In the game the artillery nodes sit in the **defence** branch, after `mg_drill`.
 |---|---|---|---|
 | Mortar pit | 81 mm mortar pit | `mg_drill` | **Built** |
 | Howitzer | 155 mm howitzer | Mortar pit | **Built** |
-| Illumination rounds | Mortar flares: light up or lure | Mortar pit | **Next** |
-| Long-burn illumination | Big 150 s howitzer flares | Howitzer + Illumination rounds | **Next** |
+| Illumination rounds | Mortar flares: light up or lure | Mortar pit | **Built** |
+| Long-burn illumination | Big 150 s howitzer flares | Howitzer + Illumination rounds | **Built** |
 | Rocket artillery | MLRS requisition, area salvo | Howitzer + `heavy_armour` | **Built** |
 | Laser designation | Sniper teams and drones mark a target: MLRS precision strike | Rocket artillery + `sniper_training` | **Built** |
 | Improved fuzes | HE airburst for all guns | Mortar pit | Plan |
@@ -253,8 +253,8 @@ Order in which artillery should arrive (steps, not ranks in the game):
 | Step | New artillery |
 |---|---|
 | 1 | Mortar pit (81 mm) **built**, later the light mortar team |
-| 2 | Howitzer (155 mm) **built**, illumination rounds |
-| 3 | Long-burn illumination, heavy mortar, light howitzer |
+| 2 | Howitzer (155 mm) **built**, illumination rounds **built** |
+| 3 | Long-burn illumination **built**, heavy mortar, light howitzer |
 | 4 | Rocket artillery (MLRS) with area salvo, then laser designation for precision strikes |
 | 5 | Self-propelled howitzer, heavy artillery (203 mm), precision-guided shells |
 

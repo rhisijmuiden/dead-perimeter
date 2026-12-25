@@ -447,7 +447,7 @@ func _on_primary_pressed() -> void:
 			_move_aerostat()
 		"air_lure", "air_bomb", "air_heavy", "air_fae":
 			_call_air()
-		"arty_mortar", "arty_howitzer", "arty_mlrs", "arty_mlrs_guided":
+		"arty_mortar", "arty_howitzer", "arty_mlrs", "arty_mlrs_guided", "arty_mortar_illum", "arty_howitzer_illum":
 			_call_arty()
 		"heli_attack":
 			_call_heli()
@@ -973,7 +973,7 @@ func _draw_preview() -> void:
 			var arp := air_preview(tool, _hover)
 			_draw_air_target(arp)
 			info.merge(arp)
-		"arty_mortar", "arty_howitzer", "arty_mlrs", "arty_mlrs_guided":
+		"arty_mortar", "arty_howitzer", "arty_mlrs", "arty_mlrs_guided", "arty_mortar_illum", "arty_howitzer_illum":
 			var atp := arty_preview(tool, _hover)
 			_draw_arty_target(atp)
 			info.merge(atp)
@@ -2397,11 +2397,13 @@ func set_arty_rounds(kind: String, rounds: int) -> void:
 ## without that list falls back to the crews (get_survivors().job_cell) + get_cell_info. Cached for 0.5 s.
 func arty_guns(kind: String) -> Array:
 	var now := Time.get_ticks_msec()
+	var cache_key := kind
 	var c: Dictionary = _arty_cache.get(kind, {})
 	if not c.is_empty() and now - int(c.t) < 500:
 		return c.guns
 	var guns: Array = []
 	var a: Dictionary = Catalog.ARTILLERY[kind]
+	kind = a.get("base", kind)  # flares come from the same guns
 	var art: Variant = world.call("get_state").get("artillery", {}) if world else {}
 	var kd: Dictionary = art.get(kind, {}) if art is Dictionary and art.get(kind, {}) is Dictionary else {}
 	var min_m := float(kd.get("min_m", a.min_m))
@@ -2426,7 +2428,7 @@ func arty_guns(kind: String) -> Array:
 			seen[o] = true
 			guns.append({"centre": footprint_centre(info), "min_m": float(info.get("min_m", min_m)),
 				"max_m": float(info.get("max_m", max_m)), "rounds_left": int(info.get("rounds_left", 0))})
-	_arty_cache[kind] = {"t": now, "guns": guns}
+	_arty_cache[cache_key] = {"t": now, "guns": guns}
 	return guns
 
 
@@ -2434,7 +2436,7 @@ func arty_guns(kind: String) -> Array:
 ## ok / reason (already mapped to the artillery wording) / guns / ammo / eta, plus what the preview draws.
 func arty_preview(t: String, cell: Vector2i) -> Dictionary:
 	var kind: String = Catalog.ARTY_TOOLS.get(t, "mortar")
-	var rounds := int(arty_rounds.get(kind, Catalog.ARTY_DEFAULT_ROUNDS))
+	var rounds := 1 if Catalog.ARTILLERY[kind].has("light_m") else int(arty_rounds.get(kind, Catalog.ARTY_DEFAULT_ROUNDS))
 	var p := _hover_point()
 	var r: Dictionary = {}
 	if cell.x < 0:
@@ -2476,6 +2478,12 @@ func _draw_arty_target(ap: Dictionary) -> void:
 		if reach:
 			_route_dash(c, p, _tint(valid, 0.9), 0.5, 3.0)
 	if _hover.x < 0:
+		return
+	# Flare: the pool of light, and the wider ring from which about half of the dead come to it.
+	if a.has("light_m"):
+		_disc(p, float(a.light_m), _tint(valid, 0.12))
+		_band_ring(p, float(a.light_m), _tint(valid, 0.95), 0.6, 96)
+		_band_ring(p, float(a.pull_m), Color(T.TEXT_MUTED, 0.8), 0.4, 96)
 		return
 	# Rockets: the circle they spread over, and a Flare ring when our own people or buildings can be hit.
 	var spread := float(a.get("scatter_m", 0.0))

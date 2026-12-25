@@ -2177,8 +2177,8 @@ Presentation only: no gameplay or `get_state()` change. Searchlights keep their 
 - **Flares** (`DPFx::flare(pos, burn)`, dev `debug_fx("flare", pos)`, burst 30 m over the point): up
   to 4; a white-hot camera-facing star with a soft halo (`FLARE_SHADER`) swinging under its canopy
   (two out-of-phase pendulums) as it drifts down with the wind at 2 m/s, a pale smoke trail lit by the
-  flare itself, a warm-white OmniLight (energy 14, range 60 m, attenuation 0.8, flicker) whose shadows
-  swing. Look only: there is no flare item in the core yet; a gameplay flare should call `fx_.flare`
+  flare itself, a warm-white OmniLight (energy 28+, range from the pool radius, attenuation 0.6, flicker) whose shadows
+  swing. The gameplay flares (section "Artillery: illumination flares") call `fx_.flare`
   and light the visibility grid like a mine blast does.
 - **Moon and sky**: the key light's angular size grows from 0.6 deg by day to 1.5 deg at night (softer
   moon shadows). Background is a `Sky` with `SKY_SHADER` (radiance 64, no `TIME`, re-rendered only when
@@ -2258,8 +2258,7 @@ Presentation only (`dp_fx.cpp`, `dp_world_fx2.cpp`, tree lean in `dp_look.cpp`):
   (oldest dropped). Ruins are not in the core (they block nothing).
 - **Smoke and sight**: the core's fog of war / visibility has no smoke term, so smoke does not block
   anyone's sight in gameplay. The thick columns and banks hide what is behind them on screen only.
-- **Not here yet** (no gameplay for them): MLRS salvos with rocket smoke trails, illumination shells
-  (hook `DPFx::flare` when they exist), incendiary rounds.
+- **Not here yet** (no gameplay for them): incendiary rounds.
 - **Shots**: `game/dev/fx_shots.gd` drives the real game scene through these effects and saves PNGs
   (Forward+ via lavapipe, see its header).
 
@@ -2604,7 +2603,7 @@ in, stay stuck until the cell is full of them (alive or dead), then the rest cli
 Playtest 2026-12-20: Reinder misses artillery that fires at short and long range. Design source:
 `docs/units/artillery.md`, compressed to the 768 m map. This slice: two
 fixed guns, player-called HE fire missions on spotted targets. Not yet: Overwatch (auto-fire),
-illumination / incendiary / airburst rounds, mobile guns (the MLRS has its own section below). Core:
+incendiary / airburst rounds, mobile guns (the MLRS and the illumination flares have their own sections below). Core:
 `src/core/game_artillery.cpp`; numbers in `game.h` (`ARTY_*`, `MORTAR_*`, `HOWITZER_*`).
 
 ### Buildings (Defence tab, slots 6 and 7)
@@ -2685,6 +2684,36 @@ illumination / incendiary / airburst rounds, mobile guns (the MLRS has its own s
   "Cease fire" buttons.
 - HUD alerts: mission ordered (toast), mission done with kills ("Show" jumps to the target).
 - Research icons: `mortar_pit` and `howitzer`. i18n EN + NL.
+
+## Artillery: illumination flares
+
+Parachute flares from the mortar pit and the howitzer: light up a kill zone, or lure the dead. Design source:
+`docs/units/artillery.md` §4. Core: `game_artillery.cpp` (`check_flare`, `fire_flare`, `in_flare`), numbers
+`MORTAR_FLARE_*`, `HOWITZER_FLARE_*`, `FLARE*` in `game.h`; `ShellType::Illum`.
+
+| kind | gun | research (defence) | light | burns | pull | ammo |
+|---|---|---|---|---|---|---|
+| `mortar_illum` | `mortar_pit` | `illumination_rounds` (25 RP, 2 h, after `mortar_pit`) | 40 m | 45 s | 60 m | 3 |
+| `howitzer_illum` | `howitzer` | `long_burn_illumination` (45 RP, 4 h, after `howitzer` + `illumination_rounds`) | 80 m | 150 s | 110 m | 8 |
+
+- Same calls as a fire mission (`can_fire_mission`, `fire_mission`, `cease_fire`) with these kinds. One order = one
+  flare from one gun (`rounds` is ignored): the nearest crewed gun in range, one without a fire mission first. It fires
+  the flare before its next HE round; the mission then goes on. Range, flight time, scatter and noise as HE.
+- **No spotter needed** (dark ground is the point), **night only** (`ERR_FLARE_DAY`). At most 4 ordered, in the air
+  and burning together (`ERR_FLARES_MAX`); every gun in range already has one waiting: `ERR_FLARE_BUSY`.
+- No blast, no `fire_mission_done`. `artillery_impact` (kind `mortar_illum` / `howitzer_illum`, 0 kills) is the burst.
+- **Light** (night only, `in_flare`): the pool is seen (fog of war); soldiers hit ×1.5 in it, not on top of a
+  searchlight; an MG whose own light is off gets the searchlight multiplier on a target in it.
+- **Lure**: walkers within the pull radius join a lure group like a decoy's, with the same siege rule (attackers,
+  walkers within 60 m of the base or nearer to it than the flare stay). Only half of them (`FLARE_PULL_SHARE`, always
+  the same half) look up, so flares alone cannot pin a horde all night. When it burns out at night, walkers that were
+  marching on the base march on, however far out they are; roaming ones roam on.
+- `cease_fire("mortar_illum")` takes back flares not fired yet; `cease_fire("mortar")` stops both.
+- `get_state()["artillery"]`: `flares: [{kind, x, y, r, t_left}]`, `flares_out`, `flares_max`.
+- Render: `DPFx::flare(pos, burn, radius)`, burst 35 / 60 m up, sinks to about 8 m over the burn. The pool in the
+  core does not move; drift is render only.
+- UI: "Fire flare" in the gun's row (Command panel) and in its selection panel; the click tool draws the light and
+  the pull ring.
 
 ## Artillery: MLRS
 

@@ -377,9 +377,9 @@ func _research(w: Node3D) -> void:
 	_check(st["rp"] == 20.0 and st["cp"] == 20.0 and st["best_wall_tier"] == 1, "3b start state %s" % st)
 	_check(st["job_priority"] == PackedStringArray(["defence", "water", "food", "research", "repair"]), "default priority %s" % st["job_priority"])
 	var tree: Array = w.get_research_tree()
-	# 47 nodes: step 3f + heli_payload + 8 building-level nodes (large_windmills .. prefab_huts), + mortar_pit
-	# and howitzer (artillery, defence), + attack_helicopters, airfield and gunship (air wing, intel), + jet_strikes and fuel_air_bomb (jet strikes, intel), + mlrs and laser_designation (defence).
-	_check(tree.size() == 47 and tree[0]["id"] == "wall_t2" and tree[1]["requires"] == PackedStringArray(["wall_t2"]), "research tree %s" % [tree.slice(0, 2)])
+	# 49 nodes: step 3f + heli_payload + 8 building-level nodes (large_windmills .. prefab_huts), + mortar_pit
+	# and howitzer (artillery, defence), + attack_helicopters, airfield and gunship (air wing, intel), + jet_strikes and fuel_air_bomb (jet strikes, intel), + mlrs and laser_designation (defence), + illumination_rounds and long_burn_illumination (defence).
+	_check(tree.size() == 49 and tree[0]["id"] == "wall_t2" and tree[1]["requires"] == PackedStringArray(["wall_t2"]), "research tree %s" % [tree.slice(0, 2)])
 	_check(tree[38]["id"] == "mortar_pit" and tree[38]["branch"] == "defence" and tree[38]["requires"] == PackedStringArray(["mg_drill"])
 			and tree[39]["id"] == "howitzer" and tree[39]["requires"] == PackedStringArray(["mortar_pit"]), "artillery nodes %s" % [tree.slice(38)])
 	_check(tree[40]["id"] == "attack_helicopters" and tree[40]["branch"] == "intel" and tree[40]["requires"] == PackedStringArray(["heli_payload"])
@@ -848,6 +848,23 @@ func _artillery(w: Node3D) -> void:
 	w.debug_advance(1.0)
 	_check(w.cease_fire("mortar") == 1 and w.get_state()["artillery"]["mortar"]["firing"] == 0, "cease_fire")
 	w.debug_advance(10.0)
+	# Illumination flare: night only, needs no spotter, reported in the state while it burns.
+	chk = w.can_fire_mission("mortar_illum", -1.0, -1.0, 1)
+	_check(chk["reason"] == "ERR_NOT_RESEARCHED" and chk.get("requires", "") == "illumination_rounds", "flares locked %s" % chk)
+	w.debug_complete_research("illumination_rounds")
+	_check(w.can_fire_mission("mortar_illum", tx, ty, 1)["reason"] == "ERR_FLARE_DAY", "no flares by day")
+	w.set_fog_of_war(true)
+	w.skip_to_night()
+	w.debug_advance(1.0)
+	r = w.fire_mission("mortar_illum", tx, ty, 5)
+	_check(r["ok"] and r["guns"] == 1 and r["rounds"] == 1 and r["ammo"] == 3, "flare ordered %s" % r)
+	w.debug_advance(8.0)
+	var fl: Dictionary = w.get_state()["artillery"]
+	_check(fl["flares"].size() == 1 and fl["flares_out"] == 1 and fl["flares_max"] == 4 and fl["flares"][0]["kind"] == "mortar_illum"
+			and fl["flares"][0]["r"] == 40.0 and fl["flares"][0]["t_left"] > 30.0, "flare burning %s" % [fl["flares"]])
+	w.debug_advance(45.0)
+	_check(w.get_state()["artillery"]["flares"].is_empty(), "flare burnt out")
+	w.set_fog_of_war(false)
 	# MLRS: a launcher in the field fires its whole pod, then three guided rockets need a reload in the bay.
 	for id in ["howitzer", "heavy_armour", "mlrs", "laser_designation"]:
 		w.debug_complete_research(id)

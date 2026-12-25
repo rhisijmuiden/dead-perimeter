@@ -138,6 +138,8 @@ const TREE := [
 	["howitzer", "defence", 70, 5, ["mortar_pit"], ["howitzer"]],
 	["mlrs", "defence", 90, 6, ["howitzer", "heavy_armour"], ["mlrs"]],
 	["laser_designation", "defence", 80, 5, ["mlrs", "sniper_training"], []],
+	["illumination_rounds", "defence", 25, 2, ["mortar_pit"], []],
+	["long_burn_illumination", "defence", 45, 4, ["howitzer", "illumination_rounds"], []],
 	# Air wing: appended to the intel branch.
 	["attack_helicopters", "intel", 60, 4, ["heli_payload"], ["helipad", "attack_heli"]],
 	# Air wing part 2: airstrip and Spectre gunship (appended to the intel branch).
@@ -4281,6 +4283,11 @@ func can_fire_mission(kind: String, x: float, y: float, rounds: int) -> Dictiona
 	elif kind in ["mlrs", "mlrs_guided"]:  # stub: the launcher never fires, the UI shows its other states
 		var node := "mlrs" if kind == "mlrs" else "laser_designation"
 		out.reason = "ERR_NO_LAUNCHER" if _done.has(node) else "ERR_NOT_RESEARCHED"
+		if not _done.has(node):
+			out.requires = node
+	elif kind in ["mortar_illum", "howitzer_illum"]:  # stub: no flares, the UI shows the locked and refused states
+		var node := "illumination_rounds" if kind == "mortar_illum" else "long_burn_illumination"
+		out.reason = "ERR_NOT_RESEARCHED" if not _done.has(node) else ("ERR_FLARE_DAY" if on_map else "ERR_OFF_MAP")
 		if not _done.has(node):
 			out.requires = node
 	elif not ARTY.has(kind):

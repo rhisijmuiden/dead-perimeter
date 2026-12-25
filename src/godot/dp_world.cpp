@@ -1559,7 +1559,7 @@ Dictionary DPWorld::get_state() const {
 		Array pieces;
 		for (const dp::Kind k : { dp::Kind::MortarPit, dp::Kind::Howitzer }) {
 			Dictionary kd;
-			int guns = 0, crewed = 0, firing = 0, left = 0;
+			int guns = 0, crewed = 0, firing = 0, left = 0, waiting = 0;
 			for (const dp::Structure &s : game_.structures) {
 				if (s.kind != k) {
 					continue;
@@ -1568,6 +1568,7 @@ Dictionary DPWorld::get_state() const {
 				crewed += s.jobs_filled > 0 ? 1 : 0;
 				firing += s.arty.rounds_left > 0 ? 1 : 0;
 				left += s.arty.rounds_left;
+				waiting += s.arty.flare ? 1 : 0;
 				Dictionary pd;
 				pd["kind"] = String(dp::arty_kind_id(k));
 				const dp::Vec2 c = s.center();
@@ -1583,6 +1584,7 @@ Dictionary DPWorld::get_state() const {
 			kd["crewed"] = crewed;
 			kd["firing"] = firing;
 			kd["rounds_left"] = left;
+			kd["flares_waiting"] = waiting; // ordered, not fired yet: cease fire takes them back
 			kd["min_m"] = static_cast<double>(dp::Game::arty_min_m(k));
 			kd["max_m"] = static_cast<double>(dp::Game::arty_max_m(k));
 			art[String(dp::arty_kind_id(k))] = kd;
@@ -1637,6 +1639,20 @@ Dictionary DPWorld::get_state() const {
 			shells.push_back(sd2);
 		}
 		art["shells"] = shells;
+		// Illumination flares burning now; flares_out also counts the ones ordered and in the air.
+		Array flares;
+		for (const dp::Flare &f : game_.flares()) {
+			Dictionary fd;
+			fd["kind"] = String(dp::fire_kind_id(f.kind, dp::ShellType::Illum));
+			fd["x"] = static_cast<double>(f.x);
+			fd["y"] = static_cast<double>(f.y);
+			fd["r"] = static_cast<double>(f.r);
+			fd["t_left"] = static_cast<double>(f.t_left);
+			flares.push_back(fd);
+		}
+		art["flares"] = flares;
+		art["flares_out"] = game_.flares_out();
+		art["flares_max"] = dp::FLARES_MAX;
 		d["artillery"] = art;
 	}
 	// Air wing: one entry per helipad with a helicopter.

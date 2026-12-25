@@ -2317,6 +2317,11 @@ func _on_action_result(r: Dictionary) -> void:
 			show_toast(tr(key), T.OK)
 		elif key == "TOAST_ARTY_ORDERED":
 			var ak := str(r.get("kind", "mortar"))
+			var af: Dictionary = Catalog.ARTILLERY.get(ak, {})
+			if af.has("light_m"):
+				show_toast(tr("TOAST_FLARE_ORDERED").format({"s": Settings.fmt_int(maxi(1, roundi(float(r.get("eta", 0.0))))),
+						"b": Settings.fmt_int(int(af.burn_s))}), T.OK)
+				return
 			show_toast(tr(key).format({"name": tr(Catalog.ARTILLERY.get(ak, Catalog.ARTILLERY.mortar).name),
 					"g": Settings.fmt_int(int(r.get("guns", 1))), "r": Settings.fmt_int(int(r.get("rounds", 1))),
 					"s": Settings.fmt_int(maxi(1, roundi(float(r.get("eta", 0.0)))))}), T.OK)
@@ -3506,7 +3511,11 @@ func _on_fire_mission_done(kind: String, kills: int, x := NAN, y := NAN) -> void
 ## range when no gun would fire.
 func _arty_tip(info: Dictionary) -> void:
 	var guns := int(info.get("guns", 0))
-	if guns > 0:
+	var a: Dictionary = Catalog.ARTILLERY.get(str(info.get("kind", "")), {})
+	if a.has("light_m") and guns > 0:
+		_tip_labels.count.text = tr("TIP_FLARE").format({"r": roundi(float(a.light_m)), "b": int(a.burn_s),
+				"a": int(info.get("ammo", 0)), "s": Settings.fmt_int(maxi(1, roundi(float(info.get("eta", 0.0)))))})
+	elif guns > 0:
 		_tip_labels.count.text = tr("TIP_ARTY").format({"g": Settings.fmt_int(guns),
 				"r": Settings.fmt_int(int(info.get("rounds", 1))), "a": Settings.fmt_int(int(info.get("ammo", 0))),
 				"s": Settings.fmt_int(maxi(1, roundi(float(info.get("eta", 0.0)))))})

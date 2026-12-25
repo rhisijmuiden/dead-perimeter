@@ -407,7 +407,7 @@ void DPWorld::update_arty_streaks(float sim) {
 	// Rockets: a white trail while the motor burns (fixed steps along the arc, so it does not depend on the frame rate).
 	for (const dp::Shell &sh : shells) {
 		constexpr float STEP_S = 1.0f / 30.0f;
-		if (sh.type == dp::ShellType::He || sim <= 0.0f || sh.t - sim > ROCKET_BURN_S || sh.flight <= 0.0f || !fx_.ready()) {
+		if (!dp::is_rocket(sh.type) || sim <= 0.0f || sh.t - sim > ROCKET_BURN_S || sh.flight <= 0.0f || !fx_.ready()) {
 			continue;
 		}
 		const float g0 = ground(sh.x0, sh.y0);
@@ -425,7 +425,7 @@ void DPWorld::update_arty_streaks(float sim) {
 	for (size_t k = shells.size(); k-- > 0 && used < ARTY_STREAKS;) {
 		const dp::Shell &sh = shells[k];
 		const float left = sh.flight - sh.t;
-		if (left > 1.4f || left < 0.0f || sh.flight <= 0.0f) {
+		if (left > 1.4f || left < 0.0f || sh.flight <= 0.0f || sh.type == dp::ShellType::Illum) { // a flare bursts high up
 			continue;
 		}
 		auto at = [&](float t) {
@@ -441,7 +441,7 @@ void DPWorld::update_arty_streaks(float sim) {
 			continue;
 		}
 		const Vector3 dir = vel / speed;
-		const bool how = sh.kind == dp::Kind::Howitzer || sh.type != dp::ShellType::He;
+		const bool how = sh.kind == dp::Kind::Howitzer || dp::is_rocket(sh.type);
 		// Exaggerated on purpose: a real shell is a blur a few centimetres wide, too thin to see at the
 		// game's camera distance.
 		const float len = std::clamp(speed * 0.08f, 4.0f, 18.0f);

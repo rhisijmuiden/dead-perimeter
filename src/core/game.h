@@ -467,6 +467,14 @@ constexpr float MORTAR_KILL_R = 4.0f, MORTAR_HURT_R = 9.0f, MORTAR_HURT_DMG = 90
 constexpr float HOWITZER_KILL_R = 8.0f, HOWITZER_HURT_R = 18.0f, HOWITZER_HURT_DMG = 120.0f;
 constexpr int ARTY_MAX_ROUNDS = 12; // per gun per mission
 constexpr float ARTY_SPOT_MARGIN_M = 10.0f; // a target this far outside a contact ring still counts as spotted
+// Illumination: one parachute flare per order (mortar / howitzer), night only, no spotter needed. While it
+// burns its light is seen (fog of war), soldiers and MGs without a searchlight of their own hit better in
+// it, and FLARE_PULL_SHARE of the walkers within the pull radius walk to it (the siege is never pulled off).
+constexpr float MORTAR_FLARE_R = 40.0f, MORTAR_FLARE_S = 45.0f, MORTAR_FLARE_PULL_M = 60.0f;
+constexpr float HOWITZER_FLARE_R = 80.0f, HOWITZER_FLARE_S = 150.0f, HOWITZER_FLARE_PULL_M = 110.0f;
+constexpr int MORTAR_FLARE_AMMO = 3, HOWITZER_FLARE_AMMO = 8;
+constexpr int FLARES_MAX = 4; // ordered, in the air and burning together (DPFx::MAX_FLARES draws as many)
+constexpr float FLARE_PULL_SHARE = 0.5f; // the rest never looks up: flares alone cannot pin a horde all night
 // MLRS: a heavy truck (VehicleKind::Mlrs) with a pod of 12 rockets. docs/ARCHITECTURE.md "Artillery: MLRS".
 // "mlrs" empties the pod over an area, "mlrs_guided" sends single precision rockets. The first heavy
 // artillery: these rockets do hurt our own people and buildings, and they knock trees down.
@@ -738,6 +746,8 @@ enum class Research : uint8_t {
 	FuelAirBomb, // air support: jet fuel-air bomb (intel, after jet_strikes)
 	Mlrs, // artillery: rocket launcher truck (defence, after howitzer + heavy_armour)
 	LaserDesignation, // artillery: MLRS precision rockets on a marked target (defence, after mlrs + sniper_training)
+	IlluminationRounds, // artillery: mortar flares (defence, after mortar_pit)
+	LongBurnIllumination, // artillery: howitzer flares (defence, after howitzer + illumination_rounds)
 	Count
 };
 constexpr int RESEARCH_COUNT = static_cast<int>(Research::Count);
@@ -1035,6 +1045,7 @@ struct Lure {
 	int slot = -1;
 	int members = 0; // walkers in its group at the last check
 	bool decoy = false;
+	bool light = false; // a burning flare: pulls FLARE_PULL_SHARE, and at night gives siege walkers back to the siege
 };
 // Jet strike (game_jet.cpp): one sortie at a time. phase 0 idle, 1 inbound, 2 release (bombs leaving
 // the racks), 3 outbound (climbing out; bombs may still be falling). `t` counts from the order.
@@ -1106,7 +1117,8 @@ const char *veh_order_name(VehOrder o); // "return" / "move" / "patrol" / "sorti
 enum class VehState : uint8_t { Parked, Driving, Engaging, Loading, Destroyed, Inbound };
 const char *veh_state_name(VehState s);
 // What an artillery piece fires. Shell (mortar pit, howitzer: HE) or an MLRS rocket.
-enum class ShellType : uint8_t { He, Rocket, GuidedRocket };
+enum class ShellType : uint8_t { He, Rocket, GuidedRocket, Illum };
+inline bool is_rocket(ShellType t) { return t == ShellType::Rocket || t == ShellType::GuidedRocket; }
 // MLRS launcher state (VehicleKind::Mlrs). mission 0 = none.
 struct LauncherState {
 	int loaded = MLRS_ROCKETS; // rockets in the pod
@@ -1237,6 +1249,8 @@ struct ArtyState {
 	float reload = 0.0f; // seconds until the next round may go
 	float flash = 0.0f; // seconds of muzzle flash left (render)
 	int fired = 0; // rounds fired over the gun's life (render: recoil on change)
+	bool flare = false; // an illumination round to fire first, at (fx, fy); a running mission goes on after it
+	float fx = 0.0f, fy = 0.0f;
 };
 // A shell in the air: from the gun to its (scattered) impact point.
 struct Shell {
@@ -1246,6 +1260,12 @@ struct Shell {
 	float x0 = 0.0f, y0 = 0.0f, x1 = 0.0f, y1 = 0.0f;
 	float t = 0.0f, flight = 1.0f;
 	float apex = 0.0f; // arc height, metres
+};
+// A burning illumination flare. The light pool stays on (x, y); drift and swing are render only.
+struct Flare {
+	Kind kind = Kind::None; // MortarPit / Howitzer
+	float x = 0.0f, y = 0.0f, r = 0.0f; // pool of light, metres
+	float burn = 0.0f, t_left = 0.0f; // seconds
 };
 // Air wing: the attack helicopter that belongs to a helipad (Structure::heli).
 enum class HeliMode : uint8_t { None, Inbound, Parked, Rearming, Outbound, OnStation, Returning };
@@ -1331,7 +1351,8 @@ struct ArtyCheck {
 };
 const char *arty_kind_id(Kind k); // "mortar" / "howitzer" / ""
 Kind arty_kind_from_id(const std::string &id); // Kind::None when unknown
-const char *fire_kind_id(Kind k, ShellType t); // also "mlrs" / "mlrs_guided"
+const char *fire_kind_id(Kind k, ShellType t); // also "mlrs" / "mlrs_guided" / "mortar_illum" / "howitzer_illum"
+Kind flare_kind_from_id(const std::string &id); // the gun of "mortar_illum" / "howitzer_illum", else Kind::None
 bool rocket_type_from_id(const std::string &id, ShellType &t); // false: not a rocket mission
 inline bool is_artillery(Kind k) { return k == Kind::MortarPit || k == Kind::Howitzer; }
 
@@ -1740,6 +1761,9 @@ public:
 	ArtyCheck fire_mission(const std::string &kind, float x, float y, int rounds);
 	int cease_fire(const std::string &kind); // "" = all kinds; guns stopped
 	const std::vector<Shell> &shells() const { return shells_; }
+	const std::vector<Flare> &flares() const { return flares_; } // illumination: burning now
+	bool in_flare(float x, float y) const; // under a burning flare (night only)
+	int flares_out() const; // ordered + in the air + burning (at most FLARES_MAX)
 	// Air wing (game_heli.cpp): `cell` = any cell of the helipad.
 	HeliCheck can_request_heli(CellPos cell) const;
 	HeliCheck request_heli(CellPos cell);
@@ -2299,6 +2323,11 @@ private:
 	void update_artillery(float dt);
 	void shell_impact(const Shell &sh);
 	// MLRS (game_mlrs.cpp).
+	std::vector<Flare> flares_;
+	ArtyCheck check_flare(Kind k, float x, float y, int *gun = nullptr) const; // gun: structure index that would fire
+	ArtyCheck fire_flare(Kind k, float x, float y);
+	void launch_shell(int gun, ShellType type, float tx, float ty); // ammo, reload, noise, flash, the shell and its event
+	void update_flares(float dt);
 	ArtyCheck check_rockets(ShellType t, float x, float y, int rounds) const;
 	ArtyCheck fire_rockets(ShellType t, float x, float y, int rounds);
 	bool laser_marked(float x, float y) const; // a drone, sniper team or attack helicopter marks this point

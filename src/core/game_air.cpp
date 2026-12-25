@@ -376,6 +376,10 @@ void Game::lure_scan(Lure &l) {
 			++members;
 			continue;
 		}
+		// Light: the same FLARE_PULL_SHARE of the walkers for every flare (a hash of the slot).
+		if (l.light && (static_cast<uint32_t>(i) * 2654435761u >> 16) >= static_cast<uint32_t>(FLARE_PULL_SHARE * 65536.0f)) {
+			continue;
+		}
 		const float dx = horde.x[i] - l.x, dy = horde.y[i] - l.y;
 		if (dx * dx + dy * dy > r2 || (r && roam_[r - 1].lure_id)) {
 			continue;
@@ -392,6 +396,7 @@ void Game::lure_scan(Lure &l) {
 				break;
 			}
 		}
+		horde.lure_siege[i] = r == 0 ? 1 : 0;
 		horde.roam[i] = static_cast<uint8_t>(l.slot + 1);
 		++members;
 	}
@@ -419,7 +424,8 @@ void Game::end_lure(const Lure &l) {
 				continue;
 			}
 			const float bx = horde.x[i] - base.x, by = horde.y[i] - base.y;
-			if (!horde.alive[i] || bx * bx + by * by <= j2) {
+			// A flare gives back what it took: siege walkers march on again, however far out.
+			if (!horde.alive[i] || bx * bx + by * by <= j2 || (l.light && horde.lure_siege[i])) {
 				horde.roam[i] = 0;
 			} else {
 				left = true;

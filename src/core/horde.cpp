@@ -15,6 +15,7 @@ void Horde::clear() {
 	alive.clear();
 	attacking.clear();
 	look.clear();
+	lure_siege.clear();
 	roam.clear();
 	trench.clear();
 	free_slots.clear();
@@ -43,6 +44,7 @@ int Horde::spawn(float px, float py, float spd, uint32_t look_seed) {
 		attacking.push_back(0);
 		look.push_back(0);
 		roam.push_back(0);
+		lure_siege.push_back(0);
 		trench.push_back(-1);
 	}
 	const size_t s = static_cast<size_t>(i);

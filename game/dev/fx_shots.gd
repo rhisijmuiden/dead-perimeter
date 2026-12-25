@@ -9,7 +9,7 @@
 extends SceneTree
 
 const SCENES := ["barrage_day", "bomb_day", "gunship_day", "burn_day", "collapse_day", "smoke_base", "craters_after",
-		"mlrs_day", "barrage_night", "burn_night"]
+		"mlrs_day", "flare_night", "barrage_night", "burn_night"]
 
 var _out := "/tmp/fx_shots"
 var _tag := "shot"
@@ -171,10 +171,12 @@ func _run() -> void:
 		await _shot("craters_after")
 	if _want("mlrs_day"):
 		await _mlrs("mlrs_day")
-	if _want("barrage_night") or _want("burn_night"):
+	if _want("barrage_night") or _want("burn_night") or _want("flare_night"):
 		_w.skip_to_night()
 		_w.debug_advance(30.0)
 		await _frames(20)
+	if _want("flare_night"):
+		await _flares("flare_night")
 	if _want("barrage_night"):
 		_target = _target + Vector3(-30, 0, 50)
 		_target = _ground(_target.x, _target.z)
@@ -222,6 +224,35 @@ func _mlrs(name: String) -> void:
 		if _impacts >= 6:
 			break
 	await _shot(name + "_impact")
+
+
+# Illumination: a mortar flare over a dark field with walkers, then the big howitzer flare.
+func _flares(name: String) -> void:
+	for id in ["illumination_rounds", "long_burn_illumination"]:
+		_w.debug_complete_research(id)
+	var p := _target
+	var cpw: Vector3 = _w.cell_to_world(_cp)
+	var d := Vector2(p.x - cpw.x, p.z - cpw.z).length()
+	_w.debug_spawn_zombies(1500, d - 30.0, d + 30.0)
+	_look(p, 90.0)
+	await _frames(6)
+	await _shot(name + "_dark")
+	print("FXSHOTS flare ", _w.fire_mission("mortar_illum", p.x, p.z, 1))
+	for i in 60:
+		_w.debug_advance(0.5)
+		if not _w.get_state()["artillery"]["flares"].is_empty():
+			break
+	await _frames(14)
+	await _shot(name + "_mortar")
+	_w.debug_advance(50.0)
+	print("FXSHOTS flare ", _w.fire_mission("howitzer_illum", p.x, p.z, 1))
+	for i in 60:
+		_w.debug_advance(0.5)
+		if not _w.get_state()["artillery"]["flares"].is_empty():
+			break
+	_look(p, 170.0)
+	await _frames(14)
+	await _shot(name + "_howitzer")
 
 
 # Grass without trees within 14 m, 30-90 m from the post.

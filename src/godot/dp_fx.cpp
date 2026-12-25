@@ -880,7 +880,7 @@ void DPFx::init(Node3D *parent, const dp::TerrainMap *terrain) {
 		f.light->set_name("FlareLight");
 		f.light->set_color(Color(1.0f, 0.93f, 0.8f));
 		f.light->set_param(Light3D::PARAM_RANGE, 60.0f);
-		f.light->set_param(Light3D::PARAM_ATTENUATION, 0.8f); // reaches the ground from 30 m up
+		f.light->set_param(Light3D::PARAM_ATTENUATION, 0.6f); // reaches the ground from 35-60 m up
 		f.light->set_param(Light3D::PARAM_SIZE, 0.4f);
 		f.light->set_param(Light3D::PARAM_SHADOW_BIAS, 0.08f);
 		f.light->set_shadow_mode(OmniLight3D::SHADOW_DUAL_PARABOLOID);
@@ -1787,7 +1787,7 @@ void DPFx::update(float dt, const Vector3 &cam, const Vector3 &focus, float dayl
 	++frame_;
 }
 
-void DPFx::flare(const Vector3 &pos, float burn) {
+void DPFx::flare(const Vector3 &pos, float burn, float radius) {
 	if (!ready()) {
 		return;
 	}
@@ -1807,6 +1807,13 @@ void DPFx::flare(const Vector3 &pos, float burn) {
 	slot->burn = std::max(burn, 3.0f);
 	slot->seed = rnd(0.0f, 6.2831853f);
 	slot->trail_acc = 0.0f;
+	slot->radius = radius;
+	const float height = std::max(1.0f, pos.y - ground(pos.x, pos.z));
+	slot->fall = std::min(2.0f, std::max(0.0f, height - 8.0f) / slot->burn);
+	slot->energy = 28.0f * std::max(1.0f, 0.75f * radius / 40.0f);
+	if (slot->light) { // far enough for the rim of the pool from the burst height
+		slot->light->set_param(Light3D::PARAM_RANGE, 1.15f * std::sqrt(radius * radius + height * height));
+	}
 	// The burst: a small pop of smoke where the shell opened.
 	for (int i = 0; i < 6; ++i) {
 		emit(puffs_, pos, rnd_dir(-1.0f) * rnd(0.6f, 1.6f), time_, rnd(3.0f, 5.0f), rnd(0.5f, 0.8f), P_SMOKE, rnd(), 0.0f,
@@ -1814,7 +1821,7 @@ void DPFx::flare(const Vector3 &pos, float burn) {
 	}
 }
 
-// Flares drift down with the wind at ~2 m/s; the burning star hangs ~1 m under the canopy and swings
+// Flares sink at up to 2 m/s and drift a little with the wind (the pool of light itself stays put); the burning star hangs ~1 m under the canopy and swings
 // (two slow out-of-phase pendulums), so the light and every shadow it casts sway. Ignites over half a
 // second, flickers a little, dies over the last 2.5 s; the trail keeps drifting a few seconds more.
 void DPFx::update_flares(float dt) {
@@ -1829,7 +1836,7 @@ void DPFx::update_flares(float dt) {
 			f.glow->set_visible(false);
 			continue;
 		}
-		Vector3 c = f.pos0 + last_wind_ * (0.8f * age) + Vector3(0.0f, -2.0f * age, 0.0f);
+		Vector3 c = f.pos0 + (last_wind_ * (0.8f * age)).limit_length(0.15f * f.radius) + Vector3(0.0f, -f.fall * age, 0.0f);
 		c.y = std::max(c.y, ground(c.x, c.z) + 1.4f);
 		const Vector3 sw(std::sin(age * 1.7f + f.seed) * 0.8f, 0.0f, std::cos(age * 1.25f + f.seed * 1.3f) * 0.55f);
 		const Vector3 lp = c + sw - Vector3(0.0f, 1.0f + 0.1f * sw.length(), 0.0f);
@@ -1838,7 +1845,7 @@ void DPFx::update_flares(float dt) {
 		const float flick = 0.9f + 0.1f * std::sin(time_ * 23.0f + f.seed * 5.0f) * std::sin(time_ * 17.3f + f.seed);
 		const float k = ign * fade;
 		f.light->set_position(lp);
-		f.light->set_param(Light3D::PARAM_ENERGY, 14.0f * k * flick);
+		f.light->set_param(Light3D::PARAM_ENERGY, f.energy * k * flick);
 		if (!f.light->is_visible()) {
 			f.light->set_visible(true);
 			f.glow->set_visible(true);
@@ -1852,7 +1859,7 @@ void DPFx::update_flares(float dt) {
 			for (int i = 0; i < 4 && f.trail_acc >= 1.0f; ++i) {
 				f.trail_acc -= 1.0f;
 				emit(puffs_, lp + Vector3(0.0f, 0.25f, 0.0f), Vector3(rnd(-0.15f, 0.15f), rnd(0.15f, 0.45f), rnd(-0.15f, 0.15f)), time_,
-						rnd(5.0f, 8.0f), rnd(0.32f, 0.48f), P_SMOKE, rnd(), 0.0f, Color(0.78f, 0.77f, 0.74f, 0.2f));
+						rnd(5.0f, 8.0f), rnd(0.32f, 0.48f), P_SMOKE, rnd(), 0.0f, Color(0.36f, 0.355f, 0.34f, 0.2f));
 			}
 		}
 	}
@@ -2092,6 +2099,12 @@ void DPWorld::fx_event(const dp::GameEvent &e) {
 	}
 	if (e.type == dp::GameEvent::ArtilleryFired && e.kind == dp::Kind::None) {
 		return; // update_vehicle_visuals draws the launch at the pod
+	}
+	if (e.type == dp::GameEvent::ArtilleryImpact && (e.key == "mortar_illum" || e.key == "howitzer_illum")) { // bursts high up
+		const bool how = e.kind == dp::Kind::Howitzer;
+		fx_.flare(Vector3(e.f, ground(e.f, e.g) + (how ? 60.0f : 35.0f), e.g), how ? dp::HOWITZER_FLARE_S : dp::MORTAR_FLARE_S,
+				how ? dp::HOWITZER_FLARE_R : dp::MORTAR_FLARE_R);
+		return;
 	}
 	if (e.type == dp::GameEvent::ArtilleryImpact) { // HE shell: 81 mm mortar or 155 mm howitzer
 		const bool how = e.kind == dp::Kind::Howitzer;
