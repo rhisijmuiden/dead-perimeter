@@ -289,7 +289,7 @@ void Game::rebuild_visibility() {
 	// Step 3f: vehicles (inbound convoys too; not parked in a bay: the building stamps its own disc).
 	for (const Vehicle &v : vehicles_) {
 		if (v.alive() && !v.in_bay) {
-			stamp(v.x, v.y, night ? (v.lights ? VEH_VIS_LIGHTS : VEH_VIS_NIGHT) : VEH_VIS_DAY);
+			stamp(v.x, v.y, v.post.stage == PostStage::Up ? OUTPOST_VIS : (night ? (v.lights ? VEH_VIS_LIGHTS : VEH_VIS_NIGHT) : VEH_VIS_DAY));
 		}
 	}
 	if (smoky) {
@@ -1090,22 +1090,18 @@ void Game::update_radar(float dt) {
 		auto_radar = auto_radar || (o.kind == Kind::DroneStation && o.drone.auto_radar);
 		any = any || (o.kind == Kind::RadarTower && o.powered);
 	}
+	for (const Vehicle &v : vehicles_) {
+		any = any || v.post.stage == PostStage::Up;
+	}
 	if (!any) {
 		return;
 	}
-	for (Structure &s : structures) {
-		if (s.kind != Kind::RadarTower || !s.powered) {
-			continue;
-		}
-		// Building levels: each tower has its own range and sweep time.
-		const int lvl = std::clamp(s.level, 0, BUILDING_LEVEL_MAX);
-		const float range = radar_range(s), r2 = range * range;
-		const float sweep_s = RADAR_LEVEL_SWEEP_S[lvl];
+	auto turn_dish = [&](Vec2 c, float range, float sweep_s, float &dish, float &sweep) {
+		const float r2 = range * range;
 		const float turn = 2.0f * PI / sweep_s * dt;
-		const float from = s.dish;
-		s.dish = wrap_angle(s.dish - turn);
-		s.sweep = std::fmod(s.sweep + dt, sweep_s);
-		const Vec2 c = s.center();
+		const float from = dish;
+		dish = wrap_angle(dish - turn);
+		sweep = std::fmod(sweep + dt, sweep_s);
 		// Passed this substep: the bearing lies in (dish, from], measured clockwise from `from`.
 		auto passed = [&](float dx, float dy) {
 			float off = wrap_angle(from - yaw_of(dx, dy));
@@ -1134,6 +1130,17 @@ void Game::update_radar(float dt) {
 									return dx * dx + dy * dy <= r2 && passed(dx, dy) && !walkers_near(k.x, k.y, CONTACT_GONE_M);
 								}),
 				contacts_.end());
+	};
+	for (Structure &s : structures) {
+		if (s.kind == Kind::RadarTower && s.powered) {
+			// Building levels: each tower has its own range and sweep time.
+			turn_dish(s.center(), radar_range(s), RADAR_LEVEL_SWEEP_S[std::clamp(s.level, 0, BUILDING_LEVEL_MAX)], s.dish, s.sweep);
+		}
+	}
+	for (Vehicle &v : vehicles_) {
+		if (v.post.stage == PostStage::Up) {
+			turn_dish(Vec2{ v.x, v.y }, outpost_radar_range(), OUTPOST_SWEEP_S, v.post.dish, v.post.sweep);
+		}
 	}
 }
 
@@ -1715,7 +1722,7 @@ void Game::update_roaming(float dt) {
 	// Today's roaming horde. Every slot in use (roaming groups, lure groups): it waits until one frees
 	// up that day instead of being skipped.
 	const int before = horde.alive_count;
-	if (roam_time_ >= 0.0f && !clock.is_night() && clock.minutes >= roam_time_ &&
+	if (hordes_on() && roam_time_ >= 0.0f && !clock.is_night() && clock.minutes >= roam_time_ &&
 			spawn_roaming(std::min(ROAM_MAX, ROAM_BASE + ROAM_PER_DAY * clock.day))) {
 		roam_time_ = -1.0f;
 		if (horde.alive_count > before) {

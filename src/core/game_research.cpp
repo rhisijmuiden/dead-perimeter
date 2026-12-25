@@ -78,6 +78,9 @@ const ResearchInfo NODES[RESEARCH_COUNT] = {
 	// The old high-voltage line, then the coal plant at the end of it.
 	{ "grid_repair", "economy", 50, 4.0f, R(Research::HvLines), "" },
 	{ "coal_power", "economy", 90, 6.0f, R(Research::GridRepair), "" },
+	// Quiet outposts.
+	{ "outpost_kit", "intel", 45, 4.0f, R(Research::Radar), "outpost_kit", R(Research::MotorPool) },
+	{ "camouflage_netting", "intel", 35, 3.0f, R(Research::OutpostKit), "" },
 };
 const ResearchInfo NO_NODE = { "", "", 0, 0.0f, -1, "" };
 

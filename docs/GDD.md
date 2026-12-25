@@ -8,13 +8,13 @@ This is the design: what the game should be. What is already built, with exact n
 
 | Area | Built | Not built yet |
 |---|---|---|
-| World | Random 768 × 768 m map with two rivers, a lake, bridges, villages, petrol stations and forests; day and night; forest clearing | Capturable sites, old power grid |
+| World | Random 768 × 768 m map with two rivers, a lake, bridges, villages, petrol stations and forests; day and night; forest clearing; the coal plant with its old power line | Other capturable sites |
 | Base | 7 wall tiers with upgrade in place, gates, stairs, trenches, minefields, HQ bunker, barracks, tents to huts | Named zones, razor wire, hedgehogs, burnable barriers |
-| Defence | MG towers, automatic turrets, CIWS, searchlights, mortar pit, howitzer | Sniper tower, siren tower, flamethrower bunker, MLRS and illumination shells (next) |
-| Units | Rifle squads, sniper teams, 4×4, MRAP, APC, tank | Special forces, recon teams, other squads and vehicles |
+| Defence | MG towers, automatic turrets, CIWS, searchlights, mortar pit, howitzer, MLRS, illumination shells | Sniper tower, siren tower, flamethrower bunker |
+| Units | Rifle squads, sniper teams, 4×4, MRAP, APC, tank, fuel tanker, MLRS truck, outpost truck that unfolds into a quiet outpost | Special forces, recon teams, other squads and vehicles |
 | Air | Scout helicopter flights, jet strikes, attack helicopters, airstrip with Spectre gunship and gunner seat, drones, aerostat | Own transport helicopters, own jets, aerial mines |
 | Economy | Supply line with command rating, supply depots, survivors, research, fuel runs from petrol stations, the coal plant with its old high-voltage line, wind power, batteries, generators, switchboard | Solar, substations, coal mine, regional pumping station and water treatment |
-| Modes | Survival, fog of war toggle, unlimited test option | Creative mode (next), rush timer and other settings, saving, scenarios |
+| Modes | Survival, Creative, fog of war toggle | Rush timer and other settings, saving, scenarios |
 | Around the game | EN + NL, graphics presets, first sounds | Night report, radio, photo mode, installer, in-game updater |
 
 ## 1. Pitch
@@ -226,14 +226,15 @@ Orders: *Guard zone*, *Man wall section*, *Patrol route*, *Sortie to marker*, *R
 - If they are found they retreat; if they are cut off you can send a vehicle to extract them.
 - Later research: observation posts (fixed buildings outside the walls) and drones.
 
-### 7.2 Outposts (next to be built)
+### 7.2 Outposts (built 2026-12-25)
 
 Small forward bases anywhere on the map, built for **early warning**, not for fighting.
 
 - Send an **outpost kit** vehicle (a truck with everything packed) with a few soldiers to a spot; they unfold a mini-base there.
 - Typical outpost: a **radar station**, a small windmill and a few solar panels, a battery, a tent, light defence (razor wire, one sniper or MG position).
 - Designed to be **quiet and camouflaged**: low noise, no searchlights, camo netting. A loud outpost becomes a horde magnet.
-- Outposts extend your vision and radar range, report hordes early, and give artillery spotting far from the main base. They can be upgraded (bigger radar, more panels) and abandoned (pack up and drive back).
+- Outposts extend your vision and radar range, report hordes early, and give artillery spotting far from the main base. They can be packed up and driven back.
+- **As built:** the outpost truck costs 100 CP, unfolds in 60 seconds at least 60 m from the command post and packs up in 30. Radar 100 m, sight 60 m, one machine gun that holds its fire until the dead find it: from 30 m, or 15 m under camouflage netting (research). Once it fires they hear it from 60 m. Not built: upgrades (bigger radar, more panels), razor wire that stops anyone, a sniper.
 
 ### 7.3 Air wing
 
@@ -360,12 +361,12 @@ Radar station (vehicles) → Radar: people scan → Radar: dead scan → Radar r
 ## 11. Game modes and difficulty
 
 - **Survival (main mode):** endless, score = nights survived.
-- **Creative** (next to be built, grows out of the unlimited test option): no costs, everything unlocked, hordes on/off. For building the fortress of your dreams and then testing it.
+- **Creative** (built): stocks never run out, everything unlocked, people for every job, hordes on/off or sent on the spot, and the command post cannot fall. For building the fortress of your dreams and then testing it.
 - **Scenario (later):** hand-made maps with goals (hold 20 nights, capture the coal plant by night 15).
 
 ### 11.1 New game settings
 
-Built so far: the map seed, fog of war and the unlimited test option. The rest is the plan.
+Built so far: the map seed, fog of war and the game mode (Survival or Creative). The rest is the plan.
 
 Every setting can be changed on the *New Game* screen; presets (Relaxed, Standard, Hardcore, Creative) fill them in.
 
@@ -415,7 +416,7 @@ Every dawn opens a short **night report** (skippable, always available from the 
 
 1. **Design and house style**: done.
 2. **Playable prototype**: done.
-3. **Expand, core mechanics first**: slices 3a to 3f and all six graphics phases are done, plus walls and orders, power upgrades, air and artillery, and the balance passes for materials, survivors, ammo, fuel, power and water. **Remaining content** (order agreed 2026-12-22): MLRS and illumination shells, petrol stations and the coal plant with its high-voltage line are done; quiet outposts and Creative mode follow.
+3. **Expand, core mechanics first**: slices 3a to 3f and all six graphics phases are done, plus walls and orders, power upgrades, air and artillery, and the balance passes for materials, survivors, ammo, fuel, power and water. **Remaining content** (order agreed 2026-12-22): MLRS and illumination shells, petrol stations and the coal plant with its high-voltage line, quiet outposts and Creative mode are done.
 4. **Release and updater:** Windows installer, Info screen, update from GitHub Releases, Production/Test channel.
 
 Everything else marked *plan* in this document comes after that, unless Reinder moves it forward.

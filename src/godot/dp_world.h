@@ -108,7 +108,7 @@ inline float mg_gun_pitch(bool on_wall) { return on_wall ? 0.06f : 0.12f; } // r
 // Step 3f: height of a vehicle's gun axis (turret pivot) above the ground; the vehicle models are
 // built to these (tracers then start at the drawn muzzle, see update_vehicle_visuals).
 inline float vehicle_turret_height(dp::VehicleKind k) {
-	static constexpr float H[dp::VEH_KINDS] = { 2.3f, 2.95f, 2.4f, 2.0f, 1.8f, 1.0f }; // 4x4, MRAP, APC, tank, MLRS pod pivot, tanker (its tank)
+	static constexpr float H[dp::VEH_KINDS] = { 2.3f, 2.95f, 2.4f, 2.0f, 1.8f, 1.0f, 3.0f }; // 4x4, MRAP, APC, tank, MLRS pod pivot, tanker (its tank), outpost kit (gun on its roof)
 	const int i = static_cast<int>(k);
 	return H[i < 0 ? 0 : (i >= dp::VEH_KINDS ? dp::VEH_KINDS - 1 : i)];
 }
@@ -187,6 +187,7 @@ public:
 	Dictionary get_wall_mount_cells(const String &kind, const Vector2i &center, int radius) const;
 	void set_time_scale(double scale);
 	void skip_to_night();
+	void skip_to_day();
 	Dictionary get_state() const;
 	static String get_version();
 	// Step 3a economy
@@ -230,6 +231,11 @@ public:
 	// Step 3e detection
 	void set_fog_of_war(bool enabled);
 	void set_unlimited_points(bool enabled);
+	// Creative mode (docs/ARCHITECTURE.md "Creative mode"), set right after new_game.
+	void set_creative(bool enabled);
+	void set_creative_hordes(bool enabled);
+	int creative_horde(int count);
+	int creative_clear_dead();
 	Array get_contacts() const;
 	Array get_smoke_clouds() const; // smoke in the simulation (dev / tests)
 	double get_smoke_depth(const Vector3 &from, const Vector3 &to) const;
@@ -819,6 +825,18 @@ private:
 	void build_vehicles();
 	void rebuild_roads();
 	void update_vehicle_visuals(float real_dt);
+	// Unfolded outposts (dp_world_outpost.cpp): the parts round the truck, moved by OutpostState::up.
+	struct OutpostVisual {
+		int id = 0;
+		bool seen = false, net_on = false;
+		Node3D *root = nullptr, *tent = nullptr, *battery = nullptr, *mill = nullptr, *rotor = nullptr, *antenna = nullptr, *net = nullptr;
+		Node3D *mast[3] = {}, *panel[3] = {};
+		std::vector<Node3D *> wire;
+		float spin = 0.0f;
+	};
+	std::vector<OutpostVisual> outpost_vis_;
+	void make_outpost_visual(OutpostVisual &o, const dp::Vehicle &v);
+	void update_outpost_visuals(float real_dt);
 	void make_vehicle_bay_visual(StructVisual &v, Node3D *root, const dp::Structure &s);
 	void update_vehicle_bay_visual(StructVisual &v, const dp::Structure &s, int index, float real_dt);
 	// Step 3f vehicle gate (kind vehicle_gate, 3 cells in a wall line; tolerant of a core without it).

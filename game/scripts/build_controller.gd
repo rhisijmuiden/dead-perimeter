@@ -439,7 +439,7 @@ func _on_primary_pressed() -> void:
 		"upgrade", "man_wall", "mines", "mines_rearm", "mines_clear", "path", "road", "road_remove", \
 				"clear_forest", "clear_forest_cancel", "trench", "trench_cancel":
 			_drag_from = _hover
-		"veh_move", "veh_patrol", "veh_sortie", "veh_guard":
+		"veh_move", "veh_patrol", "veh_sortie", "veh_guard", "veh_deploy":
 			_vehicle_click()
 		"drone_target":
 			_send_drone()
@@ -957,7 +957,7 @@ func _draw_preview() -> void:
 			info.merge({"valid": rp.valid, "cost": rp.cost, "count": rp.count, "bad": (rp.bad as Array).size(),
 					"skip": (rp.skip as Array).size(), "reason": rp.reason, "requires": rp.requires,
 					"dragging": _drag_from.x >= 0})
-		"veh_move", "veh_patrol", "veh_sortie", "veh_guard":
+		"veh_move", "veh_patrol", "veh_sortie", "veh_guard", "veh_deploy":
 			var vp := vehicle_tool_preview()
 			_draw_vehicle_tool(vp)
 			info.merge(vp)
@@ -3024,7 +3024,8 @@ func vehicle_tool_preview() -> Dictionary:
 	var v := vehicle(selected_vehicle)
 	var from := vehicle_pos(v)
 	var p := _hover_point()
-	var order: String = {"veh_move": "move", "veh_patrol": "patrol", "veh_sortie": "sortie", "veh_guard": "guard"}[tool]
+	var order: String = {"veh_move": "move", "veh_patrol": "patrol", "veh_sortie": "sortie", "veh_guard": "guard",
+			"veh_deploy": "deploy"}[tool]
 	var a := p
 	var b := p
 	if order == "patrol" and _patrol_set:
@@ -3066,6 +3067,8 @@ func _draw_vehicle_tool(vp: Dictionary) -> void:
 		"sortie":
 			_disc(p, Catalog.VEHICLE_SORTIE_RADIUS_M, _tint(vp.valid, 0.05))
 			_band_ring(p, Catalog.VEHICLE_SORTIE_RADIUS_M, _tint(vp.valid, 0.6), 0.5, 96)
+		"deploy":  # its radar, and from how far the dead find it
+			_outpost_rings(p, v, vp.valid)
 		"patrol":
 			if _patrol_set:
 				_band_ring(_patrol_a, 1.6, col, 0.4, 20)
@@ -3184,6 +3187,18 @@ func _draw_vehicle_selection(v: Dictionary) -> void:
 		"move", "sortie", "fuel_run":
 			_route_dash(here, pts[0], Color(T.ACCENT, 0.85))
 			_band_ring(pts[0], 1.4, Color(T.ACCENT, 0.9), 0.35, 20)
+		"deploy":
+			if str(v.get("post", "")) == "":
+				_route_dash(here, pts[0], Color(T.ACCENT, 0.85))
+				_band_ring(pts[0], 1.4, Color(T.ACCENT, 0.9), 0.35, 20)
+			else:
+				_outpost_rings(here, v)
+
+
+## An outpost at `at`: how far its radar reaches (thin) and from how far the dead find it (Flare).
+func _outpost_rings(at: Vector3, v: Dictionary, valid := true) -> void:
+	_band_ring(at, float(v.get("radar_range", 100.0)), _tint(valid, 0.7), 0.5, 128)
+	_band_ring(at, float(v.get("notice_range", 30.0)), Color(T.DANGER, 0.8), 0.35, 48)
 
 
 ## Dashed route as flat bands (1 px lines vanish on sunlit grass), at terrain height of the ends.

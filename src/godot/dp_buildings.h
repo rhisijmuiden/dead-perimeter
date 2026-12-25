@@ -44,6 +44,20 @@ void house(MeshBuilder &mb, MeshBuilder &glass, float wx, float wz, float roof_h
 void petrol_station(MeshBuilder &mb, MeshBuilder &glass, uint32_t seed);
 void station_flag(MeshBuilder &mb); // claimed: a pole on the shop roof with a Sodium flag
 
+// Quiet outpost, unfolded round its truck: each part stands on its own origin on the ground (the mast sections
+// and the antenna on their own foot), dp_world_outpost.cpp places and moves them.
+constexpr float OUTPOST_MAST_H = 3.4f; // one mast section
+void outpost_mast(MeshBuilder &mb, int section); // 0 the thickest
+void outpost_antenna(MeshBuilder &mb); // turns on top, looking along -Z
+void outpost_tent(MeshBuilder &mb);
+void outpost_battery(MeshBuilder &mb);
+void outpost_panel(MeshBuilder &mb); // hinge along X at the origin, the panel towards -Z
+void outpost_windmill(MeshBuilder &mb); // mast; the rotor hub at OUTPOST_HUB_Y, blades in outpost_rotor
+void outpost_rotor(MeshBuilder &mb);
+constexpr float OUTPOST_HUB_Y = 4.6f;
+void outpost_wire(MeshBuilder &mb, float len, uint32_t seed); // one stretch along X from the origin, ends on two stakes
+void outpost_net(MeshBuilder &mb, uint32_t seed); // camouflage netting over the truck, holes and all
+
 // Coal plant, 36 m (X) by 28 m (Z), origin in the middle of the plot (matches plant_building() in terrain.cpp).
 constexpr float PLANT_STACK[3] = { -12.0f, 44.0f, 6.0f }; // chimney mouth
 constexpr float PLANT_TOWER[3] = { 10.0f, 25.0f, -8.0f }; // cooling tower rim

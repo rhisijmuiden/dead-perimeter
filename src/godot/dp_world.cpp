@@ -65,6 +65,7 @@ void DPWorld::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_wall_mount_cells", "kind", "center", "radius"), &DPWorld::get_wall_mount_cells);
 	ClassDB::bind_method(D_METHOD("set_time_scale", "scale"), &DPWorld::set_time_scale);
 	ClassDB::bind_method(D_METHOD("skip_to_night"), &DPWorld::skip_to_night);
+	ClassDB::bind_method(D_METHOD("skip_to_day"), &DPWorld::skip_to_day);
 	ClassDB::bind_method(D_METHOD("get_state"), &DPWorld::get_state);
 	ClassDB::bind_method(D_METHOD("get_survivors"), &DPWorld::get_survivors);
 	ClassDB::bind_method(D_METHOD("set_job_priority", "order"), &DPWorld::set_job_priority);
@@ -103,6 +104,10 @@ void DPWorld::_bind_methods() {
 	// Step 3e detection
 	ClassDB::bind_method(D_METHOD("set_fog_of_war", "enabled"), &DPWorld::set_fog_of_war);
 	ClassDB::bind_method(D_METHOD("set_unlimited_points", "enabled"), &DPWorld::set_unlimited_points);
+	ClassDB::bind_method(D_METHOD("set_creative", "enabled"), &DPWorld::set_creative);
+	ClassDB::bind_method(D_METHOD("set_creative_hordes", "enabled"), &DPWorld::set_creative_hordes);
+	ClassDB::bind_method(D_METHOD("creative_horde", "count"), &DPWorld::creative_horde);
+	ClassDB::bind_method(D_METHOD("creative_clear_dead"), &DPWorld::creative_clear_dead);
 	ClassDB::bind_method(D_METHOD("get_contacts"), &DPWorld::get_contacts);
 	ClassDB::bind_method(D_METHOD("get_smoke_clouds"), &DPWorld::get_smoke_clouds);
 	ClassDB::bind_method(D_METHOD("get_smoke_depth", "from", "to"), &DPWorld::get_smoke_depth);
@@ -249,6 +254,8 @@ void DPWorld::_bind_methods() {
 	// Step 3f
 	ADD_SIGNAL(MethodInfo("vehicle_arrived", PropertyInfo(Variant::INT, "vehicle_id")));
 	ADD_SIGNAL(MethodInfo("vehicle_lost", PropertyInfo(Variant::INT, "vehicle_id"), PropertyInfo(Variant::STRING, "name")));
+	ADD_SIGNAL(MethodInfo("outpost_up", PropertyInfo(Variant::INT, "vehicle_id"), PropertyInfo(Variant::FLOAT, "x"), PropertyInfo(Variant::FLOAT, "y")));
+	ADD_SIGNAL(MethodInfo("outpost_found", PropertyInfo(Variant::INT, "vehicle_id"), PropertyInfo(Variant::INT, "count"), PropertyInfo(Variant::FLOAT, "x"), PropertyInfo(Variant::FLOAT, "y")));
 	ADD_SIGNAL(MethodInfo("station_claimed", PropertyInfo(Variant::INT, "station"), PropertyInfo(Variant::FLOAT, "x"), PropertyInfo(Variant::FLOAT, "y")));
 	ADD_SIGNAL(MethodInfo("coal_plant_taken", PropertyInfo(Variant::FLOAT, "x"), PropertyInfo(Variant::FLOAT, "y")));
 	ADD_SIGNAL(MethodInfo("coal_plant_lost", PropertyInfo(Variant::FLOAT, "x"), PropertyInfo(Variant::FLOAT, "y")));
@@ -633,6 +640,12 @@ void DPWorld::drain_events() {
 				break;
 			case dp::GameEvent::FuelRunEnded:
 				emit_signal("fuel_run_ended", e.a, e.b, String(e.key.c_str()));
+				break;
+			case dp::GameEvent::OutpostUp:
+				emit_signal("outpost_up", e.a, static_cast<double>(e.f), static_cast<double>(e.g));
+				break;
+			case dp::GameEvent::OutpostFound:
+				emit_signal("outpost_found", e.a, e.b, static_cast<double>(e.f), static_cast<double>(e.g));
 				break;
 			case dp::GameEvent::TankerExploded:
 				break; // FX only
@@ -1337,6 +1350,8 @@ void DPWorld::set_time_scale(double scale) { time_scale_ = scale > 0.0 ? (scale 
 
 void DPWorld::skip_to_night() { game_.skip_to_night(); }
 
+void DPWorld::skip_to_day() { game_.skip_to_day(); }
+
 Dictionary DPWorld::get_state() const {
 	Dictionary d;
 	const dp::DayClock &ck = game_.clock;
@@ -1470,6 +1485,8 @@ Dictionary DPWorld::get_state() const {
 	d["rp"] = static_cast<double>(game_.rp);
 	d["cp"] = static_cast<double>(game_.cp);
 	d["unlimited_points"] = game_.unlimited_points();
+	d["creative"] = game_.creative();
+	d["hordes_on"] = game_.hordes_on();
 	Array research;
 	for (const dp::ActiveResearch &a : game_.active_research()) {
 		Dictionary r;
@@ -1809,6 +1826,18 @@ Dictionary mine_check_dict(const dp::MineCheck &m) {
 
 void DPWorld::set_fog_of_war(bool enabled) { game_.set_fog_of_war(enabled); }
 void DPWorld::set_unlimited_points(bool enabled) { game_.set_unlimited_points(enabled); }
+
+void DPWorld::set_creative(bool enabled) {
+	if (started_) {
+		game_.set_creative(enabled);
+	}
+}
+
+void DPWorld::set_creative_hordes(bool enabled) { game_.set_creative_hordes(enabled); }
+
+int DPWorld::creative_horde(int count) { return started_ ? game_.creative_horde(count) : 0; }
+
+int DPWorld::creative_clear_dead() { return started_ ? game_.creative_clear_dead() : 0; }
 
 Array DPWorld::get_contacts() const {
 	Array out;
@@ -2518,6 +2547,14 @@ Array DPWorld::get_vehicles() const {
 			d["load_max"] = static_cast<double>(dp::TANKER_LOAD_L);
 			d["leg"] = String(LEGS[static_cast<int>(v.tanker.leg)]);
 			d["station"] = fuel_run ? v.tanker.station : -1;
+		}
+		if (v.kind == dp::VehicleKind::OutpostKit) {
+			d["post"] = String(dp::post_stage_name(v.post.stage));
+			d["post_up"] = static_cast<double>(v.post.up);
+			d["post_next"] = String(v.post.next.c_str());
+			d["radar_range"] = static_cast<double>(game_.outpost_radar_range());
+			d["notice_range"] = static_cast<double>(game_.outpost_notice_range(v));
+			d["hunters"] = v.post.hunters;
 		}
 		d["ammo_ok"] = per_shot_ok >= dp::AMMO_PER_SHOT[vi.weapon];
 		d["fuel_ok"] = fuel_run || game_.fuel > 0.0f;

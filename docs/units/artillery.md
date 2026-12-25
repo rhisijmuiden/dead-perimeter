@@ -179,7 +179,8 @@ In the game the artillery nodes sit in the **defence** branch, after `mg_drill`.
 | Spectre gunship | 150 m around its orbit centre | **Built** |
 | Radar tower | 150 m, up to 495 m with research and upgrades. Contacts only: rough position and size | **Built** |
 | Motion sensor | 18 m, gives a contact | **Built** |
-| Observation post, recon bivouac, outpost | Plan: best accuracy bonus, hidden | Plan |
+| Outpost | Sees 60 m, radar 100 m (150 m with research), hidden until the dead come close | **Built** |
+| Observation post, recon bivouac | Plan: best accuracy bonus, hidden | Plan |
 
 **Plan for later:** an accuracy bonus per spotter (drone and observation post best), and *bracketing*: with a spotter watching, each next salvo lands tighter.
 

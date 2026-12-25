@@ -115,6 +115,7 @@ const KINDS := {
 	"veh_patrol": ["TOOL_VEH_PATROL", "patrol", 0],
 	"veh_sortie": ["TOOL_VEH_SORTIE", "sortie", 0],
 	"veh_guard": ["TOOL_VEH_GUARD", "guard", 0],
+	"veh_deploy": ["TOOL_VEH_DEPLOY", "outpost", 0],  # outpost kit only
 }
 
 ## Step 3c HQ bunker (command post upgrade): footprint, cost and build time (contract values;
@@ -183,7 +184,7 @@ const AIR_TOOLS := {"air_lure": "lure_drop", "air_bomb": "bomb_run", "air_heavy"
 ## Step 3f road tools: drag a snapped line like walls (no tiers, no rotation).
 const ROAD_TOOLS := ["path", "road", "road_remove"]
 ## Step 3f vehicle order tools: click points on the map for the selected vehicle.
-const VEHICLE_TOOLS := ["veh_move", "veh_patrol", "veh_sortie", "veh_guard"]
+const VEHICLE_TOOLS := ["veh_move", "veh_patrol", "veh_sortie", "veh_guard", "veh_deploy"]
 
 ## Wall tiers (step 3b contract), index = tier: [name key, max HP, cost per cell, preview colour].
 ## The colours are the main body tones of the 3D tier meshes (src/godot/dp_walls.cpp: grey
@@ -237,6 +238,7 @@ const RESEARCH_ICONS := {
 	"jet_strikes": "jet", "fuel_air_bomb": "fuel_air",
 	"large_windmills": "windmill", "wind_turbines": "windmill", "power_pylons": "pole", "hv_lines": "pole", "heavy_radar": "radar", "phased_array": "radar", "large_tents": "tent", "prefab_huts": "tent",
 	"motor_pool": "garage", "paved_roads": "road", "heavy_armour": "mbt", "fuel_runs": "fuel_tanker", "grid_repair": "pole", "coal_power": "coal_plant",
+	"outpost_kit": "outpost", "camouflage_netting": "outpost",
 	"mortar_pit": "mortar", "howitzer": "howitzer", "mlrs": "mlrs", "laser_designation": "laser_mark",
 	"illumination_rounds": "flare", "long_burn_illumination": "flare", "attack_helicopters": "attack_heli",
 	"airfield": "airstrip", "gunship": "gunship",
@@ -559,14 +561,15 @@ const VEHICLES := {
 	"mbt": ["VEH_MBT", "mbt", 400, 4, "L", "heavy_armour", 0.9, "VEH_WEAPON_120MM"],
 	"mlrs": ["VEH_MLRS", "mlrs", 350, 3, "L", "mlrs", 0.3, "VEH_WEAPON_ROCKETS"],
 	"fuel_tanker": ["VEH_FUEL_TANKER", "fuel_tanker", 60, 1, "M", "fuel_runs", 0.0, "VEH_WEAPON_NONE"],
+	"outpost_kit": ["VEH_OUTPOST_KIT", "outpost_kit", 100, 5, "M", "outpost_kit", 0.0, "VEH_WEAPON_POST"],
 }
 ## Vehicles that only fit through a vehicle gate (fallback; get_requisitions().gate has the live answer).
 const WIDE_VEHICLES := ["apc", "mbt", "mlrs"]
 ## Off-road speed in m/s (contract), for the rough drive time in the route tip.
-const VEHICLE_SPEED := {"patrol_4x4": 7.0, "mrap": 5.0, "apc": 5.0, "mbt": 4.0, "mlrs": 5.0, "fuel_tanker": 5.0}
+const VEHICLE_SPEED := {"patrol_4x4": 7.0, "mrap": 5.0, "apc": 5.0, "mbt": 4.0, "mlrs": 5.0, "fuel_tanker": 5.0, "outpost_kit": 5.0}
 ## Vehicle buildings: kind -> [bays, bay class, power kW] (contract values).
 const VEHICLE_BUILDINGS := {"garage": [2, "M", 1.0], "heavy_hangar": [2, "L", 2.0]}
-## Vehicle orders: order -> [label key, icon]. "load"/"unload" are APC only, "fuel_run" is tanker only.
+## Vehicle orders: order -> [label key, icon]. "load"/"unload" are APC only, "fuel_run" is tanker only, "deploy" outpost kit only.
 const VEHICLE_ORDERS := {
 	"move": ["VORDER_MOVE", "veh_move"],
 	"patrol": ["VORDER_PATROL", "patrol"],
@@ -576,6 +579,7 @@ const VEHICLE_ORDERS := {
 	"load": ["VORDER_LOAD", "load"],
 	"unload": ["VORDER_UNLOAD", "unload"],
 	"fuel_run": ["VORDER_FUEL_RUN", "petrol_station"],
+	"deploy": ["VORDER_DEPLOY", "outpost"],
 }
 ## Vehicle states (get_vehicles().state) -> [label key, colour role].
 const VEHICLE_STATES := {"parked": "VSTATE_PARKED", "driving": "VSTATE_DRIVING", "engaging": "VSTATE_ENGAGING",
@@ -600,7 +604,7 @@ static func vehicle_icon(kind: String) -> String:
 
 ## Core name word per kind (game_vehicles.cpp: "Patrol 1", "MRAP 2", "APC 1", "Tank 1"), to find
 ## the kind of a name that comes without one (vehicle_lost before the first poll).
-const VEHICLE_CORE_WORDS := {"Patrol": "patrol_4x4", "MRAP": "mrap", "APC": "apc", "Tank": "mbt", "MLRS": "mlrs", "Tanker": "fuel_tanker"}
+const VEHICLE_CORE_WORDS := {"Patrol": "patrol_4x4", "MRAP": "mrap", "APC": "apc", "Tank": "mbt", "MLRS": "mlrs", "Tanker": "fuel_tanker", "Outpost": "outpost_kit"}
 
 
 ## Localised vehicle name as a UIKit.trf spec, built from kind + number (never the core's English

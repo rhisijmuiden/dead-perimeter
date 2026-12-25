@@ -70,7 +70,9 @@ func _run() -> void:
 	_trenches(w)
 	_vehicles(w)
 	_petrol(w)
+	_outpost(w)
 	_plant(w)
+	_creative(w)
 	await _research_panel(w)
 	_settings_file()
 	_settings_audio()
@@ -385,9 +387,9 @@ func _research(w: Node3D) -> void:
 	_check(st["rp"] == 20.0 and st["cp"] == 20.0 and st["best_wall_tier"] == 1, "3b start state %s" % st)
 	_check(st["job_priority"] == PackedStringArray(["defence", "water", "food", "research", "repair"]), "default priority %s" % st["job_priority"])
 	var tree: Array = w.get_research_tree()
-	# 52 nodes: step 3f + heli_payload + 8 building-level nodes (large_windmills .. prefab_huts), + mortar_pit
+	# 54 nodes: step 3f + heli_payload + 8 building-level nodes (large_windmills .. prefab_huts), + mortar_pit
 	# and howitzer (artillery, defence), + attack_helicopters, airfield and gunship (air wing, intel), + jet_strikes and fuel_air_bomb (jet strikes, intel), + mlrs and laser_designation (defence), + illumination_rounds and long_burn_illumination (defence), + fuel_runs, grid_repair and coal_power (economy).
-	_check(tree.size() == 52 and tree[0]["id"] == "wall_t2" and tree[1]["requires"] == PackedStringArray(["wall_t2"]), "research tree %s" % [tree.slice(0, 2)])
+	_check(tree.size() == 54 and tree[0]["id"] == "wall_t2" and tree[1]["requires"] == PackedStringArray(["wall_t2"]), "research tree %s" % [tree.slice(0, 2)])
 	_check(tree[38]["id"] == "mortar_pit" and tree[38]["branch"] == "defence" and tree[38]["requires"] == PackedStringArray(["mg_drill"])
 			and tree[39]["id"] == "howitzer" and tree[39]["requires"] == PackedStringArray(["mortar_pit"]), "artillery nodes %s" % [tree.slice(38)])
 	_check(tree[40]["id"] == "attack_helicopters" and tree[40]["branch"] == "intel" and tree[40]["requires"] == PackedStringArray(["heli_payload"])
@@ -561,7 +563,7 @@ func _defence(w: Node3D) -> void:
 	for k in STATE_KEYS_3D:
 		_check(st.has(k), "get_state() has %s" % k)
 	var reqs: Array = w.get_requisitions()
-	_check(reqs.size() == 9 and reqs[2]["id"] == "aerostat" and reqs[0]["id"] == "rifle_squad" and reqs[0]["reason"] == "ERR_NO_BEDS", "requisitions at start %s" % [reqs])
+	_check(reqs.size() == 10 and reqs[2]["id"] == "aerostat" and reqs[0]["id"] == "rifle_squad" and reqs[0]["reason"] == "ERR_NO_BEDS", "requisitions at start %s" % [reqs])
 	_check(reqs[1]["reason"] == "ERR_NOT_RESEARCHED" and reqs[1].get("requires", "") == "sniper_training", "sniper team locked %s" % [reqs[1]])
 	w.debug_add_materials(20000)
 	w.debug_complete_research("barracks")
@@ -671,7 +673,7 @@ func _detection(w: Node3D) -> void:
 	var tree: Array = w.get_research_tree()
 	# 6 step 3e nodes + heli_payload (air support) + heavy_radar, phased_array, large_tents, prefab_huts (building levels)
 	# + attack_helicopters, airfield, gunship (air wing) + jet_strikes, fuel_air_bomb (jet strikes).
-	_check(tree.filter(func(n): return n["branch"] == "intel").size() == 14, "intel branch has 14 nodes")
+	_check(tree.filter(func(n): return n["branch"] == "intel").size() == 16, "intel branch has 16 nodes")
 	# Sensor, drone station, radar tower, a generator and poles.
 	var gen := _find_free(w, "generator", 0, cp, 4)
 	_check(gen.x >= 0 and w.place("generator", gen, 0), "generator placed")
@@ -1378,6 +1380,63 @@ func _petrol(w: Node3D) -> void:
 	print("petrol: %d stations, %.0f L in the tanker, leg %s" % [list.size(), v["load"], v["leg"]])
 
 
+# Creative mode: everything unlocked, hordes on order, no game over.
+func _creative(w: Node3D) -> void:
+	w.new_game(4242)
+	_check(w.creative_horde(100) == 0 and not w.get_state()["creative"], "creative: off in a normal game")
+	w.set_creative(true)
+	w.debug_advance(1.0)
+	var st: Dictionary = w.get_state()
+	_check(st["creative"] and not st["hordes_on"] and st["next_horde_estimate"] == 0, "creative: on, hordes off")
+	_check(st["ammo"] == st["ammo_cap"] and st["fuel"] > st["fuel_cap"] - 1.0, "creative: stocks full")
+	for n in w.get_research_tree():
+		if n["state"] != "done":
+			_check(false, "creative: %s is not researched" % n["id"])
+	_check(w.creative_horde(300) == 300, "creative: a horde of 300")
+	w.debug_advance(2.0)
+	_check(w.get_state()["zombies_alive"] > 0, "creative: they are on their way")
+	_check(w.creative_clear_dead() == 300, "creative: and gone again")
+	w.skip_to_night()
+	w.debug_advance(2.0)
+	_check(w.get_state()["is_night"] and w.get_state()["horde_remaining"] == 0, "creative: a quiet night")
+	w.skip_to_day()
+	w.debug_advance(1.0)
+	_check(not w.get_state()["is_night"] and w.get_state()["day"] == 2, "creative: day 2")
+	w.set_creative_hordes(true)
+	_check(w.get_state()["hordes_on"] and w.get_state()["next_horde_estimate"] > 0, "creative: hordes on")
+	w.new_game(4242)
+	_check(not w.get_state()["creative"], "creative: a new game starts normal")
+
+
+# Quiet outposts: the kit truck unfolds, is up after a minute, packs up for another order (item 4).
+func _outpost(w: Node3D) -> void:
+	var ev := {}
+	w.connect("outpost_up", func(id, _x, _y): ev["up"] = id)
+	w.new_game(4242)
+	var cp: Vector3 = w.cell_to_world(w.get_command_post_cell())
+	var id := -1
+	var at := Vector2.ZERO
+	for i in 24:  # a spot 90 m out that can be driven to
+		at = Vector2(cp.x, cp.z) + Vector2.from_angle(TAU * i / 24.0) * 90.0
+		id = w.debug_spawn_vehicle("outpost_kit", Vector3(at.x, 0, at.y))
+		if w.check_vehicle_order(id, "deploy", at, at)["ok"]:
+			break
+	_check(w.check_vehicle_order(id, "deploy", Vector2(cp.x, cp.z), at)["reason"] == "ERR_NEAR_BASE", "outpost: not next to the post")
+	_check(w.order_vehicle(id, "deploy", at, at), "outpost: deploy ordered")
+	w.debug_advance(80.0)
+	var v: Dictionary = w.get_vehicles()[-1]
+	for k in ["post", "post_up", "post_next", "radar_range", "notice_range", "hunters"]:
+		_check(v.has(k), "outpost: vehicle has %s" % k)
+	_check(ev.get("up", -1) == id and v["post"] == "up" and v["order"] == "deploy" and not v["engine"], "outpost: up %s" % v)
+	_check(w.order_vehicle(id, "return", at, at), "outpost: called back")
+	w.debug_advance(10.0)
+	v = w.get_vehicles()[-1]
+	_check(v["post"] == "pack" and v["post_next"] == "return", "outpost: packing up %s" % v)
+	w.debug_advance(25.0)
+	_check(w.get_vehicles()[-1]["post"] == "" and w.get_vehicles()[-1]["order"] == "return", "outpost: on its way home")
+	print("outpost: up at %s, radar %.0f m, found from %.0f m" % [at, v["radar_range"], v["notice_range"]])
+
+
 func _vehicles(w: Node3D) -> void:
 	var ve := {}
 	w.connect("vehicle_arrived", func(id): ve["arrived"] = id)
@@ -1414,7 +1473,7 @@ func _vehicles(w: Node3D) -> void:
 	# Requisition entries for the six vehicles.
 	var reqs: Array = w.get_requisitions()
 	var mrap_req: Array = reqs.filter(func(q): return q["id"] == "mrap")
-	_check(reqs.size() == 9 and mrap_req.size() == 1 and mrap_req[0]["crew"] == 3 and mrap_req[0]["bay"] == "M", "vehicle requisitions %s" % [mrap_req])
+	_check(reqs.size() == 10 and mrap_req.size() == 1 and mrap_req[0]["crew"] == 3 and mrap_req[0]["bay"] == "M", "vehicle requisitions %s" % [mrap_req])
 	# A debug MRAP on the path: move order, then return to its garage bay.
 	var at: Vector3 = w.cell_to_world(r + Vector2i(2, 0))
 	var id: int = w.debug_spawn_vehicle("mrap", at)

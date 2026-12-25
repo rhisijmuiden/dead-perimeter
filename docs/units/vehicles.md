@@ -23,10 +23,11 @@ Out of scope here (covered by other branches): infantry, helicopters and jets, t
 - **Buildings (built):** garage (2 M bays, research `motor_pool`), heavy hangar (2 L bays, research `heavy_armour`), a vehicle gate of 3 cells for the APC and the tank, gravel paths and paved roads. At most 12 vehicles.
 - **Driving (built):** headlights toggle, engine off after 10 s standing still, APC and tank crush the dead, the tank drives through forest and flattens it.
 - **Fuel run (built):** the fuel tanker fetches fuel from petrol stations, see §4.3.
+- **Outpost (built):** the outpost truck unfolds into a quiet post, see §4.6.
 - **Not built:** every other vehicle, field fuel tanks, wreck recovery, thermal sights, upgrades (§9).
 - **Unlocking goes through research.** The game has no ranks (decided 2026-12-24). *Step* below is the order in which vehicles should become available.
 
-**Next to be built** with the remaining game content: quiet outposts (§4.6). The rocket launcher (MLRS) is also a vehicle, see the artillery doc §3.8.
+The rocket launcher (MLRS) is also a vehicle, see the artillery doc §3.8.
 
 ## 1. Design rules for all vehicles
 
@@ -94,7 +95,7 @@ As built a night pays 10 + 5 × night number, +5 without a breach, and 0.2 CP pe
 | 4 | Gun truck | Gewapende pick-up | Cheap mobile MG | 1 | 50 | Medium | M | Core |
 | 5 | Light tactical 4×4 (was: light armoured car) | Licht tactisch voertuig | Road patrol, horde thinning | 2 | 90 | Medium | M | **Built** |
 | 6 | Armoured bulldozer | Gepantserde bulldozer | Clear wrecks, dig ditches, push the dead | 2 | 100 | High | L | Core |
-| 7 | Outpost kit truck | Voorpostvrachtwagen | Deploys a quiet outpost | 2 | 100 | Medium | M | Core |
+| 7 | Outpost kit truck | Buitenpostwagen | Deploys a quiet outpost | 2 | 100 | Medium | M | Built |
 | 8 | Ammo carrier | Munitiewagen | Rearms units and outposts in the field | 2 | 60 | Medium | M | Extended |
 | 9 | Field ambulance | Veldambulance | Rescues, extraction, heals in the field | 2 | 70 | Medium | M | Extended |
 | 10 | Floodlight truck | Lichtmastwagen | Mobile light, light decoy | 2 | 60 | Medium | M | Extended |
@@ -175,11 +176,12 @@ As built a night pays 10 + 5 × night number, +5 without a breach, and 0.2 CP pe
 
 ### 4.6 Outpost kit truck — `veh_outpost_kit`
 
-- **Role:** Implements GDD §7.2. Drive to a spot with a soldier squad, press *Deploy*: the truck unfolds into a mini-base (radar mast, small windmill, solar panels, battery, tent, razor-wire ring). *Pack up* reverses it and the truck drives home.
+- **As built:** contract in `docs/ARCHITECTURE.md` "Quiet outposts". Unfolds in 60 s, packs up in 30 s, radar 100 m, sight 60 m, one .50 cal that holds its fire until the dead find the post (30 m, 15 m under netting). The wire, panels and windmill are looks only. *Large radar module* and *Extra panels* are not built.
+- **Role:** Implements GDD §7.2. Pick a spot with *Unfold*: the truck unfolds into a mini-base (radar mast, small windmill, solar panels, battery, tent, razor-wire ring). *Pack up* reverses it and the truck drives home.
 - **Weapons:** none; the outpost gets one sniper or MG position.
 - **Crew:** 1 driver + 4 soldiers who man the outpost.
 - **Noise:** Medium moving, Quiet when deployed (no generator, camo netting).
-- **Cost / unlock:** 100 CP, step 2, needs research *Outpost kit* (next to be built). Upgrades: *Camouflage netting* (spotting range of the dead halved), *Large radar module*, *Extra panels*.
+- **Cost / unlock:** 100 CP, step 2, needs research *Outpost kit*. Upgrades: *Camouflage netting* (spotting range of the dead halved), *Large radar module*, *Extra panels*.
 - **Bay:** M.
 - **Strengths:** early warning far from home, extends radar and artillery spotting.
 - **Weaknesses:** while unfolding (60 seconds) the crew is exposed. A loud outpost (fighting, lights) becomes a magnet.
@@ -398,5 +400,5 @@ Vehicle upgrades are bought once per vehicle type, not per vehicle, to avoid mic
 ## 11. Questions from the first draft
 
 1. **Crew:** settled by the build. The crew are named soldiers who come with the vehicle, need beds, and are lost with it.
-2. **Unbuilt vehicles:** the fuel run is built; of the rest only the outposts are on the list of remaining content agreed on 2026-12-22. As it stands, the others (Core and Extended) come after the release.
+2. **Unbuilt vehicles:** the fuel run is built; the outpost truck too. That was all of the remaining content agreed on 2026-12-22 for vehicles. As it stands, the others (Core and Extended) come after the release.
 3. **Bridge weight classes:** not built, every vehicle can cross every bridge. Leave it that way unless a playtest asks for it.

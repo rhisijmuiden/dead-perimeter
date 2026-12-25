@@ -218,6 +218,10 @@ void Game::assign_jobs() {
 			}
 		}
 	}
+	if (creative_) {
+		creative_people(slots.size());
+		jobs_dirty_ = false;
+	}
 	if (slots.size() > survivors.size()) {
 		slots.resize(survivors.size()); // only the top slots get filled
 	}
@@ -309,7 +313,7 @@ Game::HousingParts Game::housing_parts() const {
 
 int Game::housing() const {
 	const HousingParts h = housing_parts();
-	return h.post + h.tents + h.barracks;
+	return h.post + h.tents + h.barracks + (creative_ ? CREATIVE_BEDS : 0);
 }
 
 int Game::jobs_of(const Structure &s) const {
