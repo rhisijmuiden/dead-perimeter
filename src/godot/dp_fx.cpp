@@ -1347,6 +1347,15 @@ void DPFx::exhaust(const Vector3 &pos, const Vector3 &vel, float strength) {
 			P_SMOKE, rnd(), 0.0f, Color(sh, sh * 0.97f, sh * 0.93f, 0.22f + 0.3f * k));
 }
 
+void DPFx::stack_puff(const Vector3 &pos, bool steam) {
+	if (!ready() || rnd() > Q_SPAWN[quality_]) {
+		return;
+	}
+	const float sp = steam ? 1.6f : 0.4f, sh = steam ? rnd(0.62f, 0.72f) : rnd(0.2f, 0.27f);
+	emit(puffs_, pos + Vector3(rnd(-sp, sp), 0.0f, rnd(-sp, sp)), Vector3(rnd(-0.3f, 0.3f), rnd(2.0f, 3.2f), rnd(-0.3f, 0.3f)), time_, rnd(9.0f, 13.0f),
+			steam ? rnd(3.4f, 4.4f) : rnd(1.6f, 2.2f), P_SMOKE, rnd(), 0.0f, Color(sh, sh, sh * (steam ? 1.02f : 0.97f), steam ? 0.34f : 0.5f));
+}
+
 void DPFx::track_mark(const Vector3 &pos, const Vector3 &dir, float width, float length, int kind, float strength) {
 	float life = Q_MARK_LIFE[quality_];
 	if (!ready() || life <= 0.0f) {

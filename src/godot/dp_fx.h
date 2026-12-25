@@ -73,6 +73,8 @@ public:
 	void dust_trail(const Vector3 &pos, const Vector3 &vel, float size, float alpha);
 	// Exhaust puff (grey-black diesel smoke, `strength` 0..1 = idle .. full throttle).
 	void exhaust(const Vector3 &pos, const Vector3 &vel, float strength);
+	// One puff of a power station's chimney (grey smoke) or cooling tower (`steam`: white, wide).
+	void stack_puff(const Vector3 &pos, bool steam);
 	// One tyre / track print segment on the ground: centred at pos, along the unit XZ direction `dir`,
 	// `width` x `length` metres, darkening by `strength` 0..1; fades over up to 80 s (life by quality,
 	// none on Low; shortened while many are laid, so a print has faded before the ring of

@@ -65,6 +65,9 @@ signal trench_dug(cells: int)
 signal vehicle_arrived(id: int)
 signal vehicle_lost(id: int, name: String)
 signal vehicle_order_done(id: int, order: String)
+signal coal_plant_taken(x: float, y: float)
+signal coal_plant_lost(x: float, y: float)
+signal pylon_repaired(left: int, x: float, y: float)
 signal station_claimed(station: int, x: float, y: float)
 signal fuel_run_ended(vehicle_id: int, station: int, reason: String)
 
@@ -134,6 +137,8 @@ const TREE := [
 	# Step 3f: the stub files them under "vehicles" (the contract allows it; the UI picks the column).
 	["motor_pool", "vehicles", 30, 3, [], ["garage", "vehicle_gate", "patrol_4x4", "mrap", "apc"]],
 	["fuel_runs", "economy", 25, 2, ["motor_pool"], ["fuel_tanker"]],
+	["grid_repair", "economy", 50, 4, ["hv_lines"], []],
+	["coal_power", "economy", 90, 6, ["grid_repair"], []],
 	["paved_roads", "vehicles", 20, 2, ["motor_pool"], ["road"]],
 	["heavy_armour", "vehicles", 80, 5, ["motor_pool", "wall_t4"], ["heavy_hangar", "mbt"]],
 	# Artillery: appended to the defence branch (end of the enum).
@@ -3647,6 +3652,30 @@ func order_vehicle(id: int, order: String, a: Vector2, b: Vector2) -> bool:
 		v.bay_i = -1
 	v.state = "driving"
 	return true
+
+
+var _plant_on := false
+
+
+## Stub: ours from the start, one pylon still down.
+func get_coal_plant() -> Dictionary:
+	var p := cell_to_world(_cp + Vector2i(-90, -60))
+	return {"pos": p, "x": p.x, "y": p.z, "held": true, "started": _plant_on, "on": _plant_on, "connected": _plant_on, "kw": 0.0,
+		"kw_max": 250.0, "start_cost": 0 if _plant_on else 400, "dead": 0, "contested": false, "claim": 1.0, "pylons": 5,
+		"pylons_down": 1, "reason": ""}
+
+
+func set_coal_plant(on: bool) -> bool:
+	_plant_on = on
+	return true
+
+
+func get_old_pylons() -> Array:
+	var out := []
+	for i in 5:
+		var p := cell_to_world(_cp + Vector2i(-75 + 14 * i, -50 + 9 * i))
+		out.append({"x": p.x, "y": p.z, "pos": p, "standing": i != 2, "fix": 0.0, "contested": false})
+	return out
 
 
 ## Two fixed stations: one still to claim, one empty.

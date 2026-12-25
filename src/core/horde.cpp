@@ -78,6 +78,17 @@ void Horde::kill(int i) {
 	}
 }
 
+void Horde::remove(int i) {
+	const size_t s = static_cast<size_t>(i);
+	if (!alive[s]) {
+		return;
+	}
+	alive[s] = 0;
+	hp[s] = 0.0f;
+	--alive_count;
+	free_slots.push_back(i);
+}
+
 void Horde::build_hash(int grid_w, int grid_h, float cell_size) {
 	hash_w = grid_w;
 	hash_h = grid_h;

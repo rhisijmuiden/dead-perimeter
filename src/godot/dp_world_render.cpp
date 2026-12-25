@@ -746,6 +746,7 @@ void DPWorld::build_static_world() {
 	build_water_mesh();
 	build_houses();
 	build_stations();
+	build_plant();
 
 	Ref<Material> vcol = m_vcol_;
 
@@ -1052,6 +1053,93 @@ void DPWorld::update_stations() {
 		if (station_flags_[i]->is_visible() != on) {
 			station_flags_[i]->set_visible(on);
 		}
+	}
+}
+
+// The coal plant (one merged model) and the pylons of the old high-voltage line, standing or fallen.
+void DPWorld::build_plant() {
+	plant_root_ = plant_flag_ = plant_lamps_ = nullptr;
+	plant_puff_t_ = 0.0f;
+	pylon_vis_.clear();
+	const dp::CoalPlant &p = game_.terrain.plant;
+	if (!p.exists()) {
+		return;
+	}
+	const float cx = (static_cast<float>(p.x) + 0.5f * static_cast<float>(p.w)) * dp::CELL, cz = (static_cast<float>(p.y) + 0.5f * static_cast<float>(p.h)) * dp::CELL;
+	plant_root_ = memnew(Node3D);
+	plant_root_->set_position(Vector3(cx, ground(cx, cz), cz));
+	content_->add_child(plant_root_);
+	MeshBuilder mb, glass, lamps, flag;
+	bld::coal_plant(mb, glass, static_cast<uint32_t>(p.x * 131 + p.y));
+	bld::mirror(mb, p.flip_x, p.flip_y);
+	bld::mirror(glass, p.flip_x, p.flip_y);
+	add_built(plant_root_, mb, m_model_);
+	add_built(plant_root_, glass, m_glass_, Vector3(), false);
+	plant_lamps_ = memnew(Node3D);
+	plant_root_->add_child(plant_lamps_);
+	bld::coal_plant_lamps(lamps);
+	bld::mirror(lamps, p.flip_x, p.flip_y);
+	add_built(plant_lamps_, lamps, m_lamp_glow_, Vector3(), false);
+	plant_lamps_->set_visible(false);
+	plant_flag_ = memnew(Node3D);
+	plant_flag_->set_position(Vector3(p.flip_x ? 15.0f : -7.0f, 16.0f, p.flip_y ? 9.0f : -5.0f)); // on the boiler house roof
+	plant_root_->add_child(plant_flag_);
+	bld::station_flag(flag);
+	add_built(plant_flag_, flag, m_model_);
+	plant_flag_->set_visible(false);
+	const std::vector<dp::OldPylon> &line = game_.terrain.pylons;
+	for (size_t i = 0; i < line.size(); ++i) {
+		const dp::Vec2 c = line[i].center(), a = i == 0 ? p.gantry() : line[i - 1].center(), b = i + 1 < line.size() ? line[i + 1].center() : c;
+		const float yaw = std::atan2(b.x - a.x, b.y - a.y); // cross-arms square to the line
+		const float g = ground(c.x, c.y);
+		PylonVisual v;
+		v.standing = memnew(Node3D);
+		v.standing->set_position(Vector3(c.x, g, c.y));
+		v.standing->set_rotation(Vector3(0, yaw, 0));
+		content_->add_child(v.standing);
+		MeshBuilder up;
+		bld::pylon(up, 2, false);
+		add_built(v.standing, up, m_model_);
+		// Fallen: the same tower on its side, lying along the ground, its feet torn out of the footing.
+		const float fall = yaw + ((line[i].x * 7 + line[i].y) % 5 - 2) * 0.5f + 0.5f * dp::PI, len = 15.0f;
+		const float ex = c.x + std::sin(fall) * len, ez = c.y + std::cos(fall) * len;
+		const float drop = std::atan2(ground(ex, ez) + 0.5f - (g + 0.9f), len);
+		v.fallen = memnew(Node3D);
+		v.fallen->set_position(Vector3(c.x, g + 0.9f, c.y));
+		v.fallen->set_basis(Basis(Vector3(0, 1, 0), fall) * Basis(Vector3(1, 0, 0), 0.5f * dp::PI - drop) * Basis(Vector3(0, 1, 0), 0.35f));
+		content_->add_child(v.fallen);
+		MeshBuilder down;
+		bld::pylon(down, 2, false);
+		add_built(v.fallen, down, m_model_);
+		pylon_vis_.push_back(v);
+	}
+}
+
+void DPWorld::update_plant_visuals(float dt) {
+	if (!plant_root_) {
+		return;
+	}
+	auto show = [](Node3D *n, bool on) {
+		if (n->is_visible() != on) {
+			n->set_visible(on);
+		}
+	};
+	const dp::PlantSite &p = game_.plant();
+	show(plant_flag_, p.held);
+	show(plant_lamps_, p.on);
+	for (size_t i = 0; i < pylon_vis_.size() && i < game_.pylons().size(); ++i) {
+		show(pylon_vis_[i].standing, game_.pylons()[i].standing);
+		show(pylon_vis_[i].fallen, !game_.pylons()[i].standing);
+	}
+	plant_puff_t_ += dt; // 0 while paused
+	if (plant_puff_t_ < 0.28f) {
+		return;
+	}
+	plant_puff_t_ = 0.0f;
+	if (p.on) { // chimney smoke, steam over the cooling tower
+		const Vector3 o = plant_root_->get_position(), k(game_.terrain.plant.flip_x ? -1.0f : 1.0f, 1.0f, game_.terrain.plant.flip_y ? -1.0f : 1.0f);
+		fx_.stack_puff(o + k * Vector3(bld::PLANT_STACK[0], bld::PLANT_STACK[1], bld::PLANT_STACK[2]), false);
+		fx_.stack_puff(o + k * Vector3(bld::PLANT_TOWER[0], bld::PLANT_TOWER[1], bld::PLANT_TOWER[2]), true);
 	}
 }
 
@@ -1552,8 +1640,8 @@ float DPWorld::cable_max_sag(const Vector3 &a, const Vector3 &b, int sa, int sb)
 	// Samples the straight line between the attach points every half metre; returns how far the
 	// middle may sag before the cable dips into a wall / walkway it crosses, or -1 when even a
 	// taut cable would pass through one.
-	const dp::Structure *ea = &game_.structures[static_cast<size_t>(sa)];
-	const dp::Structure *eb = &game_.structures[static_cast<size_t>(sb)];
+	const dp::Structure *ea = carrier_structure(sa);
+	const dp::Structure *eb = carrier_structure(sb);
 	const float dx = b.x - a.x, dz = b.z - a.z;
 	const int n = std::max(2, static_cast<int>(std::ceil(std::sqrt(dx * dx + dz * dz) / 0.5f)));
 	float smax = 1e9f;
@@ -2308,6 +2396,7 @@ void DPWorld::sync_visuals(float real_dt) {
 	update_soldiers(real_dt); // step 3d models (before the tracers: rifle tracers start at its muzzles)
 	update_vehicle_visuals(real_dt); // step 3f models
 	update_stations(); // flags of claimed petrol stations
+	update_plant_visuals(real_dt * static_cast<float>(time_scale_));
 	update_tracers(real_dt);
 	update_supply_heli(real_dt);
 	update_troop_heli(real_dt);

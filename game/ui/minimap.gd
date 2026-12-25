@@ -3,6 +3,7 @@ extends Control
 ## DPWorld.get_minimap_image), with live layers on top: radar / sensor contacts (Flare), squads
 ## and vehicles (Sodium, the selected one ringed in Bone), drones (Moonlight) and the camera's
 ## view on the ground. Petrol stations are small squares (Sodium once claimed, hollow when empty).
+## The coal plant is a chimney sign, the old high-voltage line a thin line (Flare where a pylon is down).
 ##
 ## Mouse: left-click or drag moves the camera there; with a point tool on (send drone, move
 ## aerostat, air support, guard, vehicle orders) a left-click uses it on that spot. Right-click
@@ -24,6 +25,8 @@ var _map := Vector2i(1, 1)    # map size in cells
 var _contacts: Array = []
 var _drones: Array = []
 var _stations: Array = []
+var _plant := {}
+var _pylons: Array = []
 var _poll := 0.0
 var _dragging := false
 
@@ -62,6 +65,8 @@ func _process(delta: float) -> void:
 	_contacts = world.call("get_contacts") if world.has_method("get_contacts") else []
 	_drones = world.call("get_drones") if world.has_method("get_drones") else []
 	_stations = world.call("get_petrol_stations") if world.has_method("get_petrol_stations") else []
+	_plant = world.call("get_coal_plant") if world.has_method("get_coal_plant") else {}
+	_pylons = world.call("get_old_pylons") if world.has_method("get_old_pylons") else []
 	queue_redraw()
 
 
@@ -137,6 +142,27 @@ func _draw() -> void:
 			var c := _px((cp.x + 0.5) * CELL_M, (cp.y + 0.5) * CELL_M)
 			draw_colored_polygon(PackedVector2Array([c + Vector2(0, -5), c + Vector2(5, 0), c + Vector2(0, 5), c + Vector2(-5, 0)]), T.ACCENT)
 			draw_polyline(PackedVector2Array([c + Vector2(0, -5), c + Vector2(5, 0), c + Vector2(0, 5), c + Vector2(-5, 0), c + Vector2(0, -5)]), T.BG, 1.0, true)
+	# The old high-voltage line and the coal plant it comes from.
+	if not _plant.is_empty():
+		var at := _px(float(_plant.x), float(_plant.y))
+		var prev := at
+		for o in _pylons:
+			var p := _px(float(o.x), float(o.y))
+			draw_line(prev, p, Color(T.TEXT, 0.35), 1.0, true)
+			prev = p
+		for o in _pylons:
+			var p := _px(float(o.x), float(o.y))
+			if bool(o.standing):
+				draw_circle(p, 1.6, T.TEXT)
+			else:
+				draw_line(p + Vector2(-2.5, -2.5), p + Vector2(2.5, 2.5), T.DANGER, 1.5)
+				draw_line(p + Vector2(-2.5, 2.5), p + Vector2(2.5, -2.5), T.DANGER, 1.5)
+		var col: Color = T.ACCENT if bool(_plant.held) else (T.DANGER if int(_plant.dead) > 0 else T.TEXT)
+		draw_rect(Rect2(at - Vector2(7, 7), Vector2(14, 14)), Color(T.BG, 0.9))
+		draw_rect(Rect2(at + Vector2(-5, -1), Vector2(10, 6)), col)
+		draw_rect(Rect2(at + Vector2(-4, -6), Vector2(3, 5)), col)
+		if bool(_plant.on):
+			draw_circle(at + Vector2(2.5, -4), 2.0, T.TEXT)
 	# Petrol stations: a square on a dark plate. Sodium = claimed, Bone = still to claim, hollow = empty.
 	for st in _stations:
 		var p := _px(float(st.get("x", 0.0)), float(st.get("y", 0.0)))

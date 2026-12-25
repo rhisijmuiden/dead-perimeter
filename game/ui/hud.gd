@@ -161,6 +161,7 @@ func setup(p_world: Node, p_build: Node, p_rig: Node3D) -> void:
 			"requisition_inbound", "squad_arrived", "soldier_lost", "turret_alert", "squad_promoted",
 			"sensor_alert", "mine_blast", "drone_report", "roaming_horde_spawned", "aerostat_arrived",
 			"vehicle_arrived", "vehicle_lost", "vehicle_order_done", "station_claimed", "fuel_run_ended",
+			"coal_plant_taken", "coal_plant_lost", "pylon_repaired",
 			"air_support_inbound", "decoy_dropped", "bomb_dropped", "jet_strike", "clearing_done", "trench_dug",
 			"fire_mission_done", "heli_arrived", "heli_order_done", "gunship_arrived", "gunship_done"]:
 		if world.has_signal(sig):
@@ -2057,6 +2058,7 @@ func _noise_icon(kind: String) -> String:
 		"trenching": return "trench"
 		"artillery": return "howitzer"
 		"mlrs": return "mlrs"
+		"coal_plant": return "coal_plant"
 		"attack_heli": return "attack_heli"
 		"gunship": return "gunship"
 	return "noise"
@@ -3940,6 +3942,24 @@ func _on_vehicle_order_done(vehicle_id: int, order: String) -> void:
 					[["ALERT_SHOW"], func() -> void: _show_vehicle(vehicle_id)], 9.0)
 		"move":
 			show_toast(tr("TOAST_VEH_IN_POSITION").format({"name": Catalog.vehicle_name(v)}), T.OK)
+
+
+func _on_coal_plant_taken(x: float, y: float) -> void:
+	var at := Vector3(x, 0.0, y)
+	_alerts.push("info", "coal_plant", ["ALERT_PLANT_TAKEN_TITLE"], ["ALERT_PLANT_TAKEN_BODY", _where_args(at)], [],
+			[["ALERT_SHOW"], func() -> void: _focus_point(at)], 12.0)
+
+
+func _on_coal_plant_lost(x: float, y: float) -> void:
+	var at := Vector3(x, 0.0, y)
+	_alerts.push("danger", "coal_plant", ["ALERT_PLANT_LOST_TITLE"], ["ALERT_PLANT_LOST_BODY", _where_args(at)], [],
+			[["ALERT_SHOW"], func() -> void: _focus_point(at)], 14.0)
+
+
+func _on_pylon_repaired(left: int, x: float, y: float) -> void:
+	var at := Vector3(x, 0.0, y)
+	_alerts.push("info", "pole", ["ALERT_PYLON_TITLE"], ["ALERT_PYLON_BODY", {"n": left}] if left > 0 else ["ALERT_PYLON_DONE_BODY"], [],
+			[["ALERT_SHOW"], func() -> void: _focus_point(at)], 8.0)
 
 
 func _petrol_station(id: int) -> Dictionary:

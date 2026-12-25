@@ -47,6 +47,7 @@ const GameEvent *find(const std::vector<GameEvent> &evs, GameEvent::Type t, cons
 
 // The whole map: flat open grass at height 0 (no water, houses, trees or bridges).
 void flat_world(Game &g) {
+	g.terrain.plant = CoalPlant(); // a flat test range: no coal plant garrison next to it
 	for (int y = 0; y < g.terrain.h; ++y) {
 		for (int x = 0; x < g.terrain.w; ++x) {
 			const size_t i = static_cast<size_t>(g.terrain.idx(x, y));
@@ -115,7 +116,7 @@ float dist(const Vehicle &v, float x, float y) { return std::hypot(v.x - x, v.y 
 // ---------------------------------------------------------------- research + catalogue
 
 TEST_CASE("vehicles: research nodes, vehicle catalogue, building kinds") {
-	CHECK(RESEARCH_COUNT == 50); // petrol: + fuel_runs; illumination: + 2; air support: + heli_payload (appended after the vehicle nodes); building levels: + 8; artillery: + 2; air wing: + attack_helicopters, airfield, gunship; jet strikes: + jet_strikes, fuel_air_bomb; MLRS: + mlrs, laser_designation
+	CHECK(RESEARCH_COUNT == 52); // coal plant: + grid_repair, coal_power; petrol: + fuel_runs; illumination: + 2; air support: + heli_payload (appended after the vehicle nodes); building levels: + 8; artillery: + 2; air wing: + attack_helicopters, airfield, gunship; jet strikes: + jet_strikes, fuel_air_bomb; MLRS: + mlrs, laser_designation
 	const int mp = research_from_id("motor_pool"), pr = research_from_id("paved_roads"), ha = research_from_id("heavy_armour");
 	REQUIRE(mp >= 0);
 	REQUIRE(pr >= 0);
