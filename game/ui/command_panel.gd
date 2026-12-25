@@ -1037,7 +1037,8 @@ func _refresh_air(s: Dictionary, cp: int) -> void:
 # --- Artillery: fire missions ---------------------------------------------------------------
 
 ## One row per gun kind: guns crewed / built and what they do, a rounds picker (1 / 3 / 6),
-## "Fire mission" (starts the click tool "arty_mortar" / "arty_howitzer") and "Cease fire".
+## "Fire mission" (starts the click tool of the kind) and "Cease fire". The MLRS has two rows (area salvo
+## and precision strike); without a launcher they offer the request on the Vehicles tab.
 ## Locked kinds say what to research (with a link), kinds without guns offer "Build".
 func _build_arty() -> Control:
 	var p := PanelContainer.new()
@@ -1062,7 +1063,8 @@ func _build_arty() -> Control:
 	v.add_child(h)
 	_arty = {"panel": p, "sb": sb, "art": art, "title": title, "status": status, "rows": {}}
 	for kind in Catalog.ARTILLERY:
-		v.add_child(_arty_row(kind))
+		if not Catalog.ARTILLERY[kind].has("base"):  # flares: a button in the row of their gun
+			v.add_child(_arty_row(kind))
 	p.add_child(v)
 	p.visible = false
 	return p
@@ -1095,6 +1097,7 @@ func _arty_row(kind: String) -> Control:
 		(b as Button).custom_minimum_size = Vector2(34, 36)
 		(b as Button).alignment = HORIZONTAL_ALIGNMENT_CENTER
 		(b as Button).tooltip_text = "CMD_ARTY_ROUNDS_TIP"
+	rounds.visible = not a.has("rounds")  # the area salvo is always the whole pod
 	ctl.add_child(rounds)
 	var fire := UIKit.button("", "ButtonPrimary", a.icon)
 	fire.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
@@ -1119,6 +1122,24 @@ func _arty_row(kind: String) -> Control:
 	ctl.add_child(cease)
 	box.add_child(ctl)
 
+	# Illumination: one flare from one gun of this kind.
+	var flare_row := UIKit.hbox(8)
+	var flare := UIKit.button("CMD_FLARE", "ButtonSeg", "flare")
+	flare.toggle_mode = true
+	flare.focus_mode = Control.FOCUS_NONE
+	flare.custom_minimum_size = Vector2(0, 32)
+	flare.pressed.connect(func() -> void:
+		if build:
+			build.start_arty_tool(Catalog.ARTY_FLARES[kind]))
+	flare_row.add_child(flare)
+	var flare_note := UIKit.value_label("HudCaption", T.TEXT_MUTED)
+	flare_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	flare_note.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	flare_note.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	flare_row.add_child(flare_note)
+	flare_row.visible = false
+	box.add_child(flare_row)
+
 	var why_row := UIKit.hbox(6)
 	var why_icon := UIKit.icon("lock", 13, T.TEXT_MUTED)
 	why_row.add_child(why_icon)
@@ -1135,12 +1156,15 @@ func _arty_row(kind: String) -> Control:
 			if build:
 				build.set_tool(a.structure)
 			closed.emit()
+		elif link.get_meta("action", "") == "request":
+			show_tab("vehicles")
 		else:
 			open_research.emit(a.research))
 	why_row.add_child(link)
 	box.add_child(why_row)
 	_arty.rows[kind] = {"box": box, "icon": icon, "name": name, "count": count, "ctl": ctl, "rounds": rounds,
-		"fire": fire, "cease": cease, "why_row": why_row, "why_icon": why_icon, "why": why, "link": link}
+		"fire": fire, "cease": cease, "why_row": why_row, "why_icon": why_icon, "why": why, "link": link,
+		"flare_row": flare_row, "flare": flare, "flare_note": flare_note}
 	return box
 
 
@@ -1154,7 +1178,7 @@ func _refresh_arty(s: Dictionary) -> void:
 	var any_ready := false
 	var any_firing := false
 	var all_locked := true
-	for kind in Catalog.ARTILLERY:
+	for kind in _arty.rows:
 		var a: Dictionary = Catalog.ARTILLERY[kind]
 		var w: Dictionary = _arty.rows[kind]
 		var st: Dictionary = all.get(kind, {}) if all.get(kind, {}) is Dictionary else {}
@@ -1177,14 +1201,14 @@ func _refresh_arty(s: Dictionary) -> void:
 			ccol = T.ACCENT
 			any_firing = true
 		elif guns > 0 and crewed == 0:
-			count.text = tr("CMD_ARTY_NO_CREW")
-			ccol = T.DANGER
+			count.text = tr("CMD_MLRS_NOT_READY" if a.has("vehicle") else "CMD_ARTY_NO_CREW")
+			ccol = T.ACCENT if a.has("vehicle") else T.DANGER
 		elif guns > 0:
-			count.text = tr("CMD_ARTY_CREWED").format({"c": Settings.fmt_int(crewed), "g": Settings.fmt_int(guns)})
+			count.text = tr("CMD_MLRS_READY" if a.has("vehicle") else "CMD_ARTY_CREWED").format({"c": Settings.fmt_int(crewed), "g": Settings.fmt_int(guns)})
 			ccol = T.OK if crewed == guns else T.ACCENT
 			any_ready = true
 		else:
-			count.text = tr("CMD_ARTY_NONE_BUILT")
+			count.text = tr("CMD_MLRS_NONE" if a.has("vehicle") else "CMD_ARTY_NONE_BUILT")
 		count.add_theme_color_override(&"font_color", ccol)
 		(w.icon as CanvasItem).modulate = Color(1, 1, 1, 0.45) if locked else Color.WHITE
 		(w.name as Label).add_theme_color_override(&"font_color", T.TEXT_MUTED if locked else T.TEXT)
@@ -1192,15 +1216,30 @@ func _refresh_arty(s: Dictionary) -> void:
 		var rounds := int(build.arty_rounds.get(kind, Catalog.ARTY_DEFAULT_ROUNDS)) if build else Catalog.ARTY_DEFAULT_ROUNDS
 		UIKit.set_segmented(w.rounds, rounds)
 		var fire: Button = w.fire
-		fire.text = tr("CMD_ARTY_FIRE")
-		fire.tooltip_text = tr("CMD_ARTY_FIRE_TIP_KIND").format({"min": roundi(float(a.min_m)), "max": roundi(float(a.max_m)),
+		fire.text = tr(str(a.get("fire", "CMD_ARTY_FIRE")))
+		fire.tooltip_text = tr(str(a.fire) + "_TIP" if a.has("fire") else "CMD_ARTY_FIRE_TIP_KIND").format({"min": roundi(float(a.min_m)), "max": roundi(float(a.max_m)),
 				"a": int(a.ammo), "k": roundi(float(a.kill_m))})
 		fire.disabled = locked or over or crewed == 0 or not world.has_method("fire_mission")
 		fire.set_pressed_no_signal(build != null and build.tool == a.tool)
 		var cease: Button = w.cease
 		cease.text = tr("CMD_ARTY_CEASE")
 		cease.tooltip_text = tr("CMD_ARTY_CEASE_TIP").format({"name": tr(a.name)})
-		cease.disabled = firing == 0 or not world.has_method("cease_fire")
+		cease.disabled = (firing == 0 and int(st.get("flares_waiting", 0)) == 0) or not world.has_method("cease_fire")
+		var flare_row: Control = w.flare_row
+		flare_row.visible = Catalog.ARTY_FLARES.has(kind) and not locked and guns > 0
+		if flare_row.visible:
+			var fk: String = Catalog.ARTY_FLARES[kind]
+			var fa: Dictionary = Catalog.ARTILLERY[fk]
+			var fs := Catalog.flare_status(world, s, kind, crewed)
+			var fb: Button = w.flare
+			fb.disabled = fs.disabled
+			fb.tooltip_text = tr("CMD_FLARE_TIP").format({"min": roundi(float(fa.min_m)), "max": roundi(float(fa.max_m)),
+					"r": roundi(float(fa.light_m)), "b": int(fa.burn_s), "a": int(fa.ammo)})
+			fb.set_pressed_no_signal(build != null and build.tool == fa.tool)
+			var fargs: Dictionary = fs.args.duplicate()
+			if fargs.has("name"):
+				fargs.name = tr(fargs.name)
+			(w.flare_note as Label).text = tr(fs.key).format(fargs) if fs.key != "" else ""
 		var why := ""
 		var col := T.TEXT_MUTED
 		var link: Button = w.link
@@ -1211,12 +1250,20 @@ func _refresh_arty(s: Dictionary) -> void:
 			link.text = tr("CMD_OPEN_RESEARCH")
 			link.icon = UIKit.icon_texture("research")
 			link.set_meta("action", "research")
+		elif guns == 0 and not over and a.has("vehicle"):
+			why = tr("CMD_MLRS_WHY_REQUEST")
+			link.visible = true
+			link.text = tr("CMD_REQUEST")
+			link.icon = UIKit.icon_texture(a.icon)
+			link.set_meta("action", "request")
 		elif guns == 0 and not over:
 			why = tr("CMD_ARTY_WHY_BUILD").format({"name": tr(Catalog.name_key(a.structure))})
 			link.visible = true
 			link.text = tr("CMD_ARTY_BUILD")
 			link.icon = UIKit.icon_texture(a.icon)
 			link.set_meta("action", "build")
+		elif guns > 0 and crewed == 0 and a.has("vehicle"):
+			why = "" if firing > 0 else tr("CMD_MLRS_WHY_READY").format({"n": int(st.get("loaded", 0))})
 		elif guns > 0 and crewed == 0:
 			why = tr("CMD_ARTY_WHY_CREW").format({"n": int(a.crew)})
 			col = T.DANGER

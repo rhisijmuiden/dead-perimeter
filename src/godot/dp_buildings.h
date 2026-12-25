@@ -39,6 +39,11 @@ void gate_leaf(MeshBuilder &mb, int tier = 1);
 // a few props; `glass` gets the window panes (dark, glossy material). wx/wz footprint metres.
 void house(MeshBuilder &mb, MeshBuilder &glass, float wx, float wz, float roof_h, const Color &wall, const Color &roof, uint32_t seed);
 
+// Petrol station, 12 m along the road (X) by 10 m deep, the road on +Z: a flat-roofed shop at the back,
+// the pump island and canopy in front (matches PetrolStation's cells in terrain.cpp).
+void petrol_station(MeshBuilder &mb, MeshBuilder &glass, uint32_t seed);
+void station_flag(MeshBuilder &mb); // claimed: a pole on the shop roof with a Sodium flag
+
 void generator(MeshBuilder &mb);
 void battery(MeshBuilder &mb);
 void windmill_mast(MeshBuilder &mb, float mast);

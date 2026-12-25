@@ -67,6 +67,14 @@ const ResearchInfo NODES[RESEARCH_COUNT] = {
 	// Air support: jet strikes (heavy bomb run, then the fuel-air bomb).
 	{ "jet_strikes", "intel", 60, 4.0f, R(Research::HeliPayload), "heavy_bomb_run" },
 	{ "fuel_air_bomb", "intel", 90, 6.0f, R(Research::JetStrikes), "fuel_air_bomb" },
+	// Artillery: the rocket launcher truck, then precision rockets on a marked target.
+	{ "mlrs", "defence", 90, 6.0f, R(Research::Howitzer), "mlrs", R(Research::HeavyArmour) },
+	{ "laser_designation", "defence", 80, 5.0f, R(Research::Mlrs), "", R(Research::SniperTraining) },
+	// Artillery: illumination flares (light up or lure), first for the mortar, then the long-burning howitzer round.
+	{ "illumination_rounds", "defence", 25, 2.0f, R(Research::MortarPit), "" },
+	{ "long_burn_illumination", "defence", 45, 4.0f, R(Research::Howitzer), "", R(Research::IlluminationRounds) },
+	// Petrol stations: the tanker that empties them.
+	{ "fuel_runs", "economy", 25, 2.0f, R(Research::MotorPool), "fuel_tanker" },
 };
 const ResearchInfo NO_NODE = { "", "", 0, 0.0f, -1, "" };
 

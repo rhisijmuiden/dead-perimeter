@@ -85,6 +85,11 @@ public:
 	// a flash, a ground shock ring and dust when `ground_y` is within reach).
 	void muzzle_blast(const Vector3 &pos, const Vector3 &dir, int size, float ground_y);
 
+	// MLRS: a rocket leaves the pod (flash at the mouth, flame and a rolling dust cloud behind the
+	// launcher), and one step of its white smoke trail while the motor burns (`head`: the motor glow, at the rocket itself).
+	void rocket_launch(const Vector3 &mouth, const Vector3 &tail, const Vector3 &dir, float ground_y);
+	void rocket_trail(const Vector3 &pos, const Vector3 &vel, bool head);
+
 	// Phase 6 (FX 2): shell, rocket and bomb impacts scaled by calibre. Explosion plus a crater
 	// decal (pooled, fades), a dirt fountain, clods thrown high, a second shock ring and a lingering
 	// smoke / dust bank for the big ones; camera shake grows with calibre (the rig drops it with
@@ -105,9 +110,10 @@ public:
 	// Phase 5: illumination flare under a parachute, burst at `pos` (in the air): a white-hot point
 	// swinging under its canopy as it drifts down with the wind, a pale smoke trail and a strong
 	// light (shadows when DPWorld's light budget gives it one), burning `burn` game seconds.
-	// Look only: no flare item exists in the core yet (dev trigger: debug_fx("flare", pos)).
+	// Fired by the ArtilleryImpact of a "*_illum" shell (dev trigger: debug_fx("flare", pos)).
 	static constexpr int MAX_FLARES = 4;
-	void flare(const Vector3 &pos, float burn = 25.0f);
+	// pos = the burst; it sinks to a few metres above the ground over its burn. radius = the pool it lights.
+	void flare(const Vector3 &pos, float burn = 25.0f, float radius = 40.0f);
 	// The flare's light (hidden when the slot is free), for the light budget.
 	OmniLight3D *flare_light(int i) const { return i >= 0 && i < MAX_FLARES ? flares_[static_cast<size_t>(i)].light : nullptr; }
 
@@ -222,6 +228,7 @@ private:
 		bool used = false;
 		Vector3 pos0;
 		float t0 = 0.0f, burn = 0.0f, seed = 0.0f, trail_acc = 0.0f;
+		float fall = 2.0f, radius = 40.0f, energy = 14.0f;
 		OmniLight3D *light = nullptr;
 		MeshInstance3D *glow = nullptr;
 	};

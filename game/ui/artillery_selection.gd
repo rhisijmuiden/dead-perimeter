@@ -62,10 +62,25 @@ func _ready() -> void:
 	cease.pressed.connect(_on_cease)
 	btns.add_child(cease)
 	add_child(btns)
+	var flare_row := UIKit.hbox(8)
+	var flare := UIKit.button("CMD_FLARE", "", "flare")
+	flare.toggle_mode = true
+	flare.focus_mode = Control.FOCUS_NONE
+	flare.custom_minimum_size = Vector2(0, 34)
+	flare.pressed.connect(func() -> void:
+		if build:
+			build.start_arty_tool(Catalog.ARTY_FLARES[_kind]))
+	flare_row.add_child(flare)
+	var flare_note := UIKit.value_label("HudCaption", T.TEXT_MUTED)
+	flare_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	flare_note.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	flare_note.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	flare_row.add_child(flare_note)
+	add_child(flare_row)
 	var note := UIKit.value_label("HudCaption")
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	add_child(note)
-	_rows.merge({"rounds": rounds, "fire": fire, "cease": cease, "note": note})
+	_rows.merge({"rounds": rounds, "fire": fire, "cease": cease, "note": note, "flare": flare, "flare_note": flare_note})
 
 
 func _fact_row(key: String, icon_name: String, caption: String) -> HBoxContainer:
@@ -129,7 +144,20 @@ func refresh(kind: String, info: Dictionary, state: Dictionary, status: Label) -
 	cease.text = tr("CMD_ARTY_CEASE")
 	cease.tooltip_text = tr("CMD_ARTY_CEASE_TIP").format({"name": tr(a.name)})
 	var st: Dictionary = state.get("artillery", {}).get(_kind, {}) if state.get("artillery", {}) is Dictionary else {}
-	cease.disabled = not world.has_method("cease_fire") or (not firing and int(st.get("firing", 0)) == 0)
+	cease.disabled = not world.has_method("cease_fire") or (not firing and int(st.get("firing", 0)) == 0 and int(st.get("flares_waiting", 0)) == 0)
+
+	var flare: Button = _rows.flare
+	var fa: Dictionary = Catalog.ARTILLERY[Catalog.ARTY_FLARES[_kind]]
+	var fs := Catalog.flare_status(world, state, _kind, crew) if world.has_method("can_fire_mission") \
+			else {"disabled": true, "key": "", "args": {}}
+	flare.disabled = fs.disabled
+	flare.tooltip_text = tr("CMD_FLARE_TIP").format({"min": roundi(float(fa.min_m)), "max": roundi(float(fa.max_m)),
+			"r": roundi(float(fa.light_m)), "b": int(fa.burn_s), "a": int(fa.ammo)})
+	flare.set_pressed_no_signal(build != null and build.tool == fa.tool)
+	var fargs: Dictionary = fs.args.duplicate()
+	if fargs.has("name"):
+		fargs.name = tr(fargs.name)
+	(_rows.flare_note as Label).text = tr(fs.key).format(fargs) if fs.key != "" else ""
 
 	var note: Label = _rows.note
 	var ncol := T.TEXT_MUTED

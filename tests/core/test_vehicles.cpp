@@ -115,7 +115,7 @@ float dist(const Vehicle &v, float x, float y) { return std::hypot(v.x - x, v.y 
 // ---------------------------------------------------------------- research + catalogue
 
 TEST_CASE("vehicles: research nodes, vehicle catalogue, building kinds") {
-	CHECK(RESEARCH_COUNT == 45); // air support: + heli_payload (appended after the vehicle nodes); building levels: + 8; artillery: + 2; air wing: + attack_helicopters, airfield, gunship; jet strikes: + jet_strikes, fuel_air_bomb
+	CHECK(RESEARCH_COUNT == 50); // petrol: + fuel_runs; illumination: + 2; air support: + heli_payload (appended after the vehicle nodes); building levels: + 8; artillery: + 2; air wing: + attack_helicopters, airfield, gunship; jet strikes: + jet_strikes, fuel_air_bomb; MLRS: + mlrs, laser_designation
 	const int mp = research_from_id("motor_pool"), pr = research_from_id("paved_roads"), ha = research_from_id("heavy_armour");
 	REQUIRE(mp >= 0);
 	REQUIRE(pr >= 0);
@@ -142,13 +142,13 @@ TEST_CASE("vehicles: research nodes, vehicle catalogue, building kinds") {
 	CHECK(kind_info(Kind::HeavyHangar).cost == 260);
 	CHECK(kind_info(Kind::HeavyHangar).w == 4);
 	CHECK(kind_info(Kind::HeavyHangar).h == 5);
-	const char *ids[4] = { "patrol_4x4", "mrap", "apc", "mbt" };
-	const int cps[4] = { 90, 160, 220, 400 };
-	const int crews[4] = { 2, 3, 3, 4 };
-	const float hps[4] = { 400, 900, 1300, 4000 };
+	const char *ids[5] = { "patrol_4x4", "mrap", "apc", "mbt", "mlrs" };
+	const int cps[5] = { 90, 160, 220, 400, 350 };
+	const int crews[5] = { 2, 3, 3, 4, 3 };
+	const float hps[5] = { 400, 900, 1300, 4000, 600 };
 	Game g;
 	setup(g);
-	for (int i = 0; i < 4; ++i) {
+	for (int i = 0; i < 5; ++i) {
 		const VehicleInfo &vi = vehicle_info(static_cast<VehicleKind>(i));
 		CHECK(std::string(vi.id) == ids[i]);
 		CHECK(vi.cp == cps[i]);
@@ -159,7 +159,7 @@ TEST_CASE("vehicles: research nodes, vehicle catalogue, building kinds") {
 		CHECK(r.cost == cps[i]); // the requisition table agrees with the vehicle table
 		CHECK(r.soldiers == crews[i]);
 		CHECK(std::string(r.reason) == "ERR_NOT_RESEARCHED");
-		CHECK(std::string(r.required) == (i == 3 ? "heavy_armour" : "motor_pool"));
+		CHECK(std::string(r.required) == (i == 4 ? "mlrs" : (i == 3 ? "heavy_armour" : "motor_pool")));
 	}
 	CHECK(vehicle_kind_from_id("tank") == -1);
 	// Queueing heavy_armour from scratch takes motor_pool and the wall chain to tier 4.

@@ -4,12 +4,12 @@
 #   VK_ICD_FILENAMES=/opt/lavapipe/lvp_icd.json xvfb-run -a -s "-screen 0 1920x1080x24" \
 #     godot --path game --rendering-driver vulkan --rendering-method forward_plus --fixed-fps 20 \
 #     --resolution 1920x1080 --audio-driver Dummy --script res://dev/fx_shots.gd -- --out=/tmp/shots --tag=after
-# Optional: --only=barrage_day,burn_day (comma list of scene names, see SCENES).
+# Optional: --only=barrage_day,burn_day (comma list of scene names, see SCENES), --scale=0.5 (3D resolution).
 # Settings are set in memory only (nothing is saved to settings.cfg).
 extends SceneTree
 
 const SCENES := ["barrage_day", "bomb_day", "salvo_day_close", "gunship_day", "burn_day", "collapse_day", "smoke_base", "craters_after",
-		"barrage_night", "barrage_night_close", "burn_night"]
+		"mlrs_day", "flare_night", "barrage_night", "barrage_night_close", "burn_night"]
 
 var _out := "/tmp/fx_shots"
 var _tag := "shot"
@@ -40,6 +40,8 @@ func _initialize() -> void:
 		settings.fog_of_war = false
 		settings.unlimited_points = true
 		settings.locale = "en"
+	if args.has("scale"):  # software rendering: --scale=0.5 is about three times faster
+		root.scaling_3d_scale = float(args.scale)
 	change_scene_to_file("res://scenes/game.tscn")
 	_run.call_deferred()
 
@@ -169,10 +171,16 @@ func _run() -> void:
 		_look(_target, 60.0)
 		await _frames(10)
 		await _shot("craters_after")
-	if _want("barrage_night") or _want("barrage_night_close") or _want("burn_night"):
+	if _want("petrol"):
+		await _petrol("petrol")
+	if _want("mlrs_day"):
+		await _mlrs("mlrs_day")
+	if _want("barrage_night") or _want("barrage_night_close") or _want("burn_night") or _want("flare_night"):
 		_w.skip_to_night()
 		_w.debug_advance(30.0)
 		await _frames(20)
+	if _want("flare_night"):
+		await _flares("flare_night")
 	if _want("barrage_night"):
 		_target = _target + Vector3(-30, 0, 50)
 		_target = _ground(_target.x, _target.z)
@@ -187,6 +195,110 @@ func _run() -> void:
 		await _burn("burn_night")
 	print("FXSHOTS DONE")
 	quit(0)
+
+
+# Petrol station: unclaimed, then claimed with a tanker at the pumps.
+func _petrol(name: String) -> void:
+	var st: Dictionary = _w.get_petrol_stations()[0]
+	var at: Vector3 = st.pos
+	_look(at, 45.0, 45.0)
+	await _frames(4)
+	await _shot(name + "_station")
+	var id: int = _w.debug_spawn_vehicle("fuel_tanker", at)
+	print("FXSHOTS petrol ", _w.order_vehicle(id, "fuel_run", Vector2(at.x, at.z), Vector2(at.x, at.z)))
+	_w.debug_advance(20.0)
+	_look(at, 30.0, 45.0)
+	await _frames(4)
+	await _shot(name + "_tanker")
+	_look(at, 24.0, 215.0)
+	await _frames(3)
+	await _shot(name + "_tanker_back")
+
+
+# Rocket launcher in the field: the truck, the pod coming up, the ripple and the area it hits.
+func _mlrs(name: String) -> void:
+	for id in ["heavy_armour", "mlrs"]:
+		_w.debug_complete_research(id)
+	var cpw: Vector3 = _w.cell_to_world(_cp)
+	var at := _open_ground(cpw)
+	_w.debug_spawn_vehicle("mlrs", at)
+	_look(at, 22.0, 45.0)
+	await _frames(4)
+	await _shot(name + "_truck")
+	_look(at, 22.0, 215.0)
+	await _frames(3)
+	await _shot(name + "_truck_front")
+	var fired := [0]
+	_w.connect("artillery_fired", func(_k, _x, _y): fired[0] += 1)
+	print("FXSHOTS mlrs ", _w.fire_mission("mlrs", _target.x, _target.z, 1))
+	_look(at, 60.0, 215.0)
+	_w.debug_advance(3.5)  # pod up and turned (longer when it has to turn far)
+	for i in 100:
+		await process_frame
+		if fired[0] >= 1:
+			break
+	await _frames(1)
+	await _shot(name + "_launch1")
+	for i in 60:
+		await process_frame
+		if fired[0] >= 6:
+			break
+	await _shot(name + "_launch2")
+	_look(_target, 130.0)
+	_impacts = 0
+	_w.debug_advance(4.0)
+	for i in 200:
+		await process_frame
+		if _impacts >= 6:
+			break
+	await _shot(name + "_impact")
+
+
+# Illumination: a mortar flare over a dark field with walkers, then the big howitzer flare.
+func _flares(name: String) -> void:
+	for id in ["illumination_rounds", "long_burn_illumination"]:
+		_w.debug_complete_research(id)
+	var p := _target
+	var cpw: Vector3 = _w.cell_to_world(_cp)
+	var d := Vector2(p.x - cpw.x, p.z - cpw.z).length()
+	_w.debug_spawn_zombies(1500, d - 30.0, d + 30.0)
+	_look(p, 90.0)
+	await _frames(6)
+	await _shot(name + "_dark")
+	print("FXSHOTS flare ", _w.fire_mission("mortar_illum", p.x, p.z, 1))
+	for i in 60:
+		_w.debug_advance(0.5)
+		if not _w.get_state()["artillery"]["flares"].is_empty():
+			break
+	await _frames(14)
+	await _shot(name + "_mortar")
+	_w.debug_advance(50.0)
+	print("FXSHOTS flare ", _w.fire_mission("howitzer_illum", p.x, p.z, 1))
+	for i in 60:
+		_w.debug_advance(0.5)
+		if not _w.get_state()["artillery"]["flares"].is_empty():
+			break
+	_look(p, 170.0)
+	await _frames(14)
+	await _shot(name + "_howitzer")
+
+
+# Grass without trees within 14 m, 30-90 m from the post.
+func _open_ground(cpw: Vector3) -> Vector3:
+	for dist in range(30, 90, 6):
+		for k in 24:
+			var a := TAU * k / 24.0
+			var x := cpw.x + cos(a) * dist
+			var z := cpw.z + sin(a) * dist
+			if Vector2(x - _target.x, z - _target.z).length() < 210.0:
+				continue
+			var ok := true
+			for j in 12:
+				for r in [0.0, 7.0, 14.0]:
+					ok = ok and _terrain_at(x + cos(TAU * j / 12.0) * r, z + sin(TAU * j / 12.0) * r) == "grass"
+			if ok:
+				return _ground(x, z)
+	return _ground(cpw.x - 40.0, cpw.z)
 
 
 func _barrage(name: String) -> void:

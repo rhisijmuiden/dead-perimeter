@@ -59,7 +59,8 @@ var highlight_point: Array = []
 var selected_vehicle := -1
 var vehicles: Array = []
 ## Artillery: rounds per gun for the next fire mission, per kind (the 1 / 3 / 6 picker).
-var arty_rounds := {"mortar": Catalog.ARTY_DEFAULT_ROUNDS, "howitzer": Catalog.ARTY_DEFAULT_ROUNDS}
+var arty_rounds := {"mortar": Catalog.ARTY_DEFAULT_ROUNDS, "howitzer": Catalog.ARTY_DEFAULT_ROUNDS,
+		"mlrs_guided": Catalog.ARTY_DEFAULT_ROUNDS}
 var _arty_cache := {}         # kind -> {"t": msec, "guns": Array} (arty_guns, refreshed twice a second)
 ## Artillery: where the last fire mission of each kind was called (Vector3), for the alert's "Show".
 var arty_last_target := {}
@@ -285,7 +286,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 		# Step 3f: right-click on the ground with a vehicle selected = Move there.
 		if tool == "" and selected_vehicle >= 0 and _hover.x >= 0:
-			order_vehicle_to("move", _hover_point(), _hover_point())
+			quick_order_vehicle(_hover_point())
 			get_viewport().set_input_as_handled()
 			return
 		if tool == "wall" and _chain_from.x >= 0:
@@ -446,7 +447,7 @@ func _on_primary_pressed() -> void:
 			_move_aerostat()
 		"air_lure", "air_bomb", "air_heavy", "air_fae":
 			_call_air()
-		"arty_mortar", "arty_howitzer":
+		"arty_mortar", "arty_howitzer", "arty_mlrs", "arty_mlrs_guided", "arty_mortar_illum", "arty_howitzer_illum":
 			_call_arty()
 		"heli_attack":
 			_call_heli()
@@ -624,7 +625,7 @@ func minimap_secondary(cell: Vector2i) -> bool:
 		quick_order_squad(cell)
 		return true
 	if selected_vehicle >= 0:
-		order_vehicle_to("move", _hover_point(), _hover_point())
+		quick_order_vehicle(_hover_point())
 		return true
 	if selected.x >= 0 and str(world.call("get_cell_info", selected).get("structure", "")) == "drone_station":
 		drone_station = world.call("get_cell_info", selected).get("origin", selected)
@@ -972,7 +973,7 @@ func _draw_preview() -> void:
 			var arp := air_preview(tool, _hover)
 			_draw_air_target(arp)
 			info.merge(arp)
-		"arty_mortar", "arty_howitzer":
+		"arty_mortar", "arty_howitzer", "arty_mlrs", "arty_mlrs_guided", "arty_mortar_illum", "arty_howitzer_illum":
 			var atp := arty_preview(tool, _hover)
 			_draw_arty_target(atp)
 			info.merge(atp)
@@ -2396,11 +2397,13 @@ func set_arty_rounds(kind: String, rounds: int) -> void:
 ## without that list falls back to the crews (get_survivors().job_cell) + get_cell_info. Cached for 0.5 s.
 func arty_guns(kind: String) -> Array:
 	var now := Time.get_ticks_msec()
+	var cache_key := kind
 	var c: Dictionary = _arty_cache.get(kind, {})
 	if not c.is_empty() and now - int(c.t) < 500:
 		return c.guns
 	var guns: Array = []
 	var a: Dictionary = Catalog.ARTILLERY[kind]
+	kind = a.get("base", kind)  # flares come from the same guns
 	var art: Variant = world.call("get_state").get("artillery", {}) if world else {}
 	var kd: Dictionary = art.get(kind, {}) if art is Dictionary and art.get(kind, {}) is Dictionary else {}
 	var min_m := float(kd.get("min_m", a.min_m))
@@ -2410,7 +2413,7 @@ func arty_guns(kind: String) -> Array:
 			if str(pc.get("kind", "")) == kind and int(pc.get("crew", 0)) > 0:
 				guns.append({"centre": ground_point(float(pc.get("x", 0.0)), float(pc.get("y", 0.0))), "min_m": min_m,
 					"max_m": max_m, "rounds_left": int(pc.get("rounds_left", 0))})
-	elif world and world.has_method("get_survivors"):
+	elif str(a.structure) != "" and world and world.has_method("get_survivors"):
 		var seen := {}
 		var structure: String = a.structure
 		for sv in world.call("get_survivors"):
@@ -2425,7 +2428,7 @@ func arty_guns(kind: String) -> Array:
 			seen[o] = true
 			guns.append({"centre": footprint_centre(info), "min_m": float(info.get("min_m", min_m)),
 				"max_m": float(info.get("max_m", max_m)), "rounds_left": int(info.get("rounds_left", 0))})
-	_arty_cache[kind] = {"t": now, "guns": guns}
+	_arty_cache[cache_key] = {"t": now, "guns": guns}
 	return guns
 
 
@@ -2433,7 +2436,7 @@ func arty_guns(kind: String) -> Array:
 ## ok / reason (already mapped to the artillery wording) / guns / ammo / eta, plus what the preview draws.
 func arty_preview(t: String, cell: Vector2i) -> Dictionary:
 	var kind: String = Catalog.ARTY_TOOLS.get(t, "mortar")
-	var rounds := int(arty_rounds.get(kind, Catalog.ARTY_DEFAULT_ROUNDS))
+	var rounds := 1 if Catalog.ARTILLERY[kind].has("light_m") else int(arty_rounds.get(kind, Catalog.ARTY_DEFAULT_ROUNDS))
 	var p := _hover_point()
 	var r: Dictionary = {}
 	if cell.x < 0:
@@ -2444,7 +2447,8 @@ func arty_preview(t: String, cell: Vector2i) -> Dictionary:
 		r = {"ok": false, "reason": "ERR_ARTY_REFUSED"}
 	var a: Dictionary = Catalog.ARTILLERY[kind]
 	return {"valid": bool(r.get("ok", false)), "reason": Catalog.arty_reason(str(r.get("reason", ""))),
-		"requires": str(r.get("requires", "")), "cost": 0, "count": 1, "kind": kind, "rounds": rounds,
+		"requires": str(r.get("requires", "")), "cost": 0, "count": 1, "kind": kind,
+		"rounds": int(r.get("rounds", rounds)) if a.has("vehicle") else rounds, "danger": bool(r.get("danger", false)),
 		"guns": int(r.get("guns", 0)), "ammo": int(r.get("ammo", 0)), "eta": float(r.get("eta", -1.0)),
 		"min_m": float(r.get("min_m", a.min_m)), "max_m": float(r.get("max_m", a.max_m)), "point": p}
 
@@ -2475,6 +2479,20 @@ func _draw_arty_target(ap: Dictionary) -> void:
 			_route_dash(c, p, _tint(valid, 0.9), 0.5, 3.0)
 	if _hover.x < 0:
 		return
+	# Flare: the pool of light, and the wider ring from which about half of the dead come to it.
+	if a.has("light_m"):
+		_disc(p, float(a.light_m), _tint(valid, 0.12))
+		_band_ring(p, float(a.light_m), _tint(valid, 0.95), 0.6, 96)
+		_band_ring(p, float(a.pull_m), Color(T.TEXT_MUTED, 0.8), 0.4, 96)
+		return
+	# Rockets: the circle they spread over, and a Flare ring when our own people or buildings can be hit.
+	var spread := float(a.get("scatter_m", 0.0))
+	if spread > float(a.kill_m):
+		_disc(p, spread, _tint(valid, 0.10))
+		_band_ring(p, spread, _tint(valid, 0.95), 0.6, 64)
+	if bool(ap.get("danger", false)):
+		_disc(p, spread + float(a.hurt_m), Color(T.DANGER, 0.12))
+		_band_ring(p, spread + float(a.hurt_m), Color(T.DANGER, 0.95), 1.0, 96)
 	_disc(p, float(a.hurt_m), _tint(valid, 0.14))
 	_band_ring(p, float(a.hurt_m), _tint(valid, 0.55), 0.35, 48)
 	_disc(p, float(a.kill_m), _tint(valid, 0.22))
@@ -3087,6 +3105,30 @@ func order_vehicle_to(order: String, a: Vector3, b: Vector3) -> bool:
 	return false
 
 
+## Right-click order for the selected vehicle: a fuel tanker sent to a petrol station starts a
+## fuel run there, everything else drives to the point.
+func quick_order_vehicle(at: Vector3) -> bool:
+	if str(vehicle(selected_vehicle).get("kind", "")) == "fuel_tanker":
+		var st := petrol_station_at(at)
+		if not st.is_empty():
+			return order_vehicle_to("fuel_run", st.pos, st.pos)
+	return order_vehicle_to("move", at, at)
+
+
+## The petrol station within STATION_CLICK_M of a world point, or {}.
+func petrol_station_at(at: Vector3) -> Dictionary:
+	if not world.has_method("get_petrol_stations"):
+		return {}
+	var best := {}
+	var best_d: float = Catalog.STATION_CLICK_M
+	for st in world.call("get_petrol_stations"):
+		var d := Vector2(st.pos.x - at.x, st.pos.z - at.z).length()
+		if d <= best_d:
+			best_d = d
+			best = st
+	return best
+
+
 ## APC: load squad `squad_id` (b.x carries the squad id) / unload where it stands.
 func order_apc(order: String, squad_id := -1) -> bool:
 	var v := vehicle(selected_vehicle)
@@ -3139,7 +3181,7 @@ func _draw_vehicle_selection(v: Dictionary) -> void:
 		"guard":
 			_disc(pts[0], Catalog.VEHICLE_GUARD_RADIUS_M, Color(T.ACCENT, 0.07))
 			_band_ring(pts[0], Catalog.VEHICLE_GUARD_RADIUS_M, Color(T.ACCENT, 0.85), 0.35)
-		"move", "sortie":
+		"move", "sortie", "fuel_run":
 			_route_dash(here, pts[0], Color(T.ACCENT, 0.85))
 			_band_ring(pts[0], 1.4, Color(T.ACCENT, 0.9), 0.35, 20)
 

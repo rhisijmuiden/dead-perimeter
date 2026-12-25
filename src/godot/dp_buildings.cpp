@@ -451,6 +451,92 @@ void house(MeshBuilder &mb, MeshBuilder &glass, float wx, float wz, float roof_h
 }
 
 // ------------------------------------------------------------------ power, storage, water
+void petrol_station(MeshBuilder &mb, MeshBuilder &glass, uint32_t seed) {
+	const Color wall = vary(hx(0x9A9484), seed, 0.06f), trim = hx(0x7A3A28), dirty = hx(0xA9A597);
+	// Shop: x +-5.4, z -4.8 .. -1.3.
+	const float zf = -1.3f, zb = -4.8f, w = 5.4f, h = 3.1f;
+	abox(mb, Vector3(-w - 0.1f, -0.4f, zb - 0.1f), Vector3(w + 0.1f, 0.12f, zf + 0.5f), C_CONC); // slab and pavement
+	abox(mb, Vector3(-w, 0.12f, zb), Vector3(w, h, zf), wall);
+	abox(mb, Vector3(-w - 0.12f, h, zb - 0.12f), Vector3(w + 0.12f, h + 0.42f, zf + 0.12f), trim); // parapet band
+	abox(mb, Vector3(-w + 0.1f, h + 0.36f, zb + 0.1f), Vector3(w - 0.1f, h + 0.44f, zf - 0.1f), C_CONC); // roof gravel
+	abox(mb, Vector3(1.6f, h + 0.44f, -3.9f), Vector3(2.9f, h + 1.15f, -2.9f), C_GALV); // air conditioner
+	cyl(mb, Vector3(2.25f, h + 1.15f, -3.4f), Vector3(2.25f, h + 1.2f, -3.4f), 0.42f, 0.42f, 10, C_DARK);
+	cyl(mb, Vector3(-3.4f, h + 0.4f, -4.0f), Vector3(-3.4f, h + 1.1f, -4.0f), 0.12f, 0.12f, 6, C_TIN); // vent
+	const Vector3 out(0, 0, 1);
+	for (int i = 0; i < 4; ++i) { // shop windows: some boarded up
+		const float x = -4.9f + 1.75f * static_cast<float>(i) + (i > 1 ? 1.5f : 0.0f);
+		abox(mb, Vector3(x - 0.06f, 0.55f, zf - 0.02f), Vector3(x + 1.61f, 2.5f, zf + 0.05f), C_DARK);
+		face(glass, Vector3(x, 0.62f, zf + 0.06f), Vector3(1.55f, 0, 0), Vector3(0, 1.8f, 0), out, Color(1, 1, 1));
+		if (h01(seed + 50u + static_cast<uint32_t>(i)) < 0.5f) {
+			for (int b = 0; b < 4; ++b) {
+				const float y = 0.8f + 0.45f * static_cast<float>(b), t = (h01(seed + static_cast<uint32_t>(i * 7 + b)) - 0.5f) * 0.12f;
+				abox(mb, Vector3(x - 0.1f, y - 0.1f + t, zf + 0.06f), Vector3(x + 1.65f, y + 0.12f + t, zf + 0.11f), vary(hx(0x6E5B40), seed + static_cast<uint32_t>(b + i * 5), 0.12f));
+			}
+		}
+	}
+	abox(mb, Vector3(-0.95f, 0.12f, zf), Vector3(0.35f, 2.5f, zf + 0.06f), C_DARK); // door, one leaf hanging open
+	abox(mb, Vector3(-0.98f, 0.14f, zf + 0.05f), Vector3(-0.92f, 2.4f, zf + 0.65f), C_GALV);
+	abox(mb, Vector3(w - 1.1f, 0.12f, zf + 0.06f), Vector3(w - 0.2f, 1.25f, zf + 0.46f), hx(0x4F6A78)); // ice box
+	for (int k = 0; k < 4; ++k) { // tyre stack
+		cyl(mb, Vector3(-w + 0.45f, 0.12f + 0.2f * k, zf + 0.42f), Vector3(-w + 0.45f, 0.3f + 0.2f * k, zf + 0.42f), 0.34f, 0.34f, 12, vary(hx(0x232322), seed + 60u + static_cast<uint32_t>(k), 0.15f));
+	}
+	// Canopy over the island and both lanes: two posts, a flat box with a coloured band.
+	const float cy = 4.3f;
+	for (const float x : { -1.55f, 1.55f }) {
+		cyl(mb, Vector3(x, 0.0f, 2.0f), Vector3(x, cy, 2.0f), 0.16f, 0.16f, 8, dirty);
+	}
+	abox(mb, Vector3(-4.7f, cy, -0.5f), Vector3(4.7f, cy + 0.55f, 4.6f), dirty, true);
+	abox(mb, Vector3(-4.74f, cy + 0.14f, -0.54f), Vector3(4.74f, cy + 0.36f, 4.64f), C_SODIUM * 0.72f);
+	for (const float x : { -3.0f, 0.0f, 3.0f }) {
+		abox(mb, Vector3(x - 0.5f, cy - 0.05f, 1.75f), Vector3(x + 0.5f, cy, 2.25f), hx(0x55585A), true); // dead strip lights
+	}
+	for (int k = 0; k < 3; ++k) { // leaves and grime on the roof
+		const float x = -3.5f + 3.0f * static_cast<float>(k);
+		abox(mb, Vector3(x, cy + 0.55f, 0.4f + k * 0.9f), Vector3(x + 1.6f, cy + 0.575f, 1.9f + k * 0.8f), hx(0x6B6A52));
+	}
+	// Pump island.
+	abox(mb, Vector3(-1.95f, -0.1f, 1.45f), Vector3(1.95f, 0.18f, 2.55f), C_CONC_LT);
+	for (const float x : { -0.75f, 0.75f }) {
+		abox(mb, Vector3(x - 0.36f, 0.18f, 1.72f), Vector3(x + 0.36f, 1.75f, 2.28f), vary(trim, seed + static_cast<uint32_t>(x > 0), 0.1f));
+		abox(mb, Vector3(x - 0.38f, 1.75f, 1.7f), Vector3(x + 0.38f, 1.95f, 2.3f), dirty);
+		for (const float sz : { -1.0f, 1.0f }) {
+			abox(mb, Vector3(x - 0.25f, 1.2f, 2.0f + sz * 0.285f - 0.015f), Vector3(x + 0.25f, 1.55f, 2.0f + sz * 0.285f + 0.015f), C_DARK); // display
+			beam(mb, Vector3(x + 0.38f, 1.4f, 2.0f + sz * 0.15f), Vector3(x + 0.46f, 0.55f, 2.0f + sz * 0.25f), 0.03f, C_CABLE); // hose
+			beam(mb, Vector3(x + 0.46f, 0.55f, 2.0f + sz * 0.25f), Vector3(x + 0.38f, 0.95f, 2.0f + sz * 0.12f), 0.03f, C_CABLE);
+		}
+	}
+	for (const float x : { -1.8f, 1.8f }) { // bollards
+		cyl(mb, Vector3(x, 0.18f, 2.0f), Vector3(x, 0.95f, 2.0f), 0.08f, 0.08f, 8, C_SODIUM * 0.8f);
+	}
+	for (const float x : { 3.0f, 3.9f }) { // tank covers in the forecourt
+		cyl(mb, Vector3(x, 0.0f, 0.1f), Vector3(x, 0.05f, 0.1f), 0.32f, 0.32f, 12, C_STEEL);
+	}
+	// Price sign by the corner of the shop.
+	cyl(mb, Vector3(5.6f, 0.0f, -0.85f), Vector3(5.6f, 5.6f, -0.85f), 0.1f, 0.1f, 8, C_GALV);
+	abox(mb, Vector3(4.75f, 3.7f, -0.98f), Vector3(5.9f, 5.7f, -0.72f), trim, true);
+	for (int k = 0; k < 3; ++k) {
+		for (const float sz : { -1.0f, 1.0f }) {
+			const float z = -0.85f + sz * 0.135f;
+			abox(mb, Vector3(4.88f, 3.85f + 0.42f * k, z - 0.01f), Vector3(5.77f, 4.15f + 0.42f * k, z + 0.01f), C_DARK);
+		}
+	}
+	abox(mb, Vector3(4.8f, 5.15f, -1.0f), Vector3(5.85f, 5.6f, -0.7f), C_SODIUM * 0.72f, true);
+	ground_ao(mb, 0.0f, 1.0f, 0.65f);
+}
+
+void station_flag(MeshBuilder &mb) {
+	const Vector3 b(-4.6f, 3.4f, -2.0f);
+	cyl(mb, b, b + Vector3(0, 3.6f, 0), 0.05f, 0.04f, 6, C_GALV);
+	const Vector3 p = b + Vector3(0.05f, 2.6f, 0);
+	for (int i = 0; i < 4; ++i) { // cloth in the wind: four panels, zigzag
+		const float x0 = 0.42f * static_cast<float>(i), z0 = (i & 1) ? 0.12f : 0.0f, z1 = (i & 1) ? 0.0f : 0.12f;
+		const Vector3 u(0.42f, -0.03f, z1 - z0), v(0, 0.95f, 0);
+		const Vector3 q = p + Vector3(x0, -0.03f * static_cast<float>(i), z0);
+		face(mb, q, u, v, Vector3(0, 0, 1), C_SODIUM);
+		face(mb, q, u, v, Vector3(0, 0, -1), C_SODIUM * 0.9f);
+	}
+}
+
 void generator(MeshBuilder &mb) {
 	abox(mb, Vector3(-0.47f, 0.0f, -0.87f), Vector3(0.47f, 0.18f, 0.87f), C_DARK); // skid
 	for (float x : { -0.38f, 0.38f }) { // fork pockets

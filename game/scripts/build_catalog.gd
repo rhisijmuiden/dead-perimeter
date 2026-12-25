@@ -89,6 +89,10 @@ const KINDS := {
 	# Artillery: pick the target of a fire mission (started from the command panel or a gun).
 	"arty_mortar": ["TOOL_ARTY_MORTAR", "mortar", 0],
 	"arty_howitzer": ["TOOL_ARTY_HOWITZER", "howitzer", 0],
+	"arty_mlrs": ["TOOL_ARTY_MLRS", "mlrs", 0],
+	"arty_mlrs_guided": ["TOOL_ARTY_MLRS_GUIDED", "laser_mark", 0],
+	"arty_mortar_illum": ["TOOL_ARTY_MORTAR_ILLUM", "flare", 0],
+	"arty_howitzer_illum": ["TOOL_ARTY_HOWITZER_ILLUM", "flare", 0],
 	# Air wing: pick the area the attack helicopter of a pad circles (started from the pad or the command panel).
 	"heli_attack": ["TOOL_HELI_ATTACK", "attack_heli", 0],
 	# Jet strikes: pick the target for the strike jet (started from the command panel).
@@ -171,6 +175,7 @@ const CLEAR_TOOLS := ["clear_forest", "clear_forest_cancel"]
 const TRENCH_TOOLS := ["trench", "trench_cancel"]
 ## Step 3e click tools that pick a point on the map (not build tools; keep the selection).
 const POINT_TOOLS := ["drone_target", "aerostat_move", "air_lure", "air_bomb", "arty_mortar", "arty_howitzer",
+	"arty_mlrs", "arty_mlrs_guided", "arty_mortar_illum", "arty_howitzer_illum",
 	"heli_attack", "gunship_orbit", "air_heavy", "air_fae"]
 ## Air support click tools -> the DPWorld.air_support() kind they order.
 const AIR_TOOLS := {"air_lure": "lure_drop", "air_bomb": "bomb_run", "air_heavy": "heavy_bomb_run",
@@ -215,7 +220,8 @@ const BRANCHES := [
 ## panel, so the two artillery nodes sit in their own group under Defence (MG drill as a chip).
 const BRANCH_STACK := {"intel": "economy", "artillery": "defence"}
 ## Research panel only: nodes shown in a UI group of their own, whatever branch the core files them under.
-const RESEARCH_GROUP := {"mortar_pit": "artillery", "howitzer": "artillery",
+const RESEARCH_GROUP := {"mortar_pit": "artillery", "howitzer": "artillery", "mlrs": "artillery",
+	"laser_designation": "artillery", "illumination_rounds": "artillery", "long_burn_illumination": "artillery",
 	"attack_helicopters": "air", "airfield": "air", "gunship": "air"}
 
 ## Icon per research node (the tree itself comes from DPWorld.get_research_tree()).
@@ -230,13 +236,14 @@ const RESEARCH_ICONS := {
 	"radar_range": "radar", "aerostat": "aerostat", "heli_payload": "helicopter",
 	"jet_strikes": "jet", "fuel_air_bomb": "fuel_air",
 	"large_windmills": "windmill", "wind_turbines": "windmill", "power_pylons": "pole", "hv_lines": "pole", "heavy_radar": "radar", "phased_array": "radar", "large_tents": "tent", "prefab_huts": "tent",
-	"motor_pool": "garage", "paved_roads": "road", "heavy_armour": "mbt",
-	"mortar_pit": "mortar", "howitzer": "howitzer", "attack_helicopters": "attack_heli",
+	"motor_pool": "garage", "paved_roads": "road", "heavy_armour": "mbt", "fuel_runs": "fuel_tanker",
+	"mortar_pit": "mortar", "howitzer": "howitzer", "mlrs": "mlrs", "laser_designation": "laser_mark",
+	"illumination_rounds": "flare", "long_burn_illumination": "flare", "attack_helicopters": "attack_heli",
 	"airfield": "airstrip", "gunship": "gunship",
 }
 ## Step 3f: the contract lets the core file the vehicle nodes under a "vehicles" branch; the UI
 ## shows them under construction (motor pool, paved roads) and defence (heavy armour).
-const RESEARCH_BRANCH := {"motor_pool": "construction", "paved_roads": "construction", "heavy_armour": "defence"}
+const RESEARCH_BRANCH := {"motor_pool": "construction", "paved_roads": "construction", "fuel_runs": "construction", "heavy_armour": "defence"}
 ## Step 3e: research node that unlocks a build-bar tool, for tools whose node does not list the
 ## kind in `unlocks` (the minefield tool is not a structure kind).
 const TOOL_RESEARCH := {"mines": "minefields", "mines_rearm": "minefields", "mines_clear": "minefields",
@@ -373,9 +380,29 @@ const ARTILLERY := {
 	"howitzer": {"tool": "arty_howitzer", "structure": "howitzer", "name": "ARTY_HOWITZER", "icon": "howitzer",
 		"research": "howitzer", "min_m": 100.0, "max_m": 1100.0, "reload_s": 10.0, "ammo": 6, "crew": 3,
 		"kill_m": 8.0, "hurt_m": 18.0},
+	# MLRS: a vehicle, not a building ("structure" is empty, "vehicle" says what to request). The area
+	# salvo always empties the pod (no rounds picker); "scatter_m" is the circle the rockets spread over.
+	"mlrs": {"tool": "arty_mlrs", "structure": "", "vehicle": "mlrs", "name": "ARTY_MLRS", "icon": "mlrs",
+		"research": "mlrs", "min_m": 200.0, "max_m": 1100.0, "reload_s": 15.0, "ammo": 10, "crew": 3,
+		"kill_m": 8.0, "hurt_m": 18.0, "scatter_m": 45.0, "rounds": 12, "fire": "CMD_MLRS_SALVO"},
+	"mlrs_guided": {"tool": "arty_mlrs_guided", "structure": "", "vehicle": "mlrs", "name": "ARTY_MLRS_GUIDED",
+		"icon": "laser_mark", "research": "laser_designation", "min_m": 200.0, "max_m": 1100.0, "reload_s": 15.0,
+		"ammo": 20, "crew": 3, "kill_m": 8.0, "hurt_m": 18.0, "scatter_m": 2.0, "fire": "CMD_MLRS_STRIKE"},
+	# Illumination: one flare from one gun of "base" (whose row and selection panel carry the button).
+	# "light_m" = the pool of light, "pull_m" = how far off the dead see it.
+	"mortar_illum": {"tool": "arty_mortar_illum", "structure": "mortar_pit", "base": "mortar", "name": "ARTY_MORTAR_ILLUM",
+		"icon": "flare", "research": "illumination_rounds", "min_m": 30.0, "max_m": 300.0, "reload_s": 4.0, "ammo": 3,
+		"crew": 2, "kill_m": 0.0, "hurt_m": 0.0, "light_m": 40.0, "pull_m": 60.0, "burn_s": 45},
+	"howitzer_illum": {"tool": "arty_howitzer_illum", "structure": "howitzer", "base": "howitzer",
+		"name": "ARTY_HOWITZER_ILLUM", "icon": "flare", "research": "long_burn_illumination", "min_m": 100.0,
+		"max_m": 1100.0, "reload_s": 10.0, "ammo": 8, "crew": 3, "kill_m": 0.0, "hurt_m": 0.0, "light_m": 80.0,
+		"pull_m": 110.0, "burn_s": 150},
 }
+## Gun kind -> its illumination round.
+const ARTY_FLARES := {"mortar": "mortar_illum", "howitzer": "howitzer_illum"}
 ## Click tool -> fire mission kind.
-const ARTY_TOOLS := {"arty_mortar": "mortar", "arty_howitzer": "howitzer"}
+const ARTY_TOOLS := {"arty_mortar": "mortar", "arty_howitzer": "howitzer", "arty_mlrs": "mlrs",
+	"arty_mlrs_guided": "mlrs_guided", "arty_mortar_illum": "mortar_illum", "arty_howitzer_illum": "howitzer_illum"}
 ## Gun structure kind -> fire mission kind.
 const ARTY_KINDS := {"mortar_pit": "mortar", "howitzer": "howitzer"}
 ## Rounds per gun the UI offers (the core clamps 1..12).
@@ -385,6 +412,32 @@ const ARTY_DEFAULT_ROUNDS := 3
 
 static func is_artillery(kind: String) -> bool:
 	return ARTY_KINDS.has(kind)
+
+
+## The flare button of a gun kind: {disabled, key, args} (key / args = the line beside or under it).
+## `crewed` = guns of that kind with a crew.
+static func flare_status(world: Node, state: Dictionary, base: String, crewed: int) -> Dictionary:
+	var kind: String = ARTY_FLARES[base]
+	var a: Dictionary = ARTILLERY[kind]
+	var probe := str((world.call("can_fire_mission", kind, -1.0, -1.0, 1) as Dictionary).get("reason", ""))
+	if probe == "ERR_NOT_RESEARCHED":
+		return {"disabled": true, "key": "CMD_WHY_RESEARCH", "args": {"name": research_name_key(a.research)}}
+	var art: Dictionary = state.get("artillery", {}) if state.get("artillery", {}) is Dictionary else {}
+	var left := 0.0
+	for f in art.get("flares", []):
+		if str(f.get("kind", "")) == kind:
+			left = maxf(left, float(f.get("t_left", 0.0)))
+	var full := int(art.get("flares_out", 0)) >= int(art.get("flares_max", 4))
+	var night := bool(state.get("is_night", true))
+	var out := {"disabled": probe != "ERR_OFF_MAP" or crewed == 0 or full or not night, "key": "", "args": {}}
+	if left > 0.0:
+		out.key = "CMD_FLARE_BURNING"
+		out.args = {"s": ceili(left)}
+	elif not night:
+		out.key = "CMD_FLARE_NIGHT"
+	elif full:
+		out.key = "ERR_FLARES_MAX"
+	return out
 
 
 ## i18n key for a can_fire_mission() reason. ERR_OUT_OF_RANGE already means "too far for the drone"
@@ -504,12 +557,16 @@ const VEHICLES := {
 	"mrap": ["VEH_MRAP", "mrap", 160, 3, "M", "motor_pool", 0.5, "VEH_WEAPON_RWS"],
 	"apc": ["VEH_APC", "apc", 220, 3, "M", "motor_pool", 0.6, "VEH_WEAPON_30MM"],
 	"mbt": ["VEH_MBT", "mbt", 400, 4, "L", "heavy_armour", 0.9, "VEH_WEAPON_120MM"],
+	"mlrs": ["VEH_MLRS", "mlrs", 350, 3, "L", "mlrs", 0.3, "VEH_WEAPON_ROCKETS"],
+	"fuel_tanker": ["VEH_FUEL_TANKER", "fuel_tanker", 60, 1, "M", "fuel_runs", 0.0, "VEH_WEAPON_NONE"],
 }
+## Vehicles that only fit through a vehicle gate (fallback; get_requisitions().gate has the live answer).
+const WIDE_VEHICLES := ["apc", "mbt", "mlrs"]
 ## Off-road speed in m/s (contract), for the rough drive time in the route tip.
-const VEHICLE_SPEED := {"patrol_4x4": 7.0, "mrap": 5.0, "apc": 5.0, "mbt": 4.0}
+const VEHICLE_SPEED := {"patrol_4x4": 7.0, "mrap": 5.0, "apc": 5.0, "mbt": 4.0, "mlrs": 5.0, "fuel_tanker": 5.0}
 ## Vehicle buildings: kind -> [bays, bay class, power kW] (contract values).
 const VEHICLE_BUILDINGS := {"garage": [2, "M", 1.0], "heavy_hangar": [2, "L", 2.0]}
-## Vehicle orders: order -> [label key, icon]. "load"/"unload" are APC only.
+## Vehicle orders: order -> [label key, icon]. "load"/"unload" are APC only, "fuel_run" is tanker only.
 const VEHICLE_ORDERS := {
 	"move": ["VORDER_MOVE", "veh_move"],
 	"patrol": ["VORDER_PATROL", "patrol"],
@@ -518,6 +575,7 @@ const VEHICLE_ORDERS := {
 	"return": ["VORDER_RETURN", "return"],
 	"load": ["VORDER_LOAD", "load"],
 	"unload": ["VORDER_UNLOAD", "unload"],
+	"fuel_run": ["VORDER_FUEL_RUN", "petrol_station"],
 }
 ## Vehicle states (get_vehicles().state) -> [label key, colour role].
 const VEHICLE_STATES := {"parked": "VSTATE_PARKED", "driving": "VSTATE_DRIVING", "engaging": "VSTATE_ENGAGING",
@@ -526,6 +584,8 @@ const VEHICLE_STATES := {"parked": "VSTATE_PARKED", "driving": "VSTATE_DRIVING",
 const VEHICLE_GUARD_RADIUS_M := 15.0
 const VEHICLE_SORTIE_RADIUS_M := 60.0
 const VEHICLE_SQUAD_RANGE_M := 60.0
+## A right-click this close to a petrol station sends a fuel tanker on a run there.
+const STATION_CLICK_M := 14.0
 const ROAD_ACCESS_CELLS := 2
 const VEHICLE_PICK_PX := 30.0
 
@@ -540,7 +600,7 @@ static func vehicle_icon(kind: String) -> String:
 
 ## Core name word per kind (game_vehicles.cpp: "Patrol 1", "MRAP 2", "APC 1", "Tank 1"), to find
 ## the kind of a name that comes without one (vehicle_lost before the first poll).
-const VEHICLE_CORE_WORDS := {"Patrol": "patrol_4x4", "MRAP": "mrap", "APC": "apc", "Tank": "mbt"}
+const VEHICLE_CORE_WORDS := {"Patrol": "patrol_4x4", "MRAP": "mrap", "APC": "apc", "Tank": "mbt", "MLRS": "mlrs", "Tanker": "fuel_tanker"}
 
 
 ## Localised vehicle name as a UIKit.trf spec, built from kind + number (never the core's English

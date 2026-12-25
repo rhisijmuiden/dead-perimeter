@@ -105,6 +105,7 @@ void DPWorld::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_smoke_clouds"), &DPWorld::get_smoke_clouds);
 	ClassDB::bind_method(D_METHOD("get_smoke_depth", "from", "to"), &DPWorld::get_smoke_depth);
 	ClassDB::bind_method(D_METHOD("get_drones"), &DPWorld::get_drones);
+	ClassDB::bind_method(D_METHOD("get_petrol_stations"), &DPWorld::get_petrol_stations);
 	ClassDB::bind_method(D_METHOD("drone_investigate", "station_cell", "x", "y"), &DPWorld::drone_investigate);
 	ClassDB::bind_method(D_METHOD("can_drone_investigate", "station_cell", "x", "y"), &DPWorld::can_drone_investigate);
 	ClassDB::bind_method(D_METHOD("drone_recall", "station_cell"), &DPWorld::drone_recall);
@@ -242,6 +243,8 @@ void DPWorld::_bind_methods() {
 	// Step 3f
 	ADD_SIGNAL(MethodInfo("vehicle_arrived", PropertyInfo(Variant::INT, "vehicle_id")));
 	ADD_SIGNAL(MethodInfo("vehicle_lost", PropertyInfo(Variant::INT, "vehicle_id"), PropertyInfo(Variant::STRING, "name")));
+	ADD_SIGNAL(MethodInfo("station_claimed", PropertyInfo(Variant::INT, "station"), PropertyInfo(Variant::FLOAT, "x"), PropertyInfo(Variant::FLOAT, "y")));
+	ADD_SIGNAL(MethodInfo("fuel_run_ended", PropertyInfo(Variant::INT, "vehicle_id"), PropertyInfo(Variant::INT, "station"), PropertyInfo(Variant::STRING, "reason")));
 	ADD_SIGNAL(MethodInfo("vehicle_order_done", PropertyInfo(Variant::INT, "vehicle_id"), PropertyInfo(Variant::STRING, "order")));
 }
 
@@ -593,13 +596,13 @@ void DPWorld::drain_events() {
 				emit_signal("gunship_done", to_v2i(e.cell), e.a);
 				break;
 			case dp::GameEvent::ArtilleryFired:
-				emit_signal("artillery_fired", String(dp::arty_kind_id(e.kind)), static_cast<double>(e.f), static_cast<double>(e.g));
+				emit_signal("artillery_fired", String(e.key.c_str()), static_cast<double>(e.f), static_cast<double>(e.g));
 				break;
 			case dp::GameEvent::ArtilleryImpact:
-				emit_signal("artillery_impact", String(dp::arty_kind_id(e.kind)), e.a, static_cast<double>(e.f), static_cast<double>(e.g));
+				emit_signal("artillery_impact", String(e.key.c_str()), e.a, static_cast<double>(e.f), static_cast<double>(e.g));
 				break;
 			case dp::GameEvent::FireMissionDone:
-				emit_signal("fire_mission_done", String(dp::arty_kind_id(e.kind)), e.a, static_cast<double>(e.f), static_cast<double>(e.g));
+				emit_signal("fire_mission_done", String(e.key.c_str()), e.a, static_cast<double>(e.f), static_cast<double>(e.g));
 				break;
 			case dp::GameEvent::ClearingDone:
 				emit_signal("clearing_done", e.a, e.b);
@@ -607,6 +610,14 @@ void DPWorld::drain_events() {
 			case dp::GameEvent::TrenchDug:
 				emit_signal("trench_dug", e.a);
 				break;
+			case dp::GameEvent::StationClaimed:
+				emit_signal("station_claimed", e.a, static_cast<double>(e.f), static_cast<double>(e.g));
+				break;
+			case dp::GameEvent::FuelRunEnded:
+				emit_signal("fuel_run_ended", e.a, e.b, String(e.key.c_str()));
+				break;
+			case dp::GameEvent::TankerExploded:
+				break; // FX only
 			case dp::GameEvent::VehicleArrived:
 				emit_signal("vehicle_arrived", e.a);
 				break;
@@ -1561,7 +1572,7 @@ Dictionary DPWorld::get_state() const {
 		Array pieces;
 		for (const dp::Kind k : { dp::Kind::MortarPit, dp::Kind::Howitzer }) {
 			Dictionary kd;
-			int guns = 0, crewed = 0, firing = 0, left = 0;
+			int guns = 0, crewed = 0, firing = 0, left = 0, waiting = 0;
 			for (const dp::Structure &s : game_.structures) {
 				if (s.kind != k) {
 					continue;
@@ -1570,6 +1581,7 @@ Dictionary DPWorld::get_state() const {
 				crewed += s.jobs_filled > 0 ? 1 : 0;
 				firing += s.arty.rounds_left > 0 ? 1 : 0;
 				left += s.arty.rounds_left;
+				waiting += s.arty.flare ? 1 : 0;
 				Dictionary pd;
 				pd["kind"] = String(dp::arty_kind_id(k));
 				const dp::Vec2 c = s.center();
@@ -1585,9 +1597,48 @@ Dictionary DPWorld::get_state() const {
 			kd["crewed"] = crewed;
 			kd["firing"] = firing;
 			kd["rounds_left"] = left;
+			kd["flares_waiting"] = waiting; // ordered, not fired yet: cease fire takes them back
 			kd["min_m"] = static_cast<double>(dp::Game::arty_min_m(k));
 			kd["max_m"] = static_cast<double>(dp::Game::arty_max_m(k));
 			art[String(dp::arty_kind_id(k))] = kd;
+		}
+		// MLRS launchers: "crewed" = those that could fire now (standing or in a bay, rockets loaded).
+		for (const dp::ShellType t : { dp::ShellType::Rocket, dp::ShellType::GuidedRocket }) {
+			const bool guided = t == dp::ShellType::GuidedRocket;
+			const String id = String(dp::fire_kind_id(dp::Kind::None, t));
+			Dictionary kd;
+			int guns = 0, ready = 0, firing = 0, left = 0, loaded = 0;
+			for (const dp::Vehicle &v : game_.vehicles()) {
+				if (v.kind != dp::VehicleKind::Mlrs || !v.alive() || v.inbound) {
+					continue;
+				}
+				++guns;
+				loaded += v.mlrs.loaded;
+				const bool can = v.mlrs.mission == 0 && (v.in_bay || dp::Game::launcher_standing(v)) && v.mlrs.loaded >= (guided ? 1 : dp::MLRS_AREA_MIN);
+				ready += can ? 1 : 0;
+				if (v.mlrs.type == t && v.mlrs.rounds_left > 0) {
+					++firing;
+					left += v.mlrs.rounds_left;
+				}
+				const dp::Vec2 c = game_.launch_point(v);
+				Dictionary pd;
+				pd["kind"] = id;
+				pd["x"] = static_cast<double>(c.x);
+				pd["y"] = static_cast<double>(c.y);
+				pd["vehicle"] = v.id;
+				pd["crew"] = can ? static_cast<int>(v.crew.size()) : 0;
+				pd["rounds_left"] = v.mlrs.type == t ? v.mlrs.rounds_left : 0;
+				pd["aim_yaw"] = static_cast<double>(v.turret_yaw);
+				pieces.push_back(pd);
+			}
+			kd["guns"] = guns;
+			kd["crewed"] = ready;
+			kd["firing"] = firing;
+			kd["rounds_left"] = left;
+			kd["loaded"] = loaded;
+			kd["min_m"] = static_cast<double>(dp::MLRS_MIN_M);
+			kd["max_m"] = static_cast<double>(dp::MLRS_MAX_M);
+			art[id] = kd;
 		}
 		art["pieces"] = pieces;
 		Array shells;
@@ -1597,10 +1648,24 @@ Dictionary DPWorld::get_state() const {
 			sd2["x"] = static_cast<double>(sh.x0 + (sh.x1 - sh.x0) * u);
 			sd2["y"] = static_cast<double>(sh.y0 + (sh.y1 - sh.y0) * u);
 			sd2["h"] = static_cast<double>(4.0f * sh.apex * u * (1.0f - u));
-			sd2["kind"] = String(dp::arty_kind_id(sh.kind));
+			sd2["kind"] = String(dp::fire_kind_id(sh.kind, sh.type));
 			shells.push_back(sd2);
 		}
 		art["shells"] = shells;
+		// Illumination flares burning now; flares_out also counts the ones ordered and in the air.
+		Array flares;
+		for (const dp::Flare &f : game_.flares()) {
+			Dictionary fd;
+			fd["kind"] = String(dp::fire_kind_id(f.kind, dp::ShellType::Illum));
+			fd["x"] = static_cast<double>(f.x);
+			fd["y"] = static_cast<double>(f.y);
+			fd["r"] = static_cast<double>(f.r);
+			fd["t_left"] = static_cast<double>(f.t_left);
+			flares.push_back(fd);
+		}
+		art["flares"] = flares;
+		art["flares_out"] = game_.flares_out();
+		art["flares_max"] = dp::FLARES_MAX;
 		d["artillery"] = art;
 	}
 	// Air wing: one entry per helipad with a helicopter.
@@ -1743,6 +1808,31 @@ Array DPWorld::get_smoke_clouds() const {
 		d["kind"] = String(kinds[static_cast<int>(c.kind) & 3]);
 		d["age_s"] = static_cast<double>(c.t);
 		d["life_s"] = c.key != 0 ? -1.0 : static_cast<double>(c.life); // -1: held by a burning source
+		out.push_back(d);
+	}
+	return out;
+}
+
+// Petrol stations on the map, in the core's order (id = index).
+Array DPWorld::get_petrol_stations() const {
+	Array out;
+	if (!started_) {
+		return out;
+	}
+	for (size_t i = 0; i < game_.petrol_sites().size(); ++i) {
+		const dp::PetrolSite &p = game_.petrol_sites()[i];
+		const dp::Vec2 c = game_.terrain.stations[i].center();
+		Dictionary d;
+		d["id"] = static_cast<int>(i);
+		d["pos"] = world_pos(c.x, c.y);
+		d["x"] = static_cast<double>(c.x);
+		d["y"] = static_cast<double>(c.y);
+		d["fuel"] = static_cast<double>(p.fuel);
+		d["fuel_max"] = static_cast<double>(p.fuel_max);
+		d["claimed"] = p.claimed;
+		d["contested"] = p.contested;
+		d["claim"] = static_cast<double>(std::min(1.0f, p.claim_t / dp::STATION_CLAIM_S));
+		d["tankers"] = game_.petrol_tankers(static_cast<int>(i));
 		out.push_back(d);
 	}
 	return out;
@@ -1978,6 +2068,11 @@ Dictionary arty_dict(const dp::ArtyCheck &c) {
 	d["reason"] = String(c.reason.c_str());
 	d["guns"] = c.guns;
 	d["ammo"] = c.ammo;
+	d["rounds"] = c.rounds;
+	d["danger"] = c.danger;
+	if (c.launcher != 0) {
+		d["launcher"] = c.launcher;
+	}
 	d["eta"] = static_cast<double>(c.eta);
 	d["min_m"] = static_cast<double>(c.min_m);
 	d["max_m"] = static_cast<double>(c.max_m);
@@ -2287,7 +2382,8 @@ Array DPWorld::get_vehicles() const {
 		d["yaw"] = static_cast<double>(v.yaw);
 		d["hp"] = static_cast<double>(v.hp);
 		d["hp_max"] = static_cast<double>(v.hp_max);
-		d["order"] = String(dp::veh_order_name(v.order));
+		const bool fuel_run = v.tanker.leg != dp::TankerLeg::None; // the way home is part of the run
+		d["order"] = String(fuel_run ? "fuel_run" : dp::veh_order_name(v.order));
 		Array pts; // ground metres, Vector2(world x, world z)
 		if (v.order != dp::VehOrder::Return && v.order != dp::VehOrder::Load) {
 			pts.push_back(Vector2(v.a.x, v.a.y));
@@ -2309,8 +2405,20 @@ Array DPWorld::get_vehicles() const {
 		d["turret_yaw"] = static_cast<double>(v.turret_yaw);
 		d["turret_pitch"] = static_cast<double>(v.turret_pitch);
 		d["firing"] = v.firing > 0.6f;
+		if (v.kind == dp::VehicleKind::Mlrs) { // rockets in the pod, and whether a fire mission is under way
+			d["rockets"] = v.mlrs.loaded;
+			d["rockets_max"] = dp::MLRS_ROCKETS;
+			d["fire_mission"] = v.mlrs.mission != 0;
+		}
+		if (v.kind == dp::VehicleKind::FuelTanker) {
+			static const char *const LEGS[] = { "", "out", "fill", "home", "drain" };
+			d["load"] = static_cast<double>(v.tanker.load);
+			d["load_max"] = static_cast<double>(dp::TANKER_LOAD_L);
+			d["leg"] = String(LEGS[static_cast<int>(v.tanker.leg)]);
+			d["station"] = fuel_run ? v.tanker.station : -1;
+		}
 		d["ammo_ok"] = per_shot_ok >= dp::AMMO_PER_SHOT[vi.weapon];
-		d["fuel_ok"] = game_.fuel > 0.0f;
+		d["fuel_ok"] = fuel_run || game_.fuel > 0.0f;
 		d["inbound"] = v.inbound;
 		d["in_bay"] = v.in_bay;
 		d["on_apron"] = v.on_apron && !v.in_bay;

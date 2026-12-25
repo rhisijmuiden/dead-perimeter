@@ -14,6 +14,15 @@ struct House {
 	uint32_t color_seed = 0;
 };
 
+// Petrol station: a shop (Terrain::House) behind a forecourt (Terrain::Road) with a pump island, its
+// open side against a map road. Side = where the road lies: 0 +y, 1 +x, 2 -y, 3 -x.
+struct PetrolStation {
+	int x = 0, y = 0, w = 1, h = 1; // cell rect, both parts
+	int side = 0;
+	Vec2 bay(int i) const; // metres: where tanker i (0 / 1) stands to fill up, on the lane next to the road
+	Vec2 center() const { return Vec2{ (static_cast<float>(x) + 0.5f * static_cast<float>(w)) * CELL, (static_cast<float>(y) + 0.5f * static_cast<float>(h)) * CELL }; }
+};
+
 struct Tree {
 	float x = 0.0f, y = 0.0f; // metres
 	float scale = 1.0f;
@@ -28,6 +37,7 @@ struct TerrainMap {
 	std::vector<uint8_t> bridge; // w*h, 1 where a road crosses water
 	std::vector<float> corner_h; // (w+1)*(h+1) vertex heights in metres
 	std::vector<House> houses;
+	std::vector<PetrolStation> stations;
 	std::vector<Tree> trees; // sorted by cell (clear_trees relies on it)
 	float water_level = -0.25f;
 

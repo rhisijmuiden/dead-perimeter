@@ -281,6 +281,11 @@ void Game::rebuild_visibility() {
 	for (const Vec2 &p : light_pools_) {
 		stamp(p.x, p.y, SEARCHLIGHT_POOL_R);
 	}
+	if (night) {
+		for (const Flare &f : flares_) {
+			stamp(f.x, f.y, f.r);
+		}
+	}
 	// Step 3f: vehicles (inbound convoys too; not parked in a bay: the building stamps its own disc).
 	for (const Vehicle &v : vehicles_) {
 		if (v.alive() && !v.in_bay) {

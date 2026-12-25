@@ -328,6 +328,7 @@ void Game::new_game(uint64_t p_seed) {
 	place_command_post();
 	find_supply_entry();
 	reset_vehicles(); // step 3f (own RNG stream); needs the terrain and the post
+	reset_petrol();
 	reset_economy();
 	// Balance pass 2: survivor arrivals for the rest of day 1 (own RNG stream).
 	arrival_rng_ = Rng(p_seed * 0xD1B54A32D192ED03ull + 7u);
@@ -2297,6 +2298,9 @@ void Game::substep(float dt) {
 			s.mg.fire_acc = 0.0f;
 			continue;
 		}
+		// Its own searchlight, or a flare over the walker it is aiming at.
+		const bool lit = night && ((s.powered && !(s.automatic && s.mode == TurretMode::Hold)) ||
+				(s.mg.target >= 0 && !flares_.empty() && in_flare(horde.x[static_cast<size_t>(s.mg.target)], horde.y[static_cast<size_t>(s.mg.target)])));
 		if (s.automatic) {
 			// Idle -> target seen: alert (once per AUTO_ALERT_COOLDOWN) and track for AUTO_ALERT_DELAY
 			// without firing -> engaged; AUTO_DISENGAGE_S without a target -> idle again.
@@ -2304,7 +2308,7 @@ void Game::substep(float dt) {
 			am.hit_bonus -= AUTO_TURRET_HIT_MALUS;
 			if (s.auto_state < 2) {
 				int no_ammo = 0; // tracks, never fires
-				s.mg.update(dt, horde, night && s.powered && !(s.automatic && s.mode == TurretMode::Hold), no_ammo, rng_, nullptr, static_cast<int>(i), am);
+				s.mg.update(dt, horde, lit, no_ammo, rng_, nullptr, static_cast<int>(i), am);
 				if (s.mg.target >= 0 && s.auto_state == 0) {
 					s.auto_state = 1;
 					s.auto_t = AUTO_ALERT_DELAY;
@@ -2324,7 +2328,7 @@ void Game::substep(float dt) {
 				}
 				continue;
 			}
-			const MgTurret::Result r = s.mg.update(dt, horde, night && s.powered && !(s.automatic && s.mode == TurretMode::Hold), ammo, rng_, &shots, static_cast<int>(i), am);
+			const MgTurret::Result r = s.mg.update(dt, horde, lit, ammo, rng_, &shots, static_cast<int>(i), am);
 			add_kills(r.kills);
 			s.auto_t = s.mg.target >= 0 ? 0.0f : s.auto_t + dt;
 			if (s.auto_t >= AUTO_DISENGAGE_S) {
@@ -2332,10 +2336,11 @@ void Game::substep(float dt) {
 			}
 			continue;
 		}
-		const MgTurret::Result r = s.mg.update(dt, horde, night && s.powered && !(s.automatic && s.mode == TurretMode::Hold), ammo, rng_, &shots, static_cast<int>(i), mods);
+		const MgTurret::Result r = s.mg.update(dt, horde, lit, ammo, rng_, &shots, static_cast<int>(i), mods);
 		add_kills(r.kills);
 	}
 	update_soldiers(dt); // step 3d: squads fire and walkers bite soldiers on the ground
+	update_petrol(dt);
 	update_vehicles(dt, game_hours); // step 3f: vehicles drive, fire, get bitten, crush, burn fuel
 	if (game_over) {
 		return;
@@ -2367,10 +2372,11 @@ void Game::substep(float dt) {
 	const float clearing = noise_clearing();
 	const float trenching = noise_trench();
 	const float artillery = arty_noise();
+	const float mlrs = mlrs_noise();
 	const float attack_heli = heli_noise();
 	const float gunship = gunship_noise();
 	float target = 0.0f;
-	for (const float a : { gen, mg, wind, heli, build, rifles, ciws, drones, mines, vehs, tank_gun, radio, clearing, trenching, artillery, attack_heli, gunship }) {
+	for (const float a : { gen, mg, wind, heli, build, rifles, ciws, drones, mines, vehs, tank_gun, radio, clearing, trenching, artillery, mlrs, attack_heli, gunship }) {
 		if (a > 0.0f) {
 			target += a;
 		}
@@ -2451,6 +2457,10 @@ std::vector<NoiseSourceInfo> Game::noise_sources() const {
 	const float artillery = arty_noise();
 	if (artillery > 0.0f) {
 		out.push_back({ "artillery", artillery });
+	}
+	const float mlrs = mlrs_noise();
+	if (mlrs > 0.0f) {
+		out.push_back({ "mlrs", mlrs });
 	}
 	const float attack_heli = heli_noise();
 	if (attack_heli > 0.0f) {

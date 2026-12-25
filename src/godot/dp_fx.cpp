@@ -907,7 +907,7 @@ void DPFx::init(Node3D *parent, const dp::TerrainMap *terrain) {
 		f.light->set_name("FlareLight");
 		f.light->set_color(Color(1.0f, 0.93f, 0.8f));
 		f.light->set_param(Light3D::PARAM_RANGE, 60.0f);
-		f.light->set_param(Light3D::PARAM_ATTENUATION, 0.8f); // reaches the ground from 30 m up
+		f.light->set_param(Light3D::PARAM_ATTENUATION, 0.6f); // reaches the ground from 35-60 m up
 		f.light->set_param(Light3D::PARAM_SIZE, 0.4f);
 		f.light->set_param(Light3D::PARAM_SHADOW_BIAS, 0.08f);
 		f.light->set_shadow_mode(OmniLight3D::SHADOW_DUAL_PARABOLOID);
@@ -1464,6 +1464,39 @@ void DPFx::muzzle_blast(const Vector3 &pos, const Vector3 &dir, int size, float 
 	}
 }
 
+void DPFx::rocket_launch(const Vector3 &mouth, const Vector3 &tail, const Vector3 &dir, float ground_y) {
+	if (!ready()) {
+		return;
+	}
+	const Vector3 d = dir.length_squared() > 1e-6f ? dir.normalized() : Vector3(0, 0, -1);
+	const float t = time_;
+	emit(puffs_, mouth + d * 0.5f, Vector3(), t, 0.12f, 1.8f, P_FLASH, rnd(), 0.0f, Color(1, 1, 1, 1));
+	emit(puffs_, tail - d * 0.6f, Vector3(), t, 0.16f, 2.2f, P_FLASH, rnd(), 0.0f, Color(1, 1, 1, 1));
+	const int n = std::max(3, static_cast<int>(std::lround(14.0f * Q_SPAWN[quality_])));
+	const Vector3 back = Vector3(-d.x, 0.0f, -d.z).normalized();
+	for (int i = 0; i < n; ++i) { // back blast: hits the ground behind the pod and rolls out low
+		const Vector3 v = back * rnd(5.0f, 14.0f) + Vector3(rnd(-6.0f, 6.0f), rnd(0.0f, 1.2f), rnd(-6.0f, 6.0f));
+		const float sh = rnd(0.72f, 0.86f);
+		emit(puffs_, Vector3(tail.x, std::max(ground_y + 0.8f, tail.y - 1.0f), tail.z) + back * rnd(0.5f, 3.0f), v, t + rnd(0.0f, 0.08f), rnd(4.0f, 7.0f), rnd(2.4f, 4.0f), i % 3 == 0 ? P_GROUND_DUST : P_SMOKE, rnd(), ground_y,
+				Color(sh, sh * 0.98f, sh * 0.94f, 0.8f));
+	}
+}
+
+void DPFx::rocket_trail(const Vector3 &pos, const Vector3 &vel, bool head) {
+	if (!ready()) {
+		return;
+	}
+	const Vector3 d = vel.length_squared() > 1e-6f ? vel.normalized() : Vector3(0, 1, 0);
+	if (head) {
+		emit(puffs_, pos, vel * 20.0f, time_, 0.06f, 0.8f, P_FLASH, rnd(), 0.0f, Color(1, 1, 1, 1));
+	}
+	if (rnd() <= std::min(1.0f, Q_SPAWN[quality_])) {
+		const float sh = rnd(0.78f, 0.9f);
+		emit(puffs_, pos - d * rnd(0.6f, 1.6f), -d * 2.0f + rnd_dir(-1.0f) * 0.4f, time_, rnd(7.0f, 11.0f), rnd(2.0f, 3.0f), P_SMOKE, rnd(), 0.0f,
+				Color(sh, sh, sh * 0.98f, 0.85f));
+	}
+}
+
 void DPFx::write_fire(int slot) {
 	const FireSlot &f = fires_[static_cast<size_t>(slot)];
 	// Deterministic per fire (re-written on extinguish without the flames jumping).
@@ -1787,7 +1820,7 @@ void DPFx::update(float dt, const Vector3 &cam, const Vector3 &focus, float dayl
 	++frame_;
 }
 
-void DPFx::flare(const Vector3 &pos, float burn) {
+void DPFx::flare(const Vector3 &pos, float burn, float radius) {
 	if (!ready()) {
 		return;
 	}
@@ -1807,6 +1840,13 @@ void DPFx::flare(const Vector3 &pos, float burn) {
 	slot->burn = std::max(burn, 3.0f);
 	slot->seed = rnd(0.0f, 6.2831853f);
 	slot->trail_acc = 0.0f;
+	slot->radius = radius;
+	const float height = std::max(1.0f, pos.y - ground(pos.x, pos.z));
+	slot->fall = std::min(2.0f, std::max(0.0f, height - 8.0f) / slot->burn);
+	slot->energy = 28.0f * std::max(1.0f, 0.75f * radius / 40.0f);
+	if (slot->light) { // far enough for the rim of the pool from the burst height
+		slot->light->set_param(Light3D::PARAM_RANGE, 1.15f * std::sqrt(radius * radius + height * height));
+	}
 	// The burst: a small pop of smoke where the shell opened.
 	for (int i = 0; i < 6; ++i) {
 		emit(puffs_, pos, rnd_dir(-1.0f) * rnd(0.6f, 1.6f), time_, rnd(3.0f, 5.0f), rnd(0.5f, 0.8f), P_SMOKE, rnd(), 0.0f,
@@ -1814,7 +1854,7 @@ void DPFx::flare(const Vector3 &pos, float burn) {
 	}
 }
 
-// Flares drift down with the wind at ~2 m/s; the burning star hangs ~1 m under the canopy and swings
+// Flares sink at up to 2 m/s and drift a little with the wind (the pool of light itself stays put); the burning star hangs ~1 m under the canopy and swings
 // (two slow out-of-phase pendulums), so the light and every shadow it casts sway. Ignites over half a
 // second, flickers a little, dies over the last 2.5 s; the trail keeps drifting a few seconds more.
 void DPFx::update_flares(float dt) {
@@ -1829,7 +1869,7 @@ void DPFx::update_flares(float dt) {
 			f.glow->set_visible(false);
 			continue;
 		}
-		Vector3 c = f.pos0 + last_wind_ * (0.8f * age) + Vector3(0.0f, -2.0f * age, 0.0f);
+		Vector3 c = f.pos0 + (last_wind_ * (0.8f * age)).limit_length(0.15f * f.radius) + Vector3(0.0f, -f.fall * age, 0.0f);
 		c.y = std::max(c.y, ground(c.x, c.z) + 1.4f);
 		const Vector3 sw(std::sin(age * 1.7f + f.seed) * 0.8f, 0.0f, std::cos(age * 1.25f + f.seed * 1.3f) * 0.55f);
 		const Vector3 lp = c + sw - Vector3(0.0f, 1.0f + 0.1f * sw.length(), 0.0f);
@@ -1838,7 +1878,7 @@ void DPFx::update_flares(float dt) {
 		const float flick = 0.9f + 0.1f * std::sin(time_ * 23.0f + f.seed * 5.0f) * std::sin(time_ * 17.3f + f.seed);
 		const float k = ign * fade;
 		f.light->set_position(lp);
-		f.light->set_param(Light3D::PARAM_ENERGY, 14.0f * k * flick);
+		f.light->set_param(Light3D::PARAM_ENERGY, f.energy * k * flick);
 		if (!f.light->is_visible()) {
 			f.light->set_visible(true);
 			f.glow->set_visible(true);
@@ -1852,7 +1892,7 @@ void DPFx::update_flares(float dt) {
 			for (int i = 0; i < 4 && f.trail_acc >= 1.0f; ++i) {
 				f.trail_acc -= 1.0f;
 				emit(puffs_, lp + Vector3(0.0f, 0.25f, 0.0f), Vector3(rnd(-0.15f, 0.15f), rnd(0.15f, 0.45f), rnd(-0.15f, 0.15f)), time_,
-						rnd(5.0f, 8.0f), rnd(0.32f, 0.48f), P_SMOKE, rnd(), 0.0f, Color(0.78f, 0.77f, 0.74f, 0.2f));
+						rnd(5.0f, 8.0f), rnd(0.32f, 0.48f), P_SMOKE, rnd(), 0.0f, Color(0.36f, 0.355f, 0.34f, 0.2f));
 			}
 		}
 	}
@@ -2085,6 +2125,20 @@ void DPWorld::fx_event(const dp::GameEvent &e) {
 		}
 		return;
 	}
+	if (e.type == dp::GameEvent::ArtilleryImpact && e.kind == dp::Kind::None) { // MLRS rocket
+		fx_.shell_impact(Vector3(e.f, ground(e.f, e.g), e.g), DPFx::CAL_105, 0.03f * static_cast<float>(std::min(e.a, 10)));
+		knock_trees(e.f, e.g, 5.0f, 11.0f);
+		return;
+	}
+	if (e.type == dp::GameEvent::ArtilleryFired && e.kind == dp::Kind::None) {
+		return; // update_vehicle_visuals draws the launch at the pod
+	}
+	if (e.type == dp::GameEvent::ArtilleryImpact && (e.key == "mortar_illum" || e.key == "howitzer_illum")) { // bursts high up
+		const bool how = e.kind == dp::Kind::Howitzer;
+		fx_.flare(Vector3(e.f, ground(e.f, e.g) + (how ? 60.0f : 35.0f), e.g), how ? dp::HOWITZER_FLARE_S : dp::MORTAR_FLARE_S,
+				how ? dp::HOWITZER_FLARE_R : dp::MORTAR_FLARE_R);
+		return;
+	}
 	if (e.type == dp::GameEvent::ArtilleryImpact) { // HE shell: 81 mm mortar or 155 mm howitzer
 		const bool how = e.kind == dp::Kind::Howitzer;
 		fx_.shell_impact(Vector3(e.f, ground(e.f, e.g), e.g), how ? DPFx::CAL_155 : DPFx::CAL_MORTAR, 0.03f * static_cast<float>(std::min(e.a, 10)));
@@ -2149,11 +2203,19 @@ void DPWorld::fx_event(const dp::GameEvent &e) {
 	}
 	if (e.type == dp::GameEvent::VehicleLost) { // step 3f: the wreck blows up and burns ~60 s
 		if (const dp::Vehicle *v = game_.vehicle(e.a)) {
-			const bool heavy = v->kind == dp::VehicleKind::Mbt || v->kind == dp::VehicleKind::Apc;
+			const bool heavy = dp::vehicle_info(v->kind).cls == 2 || v->kind == dp::VehicleKind::Apc;
 			const Vector3 p(v->x, ground(v->x, v->y), v->y);
 			fx_.explosion(p, heavy ? 2.2f : 1.5f);
 			fx_.fire(p + Vector3(0, 0.8f, 0), heavy ? 1.4f : 1.0f, 60.0f);
 		}
+		return;
+	}
+	if (e.type == dp::GameEvent::TankerExploded) { // a tanker that still had fuel aboard
+		const Vector3 p(e.f, ground(e.f, e.g), e.g);
+		fx_.explosion(p, 3.2f);
+		fx_.scorch(p, 7.0f, 300.0f);
+		fx_.fire(p + Vector3(0, 0.5f, 0), 2.4f, 120.0f);
+		knock_trees(e.f, e.g, 6.0f, 13.0f);
 		return;
 	}
 	if (e.type != dp::GameEvent::StructureDestroyed) {

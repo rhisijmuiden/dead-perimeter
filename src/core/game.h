@@ -491,6 +491,35 @@ constexpr float MORTAR_KILL_R = 4.0f, MORTAR_HURT_R = 9.0f, MORTAR_HURT_DMG = 90
 constexpr float HOWITZER_KILL_R = 8.0f, HOWITZER_HURT_R = 18.0f, HOWITZER_HURT_DMG = 120.0f;
 constexpr int ARTY_MAX_ROUNDS = 12; // per gun per mission
 constexpr float ARTY_SPOT_MARGIN_M = 10.0f; // a target this far outside a contact ring still counts as spotted
+// Illumination: one parachute flare per order (mortar / howitzer), night only, no spotter needed. While it
+// burns its light is seen (fog of war), soldiers and MGs without a searchlight of their own hit better in
+// it, and FLARE_PULL_SHARE of the walkers within the pull radius walk to it (the siege is never pulled off).
+constexpr float MORTAR_FLARE_R = 40.0f, MORTAR_FLARE_S = 45.0f, MORTAR_FLARE_PULL_M = 60.0f;
+constexpr float HOWITZER_FLARE_R = 80.0f, HOWITZER_FLARE_S = 150.0f, HOWITZER_FLARE_PULL_M = 110.0f;
+constexpr int MORTAR_FLARE_AMMO = 3, HOWITZER_FLARE_AMMO = 8;
+constexpr int FLARES_MAX = 4; // ordered, in the air and burning together (DPFx::MAX_FLARES draws as many)
+constexpr float FLARE_PULL_SHARE = 0.5f; // the rest never looks up: flares alone cannot pin a horde all night
+// MLRS: a heavy truck (VehicleKind::Mlrs) with a pod of 12 rockets. docs/ARCHITECTURE.md "Artillery: MLRS".
+// "mlrs" empties the pod over an area, "mlrs_guided" sends single precision rockets. The first heavy
+// artillery: these rockets do hurt our own people and buildings, and they knock trees down.
+constexpr float MLRS_MIN_M = 200.0f, MLRS_MAX_M = 1100.0f;
+constexpr int MLRS_ROCKETS = 12; // one pod
+constexpr int MLRS_AREA_MIN = 6; // an area salvo wants at least half a pod
+constexpr int MLRS_GUIDED_MAX = 6; // guided rockets per mission
+constexpr int MLRS_AMMO = 10, MLRS_GUIDED_AMMO = 20; // per rocket
+constexpr float MLRS_RIPPLE_S = 0.5f, MLRS_GUIDED_GAP_S = 1.5f; // between rockets
+constexpr float MLRS_SETUP_S = 4.0f; // standing still before the first rocket (jacks down, pod up)
+constexpr float MLRS_ROLL_OUT_S = 10.0f; // estimate for the ETA: out of the bay onto the apron
+constexpr float MLRS_ROLL_MAX_S = 60.0f; // not standing ready after this long: the mission is off
+constexpr float MLRS_LOAD_S = 15.0f; // per rocket, only in its hangar bay: a full pod takes 180 s
+constexpr float MLRS_FLIGHT_S = 4.0f, MLRS_FLIGHT_MS = 300.0f;
+constexpr float MLRS_SCATTER_M = 45.0f, MLRS_GUIDED_SCATTER_M = 2.0f;
+constexpr float MLRS_KILL_R = 8.0f, MLRS_HURT_R = 18.0f, MLRS_HURT_DMG = 120.0f;
+constexpr float MLRS_STRUCT_R = 5.0f, MLRS_STRUCT_DMG = 120.0f, MLRS_TREE_R = 3.5f;
+// Own vehicles out in the open: this at the impact, falling to 0 at MLRS_HURT_R, less their armour.
+constexpr float MLRS_VEHICLE_DMG = 600.0f;
+constexpr float MLRS_ELEVATION = 0.8f; // rad: the pod while firing (render)
+constexpr float NOISE_MLRS = 60.0f, MLRS_NOISE_ROCKET = 0.15f; // like ARTY_NOISE_*, decays in ARTY_NOISE_S
 // ---------------------------------------------------------------- air wing (helipads, attack helicopters)
 // docs/ARCHITECTURE.md "Air wing: helipads and attack helicopters".
 constexpr int HELIPAD_COST = 150, HELIPAD_MAX = 4;
@@ -623,7 +652,7 @@ constexpr float BAY_REPAIR_PCT_PER_MATERIAL = 5.0f; // ... 1 material per 5 %
 constexpr float APRON_DECAY_PCT_H = 1.0f; // parked outside (no free bay): -1 % per in-game hour
 constexpr float APRON_DECAY_FLOOR = 0.1f; // never below 10 % from standing around
 // Vehicles.
-constexpr int VEH_KINDS = 4;
+constexpr int VEH_KINDS = 6;
 constexpr int VEH_MAX = 12; // alive + inbound + wrecks (soft cap for the requisition check)
 constexpr float VEH_TOUCH_DPS = 3.0f; // per walker touching a vehicle (before armour)
 constexpr float VEH_CRUSH_SPEED = 1.0f; // m/s: tanks / APCs crush walkers above this
@@ -681,13 +710,31 @@ constexpr int VEH_BLOCK_ROUNDS_MAX = 12; // re-plans around / back-offs per goal
 constexpr float VEH_AVOID_PENALTY = 6.0f; // extra A* cost per cell next to the blocking vehicle
 constexpr float VEH_SEPARATION_RATE = 3.0f; // m/s: overlapping hulls are pushed apart this fast
 constexpr float CONVOY_SPACING_M = 9.0f; // convoys queue along the road this far apart
-// Weapons: 0 .50 cal HMG, 1 30 mm autocannon, 2 120 mm gun, 3 coax MG. Ammo per shot from the global pool.
+// Petrol stations and the fuel run (docs/ARCHITECTURE.md "Petrol stations and the fuel run").
+constexpr int STATION_FUEL_MIN = 800, STATION_FUEL_MAX = 1400; // litres left in the tanks, steps of 50
+constexpr float STATION_CLAIM_R = 16.0f; // own vehicle or soldier this close to the station's centre ...
+constexpr float STATION_CLEAR_R = 25.0f; // ... no dead within this ...
+constexpr float STATION_CLAIM_S = 6.0f; // ... for this long: claimed for good
+constexpr float STATION_CHECK_S = 0.25f;
+constexpr float STATION_PICK_R = 14.0f; // a fuel-run order this close to a station's centre means that station
+constexpr float STATION_REACH_M = 16.0f; // tanker centre to station centre: the hose reaches
+constexpr float TANKER_LOAD_L = 100.0f;
+constexpr float TANKER_FILL_S = 30.0f, TANKER_DRAIN_S = 20.0f; // for a full load
+constexpr float TANKER_WAIT_S = 30.0f; // at a station the dead will not let it claim: then the run is off
+constexpr float TANKER_KILL_R = 9.0f, TANKER_HURT_R = 20.0f, TANKER_HURT_DMG = 160.0f; // destroyed with a load
+constexpr float TANKER_STRUCT_R = 6.0f, TANKER_STRUCT_DMG = 400.0f, TANKER_VEHICLE_DMG = 500.0f;
+constexpr float TANKER_NOISE = 2.5f; // x NOISE_VEH_WRECK
+// Weapons: 0 .50 cal HMG, 1 30 mm autocannon, 2 120 mm gun, 3 coax MG, 4 rocket pod (fire missions only),
+// 5 none.
+// Ammo per shot from the global pool.
 constexpr float HMG_RANGE = 70.0f, HMG_INTERVAL = 0.12f, HMG_DAMAGE = 120.0f;
 constexpr float CANNON_RANGE = 90.0f, CANNON_INTERVAL = 0.4f, CANNON_SPLASH = 2.5f, CANNON_DAMAGE = 200.0f;
 constexpr float TANK_RANGE = 150.0f, TANK_RELOAD = 6.0f, TANK_SPLASH = 7.0f, TANK_DMG_CENTRE = 400.0f, TANK_DMG_EDGE = 100.0f;
 constexpr float TANK_MIN_RANGE = 15.0f;
 constexpr float COAX_RANGE = 60.0f, COAX_INTERVAL = 0.1f, COAX_HIT = 0.35f, COAX_DAMAGE = 100.0f;
-constexpr int AMMO_PER_SHOT[4] = { 1, 3, 20, 1 };
+constexpr int WEAPON_ROCKETS = 4;
+constexpr int WEAPON_NONE = 5;
+constexpr int AMMO_PER_SHOT[6] = { 1, 3, 20, 1, MLRS_AMMO, 0 };
 constexpr int HMG_TRACER_EVERY = 3;
 
 // Research nodes in tree order (docs/ARCHITECTURE.md "Research nodes").
@@ -737,6 +784,11 @@ enum class Research : uint8_t {
 	Gunship, // air wing: Spectre gunship (intel, after airfield)
 	JetStrikes, // air support: jet heavy bomb run (intel, after heli_payload)
 	FuelAirBomb, // air support: jet fuel-air bomb (intel, after jet_strikes)
+	Mlrs, // artillery: rocket launcher truck (defence, after howitzer + heavy_armour)
+	LaserDesignation, // artillery: MLRS precision rockets on a marked target (defence, after mlrs + sniper_training)
+	IlluminationRounds, // artillery: mortar flares (defence, after mortar_pit)
+	LongBurnIllumination, // artillery: howitzer flares (defence, after howitzer + illumination_rounds)
+	FuelRuns, // fuel tanker + fuel runs from petrol stations (economy, after motor_pool)
 	Count
 };
 constexpr int RESEARCH_COUNT = static_cast<int>(Research::Count);
@@ -1034,6 +1086,7 @@ struct Lure {
 	int slot = -1;
 	int members = 0; // walkers in its group at the last check
 	bool decoy = false;
+	bool light = false; // a burning flare: pulls FLARE_PULL_SHARE, and at night gives siege walkers back to the siege
 };
 // Jet strike (game_jet.cpp): one sortie at a time. phase 0 idle, 1 inbound, 2 release (bombs leaving
 // the racks), 3 outbound (climbing out; bombs may still be falling). `t` counts from the order.
@@ -1061,9 +1114,9 @@ struct AirCheck {
 };
 
 // Step 3f vehicles (game_vehicles.cpp).
-enum class VehicleKind : uint8_t { Patrol4x4, Mrap, Apc, Mbt };
+enum class VehicleKind : uint8_t { Patrol4x4, Mrap, Apc, Mbt, Mlrs, FuelTanker };
 struct VehicleInfo {
-	const char *id; // requisition id: "patrol_4x4" / "mrap" / "apc" / "mbt"
+	const char *id; // requisition id: "patrol_4x4" / "mrap" / "apc" / "mbt" / "mlrs" / "fuel_tanker"
 	const char *name; // generic English name prefix ("Patrol", "MRAP", "APC", "Tank")
 	int cls; // 0 light, 1 medium, 2 heavy (heavy needs a heavy hangar bay)
 	int cp;
@@ -1071,7 +1124,7 @@ struct VehicleInfo {
 	float hp;
 	float armour; // damage taken x (1 - armour)
 	float speed_off, speed_road; // m/s
-	int weapon; // 0 .50 cal, 1 30 mm, 2 120 mm (+ coax)
+	int weapon; // 0 .50 cal, 1 30 mm, 2 120 mm (+ coax), 4 rocket pod, 5 none
 	float hit; // .50 cal hit chance
 	float noise_move, noise_idle;
 	float fuel_h; // litres per in-game hour while moving
@@ -1100,10 +1153,43 @@ bool veh_wide(VehicleKind k);
 const VehicleInfo &vehicle_info(VehicleKind k);
 inline float vehicle_bound_r(VehicleKind k) { return vehicle_info(k).length * 0.5f; } // circle around the centre holding the hull
 int vehicle_kind_from_id(const std::string &id); // -1 unknown
-enum class VehOrder : uint8_t { Return, Move, Patrol, Sortie, Guard, Load };
-const char *veh_order_name(VehOrder o); // "return" / "move" / "patrol" / "sortie" / "guard" / "load"
+enum class VehOrder : uint8_t { Return, Move, Patrol, Sortie, Guard, Load, FuelRun };
+const char *veh_order_name(VehOrder o); // "return" / "move" / "patrol" / "sortie" / "guard" / "load" / "fuel_run"
 enum class VehState : uint8_t { Parked, Driving, Engaging, Loading, Destroyed, Inbound };
 const char *veh_state_name(VehState s);
+// What an artillery piece fires. Shell (mortar pit, howitzer: HE) or an MLRS rocket.
+enum class ShellType : uint8_t { He, Rocket, GuidedRocket, Illum };
+inline bool is_rocket(ShellType t) { return t == ShellType::Rocket || t == ShellType::GuidedRocket; }
+// MLRS launcher state (VehicleKind::Mlrs). mission 0 = none.
+struct LauncherState {
+	int loaded = MLRS_ROCKETS; // rockets in the pod
+	int mission = 0;
+	ShellType type = ShellType::Rocket;
+	int rounds_left = 0;
+	float tx = 0.0f, ty = 0.0f; // target, metres
+	float setup = 0.0f; // seconds until it may fire (counts down while it stands still)
+	float gap = 0.0f; // seconds until the next rocket
+	float roll_t = 0.0f; // seconds since the order without standing ready
+	float load_t = 0.0f; // reloading: seconds into the next rocket
+	bool rolled = false; // came out of its bay for this mission: drives back in afterwards
+};
+// Fuel tanker: what it carries and where it is on its fuel run (None = no run). On the way home the
+// vehicle's own order is Return, so bays and re-parking work as for every vehicle.
+enum class TankerLeg : uint8_t { None, Out, Fill, Home, Drain };
+struct TankerState {
+	float load = 0.0f; // litres
+	TankerLeg leg = TankerLeg::None;
+	int station = -1; // index into TerrainMap::stations
+	int bay = 0; // fill-up spot 0 / 1
+	float wait_t = 0.0f; // at an unclaimed station
+};
+// A petrol station's state (TerrainMap::stations has the place).
+struct PetrolSite {
+	float fuel = 0.0f, fuel_max = 0.0f;
+	bool claimed = false;
+	bool contested = false; // own people there, but the dead too: not claiming
+	float claim_t = 0.0f; // seconds of STATION_CLAIM_S
+};
 struct Vehicle {
 	int id = 0;
 	VehicleKind kind = VehicleKind::Patrol4x4;
@@ -1131,6 +1217,8 @@ struct Vehicle {
 	float gun_flash = 0.0f; // tank main gun flash timer (render: big flash + dust ring)
 	float impact_x = 0.0f, impact_y = 0.0f, impact_t = 1e9f; // last splash impact (render), seconds since
 	// Bay (home building structure index, bay 0/1), -1 = none.
+	LauncherState mlrs; // rocket launcher only
+	TankerState tanker; // fuel tanker only
 	int home = -1, bay = -1;
 	bool in_bay = false;
 	bool on_apron = false; // parked outside (no free bay)
@@ -1220,14 +1308,23 @@ struct ArtyState {
 	float reload = 0.0f; // seconds until the next round may go
 	float flash = 0.0f; // seconds of muzzle flash left (render)
 	int fired = 0; // rounds fired over the gun's life (render: recoil on change)
+	bool flare = false; // an illumination round to fire first, at (fx, fy); a running mission goes on after it
+	float fx = 0.0f, fy = 0.0f;
 };
 // A shell in the air: from the gun to its (scattered) impact point.
 struct Shell {
-	Kind kind = Kind::None; // MortarPit / Howitzer
+	Kind kind = Kind::None; // MortarPit / Howitzer; None for a rocket
+	ShellType type = ShellType::He;
 	int mission = 0;
 	float x0 = 0.0f, y0 = 0.0f, x1 = 0.0f, y1 = 0.0f;
 	float t = 0.0f, flight = 1.0f;
 	float apex = 0.0f; // arc height, metres
+};
+// A burning illumination flare. The light pool stays on (x, y); drift and swing are render only.
+struct Flare {
+	Kind kind = Kind::None; // MortarPit / Howitzer
+	float x = 0.0f, y = 0.0f, r = 0.0f; // pool of light, metres
+	float burn = 0.0f, t_left = 0.0f; // seconds
 };
 // Air wing: the attack helicopter that belongs to a helipad (Structure::heli).
 enum class HeliMode : uint8_t { None, Inbound, Parked, Rearming, Outbound, OnStation, Returning };
@@ -1307,9 +1404,15 @@ struct ArtyCheck {
 	int ammo = 0;
 	float eta = -1.0f;
 	float min_m = 0.0f, max_m = 0.0f;
+	int rounds = 0; // per gun, clamped (an area salvo: what is in the pod)
+	bool danger = false; // rockets: own people or buildings inside the spread (allowed, but warned about)
+	int launcher = 0; // rockets: vehicle id that would fire
 };
 const char *arty_kind_id(Kind k); // "mortar" / "howitzer" / ""
 Kind arty_kind_from_id(const std::string &id); // Kind::None when unknown
+const char *fire_kind_id(Kind k, ShellType t); // also "mlrs" / "mlrs_guided" / "mortar_illum" / "howitzer_illum"
+Kind flare_kind_from_id(const std::string &id); // the gun of "mortar_illum" / "howitzer_illum", else Kind::None
+bool rocket_type_from_id(const std::string &id, ShellType &t); // false: not a rocket mission
 inline bool is_artillery(Kind k) { return k == Kind::MortarPit || k == Kind::Howitzer; }
 
 struct Structure {
@@ -1455,15 +1558,19 @@ struct GameEvent {
 		JetStrikeDone, // jet strike: last bomb down: key = kind, a = kills, f = x, g = y (the target)
 		ClearingDone, // forest clearing queue empty: a = cells cleared, b = materials back (wood)
 		TrenchDug, // trench queue empty: a = cells dug since it last ran empty
-		ArtilleryFired, // kind = gun kind, f = x, g = y (gun centre), a = structure index
-		ArtilleryImpact, // kind = gun kind, a = kills, f = x, g = y
-		FireMissionDone, // kind = gun kind, a = kills, f = x, g = y (the target)
+		// key = fire kind id ("mortar" / "howitzer" / "mlrs" / "mlrs_guided"), kind = gun kind (None: rockets)
+		ArtilleryFired, // f = x, g = y (gun centre), a = structure index (rockets: vehicle id)
+		ArtilleryImpact, // a = kills, f = x, g = y
+		FireMissionDone, // a = kills, f = x, g = y (the target)
 		HeliArrived, // cell = helipad origin
 		HeliOrderDone, // cell = helipad origin, key = order, a = kills
 		HeliRocket, // f = x, g = y, a = kills (impact)
 		GunshipArrived, // cell = airstrip origin
 		GunshipFired, // key = weapon id, f = x, g = y (aircraft), a = airstrip structure index
 		GunshipImpact, // key = weapon id, f = x, g = y, a = kills
+		StationClaimed, // petrol station: a = index, f = x, g = y (metres)
+		FuelRunEnded, // a = vehicle id, b = station, key = "empty" / "dead" (could not claim) / "blocked", name
+		TankerExploded, // with fuel aboard (after its VehicleLost): a = kills, f = x, g = y
 		GunshipDone // cell = airstrip origin, a = kills (back on the strip after a sortie)
 	};
 	Type type = DayStarted;
@@ -1711,11 +1818,14 @@ public:
 	Vec2 jet_noise_at() const { return jet_noise_at_; }
 	float scout_eta() const; // inbound: game seconds to the drop, else 0
 	const std::vector<Lure> &lures() const { return lures_; } // decoys (decoy == true) and bomb sites
-	// Artillery (game_artillery.cpp): kind "mortar" / "howitzer", target (x, y) in metres, rounds per gun.
+	// Artillery (game_artillery.cpp): kind "mortar" / "howitzer" / "mlrs" / "mlrs_guided", target (x, y) in metres, rounds per gun.
 	ArtyCheck can_fire_mission(const std::string &kind, float x, float y, int rounds) const;
 	ArtyCheck fire_mission(const std::string &kind, float x, float y, int rounds);
 	int cease_fire(const std::string &kind); // "" = all kinds; guns stopped
 	const std::vector<Shell> &shells() const { return shells_; }
+	const std::vector<Flare> &flares() const { return flares_; } // illumination: burning now
+	bool in_flare(float x, float y) const; // under a burning flare (night only)
+	int flares_out() const; // ordered + in the air + burning (at most FLARES_MAX)
 	// Air wing (game_heli.cpp): `cell` = any cell of the helipad.
 	HeliCheck can_request_heli(CellPos cell) const;
 	HeliCheck request_heli(CellPos cell);
@@ -1777,6 +1887,14 @@ public:
 	const std::vector<GunshipShell> &gunship_shells() const { return gunship_shells_; }
 	float gunship_noise() const;
 	bool target_spotted(float x, float y) const; // seen, or inside a contact ring (+ margin)
+	// Petrol stations (game_petrol.cpp); same order as terrain.stations.
+	const std::vector<PetrolSite> &petrol_sites() const { return petrol_; }
+	PetrolSite &petrol_site_mut(int i) { return petrol_[static_cast<size_t>(i)]; } // tests
+	int petrol_station_near(float x, float y, float r = STATION_PICK_R) const; // nearest within r, -1 none
+	int petrol_tankers(int station) const; // tankers on a run to it
+	float mlrs_noise() const { return NOISE_MLRS * mlrs_noise_; }
+	Vec2 launch_point(const Vehicle &v) const; // where it would fire from: its apron when it is in a bay
+	static bool launcher_standing(const Vehicle &v); // not driving anywhere
 	float arty_noise() const { return NOISE_ARTILLERY * arty_noise_; }
 	static float arty_min_m(Kind k) { return k == Kind::Howitzer ? HOWITZER_MIN_M : MORTAR_MIN_M; }
 	static float arty_max_m(Kind k) { return k == Kind::Howitzer ? HOWITZER_MAX_M : MORTAR_MAX_M; }
@@ -2217,11 +2335,20 @@ private:
 	void vehicle_pick_bay(Vehicle &v);
 	void vehicles_building_lost(int idx);
 	void vehicle_squads(float dt);
+	void reset_petrol();
+	void update_petrol(float dt);
+	void update_tanker(Vehicle &v, float dt, bool night);
+	bool tanker_depart(Vehicle &v);
+	void tanker_go_home(Vehicle &v);
+	void tanker_end_run(Vehicle &v, const char *why);
+	void flush_tanker_blasts();
+	bool own_people_near(Vec2 c, float r) const;
 	// planned: check_vehicle_order's result for this order (its first leg is reused instead of searched again).
 	// best_effort (convoys, returns): no route = drive to the reachable cell nearest the goal instead.
 	// avoid: cells penalised in the search (playtest: around a blocking vehicle).
 	bool vehicle_set_goal(Vehicle &v, float x, float y, bool in_bay, const VehicleOrderCheck *planned = nullptr, bool best_effort = false,
 			const std::vector<int32_t> *avoid = nullptr);
+	void rocket_hits_vehicles(float x, float y); // friendly fire of one rocket on vehicles in the open
 	void vehicle_hold(Vehicle &v); // order "move" on the spot (holds there)
 	// Soldiers of q who are aboard (or climbed in) get out beside v (its apron when in a bay; where they
 	// are when v is null); q leaves the vehicle. Returns the point they got out at.
@@ -2281,6 +2408,17 @@ private:
 	int helipad_index(CellPos cell) const; // structure index of the helipad covering the cell, -1 none
 	void update_artillery(float dt);
 	void shell_impact(const Shell &sh);
+	// MLRS (game_mlrs.cpp).
+	std::vector<Flare> flares_;
+	ArtyCheck check_flare(Kind k, float x, float y, int *gun = nullptr) const; // gun: structure index that would fire
+	ArtyCheck fire_flare(Kind k, float x, float y);
+	void launch_shell(int gun, ShellType type, float tx, float ty); // ammo, reload, noise, flash, the shell and its event
+	void update_flares(float dt);
+	ArtyCheck check_rockets(ShellType t, float x, float y, int rounds) const;
+	ArtyCheck fire_rockets(ShellType t, float x, float y, int rounds);
+	bool laser_marked(float x, float y) const; // a drone, sniper team or attack helicopter marks this point
+	void update_launcher(Vehicle &v, float dt);
+	bool launcher_live(int mission) const; // a launcher still has rockets to send for it
 	const std::vector<int> &arty_guns(); // structure indices of every gun (cached on structures_version)
 	void scout_pose();
 	void scout_drop();
@@ -2703,10 +2841,12 @@ private:
 	// Artillery.
 	std::vector<Shell> shells_;
 	float arty_noise_ = 0.0f; // 0..1
+	float mlrs_noise_ = 0.0f; // 0..1
 	int next_mission_ = 1;
 	struct MissionTally {
 		int id = 0;
 		Kind kind = Kind::None;
+		ShellType type = ShellType::He;
 		float x = 0.0f, y = 0.0f;
 		int kills = 0;
 		int fired = 0; // rounds fired for it (no done report when none were)
@@ -2745,10 +2885,13 @@ private:
 	int road_cells_ = 0;
 	std::vector<Vehicle> vehicles_;
 	int next_vehicle_id_ = 1;
-	int vehicle_numbers_[VEH_KINDS] = { 0, 0, 0, 0 };
+	int vehicle_numbers_[VEH_KINDS] = {};
 	float wreck_noise_ = 0.0f; // 0..1 activity
 	float tank_gun_noise_ = 0.0f;
 	Vec2 convoy_entry_;
+	std::vector<PetrolSite> petrol_;
+	float petrol_t_ = 0.0f;
+	std::vector<Vec2> tanker_blasts_; // tankers lost with a load this step
 	// A* scratch (mutable: check_vehicle_order plans routes from a const method).
 	mutable std::vector<float> astar_g_;
 	mutable std::vector<int32_t> astar_from_;

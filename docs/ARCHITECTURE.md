@@ -945,7 +945,7 @@ barracks/housing in `game_economy.cpp`, the research nodes and the whole-wall up
 
 ## Step 3d contract: defence on the walls (squads, CIWS, automatic turrets)
 
-Binding for slice 3d (GDD §5.1, §6, §7.2; unit ideas in the infantry and fortifications docs, PRs #3 and #5). Core
+Binding for slice 3d (GDD §5.1, §6, §7.5; unit ideas in the infantry and fortifications docs, `docs/units/`). Core
 mechanics first; muzzle smoke, brass and other extra effects come in 3g. Numbers in `src/core/game.h`, tunable.
 
 ### Requisitions (Command Points)
@@ -1463,7 +1463,7 @@ Numbers live in `src/core/game.h` (step 3e block); everything else is in `src/co
 ## Step 3f contract: vehicles outside the fort and roads
 
 Binding for slice 3f (GDD §5.1 "Tanks and heavy vehicles work outside the fort", "Light tactical vehicle", "Roads and
-paths"; §7, §7.5; ground-vehicle ideas in PR #6 `docs/units/vehicles.md`, core set only). Core mechanics first: exhaust
+paths"; §7, §7.4; ground-vehicle ideas in `docs/units/vehicles.md`, core set only). Core mechanics first: exhaust
 smoke, tracks in the mud, wrecks burning and muzzle blast art come in 3g. Numbers in `src/core/game.h`, tunable.
 
 ### Roads and paths (player-laid)
@@ -1500,6 +1500,7 @@ smoke, tracks in the mud, wrecks burning and muzzle blast art come in 3g. Number
 | `mrap` | MRAP with weapon station | medium | 160 | 3 | 900 | 0.5 | 5 / 11 | remote .50 cal (as above, hit 45 %) | 30 / 10 | 4 | `motor_pool` |
 | `apc` | Wheeled APC (8×8) | medium | 220 | 3 (+ carries 1 squad) | 1300 | 0.6 | 5 / 12 | 30 mm autocannon (range 90 m, 1 shot / 0.4 s, splash 2.5 m, dmg 200) | 35 / 12 | 4 | `motor_pool` |
 | `mbt` | Main battle tank | heavy | 400 | 4 | 4000 | 0.9 | 4 / 8 | 120 mm gun (range 150 m, reload 6 s, HE splash 7 m, dmg 400 centre → 100 edge, min range 15 m) + coax MG (range 60 m, 1 shot / 0.1 s, hit 35 %, dmg 100) | 55 / 18 | 12 | `heavy_armour` (needs a `heavy_hangar`) |
+| `mlrs` | Rocket launcher truck | heavy | 350 | 3 | 600 | 0.3 | 5 / 12 | none for direct fire: 12 rockets, see "Artillery: MLRS" | 35 / 12 | 6 | `mlrs` (needs a `heavy_hangar`, fits a `vehicle_gate`) |
 
 - `get_requisitions` gets these ids. Reasons: `ERR_NO_CP`, `ERR_NOT_RESEARCHED`, `ERR_NO_BEDS` (crew are soldiers
   for housing/rations), `ERR_NO_GATE` (no gate in the outer wall and the base is walled: vehicles cannot get in),
@@ -2176,8 +2177,8 @@ Presentation only: no gameplay or `get_state()` change. Searchlights keep their 
 - **Flares** (`DPFx::flare(pos, burn)`, dev `debug_fx("flare", pos)`, burst 30 m over the point): up
   to 4; a white-hot camera-facing star with a soft halo (`FLARE_SHADER`) swinging under its canopy
   (two out-of-phase pendulums) as it drifts down with the wind at 2 m/s, a pale smoke trail lit by the
-  flare itself, a warm-white OmniLight (energy 14, range 60 m, attenuation 0.8, flicker) whose shadows
-  swing. Look only: there is no flare item in the core yet; a gameplay flare should call `fx_.flare`
+  flare itself, a warm-white OmniLight (energy 28+, range from the pool radius, attenuation 0.6, flicker) whose shadows
+  swing. The gameplay flares (section "Artillery: illumination flares") call `fx_.flare`
   and light the visibility grid like a mine blast does.
 - **Moon and sky**: the key light's angular size grows from 0.6 deg by day to 1.5 deg at night (softer
   moon shadows). Background is a `Sky` with `SKY_SHADER` (radiance 64, no `TIME`, re-rendered only when
@@ -2258,8 +2259,7 @@ Presentation only (`dp_fx.cpp`, `dp_world_fx2.cpp`, tree lean in `dp_look.cpp`):
 - **Smoke and sight**: since "Smoke in the simulation" (below) the core keeps its own smoke clouds,
   spawned from the same events and rules as these banks and columns; dense smoke blocks targeting,
   eyes and light for the dead in gameplay too.
-- **Not here yet** (no gameplay for them): MLRS salvos with rocket smoke trails, illumination shells
-  (hook `DPFx::flare` when they exist), incendiary rounds.
+- **Not here yet** (no gameplay for them): incendiary rounds.
 - **Shots**: `game/dev/fx_shots.gd` drives the real game scene through these effects and saves PNGs
   (Forward+ via lavapipe, see its header).
 - **Leftovers fixed after the GPU check** (puff shader and blast light, `dp_fx.cpp`; no extra passes):
@@ -2620,9 +2620,9 @@ in, stay stuck until the cell is full of them (alive or dead), then the rest cli
 ## Artillery: mortar pit and howitzer (fire missions)
 
 Playtest 2026-12-20: Reinder misses artillery that fires at short and long range. Design source:
-`docs/units/artillery.md` (branch `units/artillery`), compressed to the 768 m map. This slice: two
+`docs/units/artillery.md`, compressed to the 768 m map. This slice: two
 fixed guns, player-called HE fire missions on spotted targets. Not yet: Overwatch (auto-fire),
-illumination / incendiary / airburst rounds, mobile guns, MLRS, trees broken by shells. Core:
+incendiary / airburst rounds, mobile guns (the MLRS and the illumination flares have their own sections below). Core:
 `src/core/game_artillery.cpp`; numbers in `game.h` (`ARTY_*`, `MORTAR_*`, `HOWITZER_*`).
 
 ### Buildings (Defence tab, slots 6 and 7)
@@ -2703,6 +2703,115 @@ illumination / incendiary / airburst rounds, mobile guns, MLRS, trees broken by 
   "Cease fire" buttons.
 - HUD alerts: mission ordered (toast), mission done with kills ("Show" jumps to the target).
 - Research icons: `mortar_pit` and `howitzer`. i18n EN + NL.
+
+## Artillery: illumination flares
+
+Parachute flares from the mortar pit and the howitzer: light up a kill zone, or lure the dead. Design source:
+`docs/units/artillery.md` §4. Core: `game_artillery.cpp` (`check_flare`, `fire_flare`, `in_flare`), numbers
+`MORTAR_FLARE_*`, `HOWITZER_FLARE_*`, `FLARE*` in `game.h`; `ShellType::Illum`.
+
+| kind | gun | research (defence) | light | burns | pull | ammo |
+|---|---|---|---|---|---|---|
+| `mortar_illum` | `mortar_pit` | `illumination_rounds` (25 RP, 2 h, after `mortar_pit`) | 40 m | 45 s | 60 m | 3 |
+| `howitzer_illum` | `howitzer` | `long_burn_illumination` (45 RP, 4 h, after `howitzer` + `illumination_rounds`) | 80 m | 150 s | 110 m | 8 |
+
+- Same calls as a fire mission (`can_fire_mission`, `fire_mission`, `cease_fire`) with these kinds. One order = one
+  flare from one gun (`rounds` is ignored): the nearest crewed gun in range, one without a fire mission first. It fires
+  the flare before its next HE round; the mission then goes on. Range, flight time, scatter and noise as HE.
+- **No spotter needed** (dark ground is the point), **night only** (`ERR_FLARE_DAY`). At most 4 ordered, in the air
+  and burning together (`ERR_FLARES_MAX`); every gun in range already has one waiting: `ERR_FLARE_BUSY`.
+- No blast, no `fire_mission_done`. `artillery_impact` (kind `mortar_illum` / `howitzer_illum`, 0 kills) is the burst.
+- **Light** (night only, `in_flare`): the pool is seen (fog of war); soldiers hit ×1.5 in it, not on top of a
+  searchlight; an MG whose own light is off gets the searchlight multiplier on a target in it.
+- **Lure**: walkers within the pull radius join a lure group like a decoy's, with the same siege rule (attackers,
+  walkers within 60 m of the base or nearer to it than the flare stay). Only half of them (`FLARE_PULL_SHARE`, always
+  the same half) look up, so flares alone cannot pin a horde all night. When it burns out at night, walkers that were
+  marching on the base march on, however far out they are; roaming ones roam on.
+- `cease_fire("mortar_illum")` takes back flares not fired yet; `cease_fire("mortar")` stops both.
+- `get_state()["artillery"]`: `flares: [{kind, x, y, r, t_left}]`, `flares_out`, `flares_max`.
+- Render: `DPFx::flare(pos, burn, radius)`, burst 35 / 60 m up, sinks to about 8 m over the burn. The pool in the
+  core does not move; drift is render only.
+- UI: "Fire flare" in the gun's row (Command panel) and in its selection panel; the click tool draws the light and
+  the pull ring.
+
+## Artillery: MLRS
+
+Design: `docs/units/artillery.md` §3.8. A launcher truck (`VehicleKind::Mlrs`, requisition `mlrs`) with two
+fire mission kinds on the same API as the guns: `"mlrs"` (area salvo) and `"mlrs_guided"` (precision strike).
+Core: `src/core/game_mlrs.cpp` (checks, launcher state machine) + `game_artillery.cpp` (flight, impact).
+Numbers: `MLRS_*` in `game.h`.
+
+| | `mlrs` | `mlrs_guided` |
+|---|---|---|
+| Rockets | everything in the pod (12, at least 6) | 1-6 |
+| Scatter radius | 45 m | 2 m |
+| Interval | 0.5 s | 1.5 s |
+| Ammo per rocket | 10 | 20 |
+| Target must be | spotted (as the guns) | marked: a flying recon drone or attack helicopter sees it, or a sniper within 80 m has line of sight |
+| Research | `mlrs` (90 RP, 6 h, `howitzer` + `heavy_armour`) | `laser_designation` (80 RP, 5 h, `mlrs` + `sniper_training`) |
+
+- Range 200-1100 m. Per rocket: kill 8 m, 120 damage falling off to 18 m, 120 damage to structures within
+  5 m, trees fall within 3.5 m; vehicles in the open take 600 at
+  the impact falling to 0 at 18 m, less their armour. **It hits our own people, vehicles and buildings** (cause `DEATH_ROCKET`); the
+  shot is allowed, the check only warns with `danger`.
+- One launcher per mission: the nearest one that can fire. It fires standing still: 4 s setup (pod up and turned),
+  then the ripple. In its bay it first drives onto the apron, and returns by itself afterwards; if it cannot
+  get out within 60 s the mission is called off. A launcher in the field drops the order it had and holds; a new drive order cancels the mission.
+- Reload only in the hangar bay, 15 s per rocket (180 s for a full pod).
+- Noise source `"mlrs"` = 60 x its own value (decays in 20 s). After an area salvo the target pulls nearby walkers
+  like a bomb run does.
+- `can_fire_mission` adds `rounds` (rockets that would go), `danger` and `launcher` (vehicle id). Extra reasons, in
+  order: `ERR_NO_LAUNCHER`, `ERR_LAUNCHER_MOVING`, `ERR_LAUNCHER_BUSY`, `ERR_RELOADING`, `ERR_OUT_OF_RANGE`,
+  `ERR_TOO_CLOSE`, the drive check's reason when it cannot leave its bay, then `ERR_NOT_SPOTTED` /
+  `ERR_NOT_MARKED`, `ERR_NO_AMMO`.
+- `get_state()["artillery"]` has `mlrs` and `mlrs_guided` next to the guns (`guns` = launchers, `crewed` = ready to
+  fire this kind, plus `loaded`); launchers are in `pieces` with `vehicle` instead of `cell`. `get_vehicles()`
+  adds `rockets`, `rockets_max`, `fire_mission`. The three artillery signals carry the mission kind.
+- Render: 6x6 truck, pod on a turntable hinged at its tail; flash and back blast per rocket
+  (`DPFx::rocket_launch`), white trail while the motor burns (2.2 s, `rocket_trail`).
+- UI: two rows in the Artillery section (no rounds picker for the salvo; without a launcher a link to the Vehicles
+  tab), scatter circle at the cursor with a Flare ring and a tip line on `danger`, rockets loaded in the vehicle row.
+
+## Petrol stations and the fuel run
+
+Finite fuel out on the map, fetched by a tanker that drives itself. Design source: GDD §2.1 and
+`docs/units/vehicles.md` §4.3. Core: `terrain.cpp` (`place_stations`), `game_petrol.cpp`, numbers `STATION_*` and
+`TANKER_*` in `game.h`; tests `tests/core/test_petrol.cpp`.
+
+### Stations
+- `TerrainMap::stations`, about 4 on a 384 map, own RNG stream (the rest of a seed's map does not change except where
+  a station stands). Plot 6 x 5 cells beside a road: shop (House cells), forecourt (Road cells), pump island (House
+  cells). At least 48 cells from the map centre and 60 cells apart, and only where a vehicle can get from the centre
+  (flood fill over ground without water or steep banks, run after the bridges are raised).
+- Stock 800 to 1400 L, never refilled. Not a structure: the dead ignore it and it cannot be destroyed.
+- **Claiming**: own vehicle or soldier within 16 m and no dead within 25 m for 6 s. The dead stop the clock, leaving
+  resets it. Claimed for good.
+
+### Fuel tanker (`fuel_tanker`)
+- Research `fuel_runs` (economy, 25 RP, 2 h, after `motor_pool`). 60 CP, crew 1, 300 HP, no armour, unarmed, M bay,
+  fits through any gate.
+- Order `fuel_run`, `a` = a point within 14 m of a station (`ERR_NOT_TANKER`, `ERR_NO_STATION`, `ERR_STATION_EMPTY`,
+  or no route). It uses base fuel like any vehicle, but keeps driving at full speed when the store is empty.
+- Legs (`TankerLeg`): **Out** (order `fuel_run`), **Fill** (100 L in 30 s, claims the station first if needed), **Home**
+  (order `return`), **Drain** (20 s, only as far as the store has room, waits when it is full), and out again. By day
+  only: at dusk it goes home with what it has and leaves again at dawn. Two tankers can fill at one station.
+- Any other order ends the run and keeps the load; it drains on the next return home. The run ends by itself with
+  `fuel_run_ended(vehicle_id, station, reason)`: `empty`, `dead` (30 s without a claim) or `blocked` (the way was cut).
+- Destroyed with a load: blast 9 m deadly, 20 m hurt, structures within 6 m, vehicles too (own things are not
+  spared, `DEATH_TANKER`), noise 2.5 x a wreck. Blasts are resolved after the vehicle loop.
+
+### API (DPWorld)
+- `get_petrol_stations()` -> `[{id, pos, x, y, fuel, fuel_max, claimed, contested, claim (0..1), tankers}]`.
+- `get_vehicles()` adds `load`, `load_max`, `leg` (`"" out fill home drain`), `station` (-1 none) for a tanker; `order`
+  reads `fuel_run` for the whole run, the way home included.
+- Signals `station_claimed(station, x, y)`, `fuel_run_ended(vehicle_id, station, reason)`.
+
+### Render and UI
+- `dp_buildings` `petrol_station()` (one mesh per station) and `station_flag()` (up once claimed). The tanker is
+  vehicle model 5. `TankerExploded`: large explosion, scorch mark, 120 s fire, trees flattened.
+- Vehicles tab: tanker card, load in the vehicle row, "Fuel run" with a station picker (nearest first, litres left).
+  Right-click on a station (ground or minimap) with a tanker selected starts the run. Minimap: small squares, Sodium
+  once claimed, hollow when empty.
 
 ## Air wing: helipads and attack helicopters
 

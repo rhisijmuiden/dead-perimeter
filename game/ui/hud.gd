@@ -160,7 +160,7 @@ func setup(p_world: Node, p_build: Node, p_rig: Node3D) -> void:
 			"hq_completed", "supply_inbound", "supply_delivered", "supply_rating_up",
 			"requisition_inbound", "squad_arrived", "soldier_lost", "turret_alert", "squad_promoted",
 			"sensor_alert", "mine_blast", "drone_report", "roaming_horde_spawned", "aerostat_arrived",
-			"vehicle_arrived", "vehicle_lost", "vehicle_order_done",
+			"vehicle_arrived", "vehicle_lost", "vehicle_order_done", "station_claimed", "fuel_run_ended",
 			"air_support_inbound", "decoy_dropped", "bomb_dropped", "jet_strike", "clearing_done", "trench_dug",
 			"fire_mission_done", "heli_arrived", "heli_order_done", "gunship_arrived", "gunship_done"]:
 		if world.has_signal(sig):
@@ -2056,6 +2056,7 @@ func _noise_icon(kind: String) -> String:
 		"clearing": return "clear_forest"
 		"trenching": return "trench"
 		"artillery": return "howitzer"
+		"mlrs": return "mlrs"
 		"attack_heli": return "attack_heli"
 		"gunship": return "gunship"
 	return "noise"
@@ -2316,6 +2317,11 @@ func _on_action_result(r: Dictionary) -> void:
 			show_toast(tr(key), T.OK)
 		elif key == "TOAST_ARTY_ORDERED":
 			var ak := str(r.get("kind", "mortar"))
+			var af: Dictionary = Catalog.ARTILLERY.get(ak, {})
+			if af.has("light_m"):
+				show_toast(tr("TOAST_FLARE_ORDERED").format({"s": Settings.fmt_int(maxi(1, roundi(float(r.get("eta", 0.0))))),
+						"b": Settings.fmt_int(int(af.burn_s))}), T.OK)
+				return
 			show_toast(tr(key).format({"name": tr(Catalog.ARTILLERY.get(ak, Catalog.ARTILLERY.mortar).name),
 					"g": Settings.fmt_int(int(r.get("guns", 1))), "r": Settings.fmt_int(int(r.get("rounds", 1))),
 					"s": Settings.fmt_int(maxi(1, roundi(float(r.get("eta", 0.0)))))}), T.OK)
@@ -3505,7 +3511,11 @@ func _on_fire_mission_done(kind: String, kills: int, x := NAN, y := NAN) -> void
 ## range when no gun would fire.
 func _arty_tip(info: Dictionary) -> void:
 	var guns := int(info.get("guns", 0))
-	if guns > 0:
+	var a: Dictionary = Catalog.ARTILLERY.get(str(info.get("kind", "")), {})
+	if a.has("light_m") and guns > 0:
+		_tip_labels.count.text = tr("TIP_FLARE").format({"r": roundi(float(a.light_m)), "b": int(a.burn_s),
+				"a": int(info.get("ammo", 0)), "s": Settings.fmt_int(maxi(1, roundi(float(info.get("eta", 0.0)))))})
+	elif guns > 0:
 		_tip_labels.count.text = tr("TIP_ARTY").format({"g": Settings.fmt_int(guns),
 				"r": Settings.fmt_int(int(info.get("rounds", 1))), "a": Settings.fmt_int(int(info.get("ammo", 0))),
 				"s": Settings.fmt_int(maxi(1, roundi(float(info.get("eta", 0.0)))))})
@@ -3516,6 +3526,10 @@ func _arty_tip(info: Dictionary) -> void:
 	_tip_labels.cost_row.visible = false
 	if ammo > int(state.get("ammo", ammo)):
 		_tip_labels.count.text += "  ·  " + tr("TIP_ARTY_SHORT_AMMO")
+	if bool(info.get("danger", false)):  # rockets: our own people, vehicles or buildings are in the blast
+		_tip_labels.tier_row.visible = true
+		_tip_labels.tier_sw.color = T.DANGER
+		_tip_labels.tier.text = tr("TIP_ARTY_DANGER")
 
 
 # Air wing: attack helicopter arrived / sortie done -----------------------------------------
@@ -3926,6 +3940,37 @@ func _on_vehicle_order_done(vehicle_id: int, order: String) -> void:
 					[["ALERT_SHOW"], func() -> void: _show_vehicle(vehicle_id)], 9.0)
 		"move":
 			show_toast(tr("TOAST_VEH_IN_POSITION").format({"name": Catalog.vehicle_name(v)}), T.OK)
+
+
+func _petrol_station(id: int) -> Dictionary:
+	for st in (world.call("get_petrol_stations") if world.has_method("get_petrol_stations") else []):
+		if int(st.get("id", -1)) == id:
+			return st
+	return {}
+
+
+func _on_station_claimed(station: int, _x: float, _y: float) -> void:
+	var st := _petrol_station(station)
+	if st.is_empty():
+		return
+	var at: Vector3 = st.pos
+	var args := _where_args(at)
+	args["l"] = roundi(float(st.get("fuel", 0.0)))
+	_alerts.push("info", "petrol_station", ["ALERT_STATION_CLAIMED_TITLE"], ["ALERT_STATION_CLAIMED_BODY", args], [],
+			[["ALERT_SHOW"], func() -> void: _focus_point(at)], 10.0)
+
+
+## A fuel run that stopped by itself: the station is dry, the dead keep it, or the way is cut.
+func _on_fuel_run_ended(vehicle_id: int, station: int, reason: String) -> void:
+	var v := _vehicle_by_id(vehicle_id)
+	var st := _petrol_station(station)
+	if v.is_empty() or st.is_empty():
+		return
+	var at: Vector3 = st.pos
+	_alerts.push("info" if reason == "empty" else "danger", "petrol_station",
+			["ALERT_FUEL_RUN_" + reason.to_upper() + "_TITLE", {"name": Catalog.vehicle_name_spec(v)}],
+			["ALERT_FUEL_RUN_" + reason.to_upper() + "_BODY", _where_args(at)], [],
+			[["ALERT_ORDERS"], func() -> void: _show_vehicle(vehicle_id)], 11.0)
 
 
 ## Polls the vehicle list for what has no signal of its own: a vehicle that runs dry outside
