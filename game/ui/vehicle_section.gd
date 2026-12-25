@@ -548,13 +548,13 @@ func _row(v: Dictionary) -> Control:
 	col.add_child(orow)
 	# APC: the squad aboard.
 	var arow := UIKit.hbox(6)
-	arow.add_child(UIKit.icon("squad" if str(v.get("kind", "")) == "apc" else "mlrs", 14))
+	arow.add_child(UIKit.icon({"apc": "squad", "fuel_tanker": "fuel"}.get(str(v.get("kind", "")), "mlrs"), 14))
 	var aboard := UIKit.value_label("HudLabel", T.TEXT_MUTED)
 	aboard.clip_text = true
 	aboard.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	aboard.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	arow.add_child(aboard)
-	arow.visible = str(v.get("kind", "")) in ["apc", "mlrs"]  # MLRS: the rockets in the pod
+	arow.visible = str(v.get("kind", "")) in ["apc", "mlrs", "fuel_tanker"]  # MLRS: the rockets in the pod; tanker: its load
 	col.add_child(arow)
 	frame.add_child(col)
 	b.add_child(frame)
@@ -612,6 +612,9 @@ func _update_row(v: Dictionary, selected: bool) -> void:
 		r.aboard.text = tr("VEH_ROCKETS" if full or bool(v.get("in_bay", false)) else "VEH_ROCKETS_RELOAD") \
 				.format({"n": int(v.rockets), "max": int(v.get("rockets_max", 12))})
 		r.aboard.add_theme_color_override(&"font_color", T.TEXT if int(v.rockets) > 0 else T.DANGER)
+	elif v.has("load"):
+		r.aboard.text = tr("VEH_TANK_LOAD").format({"n": Settings.fmt_int(roundi(float(v.load))), "max": Settings.fmt_int(roundi(float(v.get("load_max", 100.0))))})
+		r.aboard.add_theme_color_override(&"font_color", T.TEXT if float(v.load) >= 0.5 else T.TEXT_MUTED)
 	else:
 		r.aboard.text = aboard_text(v)
 		r.aboard.add_theme_color_override(&"font_color", T.TEXT if has_squad(v) else T.TEXT_MUTED)
@@ -668,9 +671,42 @@ func order_text(v: Dictionary) -> String:
 			return tr("VORDER_TEXT_LOAD")
 		"unload":
 			return tr("VORDER_TEXT_UNLOAD")
+		"fuel_run":
+			return _fuel_run_text(v)
 	if st == "inbound":
 		return tr("VORDER_TEXT_INBOUND")
 	return tr("VORDER_TEXT_PARKED" if st == "parked" else "VORDER_TEXT_RETURN")
+
+
+## The fuel run, per leg: driving out, filling, on the way home, draining or waiting for room / daylight.
+func _fuel_run_text(v: Dictionary) -> String:
+	var where := {}
+	for s in _stations():
+		if int(s.get("id", -1)) == int(v.get("station", -1)):
+			where = station_where(s)
+			where["n"] = Settings.fmt_int(roundi(float(s.get("fuel", 0.0))))
+	match str(v.get("leg", "")):
+		"out":
+			return tr("VORDER_TEXT_RUN_OUT").format(where)
+		"fill":
+			return tr("VORDER_TEXT_RUN_FILL").format(where)
+		"home":
+			return tr("VORDER_TEXT_RUN_HOME")
+	if float(v.get("load", 0.0)) > 0.5:
+		var full := float(_state.get("fuel", 0.0)) >= float(_state.get("fuel_cap", INF)) - 0.5
+		return tr("VORDER_TEXT_RUN_FULL" if full else "VORDER_TEXT_RUN_DRAIN")
+	return tr("VORDER_TEXT_RUN_NIGHT")
+
+
+func _stations() -> Array:
+	return world.call("get_petrol_stations") if world and world.has_method("get_petrol_stations") else []
+
+
+## Distance and compass direction of a station from the command post, for texts.
+func station_where(s: Dictionary) -> Dictionary:
+	var cp: Vector3 = world.call("cell_to_world", world.call("get_command_post_cell"))
+	return {"m": Settings.fmt_int(roundi(Vector2(s.pos.x - cp.x, s.pos.z - cp.z).length())),
+		"dir": tr("DIRS_" + Catalog.COMPASS[Catalog.compass(cp, s.pos)])}
 
 
 func _on_row_pressed(id: int) -> void:
@@ -758,6 +794,13 @@ func _build_orders() -> Control:
 			build.order_apc("unload"))
 	grid.add_child(unload)
 	btns["unload"] = unload
+	var run := _order_button("petrol_station", true)
+	run.pressed.connect(func() -> void:
+		_picker_open = run.button_pressed
+		_picker_sig = ""
+		_refresh_orders())
+	grid.add_child(run)
+	btns["fuel_run"] = run
 	v.add_child(grid)
 	var picker := UIKit.vbox(4)
 	picker.visible = false
@@ -818,8 +861,16 @@ func _refresh_orders() -> void:
 	b.unload.text = tr("VORDER_UNLOAD")
 	b.load.disabled = not can or aboard
 	b.unload.disabled = not can or not aboard
-	if aboard or not apc:
+	var tanker := str(v.get("kind", "")) == "fuel_tanker"
+	b.fuel_run.visible = tanker
+	b.fuel_run.text = tr("VORDER_FUEL_RUN")
+	b.fuel_run.disabled = not can
+	b.veh_patrol.visible = not tanker  # unarmed: nothing to patrol, sortie or guard with
+	b.veh_sortie.visible = not tanker
+	b.veh_guard.visible = not tanker
+	if (aboard or not apc) and not tanker:
 		_picker_open = false
+	b.fuel_run.set_pressed_no_signal(_picker_open and tanker)
 	b.load.set_pressed_no_signal(_picker_open)
 	_refresh_picker()
 	var hint := "VEH_HINT_PICK"
@@ -834,11 +885,13 @@ func _refresh_orders() -> void:
 	elif inbound:
 		hint = "VEH_HINT_INBOUND"
 	elif _picker_open:
-		hint = "VEH_HINT_LOAD"
+		hint = "VEH_HINT_FUEL_RUN" if tanker else "VEH_HINT_LOAD"
 		hcol = T.ACCENT
 	elif not bool(v.get("fuel_ok", true)):
 		hint = "VEH_HINT_NO_FUEL"
 		hcol = T.DANGER
+	elif tanker:
+		hint = "VEH_HINT_TANKER"
 	elif bool(_state.get("is_night", false)) and not lights_on:
 		hint = "VEH_HINT_BLACKOUT"
 	_orders.hint.text = tr(hint)
@@ -851,6 +904,9 @@ func _refresh_picker() -> void:
 	var box: VBoxContainer = _orders.picker
 	box.visible = _picker_open
 	if not _picker_open:
+		return
+	if str(build.vehicle(build.selected_vehicle).get("kind", "")) == "fuel_tanker":
+		_refresh_station_picker(box)
 		return
 	var squads: Array = build.squads if build else []
 	var v: Dictionary = build.vehicle(build.selected_vehicle)
@@ -897,6 +953,47 @@ func _refresh_picker() -> void:
 			txt += " · " + _reason(why)
 		row.text = txt
 		row.disabled = why != ""
+
+
+## The tanker's station picker: nearest first, with litres left and why not.
+func _refresh_station_picker(box: VBoxContainer) -> void:
+	var cp: Vector3 = world.call("cell_to_world", world.call("get_command_post_cell"))
+	var list: Array = _stations()
+	list.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return a.pos.distance_squared_to(cp) < b.pos.distance_squared_to(cp))
+	var sig := "st" + TranslationServer.get_locale() + str(list.size())
+	if sig != _picker_sig:
+		_picker_sig = sig
+		for c in box.get_children():
+			box.remove_child(c)
+			c.queue_free()
+		if list.is_empty():
+			box.add_child(UIKit.label("VEH_PICK_NO_STATIONS", "HudCaption"))
+		for s in list:
+			var row := UIKit.button("", "ButtonSeg", "petrol_station")
+			row.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+			row.focus_mode = Control.FOCUS_ALL
+			row.alignment = HORIZONTAL_ALIGNMENT_LEFT
+			row.custom_minimum_size = Vector2(0, 32)
+			var at: Vector3 = s.pos
+			row.pressed.connect(func() -> void:
+				if build.order_vehicle_to("fuel_run", at, at):
+					_picker_open = false
+					_refresh_orders())
+			box.add_child(row)
+	for i in list.size():
+		var row: Button = box.get_child(i)
+		var s: Dictionary = list[i]
+		var args := station_where(s)
+		args["n"] = Settings.fmt_int(roundi(float(s.fuel)))
+		var empty := float(s.fuel) <= 0.0
+		var txt := tr("VEH_PICK_STATION_EMPTY" if empty else "VEH_PICK_STATION").format(args)
+		if not empty and int(s.get("tankers", 0)) > 0:
+			txt += " · " + tr("VEH_PICK_STATION_TANKERS").format({"n": int(s.tankers)})
+		elif not empty and not bool(s.get("claimed", false)):
+			txt += " · " + tr("VEH_PICK_STATION_UNCLAIMED")
+		row.text = txt
+		row.disabled = empty
 
 
 static func _reason(key: String) -> String:

@@ -236,14 +236,14 @@ const RESEARCH_ICONS := {
 	"radar_range": "radar", "aerostat": "aerostat", "heli_payload": "helicopter",
 	"jet_strikes": "jet", "fuel_air_bomb": "fuel_air",
 	"large_windmills": "windmill", "wind_turbines": "windmill", "power_pylons": "pole", "hv_lines": "pole", "heavy_radar": "radar", "phased_array": "radar", "large_tents": "tent", "prefab_huts": "tent",
-	"motor_pool": "garage", "paved_roads": "road", "heavy_armour": "mbt",
+	"motor_pool": "garage", "paved_roads": "road", "heavy_armour": "mbt", "fuel_runs": "fuel_tanker",
 	"mortar_pit": "mortar", "howitzer": "howitzer", "mlrs": "mlrs", "laser_designation": "laser_mark",
 	"illumination_rounds": "flare", "long_burn_illumination": "flare", "attack_helicopters": "attack_heli",
 	"airfield": "airstrip", "gunship": "gunship",
 }
 ## Step 3f: the contract lets the core file the vehicle nodes under a "vehicles" branch; the UI
 ## shows them under construction (motor pool, paved roads) and defence (heavy armour).
-const RESEARCH_BRANCH := {"motor_pool": "construction", "paved_roads": "construction", "heavy_armour": "defence"}
+const RESEARCH_BRANCH := {"motor_pool": "construction", "paved_roads": "construction", "fuel_runs": "construction", "heavy_armour": "defence"}
 ## Step 3e: research node that unlocks a build-bar tool, for tools whose node does not list the
 ## kind in `unlocks` (the minefield tool is not a structure kind).
 const TOOL_RESEARCH := {"mines": "minefields", "mines_rearm": "minefields", "mines_clear": "minefields",
@@ -558,14 +558,15 @@ const VEHICLES := {
 	"apc": ["VEH_APC", "apc", 220, 3, "M", "motor_pool", 0.6, "VEH_WEAPON_30MM"],
 	"mbt": ["VEH_MBT", "mbt", 400, 4, "L", "heavy_armour", 0.9, "VEH_WEAPON_120MM"],
 	"mlrs": ["VEH_MLRS", "mlrs", 350, 3, "L", "mlrs", 0.3, "VEH_WEAPON_ROCKETS"],
+	"fuel_tanker": ["VEH_FUEL_TANKER", "fuel_tanker", 60, 1, "M", "fuel_runs", 0.0, "VEH_WEAPON_NONE"],
 }
 ## Vehicles that only fit through a vehicle gate (fallback; get_requisitions().gate has the live answer).
 const WIDE_VEHICLES := ["apc", "mbt", "mlrs"]
 ## Off-road speed in m/s (contract), for the rough drive time in the route tip.
-const VEHICLE_SPEED := {"patrol_4x4": 7.0, "mrap": 5.0, "apc": 5.0, "mbt": 4.0, "mlrs": 5.0}
+const VEHICLE_SPEED := {"patrol_4x4": 7.0, "mrap": 5.0, "apc": 5.0, "mbt": 4.0, "mlrs": 5.0, "fuel_tanker": 5.0}
 ## Vehicle buildings: kind -> [bays, bay class, power kW] (contract values).
 const VEHICLE_BUILDINGS := {"garage": [2, "M", 1.0], "heavy_hangar": [2, "L", 2.0]}
-## Vehicle orders: order -> [label key, icon]. "load"/"unload" are APC only.
+## Vehicle orders: order -> [label key, icon]. "load"/"unload" are APC only, "fuel_run" is tanker only.
 const VEHICLE_ORDERS := {
 	"move": ["VORDER_MOVE", "veh_move"],
 	"patrol": ["VORDER_PATROL", "patrol"],
@@ -574,6 +575,7 @@ const VEHICLE_ORDERS := {
 	"return": ["VORDER_RETURN", "return"],
 	"load": ["VORDER_LOAD", "load"],
 	"unload": ["VORDER_UNLOAD", "unload"],
+	"fuel_run": ["VORDER_FUEL_RUN", "petrol_station"],
 }
 ## Vehicle states (get_vehicles().state) -> [label key, colour role].
 const VEHICLE_STATES := {"parked": "VSTATE_PARKED", "driving": "VSTATE_DRIVING", "engaging": "VSTATE_ENGAGING",
@@ -582,6 +584,8 @@ const VEHICLE_STATES := {"parked": "VSTATE_PARKED", "driving": "VSTATE_DRIVING",
 const VEHICLE_GUARD_RADIUS_M := 15.0
 const VEHICLE_SORTIE_RADIUS_M := 60.0
 const VEHICLE_SQUAD_RANGE_M := 60.0
+## A right-click this close to a petrol station sends a fuel tanker on a run there.
+const STATION_CLICK_M := 14.0
 const ROAD_ACCESS_CELLS := 2
 const VEHICLE_PICK_PX := 30.0
 
@@ -596,7 +600,7 @@ static func vehicle_icon(kind: String) -> String:
 
 ## Core name word per kind (game_vehicles.cpp: "Patrol 1", "MRAP 2", "APC 1", "Tank 1"), to find
 ## the kind of a name that comes without one (vehicle_lost before the first poll).
-const VEHICLE_CORE_WORDS := {"Patrol": "patrol_4x4", "MRAP": "mrap", "APC": "apc", "Tank": "mbt", "MLRS": "mlrs"}
+const VEHICLE_CORE_WORDS := {"Patrol": "patrol_4x4", "MRAP": "mrap", "APC": "apc", "Tank": "mbt", "MLRS": "mlrs", "Tanker": "fuel_tanker"}
 
 
 ## Localised vehicle name as a UIKit.trf spec, built from kind + number (never the core's English

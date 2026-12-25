@@ -65,6 +65,8 @@ signal trench_dug(cells: int)
 signal vehicle_arrived(id: int)
 signal vehicle_lost(id: int, name: String)
 signal vehicle_order_done(id: int, order: String)
+signal station_claimed(station: int, x: float, y: float)
+signal fuel_run_ended(vehicle_id: int, station: int, reason: String)
 
 const MAP := Vector2i(384, 384)  # balance pass 3: bigger map
 const CELL := 2.0
@@ -131,6 +133,7 @@ const TREE := [
 	["heli_payload", "intel", 45, 4, ["drones"], ["lure_drop", "bomb_run"]],
 	# Step 3f: the stub files them under "vehicles" (the contract allows it; the UI picks the column).
 	["motor_pool", "vehicles", 30, 3, [], ["garage", "vehicle_gate", "patrol_4x4", "mrap", "apc"]],
+	["fuel_runs", "economy", 25, 2, ["motor_pool"], ["fuel_tanker"]],
 	["paved_roads", "vehicles", 20, 2, ["motor_pool"], ["road"]],
 	["heavy_armour", "vehicles", 80, 5, ["motor_pool", "wall_t4"], ["heavy_hangar", "mbt"]],
 	# Artillery: appended to the defence branch (end of the enum).
@@ -3223,6 +3226,7 @@ const VEHICLES_3F := {
 	"apc": {"cost": 220, "crew": 3, "bay": "M", "requires": "motor_pool", "hp": 1300.0, "speed": 5.0, "name": "APC"},
 	"mbt": {"cost": 400, "crew": 4, "bay": "L", "requires": "heavy_armour", "hp": 4000.0, "speed": 4.0, "name": "Tank"},
 	"mlrs": {"cost": 350, "crew": 3, "bay": "L", "requires": "mlrs", "hp": 600.0, "speed": 5.0, "name": "MLRS"},
+	"fuel_tanker": {"cost": 60, "crew": 1, "bay": "M", "requires": "fuel_runs", "hp": 300.0, "speed": 5.0, "name": "Tanker"},
 }
 const ROAD_COST_3F := {"path": 1, "road": 3}
 const ROAD_SPEED_3F := {"path": 1.3, "road": 1.7}
@@ -3478,7 +3482,7 @@ func _new_vehicle(kind: String) -> Dictionary:
 
 func _vehicle_node(kind: String) -> Node3D:
 	var dims := {"patrol_4x4": Vector3(2.2, 1.6, 4.6), "mrap": Vector3(2.6, 2.6, 6.0),
-		"apc": Vector3(2.8, 2.2, 7.8), "mbt": Vector3(3.6, 2.0, 7.6), "mlrs": Vector3(2.9, 2.8, 7.6)}
+		"apc": Vector3(2.8, 2.2, 7.8), "mbt": Vector3(3.6, 2.0, 7.6), "mlrs": Vector3(2.9, 2.8, 7.6), "fuel_tanker": Vector3(2.4, 2.8, 7.0)}
 	var d: Vector3 = dims[kind]
 	var root := Node3D.new()
 	var body := _box_node(d, Color("#4f5634"))
@@ -3560,6 +3564,11 @@ func get_vehicles() -> Array:
 			"engine": str(v.state) in ["driving", "engaging", "loading", "inbound"]}
 		if str(v.state) == "inbound":
 			e.eta_s = _eta(v)
+		if str(v.kind) == "fuel_tanker":  # stub: drives there and waits, no litres move
+			e.load = 0.0
+			e.load_max = 100.0
+			e.leg = "out" if str(v.order) == "fuel_run" else ""
+			e.station = 0 if str(v.order) == "fuel_run" else -1
 		out.append(e)
 	return out
 
@@ -3569,12 +3578,14 @@ func check_vehicle_order(id: int, order: String, a: Vector2, b: Vector2) -> Dict
 	var out := {"ok": false, "reason": ""}
 	if v.is_empty() or str(v.state) == "destroyed":
 		out.reason = "ERR_UNKNOWN_VEHICLE"
-	elif not (order in ["move", "patrol", "sortie", "guard", "return", "load", "unload"]):
+	elif not (order in ["move", "patrol", "sortie", "guard", "return", "load", "unload", "fuel_run"]):
 		out.reason = "ERR_UNKNOWN_ORDER"
 	elif order != "return" and _fuel <= 0.0:
 		out.reason = "ERR_NO_FUEL"
 	elif order in ["load", "unload"] and str(v.kind) != "apc":
 		out.reason = "ERR_NOT_APC"
+	elif order == "fuel_run" and str(v.kind) != "fuel_tanker":
+		out.reason = "ERR_NOT_TANKER"
 	elif order == "load":
 		var sq := _squad(int(b.x))
 		if int(v.squad_aboard) >= 0:
@@ -3610,7 +3621,7 @@ func order_vehicle(id: int, order: String, a: Vector2, b: Vector2) -> bool:
 	v.order = order
 	v.t = 0.0
 	match order:
-		"move", "sortie", "guard":
+		"move", "sortie", "guard", "fuel_run":
 			v.order_points = [a]
 			v.waypoints = [Vector3(a.x, 0, a.y)]
 		"patrol":
@@ -3636,6 +3647,16 @@ func order_vehicle(id: int, order: String, a: Vector2, b: Vector2) -> bool:
 		v.bay_i = -1
 	v.state = "driving"
 	return true
+
+
+## Two fixed stations: one still to claim, one empty.
+func get_petrol_stations() -> Array:
+	var out := []
+	for i in 2:
+		var p := cell_to_world(_cp + Vector2i(50 - 90 * i, 20))
+		out.append({"id": i, "pos": p, "x": p.x, "y": p.z, "fuel": 1000.0 * (1 - i), "fuel_max": 1000.0,
+			"claimed": i == 1, "contested": false, "claim": float(i), "tankers": 0})
+	return out
 
 
 func set_vehicle_lights(id: int, on: bool) -> void:

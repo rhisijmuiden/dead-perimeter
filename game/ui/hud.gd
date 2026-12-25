@@ -160,7 +160,7 @@ func setup(p_world: Node, p_build: Node, p_rig: Node3D) -> void:
 			"hq_completed", "supply_inbound", "supply_delivered", "supply_rating_up",
 			"requisition_inbound", "squad_arrived", "soldier_lost", "turret_alert", "squad_promoted",
 			"sensor_alert", "mine_blast", "drone_report", "roaming_horde_spawned", "aerostat_arrived",
-			"vehicle_arrived", "vehicle_lost", "vehicle_order_done",
+			"vehicle_arrived", "vehicle_lost", "vehicle_order_done", "station_claimed", "fuel_run_ended",
 			"air_support_inbound", "decoy_dropped", "bomb_dropped", "jet_strike", "clearing_done", "trench_dug",
 			"fire_mission_done", "heli_arrived", "heli_order_done", "gunship_arrived", "gunship_done"]:
 		if world.has_signal(sig):
@@ -3940,6 +3940,37 @@ func _on_vehicle_order_done(vehicle_id: int, order: String) -> void:
 					[["ALERT_SHOW"], func() -> void: _show_vehicle(vehicle_id)], 9.0)
 		"move":
 			show_toast(tr("TOAST_VEH_IN_POSITION").format({"name": Catalog.vehicle_name(v)}), T.OK)
+
+
+func _petrol_station(id: int) -> Dictionary:
+	for st in (world.call("get_petrol_stations") if world.has_method("get_petrol_stations") else []):
+		if int(st.get("id", -1)) == id:
+			return st
+	return {}
+
+
+func _on_station_claimed(station: int, _x: float, _y: float) -> void:
+	var st := _petrol_station(station)
+	if st.is_empty():
+		return
+	var at: Vector3 = st.pos
+	var args := _where_args(at)
+	args["l"] = roundi(float(st.get("fuel", 0.0)))
+	_alerts.push("info", "petrol_station", ["ALERT_STATION_CLAIMED_TITLE"], ["ALERT_STATION_CLAIMED_BODY", args], [],
+			[["ALERT_SHOW"], func() -> void: _focus_point(at)], 10.0)
+
+
+## A fuel run that stopped by itself: the station is dry, the dead keep it, or the way is cut.
+func _on_fuel_run_ended(vehicle_id: int, station: int, reason: String) -> void:
+	var v := _vehicle_by_id(vehicle_id)
+	var st := _petrol_station(station)
+	if v.is_empty() or st.is_empty():
+		return
+	var at: Vector3 = st.pos
+	_alerts.push("info" if reason == "empty" else "danger", "petrol_station",
+			["ALERT_FUEL_RUN_" + reason.to_upper() + "_TITLE", {"name": Catalog.vehicle_name_spec(v)}],
+			["ALERT_FUEL_RUN_" + reason.to_upper() + "_BODY", _where_args(at)], [],
+			[["ALERT_ORDERS"], func() -> void: _show_vehicle(vehicle_id)], 11.0)
 
 
 ## Polls the vehicle list for what has no signal of its own: a vehicle that runs dry outside

@@ -69,6 +69,7 @@ func _run() -> void:
 	_clearing(w)
 	_trenches(w)
 	_vehicles(w)
+	_petrol(w)
 	await _research_panel(w)
 	_settings_file()
 	_settings_audio()
@@ -377,9 +378,9 @@ func _research(w: Node3D) -> void:
 	_check(st["rp"] == 20.0 and st["cp"] == 20.0 and st["best_wall_tier"] == 1, "3b start state %s" % st)
 	_check(st["job_priority"] == PackedStringArray(["defence", "water", "food", "research", "repair"]), "default priority %s" % st["job_priority"])
 	var tree: Array = w.get_research_tree()
-	# 49 nodes: step 3f + heli_payload + 8 building-level nodes (large_windmills .. prefab_huts), + mortar_pit
-	# and howitzer (artillery, defence), + attack_helicopters, airfield and gunship (air wing, intel), + jet_strikes and fuel_air_bomb (jet strikes, intel), + mlrs and laser_designation (defence), + illumination_rounds and long_burn_illumination (defence).
-	_check(tree.size() == 49 and tree[0]["id"] == "wall_t2" and tree[1]["requires"] == PackedStringArray(["wall_t2"]), "research tree %s" % [tree.slice(0, 2)])
+	# 50 nodes: step 3f + heli_payload + 8 building-level nodes (large_windmills .. prefab_huts), + mortar_pit
+	# and howitzer (artillery, defence), + attack_helicopters, airfield and gunship (air wing, intel), + jet_strikes and fuel_air_bomb (jet strikes, intel), + mlrs and laser_designation (defence), + illumination_rounds and long_burn_illumination (defence), + fuel_runs (economy).
+	_check(tree.size() == 50 and tree[0]["id"] == "wall_t2" and tree[1]["requires"] == PackedStringArray(["wall_t2"]), "research tree %s" % [tree.slice(0, 2)])
 	_check(tree[38]["id"] == "mortar_pit" and tree[38]["branch"] == "defence" and tree[38]["requires"] == PackedStringArray(["mg_drill"])
 			and tree[39]["id"] == "howitzer" and tree[39]["requires"] == PackedStringArray(["mortar_pit"]), "artillery nodes %s" % [tree.slice(38)])
 	_check(tree[40]["id"] == "attack_helicopters" and tree[40]["branch"] == "intel" and tree[40]["requires"] == PackedStringArray(["heli_payload"])
@@ -553,7 +554,7 @@ func _defence(w: Node3D) -> void:
 	for k in STATE_KEYS_3D:
 		_check(st.has(k), "get_state() has %s" % k)
 	var reqs: Array = w.get_requisitions()
-	_check(reqs.size() == 8 and reqs[2]["id"] == "aerostat" and reqs[0]["id"] == "rifle_squad" and reqs[0]["reason"] == "ERR_NO_BEDS", "requisitions at start %s" % [reqs])
+	_check(reqs.size() == 9 and reqs[2]["id"] == "aerostat" and reqs[0]["id"] == "rifle_squad" and reqs[0]["reason"] == "ERR_NO_BEDS", "requisitions at start %s" % [reqs])
 	_check(reqs[1]["reason"] == "ERR_NOT_RESEARCHED" and reqs[1].get("requires", "") == "sniper_training", "sniper team locked %s" % [reqs[1]])
 	w.debug_add_materials(20000)
 	w.debug_complete_research("barracks")
@@ -1305,6 +1306,33 @@ const VEHICLE_KEYS_3F := ["id", "kind", "name", "x", "y", "pos", "yaw", "hp", "h
 	"speed", "lights", "crew", "squad_aboard", "turret_yaw", "turret_pitch", "firing", "ammo_ok", "fuel_ok"]
 
 
+# Petrol stations: listed, a tanker next to one claims it and starts its run (item 2 of the remaining content).
+func _petrol(w: Node3D) -> void:
+	var ev := {}
+	w.connect("station_claimed", func(id, _x, _y): ev["claimed"] = id)
+	w.new_game(4242)
+	var list: Array = w.get_petrol_stations()
+	_check(list.size() >= 2, "petrol: stations on the map %d" % list.size())
+	if list.is_empty():
+		return
+	var s: Dictionary = list[0]
+	for k in ["id", "pos", "x", "y", "fuel", "fuel_max", "claimed", "contested", "claim", "tankers"]:
+		_check(s.has(k), "petrol: station has %s" % k)
+	_check(float(s["fuel"]) >= 800.0 and float(s["fuel"]) <= 1400.0 and not s["claimed"], "petrol: full and unclaimed %s" % s)
+	_check(w.debug_spawn_vehicle("fuel_tanker", s["pos"]) >= 0, "petrol: tanker spawned")
+	var v: Dictionary = w.get_vehicles()[-1]
+	_check(v["kind"] == "fuel_tanker" and float(v["load"]) == 0.0 and float(v["load_max"]) == 100.0, "petrol: tanker fields %s" % v)
+	var at := Vector2(s["x"], s["y"])
+	_check(not w.check_vehicle_order(v["id"], "fuel_run", Vector2(NAN, 0), at)["ok"], "petrol: no station at NaN")
+	_check(w.order_vehicle(v["id"], "fuel_run", at, at), "petrol: run ordered")
+	w.debug_advance(50.0)
+	v = w.get_vehicles()[-1]
+	s = w.get_petrol_stations()[0]
+	_check(ev.get("claimed", -1) == 0 and s["claimed"], "petrol: claimed by the tanker %s" % s)
+	_check(v["order"] == "fuel_run" and float(v["load"]) > 0.0 and float(s["fuel"]) < float(s["fuel_max"]), "petrol: filling up %s" % v)
+	print("petrol: %d stations, %.0f L in the tanker, leg %s" % [list.size(), v["load"], v["leg"]])
+
+
 func _vehicles(w: Node3D) -> void:
 	var ve := {}
 	w.connect("vehicle_arrived", func(id): ve["arrived"] = id)
@@ -1338,10 +1366,10 @@ func _vehicles(w: Node3D) -> void:
 	w.debug_advance(1.0)
 	var ginfo: Dictionary = w.get_cell_info(g)
 	_check(ginfo.has("bays") and ginfo["bays"].size() == 2 and ginfo["bays"][0]["vehicle"] == -1, "garage bays %s" % [ginfo.get("bays")])
-	# Requisition entries for the five vehicles.
+	# Requisition entries for the six vehicles.
 	var reqs: Array = w.get_requisitions()
 	var mrap_req: Array = reqs.filter(func(q): return q["id"] == "mrap")
-	_check(reqs.size() == 8 and mrap_req.size() == 1 and mrap_req[0]["crew"] == 3 and mrap_req[0]["bay"] == "M", "vehicle requisitions %s" % [mrap_req])
+	_check(reqs.size() == 9 and mrap_req.size() == 1 and mrap_req[0]["crew"] == 3 and mrap_req[0]["bay"] == "M", "vehicle requisitions %s" % [mrap_req])
 	# A debug MRAP on the path: move order, then return to its garage bay.
 	var at: Vector3 = w.cell_to_world(r + Vector2i(2, 0))
 	var id: int = w.debug_spawn_vehicle("mrap", at)

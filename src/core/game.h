@@ -628,7 +628,7 @@ constexpr float BAY_REPAIR_PCT_PER_MATERIAL = 5.0f; // ... 1 material per 5 %
 constexpr float APRON_DECAY_PCT_H = 1.0f; // parked outside (no free bay): -1 % per in-game hour
 constexpr float APRON_DECAY_FLOOR = 0.1f; // never below 10 % from standing around
 // Vehicles.
-constexpr int VEH_KINDS = 5;
+constexpr int VEH_KINDS = 6;
 constexpr int VEH_MAX = 12; // alive + inbound + wrecks (soft cap for the requisition check)
 constexpr float VEH_TOUCH_DPS = 3.0f; // per walker touching a vehicle (before armour)
 constexpr float VEH_CRUSH_SPEED = 1.0f; // m/s: tanks / APCs crush walkers above this
@@ -686,7 +686,22 @@ constexpr int VEH_BLOCK_ROUNDS_MAX = 12; // re-plans around / back-offs per goal
 constexpr float VEH_AVOID_PENALTY = 6.0f; // extra A* cost per cell next to the blocking vehicle
 constexpr float VEH_SEPARATION_RATE = 3.0f; // m/s: overlapping hulls are pushed apart this fast
 constexpr float CONVOY_SPACING_M = 9.0f; // convoys queue along the road this far apart
-// Weapons: 0 .50 cal HMG, 1 30 mm autocannon, 2 120 mm gun, 3 coax MG, 4 rocket pod (fire missions only).
+// Petrol stations and the fuel run (docs/ARCHITECTURE.md "Petrol stations and the fuel run").
+constexpr int STATION_FUEL_MIN = 800, STATION_FUEL_MAX = 1400; // litres left in the tanks, steps of 50
+constexpr float STATION_CLAIM_R = 16.0f; // own vehicle or soldier this close to the station's centre ...
+constexpr float STATION_CLEAR_R = 25.0f; // ... no dead within this ...
+constexpr float STATION_CLAIM_S = 6.0f; // ... for this long: claimed for good
+constexpr float STATION_CHECK_S = 0.25f;
+constexpr float STATION_PICK_R = 14.0f; // a fuel-run order this close to a station's centre means that station
+constexpr float STATION_REACH_M = 16.0f; // tanker centre to station centre: the hose reaches
+constexpr float TANKER_LOAD_L = 100.0f;
+constexpr float TANKER_FILL_S = 30.0f, TANKER_DRAIN_S = 20.0f; // for a full load
+constexpr float TANKER_WAIT_S = 30.0f; // at a station the dead will not let it claim: then the run is off
+constexpr float TANKER_KILL_R = 9.0f, TANKER_HURT_R = 20.0f, TANKER_HURT_DMG = 160.0f; // destroyed with a load
+constexpr float TANKER_STRUCT_R = 6.0f, TANKER_STRUCT_DMG = 400.0f, TANKER_VEHICLE_DMG = 500.0f;
+constexpr float TANKER_NOISE = 2.5f; // x NOISE_VEH_WRECK
+// Weapons: 0 .50 cal HMG, 1 30 mm autocannon, 2 120 mm gun, 3 coax MG, 4 rocket pod (fire missions only),
+// 5 none.
 // Ammo per shot from the global pool.
 constexpr float HMG_RANGE = 70.0f, HMG_INTERVAL = 0.12f, HMG_DAMAGE = 120.0f;
 constexpr float CANNON_RANGE = 90.0f, CANNON_INTERVAL = 0.4f, CANNON_SPLASH = 2.5f, CANNON_DAMAGE = 200.0f;
@@ -694,7 +709,8 @@ constexpr float TANK_RANGE = 150.0f, TANK_RELOAD = 6.0f, TANK_SPLASH = 7.0f, TAN
 constexpr float TANK_MIN_RANGE = 15.0f;
 constexpr float COAX_RANGE = 60.0f, COAX_INTERVAL = 0.1f, COAX_HIT = 0.35f, COAX_DAMAGE = 100.0f;
 constexpr int WEAPON_ROCKETS = 4;
-constexpr int AMMO_PER_SHOT[5] = { 1, 3, 20, 1, MLRS_AMMO };
+constexpr int WEAPON_NONE = 5;
+constexpr int AMMO_PER_SHOT[6] = { 1, 3, 20, 1, MLRS_AMMO, 0 };
 constexpr int HMG_TRACER_EVERY = 3;
 
 // Research nodes in tree order (docs/ARCHITECTURE.md "Research nodes").
@@ -748,6 +764,7 @@ enum class Research : uint8_t {
 	LaserDesignation, // artillery: MLRS precision rockets on a marked target (defence, after mlrs + sniper_training)
 	IlluminationRounds, // artillery: mortar flares (defence, after mortar_pit)
 	LongBurnIllumination, // artillery: howitzer flares (defence, after howitzer + illumination_rounds)
+	FuelRuns, // fuel tanker + fuel runs from petrol stations (economy, after motor_pool)
 	Count
 };
 constexpr int RESEARCH_COUNT = static_cast<int>(Research::Count);
@@ -1073,9 +1090,9 @@ struct AirCheck {
 };
 
 // Step 3f vehicles (game_vehicles.cpp).
-enum class VehicleKind : uint8_t { Patrol4x4, Mrap, Apc, Mbt, Mlrs };
+enum class VehicleKind : uint8_t { Patrol4x4, Mrap, Apc, Mbt, Mlrs, FuelTanker };
 struct VehicleInfo {
-	const char *id; // requisition id: "patrol_4x4" / "mrap" / "apc" / "mbt" / "mlrs"
+	const char *id; // requisition id: "patrol_4x4" / "mrap" / "apc" / "mbt" / "mlrs" / "fuel_tanker"
 	const char *name; // generic English name prefix ("Patrol", "MRAP", "APC", "Tank")
 	int cls; // 0 light, 1 medium, 2 heavy (heavy needs a heavy hangar bay)
 	int cp;
@@ -1083,7 +1100,7 @@ struct VehicleInfo {
 	float hp;
 	float armour; // damage taken x (1 - armour)
 	float speed_off, speed_road; // m/s
-	int weapon; // 0 .50 cal, 1 30 mm, 2 120 mm (+ coax), 4 rocket pod
+	int weapon; // 0 .50 cal, 1 30 mm, 2 120 mm (+ coax), 4 rocket pod, 5 none
 	float hit; // .50 cal hit chance
 	float noise_move, noise_idle;
 	float fuel_h; // litres per in-game hour while moving
@@ -1112,8 +1129,8 @@ bool veh_wide(VehicleKind k);
 const VehicleInfo &vehicle_info(VehicleKind k);
 inline float vehicle_bound_r(VehicleKind k) { return vehicle_info(k).length * 0.5f; } // circle around the centre holding the hull
 int vehicle_kind_from_id(const std::string &id); // -1 unknown
-enum class VehOrder : uint8_t { Return, Move, Patrol, Sortie, Guard, Load };
-const char *veh_order_name(VehOrder o); // "return" / "move" / "patrol" / "sortie" / "guard" / "load"
+enum class VehOrder : uint8_t { Return, Move, Patrol, Sortie, Guard, Load, FuelRun };
+const char *veh_order_name(VehOrder o); // "return" / "move" / "patrol" / "sortie" / "guard" / "load" / "fuel_run"
 enum class VehState : uint8_t { Parked, Driving, Engaging, Loading, Destroyed, Inbound };
 const char *veh_state_name(VehState s);
 // What an artillery piece fires. Shell (mortar pit, howitzer: HE) or an MLRS rocket.
@@ -1131,6 +1148,23 @@ struct LauncherState {
 	float roll_t = 0.0f; // seconds since the order without standing ready
 	float load_t = 0.0f; // reloading: seconds into the next rocket
 	bool rolled = false; // came out of its bay for this mission: drives back in afterwards
+};
+// Fuel tanker: what it carries and where it is on its fuel run (None = no run). On the way home the
+// vehicle's own order is Return, so bays and re-parking work as for every vehicle.
+enum class TankerLeg : uint8_t { None, Out, Fill, Home, Drain };
+struct TankerState {
+	float load = 0.0f; // litres
+	TankerLeg leg = TankerLeg::None;
+	int station = -1; // index into TerrainMap::stations
+	int bay = 0; // fill-up spot 0 / 1
+	float wait_t = 0.0f; // at an unclaimed station
+};
+// A petrol station's state (TerrainMap::stations has the place).
+struct PetrolSite {
+	float fuel = 0.0f, fuel_max = 0.0f;
+	bool claimed = false;
+	bool contested = false; // own people there, but the dead too: not claiming
+	float claim_t = 0.0f; // seconds of STATION_CLAIM_S
 };
 struct Vehicle {
 	int id = 0;
@@ -1160,6 +1194,7 @@ struct Vehicle {
 	float impact_x = 0.0f, impact_y = 0.0f, impact_t = 1e9f; // last splash impact (render), seconds since
 	// Bay (home building structure index, bay 0/1), -1 = none.
 	LauncherState mlrs; // rocket launcher only
+	TankerState tanker; // fuel tanker only
 	int home = -1, bay = -1;
 	bool in_bay = false;
 	bool on_apron = false; // parked outside (no free bay)
@@ -1509,6 +1544,9 @@ struct GameEvent {
 		GunshipArrived, // cell = airstrip origin
 		GunshipFired, // key = weapon id, f = x, g = y (aircraft), a = airstrip structure index
 		GunshipImpact, // key = weapon id, f = x, g = y, a = kills
+		StationClaimed, // petrol station: a = index, f = x, g = y (metres)
+		FuelRunEnded, // a = vehicle id, b = station, key = "empty" / "dead" (could not claim) / "blocked", name
+		TankerExploded, // with fuel aboard (after its VehicleLost): a = kills, f = x, g = y
 		GunshipDone // cell = airstrip origin, a = kills (back on the strip after a sortie)
 	};
 	Type type = DayStarted;
@@ -1825,6 +1863,11 @@ public:
 	const std::vector<GunshipShell> &gunship_shells() const { return gunship_shells_; }
 	float gunship_noise() const;
 	bool target_spotted(float x, float y) const; // seen, or inside a contact ring (+ margin)
+	// Petrol stations (game_petrol.cpp); same order as terrain.stations.
+	const std::vector<PetrolSite> &petrol_sites() const { return petrol_; }
+	PetrolSite &petrol_site_mut(int i) { return petrol_[static_cast<size_t>(i)]; } // tests
+	int petrol_station_near(float x, float y, float r = STATION_PICK_R) const; // nearest within r, -1 none
+	int petrol_tankers(int station) const; // tankers on a run to it
 	float mlrs_noise() const { return NOISE_MLRS * mlrs_noise_; }
 	Vec2 launch_point(const Vehicle &v) const; // where it would fire from: its apron when it is in a bay
 	static bool launcher_standing(const Vehicle &v); // not driving anywhere
@@ -2257,6 +2300,14 @@ private:
 	void vehicle_pick_bay(Vehicle &v);
 	void vehicles_building_lost(int idx);
 	void vehicle_squads(float dt);
+	void reset_petrol();
+	void update_petrol(float dt);
+	void update_tanker(Vehicle &v, float dt, bool night);
+	bool tanker_depart(Vehicle &v);
+	void tanker_go_home(Vehicle &v);
+	void tanker_end_run(Vehicle &v, const char *why);
+	void flush_tanker_blasts();
+	bool own_people_near(Vec2 c, float r) const;
 	// planned: check_vehicle_order's result for this order (its first leg is reused instead of searched again).
 	// best_effort (convoys, returns): no route = drive to the reachable cell nearest the goal instead.
 	// avoid: cells penalised in the search (playtest: around a blocking vehicle).
@@ -2795,6 +2846,9 @@ private:
 	float wreck_noise_ = 0.0f; // 0..1 activity
 	float tank_gun_noise_ = 0.0f;
 	Vec2 convoy_entry_;
+	std::vector<PetrolSite> petrol_;
+	float petrol_t_ = 0.0f;
+	std::vector<Vec2> tanker_blasts_; // tankers lost with a load this step
 	// A* scratch (mutable: check_vehicle_order plans routes from a const method).
 	mutable std::vector<float> astar_g_;
 	mutable std::vector<int32_t> astar_from_;
