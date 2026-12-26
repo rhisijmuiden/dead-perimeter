@@ -148,6 +148,17 @@ Info screen and the main menu show it. The build number is the CI run number, so
 | pull request, other branch | `0.5.0-dev.123` | development |
 | source (no `build_info.json`) | `0.5.0` | development |
 
+### Installer and releases
+
+`installer/deadperimeter.iss` (Inno Setup, built in CI) makes `DeadPerimeter-Setup-<version>.exe`. It
+installs per user in `%LOCALAPPDATA%\Programs\Dead Perimeter`, so installing and updating never ask for
+administrator rights. Test and production replace each other; settings in `%APPDATA%` stay. CI installs,
+starts, reinstalls and uninstalls every installer (`installer/test_install.ps1`).
+
+- Push to `test`: GitHub pre-release `v0.5.0-test.123`. Push to `main`: release `v0.5.0`.
+- A production release needs a new `VERSION`; a push to `main` with an old one publishes nothing.
+- The installer is not code-signed, so Windows SmartScreen warns on the first start.
+
 The update check and channel switch are not built yet; the Info screen shows them disabled.
 
 ## Contract changes (C++ side, prototype step 2)
