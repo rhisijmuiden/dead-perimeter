@@ -930,7 +930,7 @@ TEST_CASE("research: sniper_training, auto_turret, ciws nodes") {
 	CHECK(research_info(cw).prereq2 == static_cast<int>(Research::WallT6));
 	CHECK(std::string(research_info(cw).unlocks) == "ciws");
 	CHECK(research_for_kind(Kind::Ciws) == cw);
-	CHECK(RESEARCH_COUNT == 54); // outposts: + 2; coal plant: + grid_repair, coal_power; petrol: + fuel_runs; illumination: + 2; step 3e: + 6 intel nodes; step 3f: + 3 vehicle nodes; air support: + heli_payload; building levels: + 8; artillery: + mortar_pit, howitzer; air wing: + attack_helicopters, airfield, gunship; jet strikes: + jet_strikes, fuel_air_bomb; MLRS: + mlrs, laser_designation
+	CHECK(RESEARCH_COUNT == 55); // drone thermal: + 1; outposts: + 2; coal plant: + grid_repair, coal_power; petrol: + fuel_runs; illumination: + 2; step 3e: + 6 intel nodes; step 3f: + 3 vehicle nodes; air support: + heli_payload; building levels: + 8; artillery: + mortar_pit, howitzer; air wing: + attack_helicopters, airfield, gunship; jet strikes: + jet_strikes, fuel_air_bomb; MLRS: + mlrs, laser_designation
 	Game g;
 	g.new_game(42);
 	g.rp = 1000.0f;

@@ -891,7 +891,7 @@ RESEARCH_MOTION_SENSORS_DESC,Cheap posts that spot walkers within 18 m and raise
 RESEARCH_MINEFIELDS,Minefields,Mijnenvelden
 RESEARCH_MINEFIELDS_DESC,"Lay fields of mines on open ground: 4 materials a mine. Kills within 3 m, very loud.","Leg mijnenvelden op open grond: 4 materialen per mijn. Doodt binnen 3 m, erg luid."
 RESEARCH_DRONES,Drones,Drones
-RESEARCH_DRONES_DESC,"Drone stations: an infrared drone flies to alerts, looks 35 m around and reports.","Dronestations: een infrarooddrone vliegt naar meldingen, kijkt 35 m rond en meldt wat hij ziet."
+RESEARCH_DRONES_DESC,"Drone stations: a camera drone flies to alerts, looks 35 m around and reports. Dense smoke blinds it.","Dronestations: een cameradrone vliegt naar meldingen, kijkt 35 m rond en meldt wat hij ziet. Dikke rook maakt hem blind."
 RESEARCH_RADAR,Radar,Radar
 RESEARCH_RADAR_DESC,"Radar towers mark walker groups within 150 m every 4 s. Groups only, no models.","Radartorens markeren elke 4 s groepen lopers binnen 150 m. Alleen groepen, geen modellen."
 RESEARCH_RADAR_RANGE,Long-range radar,Langeafstandsradar
@@ -1489,6 +1489,8 @@ RESEARCH_OUTPOST_KIT,Outpost kit,Buitenpost
 RESEARCH_OUTPOST_KIT_DESC,"An outpost truck (100 CP, garage bay, crew of 5) unfolds anywhere into a quiet post: radar 100 m, sight 60 m, one machine gun.","Een buitenpostwagen (100 CP, garageplek, 5 man) klapt overal uit tot een stille post: radar 100 m, zicht 60 m, één mitrailleur."
 RESEARCH_CAMOUFLAGE_NETTING,Camouflage netting,Camouflagenetten
 RESEARCH_CAMOUFLAGE_NETTING_DESC,"The dead find an outpost from 15 m instead of 30 m, as long as it does not fire.","De doden vinden een buitenpost pas op 15 m in plaats van 30 m, zolang hij niet schiet."
+RESEARCH_DRONE_THERMAL,Drone thermal camera,Thermische dronecamera
+RESEARCH_DRONE_THERMAL_DESC,"Drones see the dead through smoke: dense smoke no longer blinds them.","Drones zien de doden door rook heen: dikke rook maakt ze niet meer blind."
 SEL_LEVEL_STAT_SPAN,Span,Overspanning
 SEL_LEVEL_STAT_M_VALUE,{v} m,{v} m
 LEVEL_RADAR_TOWER_1,Heavy radar,Zware radar

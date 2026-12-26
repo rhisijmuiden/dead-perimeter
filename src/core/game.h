@@ -830,6 +830,7 @@ enum class Research : uint8_t {
 	CoalPower, // start up the coal plant (economy, after grid_repair)
 	OutpostKit, // outpost kit truck (intel, after radar + motor_pool)
 	CamouflageNetting, // deployed outposts are found from half as far (intel, after outpost_kit)
+	DroneThermal, // drone thermal camera: drones see through smoke (intel, after drones)
 	Count
 };
 constexpr int RESEARCH_COUNT = static_cast<int>(Research::Count);

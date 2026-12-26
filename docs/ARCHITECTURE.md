@@ -3358,7 +3358,8 @@ Events are read once each after they are pushed (`smoke_ev_seen_`, reset when th
 - **Fog of war**: after the eye sources are stamped, every visibility cell whose centre has point depth
   >= `SMOKE_BLOCK` is cleared; then motion sensors, the attack helicopter and the gunship are stamped
   again (radar contacts are separate and unaffected). The drone's report does not count walkers in dense
-  smoke. Artillery spotting follows (`point_seen` or a contact).
+  smoke, unless the intel research `drone_thermal` (after `drones`, 40 RP) is done: then the flying drone's
+  disc is stamped again with the thermal senses and its report counts walkers in smoke. Artillery spotting follows (`point_seen` or a contact).
 
 ### API (DPWorld, dev / tests)
 

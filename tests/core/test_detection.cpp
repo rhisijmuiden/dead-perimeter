@@ -108,7 +108,7 @@ float dist_xy(float ax, float ay, float bx, float by) { return std::hypot(ax - b
 // ---------------------------------------------------------------- research + catalogue
 
 TEST_CASE("intel research branch: six nodes, prerequisites, unlocks") {
-	CHECK(RESEARCH_COUNT == 54); // outposts: + 2; coal plant: + grid_repair, coal_power; petrol: + fuel_runs; illumination: + 2; step 3f: + 3 vehicle nodes; air support: + heli_payload (appended, intel); building levels: + 8; artillery: + 2; air wing: + attack_helicopters, airfield, gunship; jet strikes: + jet_strikes, fuel_air_bomb; MLRS: + mlrs, laser_designation
+	CHECK(RESEARCH_COUNT == 55); // drone thermal: + 1; outposts: + 2; coal plant: + grid_repair, coal_power; petrol: + fuel_runs; illumination: + 2; step 3f: + 3 vehicle nodes; air support: + heli_payload (appended, intel); building levels: + 8; artillery: + 2; air wing: + attack_helicopters, airfield, gunship; jet strikes: + jet_strikes, fuel_air_bomb; MLRS: + mlrs, laser_designation
 	const char *ids[6] = { "motion_sensors", "minefields", "drones", "radar", "radar_range", "aerostat" };
 	const int costs[6] = { 20, 30, 35, 50, 40, 60 };
 	const float hours[6] = { 2, 3, 3, 4, 3, 5 };
@@ -1149,4 +1149,43 @@ TEST_CASE("drone: recall with auto-investigate on stays docked until full and a 
 	at_mut(g, st).drone.battery = 1.0f;
 	REQUIRE(g.drone_investigate(st, d.x + 30.0f, d.y));
 	CHECK_FALSE(d.recalled);
+}
+
+TEST_CASE("drone: dense smoke blinds the camera; the drone_thermal research sees through it") {
+	CHECK(research_info(research_from_id("drone_thermal")).prereq == research_from_id("drones"));
+	CHECK(std::string(research_info(research_from_id("drone_thermal")).branch) == "intel");
+	for (int thermal = 0; thermal < 2; ++thermal) {
+		CAPTURE(thermal);
+		Game g;
+		const CellPos cp = setup(g);
+		g.complete_research_now("drones");
+		if (thermal) {
+			g.complete_research_now("drone_thermal");
+		}
+		const CellPos st{ cp.x + 6, cp.y + 6 };
+		REQUIRE(g.place("generator", { cp.x + 4, cp.y + 6 }, 0));
+		REQUIRE(g.place("drone_station", st, 0));
+		const CellPos sc{ cp.x + 40, cp.y };
+		REQUIRE(g.place("generator", { sc.x, sc.y + 2 }, 0));
+		REQUIRE(g.place("motion_sensor", sc, 0));
+		run(g, 0.5f);
+		const Vec2 p = centre(sc);
+		for (int i = 0; i < 12; ++i) {
+			frozen(g, p.x + 4.0f + static_cast<float>(i % 4), p.y + static_cast<float>(i / 4));
+		}
+		const Vec2 gp{ p.x + 5.5f, p.y + 1.0f };
+		g.debug_smoke(gp.x, gp.y, 10.0f, 2.0f, 600.0f); // a dense bank over the whole group
+		std::vector<GameEvent> evs = run(g, 0.5f);
+		REQUIRE(count(evs, GameEvent::SensorAlert) == 1); // the sensor feels movement through smoke
+		const DroneState &d = at(g, st).drone;
+		run(g, 10.0f);
+		REQUIRE(d.state == DroneMode::OnStation);
+		if (thermal) {
+			CHECK(g.point_seen(gp.x, gp.y)); // (without it the motion sensor's disc still shows the spot)
+		}
+		evs = run(g, 21.0f);
+		const GameEvent *r = find(evs, GameEvent::DroneReport);
+		REQUIRE(r != nullptr);
+		CHECK(r->a == (thermal ? 10 : 0));
+	}
 }
