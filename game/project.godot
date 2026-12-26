@@ -23,6 +23,7 @@ config/icon="res://icon.svg"
 
 Settings="*res://autoload/settings.gd"
 Sfx="*res://autoload/sfx.gd"
+Updater="*res://autoload/updater.gd"
 
 [display]
 

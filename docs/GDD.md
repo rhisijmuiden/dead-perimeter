@@ -15,7 +15,7 @@ This is the design: what the game should be. What is already built, with exact n
 | Air | Scout helicopter flights, jet strikes, attack helicopters, airstrip with Spectre gunship and gunner seat, drones, aerostat | Own transport helicopters, own jets, aerial mines |
 | Economy | Supply line with command rating, supply depots, survivors, research, fuel runs from petrol stations, the coal plant with its old high-voltage line, wind power, batteries, generators, switchboard | Solar, substations, coal mine, regional pumping station and water treatment |
 | Modes | Survival, Creative, fog of war toggle | Rush timer and other settings, saving, scenarios |
-| Around the game | EN + NL, graphics presets, first sounds | Night report, radio, photo mode, installer, in-game updater |
+| Around the game | EN + NL, graphics presets, first sounds, Windows installer, in-game updater | Night report, radio, photo mode |
 
 ## 1. Pitch
 
@@ -408,7 +408,7 @@ Every dawn opens a short **night report** (skippable, always available from the 
 | VFX | GPU particles for fire, smoke, muzzle flash, explosions; decals for scorch marks |
 | Target | Windows 10/11 x64; target 60+ fps at 1080p on an RTX 3060 during a full night (measured 2026-12-24: 91–97 fps on High) |
 | i18n | English default, Dutch translation from day one (Godot `TranslationServer`, CSV/PO files); no hardcoded strings |
-| Updater | (Step 4; as built the Info screen only shows the version) In-game **Info** screen: current version, "Check for updates", "Update now". Pulls from **GitHub Releases**: `main` builds publish as stable releases, `test` builds as pre-releases. Channel switch (Production / Test) in the Info screen. Downloads are verified (SHA-256 + signature) before replacing files; a small launcher swaps files and restarts the game |
+| Updater | In-game **Info** screen: current version, "Check for updates", "Update now" and a channel switch (Production / Test). Pulls from **GitHub Releases**: `main` publishes stable releases, `test` publishes pre-releases. Every download is checked against its SHA-256; the Windows installer then replaces the files and restarts the game (docs/ARCHITECTURE.md, Versioning) |
 | Branches | `main` = production, `test` = test channel; work goes via PRs into `test`, then `test` → `main` for a release |
 | CI | GitHub Actions: build Windows export, run C++ unit tests, attach build + checksums to the release |
 
