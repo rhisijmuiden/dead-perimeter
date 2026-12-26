@@ -10,6 +10,7 @@ build/
 game/bin/*.dll
 game/bin/*.so
 game/bin/*.dylib
+game/build_info.json
 game/.godot/
 export/
 __pycache__/
