@@ -5,9 +5,11 @@ extends Node
 signal locale_changed(locale: String)
 signal graphics_quality_changed(quality: int)
 signal volume_changed
+signal update_channel_changed
 
 const PATH := "user://settings.cfg"
 const LOCALES := ["en", "nl"]
+const UPDATE_CHANNELS := [BuildInfo.CHANNEL_PRODUCTION, BuildInfo.CHANNEL_TEST]
 
 var locale := "en"
 ## Turns off pulses and slide-ins (BRAND.md §7.9). No UI yet; edit settings.cfg.
@@ -30,6 +32,9 @@ var graphics_quality := GRAPHICS_DEFAULT
 const VOLUME_DEFAULT := 80
 var volume_master := VOLUME_DEFAULT
 var volume_effects := VOLUME_DEFAULT
+
+## Which releases the updater looks at. Until the player picks one: the channel of this build.
+var update_channel := _default_channel()
 
 ## Seed for the next game. -1 = pick a random one.
 var pending_seed := -1
@@ -74,6 +79,8 @@ func load_text(text: String) -> bool:
 	graphics_quality = _cfg_int(cfg, "graphics", "quality", GRAPHICS_DEFAULT, 0, 3)
 	volume_master = _cfg_int(cfg, "audio", "master", VOLUME_DEFAULT, 0, 100)
 	volume_effects = _cfg_int(cfg, "audio", "effects", VOLUME_DEFAULT, 0, 100)
+	var channel: Variant = cfg.get_value("updates", "channel", "")
+	update_channel = channel if channel is String and channel in UPDATE_CHANNELS else _default_channel()
 	return true
 
 
@@ -120,6 +127,19 @@ func set_volume_effects(value: int) -> void:
 	volume_changed.emit()
 
 
+func set_update_channel(value: String) -> void:
+	if value not in UPDATE_CHANNELS or value == update_channel:
+		return
+	update_channel = value
+	save()
+	update_channel_changed.emit()
+
+
+static func _default_channel() -> String:
+	var own: String = BuildInfo.current()["channel"]
+	return own if own in UPDATE_CHANNELS else BuildInfo.CHANNEL_PRODUCTION
+
+
 func set_locale(value: String) -> void:
 	if value not in LOCALES or value == locale:
 		return
@@ -138,6 +158,11 @@ func save() -> void:
 	_cfg.set_value("graphics", "quality", graphics_quality)
 	_cfg.set_value("audio", "master", volume_master)
 	_cfg.set_value("audio", "effects", volume_effects)
+	# Not written while it is the default, so installing the other channel by hand switches along.
+	if update_channel != _default_channel():
+		_cfg.set_value("updates", "channel", update_channel)
+	elif _cfg.has_section_key("updates", "channel"):
+		_cfg.erase_section_key("updates", "channel")
 	_cfg.save(PATH)
 
 

@@ -58,6 +58,7 @@ func _run() -> void:
 
 	print("Dead Perimeter ", w.get_version())
 	_build_info(w)
+	_updater()
 	_economy(w)
 	_research(w)
 	_hq(w)
@@ -1317,6 +1318,32 @@ func _build_info(w: Node3D) -> void:
 	for bad in ["", "not json", "[1]", '{"channel":"test"}']:
 		_check(BuildInfo.parse(bad, "9.9.9") == dev, "bad build info ignored: " + bad)
 	_check(BuildInfo.parse('{"version":"1.0.0","channel":"nightly"}', "")["channel"] == "development", "unknown channel = development")
+
+
+# Which release the updater offers, from a list shaped like GitHub's.
+func _updater() -> void:
+	var U: GDScript = load("res://autoload/updater.gd")
+	var pre := "https://example.test/dl/"
+	var rel := func(tag: String, over := {}, asset_over := {}) -> Dictionary:
+		var file := "DeadPerimeter-Setup-%s.exe" % tag.trim_prefix("v")
+		var asset := {"name": file, "digest": "sha256:" + "ab".repeat(32), "size": 5.0, "browser_download_url": pre + tag + "/" + file}
+		asset.merge(asset_over, true)
+		var r := {"tag_name": tag, "draft": false, "prerelease": tag.contains("-test."), "published_at": "2026-12-26T10:00:00Z", "assets": [asset]}
+		r.merge(over, true)
+		return r
+	var list := [rel.call("v0.5.0-test.9"), rel.call("v0.5.0-test.10"), rel.call("v0.5.0"), rel.call("v0.10.0"), rel.call("v0.9.0"), rel.call("nightly"), 7]
+	_check(U.pick_release(list, "test", pre).get("version") == "0.5.0-test.10", "updater: newest test build")
+	_check(U.pick_release(list, "production", pre).get("version") == "0.10.0", "updater: newest production build")
+	_check(U.pick_release([], "test", pre).is_empty() and U.pick_release({}, "test", pre).is_empty(), "updater: no releases")
+	for bad: Dictionary in [rel.call("v1.0.0", {"draft": true}), rel.call("v1.0.0", {"prerelease": true}), rel.call("v1.0.0", {"assets": []}),
+			rel.call("v1.0.0", {}, {"digest": null}), rel.call("v1.0.0", {}, {"digest": "sha256:12"}), rel.call("v1.0.0", {}, {"size": 0.0}),
+			rel.call("v1.0.0", {}, {"browser_download_url": "https://evil.test/x.exe"}), rel.call("v1.0.0/../x")]:
+		_check(U.pick_release([bad], "production", pre).is_empty(), "updater: refused " + str(bad))
+	var test_9 := {"version": "0.5.0-test.9", "channel": "test"}
+	_check(U.is_update({"version": "0.5.0-test.10", "channel": "test"}, test_9), "updater: newer test build")
+	_check(not U.is_update(test_9, test_9), "updater: same build is no update")
+	_check(not U.is_update({"version": "0.5.0-test.8", "channel": "test"}, test_9), "updater: older build is no update")
+	_check(U.is_update({"version": "0.4.0", "channel": "production"}, test_9), "updater: other channel is a switch")
 
 
 # `n` free cells in a row (x direction), near the command post.

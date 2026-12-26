@@ -31,7 +31,22 @@ INFO_CHANNEL_PRODUCTION,Production,Productie
 INFO_CHANNEL_TEST,Test,Test
 INFO_CHECK_UPDATES,Check for updates,Zoek naar updates
 INFO_UPDATE_NOW,Update now,Nu bijwerken
-INFO_UPDATER_LATER,"Updates and channels arrive in a later build. Until then, install new builds by hand.",Updates en kanalen komen in een latere versie. Installeer nieuwe versies tot die tijd met de hand.
+INFO_INSTALL,Install and restart,Installeren en herstarten
+UPDATE_CHECKING,Looking for updates…,Zoeken naar updates…
+UPDATE_UP_TO_DATE,You have the newest version of this channel.,Je hebt de nieuwste versie van dit kanaal.
+UPDATE_NONE,This channel has no version yet.,Dit kanaal heeft nog geen versie.
+UPDATE_AVAILABLE,"Version {v} is ready to download ({date}, {mb} MB).","Versie {v} staat klaar om te downloaden ({date}, {mb} MB)."
+UPDATE_DOWNLOADING,"Downloading, {done} of {mb} MB. You can keep playing.","Downloaden, {done} van {mb} MB. Je kunt gewoon doorspelen."
+UPDATE_READY,Version {v} is downloaded and checked. The game restarts to install it.,Versie {v} is gedownload en gecontroleerd. Het spel herstart om te installeren.
+UPDATE_NOT_INSTALLED,This copy was not put here by the installer and cannot update itself.,Deze kopie is niet met de installer geplaatst en kan zichzelf niet bijwerken.
+UPDATE_ERR_NETWORK,No connection to GitHub. Check your internet and try again.,Geen verbinding met GitHub. Controleer je internet en probeer het opnieuw.
+UPDATE_ERR_BUSY,GitHub allows no more checks for now. Try again in an hour.,GitHub staat even geen controles meer toe. Probeer het over een uur opnieuw.
+UPDATE_ERR_SERVER,GitHub gave an answer the game cannot read. Try again later.,GitHub gaf een antwoord dat het spel niet kan lezen. Probeer het later opnieuw.
+UPDATE_ERR_DOWNLOAD,The download stopped halfway. Check for updates and try again.,De download is halverwege gestopt. Zoek opnieuw naar updates.
+UPDATE_ERR_CHECKSUM,The download is damaged and was not installed. Check for updates and try again.,De download is beschadigd en is niet geïnstalleerd. Zoek opnieuw naar updates.
+UPDATE_ERR_START,Windows did not start the installer. Check for updates and try again.,Windows heeft de installer niet gestart. Zoek opnieuw naar updates.
+CONFIRM_UPDATE_TITLE,Update and restart?,Bijwerken en herstarten?
+CONFIRM_UPDATE_BODY,This game is not saved. Update now and the base is lost.,"Dit spel wordt niet bewaard. Werk je nu bij, dan is de basis verloren."
 INFO_CREDITS,"Fonts: Barlow, Barlow Condensed and Big Shoulders Stencil, under the SIL Open Font License 1.1. Made with Godot Engine.","Lettertypen: Barlow, Barlow Condensed en Big Shoulders Stencil, onder de SIL Open Font License 1.1. Gemaakt met Godot Engine."
 INFO_DEV_STUB,"dev stub, no C++ world","dev-stub, zonder C++-wereld"
 PAUSE_TITLE,Paused,Gepauzeerd
