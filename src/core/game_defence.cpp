@@ -1104,7 +1104,9 @@ void Game::soldier_target(Soldier &so, const Squad &q, float range, bool elevate
 	const bool sniper = q.kind == SquadKind::Sniper;
 	const float r2 = range * range;
 	const bool hash = horde_query_cheaper(range);
-	if (elevated) {
+	// Smoke near: the elevated pick goes through the candidate heap too (a ray per candidate tried).
+	const bool smoky = smoke_.any() && smoke_.near(so.x, so.y, range);
+	if (elevated && !smoky) {
 		int best = -1;
 		float best_d2 = r2;
 		bool best_attacking = false;
@@ -1177,7 +1179,7 @@ void Game::soldier_target(Soldier &so, const Squad &q, float range, bool elevate
 		std::pop_heap(cands.begin(), cands.end(), worse);
 		cands.pop_back();
 		const size_t i = static_cast<size_t>(c.j);
-		if (line_of_sight(so.x, so.y, horde.x[i], horde.y[i])) {
+		if ((elevated || line_of_sight(so.x, so.y, horde.x[i], horde.y[i])) && !(smoky && smoke_.blocks(so.x, so.y, horde.x[i], horde.y[i]))) {
 			so.target = c.j;
 			return;
 		}
@@ -1393,6 +1395,7 @@ void Game::update_soldier(Squad &q, Soldier &so, size_t k, float dt, bool night)
 	if ((!light_pools_.empty() && in_searchlight(horde.x[t], horde.y[t])) || in_flare(horde.x[t], horde.y[t])) {
 		chance *= SEARCHLIGHT_SOLDIER_MULT; // power-grid pass: a walker caught in a searchlight or under a flare
 	}
+	chance *= SmokeField::hit_mult(smoke_depth(so.x, so.y, horde.x[t], horde.y[t])); // thin smoke in the line of fire
 	chance = clampf(chance, 0.0f, 1.0f);
 	const bool hit = defence_rng_.chance(chance);
 	if (hit) {
@@ -1821,6 +1824,9 @@ void Game::update_ciws(Structure &s, int idx, float dt) {
 	};
 	// Densest group: the grid cell with the most walkers in range and arc (ties: nearest); the
 	// target is the nearest walker in that cell.
+	// Smoke: a group whose nearest walker is behind dense smoke is not picked (one ray per group).
+	const bool smoky = smoke_.any() && smoke_.near(c.x, c.y, CIWS_RANGE);
+	auto hidden = [&](int j) { return smoky && smoke_.blocks(c.x, c.y, horde.x[static_cast<size_t>(j)], horde.y[static_cast<size_t>(j)]); };
 	auto pick = [&]() {
 		int best_target = -1, best_n = 0;
 		float best_d2 = 0.0f;
@@ -1860,7 +1866,7 @@ void Game::update_ciws(Structure &s, int idx, float dt) {
 							near_d2 = d2;
 						}
 					}
-					if (n > best_n || (n == best_n && n > 0 && near_d2 < best_d2)) {
+					if ((n > best_n || (n == best_n && n > 0 && near_d2 < best_d2)) && !hidden(near)) {
 						best_n = n;
 						best_d2 = near_d2;
 						best_target = near;
@@ -1896,7 +1902,7 @@ void Game::update_ciws(Structure &s, int idx, float dt) {
 				++b;
 			}
 			const int n = static_cast<int>(b - a);
-			if (n > best_n || (n == best_n && near_d2 < best_d2)) {
+			if ((n > best_n || (n == best_n && near_d2 < best_d2)) && !hidden(near)) {
 				best_n = n;
 				best_d2 = near_d2;
 				best_target = near;
@@ -1925,6 +1931,7 @@ void Game::update_ciws(Structure &s, int idx, float dt) {
 			fired = true;
 			c.fire_acc += dt * CIWS_ROUNDS_PER_S;
 			int kills = 0;
+			const float hit_p = smoky ? CIWS_HIT * SmokeField::hit_mult(smoke_.depth(c.x, c.y, horde.x[t], horde.y[t])) : CIWS_HIT;
 			while (c.fire_acc >= 1.0f && ammo > 0) {
 				if (!horde.alive[t]) {
 					// Next walker in the same group: nearest to the old target, if still in reach.
@@ -1959,7 +1966,7 @@ void Game::update_ciws(Structure &s, int idx, float dt) {
 				c.fire_acc -= 1.0f;
 				--ammo;
 				++c.round_counter;
-				const bool hit = defence_rng_.chance(CIWS_HIT); // own stream: CIWS fire must not shift horde spawns
+				const bool hit = defence_rng_.chance(hit_p); // own stream: CIWS fire must not shift horde spawns
 				if (hit) {
 					horde.hp[t] -= CIWS_DAMAGE;
 					if (horde.hp[t] <= 0.0f) {

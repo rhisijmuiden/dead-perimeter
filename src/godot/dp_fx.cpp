@@ -123,6 +123,7 @@ varying float v_env;
 varying vec4 v_col;
 varying vec2 v_rot; // billboard spin (cos, sin)
 varying float v_hg; // ground dust: height of this point of the sprite above the ground (m)
+varying vec2 v_szn; // sprite half-size (m), fade near the camera (0 = touching it .. 1)
 
 void vertex() {
 	vec3 o = MODEL_MATRIX[3].xyz;
@@ -157,6 +158,7 @@ void vertex() {
 	v_col = COLOR;
 	v_rot = vec2(1.0, 0.0);
 	v_hg = 100.0;
+	v_szn = vec2(max(sz, 0.01), 1.0);
 	NORMAL = vec3(0.0, 0.0, 1.0);
 	if (!alive || sz <= 0.0) {
 		VERTEX = vec3(0.0);
@@ -174,7 +176,11 @@ void vertex() {
 			v_rot = vec2(cos(a), sin(a));
 			q = mat2(vec2(v_rot.x, v_rot.y), vec2(-v_rot.y, v_rot.x)) * q;
 		}
-		VERTEX = (VIEW_MATRIX * vec4(pos, 1.0)).xyz + vec3(q * sz, 0.0);
+		vec3 cv = (VIEW_MATRIX * vec4(pos, 1.0)).xyz;
+		VERTEX = cv + vec3(q * sz, 0.0);
+		// A big translucent sprite whose centre comes within a few sprite sizes of the camera (dirt
+		// fountains rising past a close-up camera) fades out instead of washing over the screen.
+		v_szn.y = smoothstep(0.6 * sz + 0.5, 2.2 * sz + 3.0, -cv.z);
 		if (ty == 9) {
 			v_hg = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).y - zz;
 		}
@@ -204,16 +210,21 @@ void fragment() {
 	// Soot scatters more light than its daytime look suggests: at night the smoke must read
 	// dark blue-grey under the moon and catch the searchlights, never a black hole.
 	float smoke_gain = mix(0.8, 4.5, night);
-	// Dust is light brown: lit it would glare, so it is held a little below its tint.
-	float dust_gain = mix(0.62, 0.55, night);
+	// Dust is light brown: lit it would glare, so it is held a little below its tint. At night it
+	// also takes the cool, dim ambient: under the blasts' own lights a salvo's dust curtain otherwise
+	// turned the whole close-up view beige.
+	vec3 dust_gain = 0.62 * mix(vec3(1.0), clamp(ambient * 1.25, vec3(0.0), vec3(1.0)), night);
 	if (ty == 0) {
 		// Fireball: a white-hot core only for the first ~0.1 s, yellow-orange to ~0.4 s, deep
 		// orange-red to ~1 s, then soot. Temperature falls with age (not with life), so big blasts
 		// never sit white.
+		// The first ~2 frames ramp in (no flat white ball on the blast's first frame) and the core
+		// peaks hot yellow, white only in its noisy centre.
 		float T = exp(-age * 1.5);
-		float m = smoothstep(0.0, 0.45, 1.0 - r * 1.05 + (n - 0.5) * 0.9 + (n2 - 0.5) * 0.35);
+		float ramp = smoothstep(0.0, 0.05, age);
+		float m = smoothstep(0.0, 0.7, 1.0 - r * 1.05 + (n - 0.5) * 0.9 + (n2 - 0.5) * 0.35);
 		float core = clamp(1.15 - r * 1.1 + (n2 - 0.5) * 0.8, 0.0, 1.0);
-		float heat = clamp(T * (0.4 + 0.55 * core), 0.0, 1.0);
+		float heat = clamp(T * (0.32 + 0.6 * core * core) * mix(0.75, 1.0, ramp), 0.0, 1.0);
 		float cool = smoothstep(0.25, 0.8, 1.0 - T);
 		float sm = m * mix(0.3, 0.85, cool) * (1.0 - smoothstep(0.55, 1.0, f));
 		nv = puff_normal(p, n, n2);
@@ -223,7 +234,7 @@ void fragment() {
 		// The ramp is held saturated below white heat (AgX bleaches bright orange to peach): less green
 		// and blue in the orange phase, and the deep-red phase keeps a glow floor of its own.
 		vec3 fc = hot(heat) * vec3(1.0, mix(0.66, 1.0, smoothstep(0.75, 1.0, heat)), mix(0.3, 1.0, smoothstep(0.8, 1.0, heat)));
-		col = fc * (heat + 0.18 * smoothstep(0.04, 0.3, T)) * m * (0.55 + 3.0 * T * T * T) * tint;
+		col = fc * (heat + 0.18 * smoothstep(0.04, 0.3, T)) * m * (0.55 + 1.9 * T * T * T) * mix(0.45, 1.0, ramp) * (0.55 + 0.9 * n) * tint;
 		a = sm * (1.0 - heat * 0.6);
 	} else if (ty == 1 || ty == 7 || ty == 10 || ty == 11) {
 		// Thick black smoke (explosions, fire columns): dense soft core, thin ragged edges, thinning
@@ -231,6 +242,9 @@ void fragment() {
 		float e = 1.0 - r + (n - 0.5) * 0.85 + (n2 - 0.5) * 0.35;
 		float m = smoothstep(0.0, 0.75, e);
 		m *= 1.6 - 0.6 * m; // dense core, soft ragged rim
+		// Radial falloff under the noise: however dense the core, the rim thins out well inside the
+		// quad (no circle or square outline in a thick bank of overlapping puffs).
+		m *= 1.0 - smoothstep(0.2, 0.9, r * r);
 		float fade = smoothstep(0.0, 0.12, f) * (1.0 - smoothstep(0.4, 1.0, f));
 		if (ty == 7 || ty == 11) { fade *= mix(0.4, 1.0, v_env); }
 		if (ty == 10) { fade = smoothstep(0.0, 0.2, f) * (1.0 - smoothstep(0.5, 1.0, f)); }
@@ -244,6 +258,7 @@ void fragment() {
 		}
 	} else if (ty == 2 || ty == 8) {
 		float m = smoothstep(0.0, 0.5, 1.0 - r + (n - 0.5) * 0.8);
+		m *= 1.0 - smoothstep(0.1, 0.8, r * r); // radial falloff: a dust curtain is no flat brown disc
 		float fade = smoothstep(0.0, 0.06, f) * (1.0 - smoothstep(0.3, 1.0, f));
 		a = m * fade * v_col.a;
 		nv = puff_normal(p, n, n2);
@@ -263,8 +278,12 @@ void fragment() {
 		a = m * (1.0 - f) * (1.0 - f) * 0.85;
 		col = vec3(0.42, 0.03, 0.02) * mix(0.7, 1.0, ambient.r) * a;
 	} else if (ty == 4) {
-		float h = exp(-r * r * 5.0) * (1.0 - f);
-		col = hot(1.0) * h * 6.0 * tint;
+		// Flash: a hot yellow-orange burst, broken up by the noise, white-hot only in a small core;
+		// it ramps in over ~2 frames (a full-size uniform white disc on frame 1 read flat).
+		float ramp = 0.3 + 0.7 * smoothstep(0.0, 0.3, f); // 0.04 s of a blast's flash, shorter for bullet flashes
+		float h = exp(-r * r * mix(9.0, 5.0, ramp)) * (0.55 + 0.9 * n2) * (1.0 - f);
+		h *= 1.0 - smoothstep(0.55, 0.95, r);
+		col = hot(clamp(0.4 + 0.45 * h, 0.0, 0.85)) * h * 3.0 * ramp * tint;
 	} else if (ty == 5) {
 		float band = exp(-pow((r - 0.82) / 0.1, 2.0)) + 0.35 * exp(-pow((r - 0.55) / 0.25, 2.0)) * (1.0 - f);
 		band *= (0.6 + 0.8 * n) * pow(1.0 - f, 1.6) * step(r, 1.0);
@@ -290,6 +309,7 @@ void fragment() {
 		// cut dust / smoke / mist off along straight lines, a hard-edged translucent square over the
 		// horde. Every puff now fades out before the edge of its quad.
 		float win = 1.0 - smoothstep(ty == 2 || ty == 8 ? 0.55 : 0.7, ty == 2 || ty == 8 ? 0.9 : 0.98, r);
+		win *= v_szn.y; // near the camera
 		a *= win;
 		alb *= win;
 		col *= win;
@@ -307,7 +327,10 @@ void fragment() {
 		vec3 ndc = vec3(SCREEN_UV * 2.0 - 1.0, d);
 #endif
 		vec4 vpos = INV_PROJECTION_MATRIX * vec4(ndc, 1.0);
-		float s = clamp((VERTEX.z - vpos.z / vpos.w) / (ty == 9 || ty == 2 ? 1.6 : 0.8), 0.0, 1.0);
+		// The fade depth grows with the sprite: a 0.8 m fade on a 10 m smoke-bank puff still left a hard
+		// straight line where it cut the ground or a wall.
+		float s = clamp((VERTEX.z - vpos.z / vpos.w) / max(ty == 9 || ty == 2 ? 1.6 : 0.8, 0.4 * v_szn.x), 0.0, 1.0);
+		s *= s * (3.0 - 2.0 * s);
 		col *= s;
 		alb *= s;
 		a *= s;
@@ -322,6 +345,10 @@ void fragment() {
 	NORMAL = nv;
 	ALBEDO = alb;
 	EMISSION = col;
+	// No reflectance at all: specular_disabled only drops the direct lights' specular, the sky's
+	// ambient reflection (F0 0.04) was still added over the whole quad regardless of ALPHA (premul
+	// blending adds it), which drew faint bluish straight-edged squares inside thick smoke by day.
+	SPECULAR = 0.0;
 	ALPHA = clamp(a, 0.0, 1.0);
 }
 
@@ -1074,7 +1101,10 @@ void DPFx::explosion(const Vector3 &pos, float size) {
 	}
 	scorch(base, 1.5f * s + 0.6f, 240.0f);
 	if (bscale > 0.45f) { // far over budget the pooled lights are taken anyway; skip the extra sort entries
-		add_light(base + up * (1.5f * s), Color(1.0f, 0.62f, 0.3f), 3.0f + 9.0f * s * fire_k, 10.0f + 8.0f * s, 0.3f + 0.15f * s, 100.0f + s);
+		// A short flash, not a lingering floodlight: a close-up salvo at night lit the whole screen
+		// orange-beige for 0.6 s (energy 24 over 29 m per 155 mm round). Lower energy, reach and life,
+		// and blasts of one frame share it (x budget share).
+		add_light(base + up * (1.5f * s), Color(1.0f, 0.62f, 0.3f), (2.0f + 5.0f * s * fire_k) * bscale, 8.0f + 5.0f * s, 0.2f + 0.1f * s, 100.0f + s);
 	}
 	// Camera shake: stronger for bigger and closer blasts (distance to the camera's ground focus).
 	const float d = (base - focus_).length();
@@ -1220,10 +1250,13 @@ void DPFx::shell_impact(const Vector3 &pos, int calibre, float boost) {
 			const float sh = rnd(0.8f, 1.15f);
 			emit(chunks_, base + up * 0.5f, vel, t, rnd(5.0f, 7.0f), rnd(0.15f, 0.32f) * (0.7f + 0.3f * c.fountain), C_CLOD, rnd(), g, Color(0.22f * sh, 0.17f * sh, 0.12f * sh, 1.0f));
 		}
+		// The curtain is spread out round the column and kept thin: stacked concentric on the blast
+		// (drawn over its smoke) it read as a flat brown disc.
 		for (int i = 0, n = count(2.0f + 3.0f * c.fountain); i < n; ++i) {
-			const Vector3 o = base + Vector3(rnd(-1.5f, 1.5f), rnd(2.0f, 5.0f) * fr, rnd(-1.5f, 1.5f));
-			emit(puffs_, o, Vector3(rnd(-0.6f, 0.6f), rnd(-0.4f, 0.2f), rnd(-0.6f, 0.6f)), t + rnd(0.5f, 0.9f), rnd(3.0f, 4.5f), rnd(1.8f, 2.6f) * fr, P_DUST, rnd(), 0.0f,
-					Color(0.42f, 0.36f, 0.28f, 0.55f));
+			const float ca = rnd(0.0f, 6.2832f), cd = rnd(0.8f, 2.6f) * fr;
+			const Vector3 o = base + Vector3(std::cos(ca) * cd, rnd(2.0f, 5.0f) * fr, std::sin(ca) * cd);
+			emit(puffs_, o, Vector3(std::cos(ca) * 0.6f, rnd(-0.4f, 0.2f), std::sin(ca) * 0.6f), t + rnd(0.5f, 0.9f), rnd(3.0f, 4.5f), rnd(1.6f, 2.3f) * fr, P_DUST, rnd(), 0.0f,
+					Color(0.42f, 0.36f, 0.28f, 0.42f));
 		}
 	}
 	if (cal >= CAL_105) {

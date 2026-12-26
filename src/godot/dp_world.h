@@ -237,6 +237,8 @@ public:
 	int creative_horde(int count);
 	int creative_clear_dead();
 	Array get_contacts() const;
+	Array get_smoke_clouds() const; // smoke in the simulation (dev / tests)
+	double get_smoke_depth(const Vector3 &from, const Vector3 &to) const;
 	Array get_drones() const;
 	// Coal plant: {} when the map has none, else {pos, x, y, held, started, on, connected, kw, kw_max, start_cost,
 	// dead, contested, claim, pylons, pylons_down, reason ("" = can be switched on)}.

@@ -2256,11 +2256,30 @@ Presentation only (`dp_fx.cpp`, `dp_world_fx2.cpp`, tree lean in `dp_look.cpp`):
 - **Ruins**: then a heap of debris (mound, broken blocks, charred beams or slabs) and a scorch mark stay on
   the footprint until something is built over it (checked on `structures_version`); at most 64 ruins
   (oldest dropped). Ruins are not in the core (they block nothing).
-- **Smoke and sight**: the core's fog of war / visibility has no smoke term, so smoke does not block
-  anyone's sight in gameplay. The thick columns and banks hide what is behind them on screen only.
+- **Smoke and sight**: since "Smoke in the simulation" (below) the core keeps its own smoke clouds,
+  spawned from the same events and rules as these banks and columns; dense smoke blocks targeting,
+  eyes and light for the dead in gameplay too.
 - **Not here yet** (no gameplay for them): incendiary rounds.
 - **Shots**: `game/dev/fx_shots.gd` drives the real game scene through these effects and saves PNGs
   (Forward+ via lavapipe, see its header).
+- **Leftovers fixed after the GPU check** (puff shader and blast light, `dp_fx.cpp`; no extra passes):
+  - *Straight edges in thick smoke by day*: the puffs wrote no `SPECULAR`, so the sky's ambient
+    reflection was added over the whole quad whatever its alpha (premultiplied blending) and drew faint
+    bluish squares inside dense smoke; now `SPECULAR = 0`. Smoke and dust also get a radial falloff
+    under the noise (thin rim well inside the quad), the soft-particle fade depth grows with the sprite
+    (`max(0.8 m, 0.4 x half-size)`, smoothstepped; High/Ultra), and a sprite whose centre comes within
+    ~1-2 sprite sizes of the camera fades out (per vertex, all qualities). The fountain's dust curtain
+    is spread round the column and thinner (it stacked into a flat brown disc over the smoke).
+  - *Explosions' first frame*: the flash ramps in over ~0.04 s (30 % -> 100 %, tighter at first), is
+    noise-broken, hot yellow-orange with a small white core and a soft edge (was a full-size gaussian
+    x6 that bloomed into a flat white disc); the fireball's energy peak is lower (3.0 -> 1.9 x T^3),
+    ramps in over 0.05 s, its rim is softer and its glow noise-broken.
+  - *Night salvo close up*: the beige screen was the blasts' pooled lights on the ground, not the
+    dust. Blast light energy `2 + 5 s` (was `3 + 9 s`), range `8 + 5 s` (was `10 + 8 s`), life
+    `0.2 + 0.1 s` (was `0.3 + 0.15 s`), times the frame's budget share. Lit dust also takes the cool
+    night ambient (`0.62 x mix(1, ambient x 1.25, night)`).
+  - `fx_shots.gd` scenes `salvo_day_close` (12 x 155 mm + smoke bank from 40 m) and
+    `barrage_night_close` (same salvo at night, 22 m, 38 deg pitch).
 
 ## Balance pass 2: steady survivor flow (playtest 2026-12-15)
 
@@ -3268,6 +3287,92 @@ numbers stay as they are; only the waste goes:
   production line reads `SEL_PUMP_IDLE` ("Store full: stopped, no power used") while idle; the
   build hint says so too.
 - Tests: `tests/core/test_water_balance.cpp`.
+
+## Smoke in the simulation
+
+Smoke used to block sight on screen only. The core now keeps a small pool of round ground-plane smoke
+clouds (`src/core/smoke.{h,cpp}` `SmokeField`, Game side in `game_smoke.cpp`) that counts in gameplay.
+Transient like shells and blasts: not saved, cleared by `new_game`, no RNG (no random stream shifts).
+
+### Model
+
+- Pool of `SMOKE_MAX` = 64 clouds: centre, radius, peak density, age / life, drift share, kept key.
+  When full, a new free cloud replaces the weakest free one (density x life left); clouds held by a
+  burning source are never evicted.
+- **Density** = optical depth of a line straight through the centre; a line at offset d crosses
+  `density * sqrt(1 - (d/r)^2)`, depths of all clouds on a line add up. A cloud fades in over 1.5 s,
+  thins to nothing over the last half of its life and grows 35 % in radius over its life.
+- Free clouds drift with 0.3 x the FX wind velocity (`(0.5 + 2.5 wind)` m/s along `wind_dir`); wreck
+  columns are rooted. Kept clouds (burning structures) are moved / resized each substep by their source
+  and fade over 10 s once it stops burning (repaired or destroyed).
+- Lookups: a 16 m grid of 64-bit cloud masks, rebuilt each substep (48 x 48 cells on the 768 m map,
+  allocated once). `depth(a, b)` ORs the masks of the segment's bounding cells and does an exact chord
+  per cloud bit; no allocation, 0 at once when no cloud is near. ~130-150 ns per 40 m ray with all 64
+  clouds in one 160 m square (`core_bench 60 smoke`).
+
+### Thresholds (balance, first pass)
+
+| Constant | Value | Meaning |
+|---|---|---|
+| `SMOKE_BLOCK` | 1.0 | depth at / over this: no new target through it, a point in it is unseen |
+| `SMOKE_THIN` | 0.05 | below this: no effect |
+| `SMOKE_HIT_PENALTY` | 0.5 | hit chance x (1 - 0.5 depth), at least x0.5 |
+| `SMOKE_THERMAL_MULT` | 0.25 | thermal sights feel a quarter of the depth and are never blocked |
+
+### Sources (same events / positions as the FX)
+
+| Source | Radius | Density | Life |
+|---|---|---|---|
+| 81 mm mortar (`ArtilleryImpact`) | 3 m | 0.35 | 12 s |
+| 105 mm gunship (`GunshipImpact` h105) | 5 m | 0.9 | 34.5 s |
+| 155 mm howitzer, scout bomb (`BombBlast` "") | 6 m | 1.1 | 37 s |
+| heavy bomb | 9 m | 1.4 | 44.5 s |
+| fuel-air bomb | 16 m | 1.6 | 62 s |
+| collapse (destroyed structure that collapses) | half footprint + 3 m | 0.6 | 30 s |
+| burning structure, small fire (FX rule: alive, not wall/gate/pole, < 30 % HP) | 2.5 + 1 m/cell | 0.25-0.4 | while burning |
+| burning structure 2+ cells, k > 0.3 (FX column): roof cloud pushed downwind | 3 + 1.5 m/cell | 0.7-1.2 | while burning |
+| ... plus a plume further downwind | x1.4 | x0.6 | while burning |
+| wreck fire of a destroyed structure (FX burn time by kind) | as the column | 0.9 (1-cell: 0.3) | 30-180 s |
+| destroyed vehicle | 4 m (APC / MBT 5 m) | 0.6 (0.8) | 60 s |
+
+Radii and lives of the impact banks are the FX `CAL_INFO` bank radius and its `22 + 2.5 r` s life;
+40 mm, 25 mm, helicopter rockets and mines leave no bank (as in the FX); an MLRS rocket leaves the
+105 mm bank (drawn as one), an illumination burst none. Wall breaches leave none (hundreds of cells).
+Events are read once each after they are pushed (`smoke_ev_seen_`, reset when the list was drained).
+
+### Effects
+
+- **Shooters** (no new target through dense smoke, retarget every 0.5 s so a target that drifts behind
+  smoke is lost; thin smoke costs hit chance): MG towers and automatic turrets (`MgMods::smoke`, nearest
+  walker not behind dense smoke), CIWS (densest group whose nearest walker is not behind it; one ray per
+  candidate group), soldiers and snipers (ground and walkway: one ray per candidate tried), vehicle guns
+  (HMG / coax hit chance, cannon / tank target pick).
+- **Thermal**: the gunship ignores smoke (its guns have no hit roll; its view is stamped after the
+  smoke cut, below); the attack helicopter's chain gun feels `point depth x 0.25` and is never blocked.
+  No thermal research exists.
+- **The dead**: only bright light is dimmed. A light-only attractor (lit searchlight pool, lit MG tower
+  that is not firing, vehicle headlights) with smoke within 25 m goes to `smoky_lights_` instead of the
+  attractor list / coverage grid; a walker within 25 m is pulled (jog, roam release) only if the smoke
+  between it and the light is under `SMOKE_BLOCK`. Sound attractors (generators, firing guns, blasts,
+  lures, helicopters) are unchanged. Without smoke near a light nothing changes (same list, same order).
+- **Fog of war**: after the eye sources are stamped, every visibility cell whose centre has point depth
+  >= `SMOKE_BLOCK` is cleared; then motion sensors, the attack helicopter and the gunship are stamped
+  again (radar contacts are separate and unaffected). The drone's report does not count walkers in dense
+  smoke. Artillery spotting follows (`point_seen` or a contact).
+
+### API (DPWorld, dev / tests)
+
+- `get_smoke_clouds() -> Array` of `{pos: Vector3, radius_m, density (now), kind: "bank"/"collapse"/
+  "column"/"wreck", age_s, life_s (-1 while held by a fire)}`.
+- `get_smoke_depth(from: Vector3, to: Vector3) -> float` (ground segment, y ignored).
+- Core: `Game::smoke()`, `smoke_depth`, `smoke_blocks`, `smoke_hides`, `debug_smoke(x, y, r, density, life)`.
+
+### Known limits
+
+- 2D: no height. A tower does not see over a low bank; aircraft use the point depth seen from above.
+- Ground eyes lose what is inside dense smoke, not what is behind it (only shooters trace rays).
+- The drawn smoke is FX particles with their own random spread; sim clouds match the spawn events,
+  positions, radii and lives, not each puff. No dp_fx.cpp change.
 
 ## Creative mode (2026-12-25)
 

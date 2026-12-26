@@ -191,6 +191,12 @@ func _run() -> void:
 		_check(_signals.has("game_over:GAME_OVER_COMMAND_POST_LOST"), "game over reason is the command post")
 		_check(_destroyed.has("command_post"), "command post destroyed before game over")
 	print("destroyed: ", _destroyed)
+	# Smoke in the simulation: the debug getter; the lost generator / post leave wreck smoke.
+	_check(w.has_method("get_smoke_clouds"), "get_smoke_clouds bound")
+	var clouds: Array = w.get_smoke_clouds()
+	print("sim smoke clouds: ", clouds.size())
+	if _destroyed.has("generator") or _destroyed.has("command_post"):
+		_check(clouds.size() > 0, "a destroyed generator / post leaves smoke in the sim")
 
 	if _errors.is_empty():
 		print("SMOKE TEST OK")

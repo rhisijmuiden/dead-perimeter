@@ -170,6 +170,8 @@ All weapons are real-world inspired, generic names, no brands.
 
 Defences need **ammo** (delivered by High Command: supply line, depots and a daily drop; distributed automatically) and some need **power**. Searchlights double hit chance at night.
 
+**Smoke counts.** Smoke from big impacts (105 mm and up, bombs), collapses, burning buildings and burning wrecks hides what is behind it: guns and riflemen cannot pick a new target through thick smoke and hit less through thin smoke; drones and eyes cannot see into it. Radar, motion sensors and thermal sights (gunship, attack helicopter) are not fooled. For the dead it only dims light (a searchlight behind a smoke column does not draw them); sound carries through. It cuts both ways: a burning building next to the wall can blind that MG tower for a minute. There are no smoke shells: smoke only comes from what is already burning or blowing up.
+
 **Obstacles** (cheap, no crew, slow the dead down so the guns can work):
 - Razor-wire coils (concertina wire), rolled out in long lines
 - Czech hedgehogs and tank traps
@@ -196,7 +198,7 @@ Towers are separate buildings with one clear function each, all upgradeable.
 Long-range fire support for hordes that are spotted far from the base.
 
 - Buildings: mortar pit (30–300 m, built) → howitzer (100 m to the whole map, built) → heavy artillery (late game). Mobile: rocket artillery (MLRS, next). Details: `docs/units/artillery.md`.
-- A target needs a **spotter**: anything of yours that sees it, or a radar or sensor contact. Order a barrage on a spotted horde, choose shell type (HE built; illumination next; incendiary later). No smoke shells: smoke does nothing against the dead (2026-12-13).
+- A target needs a **spotter**: anything of yours that sees it, or a radar or sensor contact. Order a barrage on a spotted horde, choose shell type (HE built; illumination next; incendiary later). No smoke shells (decided 2026-12-13); smoke from impacts and fires still blocks sight, see "Smoke counts".
 - Very effective, very loud: a barrage can thin a mega-horde before it arrives, or pull a different one towards you. That trade-off is the point.
 - **Minimum range** (decided 2026-12-13): artillery cannot be used for close combat. Mortar 30 m, howitzer 100 m, heavy artillery and MLRS ~200 m minimum distance from the gun; the target marker shows the dead zone.
 - **Friendly fire**: only heavy artillery and the MLRS can damage your own walls and buildings when aimed too close; the target marker shows a warning. Mortars and howitzers never hit your own base.

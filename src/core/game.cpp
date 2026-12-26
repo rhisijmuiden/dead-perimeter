@@ -321,6 +321,9 @@ void Game::new_game(uint64_t p_seed) {
 	reset_hq();
 	reset_defence();
 	reset_detect(); // step 3e (own RNG stream: nothing above or below shifts)
+	smoke_.reset(static_cast<float>(terrain.w) * CELL, static_cast<float>(terrain.h) * CELL); // transient, not saved
+	smoky_lights_.clear();
+	smoke_ev_seen_ = 0;
 	reset_clearing();
 	reset_trenches();
 	place_command_post();
@@ -1642,12 +1645,14 @@ bool Game::attractor_near(float px, float py) const {
 // releases). The coverage grid covers exactly these attractors (attractors_[0, lure_attr_from_)).
 bool Game::loud_near(float px, float py) const {
 	const float r2 = ZOMBIE_JOG_RADIUS * ZOMBIE_JOG_RADIUS;
+	// The grid and attractor checks first; the smoky-light ray only when they say no.
+	const bool smoky = !smoky_lights_.empty();
 	if (att_grid_ && px >= 0.0f && py >= 0.0f) {
 		const int gx = static_cast<int>(px * (1.0f / ATTRACT_CELL)), gy = static_cast<int>(py * (1.0f / ATTRACT_CELL));
 		if (gx < att_w_ && gy < att_h_) {
 			const uint8_t c = att_cover_[static_cast<size_t>(gy * att_w_ + gx)];
 			if (c != 1) {
-				return c == 2;
+				return c == 2 || (smoky && smoky_light_near(px, py));
 			}
 		}
 	}
@@ -1658,7 +1663,7 @@ bool Game::loud_near(float px, float py) const {
 			return true;
 		}
 	}
-	return false;
+	return smoky && smoky_light_near(px, py); // a light seen past the smoke near it
 }
 
 // The coverage grid for loud_near / attractor_near, built when there are more than a few non-lure
@@ -1747,16 +1752,28 @@ void Game::update_horde(float dt) {
 
 	// Attractors: running generators, recently firing MGs, lit searchlights.
 	attractors_.clear();
+	smoky_lights_.clear();
 	const bool night = clock.is_night();
+	// Smoke: a light-only attractor (no sound) with smoke near it goes to smoky_lights_, where each
+	// walker checks the smoke between itself and the light. Sound attractors ignore smoke.
+	const bool smoky = smoke_.any();
+	auto add_light = [&](Vec2 p) {
+		if (smoky && smoke_.near(p.x, p.y, ZOMBIE_JOG_RADIUS)) {
+			smoky_lights_.push_back(p);
+		} else {
+			attractors_.push_back(p);
+		}
+	};
 	for (const Structure &s : structures) {
-		if ((s.kind == Kind::Generator && s.running) ||
-				(s.kind == Kind::MgNest && (s.mg.firing > 0.05f || (night && s.powered && (s.jobs_filled > 0 || (s.automatic && s.mode != TurretMode::Hold))))) ||
-				(s.kind == Kind::Ciws && s.ciws.firing > 0.05f)) {
+		const bool loud = (s.kind == Kind::Generator && s.running) || (s.kind == Kind::MgNest && s.mg.firing > 0.05f) || (s.kind == Kind::Ciws && s.ciws.firing > 0.05f);
+		if (loud) {
 			attractors_.push_back(cell_center(s.x, s.y));
+		} else if (s.kind == Kind::MgNest && night && s.powered && (s.jobs_filled > 0 || (s.automatic && s.mode != TurretMode::Hold))) {
+			add_light(cell_center(s.x, s.y)); // its searchlight, silent until it fires
 		}
 		// Power-grid pass: a lit searchlight draws them to its pool of light, not to the lamp.
 		if (s.kind == Kind::Searchlight && s.running) {
-			attractors_.push_back(searchlight_pool(s));
+			add_light(searchlight_pool(s));
 		}
 	}
 	// Step 3d: the troop helicopter too.
@@ -1769,8 +1786,12 @@ void Game::update_horde(float dt) {
 	}
 	// Step 3f: vehicles with their headlights on at night, and vehicles firing.
 	for (const Vehicle &v : vehicles_) {
-		if (v.alive() && !v.in_bay && ((night && v.lights) || v.firing > 0.05f)) {
-			attractors_.push_back(Vec2{ v.x, v.y });
+		if (v.alive() && !v.in_bay) {
+			if (v.firing > 0.05f) {
+				attractors_.push_back(Vec2{ v.x, v.y });
+			} else if (night && v.lights) {
+				add_light(Vec2{ v.x, v.y }); // headlights only
+			}
 		}
 	}
 	// Step 3e: a mine blast draws walkers for a few seconds.
@@ -2264,6 +2285,9 @@ void Game::step(float dt) {
 }
 
 void Game::substep(float dt) {
+	if (events.size() < smoke_ev_seen_) {
+		smoke_ev_seen_ = 0; // the list was drained since the last substep (update_smoke)
+	}
 	if (unlimited_points_) {
 		rp = cp = UNLIMITED_POINTS;
 		materials = UNLIMITED_MATERIALS;
@@ -2358,6 +2382,7 @@ void Game::substep(float dt) {
 	mods.hit_bonus = research_done(Research::MgDrill) ? MG_DRILL_BONUS : 0.0f;
 	mods.lit_mult = research_done(Research::SearchlightOptics) ? SEARCHLIGHT_OPTICS_MULT : SEARCHLIGHT_MULT;
 	mods.yaw_rate = mg_yaw_rate();
+	mods.smoke = smoke_.any() ? &smoke_ : nullptr;
 	for (size_t i = 0; i < structures.size(); ++i) {
 		Structure &s = structures[i];
 		if (s.kind == Kind::Ciws) {
@@ -2452,6 +2477,7 @@ void Game::substep(float dt) {
 		out_of_ammo_sent_ = false;
 	}
 	drain_kills(); // before anything outside the step can spawn into the freed slots
+	update_smoke(dt); // game_smoke.cpp: clouds from this substep's impacts, fires and wrecks
 
 	// Noise.
 	construction_ = std::max(0.0f, construction_ - dt / 15.0f);

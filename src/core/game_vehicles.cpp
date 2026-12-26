@@ -2983,12 +2983,13 @@ int Game::vehicle_pick_target(const Vehicle &v, float range, float min_range) co
 			consider(static_cast<int>(i));
 		}
 	}
-	// Best first: only the nearest 12 are sorted (at most 12 rays).
+	// Best first: only the nearest 12 are sorted (at most 12 rays). Smoke: not through dense smoke.
 	const size_t m = std::min<size_t>(12, cands.size());
 	std::partial_sort(cands.begin(), cands.begin() + static_cast<std::ptrdiff_t>(m), cands.end());
+	const bool smoky = smoke_.any() && smoke_.near(v.x, v.y, range);
 	for (size_t k = 0; k < m; ++k) {
 		const size_t i = static_cast<size_t>(cands[k].second);
-		if (line_of_sight(v.x, v.y, horde.x[i], horde.y[i])) {
+		if (line_of_sight(v.x, v.y, horde.x[i], horde.y[i]) && !(smoky && smoke_.blocks(v.x, v.y, horde.x[i], horde.y[i]))) {
 			return cands[k].second;
 		}
 	}
@@ -3114,7 +3115,7 @@ void Game::vehicle_weapons(Vehicle &v, float dt) {
 		++v.rounds;
 		if (vi.weapon == 0) {
 			v.cooldown = HMG_INTERVAL;
-			const bool hit = vehicle_rng_.chance(vi.hit);
+			const bool hit = vehicle_rng_.chance(vi.hit * SmokeField::hit_mult(smoke_depth(v.x, v.y, tx, ty)));
 			if (hit) {
 				horde.hp[ti] -= HMG_DAMAGE;
 				if (horde.hp[ti] <= 0.0f) {
@@ -3153,7 +3154,7 @@ void Game::vehicle_weapons(Vehicle &v, float dt) {
 		v.firing = 1.0f;
 		v.flash = std::max(v.flash, 0.05f);
 		++v.rounds;
-		const bool hit = vehicle_rng_.chance(COAX_HIT);
+		const bool hit = vehicle_rng_.chance(COAX_HIT * SmokeField::hit_mult(smoke_depth(v.x, v.y, tx, ty)));
 		if (hit) {
 			horde.hp[ti] -= COAX_DAMAGE;
 			if (horde.hp[ti] <= 0.0f) {
