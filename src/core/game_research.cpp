@@ -81,6 +81,8 @@ const ResearchInfo NODES[RESEARCH_COUNT] = {
 	// Quiet outposts.
 	{ "outpost_kit", "intel", 45, 4.0f, R(Research::Radar), "outpost_kit", R(Research::MotorPool) },
 	{ "camouflage_netting", "intel", 35, 3.0f, R(Research::OutpostKit), "" },
+	// Smoke: the drone camera gets a thermal channel.
+	{ "drone_thermal", "intel", 40, 3.0f, R(Research::Drones), "" },
 };
 const ResearchInfo NO_NODE = { "", "", 0, 0.0f, -1, "" };
 

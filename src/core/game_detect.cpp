@@ -233,6 +233,7 @@ void Game::rebuild_visibility() {
 	// Smoke: sources that do not look (motion sensors) or look in thermal (attack helicopter, gunship)
 	// are stamped after dense smoke has been cut out of what the eyes see.
 	const bool smoky = smoke_.any();
+	const bool drone_thermal = research_done(Research::DroneThermal);
 	const bool night = clock.is_night();
 	for (const Structure &s : structures) {
 		if (!s.alive()) {
@@ -320,6 +321,8 @@ void Game::rebuild_visibility() {
 				fill(heli_of(s).x, heli_of(s).y, AHELI_VISION); // thermal sight
 			} else if (s.kind == Kind::Airstrip && gunship_of(s).mode == HeliMode::OnStation) {
 				fill(gunship_of(s).tx, gunship_of(s).ty, GUNSHIP_VISION); // thermal view
+			} else if (s.kind == Kind::DroneStation && s.drone.flying() && drone_thermal) {
+				fill(s.drone.x, s.drone.y, DRONE_VIS); // drone thermal camera (research)
 			}
 		}
 	}
@@ -923,12 +926,13 @@ void Game::drone_report(Structure &s) {
 	DroneState &d = s.drone;
 	int n = 0, roam = 0;
 	const float r2 = DRONE_VIS * DRONE_VIS;
-	const bool smoky = smoke_.any() && smoke_.near(d.x, d.y, DRONE_VIS);
+	// Smoke: a walker in dense smoke is not seen by the drone camera, unless it has gone thermal.
+	const bool smoky = smoke_.any() && smoke_.near(d.x, d.y, DRONE_VIS) && !research_done(Research::DroneThermal);
 	auto check = [&](int j) {
 		const size_t k = static_cast<size_t>(j);
 		const float dx = horde.x[k] - d.x, dy = horde.y[k] - d.y;
 		if (horde.alive[k] && dx * dx + dy * dy <= r2 && !(smoky && smoke_.point_depth(horde.x[k], horde.y[k]) >= SMOKE_BLOCK)) {
-			++n; // smoke: a walker in dense smoke is not seen by the drone camera
+			++n;
 			roam += horde.roam[k] ? 1 : 0;
 		}
 	};

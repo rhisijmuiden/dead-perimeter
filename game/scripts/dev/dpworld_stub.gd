@@ -141,6 +141,7 @@ const TREE := [
 	["coal_power", "economy", 90, 6, ["grid_repair"], []],
 	["outpost_kit", "intel", 45, 4, ["radar", "motor_pool"], ["outpost_kit"]],
 	["camouflage_netting", "intel", 35, 3, ["outpost_kit"], []],
+	["drone_thermal", "intel", 40, 3, ["drones"], []],
 	["paved_roads", "vehicles", 20, 2, ["motor_pool"], ["road"]],
 	["heavy_armour", "vehicles", 80, 5, ["motor_pool", "wall_t4"], ["heavy_hangar", "mbt"]],
 	# Artillery: appended to the defence branch (end of the enum).
