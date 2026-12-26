@@ -166,3 +166,15 @@ func fmt_float(value: float, decimals: int = 1) -> String:
 	if locale == "nl":
 		s = s.replace(".", ",")
 	return s
+
+
+## ISO date (2026-12-26) as "26 Dec 2026" / "26 dec 2026"; "" for anything that is not a date.
+func fmt_date(iso: String) -> String:
+	var p := iso.split("-")
+	if p.size() != 3 or not (p[0].is_valid_int() and p[1].is_valid_int() and p[2].is_valid_int()):
+		return ""
+	var months := tr("MONTHS_SHORT").split(" ")
+	var m := int(p[1])
+	if m < 1 or m > months.size():
+		return ""
+	return "%d %s %s" % [int(p[2]), months[m - 1], p[0]]

@@ -134,9 +134,21 @@ game_over: bool
 
 ## Versioning
 
-`VERSION` at repo root (`0.2.0-proto`). `DPWorld` exposes static `get_version()`
-(compiled in from `VERSION`); the Info screen shows it. Update check / channel switch is step 4;
-the Info screen shows the buttons disabled with a "coming in a later build" note.
+`VERSION` at the repo root holds the plain `MAJOR.MINOR.PATCH`; keep `config/version` in
+`game/project.godot` equal. `DPWorld.get_version()` returns it (compiled in).
+
+CI stamps every export with `game/build_info.json` (`tools/write_build_info.py`: version, channel,
+build number, commit, date), not in git. `BuildInfo` (`game/scripts/build_info.gd`) reads it; the
+Info screen and the main menu show it. The build number is the CI run number, so it only goes up.
+
+| Built from | Version | Channel |
+|---|---|---|
+| push to `main` | `0.5.0` | production |
+| push to `test` | `0.5.0-test.123` | test |
+| pull request, other branch | `0.5.0-dev.123` | development |
+| source (no `build_info.json`) | `0.5.0` | development |
+
+The update check and channel switch are not built yet; the Info screen shows them disabled.
 
 ## Contract changes (C++ side, prototype step 2)
 

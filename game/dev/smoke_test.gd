@@ -57,6 +57,7 @@ func _run() -> void:
 	w.connect("game_over", func(reason): _count("game_over:" + str(reason)))
 
 	print("Dead Perimeter ", w.get_version())
+	_build_info(w)
 	_economy(w)
 	_research(w)
 	_hq(w)
@@ -1305,6 +1306,17 @@ func _trenches(w: Node3D) -> void:
 	_check(bool(w.get_cell_info(a)["buildable"]), "trench: ground buildable again")
 	w.debug_advance(0.2)  # the renderer syncs on the version change
 	print("trench: 8 cells dug and filled in again")
+
+
+# What CI writes (tools/write_build_info.py) is what the game reads; bad files fall back to a dev build.
+func _build_info(w: Node3D) -> void:
+	_check(ProjectSettings.get_setting("application/config/version") == w.get_version(), "project.godot version = VERSION")
+	var ok: Dictionary = BuildInfo.parse('{"version":"1.2.3-test.45","channel":"test","build":45,"commit":"abc","date":"2026-12-26"}', "9.9.9")
+	_check(ok == {"version": "1.2.3-test.45", "channel": "test", "build": 45, "commit": "abc", "date": "2026-12-26"}, "build info parsed")
+	var dev := {"version": "9.9.9", "channel": "development", "build": 0, "commit": "", "date": ""}
+	for bad in ["", "not json", "[1]", '{"channel":"test"}']:
+		_check(BuildInfo.parse(bad, "9.9.9") == dev, "bad build info ignored: " + bad)
+	_check(BuildInfo.parse('{"version":"1.0.0","channel":"nightly"}', "")["channel"] == "development", "unknown channel = development")
 
 
 # `n` free cells in a row (x direction), near the command post.

@@ -19,6 +19,13 @@ LANG_EN,English,English
 LANG_NL,Nederlands,Nederlands
 INFO_TITLE,About this build,Over deze versie
 INFO_VERSION,Version,Versie
+INFO_BUILD,Build,Soort versie
+INFO_BUILD_PRODUCTION,Production build,Productieversie
+INFO_BUILD_TEST,Test build,Testversie
+INFO_BUILD_DEVELOPMENT,Development build,Ontwikkelversie
+INFO_DATE,Built on,Gemaakt op
+INFO_COMMIT,Commit,Commit
+MONTHS_SHORT,Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec,jan feb mrt apr mei jun jul aug sep okt nov dec
 INFO_CHANNEL,Update channel,Updatekanaal
 INFO_CHANNEL_PRODUCTION,Production,Productie
 INFO_CHANNEL_TEST,Test,Test

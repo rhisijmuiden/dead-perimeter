@@ -15,4 +15,4 @@ Isometric zombie base-defence strategy game for Windows. Godot 4.8 + C++ (GDExte
 - `main`: production channel (stable releases)
 - `test`: test channel (pre-releases)
 
-Status: design phase (step 1 of 4). No game code yet.
+Status: playable, in the release phase (installer and in-game updater). See the roadmap in the GDD.
