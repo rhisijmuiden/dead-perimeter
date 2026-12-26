@@ -150,7 +150,7 @@ jobs:
       - name: Stamp version and channel
         env:
           BRANCH: ${{ github.event_name == 'pull_request' && 'pull-request' || github.ref_name }}
-        run: python3 tools/write_build_info.py --branch "$BRANCH" --build "$GITHUB_RUN_NUMBER" --commit "$GITHUB_SHA"
+        run: python3 tools/write_build_info.py --branch "$BRANCH" --build "$GITHUB_RUN_NUMBER" --commit "$GITHUB_SHA" --presets game/export_presets.cfg
       - name: Export
         run: |
           GODOT="./Godot_v${GODOT_VERSION}-stable_linux.x86_64"
@@ -158,6 +158,7 @@ jobs:
           $GODOT --headless --path game --import || true
           $GODOT --headless --path game --export-release "Windows Desktop" ../export/DeadPerimeter/DeadPerimeter.exe
           cp game/build_info.json export/DeadPerimeter/
+          $GODOT --headless --path game --script res://tools/write_licenses.gd -- "$PWD/export/DeadPerimeter/LICENSES.txt"
           ls -la export/DeadPerimeter
           test -f export/DeadPerimeter/DeadPerimeter.exe
       - name: Checksums
@@ -167,3 +168,86 @@ jobs:
           name: DeadPerimeter-windows-${{ github.sha }}
           path: export/DeadPerimeter
           if-no-files-found: error
+
+  # Always GitHub-hosted: the test installs and removes the game, which must not happen on a player's PC.
+  installer:
+    name: Windows installer
+    needs: export
+    runs-on: windows-2025
+    outputs:
+      version: ${{ steps.build.outputs.version }}
+    env:
+      INNO_VERSION: "7.1.1"
+      # SHA-256 of innosetup-7.1.1-x64.exe from the jrsoftware/issrc release. Update together with INNO_VERSION.
+      INNO_SHA256: "8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: DeadPerimeter-windows-${{ github.sha }}
+          path: export/DeadPerimeter
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          $tag = "is-" + $env:INNO_VERSION.Replace('.', '_')
+          Invoke-WebRequest "https://github.com/jrsoftware/issrc/releases/download/$tag/innosetup-$env:INNO_VERSION-x64.exe" -OutFile inno.exe
+          if ((Get-FileHash inno.exe -Algorithm SHA256).Hash -ne $env:INNO_SHA256) { throw 'Inno Setup download has the wrong checksum' }
+          $p = Start-Process ./inno.exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/ALLUSERS', '/DIR=C:\inno' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Inno Setup installer exited with $($p.ExitCode)" }
+      - name: Build installer
+        id: build
+        shell: pwsh
+        run: |
+          $info = Get-Content export/DeadPerimeter/build_info.json -Raw | ConvertFrom-Json
+          $file = (Get-Content VERSION -Raw).Trim() + "." + $info.build
+          & C:\inno\ISCC.exe "/DAppVersion=$($info.version)" "/DFileVersion=$file" "/DSourceDir=$PWD\export\DeadPerimeter" "/O$PWD\out" installer\deadperimeter.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC exited with $LASTEXITCODE" }
+          $name = "DeadPerimeter-Setup-$($info.version).exe"
+          "$((Get-FileHash "out/$name" -Algorithm SHA256).Hash.ToLower())  $name`n" | Set-Content out/SHA256SUMS.txt -NoNewline
+          "version=$($info.version)" >> $env:GITHUB_OUTPUT
+          Get-ChildItem out | Format-Table Name, Length
+      - name: Install, start, reinstall and uninstall
+        shell: pwsh
+        run: ./installer/test_install.ps1 -Setup "$PWD\out\DeadPerimeter-Setup-${{ steps.build.outputs.version }}.exe" -Version "${{ steps.build.outputs.version }}"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: DeadPerimeter-installer
+          path: out
+          if-no-files-found: error
+
+  # A push to test becomes a pre-release (test channel), a push to main a release (production channel).
+  publish:
+    name: Publish release
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/test' || github.ref == 'refs/heads/main')
+    needs: installer
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.installer.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: DeadPerimeter-installer
+          path: out
+      - name: Create the release
+        run: |
+          (cd out && sha256sum -c SHA256SUMS.txt)
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            echo "::notice::v$VERSION is already released. Raise VERSION to publish a new production release."
+            exit 0
+          fi
+          args=(--target "$GITHUB_SHA" --title "Dead Perimeter $VERSION" --generate-notes)
+          if [ "$GITHUB_REF" = refs/heads/test ]; then
+            args+=(--prerelease)
+            last=$(gh release list --limit 100 --json tagName,isPrerelease --jq '[.[] | select(.isPrerelease)][0].tagName // empty')
+          else
+            args+=(--latest)
+            last=$(gh release list --limit 100 --json tagName,isPrerelease --jq '[.[] | select(.isPrerelease | not)][0].tagName // empty')
+          fi
+          if [ -n "$last" ]; then args+=(--notes-start-tag "$last"); fi
+          gh release create "v$VERSION" out/* "${args[@]}"

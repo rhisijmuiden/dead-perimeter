@@ -3,7 +3,8 @@
 
 The game reads it through game/scripts/build_info.gd. A game run from source has no such file and
 calls itself a development build. The C++ library keeps the plain VERSION, so stamping a build
-number does not recompile anything.
+number does not recompile anything. With --presets it also stamps the Windows file version
+(0.5.0.123) into export_presets.cfg; that edit is for the build machine, do not commit it.
 
   main  -> 0.5.0           production
   test  -> 0.5.0-test.123  test
@@ -30,16 +31,27 @@ def build_info(base: str, branch: str, build: int, commit: str, date: str) -> di
     return {"version": base + suffix, "channel": channel, "build": build, "commit": commit, "date": date}
 
 
+def stamp_presets(path: pathlib.Path, file_version: str) -> None:
+    text, n = re.subn(r'(?m)^(application/(?:file|product)_version)=.*$', rf'\1="{file_version}"', path.read_text())
+    if n != 2:
+        raise ValueError(f"{path}: expected 2 version lines, found {n}")
+    path.write_text(text)
+
+
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--branch", required=True, help="branch that is built; anything but main/test is a dev build")
     p.add_argument("--build", required=True, type=int, help="CI run number")
     p.add_argument("--commit", required=True)
     p.add_argument("--out", type=pathlib.Path, default=ROOT / "game" / "build_info.json")
+    p.add_argument("--presets", type=pathlib.Path, help="export_presets.cfg to stamp with the file version")
     a = p.parse_args()
     today = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
+    base = (ROOT / "VERSION").read_text().strip()
     try:
-        info = build_info((ROOT / "VERSION").read_text().strip(), a.branch, a.build, a.commit, today)
+        info = build_info(base, a.branch, a.build, a.commit, today)
+        if a.presets:
+            stamp_presets(a.presets, f"{base}.{a.build}")
     except ValueError as e:
         print(e, file=sys.stderr)
         return 1
