@@ -12,7 +12,7 @@ config_version=5
 
 config/name="Dead Perimeter"
 config/description="Every wall buys another night."
-config/version="0.2.0-proto"
+config/version="0.5.0"
 run/main_scene="res://scenes/main_menu.tscn"
 config/features=PackedStringArray("4.8", "Forward Plus")
 boot_splash/bg_color=Color(0.05882353, 0.08627451, 0.105882354, 1)

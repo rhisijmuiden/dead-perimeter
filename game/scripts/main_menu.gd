@@ -163,7 +163,7 @@ func _refresh() -> void:
 	_fog_note.text = tr("MENU_FOG_ON" if Settings.fog_of_war else "MENU_FOG_OFF")
 	UIKit.set_segmented(_mode, Settings.creative)
 	_mode_note.text = tr("MODE_CREATIVE_NOTE" if Settings.creative else "MODE_SURVIVAL_NOTE")
-	_version.text = tr("MENU_BUILD").format({"v": preload("res://ui/info_screen.gd").version_string()})
+	_version.text = tr("MENU_BUILD").format({"v": BuildInfo.version()})
 
 
 func _on_seed_changed(t: String) -> void:

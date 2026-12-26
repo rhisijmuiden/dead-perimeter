@@ -1,6 +1,14 @@
 extends "res://ui/modal.gd"
-## Info screen: build version (DPWorld.get_version()), update controls and channel switch.
-## The updater arrives in roadmap step 4, so those controls are shown but disabled.
+## Info screen: which build this is (BuildInfo), update controls and channel switch.
+## The updater is not built yet, so those controls are shown but disabled.
+
+const CHANNEL_KEYS := {
+	BuildInfo.CHANNEL_PRODUCTION: "INFO_BUILD_PRODUCTION",
+	BuildInfo.CHANNEL_TEST: "INFO_BUILD_TEST",
+	BuildInfo.CHANNEL_DEVELOPMENT: "INFO_BUILD_DEVELOPMENT",
+}
+
+var _values := {}
 
 
 func _ready() -> void:
@@ -28,13 +36,15 @@ func _ready() -> void:
 	grid.columns = 2
 	grid.add_theme_constant_override(&"h_separation", 24)
 	grid.add_theme_constant_override(&"v_separation", 10)
-	grid.add_child(UIKit.label("INFO_VERSION", "HudCaption"))
-	var ver := UIKit.value_label("HudValue")
-	ver.name = "Version"
-	grid.add_child(ver)
+	for row in [["version", "INFO_VERSION"], ["channel", "INFO_BUILD"], ["date", "INFO_DATE"], ["commit", "INFO_COMMIT"]]:
+		var caption := UIKit.label(row[1], "HudCaption")
+		var value := UIKit.value_label("HudValue")
+		grid.add_child(caption)
+		grid.add_child(value)
+		_values[row[0]] = [caption, value]
 	grid.add_child(UIKit.label("INFO_CHANNEL", "HudCaption"))
 	var channel := UIKit.segmented([["production", "INFO_CHANNEL_PRODUCTION"], ["test", "INFO_CHANNEL_TEST"]],
-			"production", func(_v: String) -> void: pass)
+			BuildInfo.current()["channel"], func(_v: String) -> void: pass)
 	for b in channel.get_children():
 		b.disabled = true
 		b.focus_mode = Control.FOCUS_NONE
@@ -67,12 +77,16 @@ func _ready() -> void:
 
 
 func _on_open() -> void:
-	var ver: Label = find_child("Version", true, false)
-	ver.text = version_string()
+	var info := BuildInfo.current()
+	_show_value("version", info["version"])
+	_show_value("channel", tr(CHANNEL_KEYS[info["channel"]]))
+	_show_value("date", Settings.fmt_date(info["date"]))
+	_show_value("commit", String(info["commit"]).left(7))
 
 
-static func version_string() -> String:
-	if ClassDB.class_exists("DPWorld"):
-		return str(ClassDB.class_call_static("DPWorld", "get_version"))
-	return "%s (%s)" % [ProjectSettings.get_setting("application/config/version", "?"),
-			TranslationServer.translate("INFO_DEV_STUB")]
+## A row without a value (a build from source has no date or commit) is left out.
+func _show_value(key: String, text: String) -> void:
+	var row: Array = _values[key]
+	row[1].text = text
+	for c: Control in row:
+		c.visible = text != ""
