@@ -10,10 +10,11 @@ on:
 permissions:
   contents: read
 
-# A new push to the same pull request or branch cancels the build that is still going.
+# A new push to the same pull request cancels the build that is still going. Builds of test and main
+# run to the end: cancelling one halfway through publishing would leave a half-made release.
 concurrency:
   group: build-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   GODOT_VERSION: "4.8"
@@ -237,17 +238,22 @@ jobs:
       - name: Create the release
         run: |
           (cd out && sha256sum -c SHA256SUMS.txt)
-          if gh release view "v$VERSION" >/dev/null 2>&1; then
+          releases=$(gh release list --limit 1000 --json tagName,isDraft,isPrerelease)
+          mine=$(jq -r --arg t "v$VERSION" '.[] | select(.tagName == $t) | .isDraft' <<<"$releases")
+          if [ "$mine" = false ]; then
             echo "::notice::v$VERSION is already released. Raise VERSION to publish a new production release."
             exit 0
+          elif [ "$mine" = true ]; then
+            gh release delete "v$VERSION" --yes  # a draft: an earlier run stopped while publishing it
           fi
+          last() { jq -r --argjson pre "$1" '[.[] | select(.isPrerelease == $pre and (.isDraft | not))][0].tagName // empty' <<<"$releases"; }
           args=(--target "$GITHUB_SHA" --title "Dead Perimeter $VERSION" --generate-notes)
           if [ "$GITHUB_REF" = refs/heads/test ]; then
             args+=(--prerelease)
-            last=$(gh release list --limit 100 --json tagName,isPrerelease --jq '[.[] | select(.isPrerelease)][0].tagName // empty')
+            last=$(last true)
           else
             args+=(--latest)
-            last=$(gh release list --limit 100 --json tagName,isPrerelease --jq '[.[] | select(.isPrerelease | not)][0].tagName // empty')
+            last=$(last false)
           fi
           if [ -n "$last" ]; then args+=(--notes-start-tag "$last"); fi
           gh release create "v$VERSION" out/* "${args[@]}"
