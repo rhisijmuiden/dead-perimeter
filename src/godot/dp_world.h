@@ -732,6 +732,10 @@ private:
 	// so per-slot aim / clip state is dropped when the holder changes; stale slots are pruned.
 	struct SoldierWho {
 		uint32_t who = 0, seen = 0;
+		// Drawn offset from the sim's position on a walkway (metres, world x / z): eases towards
+		// the firing spot in a crenel while aiming (dp::crenel_spot), back to zero after.
+		float off_x = 0.0f, off_z = 0.0f;
+		int arm = 0; // corner cell: the arm it fires from (1 = along x, 2 = along y), 0 = none yet
 	};
 	std::unordered_map<uint32_t, SoldierWho> soldier_who_;
 	uint32_t soldier_frame_ = 0;
