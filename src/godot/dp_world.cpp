@@ -186,6 +186,8 @@ void DPWorld::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("debug_render_stats"), &DPWorld::debug_render_stats);
 	ClassDB::bind_method(D_METHOD("debug_walker_mesh", "lod"), &DPWorld::debug_walker_mesh);
 	ClassDB::bind_method(D_METHOD("debug_walker_material", "clips", "far"), &DPWorld::debug_walker_material);
+	ClassDB::bind_method(D_METHOD("debug_human_material", "body", "clips"), &DPWorld::debug_human_material);
+	ClassDB::bind_method(D_METHOD("debug_human_clips", "body"), &DPWorld::debug_human_clips);
 	ClassDB::bind_method(D_METHOD("debug_soldier_mesh", "sniper"), &DPWorld::debug_soldier_mesh);
 	ClassDB::bind_method(D_METHOD("debug_soldier_material", "clips"), &DPWorld::debug_soldier_material);
 	ClassDB::bind_method(D_METHOD("debug_soldier_pose", "sniper", "state"), &DPWorld::debug_soldier_pose);
@@ -385,6 +387,45 @@ Ref<ShaderMaterial> DPWorld::debug_walker_material(bool clips, bool far) const {
 		m->set_shader_parameter("anim_tex", ImageTexture::create_from_image(anim.img));
 	}
 	return m;
+}
+
+Ref<ShaderMaterial> DPWorld::debug_human_material(bool body, bool clips) const {
+	// game/dev/survivor_showcase.gd: the survivor (body = false) or body material, from the clip
+	// texture (clips = true, as in the game when it loads) or procedural (the fallback).
+	const people::HumanClips &anim = body ? people::body_anim() : people::survivor_anim();
+	Ref<Shader> sh;
+	sh.instantiate();
+	sh->set_code(body ? people::body_shader_code(clips ? &anim : nullptr) : people::survivor_shader_code(clips ? &anim : nullptr));
+	Ref<ShaderMaterial> m;
+	m.instantiate();
+	m->set_shader(sh);
+	m->set_shader_parameter("night", 0.0f);
+	m->set_shader_parameter("night_tint", body ? Color(0.56f, 0.63f, 0.72f) : Color(1.0f, 0.85f, 0.63f));
+	if (!body) {
+		m->set_shader_parameter("upright", 1.0f);
+	}
+	if (clips && anim.ok) {
+		m->set_shader_parameter("anim_tex", ImageTexture::create_from_image(anim.img));
+	}
+	return m;
+}
+
+Dictionary DPWorld::debug_human_clips(bool body) const {
+	static const char *SURV[people::SURV_CLIP_COUNT] = { "walk", "hurry", "idle", "tend", "pump", "hammer" };
+	static const char *FALL[people::BODY_CLIP_COUNT] = { "fall_fwd", "fall_sprawl", "fall_back", "fall_sit", "fall_knees" };
+	const people::HumanClips &a = body ? people::body_anim() : people::survivor_anim();
+	Dictionary d;
+	for (int c = 0; a.ok && c < a.count; ++c) {
+		Dictionary e;
+		e["index"] = c;
+		e["row"] = a.clip[c].row;
+		e["frames"] = a.clip[c].frames;
+		e["loop"] = a.clip[c].loop;
+		e["seconds"] = a.clip[c].seconds;
+		e["stride"] = a.clip[c].stride;
+		d[body ? FALL[c] : SURV[c]] = e;
+	}
+	return d;
 }
 
 Dictionary DPWorld::debug_render_stats() const {

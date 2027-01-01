@@ -1048,6 +1048,43 @@ void clip_add(float r0, float nf, float u, int ba, int bb, float k, inout vec4 q
 }
 )";
 
+const char *G_SKIN16 = R"(
+// Walker-mesh skinning rule shared by the clip shaders of the dead, the survivors and the bodies
+// (= tools/blender/walker_anim.py vertex_bones): bone pair (ba, bb) and the weight of bb from the
+// part (ps, after mirroring), region, child weight, rest height and position along the arm.
+// Bones: pelvis 0, spine 1, chest 2, head 3, thigh / shin / foot L 4-6 R 7-9, upper arm / forearm /
+// hand L 10-12 R 13-15.
+void bone_pair16(float ps, float reg, float w, float y, float along, out int ba, out int bb, out float wb) {
+	if (ps < 0.5) {
+		if (abs(reg - 1.0) < 0.5) {
+			if (y < 1.15) {
+				ba = 0; bb = 1; wb = clamp((y - 0.95) / 0.2, 0.0, 1.0);
+			} else {
+				ba = 1; bb = 2; wb = clamp((y - 1.15) / 0.23, 0.0, 1.0);
+			}
+		} else {
+			ba = 2; bb = 3; wb = clamp(w / 0.7, 0.0, 1.0);
+		}
+	} else if (ps < 2.5) {
+		int o = ps < 1.5 ? 4 : 7;
+		if (reg > 3.5 && reg < 4.5) {
+			ba = o + 2; bb = o + 2; wb = 0.0;
+		} else {
+			ba = o; bb = o + 1; wb = w;
+		}
+	} else {
+		int o = ps < 3.5 ? 10 : 13;
+		if (reg < 0.5) {
+			ba = o + 2; bb = o + 2; wb = 0.0;
+		} else if (w > 0.0) {
+			ba = o; bb = o + 1; wb = w;
+		} else {
+			ba = 2; bb = o; wb = mix(0.35, 1.0, smoothstep(0.0, 0.28, along));
+		}
+	}
+}
+)";
+
 const char *WALKER_MAIN_VAT = R"(
 void vertex() {
 	float gait = INSTANCE_CUSTOM.x;
@@ -1085,40 +1122,10 @@ void vertex() {
 	if (mir > 0.5 && part > 0.5) {
 		ps = part + (mod(floor(part + 0.5), 2.0) > 0.5 ? 1.0 : -1.0);
 	}
-	// Bone pair (ba, bb) and the weight of bb: pelvis 0, spine 1, chest 2, head 3, thigh / shin / foot
-	// L 4-6 R 7-9, upper arm / forearm / hand L 10-12 R 13-15.
 	int ba;
 	int bb;
 	float wb;
-	float reg = UV2.x;
-	if (ps < 0.5) {
-		if (abs(reg - 1.0) < 0.5) {
-			float y = VERTEX.y;
-			if (y < 1.15) {
-				ba = 0; bb = 1; wb = clamp((y - 0.95) / 0.2, 0.0, 1.0);
-			} else {
-				ba = 1; bb = 2; wb = clamp((y - 1.15) / 0.23, 0.0, 1.0);
-			}
-		} else {
-			ba = 2; bb = 3; wb = clamp(w / 0.7, 0.0, 1.0);
-		}
-	} else if (ps < 2.5) {
-		int o = ps < 1.5 ? 4 : 7;
-		if (reg > 3.5 && reg < 4.5) {
-			ba = o + 2; bb = o + 2; wb = 0.0;
-		} else {
-			ba = o; bb = o + 1; wb = w;
-		}
-	} else {
-		int o = ps < 3.5 ? 10 : 13;
-		if (reg < 0.5) {
-			ba = o + 2; bb = o + 2; wb = 0.0;
-		} else if (w > 0.0) {
-			ba = o; bb = o + 1; wb = w;
-		} else {
-			ba = 2; bb = o; wb = mix(0.35, 1.0, smoothstep(0.0, 0.28, UV2.y));
-		}
-	}
+	bone_pair16(ps, UV2.x, w, VERTEX.y, UV2.y, ba, bb, wb);
 	// Clip weights and loop times. Walk and jog share the gait phase (one loop = CYCLES gait cycles);
 	// attack and idle run on the clock, each walker at its own offset and pace.
 	float k_att = attack;
@@ -1278,6 +1285,147 @@ const char *BODY_END = R"(
 	ALBEDO = mix(ALBEDO, moon, night) * (0.85 - 0.35 * v_sink);
 	EMISSION = night * (night_tint * 0.025 * pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0) + ALBEDO * night_tint * 0.12);
 }
+)";
+
+// Survivor / body clip shaders (HumanClips, docs/ARCHITECTURE.md "Survivor and body animation (VAT)"):
+// texture rows addressed absolutely (TEX_H rows), each bone pose blended between a row and the next.
+const char *HUMAN_VAT_HEAD = R"(
+uniform sampler2D anim_tex : filter_nearest, repeat_disable;
+vec3 qrot(vec4 q, vec3 v) { return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
+// Texel tx at row position x (rows floor(x) and the next, blended by the fraction).
+vec4 tex_at(int tx, float x) {
+	float r0 = floor(x);
+	int y0 = clamp(int(r0), 0, TEX_H - 1);
+	int y1 = min(y0 + 1, TEX_H - 1);
+	return mix(texelFetch(anim_tex, ivec2(tx, y0), 0), texelFetch(anim_tex, ivec2(tx, y1), 0), x - r0);
+}
+// Bone b's pose at rows xa and xb blended (kb = weight of xb).
+void bone_pose(int b, float xa, float xb, float kb, out vec4 q, out vec3 t) {
+	q = tex_at(b * 2, xa);
+	t = tex_at(b * 2 + 1, xa).xyz;
+	if (kb > 0.0005) {
+		q = mix(q, tex_at(b * 2, xb), kb);
+		t = mix(t, tex_at(b * 2 + 1, xb).xyz, kb);
+	}
+	q = q * inversesqrt(max(dot(q, q), 1e-8)); // normalize, safe for a zero quaternion
+}
+// Skins the (already shaped) rest vertex v / normal n with the clip pose; mirrored clips for
+// mir = 1 (the other side leads). Heavy builds set the limbs further out: skinned about the rest
+// joints, the offset put back after. head_e: an extra rotation of the head about the neck.
+// part / reg / w / y / along: UV.x, UV2.x, UV.y, rest VERTEX.y, UV2.y.
+void human_skin(inout vec3 v, inout vec3 n, float part, float reg, float w, float y, float along, float xa, float xb, float kb, float heavy, float mir, mat3 head_e) {
+	float side = (part > 0.5 && part < 1.5) || (part > 2.5 && part < 3.5) ? -1.0 : 1.0;
+	vec3 shift = vec3(part > 2.5 ? side * 0.04 * heavy : (part > 0.5 ? side * 0.015 * max(heavy, 0.0) : 0.0), 0.0, 0.0);
+	v -= shift;
+	float sx = 1.0 - 2.0 * mir;
+	v.x *= sx;
+	n.x *= sx;
+	float ps = part;
+	if (mir > 0.5 && part > 0.5) {
+		ps = part + (mod(floor(part + 0.5), 2.0) > 0.5 ? 1.0 : -1.0);
+	}
+	int ba;
+	int bb;
+	float wb;
+	bone_pair16(ps, reg, w, y, along, ba, bb, wb);
+	vec4 qa;
+	vec3 ta;
+	bone_pose(ba, xa, xb, kb, qa, ta);
+	vec4 qb = qa;
+	vec3 tb = ta;
+	if (bb != ba) {
+		bone_pose(bb, xa, xb, kb, qb, tb);
+	}
+	vec3 vh = v;
+	vec3 nh = n;
+	if (bb == 3) {
+		vec3 P = vec3(0.0, 1.52, 0.0);
+		vh = P + head_e * (v - P);
+		nh = head_e * n;
+	}
+	v = mix(qrot(qa, v) + ta, qrot(qb, vh) + tb, wb);
+	n = mix(qrot(qa, n), qrot(qb, nh), wb);
+	v.x *= sx;
+	n.x *= sx;
+	v += shift;
+}
+)";
+
+// Living survivor from the clips: the walker mesh, outfit, body shape and hair of the procedural
+// survivor (living = upright = 1), posed by the clip rows the CPU picks (DPWorld::update_survivors).
+const char *SURVIVOR_MAIN_VAT = R"(
+void vertex() {
+	float xa = INSTANCE_CUSTOM.x;
+	float xb = INSTANCE_CUSTOM.y;
+	float kb = clamp(INSTANCE_CUSTOM.z, 0.0, 1.0);
+	float seed = INSTANCE_CUSTOM.w;
+	v_rest = VERTEX;
+	v_reg = UV2;
+	vec3 o_top, o_bot, o_skin, o_hair, o_shoe;
+	vec4 o_a, o_b;
+	outfit(seed, COLOR, 1.0, o_top, o_bot, o_skin, o_hair, o_shoe, o_a, o_b);
+	v_top = o_top;
+	v_bot = o_bot;
+	v_skin = o_skin;
+	v_hair = o_hair;
+	v_shoe = o_shoe;
+	v_a = o_a;
+	v_b = o_b;
+	float heavy = build_of(seed);
+	vec3 v = hair_shape(shape(VERTEX, UV.x, UV2.x, heavy), UV2.x, UV2.y, o_b.x, seed);
+	vec3 n = NORMAL;
+	// Half the survivors play the clips mirrored; a slight resting head turn of their own.
+	float mir = step(0.5, hs(seed, 5.7));
+	mat3 e = rot_y((hs(seed, 1.1) - 0.5) * 0.3) * rot_z((hs(seed, 9.2) - 0.5) * 0.12);
+	human_skin(v, n, UV.x, UV2.x, UV.y, VERTEX.y, UV2.y, xa, xb, kb, heavy, mir, e);
+	v *= 0.94 + 0.12 * hs(seed, 4.9);
+	VERTEX = v;
+	NORMAL = normalize(n);
+}
+
+void fragment() {
+	float living = upright;
+)";
+
+// Fallen walker from the fall clips: stands where it fell (instance transform), the clip lays it
+// down and holds the lying pose (the last row) until it sinks. Same outfit, size and mirroring as
+// the walker it was, so the swap from the walker to the body is not seen.
+const char *BODY_MAIN_VAT = R"(
+void vertex() {
+	float u = clamp(INSTANCE_CUSTOM.x, 0.0, 1.0);
+	float sink = INSTANCE_CUSTOM.y;
+	float seed = INSTANCE_CUSTOM.z;
+	int ci = clamp(int(INSTANCE_CUSTOM.w * 8.0), 0, BODY_CLIPS - 1);
+	float x = FALL_ROW[ci] + u * (FALL_N[ci] - 1.0);
+	v_rest = VERTEX;
+	v_reg = UV2;
+	v_sink = sink;
+	vec3 o_top, o_bot, o_skin, o_hair, o_shoe;
+	vec4 o_a, o_b;
+	outfit(seed, COLOR, 0.0, o_top, o_bot, o_skin, o_hair, o_shoe, o_a, o_b);
+	v_top = o_top;
+	v_bot = o_bot;
+	v_skin = o_skin;
+	v_hair = o_hair;
+	v_shoe = o_shoe;
+	v_a = o_a;
+	v_b = o_b;
+	v_b.y = max(o_b.y, 0.55);
+	float heavy = build_of(seed);
+	vec3 v = hair_shape(shape(VERTEX, UV.x, UV2.x, heavy), UV2.x, UV2.y, o_b.x, seed);
+	vec3 n = NORMAL;
+	float mir = step(0.5, hs(seed, 5.7));
+	// The head settles a little differently per body as it lands (about the neck).
+	float k = smoothstep(0.6, 1.0, u);
+	mat3 e = rot_y((hs(seed, 1.1) - 0.5) * 0.7 * k) * rot_z((hs(seed, 9.2) - 0.5) * 0.4 * k);
+	human_skin(v, n, UV.x, UV2.x, UV.y, VERTEX.y, UV2.y, x, x, 0.0, heavy, mir, e);
+	v *= 0.94 + 0.12 * hs(seed, 4.9);
+	VERTEX = v;
+	NORMAL = normalize(n);
+}
+
+void fragment() {
+	float living = 0.0;
 )";
 
 // Soldier. Arms + rifle (UV.x = 3) are one rigid piece turned about the shoulder line: carried
@@ -1555,7 +1703,7 @@ String walker_shader_code(bool far, const WalkerAnim *anim) {
 	std::snprintf(buf, sizeof buf, "const float WALK_CYCLES = %.3f;\nconst float JOG_CYCLES = %.3f;\nconst float ATTACK_SEC = %.3f;\nconst float IDLE_SEC = %.3f;\n",
 			anim->cycles[WalkerAnim::WALK_A], anim->cycles[WalkerAnim::JOG], anim->seconds[WalkerAnim::ATTACK], anim->seconds[WalkerAnim::IDLE]);
 	consts += buf;
-	return head + consts + String(G_UTIL) + G_OUTFIT + G_VARY + VAT_HEAD + WALKER_MAIN_VAT + G_FRAG + WALKER_END;
+	return head + consts + String(G_UTIL) + G_OUTFIT + G_VARY + VAT_HEAD + G_SKIN16 + WALKER_MAIN_VAT + G_FRAG + WALKER_END;
 }
 
 namespace {
@@ -1853,8 +2001,183 @@ Vector3 SoldierRifle::dir(const Vector3 &d, float pitch, float lean) const {
 	return rot_x(rot_x(q.xform(d), pitch * aim), -lean);
 }
 
-String body_shader_code() {
-	return String(BODY_HEAD) + G_UTIL + G_OUTFIT + G_VARY + BODY_MAIN + G_FRAG + BODY_END;
+// ---------------------------------------------------------------- survivor / body animation
+
+namespace {
+HumanClips g_human_anim[2];
+bool g_human_anim_tried[2] = { false, false };
+
+// Loads <name>.json + .bin (the format of tools/blender/survivor_anim.py). Every JSON number is read
+// as a double and range-checked before any cast; any failure leaves ok = false (procedural fallback).
+void load_human_clips(HumanClips &a, const char *name, const char *format, const char *const *clips, const bool *loop, const bool *gait, int count) {
+	const String dir = "res://assets/anim/";
+	auto fail = [&a, name](const String &why) {
+		a = HumanClips();
+		UtilityFunctions::push_warning(String(name) + " texture not used (procedural fallback): ", why);
+	};
+	const Variant parsed = JSON::parse_string(FileAccess::get_file_as_string(dir + String(name) + ".json"));
+	if (parsed.get_type() != Variant::DICTIONARY) {
+		fail("json missing or malformed");
+		return;
+	}
+	const Dictionary d = parsed;
+	auto num_of = [](const Dictionary &e, const char *k) {
+		const Variant v = e.get(k, Variant());
+		return v.get_type() == Variant::FLOAT || v.get_type() == Variant::INT ? static_cast<double>(v) : std::nan("");
+	};
+	const double wd = num_of(d, "width"), hd = num_of(d, "height");
+	if (String(d.get("format", "")) != format || !(wd == HumanClips::WIDTH) || !(hd >= 2.0 && hd <= 4096.0 && std::floor(hd) == hd)) {
+		fail("unexpected format / size");
+		return;
+	}
+	static const char *BONE_NAMES[HumanClips::BONES] = { "pelvis", "spine", "chest", "head", "thigh_L", "shin_L", "foot_L", "thigh_R", "shin_R", "foot_R",
+		"upperarm_L", "forearm_L", "hand_L", "upperarm_R", "forearm_R", "hand_R" };
+	const Variant bv = d.get("bones", Variant());
+	if (bv.get_type() != Variant::ARRAY || Array(bv).size() != HumanClips::BONES) {
+		fail("bad bone list");
+		return;
+	}
+	const Array bones = bv;
+	for (int b = 0; b < HumanClips::BONES; ++b) {
+		if (bones[b].get_type() != Variant::STRING || String(bones[b]) != BONE_NAMES[b]) {
+			fail("bone order differs from the shader's");
+			return;
+		}
+	}
+	const Variant cv = d.get("clips", Variant());
+	if (cv.get_type() != Variant::DICTIONARY || count > HumanClips::MAX_CLIPS) {
+		fail("no clip table");
+		return;
+	}
+	const Dictionary table = cv;
+	const int h = static_cast<int>(hd);
+	for (int c = 0; c < count; ++c) {
+		const Variant ev = table.get(clips[c], Variant());
+		if (ev.get_type() != Variant::DICTIONARY) {
+			fail(String("missing clip ") + clips[c]);
+			return;
+		}
+		const Dictionary e = ev;
+		const double row = num_of(e, "row"), frames = num_of(e, "frames");
+		const double secs = e.has("seconds") ? num_of(e, "seconds") : 0.0, stride = e.has("stride_m") ? num_of(e, "stride_m") : 0.0;
+		const Variant lv = e.get("loop", Variant());
+		const bool lp = lv.get_type() == Variant::BOOL && static_cast<bool>(lv);
+		const double rows = frames + (lp ? 1.0 : 0.0);
+		// Whole rows / frames inside the texture (NaN fails every comparison); timing finite and sane.
+		const bool shape = row >= 0.0 && frames >= 2.0 && frames <= 4096.0 && std::floor(row) == row && std::floor(frames) == frames && row + rows <= hd;
+		const bool timing = gait[c] ? (stride >= 0.1 && stride <= 10.0) : (secs >= 0.05 && secs <= 60.0);
+		if (!shape || !timing || lv.get_type() != Variant::BOOL || lp != loop[c]) {
+			fail(String("bad clip ") + clips[c]);
+			return;
+		}
+		HumanClips::ClipInfo &ci = a.clip[c];
+		ci.loop = lp;
+		ci.row = static_cast<float>(row);
+		ci.frames = static_cast<float>(frames);
+		ci.seconds = static_cast<float>(secs);
+		ci.stride = static_cast<float>(stride);
+	}
+	const PackedByteArray bytes = FileAccess::get_file_as_bytes(dir + String(name) + ".bin");
+	if (bytes.size() != static_cast<int64_t>(HumanClips::WIDTH) * h * 16) {
+		fail("bin missing or of the wrong size");
+		return;
+	}
+	// Every texel finite and in range (a NaN would break the shader with no fallback), every
+	// rotation a unit quaternion.
+	const float *f = reinterpret_cast<const float *>(bytes.ptr());
+	const size_t nf = static_cast<size_t>(HumanClips::WIDTH) * static_cast<size_t>(h) * 4u;
+	for (size_t i = 0; i < nf; ++i) {
+		if (!std::isfinite(f[i]) || std::fabs(f[i]) > 100.0f) {
+			fail("bin: non-finite or out-of-range value");
+			return;
+		}
+	}
+	for (size_t i = 0; i < nf; i += 8) {
+		const float ql = f[i] * f[i] + f[i + 1] * f[i + 1] + f[i + 2] * f[i + 2] + f[i + 3] * f[i + 3];
+		if (!(ql > 0.9f && ql < 1.1f)) {
+			fail("bin: bad rotation");
+			return;
+		}
+	}
+	Ref<Image> img = Image::create_from_data(HumanClips::WIDTH, h, false, Image::FORMAT_RGBAF, bytes);
+	if (img.is_null() || img->is_empty()) {
+		fail("image not created");
+		return;
+	}
+	a.img = img;
+	a.height = h;
+	a.count = count;
+	a.ok = true;
+}
+} // namespace
+
+float HumanClips::row_at(int c, float u) const {
+	if (!ok || c < 0 || c >= count || !std::isfinite(u)) {
+		return 0.0f;
+	}
+	const ClipInfo &ci = clip[c];
+	if (ci.loop) {
+		return ci.row + (u - std::floor(u)) * ci.frames; // the extra row (= frame 0) closes the loop
+	}
+	return ci.row + std::clamp(u, 0.0f, 1.0f) * (ci.frames - 1.0f);
+}
+
+const HumanClips &survivor_anim() {
+	if (!g_human_anim_tried[0]) {
+		g_human_anim_tried[0] = true;
+		static const char *CLIPS[SURV_CLIP_COUNT] = { "walk", "hurry", "idle", "tend", "pump", "hammer" };
+		static const bool LOOP[SURV_CLIP_COUNT] = { true, true, true, true, true, true };
+		static const bool GAIT[SURV_CLIP_COUNT] = { true, true, false, false, false, false };
+		load_human_clips(g_human_anim[0], "survivor_anim", "dp-survivor-anim-1", CLIPS, LOOP, GAIT, SURV_CLIP_COUNT);
+	}
+	return g_human_anim[0];
+}
+
+const HumanClips &body_anim() {
+	if (!g_human_anim_tried[1]) {
+		g_human_anim_tried[1] = true;
+		static const char *CLIPS[BODY_CLIP_COUNT] = { "fall_fwd", "fall_sprawl", "fall_back", "fall_sit", "fall_knees" };
+		static const bool LOOP[BODY_CLIP_COUNT] = { false, false, false, false, false };
+		static const bool GAIT[BODY_CLIP_COUNT] = { false, false, false, false, false };
+		load_human_clips(g_human_anim[1], "body_anim", "dp-body-anim-1", CLIPS, LOOP, GAIT, BODY_CLIP_COUNT);
+	}
+	return g_human_anim[1];
+}
+
+void human_anim_release() {
+	for (int i = 0; i < 2; ++i) {
+		g_human_anim[i] = HumanClips();
+		g_human_anim_tried[i] = false;
+	}
+}
+
+String survivor_shader_code(const HumanClips *anim) {
+	if (!anim || !anim->ok) {
+		return walker_shader_code(false, nullptr);
+	}
+	char buf[64];
+	std::snprintf(buf, sizeof buf, "const int TEX_H = %d;\n", anim->height);
+	return String(WALKER_VERTEX) + THERMAL_CONST + buf + G_UTIL + G_OUTFIT + G_VARY + G_SKIN16 + HUMAN_VAT_HEAD + SURVIVOR_MAIN_VAT + G_FRAG + WALKER_END;
+}
+
+String body_shader_code(const HumanClips *anim) {
+	if (!anim || !anim->ok || anim->count != BODY_CLIP_COUNT || BODY_CLIP_COUNT > 8) {
+		return String(BODY_HEAD) + G_UTIL + G_OUTFIT + G_VARY + BODY_MAIN + G_FRAG + BODY_END;
+	}
+	// Fall clip table as constants (first row, frames per clip).
+	String consts;
+	char buf[96];
+	std::snprintf(buf, sizeof buf, "const int TEX_H = %d;\nconst int BODY_CLIPS = %d;\n", anim->height, BODY_CLIP_COUNT);
+	consts += buf;
+	String rows = "const float FALL_ROW[BODY_CLIPS] = float[](", ns = "const float FALL_N[BODY_CLIPS] = float[](";
+	for (int c = 0; c < BODY_CLIP_COUNT; ++c) {
+		std::snprintf(buf, sizeof buf, "%s%.1f", c ? ", " : "", anim->clip[c].row);
+		rows += buf;
+		std::snprintf(buf, sizeof buf, "%s%.1f", c ? ", " : "", anim->clip[c].frames);
+		ns += buf;
+	}
+	consts += rows + ");\n" + ns + ");\n";
+	return String(BODY_HEAD) + consts + G_UTIL + G_OUTFIT + G_VARY + G_SKIN16 + HUMAN_VAT_HEAD + BODY_MAIN_VAT + G_FRAG + BODY_END;
 }
 
 String soldier_shader_code(const SoldierAnim *anim) {

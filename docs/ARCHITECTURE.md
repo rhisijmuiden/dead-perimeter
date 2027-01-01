@@ -2367,7 +2367,7 @@ cycle, advanced by distance / stride (stride blended walk→jog, so planted feet
 at 4 cycles); y = attack blend 0..1 (smoothed over ~0.3 s); z = look seed; w = jog 0..1, or −idle
 0..1 when a walker stands still. From the seed: walk variant (38 % reachers), mirrored clips (50 %),
 attack / idle pace and offset, a resting head tilt / turn, extra hunch and lopsided roll, scale.
-Survivors and bodies on the ground keep their procedural shaders (soldiers: next section). The far LOD samples the
+Survivors and bodies on the ground: "Survivor and body animation (VAT)" (soldiers: next section). The far LOD samples the
 nearest frame only.
 
 **Cost**: per vertex 2 bones × 2 frames × 2 texels per active clip (8 fetches walking, 16 while
@@ -2466,6 +2466,80 @@ Re-bake: `python tools/blender/soldier_anim.py` (bpy venv). It prints the IK mis
 miss per aim clip. Rerun `game/dev/dump_soldier_mesh.gd` after mesh changes. Previews:
 `tools/blender/soldier_preview.py` (no Blender) and `game/dev/soldier_showcase.gd` (Forward+, clips or
 `proc`, tracers from `DPWorld.debug_soldier_pose`).
+
+## Survivor and body animation (VAT) (graphics phase 7 item 4, DesignPiet, `dp_people.cpp`, `tools/blender/`)
+
+Survivors and the bodies of killed walkers use the walker's 16-bone rig and mesh with their own
+hand-keyed clips, baked by the same pipeline into two more bone animation textures. One script,
+`tools/blender/survivor_anim.py`, imports the rig, keying helpers and Godot-space conversion from
+`walker_anim.py` and writes `game/assets/anim/survivor_anim.bin/.json`, `body_anim.bin/.json` and
+`tools/blender/survivor.blend`. Previews without Blender: `tools/blender/survivor_preview.py`.
+Forward+ showcase: `game/dev/survivor_showcase.gd` (clips or `proc`, day / night). Real-game shots:
+`game/dev/survivor_game_shots.gd`.
+
+**Survivor clips** (loop = one extra row, as the soldiers')
+
+| Clip | Frames | Timing | Shown when |
+|---|---|---|---|
+| `walk` | 32 (+1) | stride 1.3 m / loop | moving by day |
+| `hurry` | 40 (+1) | 2 × 1.15 m / loop | moving at night (same 1.4 m/s: short quick steps, leaning in, a glance back) |
+| `idle` | 72 (+1) | 6 s | standing (loitering, at a job with nothing to show: research, farmhouse, electric pump, mortar...) |
+| `tend` | 60 (+1) | 4 s | standing at their field (bent over the rows, straightens once) |
+| `pump` | 18 (+1) | 1.2 s | at their hand pump (faces the pump) |
+| `hammer` | 24 (+1) | 1.6 s | repair crew standing 1.3 m south of a cell with a structure (faces north, at it) |
+
+No run clip: the sim moves survivors at a fixed 1.4 m/s, a run at that speed would skate. The MG
+gunners at their guns keep the procedural survivor shader (arms reach the spade grips by IK) in the
+old batch `survivors_mm_`; everyone else is drawn in `survivors_vat_mm_` (one more draw call in total).
+Render only, no sim change: the state comes from existing data (walk phase changing, `at_job`, job
+kind, `cat == Repair`, `clock.is_night()`).
+
+Per instance: `INSTANCE_CUSTOM` = (row a, row b, kb, seed), rows picked on the CPU
+(`DPWorld::update_survivors`, one `SurvivorClipState` per survivor id, pruned like the soldiers'):
+gait clips by distance (`anim / 2.6 / (stride × 0.95)`, drawn at 0.95 scale), the rest on a game-time
+clock with a per-survivor pace and offset; 0.3 s cross-fade between clips (0.45 s walk ↔ hurry).
+Half the survivors play mirrored; outfit, build, hair and the night / thermal look are the procedural
+survivor's (`living = 1`).
+
+**Body clips** (one-shots, forward kinematics: the leg IK is keyed off)
+
+| Clip | Frames | Length | Content |
+|---|---|---|---|
+| `fall_fwd` | 34 | 1.1 s | pitches forward stiffly, hands too late, face down, arms up by the head |
+| `fall_sprawl` | 38 | 1.25 s | stumbles forward-left, twists, one arm under the body, knee drawn up |
+| `fall_back` | 34 | 1.1 s | head snaps back, falls on the back, arms splayed |
+| `fall_sit` | 42 | 1.5 s | knees give, sits down hard, tips over backwards, knees up |
+| `fall_knees` | 44 | 1.6 s | drops onto the knees, topples forward onto the side |
+
+Frame 0 is a shambling walker, so the swap from walker to body is not seen. After sampling, the bake
+skins the real mesh per frame: any pose dipping into the ground is lifted, and over the last third
+the lowest point settles exactly on y = 0, so the last row is a lying pose resting on the ground.
+The body then holds that row until it sinks: the existing sink (0.55 m along the terrain normal over
+the last 5 s of its 30-60 s) and darkening are unchanged and start from that pose.
+
+Per instance: the body's transform stands it upright where the walker died, facing its heading
+(±0.15 rad), tilted to the terrain; `INSTANCE_CUSTOM` = (fall time 0..1 = `Body::t / length`, sink,
+the walker's seed, clip code (clip + 0.5) / 8). Clip share: 24 % fwd, 24 % sprawl, 14 % knees,
+20 % back, 18 % sit, per body hash; mirrored by the seed like the walker (10 end poses), plus a small
+per-body head turn as it lands. The seed is the walker's, so clothes, size and mirroring carry over.
+The CPU work per body is what `update_bodies` already did (cached transform, one float more).
+
+**Texture / loader**: RGBA32F, width 32, survivor 252 rows (126 KB), body 192 rows (96 KB).
+`people::survivor_anim()` / `body_anim()` (`HumanClips`, shared loader): format string, width,
+height, bone order, every clip's row / frames (whole, inside the texture), loop flag, timing
+(finite, in range) read as doubles before any cast; .bin size; every texel finite and |v| ≤ 100,
+every quaternion unit length. Any failure: a warning, `ok = false`, and the procedural survivor
+shader / the static lying pose (`body_shader_code(nullptr)`; checked: .bin removed, huge height,
+string row, infinite seconds, rows past the end). The skinning rule is one GLSL function now
+(`bone_pair16`, `G_SKIN16`), shared by the walker, survivor and body clip shaders.
+
+**Cost**: per vertex 2 bones × 2 rows × 2 texels (survivors blending two clips: × 2). Bodies: up to
+600 × ~800 vertices × 8 fetches from a 96 KB texture, a fraction of the walkers' budget. No per-frame
+allocations (the survivor state map inserts only when a survivor first appears). GPU check on the
+RTX 3060 still to do.
+
+Re-bake: `python tools/blender/survivor_anim.py` (bpy venv); it prints the IK miss per living clip and
+the ground settle / worst dip per fall. Commit the `.bin`, `.json` and `.blend` together.
 
 ## Balance pass 2: steady survivor flow (playtest 2026-12-15)
 
