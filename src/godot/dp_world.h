@@ -728,6 +728,13 @@ private:
 		float pitch = 0.0f, lean = 0.0f;
 	};
 	std::unordered_map<uint32_t, SoldierClipState> soldier_clip_;
+	// Who holds a squad slot key (name hash): when a soldier dies the ones after him shift up a slot,
+	// so per-slot aim / clip state is dropped when the holder changes; stale slots are pruned.
+	struct SoldierWho {
+		uint32_t who = 0, seen = 0;
+	};
+	std::unordered_map<uint32_t, SoldierWho> soldier_who_;
+	uint32_t soldier_frame_ = 0;
 	Ref<ImageTexture> soldier_anim_tex_; // the clip texture (people::soldier_anim)
 	bool soldier_vat_ = false; // soldiers drawn from the clip texture
 	void build_soldiers();

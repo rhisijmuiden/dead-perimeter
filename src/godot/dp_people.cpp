@@ -1434,7 +1434,7 @@ void bone_pose(int b, float xa, float xb, float kb, out vec4 q, out vec3 t) {
 		q = mix(q, tex_at(b * 2, xb), kb);
 		t = mix(t, tex_at(b * 2 + 1, xb).xyz, kb);
 	}
-	q = normalize(q);
+	q = q * inversesqrt(max(dot(q, q), 1e-8)); // normalize, safe for a zero quaternion
 }
 )";
 

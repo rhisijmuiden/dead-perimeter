@@ -442,6 +442,9 @@ void DPWorld::new_game(int64_t seed) {
 	started_ = true;
 	time_scale_ = 1.0;
 	tracers_.clear();
+	soldier_aim_.clear();
+	soldier_clip_.clear();
+	soldier_who_.clear();
 	build_static_world();
 	seen_structures_ = seen_walls_hp_ = seen_trees_ = seen_power_ = seen_wall_tiers_ = 0xFFFFFFFFu;
 	sync_visuals(0.0f);

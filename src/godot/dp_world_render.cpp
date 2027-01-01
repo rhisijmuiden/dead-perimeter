@@ -4234,6 +4234,17 @@ void DPWorld::build_soldiers() {
 
 void DPWorld::update_soldiers(float real_dt) {
 	const people::SoldierAnim &sa = people::soldier_anim();
+	if ((++soldier_frame_ & 63u) == 0u) { // prune slots no soldier has used for a while
+		for (auto it = soldier_who_.begin(); it != soldier_who_.end();) {
+			if (soldier_frame_ - it->second.seen > 8u) {
+				soldier_aim_.erase(it->first);
+				soldier_clip_.erase(it->first);
+				it = soldier_who_.erase(it);
+			} else {
+				++it;
+			}
+		}
+	}
 	int n_rifle = 0, n_sniper = 0, n_flash = 0;
 	for (const dp::Squad &q : game_.squads()) {
 		const int n = static_cast<int>(q.soldiers.size());
@@ -4344,6 +4355,16 @@ void DPWorld::update_soldiers(float real_dt) {
 			}
 			bool aiming = so.state == 2;
 			const uint32_t key = static_cast<uint32_t>(q.id) * 64u + static_cast<uint32_t>(i);
+			{
+				const uint32_t who = static_cast<uint32_t>(std::hash<std::string>{}(so.name)) | 1u;
+				SoldierWho &sw = soldier_who_[key];
+				if (sw.who != who) { // a new soldier in this slot: forget the last one's aim and clip
+					sw.who = who;
+					soldier_aim_.erase(key);
+					soldier_clip_.erase(key);
+				}
+				sw.seen = soldier_frame_;
+			}
 			const int rig = sniper ? people::SoldierAnim::SNIPER : people::SoldierAnim::RIFLE;
 			// Clip soldiers: a sniper on the ground (no parapet to rest on) kneels to aim and fire.
 			const bool kneel = soldier_vat_ && sniper && cell < 0;
@@ -4484,7 +4505,7 @@ void DPWorld::update_soldiers(float real_dt) {
 				} else {
 					// Lowering the rifle: the pitch and lean it had, fading out with the aim clip.
 					a = cst.pitch;
-					lean = cst.lean = rp.aim > 0.001f ? cst.lean : 0.0f;
+					lean = cst.lean * std::clamp(rp.aim, 0.0f, 1.0f); // fades with the aim clip, no snap
 				}
 				muzzle_p = rp.point(muzzle_l, a, lean);
 				barrel = rp.dir(Vector3(0, 0, -1), a, lean);
