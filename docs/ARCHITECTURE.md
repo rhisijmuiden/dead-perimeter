@@ -2314,6 +2314,66 @@ Presentation only (`dp_fx.cpp`, `dp_world_fx2.cpp`, tree lean in `dp_look.cpp`):
   - `fx_shots.gd` scenes `salvo_day_close` (12 x 155 mm + smoke bank from 40 m) and
     `barrage_night_close` (same salvo at night, 22 m, 38 deg pitch).
 
+## Walker animation (VAT) (graphics phase 7, DesignPiet, `dp_people.cpp`, `tools/blender/`)
+
+The dead move with hand-keyed clips made in Blender instead of the old sine gait in the vertex
+shader. The clips are baked to a **bone animation texture** (the "bone" mode of a vertex animation
+texture): per frame, the pose of each of 16 bones. The walker shader skins every vertex to two bones
+itself, so 5000 MultiMesh instances stay one draw each, with no CPU skinning or AnimationPlayer.
+Bones rather than per-vertex offsets because the shader also reshapes each walker (heavy / thin
+build, belly, hair style, long hair): bone transforms deform those shapes correctly, and the near
+(lod 0) and far (lod 1) meshes use the same bake with no vertex-order coupling.
+
+**Pipeline**
+1. `tools/blender/walker_anim.py` (run with the `bpy` module or `blender -b -P`) builds the armature
+   at the walker's rest joints (pelvis, spine, chest, head, thigh / shin / foot and upper arm /
+   forearm / hand per side), IK legs (ankle targets, knee poles, foot orientation from the target),
+   keys the clips, samples every frame and writes `game/assets/anim/walker_anim.bin` + `.json` and
+   the authored scene `tools/blender/walker.blend`. Deterministic: same script, same bytes.
+2. `tools/blender/walker_preview.py` skins the dumped mesh with the texture exactly like the shader
+   and draws contact sheets / GIFs (numpy + pillow, no Blender, no GPU).
+3. `game/dev/dump_walker_mesh.gd` (`DPWorld.debug_walker_mesh(lod)`) dumps the runtime mesh to
+   `tools/blender/walker_mesh_lod*.json` (Blender preview / .blend skin only; rerun after mesh changes).
+4. `game/dev/walker_showcase.gd` films walkers in Forward+ (clip texture or procedural, frame sequences).
+
+Re-bake: `pip install bpy` (Python 3.13) in a venv, then `python tools/blender/walker_anim.py`.
+Commit the `.bin`, `.json` and `.blend` together.
+
+**Clips** (`walker_anim.json` `clips`: first row, frames, loop timing)
+
+| Clip | Frames | Timing | Content |
+|---|---|---|---|
+| `walk_a` | 64 | 2 gait cycles, stride 1.15 m | shamble: one leg drags (toe scraping, knee out), one arm half raised, the other limp, head lolling, stumble in cycle 2 |
+| `walk_b` | 64 | 2 gait cycles, stride 1.15 m | reacher: both arms up at uneven heights, low knees, head craned up, cross-over misstep in cycle 2 |
+| `jog` | 44 | 2 gait cycles, stride 1.9 m | lurching run with flight phase, arms flailing out of step, stagger in cycle 2 |
+| `attack` | 48 | 1.6 s | claw left, claw right (up the wall), grab, head-first bite, recoil |
+| `idle` | 48 | 3.2 s | sway from foot to foot, head lolls, one twitch |
+
+**Texture layout**: RGBA32F, width 32 (2 texels per bone, bone order as `bones` in the JSON),
+one row per frame, clips stacked (268 rows, 137 KB). Texel `2b` = bone `b`'s rotation quaternion
+(x, y, z, w; w >= 0), texel `2b+1` = translation (x, y, z, 0), Godot space, as a delta from the rest
+pose: `posed = rotate(q, rest) + t`. Loaded by `people::walker_anim()` (FileAccess, no import step;
+`export_presets.cfg` includes `assets/anim/*.bin, *.json`). Missing or malformed files: a warning
+and the old procedural motion (`walker_shader_code(far, nullptr)`).
+
+**Skinning rule** (shader `WALKER_MAIN_VAT` = `walker_anim.py` `vertex_bones`): trunk by rest height
+pelvis→spine (0.95–1.15 m) → chest (1.15–1.38 m); neck / head / hair chest→head by `UV.y / 0.7`;
+legs thigh→shin by `UV.y`, shoes on the foot; arms upper→forearm by `UV.y`, hands on the hand, the
+top of the upper arm blended with the chest (`0.35 .. 1` over `UV2.y` 0..0.28).
+
+**Per instance** (`INSTANCE_CUSTOM`, set in `DPWorld::update_zombies`): x = gait phase, 2π per gait
+cycle, advanced by distance / stride (stride blended walk→jog, so planted feet do not skate; wraps
+at 4 cycles); y = attack blend 0..1 (smoothed over ~0.3 s); z = look seed; w = jog 0..1, or −idle
+0..1 when a walker stands still. From the seed: walk variant (38 % reachers), mirrored clips (50 %),
+attack / idle pace and offset, a resting head tilt / turn, extra hunch and lopsided roll, scale.
+Survivors, bodies on the ground and soldiers keep their procedural shaders. The far LOD samples the
+nearest frame only.
+
+**Cost**: per vertex 2 bones × 2 frames × 2 texels per active clip (8 fetches walking, 16 while
+blending walk / jog or into an attack), far LOD half; the texture is tiny and stays in cache. CPU:
+three smoothed floats per walker. GPU check on the RTX 3060 still to do (budget: ≤ 0.5 ms at night
+with 5000 walkers).
+
 ## Balance pass 2: steady survivor flow (playtest 2026-12-15)
 
 Playtest: arrivals were one dice roll at dawn and the start crew of 6 already filled the post's

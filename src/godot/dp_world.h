@@ -13,6 +13,7 @@
 #include <godot_cpp/classes/node3d.hpp>
 #include <godot_cpp/classes/omni_light3d.hpp>
 #include <godot_cpp/classes/shader.hpp>
+#include <godot_cpp/classes/image_texture.hpp>
 #include <godot_cpp/classes/shader_material.hpp>
 #include <godot_cpp/classes/array_mesh.hpp>
 #include <godot_cpp/classes/cylinder_mesh.hpp>
@@ -334,6 +335,10 @@ public:
 	// and render counters {sync_usec, wall_rebuilds, wall_color_updates, pole_lamps_lit}.
 	int debug_spawn_zombies(int count, double min_radius, double max_radius);
 	Dictionary debug_render_stats() const;
+	// Dev helper (game/dev/dump_walker_mesh.gd): the walker base mesh, lod 0 (near) or 1 (far).
+	Ref<ArrayMesh> debug_walker_mesh(int lod) const;
+	// Dev helper (game/dev/walker_showcase.gd): a walker material, clip texture or procedural motion.
+	Ref<ShaderMaterial> debug_walker_material(bool clips, bool far) const;
 	// FX (dp_fx.cpp): camera shake 0..1 for the camera rig, effect quality 0 Low .. 3 Ultra,
 	// an explosion anywhere (e.g. a tank shell), counters, and dev triggers for the effects
 	// (kind: explosion, explosion_small, explosion_big, fire, fire_big, impact_dirt / _concrete /
@@ -538,6 +543,10 @@ private:
 	std::vector<StructVisual> visuals_;
 	std::vector<Tracer> tracers_;
 	std::vector<float> walk_prev_, walk_rate_; // per horde slot: last phase, smoothed phase rate
+	// Per horde slot, for the walker clip texture (people::walker_anim): gait phase in cycles (wraps
+	// at 4), attack blend 0..1, idle blend 0..1.
+	std::vector<float> walk_gait_, walk_attack_, walk_idle_;
+	Ref<ImageTexture> walker_anim_tex_; // the clip texture (people::walker_anim)
 	uint32_t seen_structures_ = 0xFFFFFFFFu, seen_walls_hp_ = 0xFFFFFFFFu, seen_trees_ = 0xFFFFFFFFu, seen_power_ = 0xFFFFFFFFu,
 			 seen_wall_tiers_ = 0xFFFFFFFFu;
 	// Wall instances per wall structure (built by rebuild_walls), so damage only rewrites their

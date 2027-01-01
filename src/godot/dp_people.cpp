@@ -2,7 +2,11 @@
 // See dp_people.h for the vertex data layout.
 #include "dp_people.h"
 
+#include <godot_cpp/classes/file_access.hpp>
+#include <godot_cpp/classes/image.hpp>
+#include <godot_cpp/classes/json.hpp>
 #include <godot_cpp/variant/basis.hpp>
+#include <godot_cpp/variant/utility_functions.hpp>
 #include <godot_cpp/variant/packed_color_array.hpp>
 #include <godot_cpp/variant/packed_int32_array.hpp>
 #include <godot_cpp/variant/packed_vector2_array.hpp>
@@ -688,7 +692,9 @@ vec3 shape(vec3 v, float part, float region, float heavy) {
 	float g = 1.0 + 0.2 * heavy;
 	if (part < 0.5) {
 		if (v.y < 1.5) {
-			float belly = max(heavy, 0.0) * 0.08 * exp(-pow((v.y - 1.12) / 0.14, 2.0)) * smoothstep(0.0, -0.08, v.z);
+			// Squared by hand: pow() of the negative base below the belly is undefined (lavapipe: NaN holes).
+			float bz = (v.y - 1.12) / 0.14;
+			float belly = max(heavy, 0.0) * 0.08 * exp(-bz * bz) * smoothstep(0.0, -0.08, v.z);
 			v.x *= g;
 			v.z = v.z * (1.0 + 0.12 * heavy) - belly;
 		}
@@ -1003,6 +1009,164 @@ void fragment() {
 	float living = upright;
 )";
 
+// Walker animated from the bone animation texture (WalkerAnim, docs/ARCHITECTURE.md "Walker animation
+// (VAT)"). Each vertex follows two of the 16 bones (same rule as tools/blender/walker_anim.py
+// vertex_bones), each bone pose = quaternion + translation applied to the rest position. Clips:
+// walk (variant a or b per walker, mirrored for half of them), jog, attack and idle, blended per
+// instance; the outfit, body shape, hair, fragment and thermal parts are the procedural walker's.
+const char *VAT_HEAD = R"(
+uniform sampler2D anim_tex : filter_nearest, repeat_disable;
+vec3 qrot(vec4 q, vec3 v) { return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
+// Adds clip (first row r0, nf frames) at loop time u (0..1), weight k, for bones ba and bb.
+void clip_add(float r0, float nf, float u, int ba, int bb, float k, inout vec4 qa, inout vec3 ta, inout vec4 qb, inout vec3 tb) {
+	float f = fract(u) * nf;
+	float f0 = floor(f);
+	int y0 = int(r0 + mod(f0, nf));
+#ifdef FAR
+	// ~30 px tall: the nearest frame, half the fetches.
+	qa += k * texelFetch(anim_tex, ivec2(ba * 2, y0), 0);
+	ta += k * texelFetch(anim_tex, ivec2(ba * 2 + 1, y0), 0).xyz;
+	qb += k * texelFetch(anim_tex, ivec2(bb * 2, y0), 0);
+	tb += k * texelFetch(anim_tex, ivec2(bb * 2 + 1, y0), 0).xyz;
+#else
+	float a = f - f0;
+	int y1 = int(r0 + mod(f0 + 1.0, nf));
+	qa += k * mix(texelFetch(anim_tex, ivec2(ba * 2, y0), 0), texelFetch(anim_tex, ivec2(ba * 2, y1), 0), a);
+	ta += k * mix(texelFetch(anim_tex, ivec2(ba * 2 + 1, y0), 0).xyz, texelFetch(anim_tex, ivec2(ba * 2 + 1, y1), 0).xyz, a);
+	qb += k * mix(texelFetch(anim_tex, ivec2(bb * 2, y0), 0), texelFetch(anim_tex, ivec2(bb * 2, y1), 0), a);
+	tb += k * mix(texelFetch(anim_tex, ivec2(bb * 2 + 1, y0), 0).xyz, texelFetch(anim_tex, ivec2(bb * 2 + 1, y1), 0).xyz, a);
+#endif
+}
+)";
+
+const char *WALKER_MAIN_VAT = R"(
+void vertex() {
+	float gait = INSTANCE_CUSTOM.x;
+	float attack = clamp(INSTANCE_CUSTOM.y, 0.0, 1.0);
+	float seed = INSTANCE_CUSTOM.z;
+	float jog = clamp(INSTANCE_CUSTOM.w, 0.0, 1.0);
+	float idle = clamp(-INSTANCE_CUSTOM.w, 0.0, 1.0);
+	float part = UV.x;
+	float w = UV.y;
+	v_rest = VERTEX;
+	v_reg = UV2;
+	vec3 o_top, o_bot, o_skin, o_hair, o_shoe;
+	vec4 o_a, o_b;
+	outfit(seed, COLOR, 0.0, o_top, o_bot, o_skin, o_hair, o_shoe, o_a, o_b);
+	v_top = o_top;
+	v_bot = o_bot;
+	v_skin = o_skin;
+	v_hair = o_hair;
+	v_shoe = o_shoe;
+	v_a = o_a;
+	v_b = o_b;
+	float heavy = build_of(seed);
+	vec3 v = hair_shape(shape(VERTEX, part, UV2.x, heavy), UV2.x, UV2.y, o_b.x, seed);
+	vec3 n = NORMAL;
+	// Heavy builds set the limbs further out: skin about the rest joints, put the offset back after.
+	float side = (part > 0.5 && part < 1.5) || (part > 2.5 && part < 3.5) ? -1.0 : 1.0;
+	vec3 shift = vec3(part > 2.5 ? side * 0.04 * heavy : (part > 0.5 ? side * 0.015 * max(heavy, 0.0) : 0.0), 0.0, 0.0);
+	v -= shift;
+	// Half the walkers play the clips mirrored (the other leg drags, the other arm reaches).
+	float mir = step(0.5, hs(seed, 5.7));
+	float sx = 1.0 - 2.0 * mir;
+	v.x *= sx;
+	n.x *= sx;
+	float ps = part;
+	if (mir > 0.5 && part > 0.5) {
+		ps = part + (mod(floor(part + 0.5), 2.0) > 0.5 ? 1.0 : -1.0);
+	}
+	// Bone pair (ba, bb) and the weight of bb: pelvis 0, spine 1, chest 2, head 3, thigh / shin / foot
+	// L 4-6 R 7-9, upper arm / forearm / hand L 10-12 R 13-15.
+	int ba;
+	int bb;
+	float wb;
+	float reg = UV2.x;
+	if (ps < 0.5) {
+		if (abs(reg - 1.0) < 0.5) {
+			float y = VERTEX.y;
+			if (y < 1.15) {
+				ba = 0; bb = 1; wb = clamp((y - 0.95) / 0.2, 0.0, 1.0);
+			} else {
+				ba = 1; bb = 2; wb = clamp((y - 1.15) / 0.23, 0.0, 1.0);
+			}
+		} else {
+			ba = 2; bb = 3; wb = clamp(w / 0.7, 0.0, 1.0);
+		}
+	} else if (ps < 2.5) {
+		int o = ps < 1.5 ? 4 : 7;
+		if (reg > 3.5 && reg < 4.5) {
+			ba = o + 2; bb = o + 2; wb = 0.0;
+		} else {
+			ba = o; bb = o + 1; wb = w;
+		}
+	} else {
+		int o = ps < 3.5 ? 10 : 13;
+		if (reg < 0.5) {
+			ba = o + 2; bb = o + 2; wb = 0.0;
+		} else if (w > 0.0) {
+			ba = o; bb = o + 1; wb = w;
+		} else {
+			ba = 2; bb = o; wb = mix(0.35, 1.0, smoothstep(0.0, 0.28, UV2.y));
+		}
+	}
+	// Clip weights and loop times. Walk and jog share the gait phase (one loop = CYCLES gait cycles);
+	// attack and idle run on the clock, each walker at its own offset and pace.
+	float k_att = attack;
+	float k_idle = idle * (1.0 - attack);
+	float k_move = 1.0 - k_att - k_idle;
+	float k_jog = k_move * jog;
+	float k_walk = k_move - k_jog;
+	float u_gait = gait / (TAU * WALK_CYCLES);
+	bool reacher = hs(seed, 8.9) < 0.38;
+	vec4 qa = vec4(0.0);
+	vec4 qb = vec4(0.0);
+	vec3 ta = vec3(0.0);
+	vec3 tb = vec3(0.0);
+	if (k_walk > 0.001) {
+		clip_add(reacher ? CLIP_WALK_B : CLIP_WALK_A, reacher ? N_WALK_B : N_WALK_A, u_gait, ba, bb, k_walk, qa, ta, qb, tb);
+	}
+	if (k_jog > 0.001) {
+		clip_add(CLIP_JOG, N_JOG, gait / (TAU * JOG_CYCLES), ba, bb, k_jog, qa, ta, qb, tb);
+	}
+	if (k_att > 0.001) {
+		clip_add(CLIP_ATTACK, N_ATTACK, TIME * (0.85 + 0.3 * hs(seed, 2.2)) / ATTACK_SEC + seed * 7.0, ba, bb, k_att, qa, ta, qb, tb);
+	}
+	if (k_idle > 0.001) {
+		clip_add(CLIP_IDLE, N_IDLE, TIME * (0.8 + 0.4 * hs(seed, 3.9)) / IDLE_SEC + seed * 13.0, ba, bb, k_idle, qa, ta, qb, tb);
+	}
+	qa = normalize(qa);
+	qb = normalize(qb);
+	// Head: its own resting tilt / turn per walker on top of the clip (about the neck).
+	vec3 vh = v;
+	vec3 nh = n;
+	if (bb == 3) {
+		mat3 e = rot_z((hs(seed, 9.2) - 0.5) * 0.5) * rot_y((hs(seed, 1.1) - 0.5) * 0.6) * rot_x(-(hs(seed, 2.7) - 0.5) * 0.3);
+		vec3 P = vec3(0.0, 1.52, 0.0);
+		vh = P + e * (v - P);
+		nh = e * n;
+	}
+	v = mix(qrot(qa, v) + ta, qrot(qb, vh) + tb, wb);
+	n = mix(qrot(qa, n), qrot(qb, nh), wb);
+	v.x *= sx;
+	n.x *= sx;
+	v += shift;
+	// Per walker: more or less hunched, a lopsided roll of the upper body (about the hips).
+	if (part < 0.5 || part > 2.5) {
+		float above = part > 2.5 ? 1.0 : clamp((VERTEX.y - 0.93) / 0.5, 0.0, 1.0);
+		float hunch = (hs(seed, 1.7) - 0.5) * 0.2 * above;
+		float roll = (hs(seed, 7.7) - 0.5) * 0.16 * above;
+		rotp(v, n, vec3(0.0, 0.93, 0.0), rot_z(roll) * rot_x(-hunch));
+	}
+	v *= 0.94 + 0.12 * hs(seed, 4.9);
+	VERTEX = v;
+	NORMAL = normalize(n);
+}
+
+void fragment() {
+	float living = upright;
+)";
+
 const char *WALKER_END = R"(
 	// Night: moonlight is seen desaturated and a little cool, but the outfits must keep their value
 	// differences (a horde of identical black shapes read as a blob). Pull the colours partly
@@ -1236,8 +1400,89 @@ const char *THERMAL_CONST = "const float THERMAL_HOT = 4.0;\n";
 
 } // namespace
 
-String walker_shader_code(bool far) {
-	return String(WALKER_VERTEX) + THERMAL_CONST + (far ? "#define FAR\n" : "") + G_UTIL + G_OUTFIT + G_VARY + WALKER_MAIN + G_FRAG + WALKER_END;
+String walker_shader_code(bool far, const WalkerAnim *anim) {
+	const String head = String(WALKER_VERTEX) + THERMAL_CONST + (far ? "#define FAR\n" : "");
+	if (!anim || !anim->ok) {
+		return head + String(G_UTIL) + G_OUTFIT + G_VARY + WALKER_MAIN + G_FRAG + WALKER_END;
+	}
+	// Clip table from walker_anim.json, as constants.
+	static const char *NAMES[WalkerAnim::CLIP_COUNT] = { "WALK_A", "WALK_B", "JOG", "ATTACK", "IDLE" };
+	String consts;
+	char buf[160];
+	for (int c = 0; c < WalkerAnim::CLIP_COUNT; ++c) {
+		std::snprintf(buf, sizeof buf, "const float CLIP_%s = %.1f;\nconst float N_%s = %.1f;\n", NAMES[c], anim->row[c], NAMES[c], anim->frames[c]);
+		consts += buf;
+	}
+	std::snprintf(buf, sizeof buf, "const float WALK_CYCLES = %.3f;\nconst float JOG_CYCLES = %.3f;\nconst float ATTACK_SEC = %.3f;\nconst float IDLE_SEC = %.3f;\n",
+			anim->cycles[WalkerAnim::WALK_A], anim->cycles[WalkerAnim::JOG], anim->seconds[WalkerAnim::ATTACK], anim->seconds[WalkerAnim::IDLE]);
+	consts += buf;
+	return head + consts + String(G_UTIL) + G_OUTFIT + G_VARY + VAT_HEAD + WALKER_MAIN_VAT + G_FRAG + WALKER_END;
+}
+
+namespace {
+WalkerAnim g_walker_anim;
+bool g_walker_anim_tried = false;
+} // namespace
+
+void walker_anim_release() {
+	g_walker_anim = WalkerAnim();
+	g_walker_anim_tried = false;
+}
+
+const WalkerAnim &walker_anim() {
+	WalkerAnim &a = g_walker_anim;
+	bool &tried = g_walker_anim_tried;
+	if (tried) {
+		return a;
+	}
+	tried = true;
+	const String dir = "res://assets/anim/";
+	auto fail = [](const String &why) { UtilityFunctions::push_warning("walker animation texture not used (procedural motion): ", why); };
+	const String js = FileAccess::get_file_as_string(dir + String("walker_anim.json"));
+	const Variant parsed = JSON::parse_string(js);
+	if (parsed.get_type() != Variant::DICTIONARY) {
+		fail("walker_anim.json missing or malformed");
+		return a;
+	}
+	const Dictionary d = parsed;
+	const int w = static_cast<int>(d.get("width", 0)), h = static_cast<int>(d.get("height", 0));
+	const Dictionary clips = d.get("clips", Dictionary());
+	if (String(d.get("format", "")) != "dp-walker-anim-1" || w != 32 || h <= 0 || h > 4096) {
+		fail("walker_anim.json: unexpected format / size");
+		return a;
+	}
+	static const char *KEYS[WalkerAnim::CLIP_COUNT] = { "walk_a", "walk_b", "jog", "attack", "idle" };
+	for (int c = 0; c < WalkerAnim::CLIP_COUNT; ++c) {
+		const Dictionary e = clips.get(KEYS[c], Dictionary());
+		a.row[c] = static_cast<float>(e.get("row", -1));
+		a.frames[c] = static_cast<float>(e.get("frames", 0));
+		a.cycles[c] = static_cast<float>(e.get("cycles", 0));
+		a.seconds[c] = static_cast<float>(e.get("seconds", 0));
+		if (a.row[c] < 0.0f || a.frames[c] < 2.0f || a.row[c] + a.frames[c] > static_cast<float>(h)) {
+			fail(String("walker_anim.json: bad clip ") + KEYS[c]);
+			return a;
+		}
+	}
+	if (a.cycles[WalkerAnim::WALK_A] <= 0.0f || a.cycles[WalkerAnim::WALK_B] != a.cycles[WalkerAnim::WALK_A] || a.cycles[WalkerAnim::JOG] <= 0.0f ||
+			a.seconds[WalkerAnim::ATTACK] <= 0.0f || a.seconds[WalkerAnim::IDLE] <= 0.0f) {
+		fail("walker_anim.json: bad clip timing");
+		return a;
+	}
+	a.walk_stride = static_cast<float>(Dictionary(clips.get("walk_a", Dictionary())).get("stride_m", 1.15));
+	a.jog_stride = static_cast<float>(Dictionary(clips.get("jog", Dictionary())).get("stride_m", 1.9));
+	const PackedByteArray bytes = FileAccess::get_file_as_bytes(dir + String("walker_anim.bin"));
+	if (bytes.size() != static_cast<int64_t>(w) * h * 16) {
+		fail("walker_anim.bin missing or of the wrong size");
+		return a;
+	}
+	Ref<Image> img = Image::create_from_data(w, h, false, Image::FORMAT_RGBAF, bytes);
+	if (img.is_null() || img->is_empty()) {
+		fail("walker_anim.bin: image not created");
+		return a;
+	}
+	a.img = img;
+	a.ok = true;
+	return a;
 }
 
 String body_shader_code() {
