@@ -1445,7 +1445,13 @@ const WalkerAnim &walker_anim() {
 		return a;
 	}
 	const Dictionary d = parsed;
-	const int w = static_cast<int>(d.get("width", 0)), h = static_cast<int>(d.get("height", 0));
+	// Read as double and range-check before any cast (a huge value must not hit int UB).
+	const double wd = d.get("width", 0.0), hd = d.get("height", 0.0);
+	if (!(wd == 32.0 && hd >= 1.0 && hd <= 4096.0 && std::floor(hd) == hd)) {
+		fail("walker_anim.json: unexpected size");
+		return a;
+	}
+	const int w = static_cast<int>(wd), h = static_cast<int>(hd);
 	const Dictionary clips = d.get("clips", Dictionary());
 	if (String(d.get("format", "")) != "dp-walker-anim-1" || w != 32 || h <= 0 || h > 4096) {
 		fail("walker_anim.json: unexpected format / size");
@@ -1454,11 +1460,15 @@ const WalkerAnim &walker_anim() {
 	static const char *KEYS[WalkerAnim::CLIP_COUNT] = { "walk_a", "walk_b", "jog", "attack", "idle" };
 	for (int c = 0; c < WalkerAnim::CLIP_COUNT; ++c) {
 		const Dictionary e = clips.get(KEYS[c], Dictionary());
-		a.row[c] = static_cast<float>(e.get("row", -1));
-		a.frames[c] = static_cast<float>(e.get("frames", 0));
-		a.cycles[c] = static_cast<float>(e.get("cycles", 0));
-		a.seconds[c] = static_cast<float>(e.get("seconds", 0));
-		if (a.row[c] < 0.0f || a.frames[c] < 2.0f || a.row[c] + a.frames[c] > static_cast<float>(h)) {
+		const double row = e.get("row", -1.0), frames = e.get("frames", 0.0), cycles = e.get("cycles", 0.0), secs = e.get("seconds", 0.0);
+		// Whole rows / frames inside the texture; timing finite and in a sane range (0 = not used by this clip).
+		const bool whole = std::floor(row) == row && std::floor(frames) == frames;
+		const bool timing = std::isfinite(cycles) && std::isfinite(secs) && cycles >= 0.0 && cycles <= 64.0 && secs >= 0.0 && secs <= 60.0;
+		a.row[c] = static_cast<float>(row);
+		a.frames[c] = static_cast<float>(frames);
+		a.cycles[c] = static_cast<float>(cycles);
+		a.seconds[c] = static_cast<float>(secs);
+		if (!whole || !timing || !(row >= 0.0) || !(frames >= 2.0) || row + frames > hd) {
 			fail(String("walker_anim.json: bad clip ") + KEYS[c]);
 			return a;
 		}
@@ -1468,8 +1478,14 @@ const WalkerAnim &walker_anim() {
 		fail("walker_anim.json: bad clip timing");
 		return a;
 	}
-	a.walk_stride = static_cast<float>(Dictionary(clips.get("walk_a", Dictionary())).get("stride_m", 1.15));
-	a.jog_stride = static_cast<float>(Dictionary(clips.get("jog", Dictionary())).get("stride_m", 1.9));
+	const double ws = Dictionary(clips.get("walk_a", Dictionary())).get("stride_m", 1.15);
+	const double js2 = Dictionary(clips.get("jog", Dictionary())).get("stride_m", 1.9);
+	if (!(ws >= 0.1 && ws <= 10.0 && js2 >= 0.1 && js2 <= 10.0)) { // also rejects NaN
+		fail("walker_anim.json: bad stride");
+		return a;
+	}
+	a.walk_stride = static_cast<float>(ws);
+	a.jog_stride = static_cast<float>(js2);
 	const PackedByteArray bytes = FileAccess::get_file_as_bytes(dir + String("walker_anim.bin"));
 	if (bytes.size() != static_cast<int64_t>(w) * h * 16) {
 		fail("walker_anim.bin missing or of the wrong size");
