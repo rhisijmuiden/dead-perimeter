@@ -186,6 +186,9 @@ void DPWorld::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("debug_render_stats"), &DPWorld::debug_render_stats);
 	ClassDB::bind_method(D_METHOD("debug_walker_mesh", "lod"), &DPWorld::debug_walker_mesh);
 	ClassDB::bind_method(D_METHOD("debug_walker_material", "clips", "far"), &DPWorld::debug_walker_material);
+	ClassDB::bind_method(D_METHOD("debug_soldier_mesh", "sniper"), &DPWorld::debug_soldier_mesh);
+	ClassDB::bind_method(D_METHOD("debug_soldier_material", "clips"), &DPWorld::debug_soldier_material);
+	ClassDB::bind_method(D_METHOD("debug_soldier_pose", "sniper", "state"), &DPWorld::debug_soldier_pose);
 	ClassDB::bind_method(D_METHOD("debug_complete_research", "id"), &DPWorld::debug_complete_research);
 	ClassDB::bind_method(D_METHOD("debug_take_plant"), &DPWorld::debug_take_plant);
 	ClassDB::bind_method(D_METHOD("debug_add_materials", "amount"), &DPWorld::debug_add_materials);
@@ -439,6 +442,9 @@ void DPWorld::new_game(int64_t seed) {
 	started_ = true;
 	time_scale_ = 1.0;
 	tracers_.clear();
+	soldier_aim_.clear();
+	soldier_clip_.clear();
+	soldier_who_.clear();
 	build_static_world();
 	seen_structures_ = seen_walls_hp_ = seen_trees_ = seen_power_ = seen_wall_tiers_ = 0xFFFFFFFFu;
 	sync_visuals(0.0f);

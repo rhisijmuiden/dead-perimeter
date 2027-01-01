@@ -20,6 +20,7 @@ static void initialize_deadperimeter(ModuleInitializationLevel p_level) {
 static void uninitialize_deadperimeter(ModuleInitializationLevel p_level) {
 	if (p_level == MODULE_INITIALIZATION_LEVEL_SCENE) {
 		people::walker_anim_release();
+		people::soldier_anim_release();
 	}
 }
 

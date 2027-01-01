@@ -4091,6 +4091,43 @@ Vector3 yaw_xform(const Vector3 &l, float yaw) {
 	return Vector3(c * l.x + s * l.z, l.y, -s * l.x + c * l.z);
 }
 
+// Clip soldiers: turns the body (yaw) and pitches the rifle (a, relative to the leaned torso) so the
+// drawn bore line, muzzle -> barrel direction as people::SoldierRifle gives it (the shader's pose),
+// passes through aim_pt. base = the soldier's feet (world).
+void solve_soldier_aim(const people::SoldierRifle &rp, const Vector3 &muzzle_l, const Vector3 &base, const Vector3 &aim_pt, float lean, float &yaw, float &a) {
+	const Vector3 w = (aim_pt - base) / SOLDIER_SCALE;
+	for (int it = 0; it < 4; ++it) {
+		const Vector3 m = rp.point(muzzle_l, a, lean);
+		const Vector3 d = rp.dir(Vector3(0, 0, -1), a, lean);
+		const float c = std::cos(yaw), s = std::sin(yaw);
+		const Vector3 to = Vector3(c * w.x - s * w.z, w.y, s * w.x + c * w.z) - m; // target in the body frame
+		yaw = dp::wrap_angle(yaw + dp::wrap_angle(std::atan2(-to.x, -to.z) - std::atan2(-d.x, -d.z)));
+		const float e = std::atan2(to.y, std::sqrt(to.x * to.x + to.z * to.z)) - std::atan2(d.y, std::sqrt(d.x * d.x + d.z * d.z));
+		// Down to ~80 degrees below the horizon at most, and within the arms' reach.
+		a = std::clamp(a + e, std::max(-1.3f, lean - 1.4f), 0.45f);
+	}
+}
+
+// Cross-fade length between two soldier clips (seconds).
+float soldier_fade(int from, int to) {
+	using SA = people::SoldierAnim;
+	auto aimish = [](int c) { return c == SA::AIM || c == SA::FIRE || c == SA::KNEEL_AIM || c == SA::KNEEL_FIRE; };
+	auto kneel = [](int c) { return c == SA::KNEEL_AIM || c == SA::KNEEL_FIRE; };
+	if (aimish(from) && aimish(to)) {
+		if (kneel(from) != kneel(to)) {
+			return 0.45f; // down onto the knee / up
+		}
+		return to == SA::FIRE || to == SA::KNEEL_FIRE ? 0.04f : 0.1f; // the shot; settling back
+	}
+	if (aimish(to)) {
+		return kneel(to) ? 0.45f : 0.2f; // bringing the rifle up
+	}
+	if (aimish(from)) {
+		return 0.4f; // back to the low ready
+	}
+	return 0.3f;
+}
+
 bool is_wall_cell(const dp::Structure *s) {
 	return s && (s->kind == dp::Kind::Wall || s->kind == dp::Kind::Gate || dp::is_wall_mount(*s) || is_vehicle_gate(s));
 }
@@ -4102,11 +4139,92 @@ float DPWorld::soldier_muzzle_height(int tier, bool on_mg) const {
 	return deck + RIFLE_MUZZLE.y * SOLDIER_SCALE;
 }
 
+Ref<ArrayMesh> DPWorld::debug_soldier_mesh(bool sniper) const {
+	return people::make_soldier_mesh(Ref<Material>(), sniper);
+}
+
+Ref<ShaderMaterial> DPWorld::debug_soldier_material(bool clips) const {
+	// game/dev/soldier_showcase.gd: the soldier material, from the clip texture (clips = true, as in
+	// the game when it loads) or procedural (the fallback / the old pose shader).
+	const people::SoldierAnim &anim = people::soldier_anim();
+	Ref<Shader> sh;
+	sh.instantiate();
+	sh->set_code(people::soldier_shader_code(clips ? &anim : nullptr));
+	Ref<ShaderMaterial> m;
+	m.instantiate();
+	m->set_shader(sh);
+	m->set_shader_parameter("night", 0.0f);
+	m->set_shader_parameter("ready", SOLDIER_READY);
+	if (clips && anim.ok) {
+		m->set_shader_parameter("anim_tex", ImageTexture::create_from_image(anim.img));
+	}
+	return m;
+}
+
+Dictionary DPWorld::debug_soldier_pose(bool sniper, const Dictionary &state) const {
+	// game/dev/soldier_showcase.gd: one clip soldier posed as update_soldiers poses it. state: clip,
+	// u (clip time 0..1), optional clip_b / u_b / kb (fading out), base (feet, world), yaw, lean,
+	// seed, and either target (world point: yaw and pitch solved so the bore passes through it) or
+	// pitch. Returns custom (INSTANCE_CUSTOM), alpha (instance colour alpha), yaw, pitch, muzzle and
+	// dir (the drawn muzzle and barrel, world) and ok = false without the clip texture.
+	Dictionary r;
+	const people::SoldierAnim &sa = people::soldier_anim();
+	r["ok"] = sa.ok;
+	if (!sa.ok) {
+		return r;
+	}
+	static const char *NAMES[people::SoldierAnim::CLIP_COUNT] = { "patrol", "move", "idle", "aim", "fire", "kneel_aim", "kneel_fire" };
+	auto clip_of = [](const String &n) {
+		for (int c = 0; c < people::SoldierAnim::CLIP_COUNT; ++c) {
+			if (n == NAMES[c]) {
+				return c;
+			}
+		}
+		return static_cast<int>(people::SoldierAnim::IDLE);
+	};
+	const int rig = sniper ? people::SoldierAnim::SNIPER : people::SoldierAnim::RIFLE;
+	const int ca = clip_of(state.get("clip", "idle"));
+	const int cb = clip_of(state.get("clip_b", state.get("clip", "idle")));
+	const float kb = std::clamp(static_cast<float>(state.get("kb", 0.0)), 0.0f, 0.999f);
+	const float ra = sa.row_at(rig, ca, static_cast<float>(state.get("u", 0.0)));
+	const float rb = sa.row_at(rig, cb, static_cast<float>(state.get("u_b", 0.0)));
+	const Vector3 base = state.get("base", Vector3());
+	float yaw = state.get("yaw", 0.0);
+	const float lean = state.get("lean", 0.0);
+	float a = state.get("pitch", 0.0);
+	const float seed = state.get("seed", 0.5);
+	const people::SoldierRifle rp = people::soldier_rifle_pose(sa, ra, rb, kb);
+	const Vector3 &muzzle_l = sniper ? SNIPER_MUZZLE : RIFLE_MUZZLE;
+	if (state.has("target")) {
+		const Vector3 t = state["target"];
+		a = std::atan2(t.y - base.y - (SOLDIER_PIVOT_Y + people::AIM_LIFT.y) * SOLDIER_SCALE, std::max(Vector2(t.x - base.x, t.z - base.z).length(), 0.3f)) + lean;
+		yaw = dp::yaw_of(t.x - base.x, t.z - base.z);
+		solve_soldier_aim(rp, muzzle_l, base, t, lean, yaw, a);
+	}
+	r["custom"] = Color(ra, rb, 2.0f * std::floor(seed * 1023.0f + 0.5f) + kb, a);
+	r["alpha"] = lean;
+	r["yaw"] = yaw;
+	r["pitch"] = a;
+	r["muzzle"] = base + yaw_xform(rp.point(muzzle_l, a, lean), yaw) * SOLDIER_SCALE;
+	r["dir"] = yaw_xform(rp.dir(Vector3(0, 0, -1), a, lean), yaw);
+	return r;
+}
+
 void DPWorld::build_soldiers() {
 	if (m_soldier_.is_null()) {
-		m_soldier_ = shader_mat(people::soldier_shader_code());
+		// Graphics phase 7: hand-keyed clips from the soldier clip texture (people::soldier_anim,
+		// docs/ARCHITECTURE.md "Soldier animation (VAT)"); without it, the procedural pose shader.
+		const people::SoldierAnim &anim = people::soldier_anim();
+		soldier_vat_ = anim.ok;
+		m_soldier_ = shader_mat(people::soldier_shader_code(&anim));
 		m_soldier_->set_shader_parameter("night", 0.0f);
 		m_soldier_->set_shader_parameter("ready", SOLDIER_READY);
+		if (anim.ok) {
+			if (soldier_anim_tex_.is_null()) {
+				soldier_anim_tex_ = ImageTexture::create_from_image(anim.img);
+			}
+			m_soldier_->set_shader_parameter("anim_tex", soldier_anim_tex_);
+		}
 	}
 	soldiers_mm_.init(content_, people::make_soldier_mesh(m_soldier_, false), true, true, 64, true, true);
 	snipers_mm_.init(content_, people::make_soldier_mesh(m_soldier_, true), true, true, 16, true, true);
@@ -4115,7 +4233,18 @@ void DPWorld::build_soldiers() {
 }
 
 void DPWorld::update_soldiers(float real_dt) {
-	(void)real_dt;
+	const people::SoldierAnim &sa = people::soldier_anim();
+	if ((++soldier_frame_ & 63u) == 0u) { // prune slots no soldier has used for a while
+		for (auto it = soldier_who_.begin(); it != soldier_who_.end();) {
+			if (soldier_frame_ - it->second.seen > 8u) {
+				soldier_aim_.erase(it->first);
+				soldier_clip_.erase(it->first);
+				it = soldier_who_.erase(it);
+			} else {
+				++it;
+			}
+		}
+	}
 	int n_rifle = 0, n_sniper = 0, n_flash = 0;
 	for (const dp::Squad &q : game_.squads()) {
 		const int n = static_cast<int>(q.soldiers.size());
@@ -4226,6 +4355,24 @@ void DPWorld::update_soldiers(float real_dt) {
 			}
 			bool aiming = so.state == 2;
 			const uint32_t key = static_cast<uint32_t>(q.id) * 64u + static_cast<uint32_t>(i);
+			{
+				const uint32_t who = static_cast<uint32_t>(std::hash<std::string>{}(so.name)) | 1u;
+				SoldierWho &sw = soldier_who_[key];
+				if (sw.who != who) { // a new soldier in this slot: forget the last one's aim and clip
+					sw.who = who;
+					soldier_aim_.erase(key);
+					soldier_clip_.erase(key);
+				}
+				sw.seen = soldier_frame_;
+			}
+			const int rig = sniper ? people::SoldierAnim::SNIPER : people::SoldierAnim::RIFLE;
+			// Clip soldiers: a sniper on the ground (no parapet to rest on) kneels to aim and fire.
+			const bool kneel = soldier_vat_ && sniper && cell < 0;
+			const int fire_clip = kneel ? people::SoldierAnim::KNEEL_FIRE : people::SoldierAnim::FIRE;
+			// How long a fired shot holds the aim: the muzzle flash (procedural), the fire clip (clip
+			// soldiers: the recoil / the sniper's bolt plays out on the shot's line, even after a kill).
+			const float hold_for = soldier_vat_ ? std::max(0.3f, sa.clip[rig][fire_clip].seconds) : 0.3f;
+			float since_shot = 1e9f;
 			// What the rifle points at: the target's chest; from the frame a shot is fired until its
 			// flash ends, the point that shot went to (a kill clears the core target at once). The
 			// shot is matched by squad, position and the core aim yaw, so two soldiers sharing a cell
@@ -4251,16 +4398,27 @@ void DPWorld::update_soldiers(float real_dt) {
 						break;
 					}
 				}
+			}
+			if (so.flash > 0.0f || soldier_vat_) {
 				const auto it = soldier_aim_.find(key);
-				if (it != soldier_aim_.end() && anim_time_ - it->second.t < 0.3f) {
+				if (it != soldier_aim_.end() && anim_time_ - it->second.t < hold_for) {
 					aim_pt = it->second.target;
 					have = true;
+					since_shot = anim_time_ - it->second.t;
 				}
 			}
 			aiming = aiming && have;
+			if (soldier_vat_ && !aiming && since_shot < hold_for) {
+				aiming = true; // the fire clip plays out on the shot's line
+			}
 			float yaw = so.heading;
 			float a = SOLDIER_READY, lean = 0.0f;
 			Vector3 muzzle_p, barrel(0, 0, -1);
+			const bool standing = aiming || so.state == 3 || so.state == 4 || (so.state == 1 && so.pause > 0.0f);
+			const uint32_t h = static_cast<uint32_t>(q.id * 7919 + static_cast<int>(i) * 31);
+			const float seed = hash01(h + 1u);
+			float kb = 0.0f;
+			SoldierClipState *cs = nullptr;
 			if (aiming) {
 				// Face the target from the drawn position, step up to the parapet and lean over it
 				// for a steep shot, then pitch the rifle so the bore line (muzzle -> target) passes
@@ -4278,25 +4436,80 @@ void DPWorld::update_soldiers(float real_dt) {
 					dz = aim_pt.z - y;
 					dist = std::sqrt(dx * dx + dz * dz);
 				}
-				lean = 0.6f * steep;
+				lean = kneel ? 0.0f : 0.6f * steep;
 				const float Dl = std::max(dist, 0.3f) / SOLDIER_SCALE;
 				const float xb = muzzle_l.x + people::AIM_LIFT.x; // the bore is right of the body axis
 				yaw = dp::yaw_of(dx, dz) + std::atan2(xb, std::sqrt(std::max(Dl * Dl - xb * xb, 0.01f)));
 				a = th0 + lean;
-				for (int it = 0; it < 3; ++it) {
-					const Vector3 m = soldier_aim_pose(muzzle_l, a, lean);
-					const float th = std::atan2(dh - m.y, std::max(Dl + m.z, 0.15f));
-					// Down to ~80 degrees below the horizon at most, and within the arms' reach.
-					a = std::clamp(th + lean, std::max(-1.3f, lean - 1.4f), 0.45f);
+				if (!soldier_vat_) {
+					for (int it = 0; it < 3; ++it) {
+						const Vector3 m = soldier_aim_pose(muzzle_l, a, lean);
+						const float th = std::atan2(dh - m.y, std::max(Dl + m.z, 0.15f));
+						// Down to ~80 degrees below the horizon at most, and within the arms' reach.
+						a = std::clamp(th + lean, std::max(-1.3f, lean - 1.4f), 0.45f);
+					}
+					muzzle_p = soldier_aim_pose(muzzle_l, a, lean);
+					barrel = Vector3(0.0f, std::sin(a - lean), -std::cos(a - lean));
 				}
-				muzzle_p = soldier_aim_pose(muzzle_l, a, lean);
-				barrel = Vector3(0.0f, std::sin(a - lean), -std::cos(a - lean));
-			} else {
+			} else if (!soldier_vat_) {
 				muzzle_p = soldier_pose(muzzle_l, a);
 				barrel = Vector3(0.0f, std::sin(a), -std::cos(a));
 			}
-			const bool standing = aiming || so.state == 3 || so.state == 4 || (so.state == 1 && so.pause > 0.0f);
 			const Vector3 base(x, feet, y);
+			if (soldier_vat_) {
+				// Clip soldier: pick the clip and its frame, cross-fade from the last one, then the
+				// muzzle from the rifle bone of exactly the rows the shader draws.
+				using SA = people::SoldierAnim;
+				SoldierClipState &cst = soldier_clip_[key];
+				cs = &cst;
+				cst.still = so.anim != cst.last_anim ? 0.0f : cst.still + real_dt;
+				cst.last_anim = so.anim;
+				int want;
+				float u;
+				if (aiming) {
+					const SA::ClipInfo &fc = sa.clip[rig][fire_clip];
+					if (since_shot < fc.seconds) {
+						want = fire_clip;
+						u = since_shot / fc.seconds;
+					} else {
+						want = kneel ? SA::KNEEL_AIM : SA::AIM;
+						u = (anim_time_ * (0.9f + 0.2f * seed) + seed * 17.0f) / sa.clip[rig][want].seconds;
+					}
+				} else if (!standing && cst.still < 0.2f) {
+					want = so.state == 1 ? SA::PATROL : SA::MOVE;
+					u = so.anim / 2.6f / sa.clip[rig][want].stride; // the core: 2.6 rad of phase per metre
+				} else {
+					want = SA::IDLE;
+					u = (anim_time_ + seed * 37.0f) / sa.clip[rig][want].seconds;
+				}
+				if (want != cst.cur) {
+					if (cst.cur >= 0) {
+						cst.prev = cst.cur;
+						cst.prev_row = cst.cur_row;
+						cst.fade = 0.0f;
+						cst.fade_len = soldier_fade(cst.cur, want);
+					}
+					cst.cur = want;
+				}
+				cst.cur_row = sa.row_at(rig, want, u);
+				cst.fade += real_dt;
+				if (cst.prev >= 0 && cst.fade < cst.fade_len) {
+					const float f = 1.0f - cst.fade / cst.fade_len;
+					kb = std::min(f * f * (3.0f - 2.0f * f), 0.999f); // (packed beside the seed code)
+				}
+				const people::SoldierRifle rp = people::soldier_rifle_pose(sa, cst.cur_row, cst.prev_row, kb);
+				if (aiming) {
+					solve_soldier_aim(rp, muzzle_l, base, aim_pt, lean, yaw, a);
+					cst.pitch = a;
+					cst.lean = lean;
+				} else {
+					// Lowering the rifle: the pitch and lean it had, fading out with the aim clip.
+					a = cst.pitch;
+					lean = cst.lean * std::clamp(rp.aim, 0.0f, 1.0f); // fades with the aim clip, no snap
+				}
+				muzzle_p = rp.point(muzzle_l, a, lean);
+				barrel = rp.dir(Vector3(0, 0, -1), a, lean);
+			}
 			const Vector3 muzzle = base + yaw_xform(muzzle_p, yaw) * SOLDIER_SCALE;
 			const Vector3 bdir = yaw_xform(barrel, yaw);
 			soldier_muzzles_.push_back({ q.id, so.x, so.y, so.aim_yaw, muzzle, bdir });
@@ -4304,13 +4517,21 @@ void DPWorld::update_soldiers(float real_dt) {
 			put_yaw(qd, yaw, Vector3(SOLDIER_SCALE, SOLDIER_SCALE, SOLDIER_SCALE), base);
 			// Camo base colour, linear (the shader adds the pattern); same olive as the survivor gunners.
 			const Color c = (sniper ? C_SNIPER : C_OLIVE_SOLDIER).srgb_to_linear();
-			const uint32_t h = static_cast<uint32_t>(q.id * 7919 + static_cast<int>(i) * 31);
 			const float shade = 0.92f + 0.16f * hash01(h);
-			put_color(qd, Color(c.r * shade, c.g * shade, c.b * shade, 1.0f));
-			qd[16] = standing ? 0.0f : std::fmod(std::fabs(so.anim), 2.0f * dp::PI);
-			qd[17] = aiming ? 1.0f + lean : 0.0f;
-			qd[18] = hash01(h + 1u);
-			qd[19] = aiming ? a : 0.0f;
+			if (cs) {
+				// Clip soldier: rows of clip a and b, seed code + b's weight, pitch; lean in alpha.
+				put_color(qd, Color(c.r * shade, c.g * shade, c.b * shade, lean));
+				qd[16] = cs->cur_row;
+				qd[17] = cs->prev >= 0 ? cs->prev_row : cs->cur_row;
+				qd[18] = 2.0f * std::floor(seed * 1023.0f + 0.5f) + kb;
+				qd[19] = a;
+			} else {
+				put_color(qd, Color(c.r * shade, c.g * shade, c.b * shade, 1.0f));
+				qd[16] = standing ? 0.0f : std::fmod(std::fabs(so.anim), 2.0f * dp::PI);
+				qd[17] = aiming ? 1.0f + lean : 0.0f;
+				qd[18] = seed;
+				qd[19] = aiming ? a : 0.0f;
+			}
 			if (so.flash > 0.0f) {
 				// Muzzle flash along the barrel, re-rolled every frame.
 				const uint32_t fh = h ^ static_cast<uint32_t>(anim_time_ * 997.0f);

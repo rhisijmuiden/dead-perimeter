@@ -18,10 +18,12 @@
 #include <godot_cpp/classes/image.hpp>
 #include <godot_cpp/classes/material.hpp>
 #include <godot_cpp/variant/color.hpp>
+#include <godot_cpp/variant/quaternion.hpp>
 #include <godot_cpp/variant/string.hpp>
 #include <godot_cpp/variant/vector3.hpp>
 
 #include <cstdint>
+#include <vector>
 
 namespace people {
 
@@ -51,7 +53,52 @@ void walker_anim_release(); // module teardown: drop the image while the engine 
 // distance / stride), .y the attack blend 0..1, .w jog 0..1 or -idle 0..1.
 godot::String walker_shader_code(bool far = false, const WalkerAnim *anim = nullptr);
 godot::String body_shader_code(); // fallen walkers lying on the ground
-godot::String soldier_shader_code();
+
+// Soldier animation (docs/ARCHITECTURE.md "Soldier animation (VAT)"): hand-keyed clips baked in
+// Blender (tools/blender/soldier_anim.py) to a bone animation texture, res://assets/anim/soldier_anim.*,
+// one clip set per rig (rifleman, sniper: the long rifle moves the hands). Loaded once on first use;
+// ok = false (missing / malformed files) keeps the procedural soldier shader.
+struct SoldierAnim {
+	enum Rig { RIFLE, SNIPER, RIG_COUNT };
+	enum Clip { PATROL, MOVE, IDLE, AIM, FIRE, KNEEL_AIM, KNEEL_FIRE, CLIP_COUNT };
+	static constexpr int BONES = 18; // + one meta texel pair per row (aim layering weight)
+	static constexpr int RIFLE_BONE = 17;
+	static constexpr int WIDTH = (BONES + 1) * 2;
+	struct ClipInfo {
+		bool has = false, loop = false;
+		float row = 0.0f, frames = 0.0f; // first row, frames (a loop has one more row: frame 0 again)
+		float seconds = 0.0f; // loop / one-shot length (time-driven clips)
+		float stride = 0.0f; // metres per gait cycle (patrol, move: one cycle per loop)
+	};
+	bool ok = false;
+	godot::Ref<godot::Image> img; // RGBA32F, WIDTH texels, one row per frame (each user makes its texture)
+	int height = 0;
+	ClipInfo clip[RIG_COUNT][CLIP_COUNT];
+	// CPU copy of the rifle bone and the meta texel per row (the muzzle): q xyzw, t xyz, aim weight.
+	std::vector<float> rifle;
+	// Absolute texture row (continuous) at clip time u: loops wrap u, one-shots clamp it to [0, 1].
+	float row_at(int rig, int c, float u) const;
+};
+const SoldierAnim &soldier_anim();
+void soldier_anim_release(); // module teardown
+
+// The rifle's pose for one soldier instance, the CPU mirror of the clip shader (SOLDIER_MAIN_VAT):
+// clip rows a and b (b fading out with weight kb) blended, then the aim pitch (times the clips' aim
+// layering weight) about the rifle's shoulder pivot, then the lean over the parapet about HIP_PIVOT.
+struct SoldierRifle {
+	godot::Quaternion q;
+	godot::Vector3 t;
+	float aim = 0.0f; // aim layering weight
+	// Rest point of the rifle (soldier mesh frame, unscaled) -> posed; dir: a rest direction.
+	godot::Vector3 point(const godot::Vector3 &p, float pitch, float lean) const;
+	godot::Vector3 dir(const godot::Vector3 &d, float pitch, float lean) const;
+};
+SoldierRifle soldier_rifle_pose(const SoldierAnim &a, float row_a, float row_b, float kb);
+
+// Procedural soldier (anim null / not ok): INSTANCE_CUSTOM = (walk phase, 0 patrol / 1 + lean
+// aiming, seed, aim pitch). Clip soldier: INSTANCE_CUSTOM = (row a, row b, 2 * seed code (0..1023)
+// + kb, aim pitch), instance colour alpha = lean; material parameter anim_tex.
+godot::String soldier_shader_code(const SoldierAnim *anim = nullptr);
 
 // Instance colour of a walker / body from its look seed (top colour + trousers code in alpha).
 godot::Color walker_outfit(uint32_t look);
@@ -67,6 +114,8 @@ extern const godot::Vector3 SNIPER_MUZZLE;
 // at the eye, and the piece pitches about AIM_LIFT + SHOULDER_PIVOT; the upper body can lean
 // forward over the parapet about the hips (HIP_PIVOT), the lean packed into INSTANCE_CUSTOM.y
 // (0 patrol, 1 + lean aiming). Patrol: pitched to the `ready` angle about SHOULDER_PIVOT.
+// Clip soldiers keep this contract: the aim clips hold the rifle bone at AIM_LIFT and the pitch /
+// lean are layered on top (SoldierRifle, docs/ARCHITECTURE.md "Soldier animation (VAT)").
 extern const godot::Vector3 AIM_LIFT;
 extern const godot::Vector3 SHOULDER_PIVOT;
 extern const godot::Vector3 HIP_PIVOT;

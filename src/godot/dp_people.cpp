@@ -469,24 +469,30 @@ Ref<ArrayMesh> make_soldier_mesh(const Ref<Material> &mat, bool sniper) {
 			   },
 				10, false, true, 0.0f, 0.04f, Vector3(1, 0, 0), 0.32f, 77u);
 	}
-	// Arms + rifle: one rigid piece (part 3), pitched about the shoulder line by the shader.
-	b.part = 3.0f;
+	// Arms (part 3 left, 4 right) and the rifle (part 5). The procedural shader turns all three as one
+	// rigid piece about the shoulder line; the clip shader skins the arms to their bones (UV.y = elbow
+	// weight) and the rifle to its prop bone. UV2.y on the arms = aim weight (see the end).
 	b.region = S_CAMO;
 	const float grip_z = sniper ? -0.3f : -0.235f, fore_z = sniper ? -0.64f : -0.56f;
 	const Vector3 rs(0.215f, 1.43f, -0.01f), re(0.25f, 1.2f, sniper ? -0.14f : -0.1f), rh(0.13f, 1.37f, grip_z);
 	const Vector3 ls(-0.215f, 1.43f, -0.01f), le(-0.13f, 1.22f, sniper ? -0.4f : -0.36f), lh(0.12f, 1.395f, fore_z);
 	auto arm = [&](const Vector3 &s, const Vector3 &e, const Vector3 &h) {
-		b.tube({ { s, 0.062f, 0.062f, 0.062f }, { s.lerp(e, 0.5f), 0.054f, 0.054f, 0.054f }, { e, 0.046f, 0.046f, 0.046f }, { e.lerp(h, 0.5f), 0.045f, 0.045f, 0.045f },
-					   { h + (h - e).normalized() * -0.04f, 0.036f, 0.036f, 0.036f } },
+		b.tube({ { s, 0.062f, 0.062f, 0.062f, 0.0f }, { s.lerp(e, 0.5f), 0.054f, 0.054f, 0.054f, 0.0f }, { e, 0.046f, 0.046f, 0.046f, 0.5f },
+					   { e.lerp(h, 0.5f), 0.045f, 0.045f, 0.045f, 1.0f }, { h + (h - e).normalized() * -0.04f, 0.036f, 0.036f, 0.036f, 1.0f } },
 				6, true, false, 0.03f);
 	};
 	const int arm0 = static_cast<int>(b.pos.size());
+	b.part = 4.0f;
 	arm(rs, re, rh);
+	b.part = 3.0f;
 	arm(ls, le, lh);
 	const int arm1 = static_cast<int>(b.pos.size());
 	b.region = S_BOOT; // gloves
-	b.box(rh + V(0.0f, -0.008f, 0.0f), V(0.038f, 0.04f, 0.048f), Basis(), 0.0f);
-	b.box(lh + V(0.0f, -0.012f, 0.0f), V(0.036f, 0.034f, 0.052f), Basis(), 0.0f);
+	b.part = 4.0f;
+	b.box(rh + V(0.0f, -0.008f, 0.0f), V(0.038f, 0.04f, 0.048f), Basis(), 1.0f);
+	b.part = 3.0f;
+	b.box(lh + V(0.0f, -0.012f, 0.0f), V(0.036f, 0.034f, 0.052f), Basis(), 1.0f);
+	b.part = 5.0f;
 	const float X = 0.13f, Y = 1.45f; // bore axis
 	const Vector3 zx(0, 0, -1);
 	auto along_z = [&](float z0, float z1, float y, float r, int sides) {
@@ -527,16 +533,19 @@ Ref<ArrayMesh> make_soldier_mesh(const Ref<Material> &mat, bool sniper) {
 		along_z(-0.83f, -0.88f, Y, 0.014f, 6); // muzzle device
 	}
 	(void)zx;
-	// Aim weight (UV.y) of the arms + rifle piece: 1 for the hands and rifle (raised into the
-	// shoulder when aiming), the upper arms blended from 0 at the shoulder to 1 near the elbow.
+	// Aim weight (UV2.y) of the arms + rifle: 1 for the hands and rifle (raised into the shoulder when
+	// aiming), the upper arms blended from 0 at the shoulder to 1 near the elbow. The rifle is part 5
+	// with UV.y = 1.
 	for (int i = arm0; i < static_cast<int>(b.pos.size()); ++i) {
 		float w = 1.0f;
 		if (i < arm1) {
 			const Vector3 &p = b.pos[static_cast<size_t>(i)];
 			const float d = std::min(p.distance_to(rs), p.distance_to(ls));
 			w = std::clamp((d - 0.03f) / 0.2f, 0.0f, 1.0f);
+		} else {
+			b.uv[static_cast<size_t>(i)].y = 1.0f;
 		}
-		b.uv[static_cast<size_t>(i)].y = w;
+		b.uv2[static_cast<size_t>(i)].y = w;
 	}
 	return b.build(mat);
 }
@@ -1273,8 +1282,8 @@ const char *BODY_END = R"(
 
 // Soldier. Arms + rifle (UV.x = 3) are one rigid piece turned about the shoulder line: carried
 // low on patrol, shouldered and pitched at the target when aiming. UV.x: 0 body, 1 left leg,
-// 2 right leg, 3 arms + rifle; UV.y: knee / neck weight, on the arms + rifle the aim weight (see
-// people::AIM_LIFT); UV2.x: region (0 skin, 1 camo uniform, 2 gear,
+// 2 right leg, 3 left arm, 4 right arm, 5 rifle (turned together here); UV.y: knee / neck / elbow
+// weight; UV2.y on the arms + rifle: the aim weight (see people::AIM_LIFT); UV2.x: region (0 skin, 1 camo uniform, 2 gear,
 // 3 gun metal, 4 boots / gloves, 5 helmet cover, 6 ghillie, 7 polymer).
 // INSTANCE_CUSTOM = (walk phase rad 0..2pi, 0 patrol / 1 + lean aiming, seed 0..1, aim pitch rad
 // relative to the leaned torso); instance colour =
@@ -1319,9 +1328,10 @@ void vertex() {
 	} else if (part > 2.5) {
 		// Aiming: hands and rifle up into the shoulder pocket, optic at the eye (the upper arms
 		// stretch from the shoulder, elbows come up), then pitched about the raised stock.
+		float aw = UV2.y; // aim weight: 0 at the shoulder, 1 for the forearms, hands and rifle
 		vec3 lift = AIM_LIFT * aim;
-		v += lift * w;
-		rotp(v, n, SHOULDER + lift * w, rot_x(mix(ready + 0.04 * st, pitch, aim)));
+		v += lift * aw;
+		rotp(v, n, SHOULDER + lift * aw, rot_x(mix(ready + 0.04 * st, pitch, aim)));
 	} else if (w > 0.0) {
 		// Head (and helmet / hood): aiming, the cheek goes down onto the stock and the eye looks
 		// along the optic, tilted with the barrel; on patrol a slight look down the wall.
@@ -1341,6 +1351,9 @@ void vertex() {
 	NORMAL = normalize(n);
 }
 
+)";
+
+const char *SOLDIER_FRAG = R"(
 void fragment() {
 	vec3 p = v_rest;
 	float r = v_reg;
@@ -1393,6 +1406,132 @@ void fragment() {
 	ALBEDO = mix(ALBEDO, vec3(0.8 * body_heat), dp_thermal);
 	EMISSION = mix(EMISSION, vec3(THERMAL_HOT * body_heat), dp_thermal);
 }
+)";
+
+// Soldier animated from the bone animation texture (SoldierAnim, docs/ARCHITECTURE.md "Soldier
+// animation (VAT)"). Each vertex follows two of the 18 bones (same rule as tools/blender/
+// soldier_anim.py vertex_bones); the instance gives two absolute texture rows (clip a, clip b fading
+// out with weight kb), so the CPU picks clips and frames and can place the muzzle exactly. On top of
+// the clip (times the rows' aim layering weight): the arms + rifle pitch to the target about the
+// rifle's shoulder pivot, the head follows the stock; then the lean over the parapet about the hips.
+// Bones: pelvis 0, spine 1, chest 2, neck 3, head 4, thigh / shin / foot L 5-7 R 8-10,
+// upper arm / forearm / hand L 11-13 R 14-16, rifle 17; texel 36 = (aim layering weight, 0, 0, 0).
+const char *SOLDIER_VAT_HEAD = R"(
+uniform sampler2D anim_tex : filter_nearest, repeat_disable;
+vec3 qrot(vec4 q, vec3 v) { return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
+// Texel tx at row position x (rows floor(x) and the next, blended by the fraction).
+vec4 tex_at(int tx, float x) {
+	float r0 = floor(x);
+	int y0 = clamp(int(r0), 0, TEX_H - 1);
+	int y1 = min(y0 + 1, TEX_H - 1);
+	return mix(texelFetch(anim_tex, ivec2(tx, y0), 0), texelFetch(anim_tex, ivec2(tx, y1), 0), x - r0);
+}
+// Bone b's pose, clip rows a and b blended (kb = weight of b).
+void bone_pose(int b, float xa, float xb, float kb, out vec4 q, out vec3 t) {
+	q = tex_at(b * 2, xa);
+	t = tex_at(b * 2 + 1, xa).xyz;
+	if (kb > 0.0005) {
+		q = mix(q, tex_at(b * 2, xb), kb);
+		t = mix(t, tex_at(b * 2 + 1, xb).xyz, kb);
+	}
+	q = q * inversesqrt(max(dot(q, q), 1e-8)); // normalize, safe for a zero quaternion
+}
+)";
+
+const char *SOLDIER_MAIN_VAT = R"(
+void vertex() {
+	float xa = INSTANCE_CUSTOM.x;
+	float xb = INSTANCE_CUSTOM.y;
+	float code = floor(INSTANCE_CUSTOM.z * 0.5);
+	float kb = clamp(INSTANCE_CUSTOM.z - 2.0 * code, 0.0, 1.0);
+	float seed = code / 1023.0;
+	float pitch = INSTANCE_CUSTOM.w;
+	float lean = COLOR.a;
+	float part = UV.x;
+	float w = UV.y;
+	float reg = UV2.x;
+	float y = VERTEX.y;
+	v_rest = VERTEX;
+	v_reg = reg;
+	v_inst = vec4(COLOR.rgb, seed);
+	v_skin = pow(mix(vec3(0.36, 0.24, 0.17), vec3(0.86, 0.68, 0.56), fract(seed * 7.13)), vec3(2.2));
+	int ba;
+	int bb;
+	float wb = 0.0;
+	if (part < 0.5) {
+		if (w <= 0.0) {
+			if (y < 1.15) {
+				ba = 0; bb = 1; wb = clamp((y - 0.95) / 0.2, 0.0, 1.0);
+			} else {
+				ba = 1; bb = 2; wb = clamp((y - 1.15) / 0.23, 0.0, 1.0);
+			}
+		} else if (w < 0.99) {
+			ba = 2; bb = 3; wb = clamp(w / 0.7, 0.0, 1.0);
+		} else {
+			ba = 4; bb = 4;
+		}
+	} else if (part < 2.5) {
+		int o = part < 1.5 ? 5 : 8;
+		if (reg > 3.5 && reg < 4.5) {
+			ba = o + 1; bb = o + 2; wb = clamp((0.15 - y) / 0.08, 0.0, 1.0);
+		} else {
+			ba = o; bb = o + 1; wb = w;
+		}
+	} else if (part < 4.5) {
+		int o = part < 3.5 ? 11 : 14;
+		if (reg > 3.5 && reg < 4.5) {
+			ba = o + 2; bb = o + 2;
+		} else if (w > 0.0) {
+			ba = o; bb = o + 1; wb = w;
+		} else {
+			ba = 2; bb = o; wb = 0.35 + 0.65 * UV2.y;
+		}
+	} else {
+		ba = 17; bb = 17;
+	}
+	vec4 qa;
+	vec3 ta;
+	bone_pose(ba, xa, xb, kb, qa, ta);
+	vec4 qb = qa;
+	vec3 tb = ta;
+	if (bb != ba) {
+		bone_pose(bb, xa, xb, kb, qb, tb);
+	}
+	vec3 v = mix(qrot(qa, VERTEX) + ta, qrot(qb, VERTEX) + tb, wb);
+	vec3 n = mix(qrot(qa, NORMAL), qrot(qb, NORMAL), wb);
+	float kaim = mix(tex_at(36, xa).x, tex_at(36, xb).x, kb);
+	if (kaim > 0.0005) {
+		mat3 rp = rot_x(pitch * kaim);
+		if (part > 2.5) {
+			// Arms + rifle pitched to the target about the rifle's shoulder pivot (the upper arms
+			// blended in from the shoulder, UV2.y).
+			vec4 qr = qa;
+			vec3 tr = ta;
+			if (part < 4.5) {
+				bone_pose(17, xa, xb, kb, qr, tr);
+			}
+			vec3 P = qrot(qr, SHOULDER) + tr;
+			float aw = part > 4.5 ? 1.0 : UV2.y;
+			v = mix(v, P + rp * (v - P), aw);
+			n = mix(n, rp * n, aw);
+		} else if (part < 0.5 && (ba == 4 || bb == 3)) {
+			// The head stays down on the stock: it follows most of the pitch about its root.
+			float wh = ba == 4 ? 1.0 : wb;
+			vec3 P = ba == 4 ? qrot(qa, vec3(0.0, 1.6, -0.01)) + ta : qrot(qb, vec3(0.0, 1.5, 0.0)) + tb;
+			mat3 rh = rot_x(pitch * kaim * 0.9 * wh);
+			v = P + rh * (v - P);
+			n = rh * n;
+		}
+	}
+	if (part < 0.5 || part > 2.5) {
+		// Lean over the parapet for steep shots: the upper body bends forward at the hips.
+		float above = part > 2.5 ? 1.0 : clamp((y - 0.93) / 0.45, 0.0, 1.0);
+		rotp(v, n, HIP, rot_x(-lean * above));
+	}
+	VERTEX = v;
+	NORMAL = normalize(n);
+}
+
 )";
 
 // Thermal view: emission of a hot body (walkers, survivors, soldiers), near white after tonemapping.
@@ -1501,17 +1640,236 @@ const WalkerAnim &walker_anim() {
 	return a;
 }
 
+// ---------------------------------------------------------------- soldier animation
+
+namespace {
+SoldierAnim g_soldier_anim;
+bool g_soldier_anim_tried = false;
+} // namespace
+
+void soldier_anim_release() {
+	g_soldier_anim = SoldierAnim();
+	g_soldier_anim_tried = false;
+}
+
+float SoldierAnim::row_at(int rig, int c, float u) const {
+	if (rig < 0 || rig >= RIG_COUNT || c < 0 || c >= CLIP_COUNT || !clip[rig][c].has || !std::isfinite(u)) {
+		return 0.0f;
+	}
+	const ClipInfo &ci = clip[rig][c];
+	if (ci.loop) {
+		return ci.row + (u - std::floor(u)) * ci.frames; // the extra row (= frame 0) closes the loop
+	}
+	return ci.row + std::clamp(u, 0.0f, 1.0f) * (ci.frames - 1.0f);
+}
+
+const SoldierAnim &soldier_anim() {
+	SoldierAnim &a = g_soldier_anim;
+	if (g_soldier_anim_tried) {
+		return a;
+	}
+	g_soldier_anim_tried = true;
+	const String dir = "res://assets/anim/";
+	auto fail = [&a](const String &why) {
+		a = SoldierAnim();
+		UtilityFunctions::push_warning("soldier animation texture not used (procedural soldiers): ", why);
+	};
+	const Variant parsed = JSON::parse_string(FileAccess::get_file_as_string(dir + String("soldier_anim.json")));
+	if (parsed.get_type() != Variant::DICTIONARY) {
+		fail("soldier_anim.json missing or malformed");
+		return a;
+	}
+	const Dictionary d = parsed;
+	// Every number is read as double and range-checked before any cast (a huge or NaN value must
+	// never reach an int cast or the shader constants).
+	const Variant wv = d.get("width", 0.0), hv = d.get("height", 0.0), rbv = d.get("rifle_bone", -1.0);
+	const bool nums = (wv.get_type() == Variant::FLOAT || wv.get_type() == Variant::INT) && (hv.get_type() == Variant::FLOAT || hv.get_type() == Variant::INT) &&
+			(rbv.get_type() == Variant::FLOAT || rbv.get_type() == Variant::INT);
+	const double wd = nums ? static_cast<double>(wv) : 0.0, hd = nums ? static_cast<double>(hv) : 0.0, rbd = nums ? static_cast<double>(rbv) : -1.0;
+	if (String(d.get("format", "")) != "dp-soldier-anim-1" || !(wd == SoldierAnim::WIDTH) || !(hd >= 2.0 && hd <= 4096.0 && std::floor(hd) == hd) ||
+			!(rbd == SoldierAnim::RIFLE_BONE)) {
+		fail("soldier_anim.json: unexpected format / size");
+		return a;
+	}
+	static const char *BONE_NAMES[SoldierAnim::BONES] = { "pelvis", "spine", "chest", "neck", "head", "thigh_L", "shin_L", "foot_L", "thigh_R", "shin_R", "foot_R",
+		"upperarm_L", "forearm_L", "hand_L", "upperarm_R", "forearm_R", "hand_R", "rifle" };
+	const Variant bv = d.get("bones", Variant());
+	if (bv.get_type() != Variant::ARRAY || Array(bv).size() != SoldierAnim::BONES) {
+		fail("soldier_anim.json: bad bone list");
+		return a;
+	}
+	const Array bones = bv;
+	for (int b = 0; b < SoldierAnim::BONES; ++b) {
+		if (bones[b].get_type() != Variant::STRING || String(bones[b]) != BONE_NAMES[b]) {
+			fail("soldier_anim.json: bone order differs from the shader's");
+			return a;
+		}
+	}
+	const int h = static_cast<int>(hd);
+	a.height = h;
+	const Variant rv = d.get("rigs", Variant());
+	if (rv.get_type() != Variant::DICTIONARY) {
+		fail("soldier_anim.json: no rigs");
+		return a;
+	}
+	const Dictionary rigs = rv;
+	static const char *RIGS[SoldierAnim::RIG_COUNT] = { "rifle", "sniper" };
+	static const char *CLIPS[SoldierAnim::CLIP_COUNT] = { "patrol", "move", "idle", "aim", "fire", "kneel_aim", "kneel_fire" };
+	// Gait clips loop on distance (stride), the rest on the clock (seconds); fire clips play once.
+	static const bool GAIT[SoldierAnim::CLIP_COUNT] = { true, true, false, false, false, false, false };
+	static const bool LOOP[SoldierAnim::CLIP_COUNT] = { true, true, true, true, false, true, false };
+	for (int r = 0; r < SoldierAnim::RIG_COUNT; ++r) {
+		const Variant tv = rigs.get(RIGS[r], Variant());
+		if (tv.get_type() != Variant::DICTIONARY) {
+			fail(String("soldier_anim.json: no rig ") + RIGS[r]);
+			return a;
+		}
+		const Dictionary table = tv;
+		for (int c = 0; c < SoldierAnim::CLIP_COUNT; ++c) {
+			const bool needed = r == SoldierAnim::SNIPER || c < SoldierAnim::KNEEL_AIM;
+			const Variant ev = table.get(CLIPS[c], Variant());
+			if (ev.get_type() != Variant::DICTIONARY) {
+				if (needed) {
+					fail(String("soldier_anim.json: missing clip ") + RIGS[r] + "/" + CLIPS[c]);
+					return a;
+				}
+				continue;
+			}
+			const Dictionary e = ev;
+			auto num = [&e](const char *k, double def) {
+				const Variant v = e.get(k, def);
+				return v.get_type() == Variant::FLOAT || v.get_type() == Variant::INT ? static_cast<double>(v) : std::nan("");
+			};
+			const double row = num("row", -1.0), frames = num("frames", 0.0), secs = num("seconds", 0.0), stride = num("stride_m", 0.0);
+			const Variant lv = e.get("loop", Variant());
+			const bool loop = lv.get_type() == Variant::BOOL && static_cast<bool>(lv);
+			const double rows = frames + (loop ? 1.0 : 0.0);
+			// Whole rows / frames inside the texture (NaN fails every comparison); timing finite and sane.
+			const bool shape = row >= 0.0 && frames >= 2.0 && frames <= 4096.0 && std::floor(row) == row && std::floor(frames) == frames && row + rows <= hd;
+			const bool timing = GAIT[c] ? (stride >= 0.1 && stride <= 10.0) : (secs >= 0.05 && secs <= 60.0);
+			if (!shape || !timing || lv.get_type() != Variant::BOOL || loop != LOOP[c]) {
+				fail(String("soldier_anim.json: bad clip ") + RIGS[r] + "/" + CLIPS[c]);
+				return a;
+			}
+			SoldierAnim::ClipInfo &ci = a.clip[r][c];
+			ci.has = true;
+			ci.loop = loop;
+			ci.row = static_cast<float>(row);
+			ci.frames = static_cast<float>(frames);
+			ci.seconds = static_cast<float>(secs);
+			ci.stride = static_cast<float>(stride);
+		}
+	}
+	const PackedByteArray bytes = FileAccess::get_file_as_bytes(dir + String("soldier_anim.bin"));
+	if (bytes.size() != static_cast<int64_t>(SoldierAnim::WIDTH) * h * 16) {
+		fail("soldier_anim.bin missing or of the wrong size");
+		return a;
+	}
+	// Every texel finite (a NaN would break the shader with no fallback); keep the rifle bone and the
+	// meta texel per row for the CPU muzzle.
+	const float *f = reinterpret_cast<const float *>(bytes.ptr());
+	const size_t nf = static_cast<size_t>(SoldierAnim::WIDTH) * static_cast<size_t>(h) * 4u;
+	for (size_t i = 0; i < nf; ++i) {
+		if (!std::isfinite(f[i]) || std::fabs(f[i]) > 100.0f) {
+			fail("soldier_anim.bin: non-finite or out-of-range value");
+			return a;
+		}
+	}
+	a.rifle.assign(static_cast<size_t>(h) * 8u, 0.0f);
+	for (int y = 0; y < h; ++y) {
+		const float *row = f + static_cast<size_t>(y) * SoldierAnim::WIDTH * 4u;
+		const float *rb = row + SoldierAnim::RIFLE_BONE * 8;
+		float *o = a.rifle.data() + static_cast<size_t>(y) * 8u;
+		for (int k = 0; k < 7; ++k) {
+			o[k] = rb[k]; // texel 2b = q xyzw, texel 2b + 1 = t xyz
+		}
+		o[7] = row[SoldierAnim::BONES * 8]; // meta texel .x
+		const float ql = o[0] * o[0] + o[1] * o[1] + o[2] * o[2] + o[3] * o[3];
+		if (!(ql > 0.9f && ql < 1.1f) || !(o[7] >= 0.0f && o[7] <= 1.0f)) {
+			fail("soldier_anim.bin: bad rifle bone / meta row");
+			return a;
+		}
+	}
+	Ref<Image> img = Image::create_from_data(SoldierAnim::WIDTH, h, false, Image::FORMAT_RGBAF, bytes);
+	if (img.is_null() || img->is_empty()) {
+		fail("soldier_anim.bin: image not created");
+		return a;
+	}
+	a.img = img;
+	a.ok = true;
+	return a;
+}
+
+namespace {
+// Rifle bone pose and aim weight at a continuous row (the shader's tex_at on the CPU copy).
+void rifle_row(const SoldierAnim &a, float x, float *out) {
+	const int h = a.height;
+	const float r0 = std::floor(x);
+	const int y0 = std::clamp(static_cast<int>(std::clamp(r0, 0.0f, static_cast<float>(h - 1))), 0, h - 1);
+	const int y1 = std::min(y0 + 1, h - 1);
+	const float fr = x - r0;
+	const float *p0 = a.rifle.data() + static_cast<size_t>(y0) * 8u;
+	const float *p1 = a.rifle.data() + static_cast<size_t>(y1) * 8u;
+	for (int k = 0; k < 8; ++k) {
+		out[k] = p0[k] + (p1[k] - p0[k]) * fr;
+	}
+}
+
+Vector3 rot_x(const Vector3 &v, float a) {
+	const float c = std::cos(a), s = std::sin(a);
+	return Vector3(v.x, c * v.y - s * v.z, s * v.y + c * v.z);
+}
+} // namespace
+
+SoldierRifle soldier_rifle_pose(const SoldierAnim &a, float row_a, float row_b, float kb) {
+	SoldierRifle r;
+	if (!a.ok || a.height <= 0 || !std::isfinite(row_a) || !std::isfinite(row_b) || !std::isfinite(kb)) {
+		return r;
+	}
+	float pa[8], pb[8];
+	rifle_row(a, row_a, pa);
+	rifle_row(a, row_b, pb);
+	kb = std::clamp(kb, 0.0f, 1.0f);
+	if (kb > 0.0005f) {
+		for (int k = 0; k < 7; ++k) {
+			pa[k] += (pb[k] - pa[k]) * kb;
+		}
+	}
+	r.aim = pa[7] + (pb[7] - pa[7]) * kb;
+	Quaternion q(pa[0], pa[1], pa[2], pa[3]);
+	const real_t l = q.length();
+	r.q = l > 1e-6f ? q / l : Quaternion();
+	r.t = Vector3(pa[4], pa[5], pa[6]);
+	return r;
+}
+
+Vector3 SoldierRifle::point(const Vector3 &p, float pitch, float lean) const {
+	const Vector3 P = q.xform(SHOULDER_PIVOT) + t;
+	const Vector3 v = P + rot_x(q.xform(p) + t - P, pitch * aim);
+	return HIP_PIVOT + rot_x(v - HIP_PIVOT, -lean);
+}
+
+Vector3 SoldierRifle::dir(const Vector3 &d, float pitch, float lean) const {
+	return rot_x(rot_x(q.xform(d), pitch * aim), -lean);
+}
+
 String body_shader_code() {
 	return String(BODY_HEAD) + G_UTIL + G_OUTFIT + G_VARY + BODY_MAIN + G_FRAG + BODY_END;
 }
 
-String soldier_shader_code() {
+String soldier_shader_code(const SoldierAnim *anim) {
 	auto v3 = [](const char *name, const Vector3 &v) {
 		char buf[128];
 		std::snprintf(buf, sizeof buf, "const vec3 %s = vec3(%.4f, %.4f, %.4f);\n", name, v.x, v.y, v.z);
 		return String(buf);
 	};
-	return String(SOLDIER_HEAD) + THERMAL_CONST + v3("AIM_LIFT", AIM_LIFT) + v3("SHOULDER", SHOULDER_PIVOT) + v3("HIP", HIP_PIVOT) + G_UTIL + SOLDIER_MAIN;
+	const String head = String(SOLDIER_HEAD) + THERMAL_CONST + v3("AIM_LIFT", AIM_LIFT) + v3("SHOULDER", SHOULDER_PIVOT) + v3("HIP", HIP_PIVOT);
+	if (!anim || !anim->ok) {
+		return head + String(G_UTIL) + SOLDIER_MAIN + SOLDIER_FRAG;
+	}
+	char buf[96];
+	std::snprintf(buf, sizeof buf, "const int TEX_H = %d;\n", anim->height);
+	return head + String(buf) + G_UTIL + SOLDIER_VAT_HEAD + SOLDIER_MAIN_VAT + SOLDIER_FRAG;
 }
 
 } // namespace people
