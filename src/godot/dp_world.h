@@ -339,6 +339,11 @@ public:
 	Ref<ArrayMesh> debug_walker_mesh(int lod) const;
 	// Dev helper (game/dev/walker_showcase.gd): a walker material, clip texture or procedural motion.
 	Ref<ShaderMaterial> debug_walker_material(bool clips, bool far) const;
+	// game/dev/dump_soldier_mesh.gd, soldier_showcase.gd: the soldier mesh, a soldier material (clip
+	// texture or procedural) and one soldier's instance data + drawn muzzle for a given clip state.
+	Ref<ArrayMesh> debug_soldier_mesh(bool sniper) const;
+	Ref<ShaderMaterial> debug_soldier_material(bool clips) const;
+	Dictionary debug_soldier_pose(bool sniper, const Dictionary &state) const;
 	// FX (dp_fx.cpp): camera shake 0..1 for the camera rig, effect quality 0 Low .. 3 Ultra,
 	// an explosion anywhere (e.g. a tank shell), counters, and dev triggers for the effects
 	// (kind: explosion, explosion_small, explosion_big, fire, fire_big, impact_dirt / _concrete /
@@ -712,6 +717,19 @@ private:
 		float t = 0.0f; // anim_time_ when it was fired
 	};
 	std::unordered_map<uint32_t, AimHold> soldier_aim_;
+	// Clip soldiers (people::soldier_anim, docs/ARCHITECTURE.md "Soldier animation (VAT)"): per
+	// soldier (same key) the clip playing (row in the clip texture), the one fading out, the fade and
+	// the last aim pitch / lean (held while the rifle comes down).
+	struct SoldierClipState {
+		int cur = -1, prev = -1;
+		float cur_row = 0.0f, prev_row = 0.0f;
+		float fade = 1.0f, fade_len = 0.25f;
+		float last_anim = 0.0f, still = 1.0f; // core walk phase last frame, seconds without a step
+		float pitch = 0.0f, lean = 0.0f;
+	};
+	std::unordered_map<uint32_t, SoldierClipState> soldier_clip_;
+	Ref<ImageTexture> soldier_anim_tex_; // the clip texture (people::soldier_anim)
+	bool soldier_vat_ = false; // soldiers drawn from the clip texture
 	void build_soldiers();
 	void update_soldiers(float real_dt);
 	float soldier_muzzle_height(int tier, bool on_mg) const; // above the cell's ground

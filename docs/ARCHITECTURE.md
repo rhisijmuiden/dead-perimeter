@@ -2366,13 +2366,85 @@ cycle, advanced by distance / stride (stride blended walk→jog, so planted feet
 at 4 cycles); y = attack blend 0..1 (smoothed over ~0.3 s); z = look seed; w = jog 0..1, or −idle
 0..1 when a walker stands still. From the seed: walk variant (38 % reachers), mirrored clips (50 %),
 attack / idle pace and offset, a resting head tilt / turn, extra hunch and lopsided roll, scale.
-Survivors, bodies on the ground and soldiers keep their procedural shaders. The far LOD samples the
+Survivors and bodies on the ground keep their procedural shaders (soldiers: next section). The far LOD samples the
 nearest frame only.
 
 **Cost**: per vertex 2 bones × 2 frames × 2 texels per active clip (8 fetches walking, 16 while
 blending walk / jog or into an attack), far LOD half; the texture is tiny and stays in cache. CPU:
 three smoothed floats per walker. GPU check on the RTX 3060 still to do (budget: ≤ 0.5 ms at night
 with 5000 walkers).
+
+## Soldier animation (VAT) (graphics phase 7 item 2, DesignPiet, `dp_people.cpp`, `tools/blender/`)
+
+Riflemen and snipers move with hand-keyed Blender clips, baked the same way as the walkers into a
+bone animation texture. The old procedural pose shader had one rigid arms + rifle piece and sine legs.
+Its CPU twin (`soldier_aim_pose`) stays as the fallback.
+
+**Rig** (`tools/blender/soldier_anim.py`): 18 deforming bones: pelvis, spine, chest, neck, head,
+thigh / shin / foot ×2, upper arm / forearm / hand ×2 and **rifle** (a prop bone). Legs are IK.
+The arms are IK chains onto hand targets that are children of the rifle bone, so both hands stay on
+the rifle whatever it does (the sniper's bolt cycle keys the right-hand target off the grip and
+back). There are two rigs with the same keys: `rifle` and `sniper` (the long rifle puts the hands and
+elbows further forward). Each rig's clips are baked against its own rest pose. Mesh parts: 0 body,
+1/2 legs, 3/4 arms (UV.y = elbow weight, UV2.y = aim weight), 5 rifle.
+
+**Clips** (`soldier_anim.json` `rigs.<rig>.<clip>`: first row, frames, loop, timing)
+
+| Clip | Rig | Frames | Timing | Content |
+|---|---|---|---|---|
+| `patrol` | both | 36 (+1) | stride 1.05 m / cycle | measured heel-toe walk, rifle at the low ready, head checking over the wall |
+| `move` | both | 30 (+1) | stride 1.35 m / cycle | brisk tactical glide (knees bent), rifle tighter, eyes up |
+| `idle` | both | 96 (+1) | 8 s | weight shifts, scans the treeline left / right, a glance down the wall |
+| `aim` | both | 60 (+1) | 4 s | stock in the shoulder, cheek weld, breathing, a few mm of sway |
+| `fire` | rifle | 15 | 0.5 s | recoil back into the shoulder, muzzle rise, settle |
+| `fire` | sniper | 54 | 1.8 s | heavier kick, then works the bolt without leaving the scope |
+| `kneel_aim`, `kneel_fire` | sniper | 60 (+1), 54 | 4 s, 1.8 s | right knee down: a sniper on the ground (no parapet) |
+
+There is no faster movement state in the sim than 1.6 m/s, so there is no sprint clip (a run at
+that speed would skate). Reload is left out: the sim has no reload, and a visual one could put the
+rifle off target when the next shot comes.
+
+**Texture**: RGBA32F, width 38 (2 texels per bone + one meta pair: texel 36 = aim layering weight),
+one row per frame, rifle rig then sniper rig, 636 rows (387 KB). Looping clips carry one extra row
+(= frame 0), so the shader always blends a row with the next. Texels are as for the walkers:
+quaternion + translation delta from the rest pose, Godot space. `export_presets.cfg` already ships
+`assets/anim/*.bin, *.json`.
+
+**Per instance** (clip path): `INSTANCE_CUSTOM` = (row a, row b, 2 × seed code (0..1023) + kb,
+aim pitch); instance colour alpha = lean. The CPU (`DPWorld::update_soldiers`, per soldier
+`SoldierClipState`) picks the clip: gait clips by distance (core `anim` / 2.6 per metre ÷ stride),
+idle / aim on the clock, fire from the matched shot's time. It cross-fades from the previous clip
+(frozen at its last row; 0.04 s into a shot, 0.2 s raising, 0.4 s lowering, 0.45 s kneeling).
+Row b is the clip fading out with weight kb. A fired shot holds the aim for the whole fire clip, so
+the recoil / bolt plays out on the shot's line even after a kill.
+
+**Muzzle contract** (gameplay reads where the barrel points): the aim clips put the rifle bone at
+exactly `AIM_LIFT` (the fire clips start there, the breathing sway is a few mm). On top of the clip,
+the shader pitches the arms + rifle by `pitch × aim weight` about the rifle's shoulder pivot
+(`SHOULDER_PIVOT` carried by the rifle bone), the head follows 0.9 of it, and then the lean about
+`HIP_PIVOT`. `people::soldier_rifle_pose` is the CPU mirror. It reads the rifle bone and meta texel
+from the loader's CPU copy of exactly the rows the instance gets, blended the same way, and
+`SoldierRifle::point / dir` applies the same pitch and lean. `solve_soldier_aim` turns the body and
+pitches the rifle until that drawn bore line passes through the target (4 iterations, O(1)).
+Tracers (`snap_new_tracers`) and muzzle flashes start at that point along that direction, so they
+leave the drawn barrel in every frame, including mid-recoil and mid-fade. `RIFLE_MUZZLE`,
+`SNIPER_MUZZLE`, `AIM_LIFT`, `SHOULDER_PIVOT` and `HIP_PIVOT` are unchanged (also
+`soldier_muzzle_height`).
+
+**Loader** (`people::soldier_anim`): every JSON number is read as a double and range-checked (whole
+rows / frames inside the texture, finite timing, size before any int cast, the bone order equals the
+shader's, loop flags as expected), the .bin size is checked, and every texel must be finite. Any
+failure gives a warning, leaves `ok = false` and uses the procedural shader + `soldier_aim_pose`
+(checked: .bin removed, huge / string / out-of-range values).
+
+**Cost**: per vertex 2 bones × (1 or 2 clips) × 2 rows × 2 texels, plus the rifle pose and meta for
+the arms. At most 64 + 16 soldiers of ~1.1 k vertices: negligible next to the walkers. CPU: one small
+struct per soldier (map insert only when a soldier first appears), no per-frame allocations added.
+
+Re-bake: `python tools/blender/soldier_anim.py` (bpy venv). It prints the IK misses and the eye-to-optic
+miss per aim clip. Rerun `game/dev/dump_soldier_mesh.gd` after mesh changes. Previews:
+`tools/blender/soldier_preview.py` (no Blender) and `game/dev/soldier_showcase.gd` (Forward+, clips or
+`proc`, tracers from `DPWorld.debug_soldier_pose`).
 
 ## Balance pass 2: steady survivor flow (playtest 2026-12-15)
 
