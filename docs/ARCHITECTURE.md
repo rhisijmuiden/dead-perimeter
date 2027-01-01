@@ -1053,7 +1053,8 @@ soldiers: int, squads: int, requisition_queue: PackedStringArray, troop_flight: 
 
 - Soldiers: the humanoid mesh in olive with helmet and rifle (sniper: longer rifle, boonie hat), walking (patrol) /
   standing aiming; muzzle flash + thin tracer per shot (batched, reuse the MG tracer system). Soldiers on walkways
-  stand at walkway height (tier 4: 2.3 m, tier 6: 2.45 m, tier 7: ~5 m deck), never inside the wall.
+  stand at walkway height (tier 4: 2.3 m, tier 6: 2.45 m, tier 7: ~5 m deck), never inside the wall. Aiming, they
+  stand in a crenel between the merlons at the wall nodes (see "Soldier animation (VAT)", firing spot on a wall).
 - Automatic turret: the MG tower gets a small sensor box/camera on the gun and a blinking amber light while alerted;
   no gunner figure.
 - CIWS: white-grey dome (radar) above a rotating 6-barrel cluster on a mount; barrels spin with `spin`, glow orange
@@ -2430,6 +2431,26 @@ Tracers (`snap_new_tracers`) and muzzle flashes start at that point along that d
 leave the drawn barrel in every frame, including mid-recoil and mid-fade. `RIFLE_MUZZLE`,
 `SNIPER_MUZZLE`, `AIM_LIFT`, `SHOULDER_PIVOT` and `HIP_PIVOT` are unchanged (also
 `soldier_muzzle_height`).
+
+**Firing spot on a wall: crenels** (`src/core/crenels.h`, `update_soldiers`). Every wall cell draws a
+raised block at its centre (the node: tier 7 pilaster ±0.47 m, tier 4 corner log, tier 6 scaffold
+standard), so along a walkway merlons repeat every cell (every 2√2 m on a 45° wall) with a gap at
+the cell edges. A soldier who aims from a walkway is drawn in a gap, never inside a merlon:
+`dp::crenel_spot` keeps him in the gap he is in (off a merlon: the nearest gap, the target's side on a
+tie, the slot's side on an exact tie), at least `merlon + clear` from a node. If the shot's line seen
+from above would cross a merlon's footprint, he moves along the gap until it clears, or one gap on
+towards the target when no spot in his gap does (only shots nearly along the wall). Walkway ends
+(wall end, gate, a deck at another height) bound the spot. At a corner (or T-join) he fires from one
+arm, the one whose parapet faces the target (kept unless the other faces it clearly better), never
+behind the corner node. The step up to the parapet for a steep shot (`SOLDIER_PARAPET_INSET`) is part
+of the same spot. The drawn offset eases there and back at 1.6 m/s (`SoldierWho::off_x / off_z`), so
+the soldier does not jump when the aim starts or ends. On a walkway the feet follow the deck along the
+wall (linear from the node to the cell edge, as the half-links are sheared on slopes). Patrol walking
+still passes behind merlons. Render only: the sim keeps the soldier's own position for range, line
+of sight, hits and the tracer match (`soldier_muzzles_` carries the sim position); the aim solve,
+muzzle flash and tracer start use the drawn spot, so tracers still leave the drawn barrel. Cost: one
+`crenel_spot` (~50 ns) and a few cell lookups per aiming soldier, no allocations. Unit tests:
+`tests/core/test_crenels.cpp`; before / after shots: `game/dev/wall_soldier_shots.gd`.
 
 **Loader** (`people::soldier_anim`): every JSON number is read as a double and range-checked (whole
 rows / frames inside the texture, finite timing, size before any int cast, the bone order equals the

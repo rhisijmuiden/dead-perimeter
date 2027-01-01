@@ -1,6 +1,7 @@
 // DPWorld rendering: terrain, trees, houses, walls, structures, zombies, tracers, lighting.
 // Primitive meshes + StandardMaterial3D only (no external assets).
 #include "dp_world.h"
+#include "core/crenels.h"
 #include "dp_buildings.h"
 #include "dp_mesh.h"
 #include "dp_people.h"
@@ -4330,8 +4331,11 @@ void DPWorld::update_soldiers(float real_dt) {
 				up = up * up * (3.0f - 2.0f * up);
 			}
 			float x = so.x, y = so.y, feet = ground(so.x, so.y);
-			Vector2 inward(0, 0);
 			float room = 0.0f; // how far the soldier may step towards the parapet for a steep shot
+			// On a walkway (not an MG deck): the cell, its tier and wall frame (crenel firing spot).
+			int wcx = -1, wcy = -1, wtier = 0;
+			Vector2 wu, wn;
+			bool wcorner = false;
 			if (cell >= 0) {
 				const int cx = cell % mw, cy = cell / mw;
 				const dp::Structure *ws = game_.structure_at({ cx, cy });
@@ -4349,16 +4353,22 @@ void DPWorld::update_soldiers(float real_dt) {
 				const float deck = ground(c.x, c.y) + (on_mg ? mg_deck_height(true, tier) : walkway_height(tier));
 				feet = ground(x, y) + (deck - ground(x, y)) * up;
 				if (!on_mg && up >= 1.0f) {
-					inward = nn;
 					room = std::max(0.0f, inset - SOLDIER_PARAPET_INSET);
+					wcx = cx;
+					wcy = cy;
+					wtier = tier;
+					wu = u;
+					wn = nn;
+					wcorner = k > 1.1f;
 				}
 			}
 			bool aiming = so.state == 2;
 			const uint32_t key = static_cast<uint32_t>(q.id) * 64u + static_cast<uint32_t>(i);
+			SoldierWho &sw = soldier_who_[key];
 			{
 				const uint32_t who = static_cast<uint32_t>(std::hash<std::string>{}(so.name)) | 1u;
-				SoldierWho &sw = soldier_who_[key];
 				if (sw.who != who) { // a new soldier in this slot: forget the last one's aim and clip
+					sw = SoldierWho();
 					sw.who = who;
 					soldier_aim_.erase(key);
 					soldier_clip_.erase(key);
@@ -4411,6 +4421,111 @@ void DPWorld::update_soldiers(float real_dt) {
 			if (soldier_vat_ && !aiming && since_shot < hold_for) {
 				aiming = true; // the fire clip plays out on the shot's line
 			}
+			// Firing spot on a walkway: step up to the parapet for a steep shot, in a crenel between
+			// two merlons (the raised block every wall cell draws at its centre), where the shot's
+			// line clears the stone (dp::crenel_spot). Drawn only: the sim keeps its position. The
+			// drawn soldier eases there and back (no jump when the aim starts or ends).
+			float want_x = 0.0f, want_z = 0.0f;
+			Vector2 deck_axis; // along-wall axis the walkway height is taken along (0: the cell's deck)
+			if (wcx >= 0) {
+				const dp::Vec2 c = dp::cell_center(wcx, wcy);
+				auto walk_on = [&](int nx, int ny) {
+					const dp::Structure *ns = game_.structure_at({ nx, ny });
+					return ns && ns->kind == dp::Kind::Wall && std::fabs(walkway_height(ns->tier) - walkway_height(wtier)) < 0.05f;
+				};
+				Vector2 au = wu, an = wn;
+				float period = dp::CELL, mscale = 1.0f, s_lo = -1e9f, s_hi = 1e9f;
+				bool have_axis = true;
+				if (wcorner) {
+					// Corner (or T-join): one of the two straight arms, the one whose parapet faces
+					// the target (kept unless the other faces it clearly better).
+					have_axis = false;
+					if (aiming) {
+						const float ex = walk_on(wcx + 1, wcy) && (!walk_on(wcx - 1, wcy) || aim_pt.x >= c.x) ? 1.0f : -1.0f;
+						const float ey = walk_on(wcx, wcy + 1) && (!walk_on(wcx, wcy - 1) || aim_pt.z >= c.y) ? 1.0f : -1.0f;
+						const float sx = wn.y >= 0.0f ? 1.0f : -1.0f, sy = wn.x >= 0.0f ? 1.0f : -1.0f;
+						const float tx = aim_pt.x - c.x, tz = aim_pt.z - c.y;
+						const float fx = -tz * sx, fy = -tx * sy; // outward-facing of the x / y arm
+						const float tl = std::max(std::sqrt(tx * tx + tz * tz), 1e-3f);
+						if (sw.arm == 0) {
+							sw.arm = fx >= fy ? 1 : 2;
+						} else if (sw.arm == 1 && fy > fx + 0.2f * tl) {
+							sw.arm = 2;
+						} else if (sw.arm == 2 && fx > fy + 0.2f * tl) {
+							sw.arm = 1;
+						}
+						au = sw.arm == 1 ? Vector2(ex, 0.0f) : Vector2(0.0f, ey);
+						an = sw.arm == 1 ? Vector2(0.0f, sx) : Vector2(sy, 0.0f);
+						s_lo = 0.0f; // beyond the corner node there is no walkway on this arm
+						have_axis = true;
+					}
+				} else {
+					const bool diag = std::fabs(wu.x) > 0.1f && std::fabs(wu.y) > 0.1f;
+					if (diag) {
+						period = dp::CELL * 1.41421356f;
+						mscale = 1.41421356f; // the square pilaster seen along a 45 degree wall
+					}
+					// Walkway ends (wall end, gate, another deck height): keep the body on the boards.
+					const int ux = static_cast<int>(std::lround(wu.x / std::max(std::fabs(wu.x), std::fabs(wu.y))));
+					const int uy = static_cast<int>(std::lround(wu.y / std::max(std::fabs(wu.x), std::fabs(wu.y))));
+					if (!walk_on(wcx + ux, wcy + uy)) {
+						s_hi = period * 0.5f - 0.3f;
+					}
+					if (!walk_on(wcx - ux, wcy - uy)) {
+						s_lo = -(period * 0.5f - 0.3f);
+					}
+				}
+				if (have_axis) {
+					deck_axis = au;
+				}
+				if (aiming && have_axis && room > 0.0f) {
+					const float tx = aim_pt.x - c.x, tz = aim_pt.z - c.y;
+					const float rx = x - c.x, rz = y - c.y;
+					// Step towards the parapet for a steep shot over it (as far as `room`).
+					const float arm_in = walkway_inset(wtier);
+					const float dist0 = std::sqrt((aim_pt.x - x) * (aim_pt.x - x) + (aim_pt.z - y) * (aim_pt.z - y));
+					const float th0 = std::atan2((aim_pt.y - feet) / SOLDIER_SCALE - (SOLDIER_PIVOT_Y + people::AIM_LIFT.y), std::max(dist0, 0.3f) / SOLDIER_SCALE);
+					const float steep = std::clamp((-th0 - 0.55f) / 0.6f, 0.0f, 1.0f);
+					const float tn = tx * an.x + tz * an.y;
+					const bool over = dist0 > 1e-3f && -(tn - (rx * an.x + rz * an.y)) > 0.5f * dist0;
+					const float n_f = arm_in - (over ? std::max(0.0f, arm_in - SOLDIER_PARAPET_INSET) * steep : 0.0f);
+					const dp::CrenelSpot sp = dp::crenel_spot(dp::crenel_spec(wtier), period, rx * au.x + rz * au.y, n_f, tx * au.x + tz * au.y, tn,
+							(i % 2) ? 1 : -1, s_lo, s_hi, mscale);
+					want_x = c.x + au.x * sp.s + an.x * n_f - x;
+					want_z = c.y + au.y * sp.s + an.y * n_f - y;
+				}
+			}
+			{
+				const float ex = want_x - sw.off_x, ez = want_z - sw.off_z;
+				const float el = std::sqrt(ex * ex + ez * ez), mv = 1.6f * real_dt; // about a walking pace
+				const float f = el > mv ? mv / el : 1.0f;
+				sw.off_x += ex * f;
+				sw.off_z += ez * f;
+				x += sw.off_x;
+				y += sw.off_z;
+				if (!aiming && sw.off_x == 0.0f && sw.off_z == 0.0f) {
+					sw.arm = 0; // back on its patrol spot: the next engagement picks its corner arm afresh
+				}
+			}
+			if (wcx >= 0 && deck_axis != Vector2()) {
+				// Walkway height at the drawn spot: the deck follows the wall's half-links, sheared
+				// linearly from the node (cell centre) to the cell edge (slopes).
+				const dp::Vec2 c = dp::cell_center(wcx, wcy);
+				const float diag = std::fabs(deck_axis.x) > 0.1f && std::fabs(deck_axis.y) > 0.1f ? 1.41421356f : 1.0f;
+				const float half = dp::CELL * 0.5f * diag;
+				const float s = (x - c.x) * deck_axis.x + (y - c.y) * deck_axis.y;
+				const float sg = s >= 0.0f ? 1.0f : -1.0f, as = std::min(std::fabs(s), 2.0f * half);
+				const float hc = ground(c.x, c.y);
+				const float he = ground(c.x + deck_axis.x * sg * half, c.y + deck_axis.y * sg * half);
+				float h;
+				if (as <= half) {
+					h = hc + (he - hc) * as / half;
+				} else {
+					const float hn = ground(c.x + deck_axis.x * sg * 2.0f * half, c.y + deck_axis.y * sg * 2.0f * half);
+					h = hn + (he - hn) * (2.0f * half - as) / half;
+				}
+				feet = h + walkway_height(wtier);
+			}
 			float yaw = so.heading;
 			float a = SOLDIER_READY, lean = 0.0f;
 			Vector3 muzzle_p, barrel(0, 0, -1);
@@ -4428,14 +4543,6 @@ void DPWorld::update_soldiers(float real_dt) {
 				const float dh = (aim_pt.y - feet) / SOLDIER_SCALE;
 				const float th0 = std::atan2(dh - (SOLDIER_PIVOT_Y + people::AIM_LIFT.y), std::max(dist, 0.3f) / SOLDIER_SCALE);
 				const float steep = std::clamp((-th0 - 0.55f) / 0.6f, 0.0f, 1.0f);
-				if (room > 0.0f && dist > 1e-3f && -(dx * inward.x + dz * inward.y) > 0.5f * dist) {
-					const float stp = room * steep;
-					x -= inward.x * stp;
-					y -= inward.y * stp;
-					dx = aim_pt.x - x;
-					dz = aim_pt.z - y;
-					dist = std::sqrt(dx * dx + dz * dz);
-				}
 				lean = kneel ? 0.0f : 0.6f * steep;
 				const float Dl = std::max(dist, 0.3f) / SOLDIER_SCALE;
 				const float xb = muzzle_l.x + people::AIM_LIFT.x; // the bore is right of the body axis
