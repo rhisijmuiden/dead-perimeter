@@ -706,6 +706,20 @@ void DPWorld::build_materials() {
 	m_survivor_->set_shader_parameter("night", 0.0f);
 	m_survivor_->set_shader_parameter("night_tint", hex(0xFFD9A0));
 	m_survivor_->set_shader_parameter("upright", 1.0f);
+	// Graphics phase 7 item 4: survivors walk, hurry, idle and work with hand-keyed clips
+	// (people::survivor_anim); the gunners at their guns keep the procedural shader (arms on the grips).
+	const people::HumanClips &sanim = people::survivor_anim();
+	survivor_vat_ = sanim.ok;
+	m_survivor_vat_ = shader_mat(people::survivor_shader_code(&sanim));
+	m_survivor_vat_->set_shader_parameter("night", 0.0f);
+	m_survivor_vat_->set_shader_parameter("night_tint", hex(0xFFD9A0));
+	m_survivor_vat_->set_shader_parameter("upright", 1.0f);
+	if (sanim.ok) {
+		if (survivor_anim_tex_.is_null()) {
+			survivor_anim_tex_ = ImageTexture::create_from_image(sanim.img);
+		}
+		m_survivor_vat_->set_shader_parameter("anim_tex", survivor_anim_tex_);
+	}
 	// Step 3a building materials (house-style palette).
 	m_canvas_ = make_mat(hex(0x4A563C), 1.0f); // tent canvas
 	m_soil_ = make_mat(hex(0x4A3826), 1.0f); // tilled soil
@@ -817,6 +831,10 @@ void DPWorld::build_static_world() {
 	zombies_far_.inst->set_material_override(m_zombie_far_);
 	survivors_mm_.init(content_, walker_mesh_, true, true, 64, true, true);
 	survivors_mm_.inst->set_material_override(m_survivor_);
+	survivors_vat_mm_.init(content_, walker_mesh_, true, true, 64, true, true);
+	survivors_vat_mm_.inst->set_material_override(m_survivor_vat_);
+	survivors_vat_mm_.end(); // zero visible until the VAT path fills it (stays hidden on fallback)
+	survivor_clip_.clear();
 	walk_prev_.clear();
 	walk_rate_.clear();
 	walk_gait_.clear();
@@ -2787,12 +2805,24 @@ void DPWorld::update_zombies(float real_dt) {
 }
 
 void DPWorld::update_survivors(float real_dt) {
-	(void)real_dt;
 	// Civilian clothes; gunners in olive (people::survivor_outfit). Survivors at home at night are not drawn.
+	// Clip survivors (survivor_vat_): the gunners at their guns stay in the procedural batch.
+	using people::HumanClips;
+	const HumanClips &sa = people::survivor_anim();
+	const float sim_dt = real_dt * static_cast<float>(time_scale_);
+	survivor_clock_ = std::fmod(survivor_clock_ + sim_dt, 3600.0f);
+	const bool night = game_.clock.is_night();
+	if ((++survivor_frame_ & 63u) == 0u) { // forget survivors who left or died
+		for (auto it = survivor_clip_.begin(); it != survivor_clip_.end();) {
+			it = survivor_frame_ - it->second.seen > 8u ? survivor_clip_.erase(it) : std::next(it);
+		}
+	}
 	const std::vector<dp::Survivor> &svs = game_.survivors;
 	float *p = survivors_mm_.begin(static_cast<int>(svs.size()));
+	float *pv = survivor_vat_ ? survivors_vat_mm_.begin(static_cast<int>(svs.size())) : nullptr;
 	const int st = survivors_mm_.stride();
-	int k = 0;
+	const int stv = survivors_vat_mm_.stride();
+	int k = 0, kv = 0;
 	for (const dp::Survivor &sv : svs) {
 		if (sv.inside) {
 			continue;
@@ -2803,6 +2833,64 @@ void DPWorld::update_survivors(float real_dt) {
 				: nullptr;
 		const bool gunner = job && job->kind == dp::Kind::MgNest;
 		float heading = sv.heading, pose_a = 0.0f, pose_b = 0.0f;
+		const uint32_t look = static_cast<uint32_t>(sv.portrait);
+		const float seed = hash01(look * 2246822519u + 7u);
+		if (survivor_vat_ && !(gunner && sv.at_job)) {
+			// Clip survivor: walk (day) / hurry (night) while the core moves them, otherwise idle or
+			// the work their job shows: tending a field, working a hand pump, hammering on a wall
+			// cell being repaired. Cross-faded from the clip before.
+			SurvivorClipState &cs = survivor_clip_[sv.id];
+			cs.seen = survivor_frame_;
+			cs.still = sv.anim != cs.last_anim ? 0.0f : cs.still + sim_dt;
+			cs.last_anim = sv.anim;
+			int want = people::SURV_IDLE;
+			float u = 0.0f;
+			if (cs.still < 0.15f) {
+				want = night ? people::SURV_HURRY : people::SURV_WALK;
+				u = sv.anim / 2.6f / (sa.clip[want].stride * 0.95f); // the core: 2.6 rad per metre; drawn at 0.95
+			} else {
+				if (job && sv.at_job && job->kind == dp::Kind::Field) {
+					want = people::SURV_TEND;
+				} else if (job && sv.at_job && job->kind == dp::Kind::HandPump) {
+					want = people::SURV_PUMP;
+					const dp::Vec2 c = job->center();
+					heading = dp::yaw_of(c.x - x, c.y - y); // at the handle
+				} else if (!job && sv.cat == dp::JobCat::Repair) {
+					// The repair crew stands 1.3 m south of the cell it works on (Game::pick_survivor_target).
+					const int gx = static_cast<int>(std::floor(x / dp::CELL)), gy = static_cast<int>(std::floor((y - 1.3f) / dp::CELL));
+					if (game_.terrain.in_bounds(gx, gy) && game_.struct_at[static_cast<size_t>(gy * game_.terrain.w + gx)] >= 0) {
+						want = people::SURV_HAMMER;
+						heading = 0.0f; // facing north, at the wall
+					}
+				}
+				u = (survivor_clock_ * (0.9f + 0.2f * seed) + seed * 37.0f) / sa.clip[want].seconds;
+			}
+			if (want != cs.cur) {
+				if (cs.cur >= 0) {
+					cs.prev = cs.cur;
+					cs.prev_row = cs.cur_row;
+					cs.fade = 0.0f;
+					const bool gaits = cs.cur <= people::SURV_HURRY && want <= people::SURV_HURRY;
+					cs.fade_len = gaits ? 0.45f : 0.3f;
+				}
+				cs.cur = want;
+			}
+			cs.cur_row = sa.row_at(want, u);
+			cs.fade += sim_dt;
+			float kb = 0.0f;
+			if (cs.prev >= 0 && cs.fade < cs.fade_len) {
+				const float f = 1.0f - cs.fade / cs.fade_len;
+				kb = f * f * (3.0f - 2.0f * f);
+			}
+			float *q = pv + (kv++) * stv;
+			put_yaw(q, heading, Vector3(0.95f, 0.95f, 0.95f), Vector3(x, ground(x, y), y));
+			put_color(q, people::survivor_outfit(look, gunner));
+			q[16] = cs.cur_row;
+			q[17] = cs.prev >= 0 ? cs.prev_row : cs.cur_row;
+			q[18] = kb;
+			q[19] = seed;
+			continue;
+		}
 		if (gunner && sv.at_job) {
 			// On the deck behind the gun, facing where it points, hands on the spade grips: the
 			// walker shader reaches the arms to (grip height, grip distance ahead) in its own
@@ -2824,16 +2912,19 @@ void DPWorld::update_survivors(float real_dt) {
 		}
 		float *q = p + k * st;
 		put_yaw(q, heading, Vector3(0.95f, 0.95f, 0.95f), Vector3(x, ground(x, y) + lift, y));
-		const uint32_t look = static_cast<uint32_t>(sv.portrait);
 		put_color(q, people::survivor_outfit(look, gunner));
 		q[16] = phase;
 		q[17] = pose_a;
-		q[18] = hash01(look * 2246822519u + 7u);
+		q[18] = seed;
 		q[19] = pose_b;
 		++k;
 	}
 	survivors_mm_.count = k;
 	survivors_mm_.end();
+	if (pv) {
+		survivors_vat_mm_.count = kv;
+		survivors_vat_mm_.end();
+	}
 }
 
 void DPWorld::update_tracers(float real_dt) {
@@ -2925,6 +3016,9 @@ void DPWorld::update_lighting() {
 	}
 	if (m_survivor_.is_valid()) {
 		m_survivor_->set_shader_parameter("night", 1.0f - f);
+	}
+	if (m_survivor_vat_.is_valid()) {
+		m_survivor_vat_->set_shader_parameter("night", 1.0f - f);
 	}
 	if (m_body_.is_valid()) {
 		m_body_->set_shader_parameter("night", 1.0f - f);
@@ -3893,9 +3987,19 @@ void DPWorld::make_barracks_visual(StructVisual &v, Node3D *root, const dp::Stru
 
 void DPWorld::build_bodies() {
 	if (m_body_.is_null()) {
-		m_body_ = shader_mat(people::body_shader_code());
+		// Graphics phase 7 item 4: a killed walker falls (hand-keyed fall clips, people::body_anim)
+		// and lies where it landed; without the clip texture, the static lying pose.
+		const people::HumanClips &banim = people::body_anim();
+		body_vat_ = banim.ok;
+		m_body_ = shader_mat(people::body_shader_code(&banim));
 		m_body_->set_shader_parameter("night", 0.0f);
 		m_body_->set_shader_parameter("night_tint", hex(0x8FA0B8));
+		if (banim.ok) {
+			if (body_anim_tex_.is_null()) {
+				body_anim_tex_ = ImageTexture::create_from_image(banim.img);
+			}
+			m_body_->set_shader_parameter("anim_tex", body_anim_tex_);
+		}
 		m_blood_ = shader_mat(BLOOD_SHADER);
 	}
 	// Bodies: the walker mesh with the lying pose shader; colour + custom data (both needed for
@@ -3935,7 +4039,8 @@ void DPWorld::update_bodies() {
 		return f;
 	};
 	// Body cache slot: [0..3] key (x, y, yaw, look bits), [4..15] transform at sink 0,
-	// [16..18] terrain normal, [19] pose hash, [20] face down (1) / up (0).
+	// [16..18] terrain normal, [19] pose hash, [20] face down (1) / up (0); with the fall clips
+	// (body_vat_) [19] is the clip code and [20] 1 / the clip's length in seconds.
 	constexpr int BC = 21;
 	const std::vector<dp::Body> &bodies = game_.bodies();
 	if (body_cache_.size() < bodies.size() * BC) {
@@ -3958,13 +4063,28 @@ void DPWorld::update_bodies() {
 			// jitter, a slight roll, a pose hash for the limbs; lies along the terrain with the
 			// hips where the walker fell.
 			const uint32_t h = mix32(b.look * 2654435761u ^ static_cast<uint32_t>(b.x * 64.0f) ^ (static_cast<uint32_t>(b.y * 64.0f) << 12));
-			const bool down = hash01(h) < 0.65f;
-			const float yaw = b.yaw + (hash01(h + 1u) - 0.5f) * 0.9f;
-			const float roll = (hash01(h + 2u) - 0.5f) * 0.3f;
 			const Vector3 n = normal_at(b.x, b.y, 0.7f);
-			const Basis basis = tilt_to(n) * Basis(Vector3(0, 1, 0), yaw) * (down ? face_down : face_up) * Basis(Vector3(0, 1, 0), roll);
-			const Vector3 hip = basis.xform(Vector3(0, 0.95f, 0));
-			put_basis(c + 4, basis, world_pos(b.x, b.y) - hip + n * 0.12f);
+			if (body_vat_) {
+				// Fall clip: stands where the walker was, facing its way (a little jitter), along the
+				// terrain; the clip lays it down (about 3 in 5 forward). The lying pose rests on the
+				// ground at the clip's end, so the sink below needs no change.
+				const people::HumanClips &ba = people::body_anim();
+				const float r = hash01(h);
+				const int clip = r < 0.24f ? people::BODY_FWD : (r < 0.48f ? people::BODY_SPRAWL : (r < 0.62f ? people::BODY_KNEES : (r < 0.82f ? people::BODY_BACK : people::BODY_SIT)));
+				const float yaw = b.yaw + (hash01(h + 1u) - 0.5f) * 0.3f;
+				put_basis(c + 4, tilt_to(n) * Basis(Vector3(0, 1, 0), yaw), world_pos(b.x, b.y));
+				c[19] = (static_cast<float>(clip) + 0.5f) / 8.0f;
+				c[20] = 1.0f / std::max(ba.clip[clip].seconds, 0.05f);
+			} else {
+				const bool down = hash01(h) < 0.65f;
+				const float yaw = b.yaw + (hash01(h + 1u) - 0.5f) * 0.9f;
+				const float roll = (hash01(h + 2u) - 0.5f) * 0.3f;
+				const Basis basis = tilt_to(n) * Basis(Vector3(0, 1, 0), yaw) * (down ? face_down : face_up) * Basis(Vector3(0, 1, 0), roll);
+				const Vector3 hip = basis.xform(Vector3(0, 0.95f, 0));
+				put_basis(c + 4, basis, world_pos(b.x, b.y) - hip + n * 0.12f);
+				c[19] = hash01(h + 3u);
+				c[20] = down ? 1.0f : 0.0f;
+			}
 			c[0] = b.x;
 			c[1] = b.y;
 			c[2] = b.yaw;
@@ -3972,8 +4092,6 @@ void DPWorld::update_bodies() {
 			c[16] = n.x;
 			c[17] = n.y;
 			c[18] = n.z;
-			c[19] = hash01(h + 3u);
-			c[20] = down ? 1.0f : 0.0f;
 		}
 		float *q = p + k * st;
 		std::memcpy(q, c + 4, 12 * sizeof(float));
@@ -3984,10 +4102,11 @@ void DPWorld::update_bodies() {
 			q[11] -= c[18] * 0.55f * sink;
 		}
 		put_color(q, people::walker_outfit(b.look));
-		q[16] = c[19];
+		// Fall clips: (fall time 0..1, sink, seed, clip code); static: (pose hash, sink, seed, face down).
+		q[16] = body_vat_ ? std::min(b.t * c[20], 1.0f) : c[19];
 		q[17] = sink;
-		q[18] = hash01(b.look * 2246822519u + 7u);
-		q[19] = c[20];
+		q[18] = hash01(b.look * 2246822519u + 7u); // the walker's seed: same clothes, size, mirroring
+		q[19] = body_vat_ ? c[19] : c[20];
 		++k;
 	}
 	bodies_mm_.count = k;

@@ -339,6 +339,10 @@ public:
 	Ref<ArrayMesh> debug_walker_mesh(int lod) const;
 	// Dev helper (game/dev/walker_showcase.gd): a walker material, clip texture or procedural motion.
 	Ref<ShaderMaterial> debug_walker_material(bool clips, bool far) const;
+	// game/dev/survivor_showcase.gd: the survivor / body material (clip texture or procedural) and
+	// the clip table {name: {row, frames, loop, seconds, stride}} (empty without the texture).
+	Ref<ShaderMaterial> debug_human_material(bool body, bool clips) const;
+	Dictionary debug_human_clips(bool body) const;
 	// game/dev/dump_soldier_mesh.gd, soldier_showcase.gd: the soldier mesh, a soldier material (clip
 	// texture or procedural) and one soldier's instance data + drawn muzzle for a given clip state.
 	Ref<ArrayMesh> debug_soldier_mesh(bool sniper) const;
@@ -485,7 +489,24 @@ private:
 	MMBatch rubble_;
 	MMBatch lines_;
 	MMBatch tracers_mm_;
-	MMBatch survivors_mm_; // humanoid mesh with the upright survivor material
+	MMBatch survivors_mm_; // humanoid mesh with the upright survivor material (procedural: MG gunners, fallback)
+	// Survivors from the clip texture (people::survivor_anim, docs/ARCHITECTURE.md "Survivor and body
+	// animation (VAT)"): everyone but the gunners at their guns. Per survivor (by id) the clip playing,
+	// the one fading out and the fade; the gait comes from the core's walk phase.
+	MMBatch survivors_vat_mm_;
+	Ref<ShaderMaterial> m_survivor_vat_;
+	Ref<ImageTexture> survivor_anim_tex_, body_anim_tex_;
+	bool survivor_vat_ = false, body_vat_ = false;
+	struct SurvivorClipState {
+		int cur = -1, prev = -1;
+		float cur_row = 0.0f, prev_row = 0.0f;
+		float fade = 1.0f, fade_len = 0.3f;
+		float last_anim = 0.0f, still = 1.0f; // core walk phase last frame, game seconds without a step
+		uint32_t seen = 0;
+	};
+	std::unordered_map<int, SurvivorClipState> survivor_clip_;
+	uint32_t survivor_frame_ = 0;
+	float survivor_clock_ = 0.0f; // game seconds (frozen while paused): time-driven clips
 	// Step 3c: bodies (walker mesh lying down, same look data) and blood decals (flat quads).
 	MMBatch bodies_mm_, decals_mm_;
 	Ref<ShaderMaterial> m_body_, m_blood_;

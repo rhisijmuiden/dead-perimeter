@@ -52,7 +52,45 @@ void walker_anim_release(); // module teardown: drop the image while the engine 
 // procedural sine gait; INSTANCE_CUSTOM.x is then the gait phase (2 pi per gait cycle, advanced by
 // distance / stride), .y the attack blend 0..1, .w jog 0..1 or -idle 0..1.
 godot::String walker_shader_code(bool far = false, const WalkerAnim *anim = nullptr);
-godot::String body_shader_code(); // fallen walkers lying on the ground
+
+// Survivor and body animation (docs/ARCHITECTURE.md "Survivor and body animation (VAT)"): hand-keyed
+// clips on the walker's 16-bone rig (tools/blender/survivor_anim.py), baked like the soldiers' (a loop
+// carries one extra row = frame 0): res://assets/anim/survivor_anim.* (living survivors) and
+// body_anim.* (a killed walker falling into its lying pose). Loaded once on first use; ok = false
+// (missing / malformed files) keeps the procedural survivor pose and the static lying pose.
+struct HumanClips {
+	static constexpr int BONES = 16;
+	static constexpr int WIDTH = BONES * 2;
+	static constexpr int MAX_CLIPS = 8;
+	struct ClipInfo {
+		bool loop = false;
+		float row = 0.0f, frames = 0.0f; // first row, frames (a loop has one more row: frame 0 again)
+		float seconds = 0.0f; // loop / one-shot length (time-driven clips)
+		float stride = 0.0f; // metres per loop (gait clips)
+	};
+	bool ok = false;
+	godot::Ref<godot::Image> img; // RGBA32F, WIDTH texels, one row per frame
+	int height = 0;
+	int count = 0;
+	ClipInfo clip[MAX_CLIPS];
+	// Absolute texture row (continuous) at clip time u: loops wrap u, one-shots clamp it to [0, 1].
+	float row_at(int c, float u) const;
+};
+enum SurvivorClip { SURV_WALK, SURV_HURRY, SURV_IDLE, SURV_TEND, SURV_PUMP, SURV_HAMMER, SURV_CLIP_COUNT };
+enum BodyClip { BODY_FWD, BODY_SPRAWL, BODY_BACK, BODY_SIT, BODY_KNEES, BODY_CLIP_COUNT };
+const HumanClips &survivor_anim();
+const HumanClips &body_anim();
+void human_anim_release(); // module teardown
+
+// Survivor from the clip texture (anim ok; material parameters anim_tex, upright = 1):
+// INSTANCE_CUSTOM = (row a, row b, kb (weight of row b, the clip fading out), seed 0..1). Without
+// anim: the procedural walker shader (walker_shader_code, upright = 1); MG gunners always use that.
+godot::String survivor_shader_code(const HumanClips *anim);
+// Fallen walkers. Static (anim null / not ok): INSTANCE_CUSTOM = (pose 0..1, sink 0..1, seed 0..1,
+// face down 0/1), the instance transform lays the mesh down. Clips: INSTANCE_CUSTOM = (fall time
+// 0..1, sink 0..1, seed 0..1, clip code (clip + 0.5) / 8), the transform stands the body upright at
+// the spot where it fell and the clip lays it down.
+godot::String body_shader_code(const HumanClips *anim = nullptr);
 
 // Soldier animation (docs/ARCHITECTURE.md "Soldier animation (VAT)"): hand-keyed clips baked in
 // Blender (tools/blender/soldier_anim.py) to a bone animation texture, res://assets/anim/soldier_anim.*,
