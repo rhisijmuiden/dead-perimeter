@@ -833,6 +833,7 @@ void DPWorld::build_static_world() {
 	survivors_mm_.inst->set_material_override(m_survivor_);
 	survivors_vat_mm_.init(content_, walker_mesh_, true, true, 64, true, true);
 	survivors_vat_mm_.inst->set_material_override(m_survivor_vat_);
+	survivors_vat_mm_.end(); // zero visible until the VAT path fills it (stays hidden on fallback)
 	survivor_clip_.clear();
 	walk_prev_.clear();
 	walk_rate_.clear();
