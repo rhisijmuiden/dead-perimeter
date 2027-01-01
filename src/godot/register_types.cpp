@@ -5,6 +5,7 @@
 #include <godot_cpp/core/defs.hpp>
 #include <godot_cpp/godot.hpp>
 
+#include "dp_people.h"
 #include "dp_world.h"
 
 using namespace godot;
@@ -17,7 +18,9 @@ static void initialize_deadperimeter(ModuleInitializationLevel p_level) {
 }
 
 static void uninitialize_deadperimeter(ModuleInitializationLevel p_level) {
-	(void)p_level;
+	if (p_level == MODULE_INITIALIZATION_LEVEL_SCENE) {
+		people::walker_anim_release();
+	}
 }
 
 extern "C" {

@@ -15,6 +15,7 @@
 // the trousers palette entry ((index + 0.5) / 16). INSTANCE_CUSTOM is unchanged (see the shaders).
 
 #include <godot_cpp/classes/array_mesh.hpp>
+#include <godot_cpp/classes/image.hpp>
 #include <godot_cpp/classes/material.hpp>
 #include <godot_cpp/variant/color.hpp>
 #include <godot_cpp/variant/string.hpp>
@@ -29,8 +30,26 @@ godot::Ref<godot::ArrayMesh> make_walker_mesh(const godot::Ref<godot::Material> 
 // Soldier: rifleman (helmet, plate carrier, pack, rifle with optic) or sniper (ghillie hood, long rifle).
 godot::Ref<godot::ArrayMesh> make_soldier_mesh(const godot::Ref<godot::Material> &mat, bool sniper);
 
-// the dead (upright = 0) and survivors (upright = 1); far = the far-LOD variant (no per-pixel noise)
-godot::String walker_shader_code(bool far = false);
+// Walker animation (docs/ARCHITECTURE.md "Walker animation (VAT)"): hand-keyed clips baked in
+// Blender (tools/blender/walker_anim.py) to a bone animation texture, res://assets/anim/walker_anim.*.
+// Loaded once on first use; ok = false (missing / malformed files) keeps the procedural motion.
+struct WalkerAnim {
+	enum Clip { WALK_A, WALK_B, JOG, ATTACK, IDLE, CLIP_COUNT };
+	bool ok = false;
+	godot::Ref<godot::Image> img; // RGBA32F, 2 texels per bone, one row per frame (each user makes its texture)
+	float row[CLIP_COUNT] = {}, frames[CLIP_COUNT] = {};
+	float cycles[CLIP_COUNT] = {}; // gait cycles per loop (walk / jog)
+	float seconds[CLIP_COUNT] = {}; // loop length (attack / idle)
+	float walk_stride = 1.15f, jog_stride = 1.9f; // metres per gait cycle
+};
+const WalkerAnim &walker_anim();
+void walker_anim_release(); // module teardown: drop the image while the engine is still up
+
+// the dead (upright = 0) and survivors (upright = 1); far = the far-LOD variant (no per-pixel noise).
+// anim (the dead only): animate from the clip texture (material parameter anim_tex) instead of the
+// procedural sine gait; INSTANCE_CUSTOM.x is then the gait phase (2 pi per gait cycle, advanced by
+// distance / stride), .y the attack blend 0..1, .w jog 0..1 or -idle 0..1.
+godot::String walker_shader_code(bool far = false, const WalkerAnim *anim = nullptr);
 godot::String body_shader_code(); // fallen walkers lying on the ground
 godot::String soldier_shader_code();
 

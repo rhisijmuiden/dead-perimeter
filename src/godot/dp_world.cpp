@@ -1,6 +1,7 @@
 #include "dp_world.h"
 
 #include "dp_buildings.h"
+#include "dp_people.h"
 
 #include <godot_cpp/classes/engine.hpp>
 #include <godot_cpp/classes/rendering_server.hpp>
@@ -183,6 +184,8 @@ void DPWorld::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("debug_set_supply_line", "on"), &DPWorld::debug_set_supply_line);
 	ClassDB::bind_method(D_METHOD("debug_spawn_zombies", "count", "min_radius", "max_radius"), &DPWorld::debug_spawn_zombies);
 	ClassDB::bind_method(D_METHOD("debug_render_stats"), &DPWorld::debug_render_stats);
+	ClassDB::bind_method(D_METHOD("debug_walker_mesh", "lod"), &DPWorld::debug_walker_mesh);
+	ClassDB::bind_method(D_METHOD("debug_walker_material", "clips", "far"), &DPWorld::debug_walker_material);
 	ClassDB::bind_method(D_METHOD("debug_complete_research", "id"), &DPWorld::debug_complete_research);
 	ClassDB::bind_method(D_METHOD("debug_take_plant"), &DPWorld::debug_take_plant);
 	ClassDB::bind_method(D_METHOD("debug_add_materials", "amount"), &DPWorld::debug_add_materials);
@@ -356,6 +359,29 @@ int DPWorld::debug_spawn_zombies(int count, double min_radius, double max_radius
 		}
 	}
 	return made;
+}
+
+Ref<ArrayMesh> DPWorld::debug_walker_mesh(int lod) const {
+	// game/dev/dump_walker_mesh.gd: the runtime walker mesh for tools/blender/walker_anim.py.
+	return people::make_walker_mesh(Ref<Material>(), lod);
+}
+
+Ref<ShaderMaterial> DPWorld::debug_walker_material(bool clips, bool far) const {
+	// game/dev/walker_showcase.gd: a walker material, animated from the clip texture (clips = true,
+	// as in the game when it loads) or procedurally (the fallback / the old motion).
+	const people::WalkerAnim &anim = people::walker_anim();
+	Ref<Shader> sh;
+	sh.instantiate();
+	sh->set_code(people::walker_shader_code(far, clips ? &anim : nullptr));
+	Ref<ShaderMaterial> m;
+	m.instantiate();
+	m->set_shader(sh);
+	m->set_shader_parameter("night", 0.0f);
+	m->set_shader_parameter("night_tint", Color(0.56f, 0.63f, 0.72f));
+	if (clips && anim.ok) {
+		m->set_shader_parameter("anim_tex", ImageTexture::create_from_image(anim.img));
+	}
+	return m;
 }
 
 Dictionary DPWorld::debug_render_stats() const {

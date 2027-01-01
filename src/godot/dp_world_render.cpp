@@ -683,13 +683,23 @@ void DPWorld::build_materials() {
 	m_smoke_->set_flag(BaseMaterial3D::FLAG_BILLBOARD_KEEP_SCALE, true);
 	// Walkers: humanoid mesh animated in the vertex shader (walk phase per instance), clothes from
 	// the instance colour, a faint cold self-light and rim at night for readable silhouettes.
-	m_zombie_ = shader_mat(people::walker_shader_code());
+	// Graphics phase 7: the dead move with hand-keyed clips from the bone animation texture
+	// (people::walker_anim, docs/ARCHITECTURE.md "Walker animation (VAT)"); without it, procedurally.
+	const people::WalkerAnim &anim = people::walker_anim();
+	m_zombie_ = shader_mat(people::walker_shader_code(false, &anim));
 	m_zombie_->set_shader_parameter("night", 0.0f);
 	m_zombie_->set_shader_parameter("night_tint", hex(0x8FA0B8));
 	// Far LOD walkers: same look without the per-pixel noise (grime / blood / tear masks).
-	m_zombie_far_ = shader_mat(people::walker_shader_code(true));
+	m_zombie_far_ = shader_mat(people::walker_shader_code(true, &anim));
 	m_zombie_far_->set_shader_parameter("night", 0.0f);
 	m_zombie_far_->set_shader_parameter("night_tint", hex(0x8FA0B8));
+	if (anim.ok) {
+		if (walker_anim_tex_.is_null()) {
+			walker_anim_tex_ = ImageTexture::create_from_image(anim.img);
+		}
+		m_zombie_->set_shader_parameter("anim_tex", walker_anim_tex_);
+		m_zombie_far_->set_shader_parameter("anim_tex", walker_anim_tex_);
+	}
 	// Survivors: same humanoid mesh and shader, upright pose and living skin.
 	m_survivor_ = shader_mat(people::walker_shader_code());
 	m_survivor_->set_shader_parameter("night", 0.0f);
@@ -808,6 +818,9 @@ void DPWorld::build_static_world() {
 	survivors_mm_.inst->set_material_override(m_survivor_);
 	walk_prev_.clear();
 	walk_rate_.clear();
+	walk_gait_.clear();
+	walk_attack_.clear();
+	walk_idle_.clear();
 	tracers_mm_.double_buffer = true;
 	build_bodies(); // step 3c models (end of file)
 	build_supply_heli();
@@ -2697,7 +2710,12 @@ void DPWorld::update_zombies(float real_dt) {
 	if (walk_prev_.size() < h.capacity()) {
 		walk_prev_.resize(h.capacity(), 0.0f);
 		walk_rate_.resize(h.capacity(), 0.0f);
+		walk_gait_.resize(h.capacity(), 0.0f);
+		walk_attack_.resize(h.capacity(), 0.0f);
+		walk_idle_.resize(h.capacity(), 0.0f);
 	}
+	const people::WalkerAnim &anim = people::walker_anim();
+	const float blend_k = std::min(1.0f, real_dt * 6.0f); // attack / idle blends settle in ~0.3 s
 	// Near walkers get the full mesh, far ones (camera distance > WALKER_LOD_DIST) the cheap one:
 	// at that range a walker is ~30 px tall and the two read the same (the far one also gets the
 	// cheap shader without per-pixel noise: m_zombie_far_).
@@ -2733,16 +2751,32 @@ void DPWorld::update_zombies(float real_dt) {
 		const float jog = std::clamp((walk_rate_[i] - 3.0f) / 2.3f, 0.0f, 1.0f);
 		// Trenches: a walker trapped in a dug cell stands chest-deep in the pit, clawing (attack pose).
 		const bool trapped = i < h.trench.size() && h.trench[i] >= 0;
+		const bool attacking = h.attacking[i] || trapped;
+		float c_phase = h.anim[i], c_attack = attacking ? 1.0f : 0.0f, c_gait = jog;
+		if (anim.ok) {
+			// Clip texture: the gait phase advances by distance / stride (the core adds 2.2 rad per
+			// metre to anim), the stride lengthening into the jog, so planted feet do not skate.
+			if (dph >= 0.0f && dph < 3.0f) {
+				const float stride = anim.walk_stride + (anim.jog_stride - anim.walk_stride) * jog;
+				walk_gait_[i] = std::fmod(walk_gait_[i] + dph / (2.2f * stride), 4.0f);
+			}
+			walk_attack_[i] += (c_attack - walk_attack_[i]) * blend_k;
+			const float still = attacking ? 0.0f : std::clamp((0.9f - walk_rate_[i]) / 0.6f, 0.0f, 1.0f);
+			walk_idle_[i] += (still - walk_idle_[i]) * blend_k;
+			c_phase = walk_gait_[i] * 6.28318531f;
+			c_attack = walk_attack_[i];
+			c_gait = jog > 0.0f ? jog : -walk_idle_[i];
+		}
 		const Vector3 o(h.x[i], ground(h.x[i], h.y[i]) - (trapped ? 0.75f : 0.0f), h.y[i]);
 		const bool full = !have_eye || (o - eye).length_squared() < WALKER_LOD_DIST * WALKER_LOD_DIST;
 		float *q = full ? pn + (kn++) * st : pf + (kf++) * st;
 		put_yaw(q, h.heading[i], Vector3(1, 1, 1), o);
 		const uint32_t look = h.look[i];
 		put_color(q, people::walker_outfit(look)); // top colour + trousers code (dp_people.h)
-		q[16] = h.anim[i];
-		q[17] = h.attacking[i] || trapped ? 1.0f : 0.0f;
+		q[16] = c_phase;
+		q[17] = c_attack;
 		q[18] = hash01(look * 2246822519u + 7u);
-		q[19] = jog;
+		q[19] = c_gait;
 		++k;
 	}
 	zombies_.count = kn;
